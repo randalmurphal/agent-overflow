@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -119,7 +121,7 @@ func TestRunStartRefusesAPlacementThatPutsGrantsElsewhere(t *testing.T) {
 	checks := map[string][]string{"verify": {"/usr/bin/true"}}
 	granted := newChoicesFixture(t, true, checks)
 	_, err := granted.app.startWorkflowRun(granted.project.ID, "tool-flow", "shared", "placed", json.RawMessage(`{}`), nil, "", false,
-		workflowSourceAgent, "", workflowStartChoices{Computer: placedComputer})
+		workflowSourceAgent, "", nil, workflowStartChoices{Computer: placedComputer})
 	if err == nil || !strings.Contains(err.Error(), `phase "review" declares grants`) {
 		t.Fatalf("a granted placed start = %v, want a placement.grants refusal", err)
 	}
@@ -127,7 +129,7 @@ func TestRunStartRefusesAPlacementThatPutsGrantsElsewhere(t *testing.T) {
 
 	plain := newChoicesFixture(t, false, checks)
 	item, err := plain.app.startWorkflowRun(plain.project.ID, "tool-flow", "shared", "placed", json.RawMessage(`{}`), nil, "", false,
-		workflowSourceAgent, "", workflowStartChoices{Computer: placedComputer})
+		workflowSourceAgent, "", nil, workflowStartChoices{Computer: placedComputer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +137,13 @@ func TestRunStartRefusesAPlacementThatPutsGrantsElsewhere(t *testing.T) {
 		t.Fatalf("the run's computer = %q, want %q", item.Computer, placedComputer)
 	}
 	// The check would pass here. It parks instead because the runner took the
-	// remote path, which needs the committed input this fixture's project
-	// (not a repository) cannot give: proof the root's placement reached it.
+	// remote path: proof the root's placement reached it. A build without
+	// remote access refuses that path outright; one with it needs the
+	// committed input this fixture's project (not a repository) cannot give.
+	if !buildvariant.RemoteAccess {
+		waitForWorkflowItem(t, plain.app, item.ID, engine.StateNeedsHuman, engine.ReasonComputerUnavailable)
+		return
+	}
 	waitForWorkflowItem(t, plain.app, item.ID, engine.StateNeedsHuman, engine.ReasonSetupFailed)
 	phases := listWorkflowPhases(t, plain.app, item.ID)
 	if len(phases) != 1 || !strings.Contains(phases[0].ParkCause, `read the commit phase "check" starts at`) {
@@ -154,7 +161,7 @@ func TestRefreshKeepsTheRunsModelOverrides(t *testing.T) {
 	fixture := newChoicesFixture(t, false, map[string][]string{"verify": {filepath.Join(t.TempDir(), "missing-check")}})
 	override := def.ModelOverride{Provider: "codex", Model: "gpt-6.3-astra", Effort: "high"}
 	item, err := fixture.app.startWorkflowRun(fixture.project.ID, "tool-flow", "shared", "overridden", json.RawMessage(`{}`), nil, "", false,
-		workflowSourceAgent, "", workflowStartChoices{ModelOverrides: map[string]def.ModelOverride{"review": override}})
+		workflowSourceAgent, "", nil, workflowStartChoices{ModelOverrides: map[string]def.ModelOverride{"review": override}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,15 +198,16 @@ func TestRefreshKeepsTheRunsModelOverrides(t *testing.T) {
 	}
 }
 
-// The effect hash covers the resolved choices, and only when they are set:
-// a start without them hashes exactly as before they existed.
+// The effect hash covers the choices as this computer resolves them without
+// asking another, and only when they are set: a start without them hashes
+// exactly as before they existed.
 func TestWorkflowStartEffectArgsCoverTheResolvedChoices(t *testing.T) {
 	t.Parallel()
 	resolved := def.ResolvedWorkflow{Workflow: def.Workflow{ID: "flow"}, Scope: def.ScopeShared}
 	seeds := map[string]any{"depth": 1}
-	hash := func(choices workflowStartChoices) string {
+	hash := func(computer string, profiles ...workflowProfileChoice) string {
 		t.Helper()
-		sum, err := effectPayloadHash(workflowStartEffectArgs(resolved, "goal", seeds, "main", false, choices))
+		sum, err := effectPayloadHash(workflowStartEffectArgs(resolved, "goal", seeds, "main", false, computer, profiles))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,20 +219,22 @@ func TestWorkflowStartEffectArgsCoverTheResolvedChoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := hash(workflowStartChoices{})
+	plain := hash("")
 	if plain != legacy {
 		t.Fatal("a start without choices no longer hashes as it did before them")
 	}
-	astra := map[string]def.ModelOverride{"plan": {Provider: "codex", Model: "gpt-6.3-astra", Effort: "high"}}
-	placedA := hash(workflowStartChoices{Computer: placedComputer})
+	choice := func(target, name string) workflowProfileChoice {
+		return workflowProfileChoice{target: target, profile: threadtools.AgentProfile{Name: name}}
+	}
 	distinct := map[string]string{
 		"no choices":     plain,
-		"computer A":     placedA,
-		"computer B":     hash(workflowStartChoices{Computer: "0b8e7d6c-5a4b-4f3e-8d2c-1b0a9f8e7d6c"}),
-		"overrides":      hash(workflowStartChoices{ModelOverrides: astra}),
-		"other effort":   hash(workflowStartChoices{ModelOverrides: map[string]def.ModelOverride{"plan": {Provider: "codex", Model: "gpt-6.3-astra", Effort: "xhigh"}}}),
-		"both":           hash(workflowStartChoices{Computer: placedComputer, ModelOverrides: astra}),
-		"other override": hash(workflowStartChoices{ModelOverrides: map[string]def.ModelOverride{"port/unit": astra["plan"]}}),
+		"computer A":     hash(placedComputer),
+		"computer B":     hash("0b8e7d6c-5a4b-4f3e-8d2c-1b0a9f8e7d6c"),
+		"profile":        hash("", choice("plan", "Astra")),
+		"other profile":  hash("", choice("plan", "Sol")),
+		"other target":   hash("", choice("port/unit", "Astra")),
+		"both":           hash(placedComputer, choice("plan", "Astra")),
+		"second profile": hash("", choice("plan", "Astra"), choice("port/unit", "Sol")),
 	}
 	seen := map[string]string{}
 	for name, sum := range distinct {
@@ -233,8 +243,14 @@ func TestWorkflowStartEffectArgsCoverTheResolvedChoices(t *testing.T) {
 		}
 		seen[sum] = name
 	}
-	if again := hash(workflowStartChoices{Computer: placedComputer}); again != placedA {
+	if hash(placedComputer) != distinct["computer A"] {
 		t.Fatal("the same resolved computer hashed differently")
+	}
+	// What a profile resolves to is a catalog's answer, never the identity.
+	resolvedOnce := choice("plan", "Astra")
+	resolvedOnce.phase = def.Phase{ID: "plan", Model: "gpt-6.2-astra"}
+	if hash("", resolvedOnce) != distinct["profile"] {
+		t.Fatal("the turn's declared settings changed the hash of the same profile choice")
 	}
 }
 
@@ -278,5 +294,156 @@ func TestRunStartProfilesAreResolvedPersistedAndFrozen(t *testing.T) {
 	review := frozenPhase(t, fixture, item.ID, "review")
 	if review.Provider != "claude" || review.Model != "claude-opus-4-7" || review.Effort != "medium" || review.Access != def.AccessReadOnly {
 		t.Fatalf("frozen review = %s/%s/%s access %q", review.Provider, review.Model, review.Effort, review.Access)
+	}
+}
+
+// seedOpusCatalog lists Claude's Opus as model on app and gives the roster
+// one Opus family profile.
+func seedOpusCatalog(t *testing.T, app *App, model string) {
+	t.Helper()
+	efforts := []string{"low", "medium", "high"}
+	seedClaudeWire(t, app, []claude.WireModel{
+		{Value: "default", ResolvedModel: model, SupportsEffort: true, SupportedEffortLevels: efforts},
+		{Value: "opus", ResolvedModel: model, SupportsEffort: true, SupportedEffortLevels: efforts},
+		{Value: "sonnet", ResolvedModel: "claude-sonnet-5", SupportsEffort: true, SupportedEffortLevels: efforts},
+	})
+	if _, err := app.settings.Update(map[string]any{"agentProfiles": []any{
+		map[string]any{"name": "Opus", "useFor": "Implementation.", "provider": "claude", "model": "claude-opus", "effort": "medium"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A phase that replays its start with the same profiles finds the run it
+// started even after the family gained a newer model, which a new start
+// would now run. Not parallel: the probe catalog is process-wide.
+func TestAPhaseReplayFindsItsRunAfterTheCatalogAdvances(t *testing.T) {
+	fixture := newChoicesFixture(t, false, map[string][]string{"verify": {filepath.Join(t.TempDir(), "missing-check")}})
+	installMockClaudeTurns(t, fixture.app, [][]string{{mockClaudeInitLine}})
+	seedOpusCatalog(t, fixture.app, "claude-opus-4-7")
+	ctx := transport.WithCallerScope(context.Background(), phaseScope(fixture, "caller-item", def.GrantStartRun))
+	first, err := fixture.app.workflowAgentStartRun(ctx, WorkflowAgentStartInput{
+		WorkflowID: "tool-flow", Goal: "replayed", Profiles: map[string]string{"review": "opus"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForWorkflowItem(t, fixture.app, first.ItemID, engine.StateNeedsHuman, engine.ReasonSetupFailed)
+
+	seedOpusCatalog(t, fixture.app, "claude-opus-4-8")
+	replay, err := fixture.app.workflowAgentStartRun(ctx, WorkflowAgentStartInput{
+		WorkflowID: "tool-flow", Goal: "replayed", Profiles: map[string]string{"review": "OPUS"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !replay.Skipped || replay.ItemID != first.ItemID {
+		t.Fatalf("replay = %+v, want the first run %s skipped", replay, first.ItemID)
+	}
+	if review := frozenPhase(t, fixture, first.ItemID, "review"); review.Model != "claude-opus-4-7" {
+		t.Fatalf("the first run runs %s, want the model it started with", review.Model)
+	}
+
+	// The catalog did advance: a start that is new resolves the newer model.
+	fresh, err := fixture.app.workflowAgentStartRun(
+		transport.WithCallerScope(context.Background(), interactiveScope(fixture, "caller-thread")),
+		WorkflowAgentStartInput{WorkflowID: "tool-flow", Goal: "fresh", Profiles: map[string]string{"review": "Opus"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForWorkflowItem(t, fixture.app, fresh.ItemID, engine.StateNeedsHuman, engine.ReasonSetupFailed)
+	if review := frozenPhase(t, fixture, fresh.ItemID, "review"); review.Model != "claude-opus-4-8" {
+		t.Fatalf("a new start runs %s, want the advanced family's claude-opus-4-8", review.Model)
+	}
+}
+
+// The definition a start read is the one it validates and freezes: an edit
+// on disk after the read, here moving the overridden turn to another
+// computer, cannot reach the run, so a model resolved for one computer never
+// runs on another.
+func TestAStartFreezesTheDefinitionItRead(t *testing.T) {
+	t.Parallel()
+	fixture := newChoicesFixture(t, false, map[string][]string{"verify": {filepath.Join(t.TempDir(), "missing-check")}})
+	_, definitions := fixture.app.workflowSources()
+	loaded, err := definitions.load(fixture.project.ID, "tool-flow", def.ScopeShared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := strings.Replace(choicesWorkflow(false), "    access: read-only", "    access: read-only\n    computer: "+placedComputer, 1)
+	definition := "id: tool-flow\nname: Tool flow\nphases:" + moved + "\ncleanup: manual\n"
+	if err := os.WriteFile(filepath.Join(fixture.configRoot, "workflows", "tool-flow.yaml"), []byte(definition), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	override := def.ModelOverride{Provider: "claude", Model: "claude-opus-4-7", Effort: "medium"}
+	item, err := fixture.app.startWorkflowRun(fixture.project.ID, "tool-flow", "shared", "read once", json.RawMessage(`{}`), nil, "", false,
+		workflowSourceAgent, "", &loaded, workflowStartChoices{ModelOverrides: map[string]def.ModelOverride{"review": override}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForWorkflowItem(t, fixture.app, item.ID, engine.StateNeedsHuman, engine.ReasonSetupFailed)
+	review := frozenPhase(t, fixture, item.ID, "review")
+	if review.Computer != "" || review.Model != override.Model {
+		t.Fatalf("frozen review runs %s on %q, want the read definition's turn here with the override", review.Model, review.Computer)
+	}
+}
+
+// A run placed on another computer that reaches a call edge resolves the
+// child under that placement at the call: a child that gained a grant after
+// the run started is refused before the child exists, rather than started
+// and partly run there.
+func TestACallEdgeRefusesAChildThePlacementWouldPutGrantsInto(t *testing.T) {
+	t.Parallel()
+	fixture := newToolWorkflowFixture(t, `
+  - id: delegate
+    shape: call
+    call: child-flow
+    gate:
+      routes:
+        - to: done`)
+	child := func(grants string) {
+		t.Helper()
+		body := `id: child-flow
+name: Child flow
+phases:
+  - id: review
+    driver: agent
+    provider: claude
+    model: claude-sonnet-5
+    prompt: review.md
+    access: read-only` + grants + `
+    gate:
+      routes:
+        - to: done
+`
+		if err := os.WriteFile(filepath.Join(fixture.configRoot, "workflows", "child-flow.yaml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child("")
+	writeReviewPrompt(t, fixture, "Review the change.")
+	fixture.writeProfile(t, nil, nil, "")
+	if err := fixture.app.WorkflowSetGlobalPause(true); err != nil {
+		t.Fatal(err)
+	}
+	item, err := fixture.app.startWorkflowRun(fixture.project.ID, "tool-flow", "shared", "placed parent", json.RawMessage(`{}`), nil, "", false,
+		workflowSourceAgent, "", nil, workflowStartChoices{Computer: placedComputer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child("\n    grants: [introspect]")
+	if err := fixture.app.WorkflowSetGlobalPause(false); err != nil {
+		t.Fatal(err)
+	}
+	parked := waitForWorkflowItem(t, fixture.app, item.ID, engine.StateNeedsHuman, engine.ReasonWiringError)
+	children, err := fixture.app.store.ListWorkItemChildren(parked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(children) != 0 {
+		t.Fatalf("the refused call started %d child runs: %+v", len(children), children)
+	}
+	phases := listWorkflowPhases(t, fixture.app, item.ID)
+	if len(phases) != 1 || !strings.Contains(phases[0].ParkCause, `phase "review" declares grants`) {
+		t.Fatalf("the call parked without naming the granted child phase: %+v", phases)
 	}
 }

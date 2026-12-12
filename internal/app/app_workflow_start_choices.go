@@ -63,29 +63,70 @@ func (a *App) resolveWorkflowStartComputer(ctx context.Context, ref string) (str
 	}
 }
 
-// resolveWorkflowProfiles resolves a run start's profile choices: for each
-// target, the agent turn it names in workflow, the roster profile named
-// (without regard to case), and the provider, exact model and effort that
-// profile runs on the computer the turn is placed on, by the resolution
-// thread_spawn uses (threadtools.ResolveSpawn) with the turn's declared
-// settings as what an empty profile setting inherits. A paired computer's
-// catalog is read from that computer; one that cannot be reached refuses the
-// start. Only provider, model and effort are taken from a profile: its
-// runtime mode and instructions configure a thread, which a workflow turn is
-// not, and nothing here can change a turn's access, grants or placement.
+// workflowProfileChoice is one run_start profiles entry as this computer
+// reads it: the agent turn the target names and the roster profile named.
+type workflowProfileChoice struct {
+	target  string
+	phase   def.Phase
+	unit    *def.Unit
+	profile threadtools.AgentProfile
+}
+
+// chooseWorkflowProfiles reads a run start's profiles against this
+// computer's own state: each target must name an agent turn of workflow
+// (def.OverrideTarget), and each name a roster profile, without regard to
+// case. It reaches no other computer, so it can decide a start's identity
+// before any catalog is read. Choices come back in target order.
+func (a *App) chooseWorkflowProfiles(ctx context.Context, workflow def.Workflow, profiles map[string]string) ([]workflowProfileChoice, error) {
+	if len(profiles) == 0 {
+		return nil, nil
+	}
+	roster, err := a.threadTools().Roster(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("start workflow run: read agent profiles: %w", err)
+	}
+	targets := make([]string, 0, len(profiles))
+	for target := range profiles {
+		targets = append(targets, target)
+	}
+	sort.Strings(targets)
+	choices := make([]workflowProfileChoice, 0, len(targets))
+	for _, target := range targets {
+		name := strings.TrimSpace(profiles[target])
+		if name == "" {
+			return nil, fmt.Errorf("start workflow run: profiles[%q] names no profile", target)
+		}
+		phase, unit, err := def.OverrideTarget(workflow, target)
+		if err != nil {
+			return nil, fmt.Errorf("start workflow run: profiles: %w", err)
+		}
+		profile, found := threadtools.FindProfile(roster, name)
+		if !found {
+			return nil, fmt.Errorf("start workflow run: profiles[%q]: there is no agent profile %q; the profiles are %s", target, name, rosterNames(roster))
+		}
+		choices = append(choices, workflowProfileChoice{target: target, phase: phase, unit: unit, profile: profile})
+	}
+	return choices, nil
+}
+
+// resolveWorkflowProfiles resolves each chosen profile to the provider,
+// exact model and effort it runs on the computer its turn is placed on, by
+// the resolution thread_spawn uses (threadtools.ResolveSpawn) with the turn's
+// declared settings as what an empty profile setting inherits. A paired
+// computer's catalog is read from that computer; one that cannot be reached
+// refuses the start. Only provider, model and effort are taken from a
+// profile: its runtime mode and instructions configure a thread, which a
+// workflow turn is not, and nothing here can change a turn's access, grants
+// or placement.
 //
 // callerThreadID is the thread run_start was called from, which a paired
 // computer requires a forwarded read to name.
-func (a *App) resolveWorkflowProfiles(ctx context.Context, callerThreadID string, workflow def.Workflow, runComputer string, profiles map[string]string) (map[string]def.ModelOverride, error) {
-	if len(profiles) == 0 {
+func (a *App) resolveWorkflowProfiles(ctx context.Context, callerThreadID, runComputer string, choices []workflowProfileChoice) (map[string]def.ModelOverride, error) {
+	if len(choices) == 0 {
 		return nil, nil
 	}
 	ctx = threadtools.WithCaller(ctx, a.threadAgentCaller(callerThreadID))
 	tools := a.threadTools()
-	roster, err := tools.Roster(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("start workflow run: read agent profiles: %w", err)
-	}
 	self, _ := a.backendIdentity()
 	type catalog struct {
 		providers []threadtools.ProviderOption
@@ -118,42 +159,25 @@ func (a *App) resolveWorkflowProfiles(ctx context.Context, callerThreadID string
 		catalogs[computer] = read
 		return read, nil
 	}
-	targets := make([]string, 0, len(profiles))
-	for target := range profiles {
-		targets = append(targets, target)
-	}
-	sort.Strings(targets)
-	overrides := make(map[string]def.ModelOverride, len(targets))
-	for _, target := range targets {
-		name := strings.TrimSpace(profiles[target])
-		if name == "" {
-			return nil, fmt.Errorf("start workflow run: profiles[%q] names no profile", target)
-		}
-		phase, unit, err := def.OverrideTarget(workflow, target)
-		if err != nil {
-			return nil, fmt.Errorf("start workflow run: profiles: %w", err)
-		}
-		profile, found := threadtools.FindProfile(roster, name)
-		if !found {
-			return nil, fmt.Errorf("start workflow run: profiles[%q]: there is no agent profile %q; the profiles are %s", target, name, rosterNames(roster))
-		}
-		computer := def.EffectiveComputer(phase, unit, runComputer)
+	overrides := make(map[string]def.ModelOverride, len(choices))
+	for _, choice := range choices {
+		computer := def.EffectiveComputer(choice.phase, choice.unit, runComputer)
 		if computer == self {
 			computer = ""
 		}
 		read, err := catalogOf(computer)
 		if err != nil {
-			return nil, prefixRefusal(fmt.Sprintf("start workflow run: profiles[%q]", target), err)
+			return nil, prefixRefusal(fmt.Sprintf("start workflow run: profiles[%q]", choice.target), err)
 		}
-		declared := threadtools.SpawnDefaults{Provider: phase.Provider, Model: phase.Model, Effort: phase.Effort}
-		if unit != nil {
-			declared = threadtools.SpawnDefaults{Provider: unit.Provider, Model: unit.Model, Effort: unit.Effort}
+		declared := threadtools.SpawnDefaults{Provider: choice.phase.Provider, Model: choice.phase.Model, Effort: choice.phase.Effort}
+		if choice.unit != nil {
+			declared = threadtools.SpawnDefaults{Provider: choice.unit.Provider, Model: choice.unit.Model, Effort: choice.unit.Effort}
 		}
-		resolved, err := threadtools.ResolveSpawn(declared, threadtools.SpawnChoice{}.WithProfile(profile), read.providers, read.where)
+		resolved, err := threadtools.ResolveSpawn(declared, threadtools.SpawnChoice{}.WithProfile(choice.profile), read.providers, read.where)
 		if err != nil {
-			return nil, fmt.Errorf("start workflow run: profiles[%q]: profile %s cannot run there: %w", target, profile.Name, err)
+			return nil, fmt.Errorf("start workflow run: profiles[%q]: profile %s cannot run there: %w", choice.target, choice.profile.Name, err)
 		}
-		overrides[target] = def.ModelOverride{Provider: resolved.Provider, Model: resolved.Model, Effort: resolved.Effort}
+		overrides[choice.target] = def.ModelOverride{Provider: resolved.Provider, Model: resolved.Model, Effort: resolved.Effort}
 	}
 	return overrides, nil
 }

@@ -1,6 +1,9 @@
 package app
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,7 +11,10 @@ import (
 	"agent-overflow/internal/claudecatalog"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
+	"agent-overflow/internal/workflow/engine"
 )
 
 // choicesPair is a paired computer whose Claude lists Opus 4.8 while this
@@ -91,7 +97,11 @@ func TestRunStartComputerResolvesAPairedComputerByIDOrName(t *testing.T) {
 func TestRunStartProfilesResolveOnTheComputerTheTurnRunsOn(t *testing.T) {
 	pair := choicesPair(t)
 	resolve := func(workflow def.Workflow, runComputer string, profiles map[string]string) (map[string]def.ModelOverride, error) {
-		return pair.source.resolveWorkflowProfiles(t.Context(), pair.caller.ID, workflow, runComputer, profiles)
+		choices, err := pair.source.chooseWorkflowProfiles(t.Context(), workflow, profiles)
+		if err != nil {
+			return nil, err
+		}
+		return pair.source.resolveWorkflowProfiles(t.Context(), pair.caller.ID, runComputer, choices)
 	}
 	requireModel := func(what string, overrides map[string]def.ModelOverride, err error, model string) {
 		t.Helper()
@@ -126,5 +136,55 @@ func TestRunStartProfilesResolveOnTheComputerTheTurnRunsOn(t *testing.T) {
 	}
 	if _, message, _ := errorsx.PublicDetails(err); !strings.Contains(message, `profiles["plan"]`) || !strings.Contains(message, pair.computer) {
 		t.Fatalf("the refusal %q does not name the target and the computer", message)
+	}
+}
+
+// A phase that replays a start whose profile resolved on a paired computer
+// finds the run it started while that computer is offline: the start's
+// identity needs nothing from it. Not parallel: the probe catalog is
+// process-wide.
+func TestAPhaseReplayFindsItsRunWhileThePairedComputerIsOffline(t *testing.T) {
+	pair := choicesPair(t)
+	configRoot := t.TempDir()
+	dir := filepath.Join(configRoot, "workflows")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	placed := strings.Replace(choicesWorkflow(false), "    access: read-only", "    access: read-only\n    computer: "+pair.computer, 1)
+	if err := os.WriteFile(filepath.Join(dir, "tool-flow.yaml"), []byte("id: tool-flow\nname: Tool flow\nphases:"+placed+"\ncleanup: manual\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := &toolWorkflowFixture{
+		app: pair.source, configRoot: configRoot,
+		project: mustReloadProject(t, pair.source.store, testutil.EnsureProject(t, pair.source.store, t.TempDir()).ID),
+	}
+	writeReviewPrompt(t, fixture, "Review the change.")
+	fixture.writeProfile(t, map[string][]string{"verify": {filepath.Join(t.TempDir(), "missing-check")}}, nil, "")
+
+	scope := phaseScope(fixture, "caller-item", def.GrantStartRun)
+	scope.ThreadID = pair.caller.ID
+	ctx := transport.WithCallerScope(context.Background(), scope)
+	input := WorkflowAgentStartInput{WorkflowID: "tool-flow", Goal: "placed review", Profiles: map[string]string{"review": "Opus"}}
+	first, err := pair.source.workflowAgentStartRun(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := waitForWorkflowItem(t, pair.source, first.ItemID, engine.StateNeedsHuman, engine.ReasonSetupFailed)
+	if !strings.Contains(string(item.ModelOverrides), `"claude-opus-4-8"`) {
+		t.Fatalf("the placed turn's profile resolved to %s, want the paired computer's claude-opus-4-8", item.ModelOverrides)
+	}
+
+	shutdownReachDestination(t, pair)
+	replay, err := pair.source.workflowAgentStartRun(ctx, input)
+	if err != nil {
+		t.Fatalf("a replay while the paired computer is offline failed: %v", err)
+	}
+	if !replay.Skipped || replay.ItemID != first.ItemID {
+		t.Fatalf("replay = %+v, want the first run %s skipped", replay, first.ItemID)
+	}
+	// A start that is new still needs that computer's catalog, and says so.
+	input.Goal = "another placed review"
+	if _, err := pair.source.workflowAgentStartRun(ctx, input); err == nil {
+		t.Fatal("a new start resolved a profile on a computer that is offline")
 	}
 }

@@ -130,7 +130,7 @@ func (e *Engine) planCall(item *runtimeItem, invocation callInvocation) (callPla
 		// here so the human can see the recursion.
 		return callPlan{}, ReasonWiringError, err
 	}
-	resolved, err := e.definitions.ResolveCall(e.ctx, item.item.ProjectID, invocation.target)
+	resolved, err := e.definitions.ResolveCall(e.ctx, item.item.ProjectID, invocation.target, invocation.computer)
 	if err != nil {
 		return callPlan{}, ReasonWiringError, fmt.Errorf("%s: resolve workflow %q: %w", site, invocation.target, err)
 	}

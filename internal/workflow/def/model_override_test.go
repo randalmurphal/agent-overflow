@@ -218,6 +218,21 @@ func TestRunPlacementFindingsFollowInheritingCallEdges(t *testing.T) {
 	}
 }
 
+// A run started on a shared workflow that calls its own ID reaches the
+// project workflow shadowing it, which is a different definition: its
+// grants are found, not skipped as the workflow already walked.
+func TestRunPlacementFindingsTellASharedRootFromTheProjectWorkflowItCalls(t *testing.T) {
+	shared := Workflow{ID: "campaign", Phases: []Phase{callPhase("again", "campaign", nil, Route{To: "done"})}}
+	project := Workflow{ID: "campaign", Phases: []Phase{{
+		ID: "inspect", Driver: DriverAgent, Provider: "codex", Model: "m", Prompt: "p",
+		Grants: []string{string(GrantIntrospect)}, Gate: Gate{Routes: []Route{{To: "done"}}},
+	}}}
+	got := RunPlacementFindings(shared, computerA, callsFor(project))
+	if len(got) != 1 || !strings.Contains(got[0].Message, `phase "inspect" declares grants`) {
+		t.Fatalf("the shadowing project workflow's grants = %+v, want one finding", got)
+	}
+}
+
 // A placed call edge refuses a grant in any workflow its child calls on
 // with the same default, not only in the child itself.
 func TestValidatePlacementFollowsTheCallEdgeThroughGrandchildren(t *testing.T) {

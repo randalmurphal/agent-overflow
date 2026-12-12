@@ -1084,7 +1084,7 @@ func TestCallResolutionReadsEditedPromptsPerInvocation(t *testing.T) {
 		configRoot: configRoot,
 		profiles:   workflowProfileSource{store: database, configRoot: configRoot},
 	}
-	first, err := source.ResolveCall(context.Background(), projectRow.ID, "campaign")
+	first, err := source.ResolveCall(context.Background(), projectRow.ID, "campaign", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1096,7 +1096,7 @@ func TestCallResolutionReadsEditedPromptsPerInvocation(t *testing.T) {
 	// re-registered — the file on disk is the whole mechanism.
 	writePromptFile(t, configRoot, "wave.md", "second wave instructions {{goal}}")
 
-	second, err := source.ResolveCall(context.Background(), projectRow.ID, "campaign")
+	second, err := source.ResolveCall(context.Background(), projectRow.ID, "campaign", "")
 	if err != nil {
 		t.Fatal(err)
 	}

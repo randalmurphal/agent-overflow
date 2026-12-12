@@ -154,33 +154,45 @@ func (s workflowDefinitionSource) Resolve(ctx context.Context, item store.WorkIt
 	if err != nil {
 		return engine.ResolvedDefinition{}, fmt.Errorf("workflow definition %q: %w", item.WorkflowID, err)
 	}
-	return s.resolve(ctx, item.ProjectID, item.WorkflowID, def.Scope(item.WorkflowScope), workflowStartChoices{
-		Computer: item.Computer, ModelOverrides: overrides,
-	})
+	loaded, err := s.load(item.ProjectID, item.WorkflowID, def.Scope(item.WorkflowScope))
+	if err != nil {
+		return engine.ResolvedDefinition{}, err
+	}
+	return s.prepare(ctx, item.ProjectID, loaded, workflowStartChoices{Computer: item.Computer, ModelOverrides: overrides})
 }
 
 // ResolveCall freezes a call phase's target at call time. The scope is not
 // supplied: a call names a static id and resolution follows §8 precedence
 // (project scope wins over shared), exactly as a run start by id would.
-func (s workflowDefinitionSource) ResolveCall(ctx context.Context, projectID, workflowID string) (engine.ResolvedDefinition, error) {
-	return s.resolve(ctx, projectID, workflowID, "", workflowStartChoices{})
+// computer is the placement default the edge passes on; a child it would put
+// granted work on another computer is refused here, before the child exists.
+// The caller's model overrides are its own turns' and never reach the child.
+func (s workflowDefinitionSource) ResolveCall(ctx context.Context, projectID, workflowID, computer string) (engine.ResolvedDefinition, error) {
+	loaded, err := s.load(projectID, workflowID, "")
+	if err != nil {
+		return engine.ResolvedDefinition{}, err
+	}
+	return s.prepare(ctx, projectID, loaded, workflowStartChoices{Computer: computer})
 }
 
-// resolve is the one path a definition becomes runnable through: resolve by
-// scope (or by §8 precedence), apply the run's model overrides, dry-run it
-// including its whole call graph, refuse a placement that would put a granted
-// element on another computer, derive the workspace need with call edges
-// propagated, and inline prompts. A call edge's child is resolved with no
-// choices: its placement default is checked at the edge, and overrides
-// target the started run's own turns only.
-func (s workflowDefinitionSource) resolve(ctx context.Context, projectID, workflowID string, scope def.Scope, choices workflowStartChoices) (engine.ResolvedDefinition, error) {
+// loadedWorkflow is one read of a workflow definition from disk and the
+// resolver its call edges resolve through. A run start loads it once and
+// takes it through profile resolution, validation and the freeze, so no step
+// judges a different read than another.
+type loadedWorkflow struct {
+	resolved def.ResolvedWorkflow
+	calls    def.CallResolver
+}
+
+// load reads a workflow by scope, or by §8 precedence when scope is empty.
+func (s workflowDefinitionSource) load(projectID, workflowID string, scope def.Scope) (loadedWorkflow, error) {
 	projectRow, err := s.store.GetProject(projectID)
 	if err != nil {
-		return engine.ResolvedDefinition{}, fmt.Errorf("workflow definition: load project %q: %w", projectID, err)
+		return loadedWorkflow{}, fmt.Errorf("workflow definition: load project %q: %w", projectID, err)
 	}
 	calls, err := catalog.NewCallResolver(s.configRoot, projectRow.Slug)
 	if err != nil {
-		return engine.ResolvedDefinition{}, err
+		return loadedWorkflow{}, err
 	}
 	var resolved def.ResolvedWorkflow
 	if scope == "" {
@@ -189,8 +201,20 @@ func (s workflowDefinitionSource) resolve(ctx context.Context, projectID, workfl
 		resolved, err = catalog.ResolveWorkflow(s.configRoot, projectRow.Slug, workflowID, scope)
 	}
 	if err != nil {
-		return engine.ResolvedDefinition{}, err
+		return loadedWorkflow{}, err
 	}
+	return loadedWorkflow{resolved: resolved, calls: calls}, nil
+}
+
+// prepare is the one path a loaded definition becomes runnable through:
+// apply the run's model overrides, dry-run it including its whole call
+// graph, refuse a placement that would put a granted element on another
+// computer, derive the workspace need with call edges propagated, and inline
+// prompts.
+func (s workflowDefinitionSource) prepare(ctx context.Context, projectID string, loaded loadedWorkflow, choices workflowStartChoices) (engine.ResolvedDefinition, error) {
+	resolved := loaded.resolved
+	workflowID := resolved.Workflow.ID
+	var err error
 	if resolved.Workflow, err = def.ApplyModelOverrides(resolved.Workflow, choices.ModelOverrides); err != nil {
 		return engine.ResolvedDefinition{}, fmt.Errorf("workflow definition %q: model overrides: %w", workflowID, err)
 	}
@@ -198,8 +222,8 @@ func (s workflowDefinitionSource) resolve(ctx context.Context, projectID, workfl
 	if err != nil {
 		return engine.ResolvedDefinition{}, err
 	}
-	validation := def.Validate(resolved, bindings, calls)
-	validation.Findings = append(validation.Findings, def.RunPlacementFindings(resolved.Workflow, choices.Computer, calls)...)
+	validation := def.Validate(resolved, bindings, loaded.calls)
+	validation.Findings = append(validation.Findings, def.RunPlacementFindings(resolved.Workflow, choices.Computer, loaded.calls)...)
 	if !validation.Valid() {
 		messages := make([]string, 0, len(validation.Findings))
 		for _, finding := range validation.Findings {
@@ -207,7 +231,7 @@ func (s workflowDefinitionSource) resolve(ctx context.Context, projectID, workfl
 		}
 		return engine.ResolvedDefinition{}, fmt.Errorf("workflow definition %q is invalid: %s", workflowID, strings.Join(messages, "; "))
 	}
-	need, err := def.PropagatedWorkspaceNeed(resolved.Workflow, calls)
+	need, err := def.PropagatedWorkspaceNeed(resolved.Workflow, loaded.calls)
 	if err != nil {
 		return engine.ResolvedDefinition{}, fmt.Errorf("workflow definition %q workspace need: %w", workflowID, err)
 	}
@@ -342,16 +366,18 @@ func (a *App) WorkflowScheduleResume(ctx context.Context, itemID, at string) (st
 //
 //ao:scope threads:autonomy
 func (a *App) WorkflowStartRun(projectID, workflowID, workflowScope, goal string, seeds json.RawMessage, budget *profile.Budget, baseBranch string, stepMode bool) (store.WorkItem, error) {
-	return a.startWorkflowRun(projectID, workflowID, workflowScope, goal, seeds, budget, baseBranch, stepMode, "manual", "", workflowStartChoices{})
+	return a.startWorkflowRun(projectID, workflowID, workflowScope, goal, seeds, budget, baseBranch, stepMode, "manual", "", nil, workflowStartChoices{})
 }
 
-// startWorkflowRun starts one run. choices are already resolved
-// (resolveWorkflowStartComputer, resolveWorkflowProfiles): a paired
-// computer's ID and the overrides keyed by target. The definition is
-// resolved with them before anything persists, so a placement that would
-// put grants on another computer, or an override the definition no longer
-// accepts, refuses the start.
-func (a *App) startWorkflowRun(projectID, workflowID, workflowScope, goal string, seeds json.RawMessage, budget *profile.Budget, baseBranch string, stepMode bool, source, sourceRef string, choices workflowStartChoices) (store.WorkItem, error) {
+// startWorkflowRun starts one run. loaded is the definition the caller
+// already read for this workflow and scope, or nil to read it here; either
+// way that one read is validated and frozen, so the run starts on the
+// definition its start was judged against. choices are already resolved
+// (resolveWorkflowStartComputer, resolveWorkflowProfiles) against that read:
+// a paired computer's ID and the overrides keyed by target. They are applied
+// and checked before anything persists, so a placement that would put grants
+// on another computer refuses the start.
+func (a *App) startWorkflowRun(projectID, workflowID, workflowScope, goal string, seeds json.RawMessage, budget *profile.Budget, baseBranch string, stepMode bool, source, sourceRef string, loaded *loadedWorkflow, choices workflowStartChoices) (store.WorkItem, error) {
 	workflowEngine, err := a.requireWorkflowEngine()
 	if err != nil {
 		return store.WorkItem{}, err
@@ -408,10 +434,17 @@ func (a *App) startWorkflowRun(projectID, workflowID, workflowScope, goal string
 	if err != nil {
 		return store.WorkItem{}, fmt.Errorf("start workflow run: %w", err)
 	}
-	resolved, err := definitions.Resolve(a.lifeCtx(), store.WorkItem{
-		ProjectID: projectID, WorkflowID: workflowID, WorkflowScope: string(scope),
-		Computer: choices.Computer, ModelOverrides: modelOverrides,
-	})
+	if loaded == nil {
+		read, err := definitions.load(projectID, workflowID, scope)
+		if err != nil {
+			return store.WorkItem{}, fmt.Errorf("start workflow run: %w", err)
+		}
+		loaded = &read
+	} else if loaded.resolved.Workflow.ID != workflowID || loaded.resolved.Scope != scope {
+		return store.WorkItem{}, fmt.Errorf("start workflow run: the definition read is %s workflow %q, not %s workflow %q",
+			loaded.resolved.Scope, loaded.resolved.Workflow.ID, scope, workflowID)
+	}
+	resolved, err := definitions.prepare(a.lifeCtx(), projectID, *loaded, choices)
 	if err != nil {
 		return store.WorkItem{}, fmt.Errorf("start workflow run: %w", err)
 	}
@@ -441,7 +474,7 @@ func (a *App) startWorkflowRun(projectID, workflowID, workflowScope, goal string
 		Computer: choices.Computer, ModelOverrides: modelOverrides,
 		CreatedAt: time.Now().UnixMilli(),
 	}
-	if err := workflowEngine.StartItemDetachedStarts(item); err != nil {
+	if err := workflowEngine.StartItemDetachedStarts(item, &resolved); err != nil {
 		return store.WorkItem{}, err
 	}
 	return a.store.GetWorkItem(item.ID)

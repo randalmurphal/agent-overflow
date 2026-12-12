@@ -101,7 +101,7 @@ const workItemSummaryListColumns = `w.id, w.project_id, w.goal, w.workflow_id, w
 '', w.state, w.reason, '', w.step_mode, w.worktree_path,
 w.branch, w.base_branch, '', w.source, w.source_ref, w.triage_thread_id, w.origin_thread_id,
 w.disposition, '', w.parent_item_id, w.parent_phase_id, w.parent_unit_id, w.parent_attempt, w.call_depth,
-w.soft_stop, w.created_at, w.started_at, w.ended_at, w.computer, w.model_overrides`
+w.soft_stop, w.created_at, w.started_at, w.ended_at, w.computer, ''`
 
 // The list projection's "phase N of M": WHERE the run is, in its frozen
 // definition's declared order.
@@ -465,7 +465,8 @@ func (s *Store) ListWorkItems(filter WorkItemListFilter) ([]WorkItem, error) {
 }
 
 // ListWorkItemSummaries returns matching items without loading snapshot,
-// seeds, or budget payloads. GetWorkItem is the detail path for those fields.
+// seeds, budget, digest or model override payloads. GetWorkItem is the detail
+// path for those fields.
 func (s *Store) ListWorkItemSummaries(filter WorkItemListFilter) ([]WorkItem, error) {
 	return s.listWorkItems(filter, workItemSummaryListColumns, true)
 }

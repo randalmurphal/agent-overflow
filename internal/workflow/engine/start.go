@@ -15,8 +15,8 @@ import (
 // between validation and admission parks a visible run record rather than
 // vanishing.
 //
-// `resolved` is the definition a call phase already froze for its child; a
-// root start passes nil and resolves here. Passing it through means one
+// `resolved` is the definition a call phase already froze for its child, or
+// the one a root's starter resolved and validated; nil resolves here. Passing it through means one
 // invocation resolves the child exactly once, so the definition the parent
 // validated is the definition the child runs.
 func (e *Engine) startNewItem(item store.WorkItem, resolved *ResolvedDefinition) error {

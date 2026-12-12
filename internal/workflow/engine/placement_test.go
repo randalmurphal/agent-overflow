@@ -62,6 +62,11 @@ func TestCallEdgeFreezesItsPlacementOnTheChild(t *testing.T) {
 	if run.Computer != placedComputer {
 		t.Fatalf("child run computer = %q, want the call edge's", run.Computer)
 	}
+	// The definition source is asked about the child under that placement,
+	// so it can refuse a child the placement would put granted work into.
+	if got := h.definitions.callComputersFor("child"); len(got) != 1 || got[0] != placedComputer {
+		t.Fatalf("call-time resolution placements = %v, want [%s]", got, placedComputer)
+	}
 	if start := h.runner.lastStartFor(t, run.ID); start.Computer != placedComputer {
 		t.Fatalf("child phase computer = %q, want the inherited default", start.Computer)
 	}
@@ -89,6 +94,28 @@ func TestCallUnitPassesItsPlacementToItsChild(t *testing.T) {
 	}
 	if children[0].Computer != placedComputer {
 		t.Fatalf("unit call child computer = %q, want the unit's", children[0].Computer)
+	}
+	if got := h.definitions.callComputersFor("child"); len(got) != 1 || got[0] != placedComputer {
+		t.Fatalf("call-time resolution placements = %v, want [%s]", got, placedComputer)
+	}
+}
+
+// A root started with the definition its starter resolved freezes that
+// definition and does not resolve it again, so a disk edit between the
+// starter's checks and the freeze cannot change what runs.
+func TestARootStartFreezesTheDefinitionItWasGiven(t *testing.T) {
+	onDisk := def.Workflow{ID: "flow", Phases: []def.Phase{agentPhase("disk", nil, []def.Route{{To: "done"}})}}
+	given := def.Workflow{ID: "flow", Phases: []def.Phase{agentPhase("given", nil, []def.Route{{To: "done"}})}}
+	h := newHarness(t, Config{}, map[string]def.Workflow{"flow": onDisk}, []string{"project"}, nil)
+	item := testItem("item", "project", "flow", 0)
+	if err := h.engine.StartItemDetachedStarts(item, &ResolvedDefinition{Workflow: given}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if start := h.runner.lastStartFor(t, item.ID); start.Key.PhaseID != "given" {
+		t.Fatalf("the run entered %q, want the given definition's first phase", start.Key.PhaseID)
 	}
 }
 

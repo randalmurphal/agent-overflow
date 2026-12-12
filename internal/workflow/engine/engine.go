@@ -242,9 +242,11 @@ func (e *Engine) StartItem(item store.WorkItem) error {
 
 // StartItemDetachedStarts validates and persists synchronously, but does not
 // attach runner provisioning futures to the caller's response. Async startup
-// failures still park the item and emit workflow:error.
-func (e *Engine) StartItemDetachedStarts(item store.WorkItem) error {
-	return e.request(startCommand{item: item})
+// failures still park the item and emit workflow:error. resolved is the
+// definition the starter validated, frozen as it is so the run starts on the
+// definition its start was judged against; nil resolves it here.
+func (e *Engine) StartItemDetachedStarts(item store.WorkItem, resolved *ResolvedDefinition) error {
+	return e.request(startCommand{item: item, resolved: resolved})
 }
 
 // Pause toggles the global kill switch. While paused no phase starts anywhere;

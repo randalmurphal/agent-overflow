@@ -3,7 +3,6 @@ package app
 import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
-	"agent-overflow/internal/workflow/catalog"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflow/memory"
@@ -1058,10 +1057,11 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
-	resolved, err := a.resolveAgentWorkflow(scope, input.WorkflowID, input.Scope)
+	loaded, err := a.resolveAgentWorkflow(scope, input.WorkflowID, input.Scope)
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
+	resolved := loaded.resolved
 	seedValues, seeds, err := decodeWorkflowSeeds(input.Seeds)
 	if err != nil {
 		return WorkflowAgentStartResult{}, fmt.Errorf("start workflow run: %w", err)
@@ -1074,14 +1074,21 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 		goal = strings.TrimSpace(resolved.Workflow.Name)
 	}
 	baseBranch := strings.TrimSpace(input.BaseBranch)
+	// The start's identity is resolved from this computer's own state only:
+	// the computer against its pairings, each profile against the roster.
+	// What a profile runs is a catalog read that can reach another computer,
+	// so it happens only once the start is known to be new: a phase replaying
+	// its start finds its run while that computer is offline, and after a
+	// family gained a newer model.
 	var choices workflowStartChoices
 	if choices.Computer, err = a.resolveWorkflowStartComputer(ctx, input.Computer); err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
-	if choices.ModelOverrides, err = a.resolveWorkflowProfiles(ctx, scope.ThreadID, resolved.Workflow, choices.Computer, input.Profiles); err != nil {
+	profileChoices, err := a.chooseWorkflowProfiles(ctx, resolved.Workflow, input.Profiles)
+	if err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
-	hash, err := effectPayloadHash(workflowStartEffectArgs(resolved, goal, seedValues, baseBranch, input.StepMode, choices))
+	hash, err := effectPayloadHash(workflowStartEffectArgs(resolved, goal, seedValues, baseBranch, input.StepMode, choices.Computer, profileChoices))
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
@@ -1103,6 +1110,9 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 		return WorkflowAgentStartResult{}, err
 	}
 	defer done()
+	if choices.ModelOverrides, err = a.resolveWorkflowProfiles(ctx, scope.ThreadID, choices.Computer, profileChoices); err != nil {
+		return WorkflowAgentStartResult{}, err
+	}
 	sourceRef := ""
 	if scope.IsPhase() {
 		sourceRef = phaseSourceRef(scope, hash)
@@ -1110,7 +1120,7 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 	item, err := a.startWorkflowRun(
 		scope.ProjectID, resolved.Workflow.ID, string(resolved.Scope), goal, seeds,
 		(*profile.Budget)(nil), baseBranch, input.StepMode || resolved.Workflow.DefaultStepMode,
-		workflowSourceAgent, sourceRef, choices,
+		workflowSourceAgent, sourceRef, &loaded, choices,
 	)
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
@@ -1142,21 +1152,28 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 }
 
 // workflowStartEffectArgs is what a run start's effect hash covers. The
-// resolved choices, not the references that named them, are part of the
-// start's identity: a computer named by its name and by its ID is one start,
-// and so is a profile that resolves to the same model. Each choice key is
+// choices enter it as this computer resolves them without asking another:
+// the computer's ID, so naming it by name or by ID is one start, and each
+// target's profile by its roster name, so case does not matter. The models a
+// profile resolves to are not part of it: they are a catalog's answer, which
+// changes as a family gains a model and cannot be read while a computer is
+// offline, and a replay must find its run either way. Each choice key is
 // present only when set, so a start without them hashes as it always has and
 // a phase re-entered across an upgrade still finds the run it started.
-func workflowStartEffectArgs(resolved def.ResolvedWorkflow, goal string, seeds map[string]any, baseBranch string, stepMode bool, choices workflowStartChoices) map[string]any {
+func workflowStartEffectArgs(resolved def.ResolvedWorkflow, goal string, seeds map[string]any, baseBranch string, stepMode bool, computer string, profiles []workflowProfileChoice) map[string]any {
 	args := map[string]any{
 		"workflow": resolved.Workflow.ID, "scope": string(resolved.Scope), "goal": goal,
 		"seeds": seeds, "baseBranch": baseBranch, "stepMode": stepMode,
 	}
-	if choices.Computer != "" {
-		args["computer"] = choices.Computer
+	if computer != "" {
+		args["computer"] = computer
 	}
-	if len(choices.ModelOverrides) > 0 {
-		args["modelOverrides"] = choices.ModelOverrides
+	if len(profiles) > 0 {
+		names := make(map[string]string, len(profiles))
+		for _, choice := range profiles {
+			names[choice.target] = choice.profile.Name
+		}
+		args["profiles"] = names
 	}
 	return args
 }
@@ -1190,31 +1207,21 @@ func (a *App) priorStartedRun(scope transport.CallerScope, hash string) (store.W
 	return a.store.GetWorkItemBySourceRef(workflowSourceAgent, phaseSourceRef(scope, hash))
 }
 
-// resolveAgentWorkflow resolves the id the caller named, honouring an explicit
-// scope and otherwise §8 precedence. Resolving here — rather than letting the
-// start path do it — is what lets the effect hash and the run row agree on which
-// definition was meant.
-func (a *App) resolveAgentWorkflow(scope transport.CallerScope, workflowID, workflowScope string) (def.ResolvedWorkflow, error) {
+// resolveAgentWorkflow reads the workflow the caller named, honouring an
+// explicit scope and otherwise §8 precedence. This one read is what the
+// effect hash, the profile choices, validation and the run's frozen
+// definition all judge, so none of them can see a different file.
+func (a *App) resolveAgentWorkflow(scope transport.CallerScope, workflowID, workflowScope string) (loadedWorkflow, error) {
 	workflowID = strings.TrimSpace(workflowID)
 	if workflowID == "" {
-		return def.ResolvedWorkflow{}, fmt.Errorf("workflow id is required")
-	}
-	projectRow, err := a.store.GetProject(scope.ProjectID)
-	if err != nil {
-		return def.ResolvedWorkflow{}, err
+		return loadedWorkflow{}, fmt.Errorf("workflow id is required")
 	}
 	declared := def.Scope(strings.TrimSpace(workflowScope))
-	if declared != "" {
-		if declared != def.ScopeProject && declared != def.ScopeShared {
-			return def.ResolvedWorkflow{}, fmt.Errorf("scope must be project or shared")
-		}
-		return catalog.ResolveWorkflow(a.workflowDataRoot(), projectRow.Slug, workflowID, declared)
+	if declared != "" && declared != def.ScopeProject && declared != def.ScopeShared {
+		return loadedWorkflow{}, fmt.Errorf("scope must be project or shared")
 	}
-	calls, err := catalog.NewCallResolver(a.workflowDataRoot(), projectRow.Slug)
-	if err != nil {
-		return def.ResolvedWorkflow{}, err
-	}
-	return calls.ResolveCall(workflowID)
+	_, definitions := a.workflowSources()
+	return definitions.load(scope.ProjectID, workflowID, declared)
 }
 
 // workflowAgentListRuns is run_list, scoped to the caller's project.

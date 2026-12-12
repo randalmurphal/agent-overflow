@@ -25,15 +25,19 @@ type fakeDefinitions struct {
 	// a child was resolved fresh per invocation rather than reusing the parent's
 	// frozen snapshot.
 	callResolves []string
+	// callComputers is the placement default each call-time resolution was
+	// asked about, in the same order.
+	callComputers []string
 }
 
 func (f *fakeDefinitions) Resolve(_ context.Context, item store.WorkItem) (ResolvedDefinition, error) {
 	return f.resolve(item.WorkflowID)
 }
 
-func (f *fakeDefinitions) ResolveCall(_ context.Context, _ string, workflowID string) (ResolvedDefinition, error) {
+func (f *fakeDefinitions) ResolveCall(_ context.Context, _ string, workflowID, computer string) (ResolvedDefinition, error) {
 	f.mu.Lock()
 	f.callResolves = append(f.callResolves, workflowID)
+	f.callComputers = append(f.callComputers, computer)
 	f.mu.Unlock()
 	return f.resolve(workflowID)
 }
@@ -64,6 +68,20 @@ func (f *fakeDefinitions) edit(workflowID string, workflow def.Workflow) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.workflows[workflowID] = workflow
+}
+
+// callComputersFor is the placement default each call-time resolution of
+// workflowID was asked about.
+func (f *fakeDefinitions) callComputersFor(workflowID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for index, resolved := range f.callResolves {
+		if resolved == workflowID {
+			out = append(out, f.callComputers[index])
+		}
+	}
+	return out
 }
 
 func (f *fakeDefinitions) callResolveCount(workflowID string) int {

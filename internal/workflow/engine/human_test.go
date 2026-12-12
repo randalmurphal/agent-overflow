@@ -381,7 +381,7 @@ func TestTakeOverParkedRefusesARunningItem(t *testing.T) {
 	release := sync.OnceFunc(func() { close(gate) })
 	t.Cleanup(release)
 	h.runner.startWait[item.ID] = gate
-	if err := h.engine.StartItemDetachedStarts(item); err != nil {
+	if err := h.engine.StartItemDetachedStarts(item, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.engine.TakeOverParked(item.ID); !errors.Is(err, ErrRunActive) {

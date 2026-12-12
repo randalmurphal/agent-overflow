@@ -1130,7 +1130,9 @@ never a fallback.
   placement default under every phase, unit, join and call edge that names
   none of its own (placement, §9). A placement that would put a granted
   phase of the run, or of a workflow it calls through an edge with no
-  `computer:`, on another computer is refused.
+  `computer:`, on another computer is refused at the start, and again when a
+  call edge resolves its child, so a child that gained a grant since is
+  refused before it exists.
 - `profiles` maps targets to Agent Roster profile names (case-insensitive):
   `<phase>` for a single-shape agent phase, `<phase>/<unit>` for a static
   fan-out unit, `<phase>/unit` for a dynamic fan-out's template and
@@ -1142,7 +1144,8 @@ never a fallback.
   provider, model and effort: access, grants, capabilities, MCP servers,
   prompt and placement stay as declared. The resolved models are kept on the
   run (`work_items.model_overrides`) and reapplied whenever the run re-reads
-  its definition, so a refresh keeps them.
+  its definition, so a refresh keeps them. The start validates and freezes
+  the one read of the definition its profiles were resolved against.
 
 ### Workflow scope and the project profile
 
