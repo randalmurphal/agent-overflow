@@ -64,6 +64,17 @@ func (st *threadState) enterPostsTurnLocked(turnIndex int, providerTurn string) 
 	return true
 }
 
+// UnsavedPostsTurnSummary is the entry of a posts turn whose earlier rows
+// the store refused to fold into its activity (stampPostsTurnRows).
+const UnsavedPostsTurnSummary = "The app could not fold this turn's earlier text into its activity, so it may show as messages."
+
+// unsavedPostsTurnRow is the observer's entry for turnIndex's failed raise:
+// one per turn, which a raise of the turn that succeeds withdraws.
+func unsavedPostsTurnRow(threadID string, turnIndex int) UnsavedRow {
+	return UnsavedRow{ThreadID: threadID, ItemID: fmt.Sprintf("posts-turn:%s:%d", threadID, turnIndex),
+		Severity: UnsavedSeverityWarning, Summary: UnsavedPostsTurnSummary}
+}
+
 // stampPostsTurnRows raises the top-level rows turnIndex held when it
 // entered posts mode to store.PostsTurn, and emits each changed row. A row
 // written after the turn entered posts mode stands in it from its own write
@@ -72,10 +83,23 @@ func (st *threadState) enterPostsTurnLocked(turnIndex int, providerTurn string) 
 // its session starts when the send starts it; a queued echo's row is
 // committed before its turn opens; a direct send drained into a running
 // turn opens its turn without a confirmation write.
+//
+// A failed write is reported where the person sees it, as any failed write
+// of a provider report is (providerWriteFailed, the unsaved-rows surface):
+// the turn's earlier rows stay ordinary and can show as messages. A later
+// raise of the same turn that succeeds, with rows to raise or none,
+// withdraws the entry.
 func (r *Router) stampPostsTurnRows(threadID string, turnIndex int) error {
 	rows, err := r.store.RaiseTurnPosts(threadID, turnIndex, time.Now().UnixMilli())
 	if err != nil {
-		return fmt.Errorf("triage: mark posts turn %s/%d: %w", threadID, turnIndex, err)
+		what := fmt.Sprintf("mark posts turn %s/%d", threadID, turnIndex)
+		if told := r.providerWriteFailed(threadID, what, err); !told && r.unsavedRows != nil {
+			r.unsavedRows.RowRefused(unsavedPostsTurnRow(threadID, turnIndex), err)
+		}
+		return fmt.Errorf("triage: %s: %w", what, err)
+	}
+	if r.unsavedRows != nil {
+		r.unsavedRows.RowSaved(unsavedPostsTurnRow(threadID, turnIndex))
 	}
 	for _, row := range rows {
 		r.emitItemUpsert(row)

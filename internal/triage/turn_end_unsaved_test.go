@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
 )
 
 // A turn's end the store refuses reaches the user as one error entry per
@@ -305,5 +306,92 @@ func TestALateSavedReportDoesNotWithdrawANewerUnsavedEnd(t *testing.T) {
 	observer.mu.Unlock()
 	if len(outcomes) != 2 || outcomes[0] != "saved" || outcomes[1] != "refused" {
 		t.Fatalf("turn end outcomes reached the observer as %q, want the save and then the refusal that followed it", outcomes)
+	}
+}
+
+// A posts turn whose earlier rows the store refuses to fold into its
+// activity tells the person on the unsaved-rows surface, once per turn;
+// an ordinary turn folds nothing and reports nothing.
+func TestAPostsTurnWhoseRowsCannotFoldReachesTheUser(t *testing.T) {
+	for name, posts := range map[string]bool{"a posts turn": true, "an ordinary turn": false} {
+		t.Run(name, func(t *testing.T) {
+			router, st, raw, recorder, _ := newUnsavedRowRouter(t)
+			if err := st.InsertItem(store.Item{ID: "ask", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user",
+				Summary: "fix it", Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := raw.Exec(`CREATE TRIGGER refuse_posts BEFORE UPDATE OF posts ON items BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`); err != nil {
+				t.Fatal(err)
+			}
+			router.MarkThreadActive("t1", "s")
+			if posts {
+				router.AdmitPostsSession("t1", "s")
+			}
+			err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", SessionToken: "s", TurnIndex: 1, Timestamp: time.Now()})
+			var reports []unsavedRowReport
+			for _, report := range recorder.snapshot() {
+				if strings.HasPrefix(report.row.ItemID, "posts-turn:") {
+					reports = append(reports, report)
+				}
+			}
+			if !posts {
+				if err != nil || len(reports) != 0 || len(recorder.savedRows()) != 0 {
+					t.Fatalf("an ordinary turn's start: %v, reports %+v, saved %+v; want none", err, reports, recorder.savedRows())
+				}
+				return
+			}
+			want := UnsavedRow{ThreadID: "t1", ItemID: "posts-turn:t1:1", Severity: UnsavedSeverityWarning, Summary: UnsavedPostsTurnSummary}
+			if len(reports) != 1 || reports[0].row != want || reports[0].err == nil || !strings.Contains(reports[0].err.Error(), "database or disk is full") {
+				t.Fatalf("reports %+v, want one %+v with the write failure", reports, want)
+			}
+			if err == nil {
+				t.Fatal("the turn start returned no error for the failed fold")
+			}
+		})
+	}
+}
+
+// A raise a queued echo's turn opening could not write is reported, and
+// the same turn's start whose raise succeeds withdraws the entry by the
+// same identity, whether it raised the rows or found none left to raise.
+func TestAPostsTurnsFailedFoldIsWithdrawnWhenItsRaiseSucceeds(t *testing.T) {
+	for name, rowLeft := range map[string]bool{"rows to raise": true, "nothing to raise": false} {
+		t.Run(name, func(t *testing.T) {
+			router, st, raw, recorder, _ := newUnsavedRowRouter(t)
+			if err := st.InsertItem(store.Item{ID: "ask", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user",
+				Summary: "fix it", Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := raw.Exec(`CREATE TRIGGER refuse_posts BEFORE UPDATE OF posts ON items BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`); err != nil {
+				t.Fatal(err)
+			}
+			router.MarkThreadActive("t1", "s")
+			router.AdmitPostsSession("t1", "s")
+			router.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+			want := unsavedPostsTurnRow("t1", 1)
+			if reports := recorder.snapshot(); len(reports) != 1 || reports[0].row != want {
+				t.Fatalf("the echo's failed raise reported %+v, want %+v", reports, want)
+			}
+			if saved := recorder.savedRows(); len(saved) != 0 {
+				t.Fatalf("a failed raise reported saved: %+v", saved)
+			}
+
+			if _, err := raw.Exec(`DROP TRIGGER refuse_posts`); err != nil {
+				t.Fatal(err)
+			}
+			if !rowLeft {
+				if _, err := raw.Exec(`DELETE FROM items WHERE thread_id = 't1' AND id = 'ask'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			startTurnOf(t, router, "t1", "s", 1)
+			if saved := recorder.savedRows(); len(saved) != 1 || saved[0] != want {
+				t.Fatalf("the raise that succeeded reported saved %+v, want %+v", saved, want)
+			}
+			row, found, err := st.GetThreadItem("t1", "ask")
+			if err != nil || found != rowLeft || (rowLeft && row.Posts != store.PostsTurn) {
+				t.Fatalf("the turn's row = %+v, %v, %v; want it raised when it is there", row, found, err)
+			}
+		})
 	}
 }
