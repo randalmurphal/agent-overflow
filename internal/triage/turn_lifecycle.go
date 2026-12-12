@@ -1710,6 +1710,9 @@ const (
 func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToken string, cut, soft bool) (claim settlementClaim, stop waitingStop, owed bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// A posts turn is claimed only once the posts admitted into it are
+	// written or have failed, so what classifies the turn counts them.
+	r.waitPostsPublishedLocked(threadID, turnIndex)
 	if r.frameRetiredLocked(threadID, sessionToken) {
 		return settlementRetired, waitingStop{}, false
 	}

@@ -19,6 +19,7 @@ var wholeRowWritesWithoutPostsMark = map[string]string{
 	"ListFirstChildWireAnchors": "reads: it lists rows by a child's position and writes nothing",
 	"PlaceUserItemsAfterBoundary": "places a confirmed message in its turn; commitUserConfirmation passes the " +
 		"turn's posts value, which the placement writes (TestPostsTurnPlacedWakeIsMarked)",
+	"InsertPost": "writes only a row at PostsPost, which it checks (TestInsertPostRefusesWhatIsNotAPost)",
 }
 
 // TestWholeRowWritesMarkPostsRows holds the posts column's write rule: a

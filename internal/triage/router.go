@@ -93,6 +93,18 @@ type Router struct {
 	// the window in which the turn has ended on the wire and not in the
 	// store. Read under mu. Nil in production.
 	turnSettleGate func(threadID string)
+	// postWriteGate is a test-only hook (same-package tests set it under
+	// mu) called by PublishPost after it admitted a post and before it
+	// writes it: the window the settlement claim waits out
+	// (waitPostsPublishedLocked). Nil in production.
+	postWriteGate func(threadID string)
+	// postsClaimWaitHook is a test-only hook (same-package tests set it
+	// under mu) called, holding mu, each time a settlement claim is about
+	// to wait for a post in flight. Nil in production.
+	postsClaimWaitHook func(threadID string)
+	// postsPublished is broadcast on mu whenever a post admitted into a
+	// posts turn is written or has failed (PublishPost).
+	postsPublished *sync.Cond
 	// delays holds the router's debounce and throttle intervals, the
 	// production values from NewRouter. A same-package test lengthens
 	// one so its timer cannot fire inside a window that asserts what a
@@ -412,6 +424,7 @@ func NewRouter(cfg RouterConfig) *Router {
 			backgroundWakeHandoff: defaultBackgroundWakeHandoffDelay,
 		},
 	}
+	r.postsPublished = sync.NewCond(&r.mu)
 	if r.announcer == nil {
 		r.announcer = NewThreadAnnouncer(
 			func(threadID string) (store.Thread, error) { return r.store.GetThread(threadID) },

@@ -90,6 +90,14 @@ type postsTurn struct {
 	// providerTurn is the provider's id of the turn as its start named it
 	// (Codex); empty when the provider names none (enterPostsTurnLocked).
 	providerTurn string
+	// committed counts the posts written into the turn (PublishPost), and
+	// publishing the posts admitted into it whose write has not ended:
+	// the turn's settlement claim waits for it to reach zero
+	// (waitPostsPublishedLocked).
+	committed, publishing int
+	// quiet is true once the main agent ended the turn quietly
+	// (EndTurnQuiet).
+	quiet bool
 	// outputToolUses are the output tool calls (a post, a quiet end) the
 	// stream opened in the turn, by tool call id: true for the main
 	// agent's, false for a subagent's (notePostsToolUse). The turn's
@@ -98,9 +106,9 @@ type postsTurn struct {
 }
 
 // outputResolved reports whether the turn showed the person a post or ended
-// quiet. thread_post and thread_quiet do not exist yet, so no turn has.
+// quiet.
 func (pt *postsTurn) outputResolved() bool {
-	return false
+	return pt.committed > 0 || pt.quiet
 }
 
 // DecideTurnEnd answers a posts session's turn-end check: true when the
