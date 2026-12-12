@@ -15,11 +15,13 @@ import (
 // between validation and admission parks a visible run record rather than
 // vanishing.
 //
-// `resolved` is the definition a call phase already froze for its child; a
-// root start passes nil and resolves here. Passing it through means one
+// `resolved` is the definition a call phase already froze for its child, or
+// the one a root's starter resolved and validated; nil resolves here.
+// fromCall says the call path made the item, the one path that may set its
+// parent linkage; an intake start is refused one, whatever it resolved. Passing it through means one
 // invocation resolves the child exactly once, so the definition the parent
 // validated is the definition the child runs.
-func (e *Engine) startNewItem(item store.WorkItem, resolved *ResolvedDefinition) error {
+func (e *Engine) startNewItem(item store.WorkItem, resolved *ResolvedDefinition, fromCall bool) error {
 	if e.beginWork != nil {
 		release, err := e.beginWork(e.ctx)
 		if err != nil {
@@ -35,7 +37,7 @@ func (e *Engine) startNewItem(item store.WorkItem, resolved *ResolvedDefinition)
 		// child would be a second, silently-ignored one.
 		return fmt.Errorf("start item %q: only a root run carries a budget; it is enforced across the whole call tree", item.ID)
 	}
-	if resolved == nil && item.ParentItemID != "" {
+	if !fromCall && item.ParentItemID != "" {
 		// Child runs exist only because a call phase created them, and they carry
 		// a budget-free, workspace-inherited shape that only that path builds.
 		// Admitting one from outside would produce a run whose tree accounting is

@@ -25,7 +25,7 @@ func (s *Server) Instructions(caller Caller) string {
 
 	if has("run_start") {
 		paragraphs = append(paragraphs, fmt.Sprintf(
-			"Starting and waiting. `run_start` returns the run id immediately. Interactive runs wake your thread on rest (done/parked/failed), so do not poll. `wait_seconds` (max %d) on `run_start`/`run_status` waits for rest instead (timeout returns `backgrounded` with `notify`). `unknown` means the run started but could not be read back: do not retry. Duplicate phase starts return the first run with `skipped`.", caller.maxWaitSeconds()))
+			"Starting and waiting. `run_start` returns the run id immediately. Interactive runs wake your thread on rest (done/parked/failed), so do not poll. `wait_seconds` (max %d) on `run_start`/`run_status` waits for rest instead (timeout returns `backgrounded` with `notify`). `unknown` means the run started but could not be read back: do not retry. Duplicate phase starts return the first run with `skipped`. `profiles` targets: phase, phase/unit_id, phase/unit, phase/join.", caller.maxWaitSeconds()))
 	}
 	if has("run_status") {
 		paragraphs = append(paragraphs,

@@ -21,7 +21,10 @@ type initCommand struct{ reply chan response }
 type closeCommand struct{ reply chan response }
 type syncCommand struct{ reply chan response }
 type startCommand struct {
-	item          store.WorkItem
+	item store.WorkItem
+	// resolved is the definition the starter already resolved, or nil for
+	// the engine to resolve it.
+	resolved      *ResolvedDefinition
 	waitForStarts bool
 	reply         chan response
 }
@@ -348,7 +351,7 @@ func (e *Engine) loop() {
 			}
 			command.reply <- e.commandResponse(err)
 		case startCommand:
-			err = e.startNewItem(command.item, nil)
+			err = e.startNewItem(command.item, command.resolved, false)
 			if command.waitForStarts {
 				command.reply <- e.itemCommandResponse(command.item.ID, err)
 			} else {

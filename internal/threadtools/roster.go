@@ -326,8 +326,8 @@ func ApplicableNotes(notes []AgentNote, listed []ProfileOption) []string {
 	return out
 }
 
-// findProfile looks name up in the roster, without regard to case.
-func findProfile(roster Roster, name string) (AgentProfile, bool) {
+// FindProfile looks name up in the roster, without regard to case.
+func FindProfile(roster Roster, name string) (AgentProfile, bool) {
 	for _, profile := range roster.Profiles {
 		if strings.EqualFold(profile.Name, name) {
 			return profile, true
@@ -344,7 +344,7 @@ func (c *session) applyProfile(ctx context.Context, call *SpawnCall, name string
 	if err != nil {
 		return AgentProfile{}, err
 	}
-	profile, found := findProfile(roster, name)
+	profile, found := FindProfile(roster, name)
 	if !found {
 		names := make([]string, 0, len(roster.Profiles))
 		for _, profile := range roster.Profiles {

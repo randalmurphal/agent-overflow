@@ -1119,6 +1119,34 @@ attribute-based routing (type/labels → workflow).
 GitHub import), what you typed, the conversation context the agent shaped
 them from, the project profile.
 
+**Computer and profiles** are two optional `run_start` choices, resolved
+before the run exists so every refusal is a refused start, never a park and
+never a fallback.
+
+- `computer` places the whole run on a paired computer, named by ID or by a
+  unique name exactly as `thread_spawn`'s `computer_id` is read; empty or
+  `local` is this computer. An unknown, ambiguous or unpaired computer is
+  refused. The resolved ID is frozen as `work_items.computer`, the run's
+  placement default under every phase, unit, join and call edge that names
+  none of its own (placement, §9). A placement that would put a granted
+  phase of the run, or of a workflow it calls through an edge with no
+  `computer:`, on another computer is refused at the start, and again when a
+  call edge resolves its child, so a child that gained a grant since is
+  refused before it exists.
+- `profiles` maps targets to Agent Roster profile names (case-insensitive):
+  `<phase>` for a single-shape agent phase, `<phase>/<unit>` for a static
+  fan-out unit, `<phase>/unit` for a dynamic fan-out's template and
+  `<phase>/join` for a join. A target that names nothing, names a tool or call
+  element, or is ambiguous is refused. Each profile is resolved on the
+  computer its turn runs on, by the resolution `thread_spawn` uses, with the
+  turn's declared settings as what an empty profile setting inherits; an
+  unreachable computer is refused. The result replaces only the turn's
+  provider, model and effort: access, grants, capabilities, MCP servers,
+  prompt and placement stay as declared. The resolved models are kept on the
+  run (`work_items.model_overrides`) and reapplied whenever the run re-reads
+  its definition, so a refresh keeps them. The start validates and freezes
+  the one read of the definition its profiles were resolved against.
+
 ### Workflow scope and the project profile
 
 **Definitions live in app-managed directories (shared plus per-project),
@@ -1320,8 +1348,9 @@ never silent.
 it; `thread_options` lists it) on a single-shape phase, a fan-out phase (the
 default for its units and join), a unit, a join, a call phase or a call unit
 (the default for every phase and unit of the run it calls, frozen on that run
-as `work_items.computer`). The most specific declaration wins; omitting it
-runs the work on the run's own computer. Names and operating systems are
+as `work_items.computer`). A run started with `run_start`'s `computer` takes
+the same default from its start (§8). The most specific declaration wins;
+omitting it runs the work on the run's own computer. Names and operating systems are
 refused at load, and so are `grants:` on placed work, since a grant is scoped
 to the run here. Whether the computer is paired, reachable and willing is
 decided when the run reaches the phase or unit, never earlier, and the run

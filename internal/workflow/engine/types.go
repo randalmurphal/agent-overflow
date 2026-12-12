@@ -544,13 +544,15 @@ type ResolvedDefinition struct {
 }
 
 // DefinitionSource resolves the validated workflow frozen into a run record.
-// Resolve answers for an item at start and is not consulted after that item's
-// Snapshot is persisted. ResolveCall answers a call phase's static target by id
-// at call time, under §8 scoping, so every invocation freezes the definition
-// that was on disk when it was invoked.
+// Resolve answers for an item at start, unless the start supplied the
+// definition, and again for a refresh. ResolveCall answers a call phase's
+// static target by id at call time, under §8 scoping, so every invocation
+// freezes the definition that was on disk when it was invoked; computer is
+// the placement default the edge passes to the child, which the source checks
+// the child against before the child exists.
 type DefinitionSource interface {
 	Resolve(context.Context, store.WorkItem) (ResolvedDefinition, error)
-	ResolveCall(ctx context.Context, projectID, workflowID string) (ResolvedDefinition, error)
+	ResolveCall(ctx context.Context, projectID, workflowID, computer string) (ResolvedDefinition, error)
 }
 
 // ProfileSource returns the live project profile at each resource acquisition.

@@ -40,6 +40,8 @@ type fakeApp struct {
 	holds []*fakeHold
 	// armedAt is what ControlRun reports for a scheduled resume.
 	armedAt string
+	// started is the last StartRun request.
+	started StartInput
 }
 
 func (f *fakeApp) record(name string) {
@@ -95,6 +97,9 @@ func (f *fakeApp) ScaffoldWorkflow(_ context.Context, starter, id string, projec
 
 func (f *fakeApp) StartRun(_ context.Context, input StartInput) (Started, error) {
 	f.record("StartRun")
+	f.mu.Lock()
+	f.started = input
+	f.mu.Unlock()
 	if err := f.errFor("StartRun"); err != nil {
 		return Started{}, err
 	}
@@ -513,6 +518,42 @@ func TestStartWithoutAWaitReturnsTheStartDocument(t *testing.T) {
 	_, err = New(app).Call(context.Background(), interactive, "run_start", json.RawMessage(`{"workflow_id":"flow","seeds":[1]}`))
 	if code, _ := publicCode(t, err); code != CodeInvalidRequest {
 		t.Fatalf("array seeds = %s", code)
+	}
+}
+
+// run_start passes computer and profiles to the app as given, and refuses a
+// profiles value that is not one object of non-empty strings with each
+// target named once, before anything starts.
+func TestStartPassesComputerAndProfiles(t *testing.T) {
+	app := &fakeApp{}
+	_, err := New(app).Call(context.Background(), interactive, "run_start", json.RawMessage(
+		`{"workflow_id":"flow","computer":" ryzen-shine ","profiles":{"plan":"Astra","port/unit":"sol"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.started.Computer != "ryzen-shine" || len(app.started.Profiles) != 2 ||
+		app.started.Profiles["plan"] != "Astra" || app.started.Profiles["port/unit"] != "sol" {
+		t.Fatalf("started = %+v", app.started)
+	}
+	for name, profiles := range map[string]string{
+		"array":          `["Astra"]`,
+		"number value":   `{"plan":3}`,
+		"empty target":   `{"":"Astra"}`,
+		"empty name":     `{"plan":" "}`,
+		"repeated":       `{"plan":"Astra","plan":"Sol"}`,
+		"nested objects": `{"plan":{"profile":"Astra"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := &fakeApp{}
+			_, err := New(app).Call(context.Background(), interactive, "run_start", json.RawMessage(
+				`{"workflow_id":"flow","profiles":`+profiles+`}`))
+			if code, _ := publicCode(t, err); code != CodeInvalidRequest {
+				t.Fatalf("profiles %s = %s", profiles, code)
+			}
+			if len(app.calls) != 0 {
+				t.Fatalf("a refused start reached the app: %v", app.calls)
+			}
+		})
 	}
 }
 

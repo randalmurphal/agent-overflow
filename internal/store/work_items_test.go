@@ -309,6 +309,7 @@ func TestWorkItemSummaryOmitsHeavyPayloads(t *testing.T) {
 	first.Snapshot = json.RawMessage(`{"workflow":{"prompt":"large"}}`)
 	first.Digest = json.RawMessage(`{"whatHappened":"heavy detail"}`)
 	first.Disposition = json.RawMessage(`{"action":"merged","policy":"manual","at":2}`)
+	first.ModelOverrides = json.RawMessage(`{"plan":{"provider":"codex","model":"gpt-6.3-astra"}}`)
 	if err := s.CreateWorkItem(first); err != nil {
 		t.Fatalf("create first: %v", err)
 	}
@@ -324,7 +325,8 @@ func TestWorkItemSummaryOmitsHeavyPayloads(t *testing.T) {
 	if len(summaries) != 2 || summaries[0].ID != "first" || summaries[1].ID != "second" {
 		t.Fatalf("summary order = %#v", summaries)
 	}
-	if len(summaries[0].Snapshot) != 0 || len(summaries[0].Seeds) != 0 || len(summaries[0].Budget) != 0 || len(summaries[0].Digest) != 0 {
+	if len(summaries[0].Snapshot) != 0 || len(summaries[0].Seeds) != 0 || len(summaries[0].Budget) != 0 || len(summaries[0].Digest) != 0 ||
+		len(summaries[0].ModelOverrides) != 0 {
 		t.Fatalf("summary includes heavy payloads: %#v", summaries[0])
 	}
 	if string(summaries[0].Disposition) != string(first.Disposition) {
@@ -332,6 +334,9 @@ func TestWorkItemSummaryOmitsHeavyPayloads(t *testing.T) {
 	}
 	if summaries[0].Goal != first.Goal || summaries[0].State != first.State {
 		t.Fatalf("summary lost list fields: %#v", summaries[0])
+	}
+	if full, err := s.GetWorkItem("first"); err != nil || string(full.ModelOverrides) != string(first.ModelOverrides) {
+		t.Fatalf("full read overrides = %s (err %v), want %s", full.ModelOverrides, err, first.ModelOverrides)
 	}
 }
 

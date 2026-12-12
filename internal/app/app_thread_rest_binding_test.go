@@ -61,7 +61,7 @@ func (f *requestFixture) reportingRuns(t *testing.T, threadID string) *reporting
 // and bound to it.
 func (r *reportingRuns) start(t *testing.T, threadID, goal string) store.WorkItem {
 	t.Helper()
-	item, err := r.f.app.startWorkflowRun(r.project.ID, "tool-flow", "shared", goal, json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "")
+	item, err := r.f.app.startWorkflowRun(r.project.ID, "tool-flow", "shared", goal, json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "", nil, workflowStartChoices{})
 	if err != nil {
 		t.Fatal(err)
 	}

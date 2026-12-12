@@ -1800,6 +1800,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: workflowRemotePlacementMigrationVersion, Name: "workflow_remote_placement", SQL: workflowRemotePlacementV183SQL, Rebuild: true},
 	{Version: redundantSchemaDropMigrationVersion, Name: "drop_redundant_schema", SQL: redundantSchemaDropV184SQL},
 	{Version: persistentEffortMigrationVersion, Name: "persistent_reasoning_effort", Fix: widenReasoningEffortChecks},
+	{Version: workflowModelOverridesMigrationVersion, Name: "workflow_model_overrides", SQL: workflowModelOverridesV186SQL},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

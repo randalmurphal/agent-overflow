@@ -138,11 +138,11 @@ var defaultAgentProfiles = []AgentProfile{
 	},
 	{
 		Name: "Sol", Provider: "codex", Model: "gpt-sol", Effort: "high",
-		UseFor: "Code review, including adversarial review: detail-oriented and thorough. Faster and cheaper than Astra and the better reviewer of the two.",
+		UseFor: "Code review and focused engineering tasks: detail-oriented, fast, and lower cost than Astra.",
 	},
 	{
 		Name: "Astra", Provider: "codex", Model: "gpt-astra", Effort: "high",
-		UseFor: "Architecture and big-picture design discussion; the strongest reasoner. Also a careful, detail-oriented reviewer, though Sol reviews as well for less. Expensive and slow. Do not use it to implement or to make the final call: it is unreliable at both.",
+		UseFor: "Architecture, complex refactoring, implementation, and deep cross-stack adversarial review. Fast and strong at tracing invariants across packages; pair with another family for architectural taste review and forbid silent fallbacks.",
 	},
 	{
 		Name: "Haiku", Provider: "claude", Model: "claude-haiku", Effort: "high",

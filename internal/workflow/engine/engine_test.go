@@ -212,7 +212,7 @@ func TestDetachedStartReportsProvisioningFailureThroughEventsAndSync(t *testing.
 	h.runner.startWait[item.ID] = block
 	h.runner.startErrs[item.ID] = errors.Join(ErrSetupFailed, errors.New("provision failed"))
 	startResult := make(chan error, 1)
-	go func() { startResult <- h.engine.StartItemDetachedStarts(item) }()
+	go func() { startResult <- h.engine.StartItemDetachedStarts(item, nil) }()
 	var startErr error
 	select {
 	case startErr = <-startResult:
@@ -244,7 +244,7 @@ func TestDetachedStartReportsProvisioningFailureThroughEventsAndSync(t *testing.
 	// entry — still reports to the caller, and the run record is parked with a
 	// typed reason so the failure is visible after the RPC error is gone.
 	unresolvable := testItem("detached-unresolvable", "project", "missing", 1)
-	if err := h.engine.StartItemDetachedStarts(unresolvable); err == nil ||
+	if err := h.engine.StartItemDetachedStarts(unresolvable, nil); err == nil ||
 		!strings.Contains(err.Error(), `workflow "missing" not found`) {
 		t.Fatalf("detached start definition error = %v", err)
 	}

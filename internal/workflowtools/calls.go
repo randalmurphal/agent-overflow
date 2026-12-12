@@ -1,6 +1,7 @@
 package workflowtools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -134,6 +135,8 @@ func (c *call) runStart(ctx context.Context, raw json.RawMessage) (any, error) {
 		Seeds      json.RawMessage `json:"seeds"`
 		BaseBranch string          `json:"base_branch"`
 		StepMode   bool            `json:"step_mode"`
+		Computer   string          `json:"computer"`
+		Profiles   json.RawMessage `json:"profiles"`
 		waitArgs
 	}
 	if err := decode(raw, &args); err != nil {
@@ -148,6 +151,10 @@ func (c *call) runStart(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := checkObject("seeds", args.Seeds); err != nil {
 		return nil, err
 	}
+	profiles, err := decodeProfiles(args.Profiles)
+	if err != nil {
+		return nil, err
+	}
 	// Everything is checked before the start: once StartRun commits, the run
 	// exists, and the answer must name it whatever happens after.
 	if err := args.validate(c.caller.maxWaitSeconds()); err != nil {
@@ -156,6 +163,7 @@ func (c *call) runStart(ctx context.Context, raw json.RawMessage) (any, error) {
 	started, err := c.app.StartRun(ctx, StartInput{
 		WorkflowID: strings.TrimSpace(args.WorkflowID), Scope: args.Scope, Goal: args.Goal,
 		Seeds: args.Seeds, BaseBranch: args.BaseBranch, StepMode: args.StepMode,
+		Computer: strings.TrimSpace(args.Computer), Profiles: profiles,
 		HoldWake: c.holdsWakes(args.waitArgs),
 	})
 	if err != nil {
@@ -709,6 +717,47 @@ func checkObject(field string, raw json.RawMessage) error {
 		return invalidf("%s must be an object keyed by input name.", field)
 	}
 	return nil
+}
+
+// decodeProfiles reads run_start's profiles: one object of target to
+// profile name, every key and name a non-empty string and no target named
+// twice. encoding/json keeps the last of two equal keys, so the object is
+// read token by token to refuse the repeat instead of dropping one choice.
+// Whether a target names an agent turn and a name a profile is the app's
+// answer, against the workflow and the roster.
+func decodeProfiles(raw json.RawMessage) (map[string]string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, nil
+	}
+	const shape = "profiles must be an object mapping a target (phase, phase/unit, phase/unit for a template, phase/join) to an agent profile name."
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, invalidf(shape)
+	}
+	profiles := map[string]string{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, invalidf(shape)
+		}
+		target, _ := token.(string)
+		var name string
+		if err := decoder.Decode(&name); err != nil {
+			return nil, invalidf(shape)
+		}
+		if strings.TrimSpace(target) == "" || strings.TrimSpace(name) == "" {
+			return nil, invalidf("profiles needs a non-empty target and profile name in every entry.")
+		}
+		if _, repeated := profiles[target]; repeated {
+			return nil, invalidf("profiles names target %q more than once.", target)
+		}
+		profiles[target] = name
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, invalidf(shape)
+	}
+	return profiles, nil
 }
 
 func (c *call) clock() time.Time {

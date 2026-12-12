@@ -263,6 +263,22 @@ func peerOptions(raw json.RawMessage) (computerOptions, error) {
 	return row, nil
 }
 
+// PeerModelCatalog reads what a paired computer runs: its providers with
+// the models it lists and those it runs without listing, as its own
+// thread_options answers. A profile resolved against it runs what a spawn
+// there would run. An unreachable computer is an error, never an empty list.
+func PeerModelCatalog(ctx context.Context, peer Peer) ([]ProviderOption, error) {
+	raw, err := peer.Query(ctx, "thread_options", json.RawMessage(`{"what":"`+OptionsModels+`"}`))
+	if err != nil {
+		return nil, err
+	}
+	row, err := peerOptions(raw)
+	if err != nil {
+		return nil, err
+	}
+	return row.Providers, nil
+}
+
 func unlistedModels(providers []ProviderOption) map[string][]ModelOption {
 	var out map[string][]ModelOption
 	for _, provider := range providers {
