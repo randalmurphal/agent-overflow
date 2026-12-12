@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -191,8 +192,8 @@ func TestTrimControllerUnfocusedLowAndRestoreNormal(t *testing.T) {
 			t.Fatalf("actions = %v, want [low normal]", got)
 		}
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.015Z",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.015Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.015Z",
+			"webview trim: #2 asked for NORMAL memory target at 2000-01-01T00:00:00.015Z",
 		)
 	})
 }
@@ -221,8 +222,8 @@ func TestTrimControllerLogsOneLinePerRequest(t *testing.T) {
 		// Further minimised notifications while suspended change nothing.
 		c.Reconcile()
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.015Z",
-			"webview trim: asked to suspend at 2000-01-01T00:00:00.045Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.015Z",
+			"webview trim: #2 asked to suspend at 2000-01-01T00:00:00.045Z",
 		)
 
 		// Suspending from LOW leaves the native target unknown, so a focused
@@ -235,14 +236,76 @@ func TestTrimControllerLogsOneLinePerRequest(t *testing.T) {
 		// A repeated activation that is already NORMAL logs nothing.
 		c.Reconcile()
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.015Z",
-			"webview trim: asked to suspend at 2000-01-01T00:00:00.045Z",
-			"webview trim: asked to resume at 2000-01-01T00:00:00.045Z",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.045Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.015Z",
+			"webview trim: #2 asked to suspend at 2000-01-01T00:00:00.045Z",
+			"webview trim: #3 asked to resume at 2000-01-01T00:00:00.045Z",
+			"webview trim: #4 asked for NORMAL memory target at 2000-01-01T00:00:00.045Z",
 		)
 		if got := actions.snapshot(); !slices.Equal(got, []string{"low", "suspend", "resume", "normal"}) {
 			t.Fatalf("actions = %v, want [low suspend resume normal]", got)
 		}
+	})
+}
+
+func TestTrimControllerSequenceNumbersOrderInterleavedLines(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		actions := &fakeTrimActions{notifyC: make(chan string, 8)}
+		log := &trimLog{}
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var heldMu sync.Mutex
+		held := false
+		c := NewTrimController(actions, 30*time.Millisecond, 15*time.Millisecond, func(format string, args ...any) {
+			line := fmt.Sprintf(format, args...)
+			heldMu.Lock()
+			hold := !held && strings.Contains(line, "asked to resume")
+			held = held || hold
+			heldMu.Unlock()
+			if hold {
+				close(entered)
+				<-release
+			}
+			log.logf("%s", line)
+		})
+		t.Cleanup(c.Stop)
+
+		// LOW at 15 ms, then suspend at 45 ms.
+		c.Reconcile()
+		waitForTrimCall(t, actions.notifyC, "low")
+		actions.setMinimised(true)
+		c.Reconcile()
+		waitForTrimCall(t, actions.notifyC, "suspend")
+
+		// A focused restore asks to resume and then for NORMAL, and blocks in
+		// the sink writing its first line after releasing applyMu.
+		actions.setMinimised(false)
+		actions.setFocused(true)
+		restored := make(chan struct{})
+		go func() {
+			c.Reconcile()
+			close(restored)
+		}()
+		<-entered
+		waitForTrimCall(t, actions.notifyC, "resume")
+		waitForTrimCall(t, actions.notifyC, "normal")
+
+		// While it is held, the window loses focus and a later LOW request is
+		// made and written.
+		actions.setFocused(false)
+		c.Reconcile()
+		waitForTrimCall(t, actions.notifyC, "low")
+		close(release)
+		<-restored
+
+		// The later LOW reaches the log first; the numbers keep the request
+		// order, so NORMAL (#4) precedes LOW (#5).
+		assertTrimLog(t, log,
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.015Z",
+			"webview trim: #2 asked to suspend at 2000-01-01T00:00:00.045Z",
+			"webview trim: #5 asked for LOW memory target at 2000-01-01T00:00:00.060Z",
+			"webview trim: #3 asked to resume at 2000-01-01T00:00:00.045Z",
+			"webview trim: #4 asked for NORMAL memory target at 2000-01-01T00:00:00.045Z",
+		)
 	})
 }
 
@@ -305,8 +368,8 @@ func TestTrimControllerMinimiseSupersedesLowMemory(t *testing.T) {
 		waitForTrimCall(t, actions.notifyC, "resume")
 		assertTimers(t, c, false, false)
 		assertTrimLog(t, log,
-			"webview trim: asked to suspend at 2000-01-01T00:00:00.025Z",
-			"webview trim: asked to resume at 2000-01-01T00:00:00.025Z",
+			"webview trim: #1 asked to suspend at 2000-01-01T00:00:00.025Z",
+			"webview trim: #2 asked to resume at 2000-01-01T00:00:00.025Z",
 		)
 	})
 }
@@ -332,8 +395,8 @@ func TestTrimControllerUnminimiseBeforeSuspendRestoresNormalWithoutSpuriousResum
 			t.Fatalf("actions = %v, want [low normal]", got)
 		}
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.010Z",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.010Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.010Z",
+			"webview trim: #2 asked for NORMAL memory target at 2000-01-01T00:00:00.010Z",
 		)
 	})
 }
@@ -358,7 +421,7 @@ func TestTrimControllerLowMemoryErrorClearsActiveFlag(t *testing.T) {
 		}
 		// The failed LOW is logged once, as failed.
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.010Z, failed: too old",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.010Z, failed: too old",
 		)
 	})
 }
@@ -388,10 +451,10 @@ func TestTrimControllerDeclinedSuspendStillRestoresNormalOnUnminimise(t *testing
 			t.Fatal("native target remained LOW after foreground restore following declined suspend")
 		}
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.010Z",
-			"webview trim: asked to suspend at 2000-01-01T00:00:00.025Z",
-			"webview trim: asked to resume at 2000-01-01T00:00:00.025Z",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.025Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.010Z",
+			"webview trim: #2 asked to suspend at 2000-01-01T00:00:00.025Z",
+			"webview trim: #3 asked to resume at 2000-01-01T00:00:00.025Z",
+			"webview trim: #4 asked for NORMAL memory target at 2000-01-01T00:00:00.025Z",
 		)
 	})
 }
@@ -509,14 +572,14 @@ func TestTrimControllerActivationRacingLowTimerNeverEndsAtLow(t *testing.T) {
 		}
 		// Two concurrent activations ask for NORMAL once. The timer goroutine
 		// and the activation each log after releasing applyMu, so their lines
-		// can land in either order.
+		// can land in either order; the numbers keep the request order.
 		synctest.Wait()
 		log.mu.Lock()
 		lines := slices.Sorted(slices.Values(log.lines))
 		log.mu.Unlock()
 		want := []string{
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.005Z",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.005Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.005Z",
+			"webview trim: #2 asked for NORMAL memory target at 2000-01-01T00:00:00.005Z",
 		}
 		if !slices.Equal(lines, want) {
 			t.Fatalf("log lines = %q, want %q in any order", lines, want)
@@ -570,9 +633,9 @@ func TestTrimControllerFailedNormalRestoreRetriesOnNextActivation(t *testing.T) 
 			t.Fatalf("actions = %v, want [low normal normal]", got)
 		}
 		assertTrimLog(t, log,
-			"webview trim: asked for LOW memory target at 2000-01-01T00:00:00.010Z",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.010Z, failed: transient COM failure",
-			"webview trim: asked for NORMAL memory target at 2000-01-01T00:00:00.010Z",
+			"webview trim: #1 asked for LOW memory target at 2000-01-01T00:00:00.010Z",
+			"webview trim: #2 asked for NORMAL memory target at 2000-01-01T00:00:00.010Z, failed: transient COM failure",
+			"webview trim: #3 asked for NORMAL memory target at 2000-01-01T00:00:00.010Z",
 		)
 	})
 }
