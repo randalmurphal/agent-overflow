@@ -1,0 +1,731 @@
+package app
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agent-overflow/internal/codexmodels"
+	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
+
+	"agent-overflow/internal/postshook"
+	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/provider/agy"
+	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
+	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/threadmcp"
+
+	"github.com/google/uuid"
+)
+
+// mockClaudeHoldingTheTurnWithArgs makes the fixture's Claude a mock that
+// answers a thread's first message and holds its turn open, and records
+// the argv each process starts with in the returned file.
+func (f *requestFixture) mockClaudeHoldingTheTurnWithArgs(t *testing.T) (argv string) {
+	t.Helper()
+	argv = filepath.Join(t.TempDir(), "argv")
+	answer := []string{
+		mockClaudeInitLine,
+		`{"type":"assistant","message":{"id":"msg-hold","role":"assistant","content":[{"type":"text","text":"working"}]}}`,
+	}
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\nset -u\nprintf '%s\\n' \"$@\" > " + stringsx.ShellQuote(argv) + "\nanswered=0\nwhile IFS= read -r line; do\n")
+	script.WriteString("  case \"$line\" in\n    *'\"type\":\"user\"'*)\n")
+	script.WriteString("      [ \"$answered\" = 1 ] && continue\n      answered=1\n")
+	for _, wire := range answer {
+		script.WriteString("      printf '%s\\n' " + stringsx.ShellQuote(wire) + "\n")
+	}
+	script.WriteString("      ;;\n  esac\ndone\n")
+	binary := filepath.Join(t.TempDir(), "claude-holding.sh")
+	mockexec.Write(t, binary, script.String())
+	if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatalf("set claude binary: %v", err)
+	}
+	return argv
+}
+
+// startHeldTurn sends thread a message and waits until the mock holds the
+// turn it opened; it returns the inline settings the process started
+// with.
+func startHeldTurn(t *testing.T, a *App, thread store.Thread, argv string) map[string]any {
+	t.Helper()
+	if err := os.Remove(argv); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := a.SendMessageWithOptions(context.Background(), thread.ID, "hi", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	postsMarks(t, a, thread.ID)
+	raw, err := os.ReadFile(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	for i, arg := range args {
+		if arg == "--settings" && i+1 < len(args) {
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(args[i+1]), &settings); err != nil {
+				t.Fatalf("settings %q: %v", args[i+1], err)
+			}
+			return settings
+		}
+	}
+	t.Fatalf("no --settings in %q", args)
+	return nil
+}
+
+// stopCommand is the command of the settings' one Stop handler, "" for
+// none.
+func stopCommand(t *testing.T, settings map[string]any) string {
+	t.Helper()
+	hooks, _ := settings["hooks"].(map[string]any)
+	groups, _ := hooks["Stop"].([]any)
+	if len(groups) == 0 {
+		return ""
+	}
+	if len(groups) != 1 {
+		t.Fatalf("Stop groups %v", groups)
+	}
+	handlers := groups[0].(map[string]any)["hooks"].([]any)
+	if len(handlers) != 1 {
+		t.Fatalf("Stop handlers %v", handlers)
+	}
+	return handlers[0].(map[string]any)["command"].(string)
+}
+
+// runHook runs a Stop hook command as the provider does, through a shell
+// with its input on stdin, and returns what it printed.
+func runHook(t *testing.T, command, input string) string {
+	t.Helper()
+	out, err := hookOutput(command, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// hookOutput is runHook for a goroutine other than the test's: it returns
+// the hook's failure instead of failing the test.
+func hookOutput(command, input string) (string, error) {
+	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd.Stdin = strings.NewReader(input)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("hook %q: %w", command, err)
+	}
+	return out.String(), nil
+}
+
+// eventQueueHasWaiter reports whether a drain waits on threadID's provider
+// event queue: only a drain waits on it while it has room.
+func eventQueueHasWaiter(a *App, threadID string) bool {
+	q := a.providerEvents.lookup(threadID)
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.changed != nil
+}
+
+// postTurnEnd sends a check to the endpoint as the hook does, under id with
+// secret, and returns the status and body.
+func postTurnEnd(t *testing.T, url, id, secret, input string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url+id, strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(postshook.SecretHeader, secret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var body bytes.Buffer
+	if _, err := body.ReadFrom(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, body.String()
+}
+
+func readGrantFile(t *testing.T, path string) postshook.Grant {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grant postshook.Grant
+	if err := json.Unmarshal(raw, &grant); err != nil {
+		t.Fatal(err)
+	}
+	return grant
+}
+
+// A posts session's Claude runs the turn-end check, which reaches the app
+// through the hook this executable is: the open posts turn is reminded
+// once in Claude's block output, and every other check lets the turn end.
+// A Stop of the turn lets it end even with no request open on the thread,
+// and the Stop's undo takes that back. A check under a wrong secret, an
+// unknown grant, or an agy conversation the grant does not route is
+// refused. A thread that is not a posts session runs no check.
+func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+
+	if command := stopCommand(t, startHeldTurn(t, f.app, f.caller, argv)); command != "" {
+		t.Fatalf("a thread that is not a posts session runs the check %q", command)
+	}
+
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	grantPath := grantOf(t, f.app, target.ID, command).path
+	const input = `{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`
+
+	turn := f.app.triageRouter().SampleInterrupt(target.ID).Turn
+	f.app.recordTurnStop(target.ID, stoppedTurn{index: turn}, stopByUser(nil))
+	if out := runHook(t, command, input); out != "" {
+		t.Fatalf("a stopped turn was answered %q", out)
+	}
+	f.app.dropTurnStop(target.ID, turn)
+
+	grant := readGrantFile(t, grantPath)
+	if status, _ := postTurnEnd(t, grant.URL, grant.ID, grant.Secret+"x", input); status != http.StatusForbidden {
+		t.Fatalf("a wrong secret answered %d", status)
+	}
+	if status, _ := postTurnEnd(t, grant.URL, "unknown", grant.Secret, input); status != http.StatusNotFound {
+		t.Fatalf("an unknown grant answered %d", status)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agyGrant, _, err := f.app.agyTurnEndGrant(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.app.revokeAgyTurnEnd(agyGrant) })
+	if status, _ := postTurnEnd(t, grant.URL, agyGrant.id, agyGrant.secret, `{"conversationId":"conv-1"}`); status != http.StatusNotFound {
+		t.Fatalf("a conversation the agy grant does not route answered %d", status)
+	}
+
+	if out := runHook(t, command, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+		t.Fatalf("the posts turn was answered %q", out)
+	}
+	if out := runHook(t, command, input); out != "" {
+		t.Fatalf("the reminded turn was answered %q", out)
+	}
+}
+
+// An agy posts session's turn ends are answered under its process's grant
+// once the session's conversation is routed, in agy's block output.
+func TestAnAgyConversationIsRemindedInAgysOutput(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	startHeldTurn(t, f.app, target, argv)
+	live, ok := f.app.sessionManager().get(target.ID)
+	if !ok {
+		t.Fatal("no session")
+	}
+	token := live.Token
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, handler, err := f.app.agyTurnEndGrant(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.app.revokeAgyTurnEnd(grant) })
+	f.app.routeAgyTurnEnd(grant, "conv-1", turnEndSession{threadID: target.ID, token: token})
+	const input = `{"conversationId":"conv-1","rootConversationId":"conv-1","hookEventName":"Stop","continuationActive":false}`
+	if out := runHook(t, handler.Command, input); out != `{"decision":"continue","reason":"`+postsReminder+`"}` {
+		t.Fatalf("the agy posts turn was answered %q", out)
+	}
+	f.app.revokeTurnEnd(target.ID, token)
+	if status, _ := postTurnEnd(t, readGrantFile(t, grant.path).URL, grant.id, grant.secret, input); status != http.StatusNotFound {
+		t.Fatalf("a revoked session's conversation answered %d", status)
+	}
+}
+
+// grantOf is the one grant serving a registration of threadID, and checks
+// that command reads its file, which is named by its id.
+func grantOf(t *testing.T, a *App, threadID, command string) *turnEndGrant {
+	t.Helper()
+	a.postsHooks.mu.Lock()
+	defer a.postsHooks.mu.Unlock()
+	var found *turnEndGrant
+	for _, grant := range a.postsHooks.grants {
+		if grant.session.threadID == threadID {
+			if found != nil {
+				t.Fatalf("%s has two grants", threadID)
+			}
+			found = grant
+		}
+	}
+	if found == nil {
+		t.Fatalf("%s has no grant", threadID)
+	}
+	if want := filepath.Join(postshook.GrantsRoot(a.configDir), found.id+".json"); found.path != want {
+		t.Fatalf("grant file %s, want %s", found.path, want)
+	}
+	if !strings.HasSuffix(command, " "+postshook.Subcommand+" "+stringsx.ShellQuote(found.path)) {
+		t.Fatalf("Stop command %q does not read %s", command, found.path)
+	}
+	return found
+}
+
+// Each grant has its own file, which goes with the grant: a registration's
+// revocation removes its file and leaves another's of the same thread, and
+// the thread's deletion removes the rest. A revoked grant is refused.
+func TestAGrantsFileGoesWithIt(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	issue := func(token string) *provider.TurnEndHook {
+		hook, err := app.sessionTurnEndHook("t1", token, agy.TurnEndReminder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hook
+	}
+	first := issue("first")
+	firstGrant := grantOf(t, app, "t1", first.Command)
+	second := issue("second")
+	app.revokeSessionMCP("t1", "first")
+	secondGrant := grantOf(t, app, "t1", second.Command)
+	if _, err := os.Stat(firstGrant.path); !os.IsNotExist(err) {
+		t.Fatalf("a revoked grant's file stayed: %v", err)
+	}
+	stored := readGrantFile(t, secondGrant.path)
+	if stored.ID != secondGrant.id || stored.Secret != secondGrant.secret {
+		t.Fatalf("the second grant's file holds %+v", stored)
+	}
+	if status, _ := postTurnEnd(t, stored.URL, firstGrant.id, firstGrant.secret, "{}"); status != http.StatusNotFound {
+		t.Fatalf("a revoked grant answered %d", status)
+	}
+
+	app.forgetThreadMCP("t1")
+	if _, err := os.Stat(secondGrant.path); !os.IsNotExist(err) {
+		t.Fatalf("a grant file outlived its thread: %v", err)
+	}
+	app.postsHooks.mu.Lock()
+	defer app.postsHooks.mu.Unlock()
+	if len(app.postsHooks.grants) != 0 {
+		t.Fatalf("grants left %v", app.postsHooks.grants)
+	}
+}
+
+// The hook command of a retired registration cannot answer for the
+// thread's live one: it finds no grant, so the live posts turn keeps its
+// one reminder for its own check.
+func TestARetiredRegistrationsCheckCannotSpendItsSuccessorsReminder(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	retired, err := f.app.sessionTurnEndHook(target.ID, "retired", claude.TurnEndReminder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.revokeTurnEnd(target.ID, "retired")
+
+	live := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	grantOf(t, f.app, target.ID, live)
+	const input = `{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`
+	if out := runHook(t, retired.Command, input); out != "" {
+		t.Fatalf("the retired registration's check was answered %q", out)
+	}
+	if out := runHook(t, live, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+		t.Fatalf("the live posts turn was answered %q", out)
+	}
+}
+
+// A check whose hook gave up before the app decided it counts nothing:
+// the posts turn keeps its one reminder for the next check.
+func TestACheckItsHookGaveUpOnDecidesNothing(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	grant := grantOf(t, f.app, target.ID, command)
+	const input = `{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, threadmcp.HooksPath+grant.id, strings.NewReader(input))
+	req.Header.Set(postshook.SecretHeader, grant.secret)
+	rec := httptest.NewRecorder()
+	f.app.serveTurnEnd(rec, req)
+	if rec.Body.Len() != 0 {
+		t.Fatalf("an abandoned check was answered %q", rec.Body.String())
+	}
+	if out := runHook(t, command, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+		t.Fatalf("the posts turn was answered %q after an abandoned check", out)
+	}
+}
+
+// A check is decided after the thread's events the app received before
+// it: with the provider's end of one turn and start of the next still
+// queued, the check waits for them and reminds the new turn, not the one
+// that ended.
+func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	live, ok := f.app.sessionManager().get(target.ID)
+	if !ok {
+		t.Fatal("no session")
+	}
+	router := f.app.triageRouter()
+	ended := router.SampleInterrupt(target.ID).Turn
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	handle := func(evt provider.ProviderEvent) {
+		if err := router.Handle(evt); err != nil {
+			t.Errorf("handle %s: %v", evt.Kind, err)
+		}
+	}
+	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) { <-release })
+	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{
+		Kind: provider.EventTurnComplete, ThreadID: target.ID, SessionToken: live.Token, Timestamp: time.Now(),
+		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn", OrdinaryModelEnd: true},
+	}, handle)
+	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{
+		Kind: provider.EventTurnStart, ThreadID: target.ID, SessionToken: live.Token, TurnIndex: ended + 1, Timestamp: time.Now(),
+	}, handle)
+
+	type answer struct {
+		out string
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		out, err := hookOutput(command, `{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`)
+		answered <- answer{out, err}
+	}()
+	waitfor.Until(t, "the check to wait for the queued events", func() bool {
+		select {
+		case got := <-answered:
+			t.Fatalf("the check was answered %q (%v) before the queued events were handled", got.out, got.err)
+		default:
+		}
+		return eventQueueHasWaiter(f.app, target.ID)
+	})
+	unblock()
+	if got := <-answered; got.err != nil || got.out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+		t.Fatalf("the new turn was answered %q (%v)", got.out, got.err)
+	}
+	if router.DecideTurnEnd(target.ID, live.Token) {
+		t.Fatal("the check spent its reminder on the turn that had ended")
+	}
+}
+
+// A check whose hook gives up while it waits for the thread's queued
+// events stops waiting with it: the handler returns while the worker is
+// still held, not once the backlog is handled or the drain stalls.
+func TestACheckStopsWaitingWhenItsHookGivesUp(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	// Set before any drain runs: only the request's end, never the stall
+	// bound, can end this test's wait.
+	f.app.providerEvents.drainStall = time.Hour
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	grant := grantOf(t, f.app, target.ID, stopCommand(t, startHeldTurn(t, f.app, target, argv)))
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) { <-release })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, threadmcp.HooksPath+grant.id,
+		strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`))
+	req.Header.Set(postshook.SecretHeader, grant.secret)
+	returned := make(chan struct{})
+	go func() {
+		f.app.serveTurnEnd(httptest.NewRecorder(), req)
+		close(returned)
+	}()
+	waitfor.Until(t, "the check to wait for the queued events", func() bool { return eventQueueHasWaiter(f.app, target.ID) })
+	cancel()
+	waitfor.Until(t, "the check to stop waiting while the worker is held", func() bool {
+		select {
+		case <-returned:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+// An agy process's grant routes each of its posts sessions' conversations
+// to its own registration: retiring one leaves the other routed.
+func TestAnAgyGrantRoutesEachConversationToItsRegistration(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _, err := app.agyTurnEndGrant(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.revokeAgyTurnEnd(grant) })
+	first := turnEndSession{threadID: "t1", token: "first"}
+	second := turnEndSession{threadID: "t2", token: "second"}
+	app.routeAgyTurnEnd(grant, "conv-1", first)
+	app.routeAgyTurnEnd(grant, "conv-2", second)
+	for conversation, want := range map[string]turnEndSession{"conv-1": first, "conv-2": second} {
+		if got, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"`+conversation+`"}`)); err != nil || got != want {
+			t.Fatalf("%s routes to %+v (%v), want %+v", conversation, got, err, want)
+		}
+	}
+	app.revokeTurnEnd("t1", "first")
+	if _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-1"}`)); err == nil {
+		t.Fatal("a retired registration's conversation is still routed")
+	}
+	if got, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-2"}`)); err != nil || got != second {
+		t.Fatalf("the live conversation routes to %+v (%v), want %+v", got, err, second)
+	}
+}
+
+// dialedHooksFile dials a new agy process for app with a dial that fails
+// after reading the hooks.json it was given; it returns that file, the
+// process's index folder, and the grant files present while it dialed.
+func dialedHooksFile(t *testing.T, app *App, readOnly bool) (hooks []byte, index string, grants []string) {
+	t.Helper()
+	dialErr := errors.New("stop at the dial")
+	_, err := app.dialAgyProcess(t.Context(), readOnly, t.TempDir(), func(dir string) (*acp.Conn, error) {
+		var err error
+		if hooks, err = os.ReadFile(filepath.Join(dir, ".agents", "hooks.json")); err != nil {
+			t.Fatal(err)
+		}
+		indexes, err := filepath.Glob(filepath.Join(agy.MemorySessionsRoot(app.configDir), "process-*"))
+		if err != nil || len(indexes) != 1 {
+			t.Fatalf("index folders %v: %v", indexes, err)
+		}
+		index = indexes[0]
+		grants, err = filepath.Glob(filepath.Join(postshook.GrantsRoot(app.configDir), "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nil, dialErr
+	})
+	if !errors.Is(err, dialErr) {
+		t.Fatalf("dial: %v", err)
+	}
+	return hooks, index, grants
+}
+
+// With posts sessions off, an agy process's hooks.json is byte for byte
+// the one today's hooks make: the memory hook, and the read-only gate on a
+// read-only process; no grant is written. With them on, the turn-end check
+// is beside them, reading the process's grant, which a process that did
+// not start does not keep.
+func TestAgyProcessesRunTheTurnEndCheckOnlyWithPostsSessions(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, readOnly := range []bool{false, true} {
+		app, _ := setupE2EApp(t)
+		todays := func(index string) []agy.HookHandler {
+			memoryHook, err := agy.MemoryContextHook(exe, app.configDir, index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handlers := []agy.HookHandler{memoryHook}
+			if readOnly {
+				gate, err := agy.ReadOnlyGateHook(exe)
+				if err != nil {
+					t.Fatal(err)
+				}
+				handlers = append(handlers, gate)
+			}
+			return handlers
+		}
+
+		hooks, index, grants := dialedHooksFile(t, app, readOnly)
+		want, err := agy.HooksFile(todays(index))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(hooks, want) {
+			t.Fatalf("read-only %v: hooks.json off =\n%s\nwant\n%s", readOnly, hooks, want)
+		}
+		if len(grants) != 0 {
+			t.Fatalf("read-only %v: grants written with posts sessions off: %v", readOnly, grants)
+		}
+
+		app.postsSessionsOn = true
+		hooks, index, grants = dialedHooksFile(t, app, readOnly)
+		if len(grants) != 1 {
+			t.Fatalf("read-only %v: grants while dialing %v, want one", readOnly, grants)
+		}
+		command, err := postshook.Command(exe, grants[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err = agy.HooksFile(append(todays(index), agy.TurnEndHook(provider.TurnEndHook{Command: command, TimeoutSeconds: postshook.TimeoutSeconds})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(hooks, want) {
+			t.Fatalf("read-only %v: hooks.json on =\n%s\nwant\n%s", readOnly, hooks, want)
+		}
+		if _, err := os.Stat(grants[0]); !os.IsNotExist(err) {
+			t.Fatalf("read-only %v: the grant outlived a process that did not start: %v", readOnly, err)
+		}
+		app.postsHooks.mu.Lock()
+		left := len(app.postsHooks.grants)
+		app.postsHooks.mu.Unlock()
+		if left != 0 {
+			t.Fatalf("read-only %v: %d grants left", readOnly, left)
+		}
+	}
+}
+
+// A posts session on an agy process that runs no turn-end check says why
+// it has none.
+func TestAnAgyProcessWithoutTheCheckSaysWhy(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	conn := &acp.Conn{}
+	session := turnEndSession{threadID: "t1", token: "token"}
+	if err := app.routeAgyTurnEndOf(conn, "conv-1", session); err == nil {
+		t.Fatal("a process with no record routed the conversation")
+	}
+	setupErr := errors.New("hooks.json refused")
+	app.agyProcesses.mu.Lock()
+	app.agyProcesses.processes = map[*acp.Conn]agyProcess{conn: {turnEndErr: setupErr}}
+	app.agyProcesses.mu.Unlock()
+	if err := app.routeAgyTurnEndOf(conn, "conv-1", session); !errors.Is(err, setupErr) {
+		t.Fatalf("route error = %v, want %v", err, setupErr)
+	}
+}
+
+// A posts session's Codex registers the turn-end check in its thread's
+// session-flags hooks, reading the thread's grant.
+func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	requests := filepath.Join(t.TempDir(), "codex.jsonl")
+	inner := testutil.WriteMockCodexSession(t, t.TempDir(), map[string]string{
+		`"method":"initialize"`:   `{"jsonrpc":"2.0","id":%s,"result":{}}`,
+		`"method":"thread/start"`: `{"jsonrpc":"2.0","id":%s,"result":{"thread":{"id":"codex-posts"}}}`,
+		`"method":"config/read"`:  `{"jsonrpc":"2.0","id":%s,"result":{"config":{},"origins":{}}}`,
+		`"method":"turn/start"`:   `{"jsonrpc":"2.0","id":%s,"result":{"turn":{"id":"turn-1","status":"inProgress","items":[]}}}`,
+		"":                        `{"jsonrpc":"2.0","id":%s,"result":{}}`,
+	})
+	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "codex.sh"),
+		"#!/bin/bash\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.160.0'; exit 0; fi\ntee -a '"+requests+"' | '"+inner+"'\n")
+	f.app.providerDiscoveryCaches.CodexModels = codexmodels.NewWith(time.Minute, func(context.Context, string, procutil.Reaper) ([]provider.ModelInfo, error) {
+		return provider.CodexModels, nil
+	}, time.Now)
+	if _, err := f.app.settings.Update(map[string]any{"codexBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	target, err := createTestThread(t, f.app, string(provider.Codex), t.TempDir(), "gpt-5.6-sol", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testAssistant(t, f.app, target.ID)
+	if _, err := f.app.SendMessageWithOptions(context.Background(), target.ID, "hi", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	var stop []any
+	waitfor.Until(t, "thread/start", func() bool {
+		file, err := os.Open(requests)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = file.Close() }()
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(nil, 1<<24)
+		for scanner.Scan() {
+			var req struct {
+				Method string `json:"method"`
+				Params struct {
+					Config struct {
+						Hooks map[string]any `json:"hooks"`
+					} `json:"config"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &req) == nil && req.Method == "thread/start" {
+				stop, _ = req.Params.Config.Hooks["Stop"].([]any)
+				return true
+			}
+		}
+		return false
+	})
+	if len(stop) != 1 {
+		t.Fatalf("Stop groups %v", stop)
+	}
+	command := stop[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	if grant := readGrantFile(t, grantOf(t, f.app, target.ID, command).path); grant.ID == "" {
+		t.Fatalf("grant %+v", grant)
+	}
+}
+
+// An agy posts session's process runs the turn-end check, and the
+// session's conversation is routed to its registration when it opens: the
+// check run at its turn's end is answered with agy's block output.
+func TestAnAgyPostsSessionIsRemindedThroughItsProcessesCheck(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	f.app.postsSessionsOn = true
+	thread := f.thread(t, provider.RuntimeAuto)
+	testAssistant(t, f.app, thread.ID)
+	session := f.send(t, thread, "hello")
+	live, ok := f.app.sessionManager().get(thread.ID)
+	if !ok || live.TurnEndUnavailable != nil {
+		t.Fatalf("session %v, turn-end check unavailable: %v", ok, live.TurnEndUnavailable)
+	}
+	stops := readFakeAgyLines[fakeAgyStop](t, f.state, "stops.jsonl")
+	if len(stops) != 1 || stops[0].Conversation != session {
+		t.Fatalf("Stop runs %+v, want one for %s", stops, session)
+	}
+	if want := `{"decision":"continue","reason":"` + postsReminder + `"}`; len(stops[0].Outputs) != 1 || stops[0].Outputs[0] != want {
+		t.Fatalf("the check printed %q, want %s", stops[0].Outputs, want)
+	}
+}

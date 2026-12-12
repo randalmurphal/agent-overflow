@@ -116,15 +116,19 @@ func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
 	}
 }
 
-// No running app admits a posts session: postsSessionsOn, the one place
-// "off" lives, is assigned nowhere in the package's production code, so it
-// keeps its zero value outside tests.
+// No running app admits a posts session or runs a turn-end check:
+// postsSessionsOn, the one place "off" lives, is assigned nowhere in the
+// package's production code, so it keeps its zero value outside tests;
+// postsOn is its only reader, and postsAdmission and the agy process hooks
+// are postsOn's only callers.
 func TestPostsSessionsAreOffOutsideTests(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	readers := map[string]bool{"postsOn": true}
+	callers := map[string]bool{"postsAdmission": true, "agyProcessHooks": true}
 	fset := token.NewFileSet()
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -138,24 +142,38 @@ func TestPostsSessionsAreOffOutsideTests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.AssignStmt:
-				for _, lhs := range n.Lhs {
-					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "postsSessionsOn" {
-						t.Errorf("%s assigns postsSessionsOn: only tests may turn posts sessions on", fset.Position(n.Pos()))
+		for _, decl := range file.Decls {
+			fn, _ := decl.(*ast.FuncDecl)
+			within := ""
+			if fn != nil {
+				within = fn.Name.Name
+			}
+			ast.Inspect(decl, func(node ast.Node) bool {
+				switch n := node.(type) {
+				case *ast.AssignStmt:
+					for _, lhs := range n.Lhs {
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "postsSessionsOn" {
+							t.Errorf("%s assigns postsSessionsOn: only tests may turn posts sessions on", fset.Position(n.Pos()))
+						}
+					}
+				case *ast.KeyValueExpr:
+					if key, ok := n.Key.(*ast.Ident); ok && key.Name == "postsSessionsOn" {
+						t.Errorf("%s sets postsSessionsOn in a literal: only tests may turn posts sessions on", fset.Position(n.Pos()))
+					}
+				case *ast.UnaryExpr:
+					if sel, ok := n.X.(*ast.SelectorExpr); ok && n.Op == token.AND && sel.Sel.Name == "postsSessionsOn" {
+						t.Errorf("%s takes postsSessionsOn's address: only tests may turn posts sessions on", fset.Position(n.Pos()))
+					}
+				case *ast.SelectorExpr:
+					if n.Sel.Name == "postsSessionsOn" && !readers[within] {
+						t.Errorf("%s reads postsSessionsOn outside postsOn", fset.Position(n.Pos()))
+					}
+					if n.Sel.Name == "postsOn" && !callers[within] {
+						t.Errorf("%s calls postsOn outside postsAdmission and agyProcessHooks", fset.Position(n.Pos()))
 					}
 				}
-			case *ast.KeyValueExpr:
-				if key, ok := n.Key.(*ast.Ident); ok && key.Name == "postsSessionsOn" {
-					t.Errorf("%s sets postsSessionsOn in a literal: only tests may turn posts sessions on", fset.Position(n.Pos()))
-				}
-			case *ast.UnaryExpr:
-				if sel, ok := n.X.(*ast.SelectorExpr); ok && n.Op == token.AND && sel.Sel.Name == "postsSessionsOn" {
-					t.Errorf("%s takes postsSessionsOn's address: only tests may turn posts sessions on", fset.Position(n.Pos()))
-				}
-			}
-			return true
-		})
+				return true
+			})
+		}
 	}
 }

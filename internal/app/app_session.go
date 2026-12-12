@@ -355,7 +355,8 @@ func (a *App) startSessionNow(threadID string) error {
 	}
 	// The process below has not started, so this precedes every frame of
 	// the session.
-	if a.postsAdmission(t, threadServers) && a.triageRouter() != nil {
+	posts := a.postsAdmission(t, threadServers)
+	if posts && a.triageRouter() != nil {
 		a.triageRouter().AdmitPostsSession(threadID, sessionToken)
 	}
 	scope := a.sessionScopeOf(t)
@@ -422,7 +423,7 @@ func (a *App) startSessionNow(threadID string) error {
 	if a.lifeCtx().Err() != nil {
 		return ErrShuttingDown
 	}
-	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, opts, browserServers, agent, mem, place, onEvent)
+	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, opts, browserServers, agent, mem, place, posts, onEvent)
 	if err != nil {
 		if (codex.IsThreadNotFound(err) || acp.IsSessionNotFound(err)) && agent.Block != "" {
 			// An assistant's provider session the runtime no longer has.
@@ -445,6 +446,9 @@ func (a *App) startSessionNow(threadID string) error {
 	}
 	if newSess.MemoryUndelivered != nil {
 		mem.Problems = append(mem.Problems, memoryProblem{memoryUndelivered, newSess.MemoryUndelivered})
+	}
+	if newSess.TurnEndUnavailable != nil {
+		log.Printf("start session: %s runs without its turn-end check: %v", threadID, newSess.TurnEndUnavailable)
 	}
 	if !a.sessionManager().putIfOpen(threadID, newSess) {
 		if closeErr := a.closeProviderSession(threadID, newSess); closeErr != nil {
@@ -668,6 +672,7 @@ func (a *App) spawnProviderSession(
 	agent standingAgentSession,
 	mem sessionMemory,
 	place subThreadPlace,
+	posts bool,
 	onEvent func(provider.ProviderEvent),
 ) (session, error) {
 	// liveness is initialized once and attached to whichever provider
@@ -740,6 +745,10 @@ func (a *App) spawnProviderSession(
 		if err != nil {
 			return session{}, err
 		}
+		var turnEndErr error
+		if posts {
+			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, claude.TurnEndReminder)
+		}
 		// Detached: the session ends with its context, and Shutdown closes
 		// it in order at Step 4, after Step 1b cancels the app context.
 		sess, err := claude.NewSession(context.WithoutCancel(a.lifeCtx()), threadID, cfg, onEvent)
@@ -755,6 +764,7 @@ func (a *App) spawnProviderSession(
 			Claude:               sess,
 			LaunchOptions:        opts,
 			Liveness:             liveness,
+			TurnEndUnavailable:   turnEndErr,
 		}, nil
 
 	case string(provider.Codex):
@@ -813,6 +823,10 @@ func (a *App) spawnProviderSession(
 				return session{}, err
 			}
 			cfg.ResumeHasUnresolvedSubagents = len(cfg.ResumeCollabLaunches) > 0
+		}
+		var turnEndErr error
+		if posts {
+			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, codex.TurnEndReminder)
 		}
 		conn, releaseConn, poolKey, err := a.acquireCodexConn(
 			a.lifeCtx(),
@@ -910,6 +924,7 @@ func (a *App) spawnProviderSession(
 			PoolKey:              poolKey,
 			LaunchOptions:        opts,
 			Liveness:             liveness,
+			TurnEndUnavailable:   turnEndErr,
 		}, nil
 
 	case string(provider.ClaudeTUI):
@@ -981,10 +996,16 @@ func (a *App) spawnProviderSession(
 		if err != nil {
 			return session{}, err
 		}
-		// agy's memory hook finds the thread by the id agy gave the session,
-		// which takes no send before the route is published.
+		// agy's memory hook and turn-end check find the thread by the id
+		// agy gave the session, which takes no send before both routes are
+		// published.
+		var turnEndErr error
+		if posts {
+			turnEndErr = a.routeAgyTurnEndOf(conn, sess.SessionID(), turnEndSession{threadID: threadID, token: sessionToken})
+		}
 		return session{
 			MemoryUndelivered:    route.publish(conn, threadID, sess.SessionID(), mem),
+			TurnEndUnavailable:   turnEndErr,
 			Provider:             string(provider.Agy),
 			Token:                sessionToken,
 			CredentialGeneration: accountSelection.Generation,

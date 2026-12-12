@@ -16,5 +16,5 @@ import "agent-overflow/internal/store"
 // off. The answer holds for the session's whole life; a change of either
 // input takes effect at the next registration.
 func (a *App) postsAdmission(t store.Thread, threadServers map[string]any) bool {
-	return a.postsSessionsOn && t.AgentID != "" && threadServers != nil && a.threadToolsEnabledFor(t.ID)
+	return a.postsOn() && t.AgentID != "" && threadServers != nil && a.threadToolsEnabledFor(t.ID)
 }

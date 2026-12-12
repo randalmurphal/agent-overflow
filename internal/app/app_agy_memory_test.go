@@ -352,7 +352,7 @@ func (f agyMemoryFixture) otherIndex(t *testing.T, index string) string {
 }
 
 // exitWatchDone reports whether the exit watch of conn's process, which
-// deletes the process's index, has finished (trackAgyProcessMemory).
+// deletes the process's index, has finished (trackAgyProcess).
 func (f agyMemoryFixture) exitWatchDone(t *testing.T, conn provider.Connection) bool {
 	t.Helper()
 	c, ok := conn.(*acp.Conn)
@@ -362,7 +362,7 @@ func (f agyMemoryFixture) exitWatchDone(t *testing.T, conn provider.Connection) 
 	p := &f.app.agyProcesses
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, live := p.memory[c]
+	_, live := p.processes[c]
 	return !live
 }
 
@@ -593,7 +593,7 @@ func TestAgyMemoryRouteClosedBeforePublicationStaysClosed(t *testing.T) {
 	}
 	conn := &acp.Conn{}
 	f.app.agyProcesses.mu.Lock()
-	f.app.agyProcesses.memory = map[*acp.Conn]agyProcessMemory{conn: {index: index}}
+	f.app.agyProcesses.processes = map[*acp.Conn]agyProcess{conn: {index: index}}
 	f.app.agyProcesses.mu.Unlock()
 	route := &agyMemoryRoute{app: f.app}
 	route.close()

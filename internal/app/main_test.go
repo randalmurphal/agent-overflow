@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/memory"
+	"agent-overflow/internal/postshook"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/testparallel"
@@ -32,6 +33,11 @@ func TestMain(m *testing.M) {
 	// shipped binary.
 	if len(os.Args) > 1 && os.Args[1] == memory.HookSubcommand {
 		os.Exit(memory.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// A posts session runs this binary as its turn-end check
+	// (app_posts_hooks.go), as main() handles in the shipped binary.
+	if len(os.Args) > 1 && os.Args[1] == postshook.Subcommand {
+		os.Exit(postshook.Run(os.Args[2:], os.Stdin, os.Stdout))
 	}
 	// The agy memory tests run this binary as agy (runFakeAgyMemory).
 	if len(os.Args) > 1 && os.Args[1] == fakeAgyMemorySubcommand {

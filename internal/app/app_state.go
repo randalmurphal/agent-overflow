@@ -219,9 +219,9 @@ type appMemoryReportsState struct {
 type appAgyProcessState struct {
 	work workgroup.Group
 	mu   sync.Mutex
-	// memory is how each live process delivers memory
-	// (trackAgyProcessMemory).
-	memory map[*acp.Conn]agyProcessMemory
+	// processes is what each live process's hooks deliver
+	// (trackAgyProcess).
+	processes map[*acp.Conn]agyProcess
 }
 
 // appAgentNoticeWorkState joins what a notice runs after it is accepted

@@ -21,6 +21,7 @@ import (
 	obsotel "agent-overflow/internal/observability/otel"
 	"agent-overflow/internal/observability/replay"
 	"agent-overflow/internal/openaikey"
+	"agent-overflow/internal/postshook"
 	"agent-overflow/internal/promptoverride"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provideraccounts"
@@ -204,6 +205,9 @@ func (a *App) startBeforeClients() []bootStep {
 		// Every agy memory index entry here belongs to a session of an
 		// earlier run.
 		a.reportedBootStep("", "", func() error { return agy.SweepMemorySessions(agy.MemorySessionsRoot(a.configDir)) }),
+		// Every turn-end grant here belongs to a session or process of an
+		// earlier run.
+		a.reportedBootStep("", "", func() error { return postshook.EmptyGrants(postshook.GrantsRoot(a.configDir)) }),
 		// Before any provider process starts without them.
 		a.reportedBootStep("settings.reserved_provider_env", "Applying saved provider environment variables", a.reportReservedProviderEnv),
 	}

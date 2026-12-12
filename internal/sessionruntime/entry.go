@@ -39,6 +39,9 @@ type Entry struct {
 	// MemoryUndelivered is why the session started without its memory, as
 	// its provider found it while starting; nil when nothing stopped it.
 	MemoryUndelivered error
+	// TurnEndUnavailable is why a posts session started without its
+	// turn-end check; nil when it has it or is not a posts session.
+	TurnEndUnavailable error
 }
 
 // ProviderSession returns the provider-agnostic live handle.

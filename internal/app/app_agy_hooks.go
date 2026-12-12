@@ -15,40 +15,59 @@ import (
 )
 
 // Agent Overflow's agy hooks (docs/references/agy-wire.md, "Read-only
-// sessions", and "Memory"). agy runs the hooks of a process for every
-// session on it, so the hooks a process runs are decided when it is dialed
-// and are part of its pool key: every process runs the memory hook, and a
-// read-only process the read-only gate too. Each process starts in a hook
-// folder of its own, which registers the handlers before any thread uses
-// the process. Only the gate is required: a process whose memory hook
-// cannot be set up runs without it, and its sessions with memory are
-// warned.
+// sessions", "Memory", and "Stop hook"). agy runs the hooks of a process
+// for every session on it, so the hooks a process runs are decided when it
+// is dialed and are part of its pool key: every process runs the memory
+// hook, a read-only process the read-only gate too, and every process the
+// turn-end check while posts sessions can be admitted (postsOn). Each
+// process starts in a hook folder of its own, which registers the handlers
+// before any thread uses the process. Only the gate is required: a process
+// whose memory hook or turn-end check cannot be set up runs without it, and
+// its sessions that need it are told.
 
 // agyHookRegisterTimeout bounds the session that registers a new process's
 // hooks.
 const agyHookRegisterTimeout = 30 * time.Second
 
-// agyProcessHooks returns the handlers a new agy process runs: the memory
-// hook, which sends each session its process's index routes to its
-// thread's memory (agy.RunMemoryContext), with that index folder, and the
-// read-only gate when the process hosts read-only sessions. A memory hook
-// that cannot be set up is memoryErr, and the process runs without it; a
-// gate that cannot be built is err, and the read-only process does not
-// start.
-func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, index string, memoryErr, err error) {
+// agyProcess is what a live agy process's hooks deliver: the index folder
+// its memory hook reads, or why it runs without the hook, and the grant its
+// turn-end check sends under, or why it runs without the check.
+type agyProcess struct {
+	index     string
+	memoryErr error
+	// turnEnd is nil when the process runs no turn-end check; turnEndErr
+	// says why when posts sessions can be admitted.
+	turnEnd    *turnEndGrant
+	turnEndErr error
+}
+
+// agyProcessHooks returns the handlers a new agy process runs, and what
+// they deliver: the memory hook, which sends each session its process's
+// index routes to its thread's memory (agy.RunMemoryContext), with that
+// index folder; the read-only gate when the process hosts read-only
+// sessions; and the turn-end check while posts sessions can be admitted,
+// with its grant. A memory hook or turn-end check that cannot be set up is
+// recorded in process, and the process runs without it; a gate that cannot
+// be built is err, and the read-only process does not start.
+func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, process agyProcess, err error) {
+	posts := a.postsOn()
 	exe, err := os.Executable()
 	if err != nil {
 		err = fmt.Errorf("locate this executable for the agy hooks: %w", err)
 		if readOnly {
-			return nil, "", nil, err
+			return nil, agyProcess{}, err
 		}
-		return nil, "", err, nil
+		process.memoryErr = err
+		if posts {
+			process.turnEndErr = err
+		}
+		return nil, process, nil
 	}
-	if index, memoryErr = agy.CreateMemorySessions(agy.MemorySessionsRoot(a.configDir)); memoryErr == nil {
-		memoryHook, err := agy.MemoryContextHook(exe, a.configDir, index)
+	if process.index, process.memoryErr = agy.CreateMemorySessions(agy.MemorySessionsRoot(a.configDir)); process.memoryErr == nil {
+		memoryHook, err := agy.MemoryContextHook(exe, a.configDir, process.index)
 		if err != nil {
-			memoryErr = errors.Join(err, agy.RemoveMemorySessions(index))
-			index = ""
+			process.memoryErr = errors.Join(err, agy.RemoveMemorySessions(process.index))
+			process.index = ""
 		} else {
 			handlers = append(handlers, memoryHook)
 		}
@@ -56,11 +75,20 @@ func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, index 
 	if readOnly {
 		gate, err := agy.ReadOnlyGateHook(exe)
 		if err != nil {
-			return nil, "", nil, errors.Join(err, removeAgyIndex(index))
+			return nil, agyProcess{}, errors.Join(err, removeAgyIndex(process.index))
 		}
 		handlers = append(handlers, gate)
 	}
-	return handlers, index, memoryErr, nil
+	if posts {
+		grant, turnEndHook, err := a.agyTurnEndGrant(exe)
+		if err != nil {
+			process.turnEndErr = err
+		} else {
+			process.turnEnd = grant
+			handlers = append(handlers, turnEndHook)
+		}
+	}
+	return handlers, process, nil
 }
 
 // removeAgyIndex deletes a process's index folder, "" for none.
@@ -71,14 +99,20 @@ func removeAgyIndex(index string) error {
 	return agy.RemoveMemorySessions(index)
 }
 
+// discardAgyProcess undoes what a process that did not start, or started
+// without its hooks, was given.
+func (a *App) discardAgyProcess(process agyProcess) error {
+	a.revokeAgyTurnEnd(process.turnEnd)
+	return removeAgyIndex(process.index)
+}
+
 // dialAgyProcess starts a new agy process with its hooks, in a hook folder
-// of its own that registers them (dialAgyHookFolder). When the memory hook
+// of its own that registers them (dialAgyHookFolder). When the hooks
 // cannot be set up, an unrestricted process starts without hooks in
-// fallback, and the error (agyProcessMemory) warns each session on the
-// process that has memory. A read-only process does not start without its
-// gate.
+// fallback, and the error (agyProcess) tells each session on the process
+// that needs a hook. A read-only process does not start without its gate.
 func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string, dial func(dir string) (*acp.Conn, error)) (*acp.Conn, error) {
-	handlers, index, memoryErr, err := a.agyProcessHooks(readOnly)
+	handlers, process, err := a.agyProcessHooks(readOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -86,19 +120,24 @@ func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string
 		conn, setupErr, err := a.dialAgyHookFolder(ctx, handlers, dial)
 		switch {
 		case err != nil:
-			return nil, errors.Join(err, removeAgyIndex(index))
+			return nil, errors.Join(err, a.discardAgyProcess(process))
 		case setupErr == nil:
-			return conn, a.trackAgyProcessMemory(conn, index, memoryErr)
+			return conn, a.trackAgyProcess(conn, process)
 		case readOnly || ctx.Err() != nil:
-			return nil, errors.Join(setupErr, removeAgyIndex(index))
+			return nil, errors.Join(setupErr, a.discardAgyProcess(process))
 		}
-		memoryErr = errors.Join(setupErr, removeAgyIndex(index))
+		discardErr := a.discardAgyProcess(process)
+		withoutHooks := agyProcess{memoryErr: errors.Join(process.memoryErr, setupErr, discardErr)}
+		if process.turnEnd != nil || process.turnEndErr != nil {
+			withoutHooks.turnEndErr = errors.Join(process.turnEndErr, setupErr)
+		}
+		process = withoutHooks
 	}
 	conn, err := dial(fallback)
 	if err != nil {
 		return nil, err
 	}
-	return conn, a.trackAgyProcessMemory(conn, "", memoryErr)
+	return conn, a.trackAgyProcess(conn, process)
 }
 
 // dialAgyHookFolder starts a process in a new hook folder of handlers and
@@ -156,53 +195,63 @@ func (a *App) registerAgyHookFolder(ctx context.Context, conn *acp.Conn, folder 
 	return nil
 }
 
-// agyProcessMemory is how a live agy process delivers memory: the index
-// folder its memory hook reads, or why it runs without the hook.
-type agyProcessMemory struct {
-	index string
-	err   error
-}
-
-// trackAgyProcessMemory keeps conn's index folder, or why it has none,
-// until the process exits, and then deletes the folder. It closes conn and
-// fails when the app is shutting down.
-func (a *App) trackAgyProcessMemory(conn *acp.Conn, index string, memoryErr error) error {
+// trackAgyProcess keeps what conn's hooks deliver until the process exits,
+// and then deletes its index folder and retires its turn-end grant. It
+// closes conn and fails when the app is shutting down.
+func (a *App) trackAgyProcess(conn *acp.Conn, process agyProcess) error {
 	p := &a.agyProcesses
 	p.mu.Lock()
-	if p.memory == nil {
-		p.memory = map[*acp.Conn]agyProcessMemory{}
+	if p.processes == nil {
+		p.processes = map[*acp.Conn]agyProcess{}
 	}
-	p.memory[conn] = agyProcessMemory{index: index, err: memoryErr}
+	p.processes[conn] = process
 	p.mu.Unlock()
 	life := a.lifeCtx()
 	if !p.work.Go(func() {
 		select {
 		case <-conn.Done():
-			if err := removeAgyIndex(index); err != nil {
+			if err := a.discardAgyProcess(process); err != nil {
 				log.Printf("agy: %v", err)
 			}
 		case <-life.Done():
-			// The next boot sweeps the folder (agy.SweepMemorySessions).
+			// The next boot sweeps the index folder
+			// (agy.SweepMemorySessions) and empties the grant folder
+			// (postshook.EmptyGrants).
 		}
 		p.mu.Lock()
-		delete(p.memory, conn)
+		delete(p.processes, conn)
 		p.mu.Unlock()
 	}) {
-		return errors.Join(errors.New("start agy: the app is shutting down"), conn.Close(), removeAgyIndex(index))
+		return errors.Join(errors.New("start agy: the app is shutting down"), conn.Close(), a.discardAgyProcess(process))
 	}
 	return nil
 }
 
-// agyProcessMemoryOf is how conn delivers memory.
-func (a *App) agyProcessMemoryOf(conn *acp.Conn) agyProcessMemory {
+// agyProcessOf is what conn's hooks deliver.
+func (a *App) agyProcessOf(conn *acp.Conn) agyProcess {
 	p := &a.agyProcesses
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.memory[conn]
+	return p.processes[conn]
 }
 
-// stopAgyProcessWork joins the watches that remove hook folders, forget a
-// process's memory error, and the session stops after a read-only breach.
+// routeAgyTurnEndOf routes the turn ends of conversation, a posts session
+// agy opened on conn, to session's registration, and returns why it has no
+// turn-end check: conn runs without it.
+func (a *App) routeAgyTurnEndOf(conn *acp.Conn, conversation string, session turnEndSession) error {
+	process := a.agyProcessOf(conn)
+	if process.turnEnd == nil {
+		if process.turnEndErr == nil {
+			return errors.New("the agy process runs without the turn-end check")
+		}
+		return process.turnEndErr
+	}
+	a.routeAgyTurnEnd(process.turnEnd, conversation, session)
+	return nil
+}
+
+// stopAgyProcessWork joins the watches that remove hook folders, forget
+// what a process's hooks deliver, and the session stops after a read-only breach.
 func (a *App) stopAgyProcessWork() {
 	a.agyProcesses.work.Close()
 }
@@ -229,12 +278,12 @@ func (r *agyMemoryRoute) publish(conn *acp.Conn, threadID, sessionID string, mem
 	if mem.Plan == nil || mem.Hook == nil {
 		return nil
 	}
-	process := r.app.agyProcessMemoryOf(conn)
+	process := r.app.agyProcessOf(conn)
 	if process.index == "" {
-		if process.err == nil {
+		if process.memoryErr == nil {
 			return errors.New("the agy process runs without the memory hook")
 		}
-		return process.err
+		return process.memoryErr
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
