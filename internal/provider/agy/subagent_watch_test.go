@@ -509,6 +509,11 @@ func TestLookupBackgroundCommandsStatGateSkipsUnchangedDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	dbPath, err := conversationDBPath(appDataDir, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ageConversationDB(t, dbPath)
 	flavor := NewFlavor(appDataDir)
 	var opens int
 	flavor.bgLookupOpenHook = func() { opens++ }
