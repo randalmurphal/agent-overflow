@@ -99,12 +99,16 @@ product contract lives in
   dropping the queue (`returnRequestsAtTeardown`). Owned-message outcomes
   apply only after restore commits (`settleNotTakenIn`); a failed restore
   requeues them whole.
-- Whether a turn was a tick comes from triage's delivery resolver
-  (`SendDelivery.Members`, `noteAgentTurnIntake`). Triage queries
-  `RouterConfig.QuietTurn` (`agentTurnIsTick`) on clean turn completion and
-  keeps tick turns out of thread activity and read state; `tapAgentWakeTurns`
-  maintains those marks on the emit funnel ahead of the notification tap
-  (`runEmitTaps`).
+- A turn only loop and watch wakes started withdraws no notification at
+  its start (`notify.ThreadResumed.Wake`). Its mark comes from what the
+  provider delivered into the turn before it opened (`SendDelivery.Members`,
+  `noteAgentTurnIntake`), else from the dispatch that started it
+  (`noteAgentWakeDispatch`); `tapAgentWakeTurns` maintains the marks on the
+  emit funnel ahead of the notification tap (`runEmitTaps`), all in
+  `app_agent_wake_starts.go`. The turn's end is an ordinary turn's end:
+  only a posts turn ended with `thread_quiet` is quiet (triage
+  `turnIsQuiet`). A wake's own user row is not thread activity
+  (`usermessage.AllWakes` in triage's `userTextCountsAsThreadActivity`).
 
 ## Spawned-thread prompt routing and async questions
 
