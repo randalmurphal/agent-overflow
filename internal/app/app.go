@@ -968,8 +968,17 @@ type App struct {
 	workerStopObservedForTest func(token string)
 	// turnEndSettledForTest, when set, runs in a turn-end settlement pass
 	// after it settled its receipts and before it retires the stops it read
-	// (settleReceiptsForEndedTurn), so a test can stop or end a turn then.
+	// (decideReceiptsForEndedTurn), so a test can stop or end a turn then.
 	turnEndSettledForTest func(threadID string)
+	// settlementDeliveryForTest, when set, runs as a settling pass starts
+	// delivering what it settled (runThreadSettlementWorks), so a test can
+	// hold a slow delivery.
+	settlementDeliveryForTest func()
+	// receiptSettledOnTurnEndForTest, when set, runs in a turn-end
+	// settlement pass after it settled each receipt and before it delivers
+	// any (decideReceiptsForEndedTurn), so a test can run a second pass
+	// for the same thread then.
+	receiptSettledOnTurnEndForTest func(threadID, token string)
 	// threadWakeRenderedForTest, when set, runs in a wake's delivery after
 	// it rendered the message and before it is queued
 	// (deliverThreadWakeMessage), so a test can hand the caller off then.

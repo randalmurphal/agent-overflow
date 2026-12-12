@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1702,5 +1703,110 @@ func TestARefusedTeardownGiveBackIsSettledAtBootLikeACompletedOne(t *testing.T) 
 	}
 	if given.receipt == string(store.ThreadReceiptRunning) || given.receipt == string(store.ThreadReceiptAccepted) {
 		t.Fatalf("the boot left the request %+v, want it settled", given)
+	}
+}
+
+// A Claude turn ends twice, at the model's end and at its result, and each
+// end starts a settling pass. One thread's passes run one at a time, so a
+// turn that answers two requests settles both in one pass and its caller is
+// told once: the second pass, started while the first holds one settled
+// request, finds nothing left.
+func TestATurnsTwoEndsTellItsCallerOnce(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	callerMidTurn(t, f)
+	h := newHeldRequestTarget(t, f)
+	tokens, uuid := h.send(t, "check the changelog", "and the migration notes")
+	h.text(t, "a-turn0", "Still on the first task.")
+	h.turnComplete(t)
+	h.lifecycle(t, uuid, provider.CommandStarted)
+	h.frame(t, provider.ProviderEvent{Kind: provider.EventTurnStart})
+	h.text(t, "a-turn1", "Both read.")
+
+	var second sync.WaitGroup
+	var calls atomic.Int32
+	f.app.receiptSettledOnTurnEndForTest = func(threadID, _ string) {
+		if threadID != h.thread.ID || calls.Add(1) != 1 {
+			return
+		}
+		// The turn's other end, while this pass holds one settled request:
+		// it waits for this pass, or, unserialized, settles the other.
+		second.Go(func() { f.app.settleThreadEnd(h.thread.ID, false, "") })
+		waitUntil(t, 10*time.Second, func() bool {
+			return f.app.threadRequests.endLocks.Refs(h.thread.ID) == 2 || calls.Load() > 1
+		})
+	}
+	h.turnComplete(t)
+	second.Wait()
+	f.app.threadRequestsWG.Wait()
+
+	// The wake's carrier is the earlier request by created time, then token,
+	// so two sends in one millisecond may make either the carrier.
+	rows := []store.ThreadRequest{f.request(t, tokens[0]), f.request(t, tokens[1])}
+	for _, row := range rows {
+		if row.State != store.ThreadRequestFinished {
+			t.Fatalf("request %s = %q, want finished by the turn", row.Token, row.State)
+		}
+	}
+	carrier, rider := rows[0], rows[1]
+	if carrier.DeliveredWith != "" {
+		carrier, rider = rider, carrier
+	}
+	if carrier.DeliveredWith != "" || rider.DeliveredWith != carrier.Token {
+		t.Fatalf("delivered with %q and %q, want one wake carrying both: the caller was told twice",
+			rows[0].DeliveredWith, rows[1].DeliveredWith)
+	}
+}
+
+// A settling pass decides under its thread's end lock and delivers after
+// releasing it: a delivery can wait on the provider, and a later pass on the
+// same thread must not wait behind it.
+func TestASlowDeliveryDoesNotHoldTheNextPassesDecisions(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	callerMidTurn(t, f)
+	h := newHeldRequestTarget(t, f)
+	tokens, uuid := h.send(t, "check the changelog")
+	h.text(t, "a-turn0", "Still on the first task.")
+	h.turnComplete(t)
+	h.lifecycle(t, uuid, provider.CommandStarted)
+	h.frame(t, provider.ProviderEvent{Kind: provider.EventTurnStart})
+	h.text(t, "a-turn1", "Read.")
+
+	delivering := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	f.app.settlementDeliveryForTest = func() {
+		once.Do(func() {
+			close(delivering)
+			<-release
+		})
+	}
+	h.handle(provider.ProviderEvent{
+		ThreadID: h.thread.ID, Timestamp: time.Now(), Kind: provider.EventTurnComplete,
+		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"},
+	})
+	select {
+	case <-delivering:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the turn's end never delivered its request")
+	}
+	decided := make(chan struct{})
+	go func() {
+		f.app.settleThreadEnd(h.thread.ID, false, "")
+		close(decided)
+	}()
+	select {
+	case <-decided:
+	case <-time.After(10 * time.Second):
+		t.Error("a later pass waited behind the held delivery")
+	}
+	close(release)
+	<-decided
+	waitProviderEvents(t, f.app, h.thread.ID)
+	f.app.threadRequestsWG.Wait()
+	if row := f.request(t, tokens[0]); row.State != store.ThreadRequestFinished {
+		t.Fatalf("request = %q, want finished once its delivery ran", row.State)
 	}
 }

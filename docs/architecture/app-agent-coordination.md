@@ -26,6 +26,12 @@ a lost race rather than an error.
   retained and retried; every reader treats a kept binding as that turn
   (`deliveredReceiptLocked`), and an echoed message is never given back
   meanwhile (`app_thread_tools_bookkeeping.go`).
+- One target thread's turn- and session-end settling passes decide one at
+  a time (`threadRequestEndLock`). A Claude turn ends twice, at the model's
+  end and at its result; a turn that answered several requests settles
+  them in one pass, so its callers are told once. A pass delivers what it
+  settled after it releases the lock, so a slow delivery does not hold a
+  later pass's decisions.
 - A cancel arms its delivery wait only inside the settlement it wins.
 - A wake (`app_thread_tools_wake.go`, `app_thread_tools_wake_message.go`)
   writes its durable queue row and every answered request's delivery mark in

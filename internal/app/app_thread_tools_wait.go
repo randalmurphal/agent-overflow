@@ -77,6 +77,12 @@ type threadRequestState struct {
 	// answer and never neither.
 	settleOnce  sync.Once
 	settleLocks *keyedlock.Registry
+	// endLocks serializes the settling passes of one target thread's
+	// turn and session ends. A Claude turn ends twice, at the model's end
+	// and at its result, and a pass that ran beside another would settle
+	// some of the turn's requests and deliver them apart from the rest.
+	// Taken before any settleLocks entry.
+	endLocks *keyedlock.Registry
 	// observerOnce guards the one global turn observer that settles
 	// receipts. It is a process-wide subscription, not a per-thread one:
 	// a request's target is any thread on this computer.
@@ -158,10 +164,28 @@ type threadRequestWait struct {
 var errThreadRequestWaitInterrupted = errors.New("thread request wait interrupted")
 
 func (a *App) threadRequestSettleLock(token string) func() {
-	a.threadRequests.settleOnce.Do(func() {
-		a.threadRequests.settleLocks = keyedlock.New()
-	})
+	a.threadRequests.settleOnce.Do(a.initThreadRequestLocks)
 	return a.threadRequests.settleLocks.Lock(token)
+}
+
+// threadRequestEndLock takes the lock of threadID's turn and session end
+// passes (threadRequestState.endLocks) and returns its release. One
+// thread's end passes decide one at a time: a Claude turn ends twice, at
+// the model's end and at its result, and two passes deciding side by side
+// would each settle some of the turn's requests and tell their callers
+// apart. The first pass decides every request the turn answered, so its
+// callers are told once. The lock covers the decisions and the stops they
+// retire, not the delivery: delivering can wait on a provider
+// (refreshThreadToolsAdmission), and a later turn's requests must not wait
+// behind it.
+func (a *App) threadRequestEndLock(threadID string) func() {
+	a.threadRequests.settleOnce.Do(a.initThreadRequestLocks)
+	return a.threadRequests.endLocks.Lock(threadID)
+}
+
+func (a *App) initThreadRequestLocks() {
+	a.threadRequests.settleLocks = keyedlock.New()
+	a.threadRequests.endLocks = keyedlock.New()
 }
 
 // beginRequestWait registers one parked call on every key it waits for and
