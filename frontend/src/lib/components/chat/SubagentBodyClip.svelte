@@ -6,7 +6,6 @@
     TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
-  import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import TimelineVirtualizer from '../virtual/TimelineVirtualizer.svelte';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
@@ -39,27 +38,19 @@
   const IS_HAPPY_DOM =
     import.meta.env.MODE === 'test' && typeof window !== 'undefined' && 'happyDOM' in window;
   const estimate = createRowEstimate({ defaultSize: 36 });
-  const scrollbarGeometry = createContentGeometryNotifier();
   const stick = createUseStickToBottomController({
     liveContentActive: () => live,
-    externalContentGeometry: true,
-    onContentGeometryProcessed: scrollbarGeometry.notify,
-    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
   });
-  // A clip follows while near the bottom, not only while strictly sticky,
-  // so it tracks a reading anchor only once the reader leaves that zone.
+  // A layout pause inside a clip leaves the bottom edge in charge.
   const scrollHost: ControlledVirtualizerScrollHost = {
     ...stick.virtualizerHost,
-    trackReadingAnchor: () => !stick.isAtBottom || stick.escapedFromLock,
+    trackReadingAnchor: () => stick.owner !== 'following',
   };
 
   let scrollEl = $state<HTMLElement | undefined>();
   let listRef = $state<TimelineVirtualizerHandle | undefined>();
   let fadedTop = $state(false);
 
-  // Both attachments run on the scroller. The virtualizer inside it binds
-  // `listRef` before they first run, and they read it tracked, so a list that
-  // is not bound yet defers them to the flush that binds it.
   function registerClipWindow(): (() => void) | undefined {
     const owner = windowOwner;
     const list = listRef;
@@ -69,29 +60,12 @@
     return () => owner.detach(controller);
   }
 
-  function followClip(scroll: HTMLElement): (() => void) | undefined {
-    const list = listRef;
-    if (!list) return;
-    // Geometry is a subscription taken AFTER attach — never a
-    // fire-and-forget wire — so a sample the virtualizer published
-    // before this effect ran replays into an attached controller
-    // instead of being dropped and deduped away (the 2026-08-29
-    // populated-first-mount class; deliverContentGeometry throws on a
-    // detached delivery in dev).
-    const unsubscribe = untrack(() => {
-      stick.attach(scroll);
-      // A newly expanded digest starts at its newest activity. The scroller
-      // carries its height cap from its first render (the virtualizer also
-      // applies it, a flush later), so this claim lands on the capped
-      // bottom. Claiming it before rows finish measuring also makes later
-      // live growth use the same spring as the main timeline.
-      stick.forceStick();
-      return list.subscribeContentGeometry(stick.deliverContentGeometry);
-    });
-    return () => {
-      unsubscribe();
-      stick.detach();
-    };
+  function followClip(scroll: HTMLElement): () => void {
+    stick.attach(scroll, 'virtualizer');
+    // A newly expanded digest starts at its newest activity. Its cap is
+    // already present on the first render, before the list measures rows.
+    untrack(() => stick.jumpToBottom());
+    return () => stick.detach();
   }
 
   function handleScroll(offset: number): void {
@@ -136,9 +110,7 @@
   ></div>
   <OverlayScrollbar
     target={scrollEl}
-    contentGeometry={scrollbarGeometry}
     ariaLabel="Scroll agent activity"
-    ownerDrivenPosition={() => stick.positionOwnerDriven}
     control={stick.overlayScrollbarControl}
   />
 </div>

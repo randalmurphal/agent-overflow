@@ -9,13 +9,8 @@
   // and a passive hover-reveal listener on the enclosing ancestor brings it
   // back as soon as the pointer enters the strip's bounds.
   //
-  // Intent is stated, not inferred. A zero-width native bar makes
-  // `offsetWidth - clientWidth === 0`, so the scroll package's geometric
-  // scrollbar-gutter hit test can never fire for this surface. That is the
-  // correct outcome — there is no bar there to hit — but it means a drag
-  // has to announce itself through `onUserScrollStart` / `onUserScrollEnd`, which
-  // matches the package's own rule that intent is event-sourced, never
-  // geometry-inferred.
+  // The strip sits outside its scroller. Its owner receives every gesture,
+  // including the start and release of a drag that never moves.
 
   import { onDestroy } from 'svelte';
   import { canConsumeDelta } from '../../utils/scroll/wheelAttribution';
@@ -29,7 +24,6 @@
     type DragOrigin,
     type ScrollMetrics,
   } from '../../utils/scroll/overlayScrollbar';
-  import type { ContentGeometrySource } from '../../utils/scroll/contentGeometryNotifier';
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import { createLifetime } from '../../utils/lifetime';
@@ -37,25 +31,12 @@
 
   let {
     target,
-    contentGeometry,
     ariaLabel,
     placement = 'inset-y-0 -right-3 w-1.5',
-    ownerDrivenPosition,
     control,
-    onUserScrollStart,
-    onUserScrollEnd,
   }: {
     /** The scrolling element this bar drives. */
     target: HTMLElement | undefined;
-    /**
-     * The surface owner's content-geometry deliveries. The owner already
-     * measures streaming growth for scroll control or virtualization, so the
-     * bar subscribes to that source instead of observing an ancestor of the
-     * measured rows. A second ancestor ResizeObserver can be deferred by the
-     * browser when a row observer changes the virtual plane's height in the
-     * same delivery, producing a loop error and one-frame-stale geometry.
-     */
-    contentGeometry: ContentGeometrySource;
     ariaLabel: string;
     /**
      * Positioning utilities for the track within its `relative` host. The
@@ -63,31 +44,8 @@
      * full-pane scroller keeps it inside its own right edge instead.
      */
     placement?: string;
-    /**
-     * True while the position is the OWNER's to move rather than the reader's
-     * — a bottom-following controller pinning to content as it streams in.
-     * Geometry still samples (the thumb has to stay honest); only the
-     * activity fade is suppressed, so a surface that auto-scrolls for a whole
-     * turn does not hold a permanent bar beside content nobody touched.
-     * Omit for surfaces only the reader ever scrolls.
-     */
-    ownerDrivenPosition?: () => boolean;
-    /**
-     * Controller-backed write & intent port (`stick.overlayScrollbarControl`).
-     * When supplied, every thumb drag, track click, and strip wheel routes
-     * through the controller's ledger and intent machine instead of mutating
-     * `target.scrollTop` directly.
-     */
-    control?: OverlayScrollbarControl;
-    /**
-     * Fired when the user takes manual control of the position and when they
-     * give it back, with where it landed. Every gesture this control offers
-     * reports through the pair — a thumb drag, a track-click page, a wheel
-     * notch — because the owner cares that the position is now the user's,
-     * not which gesture said so.
-     */
-    onUserScrollStart?: () => void;
-    onUserScrollEnd?: (atBottom: boolean) => void;
+    /** One owner classifies activity, writes positions and receives releases. */
+    control: OverlayScrollbarControl;
   } = $props();
 
   const IDLE_HIDE_MS = 900;
@@ -98,9 +56,7 @@
     origin: DragOrigin;
     target: HTMLElement;
     captureOwner: HTMLElement;
-    control: OverlayScrollbarControl | undefined;
-    onEnd: ((atBottom: boolean) => void) | undefined;
-    notifyEnd: boolean;
+    control: OverlayScrollbarControl;
   }
 
   let trackEl = $state<HTMLElement | undefined>();
@@ -108,6 +64,7 @@
   // allocates wrapper state on every visible scroll frame for no benefit.
   let metrics = $state.raw<ScrollMetrics>(EMPTY_METRICS);
   let trackPx = $state(0);
+  let scrollable = $state(false);
   let recentlyActive = $state(false);
   let hovered = $state(false);
 
@@ -156,7 +113,7 @@
   }
 
   function watchHoverReveal(el: HTMLElement): (() => void) | undefined {
-    if (!thumb.visible || thumbShown) return;
+    if (!scrollable || thumbShown) return;
     const host = findHoverRevealHost(el);
     if (!host) return;
     let cachedRect: DOMRect | null = null;
@@ -297,62 +254,42 @@
     reportFrontendDiagnostic(message, detail);
   }
 
-  function writeTargetScrollTop(
-    scrollTarget: HTMLElement,
-    top: number,
-    activeControl: OverlayScrollbarControl | undefined,
+  function finishGesture(
+    el: HTMLElement,
+    owner: OverlayScrollbarControl,
+    errors: unknown[],
   ): void {
-    if (activeControl) {
-      activeControl.scrollTo(top);
-      return;
-    }
-    scrollTarget.scrollTop = top;
-  }
-
-  /** Run a complete non-drag gesture without leaving its owner half-notified. */
-  function runDiscreteGesture(
-    scrollTarget: HTMLElement,
-    move: (activeControl: OverlayScrollbarControl | undefined) => void,
-  ): void {
-    const activeControl = control;
-    const start = onUserScrollStart;
-    const end = onUserScrollEnd;
-    const errors: unknown[] = [];
+    let atBottom = false;
     try {
-      activeControl?.begin();
-      start?.();
+      const final = readScrollMetrics(el);
+      if (target === el) metrics = final;
+      atBottom = isAtBottom(final);
     } catch (error) {
       errors.push(error);
     }
-    if (errors.length === 0) {
-      try {
-        move(activeControl);
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    let finalMetrics: ScrollMetrics | undefined;
     try {
-      finalMetrics = readScrollMetrics(scrollTarget);
-      if (target === scrollTarget) metrics = finalMetrics;
-    } catch (error) {
-      errors.push(error);
-    }
-    const atBottom = finalMetrics ? isAtBottom(finalMetrics) : false;
-    try {
-      activeControl?.end(atBottom);
-      end?.(atBottom);
+      owner.end(atBottom);
     } catch (error) {
       errors.push(error);
     }
     throwGestureErrors(errors, 'overlay scrollbar gesture failed');
   }
 
-  /** Finish the gesture against the surface and callback that started it. */
-  function finishDrag(active: ActiveDrag): void {
+  function runDiscreteGesture(el: HTMLElement, top: number): void {
+    const owner = control;
+    const errors: unknown[] = [];
+    try {
+      owner.begin();
+      owner.scrollTo(top);
+    } catch (error) {
+      errors.push(error);
+    }
+    finishGesture(el, owner, errors);
+  }
+
+  function finishDrag(active: ActiveDrag, errors: unknown[] = []): void {
     if (drag !== active) return;
     drag = null;
-    const errors: unknown[] = [];
     try {
       if (active.captureOwner.hasPointerCapture(active.pointerId)) {
         active.captureOwner.releasePointerCapture(active.pointerId);
@@ -360,41 +297,20 @@
     } catch (error) {
       errors.push(error);
     }
-    let finalMetrics: ScrollMetrics | undefined;
-    try {
-      finalMetrics = readScrollMetrics(active.target);
-      // A target transition must not publish the old target's geometry as the
-      // replacement's. The new owner supplies its own first geometry sample.
-      if (target === active.target) metrics = finalMetrics;
-    } catch (error) {
-      errors.push(error);
-    }
-    if (active.notifyEnd) {
-      const atBottom = finalMetrics ? isAtBottom(finalMetrics) : false;
-      try {
-        active.control?.end(atBottom);
-        active.onEnd?.(atBottom);
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    throwGestureErrors(errors, 'overlay scrollbar drag finalization failed');
+    finishGesture(active.target, active.control, errors);
   }
 
   $effect(() => {
     const el = target;
-    if (!el) {
-      metrics = EMPTY_METRICS;
-      return;
-    }
-    // Metrics belong to one controlled target. Hide the thumb until the
-    // replacement's owner delivers geometry instead of painting the prior
-    // target's range as a clickable control for a different surface.
+    const { geometry } = control;
     metrics = EMPTY_METRICS;
+    trackPx = 0;
+    scrollable = !!el && geometry.scrollable;
+    if (!el) return;
     function onScroll(event: Event): void {
       // A streaming surface pins itself to new content on every chunk, and
       // each pin is a scroll event. Fading on those would mean never fading.
-      if (!ownerDrivenPosition?.()) markActive();
+      if (!control.following) markActive();
       // A hidden bar is inert: sampling here writes `style:top` on an
       // opacity-0 thumb on EVERY glide frame (× every mounted bar), which
       // alone kept style→paint→layerize→raster running for whole streaming
@@ -418,52 +334,20 @@
     }
     const life = createLifetime();
     life.listen(el, 'scroll', onScroll, { passive: true });
-    // The surface owner reports both content and viewport geometry after it
-    // has processed the delivery. That one source replaces observers on the
-    // scroller and track as well as the old content observer: an auto-height
-    // nested scroller is an ancestor of its measured rows, so observing it
-    // from here recreates the same deferred-ancestor ResizeObserver loop.
-    // The first owner delivery is normally the post-layout mount sample. A
-    // one-shot observer armed at the next frame covers a stable owner that
-    // delivered before this child subscribed. Its initial delivery runs after
-    // layout, unlike a requestAnimationFrame geometry read, which would force
-    // layout before paint. Hidden bars skip every later sample; interaction
-    // paths sample before they read.
-    let sampledGeometry = false;
-    let mountFallback: ResizeObserver | undefined;
-    const unsubscribeContentGeometry = contentGeometry.subscribe((scrollable, deliveredMetrics) => {
-      if (life.disposed) return;
-      if (!sampledGeometry || recentlyActive || dragging) {
-        sampledGeometry = true;
-        mountFallback?.disconnect();
-        mountFallback = undefined;
-        sample(target, deliveredMetrics);
-      } else if (scrollable !== thumb.visible) {
-        // Hidden bars keep full position/size geometry quiet, but their hit
-        // target still has to appear and disappear when overflow crosses
-        // zero. The owner derives this boolean from geometry it already has;
-        // only the edge pays a sample and a reactive update.
-        sample(target, deliveredMetrics);
+    // Measurements come from the same owner as scroll writes. A late bar
+    // already knows whether it can reveal. Its first interaction samples
+    // the track after layout, just like any other hidden bar.
+    const unsubscribe = geometry.subscribe((delivered) => {
+      scrollable = delivered !== null;
+      if (!delivered) {
+        metrics = EMPTY_METRICS;
+      } else if (recentlyActive || dragging || !thumb.visible) {
+        sample(el, delivered);
       }
-    });
-    const initialSampleFrame = requestAnimationFrame(() => {
-      if (life.disposed || sampledGeometry) return;
-      const fallbackTarget = trackEl;
-      if (!fallbackTarget) {
-        throw new Error('OverlayScrollbar mount fallback requires its track element');
-      }
-      mountFallback = life.observe(new ResizeObserver(() => {
-        mountFallback?.disconnect();
-        mountFallback = undefined;
-        if (life.disposed || sampledGeometry) return;
-        sampledGeometry = true;
-        sample();
-      }), fallbackTarget);
     });
     return () => {
+      unsubscribe();
       life.dispose();
-      unsubscribeContentGeometry();
-      cancelAnimationFrame(initialSampleFrame);
       const active = drag;
       if (active?.target === el) {
         try {
@@ -506,17 +390,7 @@
     markActive();
 
     if (!onThumb) {
-      // A track click moves the position deliberately, so it states the same
-      // intent a drag does — as a complete gesture, since a click has no
-      // release to wait for. Without it a bottom-following surface never
-      // learns the reader left, and its next growth pulls them back down.
-      runDiscreteGesture(scrollTarget, (activeControl) => {
-        writeTargetScrollTop(
-          scrollTarget,
-          scrollTopForTrackClick(offsetY, metrics, trackPx),
-          activeControl,
-        );
-      });
+      runDiscreteGesture(scrollTarget, scrollTopForTrackClick(offsetY, metrics, trackPx));
       return;
     }
 
@@ -527,30 +401,13 @@
       target: scrollTarget,
       captureOwner,
       control,
-      onEnd: onUserScrollEnd,
-      notifyEnd: false,
     };
+    captureOwner.setPointerCapture(event.pointerId);
     drag = active;
-    // Capture keeps the drag alive once the pointer leaves the 6px strip,
-    // which it will immediately — nobody tracks a thin bar precisely.
     try {
-      captureOwner.setPointerCapture(event.pointerId);
-      // Set this before invoking user code. A callback can update its owner
-      // and then throw, so the rollback still has to balance that transition.
-      active.notifyEnd = true;
-      active.control?.begin();
-      onUserScrollStart?.();
-    } catch (startError) {
-      try {
-        finishDrag(active);
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [startError, cleanupError],
-          'overlay scrollbar drag start failed and rollback failed',
-          { cause: cleanupError },
-        );
-      }
-      throw startError;
+      active.control.begin();
+    } catch (error) {
+      finishDrag(active, [error]);
     }
   }
 
@@ -563,11 +420,7 @@
       finishDrag(active);
       return;
     }
-    writeTargetScrollTop(
-      active.target,
-      scrollTopForDrag(active.origin, event.clientY, metrics, trackPx),
-      active.control,
-    );
+    active.control.scrollTo(scrollTopForDrag(active.origin, event.clientY, metrics, trackPx));
     sample(active.target);
     markActive();
   }
@@ -618,14 +471,8 @@
     if (!canConsumeDelta(scrollTarget, event.deltaY)) return;
     event.preventDefault();
     event.stopPropagation();
-    runDiscreteGesture(scrollTarget, (activeControl) => {
-      writeTargetScrollTop(
-        scrollTarget,
-        scrollTopForWheel(metrics, event.deltaY, event.deltaMode),
-        activeControl,
-      );
-      markActive();
-    });
+    runDiscreteGesture(scrollTarget, scrollTopForWheel(metrics, event.deltaY, event.deltaMode));
+    markActive();
   }
 </script>
 
@@ -650,7 +497,7 @@
   {@attach interceptWheel}
   class={`overlay-scrollbar-track absolute ${placement}`}
   class:touch-none={thumbShown}
-  class:pointer-events-none={!thumb.visible}
+  class:pointer-events-none={!scrollable}
   class:opacity-0={!thumbShown}
   class:opacity-100={thumbShown}
   role="scrollbar"
@@ -662,7 +509,7 @@
   aria-valuenow={scrolledPercent}
   tabindex="-1"
   data-testid="overlay-scrollbar"
-  data-visible={thumb.visible ? 'true' : 'false'}
+  data-visible={scrollable ? 'true' : 'false'}
   data-shown={thumbShown ? 'true' : 'false'}
   data-dragging={dragging ? 'true' : 'false'}
   onpointerdown={onPointerDown}

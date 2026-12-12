@@ -164,6 +164,20 @@ describe('a reader scrolled into the Conversation feed', () => {
     expect(testid('review-conversation-new')).toBeNull();
   });
 
+  it.each(['arrival', 'resize'])('handles %s without undoing a scroll still awaiting its event', async (change) => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    // Between this frame's scroll dispatch and its resize delivery.
+    scroller().scrollTop -= 40;
+    const reading = offsetOf(top);
+    if (change === 'arrival') push([...threads, note('n13', 13)]);
+    else entry('n12').style.paddingBottom = '60px';
+    await frames(1);
+    expect(Math.abs(offsetOf(top) - reading)).toBeLessThanOrEqual(1);
+    await frames(2);
+    expect(Math.abs(offsetOf(top) - reading)).toBeLessThanOrEqual(1);
+  });
+
   it('keeps the top card where it was when scrolled to the end of the feed', async () => {
     await openConversation();
     scroller().scrollTop = scroller().scrollHeight;
@@ -178,6 +192,22 @@ describe('a reader scrolled into the Conversation feed', () => {
     await frames(3);
     expect(Math.abs(offsetOf(top) - before)).toBeLessThanOrEqual(1);
     expect(testid('review-conversation-new')!.textContent).toContain('1 new');
+  });
+
+  it('counts a bottom clamp when a card above the reader shrinks', async () => {
+    await openConversation();
+    const above = entry('n12');
+    above.style.paddingBottom = '80px';
+    await frames(2);
+    const feed = scroller();
+    feed.scrollTop = feed.scrollHeight;
+    await frames(2);
+    const before = offsetOf('n1');
+    const height = feed.scrollHeight;
+    above.style.paddingBottom = '';
+    await frames(2);
+    expect(height - feed.scrollHeight).toBeGreaterThan(40);
+    expect(Math.abs(offsetOf('n1') - before)).toBeLessThanOrEqual(1);
   });
 
   const n12 = INITIAL[11];

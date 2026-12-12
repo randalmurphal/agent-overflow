@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import TimelineVirtualizerHarness from './TimelineVirtualizerHarness.svelte';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
@@ -30,6 +30,49 @@ it('commits fresh geometry for retained rows and expanded mount windows before c
     expect(errors.messages).toEqual([]);
   } finally {
     errors.stop();
+    await unmount(app);
+    host.remove();
+  }
+});
+
+it('remeasures just the retained row affected by a disclosure and skips an offscreen change', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = mount(TimelineVirtualizerHarness, {
+    target: host,
+    props: {
+      initialRows: Array.from({ length: 100 }, (_, i) => ({ id: String(i), heightPx: 80, label: String(i) })),
+      viewportPx: 480,
+      bufferSize: 300,
+    },
+  });
+  const { signal } = new AbortController();
+  const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
+  try {
+    await waitFor(() => Boolean(app.handle()), 'virtualizer handle');
+    const list = app.handle()!;
+    await list.measureMountedRows(signal);
+    await raf();
+    const mounted = Array.from(host.querySelectorAll<HTMLElement>('[data-row-index]'));
+    expect(mounted.length).toBeGreaterThan(2);
+    expect(mounted.length).toBeLessThan(100);
+    const row = mounted[1]!;
+    const index = Number(row.dataset.rowIndex);
+    const offscreen = mounted[0]!.dataset.rowIndex === '0' ? 99 : 0;
+
+    observe.mockClear();
+    await list.measureMountedRows(signal, (i) => i === offscreen);
+    expect(observe).not.toHaveBeenCalled();
+
+    app.resizeRow(String(index), 140);
+    await tick();
+    await list.measureMountedRows(signal, (i) => i === index);
+    expect(list.sizeAt(index)).toBe(140);
+    const retained = new Set(mounted.map((el) => el.closest('[data-virtual-row]')));
+    const observed = observe.mock.calls.map(([element]) => element).filter((element) => retained.has(element));
+    expect(observed).toEqual([row.closest('[data-virtual-row]')]);
+  } finally {
+    observe.mockRestore();
     await unmount(app);
     host.remove();
   }

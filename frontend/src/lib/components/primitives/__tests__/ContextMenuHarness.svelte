@@ -8,11 +8,13 @@
   import MenuItem from '../MenuItem.svelte';
 
   let {
+    firstLabel = 'Apple',
     x = 40,
     y = 60,
     onDismiss = undefined as (() => void) | undefined,
     more = 0,
   }: {
+    firstLabel?: string;
     x?: number;
     y?: number;
     onDismiss?: () => void;
@@ -22,7 +24,7 @@
 </script>
 
 <ContextMenu {x} {y} ariaLabel="Test menu" onDismiss={() => onDismiss?.()}>
-  <MenuItem label="Apple" />
+  <MenuItem label={firstLabel} />
   <MenuItem label="Banana" />
   {#each { length: more }, i (i)}
     <MenuItem label="Row {i + 1}" />

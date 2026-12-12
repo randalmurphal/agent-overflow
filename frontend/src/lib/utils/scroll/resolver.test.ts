@@ -4,10 +4,8 @@ import {
   AUTO_FOLLOW_BOTTOM_EPSILON_PX,
   IDLE_REPIN_DEADBAND_PX,
   SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX,
-  isSentinelOscillationStranded,
   resolveContentDelivery,
   resolveEngineCompensation,
-  springGateIsOpen,
   withinArrivalBand,
   type ContentDeltaObservation,
   type ResolverState,
@@ -21,13 +19,10 @@ const TARGET = 1000;
 
 function state(overrides: Partial<ResolverState> = {}): ResolverState {
   return {
-    isAtBottom: true,
-    isNearBottom: true,
-    escaped: false,
+    following: true,
     paused: false,
     warm: true,
     springActive: false,
-    springStopRequested: false,
     structuralAppendPending: false,
     sentinelEntryTarget: -1,
     sentinelClampWitnessed: false,
@@ -57,91 +52,63 @@ describe('withinArrivalBand', () => {
   });
 });
 
-describe('springGateIsOpen', () => {
-  const open = {
-    springStopRequested: false,
-    paused: false,
-    isAtBottom: true,
-    escaped: false,
-    prefersReducedMotion: false,
-  };
-
-  it('opens with every gate clear', () => {
-    expect(springGateIsOpen(open)).toBe(true);
-  });
-
-  it.each([
-    ['springStopRequested', { springStopRequested: true }],
-    ['paused', { paused: true }],
-    ['not at bottom', { isAtBottom: false }],
-    ['escaped', { escaped: true }],
-    ['prefers reduced motion', { prefersReducedMotion: true }],
-  ] as const)('closes when %s', (_label, override) => {
-    expect(springGateIsOpen({ ...open, ...override })).toBe(false);
-  });
-});
-
 describe('resolveContentDelivery — first fire', () => {
   it('pins to the target when following the bottom', () => {
-    const d = resolveContentDelivery(state(), { kind: 'first', target: TARGET });
-    expect(d.write).toEqual({ caller: 'contentRO.firstFire', value: TARGET });
-    expect(d.startSpring).toBe(false);
-    expect(d.setIsAtBottom).toBe(false);
+    const d = resolveContentDelivery(state(), { kind: 'first' });
+    expect(d.pin).toBe('contentRO.firstFire');
+    expect(d.spring).not.toBe('start');
   });
 
   it.each([
-    ['escaped', { escaped: true }],
-    ['the intent flag is off', { isAtBottom: false }],
+    ['escaped', { following: false }],
   ] as const)('does not pin when %s', (_label, override) => {
-    const d = resolveContentDelivery(state(override), { kind: 'first', target: TARGET });
-    expect(d.write).toBeNull();
+    const d = resolveContentDelivery(state(override), { kind: 'first' });
+    expect(d.pin).toBeNull();
   });
 
   it('pins even while paused — the first paint must not land mid-thread', () => {
-    const d = resolveContentDelivery(state({ paused: true }), { kind: 'first', target: TARGET });
-    expect(d.write).toEqual({ caller: 'contentRO.firstFire', value: TARGET });
+    const d = resolveContentDelivery(state({ paused: true }), { kind: 'first' });
+    expect(d.pin).toBe('contentRO.firstFire');
   });
 });
 
 describe('resolveContentDelivery — overshoot guard', () => {
   it('snaps any overshoot when no spring is in flight', () => {
-    // isAtBottom=false keeps the positive branch out of the way so the
-    // overshoot caller is observable on its own.
     const d = resolveContentDelivery(
-      state({ isAtBottom: false }),
+      state(),
       delta({ scrollTop: TARGET + 10 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.overshoot', value: TARGET });
+    expect(d.pin).toBe('contentRO.overshoot');
   });
 
   it('lets the symmetric spring absorb small overshoots mid-chase', () => {
     const d = resolveContentDelivery(
-      state({ isAtBottom: false, springActive: true }),
+      state({ springActive: true }),
       delta({ scrollTop: TARGET + SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX }),
     );
-    expect(d.write).toBeNull();
+    expect(d.pin).toBeNull();
   });
 
   it('snaps large overshoots even mid-chase', () => {
     const d = resolveContentDelivery(
-      state({ isAtBottom: false, springActive: true }),
+      state({ springActive: true }),
       delta({ scrollTop: TARGET + SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX + 1 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.overshoot', value: TARGET });
+    expect(d.pin).toBe('contentRO.overshoot');
   });
 
   it('never snaps while escaped or paused', () => {
     const obs = delta({ scrollTop: TARGET + 200 });
-    expect(resolveContentDelivery(state({ escaped: true }), obs).write).toBeNull();
-    expect(resolveContentDelivery(state({ paused: true }), obs).write).toBeNull();
+    expect(resolveContentDelivery(state({ following: false }), obs).pin).toBeNull();
+    expect(resolveContentDelivery(state({ paused: true }), obs).pin).toBeNull();
   });
 
   it('a position inside the arrival band is not an overshoot', () => {
     const d = resolveContentDelivery(
-      state({ isAtBottom: false }),
+      state(),
       delta({ scrollTop: TARGET + ARRIVAL_DISTANCE_PX }),
     );
-    expect(d.write).toBeNull();
+    expect(d.pin).toBeNull();
   });
 
   it('the idle deadband does NOT suppress the overshoot snap — only pins', () => {
@@ -153,8 +120,8 @@ describe('resolveContentDelivery — overshoot guard', () => {
       state(),
       delta({ scrollTop: TARGET + 3 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.overshoot', value: TARGET });
-    expect(d.startSpring).toBe(false);
+    expect(d.pin).toBe('contentRO.overshoot');
+    expect(d.spring).not.toBe('start');
   });
 });
 
@@ -167,7 +134,7 @@ describe('resolveContentDelivery — write collapse (one write per delivery)', (
       state({ warm: false }),
       delta({ delta: 60, scrollTop: TARGET + 20 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.positiveDelta', value: TARGET });
+    expect(d.pin).toBe('contentRO.positiveDelta');
   });
 
   it('overshoot followed by a negative pin lands as ONE write with the pin caller', () => {
@@ -175,8 +142,7 @@ describe('resolveContentDelivery — write collapse (one write per delivery)', (
       state(),
       delta({ delta: -60, scrollTop: TARGET + 20 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.negativeDelta', value: TARGET });
-    expect(d.setIsAtBottom).toBe(true);
+    expect(d.pin).toBe('contentRO.negativeDelta');
   });
 });
 
@@ -186,17 +152,16 @@ describe('resolveContentDelivery — idle re-pin deadband', () => {
       state(),
       delta({ delta: 2, scrollTop: TARGET - IDLE_REPIN_DEADBAND_PX }),
     );
-    expect(d.write).toBeNull();
-    expect(d.startSpring).toBe(false);
+    expect(d.pin).toBeNull();
+    expect(d.spring).not.toBe('start');
   });
 
-  it('suppresses the negative re-stick (write AND intent flip) inside the deadband', () => {
+  it('suppresses a shrink pin inside the deadband', () => {
     const d = resolveContentDelivery(
-      state({ isAtBottom: false, isNearBottom: true }),
+      state(),
       delta({ delta: -2, scrollTop: TARGET - IDLE_REPIN_DEADBAND_PX }),
     );
-    expect(d.write).toBeNull();
-    expect(d.setIsAtBottom).toBe(false);
+    expect(d.pin).toBeNull();
   });
 
   it('does not gate mid-chase — the spring holds its token across inter-chunk gaps', () => {
@@ -204,8 +169,8 @@ describe('resolveContentDelivery — idle re-pin deadband', () => {
       state({ springActive: true }),
       delta({ delta: 20, scrollTop: TARGET - 2 }),
     );
-    expect(d.startSpring).toBe(true);
-    expect(d.write).toBeNull();
+    expect(d.spring).toBe('start');
+    expect(d.pin).toBeNull();
   });
 
   it('real growth just past the deadband follows normally', () => {
@@ -216,8 +181,8 @@ describe('resolveContentDelivery — idle re-pin deadband', () => {
       state(),
       delta({ delta: 20, scrollTop: TARGET - (IDLE_REPIN_DEADBAND_PX + 1) }),
     );
-    expect(d.startSpring).toBe(true);
-    expect(d.write).toBeNull();
+    expect(d.spring).toBe('start');
+    expect(d.pin).toBeNull();
   });
 });
 
@@ -233,9 +198,8 @@ describe('resolveContentDelivery — stranded-oscillation recovery', () => {
       strandedState,
       delta({ delta: 37, scrollTop: TARGET - 37 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.oscillationSnap', value: TARGET });
-    expect(d.oscillationRecovery).toBe(true);
-    expect(d.startSpring).toBe(false);
+    expect(d.pin).toBe('contentRO.oscillationSnap');
+    expect(d.spring).not.toBe('start');
   });
 
   it('preempts the negative branch without flipping intent', () => {
@@ -243,9 +207,8 @@ describe('resolveContentDelivery — stranded-oscillation recovery', () => {
       strandedState,
       delta({ delta: -37, scrollTop: TARGET - 37 }),
     );
-    expect(d.write?.caller).toBe('contentRO.oscillationSnap');
-    expect(d.setIsAtBottom).toBe(false);
-    expect(d.bumpTargetChanged).toBe(false);
+    expect(d.pin).toBe('contentRO.oscillationSnap');
+    expect(d.spring).not.toBe('retarget');
   });
 
   it.each([
@@ -276,8 +239,8 @@ describe('resolveContentDelivery — stranded-oscillation recovery', () => {
     ],
   ])('%s', (_name, resolverState, obs) => {
     const d = resolveContentDelivery(resolverState, obs);
-    expect(d.oscillationRecovery).toBe(false);
-    expect(d.startSpring).toBe(true);
+    expect(d.pin).not.toBe('contentRO.oscillationSnap');
+    expect(d.spring).toBe('start');
   });
 
   it('the target-vs-sentinel comparison tolerates the 1px arrival band, not just equality', () => {
@@ -292,8 +255,7 @@ describe('resolveContentDelivery — stranded-oscillation recovery', () => {
       }),
       delta({ delta: 37, scrollTop: TARGET - 37 }),
     );
-    expect(d.oscillationRecovery).toBe(true);
-    expect(d.write?.caller).toBe('contentRO.oscillationSnap');
+    expect(d.pin).toBe('contentRO.oscillationSnap');
   });
 
   it('a stranded position the overshoot guard already recovered is not re-snapped', () => {
@@ -309,16 +271,15 @@ describe('resolveContentDelivery — stranded-oscillation recovery', () => {
         scrollTop: TARGET + SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX + 10,
       }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.overshoot', value: TARGET });
-    expect(d.oscillationRecovery).toBe(false);
+    expect(d.pin).toBe('contentRO.overshoot');
+    expect(d.pin).not.toBe('contentRO.oscillationSnap');
     // The positive delta still keeps the (already-running) chase fed.
-    expect(d.startSpring).toBe(true);
+    expect(d.spring).toBe('start');
   });
 
   it.each([
-    ['escaped', { escaped: true }],
+    ['escaped', { following: false }],
     ['paused', { paused: true }],
-    ['not at bottom', { isAtBottom: false, isNearBottom: false }],
   ] as const)('no recovery while %s', (_label, override) => {
     const d = resolveContentDelivery(
       state({
@@ -329,7 +290,7 @@ describe('resolveContentDelivery — stranded-oscillation recovery', () => {
       }),
       delta({ delta: 37, scrollTop: TARGET - 37 }),
     );
-    expect(d.oscillationRecovery).toBe(false);
+    expect(d.pin).not.toBe('contentRO.oscillationSnap');
   });
 });
 
@@ -346,8 +307,8 @@ describe('resolveContentDelivery — positive delta', () => {
       state(),
       delta({ delta: 20, scrollTop: TARGET - 20 }),
     );
-    expect(d.startSpring).toBe(true);
-    expect(d.write).toBeNull();
+    expect(d.spring).toBe('start');
+    expect(d.pin).toBeNull();
   });
 
   it.each<[string, Partial<ResolverState>, Partial<ContentDeltaObservation>]>([
@@ -363,56 +324,43 @@ describe('resolveContentDelivery — positive delta', () => {
       { pinnedRemeasureActive: true },
     ],
     ['sync-pins under reduced motion', {}, { prefersReducedMotion: true }],
-    ['sync-pins while a spring stop is requested', { springStopRequested: true }, {}],
   ])('%s', (_name, stateOverrides, deltaOverrides) => {
     const d = resolveContentDelivery(
       state(stateOverrides),
       delta({ delta: 20, scrollTop: TARGET - 20, ...deltaOverrides }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.positiveDelta', value: TARGET });
-    expect(d.startSpring).toBe(false);
+    expect(d.pin).toBe('contentRO.positiveDelta');
+    expect(d.spring).not.toBe('start');
   });
 
   it.each([
-    ['escaped', { escaped: true }],
+    ['escaped', { following: false }],
     ['paused', { paused: true }],
-    ['intent off', { isAtBottom: false }],
   ] as const)('does nothing while %s', (_label, override) => {
     const d = resolveContentDelivery(
       state(override),
       delta({ delta: 20, scrollTop: TARGET - 20 }),
     );
-    expect(d.write).toBeNull();
-    expect(d.startSpring).toBe(false);
+    expect(d.pin).toBeNull();
+    expect(d.spring).not.toBe('start');
   });
 });
 
 describe('resolveContentDelivery — negative delta', () => {
-  it('re-sticks and pins on intent', () => {
+  it('pins while following even far from the new bottom', () => {
     const d = resolveContentDelivery(
-      state({ isNearBottom: false }),
+      state(),
       delta({ delta: -200, scrollTop: TARGET - 200 }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.negativeDelta', value: TARGET });
-    expect(d.setIsAtBottom).toBe(true);
+    expect(d.pin).toBe('contentRO.negativeDelta');
   });
 
-  it('re-sticks on the geometric near-bottom band even when intent is off', () => {
-    const d = resolveContentDelivery(
-      state({ isAtBottom: false, isNearBottom: true }),
-      delta({ delta: -60, scrollTop: TARGET - 60 }),
+  it.each([1, 60, 500])('never reacquires a reader %ipx from the bottom on shrink', (gap) => {
+    const result = resolveContentDelivery(
+      state({ following: false }),
+      delta({ delta: -60, scrollTop: TARGET - gap }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.negativeDelta', value: TARGET });
-    expect(d.setIsAtBottom).toBe(true);
-  });
-
-  it('does nothing when both intent and geometry say the user left the bottom', () => {
-    const d = resolveContentDelivery(
-      state({ isAtBottom: false, isNearBottom: false }),
-      delta({ delta: -60, scrollTop: TARGET - 500 }),
-    );
-    expect(d.write).toBeNull();
-    expect(d.setIsAtBottom).toBe(false);
+    expect(result).toEqual({ pin: null, spring: null });
   });
 
   it('suppresses the sync write mid-chase and bumps the retain window instead', () => {
@@ -420,10 +368,9 @@ describe('resolveContentDelivery — negative delta', () => {
       state({ springActive: true }),
       delta({ delta: -56, scrollTop: TARGET - 56 }),
     );
-    expect(d.write).toBeNull();
-    expect(d.setIsAtBottom).toBe(true);
-    expect(d.bumpTargetChanged).toBe(true);
-    expect(d.startSpring).toBe(false);
+    expect(d.pin).toBeNull();
+    expect(d.spring).toBe('retarget');
+    expect(d.spring).not.toBe('start');
   });
 
   it('width reflow overrides the mid-chase carve-out and sync-pins', () => {
@@ -431,8 +378,8 @@ describe('resolveContentDelivery — negative delta', () => {
       state({ springActive: true }),
       delta({ delta: -56, scrollTop: TARGET - 56, widthReflowActive: true }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.negativeDeltaReflow', value: TARGET });
-    expect(d.bumpTargetChanged).toBe(false);
+    expect(d.pin).toBe('contentRO.negativeDeltaReflow');
+    expect(d.spring).not.toBe('retarget');
   });
 
   it('the pinned-remeasure settle window overrides the mid-chase carve-out the same way', () => {
@@ -440,118 +387,19 @@ describe('resolveContentDelivery — negative delta', () => {
       state({ springActive: true }),
       delta({ delta: -56, scrollTop: TARGET - 56, pinnedRemeasureActive: true }),
     );
-    expect(d.write).toEqual({ caller: 'contentRO.negativeDelta', value: TARGET });
-    expect(d.bumpTargetChanged).toBe(false);
+    expect(d.pin).toBe('contentRO.negativeDelta');
+    expect(d.spring).not.toBe('retarget');
   });
 
   it.each([
-    ['escaped', { escaped: true }],
+    ['escaped', { following: false }],
     ['paused', { paused: true }],
   ] as const)('does nothing while %s', (_label, override) => {
     const d = resolveContentDelivery(
       state(override),
       delta({ delta: -60, scrollTop: TARGET - 60 }),
     );
-    expect(d.write).toBeNull();
-    expect(d.setIsAtBottom).toBe(false);
-  });
-});
-
-describe('isSentinelOscillationStranded', () => {
-  it('requires an active spring, an armed sentinel, witnessed clamp evidence, and a genuinely stranded position', () => {
-    const base = {
-      springActive: true,
-      sentinelEntryTarget: TARGET,
-      sentinelClampWitnessed: true,
-      isAtBottom: true,
-      escaped: false,
-      paused: false,
-      scrollTop: TARGET - 37,
-      target: TARGET,
-    };
-    expect(isSentinelOscillationStranded(base)).toBe(true);
-    expect(isSentinelOscillationStranded({ ...base, springActive: false })).toBe(false);
-    expect(isSentinelOscillationStranded({ ...base, sentinelEntryTarget: -1 })).toBe(false);
-    // The provenance gate: same numeric shape, but nothing unexplained
-    // moved scrollTop — an authored displacement, never snapped.
-    expect(isSentinelOscillationStranded({ ...base, sentinelClampWitnessed: false })).toBe(false);
-    expect(isSentinelOscillationStranded({ ...base, scrollTop: TARGET })).toBe(false);
-    expect(isSentinelOscillationStranded({ ...base, target: TARGET + 40 })).toBe(false);
-  });
-});
-
-describe('resolveContentDelivery — structural invariants', () => {
-  it('holds across the full gate/geometry product', () => {
-    const bools = [false, true];
-    const scrollTops = [TARGET - 300, TARGET - 3, TARGET, TARGET + 3, TARGET + 300];
-    let checked = 0;
-    for (const isAtBottom of bools) {
-      for (const escaped of bools) {
-        for (const paused of bools) {
-          for (const warm of bools) {
-            for (const springActive of bools) {
-              // Witness without an armed sentinel is unconstructible
-              // (spring.sentinelClampWitnessed() returns false when no
-              // sentinel is armed), so [-1, true] is excluded.
-              for (const [sentinelEntryTarget, sentinelClampWitnessed] of [
-                [-1, false],
-                [TARGET, false],
-                [TARGET, true],
-              ] as const) {
-                for (const d of [70, -70]) {
-                  for (const scrollTop of scrollTops) {
-                    {
-                      const decision = resolveContentDelivery(
-                        state({
-                          isAtBottom,
-                          isNearBottom: isAtBottom,
-                          escaped,
-                          paused,
-                          warm,
-                          springActive,
-                          sentinelEntryTarget,
-                          sentinelClampWitnessed,
-                        }),
-                        delta({ delta: d, scrollTop }),
-                      );
-                      checked += 1;
-                      // One write, always to the bottom target.
-                      if (decision.write) {
-                        expect(decision.write.value).toBe(TARGET);
-                      }
-                      // Spring bookkeeping is exclusive: start XOR bump.
-                      expect(decision.startSpring && decision.bumpTargetChanged).toBe(false);
-                      // A bump only ever comes from the suppressed
-                      // negative re-stick, which always flips intent.
-                      if (decision.bumpTargetChanged) {
-                        expect(decision.setIsAtBottom).toBe(true);
-                      }
-                      // A spring start never coexists with a pin write —
-                      // only the overshoot guard may have written first.
-                      if (decision.startSpring && decision.write) {
-                        expect(decision.write.caller).toBe('contentRO.overshoot');
-                      }
-                      // A recovery always carries its snap write.
-                      if (decision.oscillationRecovery) {
-                        expect(decision.write?.caller).toBe('contentRO.oscillationSnap');
-                      }
-                      // Escape and pause silence every effect.
-                      if (escaped || paused) {
-                        expect(decision.write).toBeNull();
-                        expect(decision.startSpring).toBe(false);
-                        expect(decision.setIsAtBottom).toBe(false);
-                        expect(decision.oscillationRecovery).toBe(false);
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    expect(checked).toBe(2 * 2 * 2 * 2 * 2 * 3 * 2 * 5);
+    expect(d.pin).toBeNull();
   });
 });
 
@@ -573,25 +421,24 @@ function comp(overrides: Partial<EngineCompensationObservation> = {}): EngineCom
 describe('resolveEngineCompensation — head splices', () => {
   it('honors a head-splice verbatim even mid-chase while escaped', () => {
     const decision = resolveEngineCompensation(
-      state({ escaped: true, springActive: true }),
+      state({ following: false, springActive: true }),
       comp({ kind: 'head-splice', target: 420 }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.compensation', value: 420 });
+    expect(decision).toBe('engine.compensation');
   });
 });
 
 describe('resolveEngineCompensation — reading / paused / pre-warm pass', () => {
   it.each([
     ['pre-warm', { warm: false }],
-    ['escaped', { escaped: true }],
+    ['escaped', { following: false }],
     ['paused', { paused: true }],
-    ['not at bottom', { isAtBottom: false }],
   ] as const)('writes the requested target when %s, even mid-chase with a small jump', (_label, override) => {
     const decision = resolveEngineCompensation(
       state({ springActive: true, ...override }),
       comp({ target: 700, scrollTop: 690 }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.compensation', value: 700 });
+    expect(decision).toBe('engine.compensation');
   });
 });
 
@@ -601,7 +448,7 @@ describe('resolveEngineCompensation — anchor redirect', () => {
       state(),
       comp({ target: 600 }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.anchorRedirect', value: TARGET });
+    expect(decision).toBe('engine.anchorRedirect');
   });
 
   it('redirect outranks the verbatim apply: a sentinel-gap shrink compensation never snaps up', () => {
@@ -614,7 +461,7 @@ describe('resolveEngineCompensation — anchor redirect', () => {
       state({ springActive: true }),
       comp({ target: 600 }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.anchorRedirect', value: TARGET });
+    expect(decision).toBe('engine.anchorRedirect');
   });
 
   it('does not redirect a request within the epsilon band of the bottom', () => {
@@ -622,7 +469,7 @@ describe('resolveEngineCompensation — anchor redirect', () => {
       state(),
       comp({ target: TARGET - AUTO_FOLLOW_BOTTOM_EPSILON_PX }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.compensation', value: TARGET - AUTO_FOLLOW_BOTTOM_EPSILON_PX });
+    expect(decision).toBe('engine.compensation');
   });
 
   // Regression (bug-report-20260731T141600Z): the auto-collapse gate
@@ -640,7 +487,7 @@ describe('resolveEngineCompensation — anchor redirect', () => {
       state({ structuralAppendPending: true }),
       comp({ target: 974, scrollTop: TARGET, bottomTarget: TARGET }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.compensation', value: 974 });
+    expect(decision).toBe('engine.compensation');
   });
 
   it('a pending append does not change the sentinel-gap redirect once the window lapses', () => {
@@ -651,7 +498,7 @@ describe('resolveEngineCompensation — anchor redirect', () => {
       state({ springActive: true, structuralAppendPending: false }),
       comp({ target: 974, scrollTop: TARGET, bottomTarget: TARGET }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.anchorRedirect', value: TARGET });
+    expect(decision).toBe('engine.anchorRedirect');
   });
 });
 
@@ -690,7 +537,7 @@ describe('resolveEngineCompensation — mid-chase apply', () => {
       state({ springActive: true }),
       comp({ target, scrollTop, bottomTarget }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.compensation', value: target });
+    expect(decision).toBe('engine.compensation');
   });
 
   // The 20260524T200233Z lesson — suppression caused the thread-switch
@@ -711,7 +558,7 @@ describe('resolveEngineCompensation — displaced pinned redirect (bug-report-20
       state({ springActive: false }),
       comp({ target: 801, scrollTop: 5242, bottomTarget: 8919 }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.anchorRedirect', value: 8919 });
+    expect(decision).toBe('engine.anchorRedirect');
   });
 
   it('yields to a pending structural append like every other redirect', () => {
@@ -719,7 +566,7 @@ describe('resolveEngineCompensation — displaced pinned redirect (bug-report-20
       state({ springActive: false, structuralAppendPending: true }),
       comp({ target: 801, scrollTop: 5242, bottomTarget: 8919 }),
     );
-    expect(decision.write).toEqual({ caller: 'engine.compensation', value: 801 });
+    expect(decision).toBe('engine.compensation');
   });
 });
 
@@ -739,53 +586,36 @@ describe('resolveEngineCompensation — structural invariants', () => {
     let checked = 0;
     for (const kind of kinds) {
       for (const warm of bools) {
-        for (const isAtBottom of bools) {
-          for (const escaped of bools) {
-            for (const paused of bools) {
-              for (const springActive of bools) {
-                for (const [target, scrollTop, bottomTarget] of geometries) {
-                  const decision = resolveEngineCompensation(
-                    state({ warm, isAtBottom, escaped, paused, springActive }),
-                    comp({ kind, target, scrollTop, bottomTarget }),
-                  );
-                  checked += 1;
-                  const engaged = warm && isAtBottom && !escaped && !paused
-                    && kind !== 'head-splice';
-                  const pinned = bottomTarget - scrollTop <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
-                  const movesAway = bottomTarget - target > AUTO_FOLLOW_BOTTOM_EPSILON_PX;
-                  // Every delivery writes — a compensation is a coordinate
-                  // shift; declining one shifts content under the
-                  // stationary viewport (the background-completion jump).
-                  // The write is either the requested target or the
-                  // controller's bottom target — never a third value.
-                  if (decision.write.caller === 'engine.anchorRedirect') {
-                    expect(decision.write.value).toBe(bottomTarget);
-                    // A redirect happens ONLY while fully engaged, on a
-                    // moves-away request, with either a pinned DOM or an
-                    // idle (no chase/sentinel) displaced one.
-                    expect(engaged && movesAway && (pinned || !springActive)).toBe(true);
-                  } else {
-                    expect(decision.write.value).toBe(target);
-                    // And it ALWAYS happens there — the two branches
-                    // partition the space exactly.
-                    expect(engaged && movesAway && (pinned || !springActive)).toBe(false);
-                  }
-                }
+        for (const following of bools) {
+          for (const paused of bools) {
+            for (const springActive of bools) {
+              for (const [target, scrollTop, bottomTarget] of geometries) {
+                const decision = resolveEngineCompensation(
+                  state({ warm, following, paused, springActive }),
+                  comp({ kind, target, scrollTop, bottomTarget }),
+                );
+                checked += 1;
+                const engaged = warm && following && !paused
+                  && kind !== 'head-splice';
+                const pinned = bottomTarget - scrollTop <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+                const movesAway = bottomTarget - target > AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+                expect(decision).toBe(engaged && movesAway && (pinned || !springActive)
+                  ? 'engine.anchorRedirect' : 'engine.compensation');
               }
             }
           }
         }
       }
     }
-    expect(checked).toBe(2 * 2 * 2 * 2 * 2 * 2 * 6);
+    expect(checked).toBe(2 * 2 * 2 * 2 * 2 * 6);
   });
 });
 
 describe('prepared replacement after a tail cut', () => {
   it('honors the send arm when total height shrinks but the new tail is ahead', () => {
     const decision = resolveContentDelivery(state({ structuralAppendPending: true }), delta({ delta: -1600, scrollTop: 400, target: 800 }));
-    expect(decision.startSpring).toBe(true);
-    expect(decision.write).toBeNull();
+    expect(decision.spring).toBe('start');
+    expect(decision.pin).toBeNull();
   });
   it.each([
     ['reduced motion', { prefersReducedMotion: true }],
@@ -793,11 +623,11 @@ describe('prepared replacement after a tail cut', () => {
     ['pinned remeasure', { pinnedRemeasureActive: true }],
   ])('keeps the %s layout guard', (_label, override) => {
     const decision = resolveContentDelivery(state({ structuralAppendPending: true }), delta({ delta: -1600, scrollTop: 400, target: 800, ...override }));
-    expect(decision.startSpring).toBe(false);
-    expect(decision.write?.value).toBe(800);
+    expect(decision.spring).not.toBe('start');
+    expect(decision.pin).not.toBeNull();
   });
   it('keeps reader escape and startup gates', () => {
-    expect(resolveContentDelivery(state({ structuralAppendPending: true, escaped: true }), delta({ delta: -1600, scrollTop: 400, target: 800 })).write).toBeNull();
-    expect(resolveContentDelivery(state({ structuralAppendPending: true, warm: false }), delta({ delta: -1600, scrollTop: 400, target: 800 })).startSpring).toBe(false);
+    expect(resolveContentDelivery(state({ structuralAppendPending: true, following: false }), delta({ delta: -1600, scrollTop: 400, target: 800 })).pin).toBeNull();
+    expect(resolveContentDelivery(state({ structuralAppendPending: true, warm: false }), delta({ delta: -1600, scrollTop: 400, target: 800 })).spring).not.toBe('start');
   });
 });

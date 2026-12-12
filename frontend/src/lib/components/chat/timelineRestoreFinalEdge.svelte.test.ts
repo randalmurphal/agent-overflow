@@ -9,24 +9,13 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { ThreadPane } from '../../stores/thread.svelte';
-import type { UseStickToBottomController } from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import { createTimelineRestore } from './timelineRestore.svelte';
 
 function makeHarness(threadId: string) {
   const persistSizePriors = vi.fn();
   const persistSizePriorsExact = vi.fn();
-  const stick = {
-    isAtBottom: true,
-    isSticky: true,
-    escapedFromLock: false,
-    markAtBottom: vi.fn(),
-    skipWarmup: vi.fn(),
-    armRestoreSnap: vi.fn(),
-    forceStick: vi.fn(),
-    markEscaped: vi.fn(),
-    pauseAutoScroll: vi.fn(() => () => {}),
-    observe: vi.fn(),
-  } as unknown as UseStickToBottomController;
+  const stick = createUseStickToBottomController();
 
   const restore = createTimelineRestore({
     // An empty, settled thread: `maybeRestoreAfterFlush` takes its
@@ -43,7 +32,6 @@ function makeHarness(threadId: string) {
     resolveTimelineNode: () => null,
     persistSizePriors,
     persistSizePriorsExact,
-    armWarmupWithReset: () => {},
     resetAutoLoadGates: () => {},
   });
 

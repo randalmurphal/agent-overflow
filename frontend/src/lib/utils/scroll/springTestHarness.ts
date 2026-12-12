@@ -1,3 +1,4 @@
+import { ScrollGrid } from './grid';
 import { afterEach, beforeEach, vi } from 'vitest';
 import {
   __resetSpringFrameBatcherForTest,
@@ -125,6 +126,7 @@ export function makeHarness(
   };
 
   const el = {
+    scrollBy({ top }: { top: number }) { store(scrollTop + top); },
     get scrollTop() {
       return scrollTop;
     },
@@ -138,12 +140,12 @@ export function makeHarness(
     matches: (t) => acceptedTarget !== null && Math.abs(acceptedTarget - t) <= ARRIVAL_DISTANCE_PX
       && Math.abs(scrollTop - t) <= ARRIVAL_DISTANCE_PX,
     record: (t) => { acceptedTarget = scrollTop !== t && Math.abs(scrollTop - t) <= ARRIVAL_DISTANCE_PX ? t : null; },
-    shouldWriteExact: (t) => scrollTop !== t && !arrival.matches(t),
+    shouldWriteExact: (t) => scrollTop !== t && !arrival.matches(t, scrollTop),
     writeExact: (caller, t) => {
       writes.push({ caller, value: t });
       const before = scrollTop;
       store(t);
-      arrival.record(t);
+      arrival.record(t, scrollTop);
       return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     clear: () => { acceptedTarget = null; },
@@ -153,40 +155,39 @@ export function makeHarness(
   };
 
   let forcedGeometryReadCount = 0;
+  const grid = () => new ScrollGrid(quantum(), (opts.readbackPrecision ?? 0) / 2,
+    opts.floorGrid ? (quantum() === 1 ? 'floor' : quantum() / 2) : 0);
   const deps: SpringChaseDeps = {
     getScrollEl: () => attached ? el : undefined,
-    isPaused: () => false,
-    isAtBottom: () => true,
-    isEscaped: () => false,
+    canFollow: () => true,
     selectionActive: () => selectionActive,
-    targetScrollTop: (force?: boolean) => {
-      if (force) {
-        forcedGeometryReadCount += 1;
-        if (unobservedLiveTarget !== null) {
-          target = unobservedLiveTarget;
-          unobservedLiveTarget = null;
-        }
+    targetScrollTop: () => target,
+    currentScrollTop: () => scrollTop,
+    currentClientHeight: () => opts.clientHeight ?? 0,
+    readBottomGeometry: () => {
+      forcedGeometryReadCount += 1;
+      if (unobservedLiveTarget !== null) {
+        target = unobservedLiveTarget;
+        unobservedLiveTarget = null;
       }
-      return target;
-    },
-    currentScrollTop: (force?: boolean) => {
-      if (force) forcedGeometryReadCount += 1;
-      return scrollTop;
-    },
-    currentClientHeight: (force?: boolean) => {
-      if (force) forcedGeometryReadCount += 1;
-      return opts.clientHeight ?? 0;
+      return { target, scrollTop };
     },
     arrival,
-    writeFollow: (caller, value) => {
+    pinBottom: (caller, value) => {
       writes.push({ caller, value });
       const before = scrollTop;
       store(value);
+      return { status: 'applied', kind: 'place', top: scrollTop, actualDelta: scrollTop - before };
+    },
+    writeFrame: (caller, value, target, scale) => {
+      writes.push({ caller, value });
+      const before = scrollTop;
+      scale.applyRelativePosition(el, before, target, value);
       return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     liveContentActive: () => liveContentActive,
     prefersReducedMotion: () => false,
-    scrollGrid: () => ({ quantum: quantum(), writeOffset: opts.floorGrid ? quantum() / 2 : 0, readbackError: (opts.readbackPrecision ?? 0) / 2 }),
+    scrollGrid: grid,
     forceNextSpringTickTrace: () => {},
     clampSeq: () => clampSeq,
     reportWriteRefusal: (event) => {

@@ -128,27 +128,27 @@
   // getters when it acts, and an effect that both read and wrote reactive
   // state here would re-enter itself.
   let placedFor = '';
-  let openedRunning = false;
   let lastFollowKey = '';
 
   const follow = createRunMapFollow({
-    scroller: scrollerOf,
     followTargetEl,
-    followDefault: () => openedRunning,
+    followDefault: () => followTarget !== null && !followTarget.needsHuman,
   });
 
-  // `untrack` on every controller call, without exception: the controller
-  // reads the follow target through the getters above, and the model behind
-  // them is rebuilt on every clock tick. A tracked call would therefore tear
-  // down and reinstall eight listeners and a ResizeObserver once a second —
-  // and a detach landing mid-gesture drops the touch sequence it was reading.
-  $effect(() => untrack(() => follow.attach()));
+  // Track only the pane binding. Reading the clock-driven model here
+  // would reinstall the listeners in the middle of a gesture.
+  const scroller = $derived(scrollerOf());
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    return untrack(() => follow.attach(el));
+  });
 
   // Placement on open (§9.5) — placement, not scrolling, and only once per run.
   // Keyed on the VIEW rather than the model: the model is a fresh object every
   // tick, and "has the first answer landed" is a question about the view.
   $effect(() => {
-    if (view === null || placedFor === itemId) return;
+    if (!scroller || view === null || placedFor === itemId) return;
     placedFor = itemId;
     // §9.4: follow is ON for a running run and OFF for a parked or terminal
     // one, where the digest and the cause are the payload. The discriminator
@@ -156,7 +156,6 @@
     // `done` the moment it calls the next wave, while the tree it heads is
     // very much running, and reading the root would open a live run parked.
     untrack(() => {
-      openedRunning = followTarget !== null && !followTarget.needsHuman;
       lastFollowKey = nowKey;
       follow.placeOnOpen();
     });

@@ -7,7 +7,7 @@
 import { motionReduced } from '../reducedMotion';
 import { resolveReconnectCatchup } from './resolver';
 import type { SpringChase } from './springTypes';
-import type { ReconnectScrollRecovery } from './types';
+import type { BottomGeometry, ReconnectScrollRecovery } from './types';
 
 export interface ReconnectBounds {
   height: number;
@@ -17,7 +17,7 @@ export interface ReconnectBounds {
 /**
  * Content height and width to compare across a reconnect. Virtualized
  * surfaces pass `externalGeometry`: they publish full document height and
- * scroller width through `deliverContentGeometry`, and measuring a mounted
+ * scroller width through the host, and measuring a mounted
  * row-plane rect would cap growth at the overscan window height.
  */
 export function readReconnectBounds(
@@ -39,7 +39,7 @@ export function readReconnectBounds(
 export interface ReconnectRecoveryDeps {
   scrollEl(): HTMLElement | undefined;
   contentEl(): HTMLElement | undefined;
-  /** Set for controllers fed by `deliverContentGeometry`. */
+  /** Current virtualizer bounds when a list owns geometry. */
   externalGeometry?: () => ReconnectBounds | undefined;
   /** At the bottom, not escaped, and not paused. */
   following(): boolean;
@@ -49,9 +49,9 @@ export interface ReconnectRecoveryDeps {
   escapeRevision(): number;
   /** Take a follow pause lease that does not re-pin on release. */
   pauseFollow(): () => void;
-  /** Bottom target and current top, refreshing near-bottom state. */
-  readBottomGeometry(): { target: number; scrollTop: number };
-  spring: Pick<SpringChase, 'cancel' | 'start' | 'clearStopRequest'>;
+  /** Reconcile the live range after layout. */
+  readBottomGeometry(): BottomGeometry;
+  spring: Pick<SpringChase, 'cancel' | 'start'>;
   /** Snap to `target` through the follow write path. */
   snapToBottom(target: number): void;
 }
@@ -98,7 +98,6 @@ export function createReconnectRecovery(
           reducedMotion: motionReduced(),
         });
         if (decision === 'none') return;
-        deps.spring.clearStopRequest();
         if (decision === 'snap') {
           deps.spring.cancel();
           deps.snapToBottom(target);

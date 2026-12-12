@@ -81,11 +81,12 @@ func TestOffline(t *testing.T) {
 func TestABodyCutShortAppliesNothing(t *testing.T) {
 	w := newWorld(t)
 	body := `{"body":` + testDoc + `}`
-	conn, err := net.Dial("tcp", strings.TrimPrefix(w.srv.JiraURL(testSite), "http://"))
+	host := strings.TrimPrefix(w.srv.JiraURL(testSite), "http://")
+	conn, err := net.Dial("tcp", host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := "POST /rest/api/3/issue/WEB-1/comment HTTP/1.1\r\nHost: " + testSite + "\r\nAuthorization: " + basic(testJiraToken)["Authorization"] +
+	head := "POST /rest/api/3/issue/WEB-1/comment HTTP/1.1\r\nHost: " + host + "\r\nAuthorization: " + basic(testJiraToken)["Authorization"] +
 		"\r\nContent-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n"
 	if _, err := conn.Write([]byte(head + body[:len(body)/2])); err != nil {
 		t.Fatal(err)

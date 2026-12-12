@@ -193,6 +193,22 @@ describe('a review diff past the held limit', () => {
     await waitFor(() => scrollEl.querySelector<HTMLElement>('[data-thread="far"]')!.dataset.pulse === '0', 'pulse released');
   });
 
+  it('keeps a reader move made before its scroll event when the diff reloads', async () => {
+    const { props, scrollEl } = await mountBody();
+    props.jumpToFilePath = 'src/f600.ts';
+    await settle(scrollEl);
+    scrollEl.scrollTop += 4567;
+    await settle(scrollEl);
+
+    scrollEl.scrollTop -= 80;
+    const before = lineAtTop(scrollEl);
+    // The held range moves too. The list compensates for the deleted file.
+    props.files = readFiles().filter((file) => file.path !== 'src/f599.ts');
+    flushSync();
+    await settle(scrollEl);
+    expect(lineAtTop(scrollEl)).toEqual(before);
+  });
+
   it('keeps the line being read when the files are read again', async () => {
     const { props, scrollEl } = await mountBody();
     props.jumpToFilePath = 'src/f600.ts';

@@ -11,7 +11,7 @@ export function createClipWindowController<T>(options: {
 }): PaneScrollController {
   const { stick, list } = options;
   function visibleTimelineItemIds(): ReadonlySet<string> | null {
-    if (stick.isAtBottom && !stick.escapedFromLock) return null;
+    if (stick.owner === 'following') return null;
     const nodes = options.nodes();
     if (!nodes.length) return null;
     const offset = list.getScrollOffset();

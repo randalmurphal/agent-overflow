@@ -4,7 +4,8 @@
   import PullsGroupHeader from './PullsGroupHeader.svelte';
   import PullsProjectError from './PullsProjectError.svelte';
   import { headingIndexOf, type PullsListHeading, type PullsListItem } from './pullsListItems';
-  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
+  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost } from '../../utils/scroll/list';
 
   // The scrolling body of one of the page's lists, virtualized: only the
   // rows near the viewport are mounted, so a list of any length costs the
@@ -64,16 +65,7 @@
   let listRef: LongListHandle | undefined = $state();
   let stuck: PullsListHeading | null = $state(null);
   let reported = '';
-  // The scroll offset as of the last scroll, resize or data change.
-  let lastOffset = 0;
-
-  // This list is the only writer of its scrollTop.
-  function applyScrollTarget(top: number): void {
-    if (scrollEl) scrollEl.scrollTop = top;
-  }
-  const scrollHost = standaloneScrollHost(applyScrollTarget, {
-    onCompensation: (compensation) => compensate(compensation.target),
-  });
+  const scrollHost = standaloneScrollHost(() => scrollEl, 'row-or-start');
 
   function update(): void {
     const ref = listRef;
@@ -82,7 +74,6 @@
     let heading: PullsListHeading | null = null;
     if (ref && shown && items.length > 0 && viewport > 0) {
       const offset = ref.getScrollOffset();
-      lastOffset = offset;
       const first = ref.findItemIndex(offset);
       const last = ref.findItemIndex(offset + viewport - 1);
       for (let index = first; index <= last; index += 1) {
@@ -117,12 +108,6 @@
     void items;
     untrack(update);
   });
-  // The virtualizer's compensation keeps the row at the viewport top in
-  // view when rows move under it. A list at its top stays at its top:
-  // the reader was not reading a row there.
-  function compensate(target: number): void {
-    applyScrollTarget(lastOffset === 0 ? 0 : target);
-  }
   // The reader picked another order: the list opens it from the top.
   let shownOrder = untrack(() => orderKey);
   $effect(() => {

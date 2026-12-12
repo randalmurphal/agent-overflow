@@ -47,13 +47,7 @@ import type { UseStickToBottomController } from '../../utils/scroll/index.svelte
 import MessageTimeline from './MessageTimeline.svelte';
 import ChatView from './ChatView.svelte';
 
-// The pane-facing controller is a narrow adapter (MessageTimeline's
-// `paneScrollController` literal): it exposes only pauseAutoScroll /
-// observe / preserveScrollAnchor / canPreserveTimelineWindow, and the
-// timeline's internal nudges call the underlying stick controller
-// directly. Tests that need to read controller state (isSticky,
-// escapedFromLock, …) or spy on internal calls capture the stick at
-// creation time via this factory wrap.
+// Capture the real controller behind the pane adapter for ownership assertions.
 const { createdStickControllers } = vi.hoisted(() => ({
   // Type annotations are erased at runtime, so referencing the imported
   // type inside the hoisted factory is safe.
@@ -172,14 +166,6 @@ beforeEach(async () => {
 });
 
 describe('scroll integration — per-thread snapshot save/restore', () => {
-  // Real browser geometry: viewport > 0, scrollOffset=0, scrollSize<=viewport
-  //   → stick.isAtBottom() returns true, snapshot persists as {kind:'bottom'}.
-  // happy-dom returns 0 for clientHeight/clientWidth, so the engine's
-  // getViewportSize() returns 0 too — isAtBottom() is then false (size > 0
-  // is not within `threshold` of zero) and the saved snapshot ends up as
-  // {kind:'anchor'} regardless of where the user actually was.
-  // The save/restore CONTRACT we test here is independent of that
-  // geometry quirk: a snapshot is written, and it points at a real item.
 
   it('writes a snapshot to the store after mount', async () => {
     const pane = await buildPane(undefined, [
@@ -360,11 +346,11 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     const ctrl = timelineStick();
 
     clearThreadScrollSnapshotsForTest();
-    ctrl.markEscaped();
+    ctrl.stopFollowing();
     await fireEvent.scroll(scroll);
     await flushScrollWork();
 
-    expect(ctrl.isAtBottom).toBe(false);
+    expect(ctrl.owner).toBe('reading');
     const snap = getThreadScrollSnapshot('thread-escaped-near-bottom');
     expect(snap?.kind).toBe('anchor');
     if (snap?.kind === 'anchor') expect(['a', 'b']).toContain(snap.itemId);
@@ -391,8 +377,8 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     expect(loadUntilItem).toHaveBeenCalledWith('pinned-item', expect.any(Function));
   });
 
-  it('bottom-snapshot restore sticks with a single forceStick, then re-observes content a frame later', async () => {
-    // The bottom-restore path uses `stick.forceStick()`: a single scrollTop
+  it('restores a bottom snapshot before the first frame and respects immediate input', async () => {
+    // The bottom-restore path uses `stick.jumpToBottom()`: a single scrollTop
     // write against the current target. Later markdown async typesetting
     // (shiki / KaTeX / mermaid / parseIncompleteMarkdown rebalance) and the
     // engine's per-row remeasurement get handled invisibly by the
@@ -406,59 +392,25 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     ]);
     pane.replaceThread({ ...pane.thread!, id: 'thread-bottom-restore' });
 
-    let forceStickSpy: ReturnType<typeof vi.spyOn> | null = null;
-    let observeSpy: ReturnType<typeof vi.spyOn> | null = null;
-    const origAttach = pane.attachScrollController.bind(pane);
-    pane.attachScrollController = (ctrl: PaneScrollController) => {
-      forceStickSpy = vi.spyOn(timelineStick(), 'forceStick');
-      observeSpy = vi.spyOn(timelineStick(), 'observe');
-      origAttach(ctrl);
-    };
-
-    render(MessageTimeline, { props: { pane } });
-    // Three ticks: controller attach, $effect.pre escape guard,
-    // restoreAnchor awaiting tick before scrollToIndex.
+    const { container } = render(MessageTimeline, { props: { pane } });
     await tick();
-    await tick();
-    await tick();
-
-    // happy-dom has no layout, so the end state is the contract: the
-    // $effect.pre escape guard sets escape=true synchronously on thread
-    // mount, and a restoreToBottom that skipped forceStick (or replaced it
-    // with something that fails to clear escape) leaves it set.
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(false);
     expect(ctrl.isSticky).toBe(true);
-
-    // Exactly one forceStick call: the single-writer contract. Pairing
-    // `listRef.scrollToIndex(last, 'end')` with `stick.markAtBottom()` once
-    // made two scrollTop writers (index-scroll convergence and the contentRO
-    // sync-pin) that targeted slightly different values and oscillated on
-    // every Streamdown typesetting tick. An extra writer routed through a
-    // fallback forceStick surfaces here as count > 1.
-    expect(forceStickSpy).not.toBeNull();
-    expect(forceStickSpy!).toHaveBeenCalledTimes(1);
-
-    // The trailing rAF settle pass. Late layout settling (composer-height RO
-    // updating scrollEl's padding-bottom, which does not refire the
-    // contentRO; the engine's next-frame remeasurement; the first burst of
-    // async typesetting) can shift the bottom a few pixels one frame after
-    // forceStick. Dropping the rAF landed the reader "half a scroll tick from
-    // the bottom" intermittently.
-    expect(observeSpy).not.toBeNull();
-    const contentCalls = (): number =>
-      observeSpy!.mock.calls.filter((call: unknown[]) => call[0] === 'content').length;
-    const callsBeforeRaf = contentCalls();
+    const el = container.querySelector<HTMLElement>('[data-testid="message-timeline-scroll"]')!;
+    Object.defineProperties(el, {
+      scrollHeight: { configurable: true, value: 1200 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    el.scrollTop = 520;
+    el.dispatchEvent(new Event('scroll'));
     await waitForAnimationFrame();
-    expect(contentCalls()).toBeGreaterThan(callsBeforeRaf);
+    expect(ctrl.owner).toBe('reading');
+    expect(el.scrollTop).toBe(520);
   });
 
   it('blank loaded threads default to sticky-bottom even before virtualized rows mount', async () => {
-    // New draft threads load with zero items, so MessageTimeline renders
-    // the empty-state branch instead of the Virtualizer/contentEl branch.
-    // The thread-switch guard still sets escapedFromLock=true before
-    // restore; restoration must clear it anyway so the first streamed
-    // rows auto-follow once the transcript grows beyond the viewport.
+    // The switch reserves the viewport for restore before the new rows mount.
     const pane = await buildPane(makeThread({ id: 'new-blank-thread' }), []);
 
     render(MessageTimeline, { props: { pane } });
@@ -467,7 +419,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     await tick();
 
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
     expect(ctrl.isSticky).toBe(true);
     expect(getThreadScrollSnapshot('new-blank-thread')).toEqual({ kind: 'bottom' });
   });
@@ -506,7 +458,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     expect(getThreadScrollSnapshot(thread.id)).not.toEqual({ kind: 'bottom' });
   });
 
-  // restoreAnchor falls back to restoreToBottom, whose forceStick clears
+  // restoreAnchor falls back to restoreToBottom, whose jumpToBottom clears
   // escape and sets sticky. A regression that turned a fallback into the
   // anchor-success path (which sets escape=true) surfaces here.
   it.each([
@@ -545,7 +497,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
 
     expect(loadUntilItem).toHaveBeenCalledWith(anchorId, expect.any(Function));
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
     expect(ctrl.isSticky).toBe(true);
   });
 
@@ -740,7 +692,7 @@ describe('scroll integration — scroll to item', () => {
     // token guard. The expansion alone cannot witness the jump landing — the
     // reveal writes it before the guards run — so a hold sneaking back into
     // `expandForReveal` shows up here as an expanded run nobody scrolled to.
-    const escaped = vi.spyOn(timelineStick(), 'markEscaped');
+    const navigate = vi.spyOn(timelineStick(), 'readAt');
     pane.requestScrollToItem('run-tool-1');
 
     await waitFor(() => {
@@ -748,7 +700,7 @@ describe('scroll integration — scroll to item', () => {
         container.querySelector('[data-item-id="run-tool-1"]'),
         'the jump must expand the run and mount the target',
       ).not.toBeNull();
-      expect(escaped, 'the jump must survive its token guards and land').toHaveBeenCalled();
+      expect(navigate, 'the jump must survive its token guards and land').toHaveBeenCalled();
     });
   });
 
@@ -819,14 +771,14 @@ describe('scroll integration — scroll-to-item requests', () => {
     await tick();
     const runRow = container.querySelector<HTMLElement>('[data-testid="activity-run"]');
     expect(runRow, 'the tool rows must group into a run').not.toBeNull();
-    const escaped = vi.spyOn(timelineStick(), 'markEscaped');
+    const navigate = vi.spyOn(timelineStick(), 'readAt');
     pane.requestScrollToItem('prose-after');
     await waitFor(() => expect(finishLookup).toBeTypeOf('function'));
     // A reader-asked collapse holds the viewport bottom while the jump loads.
     pane.activityRuns.setCollapsed(runRow!.dataset.runId!, true);
     await tick();
     finishLookup('loaded');
-    await waitFor(() => expect(escaped, 'the jump must land').toHaveBeenCalled());
+    await waitFor(() => expect(navigate, 'the jump must land').toHaveBeenCalled());
   });
 
   it('a request its owner withdrew does not land, before or after the timeline took it', async () => {
@@ -837,7 +789,7 @@ describe('scroll integration — scroll-to-item requests', () => {
     );
     render(MessageTimeline, { props: { pane } });
     await tick();
-    const escaped = vi.spyOn(timelineStick(), 'markEscaped');
+    const navigate = vi.spyOn(timelineStick(), 'readAt');
     const owner = {};
 
     // Taken: the lookup is in flight when the owner withdraws it.
@@ -849,7 +801,7 @@ describe('scroll integration — scroll-to-item requests', () => {
     // A landing follows the lookup's answer through ticks and no timer:
     // draining the tasks it queued is past the point it would land.
     await new Promise((resolve) => setTimeout(resolve));
-    expect(escaped, 'a withdrawn jump must not land').not.toHaveBeenCalled();
+    expect(navigate, 'a withdrawn jump must not land').not.toHaveBeenCalled();
 
     // Untaken: withdrawn while the pane still loads, so it is never run.
     loadUntilItem.mockClear();
@@ -865,7 +817,7 @@ describe('scroll integration — scroll-to-item requests', () => {
     await waitFor(() => expect(finishLookup).toBeTypeOf('function'));
     pane.withdrawScrollToItem({});
     finishLookup!('loaded');
-    await waitFor(() => expect(escaped, 'the jump must land').toHaveBeenCalled());
+    await waitFor(() => expect(navigate, 'the jump must land').toHaveBeenCalled());
   });
 
   /** A pane holding `held` with older history still to page. */
@@ -1006,9 +958,9 @@ describe('scroll integration — scroll-to-item requests', () => {
     const { container } = render(MessageTimeline, { props: { pane } });
     await tick();
     expect(container.querySelector('[data-item-id="bell"]'), 'the filter hides the bell').toBeNull();
-    const escaped = vi.spyOn(timelineStick(), 'markEscaped');
+    const navigate = vi.spyOn(timelineStick(), 'readAt');
     pane.requestScrollToItem('bell');
-    await waitFor(() => expect(escaped, 'the jump must land').toHaveBeenCalled());
+    await waitFor(() => expect(navigate, 'the jump must land').toHaveBeenCalled());
     expect(getToasts().slice(toasts)).toEqual([]);
   });
 
@@ -1028,14 +980,14 @@ describe('scroll integration — scroll-to-item requests', () => {
     await tick();
     expect(container.querySelector('[data-item-id="run-tool-1"]')).toBeNull();
     expect(container.querySelector('[data-item-id="bell"]'), 'the filter hides the bell').toBeNull();
-    const escaped = vi.spyOn(timelineStick(), 'markEscaped');
+    const navigate = vi.spyOn(timelineStick(), 'readAt');
     pane.requestScrollToItem('bell');
     await waitFor(() => {
       expect(
         container.querySelector('[data-item-id="run-tool-1"]'),
         'the jump must expand the run at the covering row',
       ).not.toBeNull();
-      expect(escaped, 'the jump must land').toHaveBeenCalled();
+      expect(navigate, 'the jump must land').toHaveBeenCalled();
     });
   });
 });
@@ -1238,14 +1190,6 @@ describe('scroll integration — auto-follow + button', () => {
 
     const wrapper = container.querySelector('[data-testid="message-timeline-scroll"]') as HTMLElement;
     expect(wrapper).not.toBeNull();
-    // The sticky-bottom controller's wheel handler short-circuits when
-    // the container isn't scrollable (`scrollHeight <= clientHeight`).
-    // happy-dom returns 0 for both unless we override, so the test
-    // wheel would otherwise be ignored. Stub geometry so the wheel
-    // handler can escape — and so the scroll event fired below refreshes
-    // `isNearBottomState` to false (we want
-    // `isAtBottom` to be false after escape, which requires both intent
-    // and geometry to be away from the bottom).
     let scrollTop = 400;
     Object.defineProperty(wrapper, 'scrollHeight', { configurable: true, get: () => 1000 });
     Object.defineProperty(wrapper, 'clientHeight', { configurable: true, get: () => 600 });
@@ -1258,8 +1202,6 @@ describe('scroll integration — auto-follow + button', () => {
     Object.defineProperty(wheel, 'target', { value: wrapper });
     wrapper.dispatchEvent(wheel);
     scrollTop = 0;
-    // Fire a scroll event so the controller refreshes isNearBottomState
-    // from the new geometry.
     wrapper.dispatchEvent(new Event('scroll', { bubbles: true }));
     await flushScrollWork();
     await tick();
@@ -1269,8 +1211,7 @@ describe('scroll integration — auto-follow + button', () => {
     // be in a fade-in transition; what matters is presence as a
     // signal that the user is no longer at-or-near the bottom).
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(true);
-    expect(ctrl.isAtBottom).toBe(false);
+    expect(ctrl.owner).toBe('reading');
     const chip = container.querySelector('[data-testid="scroll-to-bottom"]') as HTMLElement | null;
     expect(chip).not.toBeNull();
 
@@ -1317,11 +1258,8 @@ describe('scroll integration — auto-follow + button', () => {
     await flushScrollWork();
 
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(true);
+    expect(ctrl.owner).toBe('reading');
     expect(ctrl.isSticky).toBe(false);
-    // Escape wins over the visual near-bottom band, so the chip appears
-    // and auto-follow stays broken.
-    expect(ctrl.isAtBottom).toBe(false);
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).not.toBeNull();
 
     Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, get: () => 1200 });
@@ -1361,7 +1299,7 @@ describe('scroll integration — auto-follow + button', () => {
     await flushScrollWork();
 
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(true);
+    expect(ctrl.owner).toBe('reading');
     expect(ctrl.isSticky).toBe(false);
 
     Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, get: () => 1200 });
@@ -1369,7 +1307,10 @@ describe('scroll integration — auto-follow + button', () => {
     expect(scrollTop).toBe(399);
   });
 
-  it('layout-only upward scroll preserves auto-follow for later growth', async () => {
+  it.each([
+    ['layout-only upward scroll preserves auto-follow for later growth', false],
+    ['growth between an upward scroll and its wheel leaves the reader in place', true],
+  ] as const)('%s', async (_name, pendingWheel) => {
     const pane = await buildPane(undefined, [
       makeItem({ id: 'a', summary: 'a' }),
       makeItem({ id: 'b', itemIndex: 1, summary: 'b' }),
@@ -1395,17 +1336,24 @@ describe('scroll integration — auto-follow + button', () => {
 
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
     await flushScrollWork();
+    const ctrl = timelineStick();
     scrollTop = 399;
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
     await flushScrollWork();
 
-    const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
     expect(ctrl.isSticky).toBe(true);
 
     Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, get: () => 1200 });
     pane.scrollController?.observe('content');
-    expect(scrollTop).toBe(600);
+    if (pendingWheel) {
+      expect(scrollTop).toBe(399);
+      scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+      expect(ctrl.owner).toBe('reading');
+      expect(scrollTop).toBe(399);
+    } else {
+      await waitFor(() => expect(scrollTop).toBe(600));
+    }
   });
 
   it('Bug A: re-stick succeeds in a streaming-cadence sequence (60 Hz contentRO + wheel-down)', async () => {
@@ -1453,7 +1401,7 @@ describe('scroll integration — auto-follow + button', () => {
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
     await flushScrollWork();
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(true);
+    expect(ctrl.owner).toBe('reading');
 
     // 2. User wheel-down — DOWN intent, browser scrolls to 397 (3 px
     //    above the actual bottom = 400 because scrollHeight=1000,
@@ -1474,7 +1422,7 @@ describe('scroll integration — auto-follow + button', () => {
     pane.scrollController?.observe('content');
     await flushScrollWork();
 
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
     expect(ctrl.isSticky).toBe(true);
   });
 });
@@ -1610,7 +1558,7 @@ describe('scroll integration — a load under a following reader', () => {
     await tick();
     await tick();
     const ctrl = timelineStick();
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
     expect(ctrl.isSticky).toBe(true);
 
     await fireEvent.click(getByTestId('load-older-messages'));
@@ -1618,19 +1566,14 @@ describe('scroll integration — a load under a following reader', () => {
     await tick();
     await tick();
 
-    expect(ctrl.escapedFromLock).toBe(false);
-    expect(ctrl.isAtBottom).toBe(true);
+    expect(ctrl.owner).toBe('following');
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
     expect(getThreadScrollSnapshot('thread-load-older-following')).toEqual({ kind: 'bottom' });
   });
 });
 
 describe('scroll integration — auto-load-older trigger', () => {
-  // The auto-load trigger fires from TimelineVirtualizer's `onscroll` prop
-  // (handleTimelineScroll → maybeAutoLoadOlder → handleLoadOlder). Under
-  // happy-dom + renderAll, the adapter's onscroll callback fires synchronously
-  // when scrollEl dispatches a `scroll` event; that's the seam these
-  // tests use to drive the trigger end-to-end.
+  // Only travel classified by the controller can probe a paging edge.
   function dispatchScroll(container: HTMLElement): HTMLElement {
     const scrollEl = container.querySelector(
       '[data-testid="message-timeline-scroll"]',
@@ -1774,11 +1717,7 @@ describe('scroll integration — auto-load-older trigger', () => {
 });
 
 describe('scroll integration — auto-load-newer trigger', () => {
-  // Mirror of the auto-load-older trigger at the bottom edge: the
-  // Virtualizer's `onscroll` runs handleVirtuaScroll → maybeAutoLoadNewer →
-  // handleLoadNewerAuto. These pin the cheap-gate guards (the positive
-  // trigger + geometry math live in timelineScroll.test.ts where geometry
-  // is deterministic; happy-dom reports zero row geometry).
+  // These cases exercise the cheap guards before probing the newer edge.
   function dispatchScrollAtBottom(container: HTMLElement): HTMLElement {
     const scrollEl = container.querySelector(
       '[data-testid="message-timeline-scroll"]',
@@ -1918,13 +1857,13 @@ describe('scroll integration — useStickToBottom wiring', () => {
     if (!ctrl?.canPreserveTimelineWindow) return;
 
     // Held at the bottom: any cut is allowed, without inspecting retained keys.
-    timelineStick().forceStick({ reason: 'restore' });
+    timelineStick().finishRestore('bottom');
     const keepsNothing = vi.fn(() => false);
     expect(ctrl.canPreserveTimelineWindow(keepsNothing)).toBe(true);
     expect(keepsNothing).not.toHaveBeenCalled();
 
     // Escaped: the cut is judged by whether it keeps the visible anchor 'a'.
-    timelineStick().markEscaped();
+    timelineStick().stopFollowing();
     const dropsAnchor = vi.fn(() => false);
     expect(ctrl.canPreserveTimelineWindow(dropsAnchor)).toBe(false);
     expect(dropsAnchor).toHaveBeenCalledWith('a');
@@ -1947,13 +1886,13 @@ describe('scroll integration — useStickToBottom wiring', () => {
 
     expect(stick.isSticky).toBe(true);
     pane.scrollController?.observe('host-layout');
-    expect(stick.escapedFromLock).toBe(false);
+    expect(stick.owner).toBe('following');
     expect(stick.isSticky).toBe(true);
 
-    stick.markEscaped();
+    stick.stopFollowing();
     expect(stick.isSticky).toBe(false);
     pane.scrollController?.observe('host-layout');
-    expect(stick.escapedFromLock).toBe(true);
+    expect(stick.owner).toBe('reading');
     expect(stick.isSticky).toBe(false);
   });
 
@@ -1980,13 +1919,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
   });
 
   it('mid-stream upsertItem leaves the controller sticky (no scrollTop-direction inference)', async () => {
-    // Replaces the deleted visibility-mask test that asserted appending
-    // a child to a running inline subagent doesn't flicker. Under the new
-    // architecture there is no mask — the guarantee is structural: the
-    // controller does NOT infer up intent from scrollTop direction
-    // (R4 mitigation), so an engine compensation or any per-row resize
-    // that nudges scrollTop cannot flip escapedFromLock. Mid-stream
-    // upserts therefore leave intent/stickiness untouched.
+    // A layout adjustment during streaming must preserve follow.
     const pane = await buildPane(undefined, [
       makeItem({ id: 'agent-1', itemIndex: 0, summary: 'first' }),
     ]);
@@ -2000,7 +1933,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     const ctrl = timelineStick();
     // Baseline: no explicit escape was triggered, no leases held.
     expect(ctrl.isSticky).toBe(true);
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
 
     // Stream a second item in (simulates an inline subagent's child
     // member arriving mid-turn, or a new tool_call from the provider).
@@ -2012,7 +1945,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     // If a future regression infers up intent from a compensation
     // write, this assertion fails.
     expect(ctrl.isSticky).toBe(true);
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
   });
 
   it('streaming thinking deltas leave the controller sticky', async () => {
@@ -2031,7 +1964,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
 
     const ctrl = timelineStick();
     expect(ctrl.isSticky).toBe(true);
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
 
     pane.applyItemDelta({
       threadId: pane.threadId!,
@@ -2044,7 +1977,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await tick();
 
     expect(ctrl.isSticky).toBe(true);
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
   });
 
   it('nudges sticky follow when an active turn appends assistant text after thinking', async () => {
@@ -2417,7 +2350,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     // pane switch. MessageTimeline isn't keyed on threadId (the inner
     // Virtualizer is), so scrollEl/contentEl stay the same DOM nodes
     // across switches — attach()'s no-op early-return path is hit. The
-    // restore $effect calls forceStick() (which re-arms warmup) but
+    // restore $effect calls jumpToBottom() (which re-arms warmup) but
     // runs AFTER DOM update, so without `armWarmup()` in `$effect.pre`,
     // the first paint of the new thread inherits the prior thread's
     // settled isWarm=true and the cascade is visible.
@@ -2477,13 +2410,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
   });
 
   it('keeps the scroll-to-bottom chip down across a thread switch until the restore lands', async () => {
-    // The switch $effect.pre arms the restore snap, which sets the
-    // controller's defensive escape. The chip read `isAtBottom` alone, so
-    // before this fix it mounted the instant the switch started and
-    // unmounted when the restore's forceStick cleared the escape: one
-    // painted frame on a cached reopen, the whole load on a fetch,
-    // floating over an empty pane. The chip predicate now also reads
-    // `restorePending`, which spans exactly that window.
+    // Keep the chip hidden during loading as well as after a bottom restore.
     const threadA = makeThread({ id: 'thread-a-chip' });
     const pane = await buildPane(threadA, [
       makeItem({ id: 'a1', threadId: 'thread-a-chip' }),
@@ -2522,12 +2449,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await tick();
     await tick();
 
-    // Mid-load: the defensive escape is up — so `isAtBottom` honestly
-    // reports away from bottom — but the restore is pending, and the chip
-    // is not shown.
-    expect(ctrl.escapedFromLock).toBe(true);
-    expect(ctrl.restorePending).toBe(true);
-    expect(ctrl.isAtBottom).toBe(false);
+    expect(ctrl.owner).toBe('restoring');
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
 
     release(undefined);
@@ -2535,11 +2457,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await tick();
     await tick();
 
-    // Restore landed: escape and consent both cleared by the consuming
-    // forceStick, chip still down on its own merits.
-    expect(ctrl.escapedFromLock).toBe(false);
-    expect(ctrl.restorePending).toBe(false);
-    expect(ctrl.isAtBottom).toBe(true);
+    expect(ctrl.owner).toBe('following');
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
   });
 
@@ -2667,7 +2585,7 @@ describe('scroll integration — activity run inner controller', () => {
     timelineStick().detach();
 
     const inner = createdStickControllers[1];
-    inner.forceStick();
+    inner.jumpToBottom();
     await waitForAnimationFrame();
 
     expect(clipScrollTop).toBe(700);
@@ -2725,16 +2643,7 @@ describe('scroll integration — activity run inner controller', () => {
 });
 
 describe('scroll integration — draft placeholder transitions', () => {
-  // The `armWarmupWithReset()` + `armRestoreSnap()` block in
-  // MessageTimeline.svelte's `$effect.pre` (armRestoreSnap carries the
-  // defensive escape) is meant to suspend auto-follow until the restore
-  // $effect runs.
-  // But the restore $effect short-circuits on `!threadId`, and
-  // `pane.threadId` returns null while `pane.draftPlaceholder` is set
-  // (see thread.svelte.ts threadId getter). Without a draft-specific
-  // branch in $effect.pre, real → draft pane transitions strand
-  // `escapedFromLockState=true` permanently, surfacing the
-  // scroll-to-bottom chip over the empty placeholder.
+  // Check the handoff from a placeholder to a streaming thread.
 
   it('real → draft transition keeps the controller sticky (chip hidden)', async () => {
     const realThread = makeThread({ id: 'thread-real' });
@@ -2749,8 +2658,7 @@ describe('scroll integration — draft placeholder transitions', () => {
 
     const ctrl = timelineStick();
     // Sanity: post-restore, the real thread is sticky-bottom.
-    expect(ctrl.escapedFromLock).toBe(false);
-    expect(ctrl.isAtBottom).toBe(true);
+    expect(ctrl.owner).toBe('following');
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
 
     // Transition the same pane to a draft placeholder. This is the
@@ -2775,21 +2683,15 @@ describe('scroll integration — draft placeholder transitions', () => {
     await tick();
     await tick();
 
-    // The restore $effect skipped (its `if (!threadId) return;` fires
-    // on null), so the only thing keeping the controller sane on this
-    // path is the $effect.pre draft branch flipping back to sticky-
-    // bottom. Without that branch, escapedFromLockState would still
-    // be true here and the chip would render.
-    expect(ctrl.escapedFromLock).toBe(false);
-    expect(ctrl.isAtBottom).toBe(true);
+    expect(ctrl.owner).toBe('following');
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
   });
 
   it('draft → real transition still gates restore the normal way', async () => {
     // Inverse guard: the draft branch must NOT swallow the
-    // armWarmup + armRestoreSnap (escape + consent) cycle for real
+    // armWarmup + beginRestore (escape + consent) cycle for real
     // threads. If a future cleanup collapses both branches into
-    // markAtBottom, this test fails — the new thread's restore would
+    // followReplacement, this test fails — the new thread's restore would
     // never run because there is no escape to clear.
     const draftPane = await buildPane(undefined, []);
     draftPane.startDraftPlaceholder(
@@ -2835,8 +2737,7 @@ describe('scroll integration — draft placeholder transitions', () => {
     const ctrl = timelineStick();
     // After the real thread's restore runs, the controller is back
     // to sticky-bottom and the chip is hidden.
-    expect(ctrl.escapedFromLock).toBe(false);
-    expect(ctrl.isAtBottom).toBe(true);
+    expect(ctrl.owner).toBe('following');
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
   });
 
@@ -3016,8 +2917,8 @@ describe('scroll integration — attributed reader input and nested compaction s
       },
     });
     const ctrl = timelineStick();
-    ctrl.forceStick({ reason: 'user' });
-    expect(ctrl.escapedFromLock).toBe(false);
+    ctrl.jumpToBottom();
+    expect(ctrl.owner).toBe('following');
 
     // Expand CompactionDivider so [data-testid="compaction-detail"] mounts with use:nestedScroll.
     await fireEvent.click(getByTestId('compaction-toggle'));
@@ -3038,13 +2939,12 @@ describe('scroll integration — attributed reader input and nested compaction s
 
     // Wheel up inside the compaction summary box: outer timeline must NOT escape.
     detail.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
-    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.owner).toBe('following');
 
     // Even when detail hits its top edge (detailTop = 0) mid-gesture, rubber-band stays owned
     // by the nested compaction box and does NOT escape outer bottom-follow.
     detailTop = 0;
     detail.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
-    expect(ctrl.escapedFromLock).toBe(false);
-    expect(ctrl.isAtBottom).toBe(true);
+    expect(ctrl.owner).toBe('following');
   });
 });

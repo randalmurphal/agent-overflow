@@ -49,6 +49,7 @@
 // Mirrors timelineMemoryDiagnostics.ts: per-pane registry, dev-only build gate.
 
 import { nowMs } from './clock';
+import type { ScrollOwner } from './scroll/types';
 import { createLifetime, type Lifetime } from './lifetime';
 import { setBugReportPaneGeometry, type BugReportPaneGeometry } from './uiRenderTrace';
 
@@ -73,9 +74,8 @@ export interface PaneGeometrySnapshot {
   threadId: string | null;
   // Controller intent, read straight off THIS pane's stick controller — not the
   // last-writer-wins __stickState global.
-  isAtBottom: boolean;
+  owner: ScrollOwner;
   isSticky: boolean;
-  escapedFromLock: boolean;
   isWarm: boolean;
   // Scroll-container geometry. scrollHeight === engine totalSize.
   scrollTop: number | null;

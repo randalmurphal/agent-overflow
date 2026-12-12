@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
 import '../../../app.css';
 import OverlayScrollbar from './OverlayScrollbar.svelte';
-import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
+import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
 import { waitFor } from '../../../test/helpers/browserFrames';
 
 const cleanups: Array<() => void> = [];
@@ -42,22 +42,25 @@ function mountOutsidePlacementScrollbar(): {
   scroller.appendChild(filler);
   clipHost.appendChild(scroller);
 
-  const contentGeometry = createContentGeometryNotifier();
+  const geometry = new ScrollbarGeometry();
+  const metrics = readScrollMetrics(scroller);
+  geometry.update(metrics);
+
   const app = mount(OverlayScrollbar, {
     target: clipHost,
     props: {
       target: scroller,
-      contentGeometry,
+      control: {
+        geometry,
+        following: false,
+        begin() {},
+        scrollTo(top) { scroller.scrollTop = top; },
+        end() {},
+      },
       ariaLabel: 'Scroll nested clip',
     },
   });
   cleanups.push(() => unmount(app));
-
-  contentGeometry.notify(true, {
-    scrollTop: 0,
-    scrollHeight: scroller.scrollHeight,
-    clientHeight: scroller.clientHeight,
-  });
 
   const track = clipHost.querySelector<HTMLElement>('[data-testid="overlay-scrollbar"]');
   if (!track) throw new Error('expected overlay-scrollbar to mount');
@@ -68,10 +71,8 @@ describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
   it('hover-reveals, intercepts wheel, drags thumb, pages track, and refreshes bounds after layout shift', async () => {
     const { column, clipHost, scroller, track } = mountOutsidePlacementScrollbar();
 
-    await waitFor(
-      () => track.dataset.visible === 'true',
-      'nested scrollbar must mark itself visible when scrollable',
-    );
+    await tick();
+    expect(track.dataset.visible).toBe('true');
     // Track hangs strictly outside its immediate parent (`clipHost`).
     const clipRect = clipHost.getBoundingClientRect();
     const initialTrackRect = track.getBoundingClientRect();

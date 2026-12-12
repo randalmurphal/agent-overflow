@@ -1,37 +1,11 @@
 <script lang="ts">
-  // One maximal run of consecutive activity rows (tool calls, completions,
-  // thinking, and the group containers that sit on the same rail), rendered
-  // as a single timeline row.
-  //
-  // A header line that is always there, and under it a height-capped clip
-  // that comes and goes. Expanded, the clip scrolls in place — a run shorter
-  // than the cap renders exactly as it did before this component existed,
-  // which is why no row-count threshold is needed. Collapsed, the header is
-  // all that is left.
-  //
-  // Under `activityRunLiveDefault: 'expanded'`, a live run keeps its clip
-  // while working and after settling until the timeline's gate collapses it
-  // off-screen (timelineActivityRunAutoCollapse.ts). Under `'collapsed'`, even
-  // live runs render header-only unless opened explicitly. Both are the
-  // registry's resolution (`collapsedFor`), so `run.collapsed` is the whole
-  // answer here: this component renders presence, it never decides it.
-  //
-  // The rail belongs to the run, not to its rows: one continuous border for
-  // the block of rows, doubling as a second, larger collapse target. Per-row
-  // borders would draw the same line but could not be clicked as one thing.
-  // It spans the CLIP only — the header is the run's own boundary, and a
-  // line beside it doubled that edge; instead the header's chevron sits
-  // centred on the rail's x, reading as the line folded into its control.
-  //
-  // Only the run holding the revealed tail (`atTail`) gets a scroll
-  // controller. Historical runs never chase, so they need no ResizeObserver,
-  // no intent listeners, no warm gate, and no composited layer — a
-  // controller each would tax every run in the buffer for physics only one
-  // of them can use.
+  // The registry decides which runs have a clip. Only the revealed tail
+  // needs a spring. A displaced clip keeps its owner through any unfinished
+  // chase or scrollbar drag, then uses the settled clip's layout observer.
 
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { getContext, tick, untrack } from 'svelte';
+  import { getContext, tick } from 'svelte';
   import type {
     PaneSession,
     RevealRead,
@@ -51,25 +25,25 @@
     ACTIVITY_RUN_CAP_CSS,
     activityRunChildElement,
     activityRunAtBottom,
-    activityRunKeyedRow,
+    captureActivityRunHead,
+    type ActivityRunHead,
     activityRunRowFullyVisible,
-    activityRunRowViewportTop,
-    activityRunScrollTopHoldingRow,
+    activityRunHeadShift,
     activityRunShouldMountEarlier,
     observeActivityRunExpansion,
   } from '../../utils/activityRunClip';
-  import { readScrollMetrics, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
-  import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
-  import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
+  import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
+  import { shiftWithContent } from '../../utils/scroll/ledger';
+  import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import {
     createUseStickToBottomController,
     type UseStickToBottomController,
   } from '../../utils/scroll/index.svelte';
-  import { navigationKeyScrollDelta } from '../../utils/scroll/intent';
-  import type { ScrollWriteKind } from '../../utils/scroll/types';
-  import { createLifetime } from '../../utils/lifetime';
+  import { navigationKeyScrollDelta, ScrollGesture, TouchDrag, UnclaimedTravel } from '../../utils/scroll/readerInput';
+  import type { OverlayScrollbarControl } from '../../utils/scroll/types';
+  import { createLifetime, type Lifetime } from '../../utils/lifetime';
   import { nowMs } from '../../utils/clock';
   import {
     isLiveContentActive,
@@ -106,7 +80,7 @@
   } = $props();
 
   let clipEl = $state<HTMLElement | undefined>();
-  const scrollbarGeometry = createContentGeometryNotifier();
+  const scrollbarGeometry = new ScrollbarGeometry();
 
   // The run's identity as a PRIMITIVE. Every projection pass hands this
   // component a fresh node object, so an effect that reads `run.runId`
@@ -118,13 +92,8 @@
   // its value is unchanged, so the effect sees the identity without the churn.
   let runId = $derived(run.runId);
 
-  // The same treatment, for the same reason, on the two facts the effects
-  // below branch on. Both arrive as plain reads of a prop the projection
-  // replaces on every streamed row — `run.collapsed` off a fresh node object,
-  // and `live` as a pass-through of one — so an effect reading either directly
-  // re-runs every pass even though neither has changed. That was measurable,
-  // not theoretical: it tore the controller down and rebuilt it mid-gesture,
-  // dropping the arming that tells the run a reader is the one scrolling it.
+  // A fresh run object arrives on each stream update. Scope the attachments
+  // to the values that actually change the clip or its mount window.
   let collapsed = $derived(run.collapsed);
   let isLive = $derived(live);
   let isTail = $derived(atTail);
@@ -138,60 +107,24 @@
     return head ? timelineNodeKey(head) : null;
   });
 
-  // Built only for the tail run, with retirement after its final chase —
-  // a settled run that a later node displaces has no use for a spring, and a
-  // controller per run in the buffer would be a spring, an observer set, and
-  // intent listeners each for physics only one of them can use.
-  //
-  // TAIL-ness, not liveness, on purpose — the same rule collapse resolution
-  // follows, for the same reason. `live` ends the moment closing prose
-  // arrives on the wire behind the reveal gate, which is mid-stream from
-  // where the reader sits: the thinking tail is still growing, the spring is
-  // still chasing it, and tearing the controller down there cancels the
-  // glide where it stands. The geometry owner below then snaps the whole
-  // remaining distance in one frame on the next delta — the in-run jump the
-  // scrollbar witnessed (2026-08-19; its thumb shows on exactly the writes
-  // the departed controller can no longer claim). Tail-ness ends when the
-  // reader can SEE the displacing node. Any remaining inner chase finishes
-  // before ownership passes to the historical geometry handler.
-  //
-  // Same factory, spring constants, and scrollTop-only motion as the main pane,
-  // so a streaming run feels identical to a streaming thread. It NEVER
-  // calls `pane.attachScrollController`: that slot is single-occupancy and
-  // belongs to the timeline.
-  //
-  // `externalContentGeometry` is deliberately unset. There is no
-  // virtualizer inside a run, so the controller's own contentEl
-  // ResizeObserver is the right geometry source; the timeline leaves it
-  // set because its engine reports
-  // geometry the RO would otherwise have to re-derive.
-  //
-  // `$state.raw` because the controller is compared by identity: a plain
-  // `$state` proxies the object it holds, so `stick === controller` in the
-  // teardown below was permanently false and the slot was never cleared.
-  // Nothing here wants deep reactivity over a controller — its own state is
-  // already reactive from the inside. The pane's own controller slot
-  // (`thread.svelte.ts`) is `raw` for exactly this reason; it had the same
-  // defect, found by the Svelte proxy-equality warning this suite emitted.
+  // Only the newest visible run needs a spring. Closing prose can already
+  // exist behind the reveal gate while this row is still the visible tail.
   let stick = $state.raw<UseStickToBottomController | null>(null);
 
   function createStick(): UseStickToBottomController {
     return createUseStickToBottomController({
-      cacheObservedBottomTarget: true,
       liveContentActive: () =>
         isTail && isLiveContentActive(
           nowMs(),
           pane.lastLiveContentAt,
           LIVE_CONTENT_ACTIVE_HOLD_MS,
         ),
-      onContentGeometryProcessed: (_scrollable, metrics) => processClipGeometry(false, metrics),
-      // Every controller write states the fade from the written value, so
-      // the scroll event it fires needs no geometry read (`onClipScroll`
-      // skips non-reader frames entirely).
-      onScrollTopWritten: syncPositionFromWrittenTop,
-      onAttributedReaderInput: () => {
-        armReaderScroll();
+      onElementGeometry: processClipGeometry,
+      onScrollTopWritten: (top, kind) => {
+        if (kind !== 'reader') notePlacement(top);
+        fadedTop = top > FADE_EPSILON_PX;
       },
+      onAttributedReaderInput: armPaging,
     });
   }
 
@@ -312,39 +245,13 @@
       // window and move no mounted row, while the reader's scrolling and a
       // live append during the round trip are positions this must keep.
       const beforeHeight = clip.scrollHeight;
-      const beforeTop = clip.scrollTop;
 
       pane.activityRuns.setMountWindow(run.runId, activityRunWindowGrownOlder(run));
       await tick();
-
-      // Manual prepend compensation. WebKit has no `overflow-anchor`, so
-      // rows added ABOVE the viewport would otherwise push the reading
-      // position down by exactly their height. Route through the controller's
-      // relative shift when live so ledger state and momentum stay coherent.
-      const grew = clip.scrollHeight - beforeHeight;
-      let landedTop = beforeTop + Math.max(grew, 0);
-      if (grew > 0) {
-        if (stick) {
-          const outcome = stick.applyRelativeShift(grew, 'activityRun.prepend', {
-            skipClampAdjustment: true,
-          });
-          if (outcome.status === 'applied') landedTop = outcome.top;
-        } else {
-          clip.scrollTop = landedTop;
-        }
-      }
-      // Stated before the geometry owner sees the same growth: rows
-      // arriving ABOVE the reader must not be mistaken for the run growing
-      // under one who is resting on its last row. The follow state carries
-      // through unchanged — compensation keeps the distance to the run's last
-      // row exactly as it was, so it says nothing new about the reader.
-      // The reads above already flushed layout, so refresh the height cache
-      // for free while it is exact.
-      if (knownMetrics) {
-        knownMetrics.scrollHeight = clip.scrollHeight;
-        knownMetrics.clientHeight = clip.clientHeight;
-      }
-      positionWritten(clip, followingBottom, landedTop);
+      if (clip !== clipEl) return;
+      const metrics = readScrollMetrics(clip);
+      const grew = metrics.scrollHeight - beforeHeight;
+      shiftRows(clip, metrics, Math.max(0, grew));
     } finally {
       mountingEarlier = false;
     }
@@ -364,7 +271,7 @@
         // head first — the same pin an escaped reader's scroll holds — and
         // the fetched rows collect behind this boundary for the grow below.
         const head = run.children[run.mountedFrom];
-        stick?.markEscaped();
+        stopFollowing();
         if (head) pane.activityRuns.setWindowAnchor(run.runId, timelineNodeItemId(head));
         fetchingLater = true;
         try {
@@ -393,13 +300,18 @@
     return clip.firstElementChild as HTMLElement;
   }
 
-  // The `$effect.pre` below measures the clip before a DOM update, which an
-  // attachment cannot do, so it reads the clip from here.
+  // A change of driver on the same element is not a new mount. Keep the
+  // placement, paging gesture and unfinished restore for the clip's lifetime.
   let measuredClip: HTMLElement | undefined;
-  function trackMeasuredClip(clip: HTMLElement): () => void {
+  function mountClip(clip: HTMLElement): () => void {
     measuredClip = clip;
+    const snapshot = pane.activityRuns.scrollSnapshot(runId);
+    settledFollowing = !snapshot?.escaped && pane.activityRuns.windowAnchor(runId) === null;
+    pendingRestoreTop = !settledFollowing && snapshot ? snapshot.scrollTop : null;
+    notePlacement(null);
     return () => {
       measuredClip = undefined;
+      scrollbarGeometry.update(null);
     };
   }
 
@@ -414,446 +326,237 @@
     return (clip) => observeActivityRunExpansion(clip);
   }
 
-  // Persisted per reader-owned scroll frame, not only at teardown: a thread
-  // switch clears the registry synchronously with the data change, well
-  // before Svelte tears this row down, so a teardown-only save would archive
-  // a position several reads stale. Takes the metrics the caller already
-  // read — re-reading them here was a second forced style recalc on the same
-  // event (2026-08-26, the 165Hz frame-drop attribution).
+  const FADE_EPSILON_PX = 1;
+  let fadedTop = $state(false);
+  // The tail owns the only spring. Other clips retain just the intent
+  // needed to follow late payloads or hold a reading position.
+  let settledFollowing = false;
+  let pendingRestoreTop: number | null = null;
+  // A gesture can start inside a child. Keep the last placement until
+  // the clip itself has moved, including across a change of driver.
+  let placedTop: number | null = null;
+  let pagingArmed = false;
+  function notePlacement(top: number | null): void {
+    placedTop = top;
+    pagingArmed = false;
+  }
+
+  function stopFollowing(): void {
+    if (stick) stick.stopFollowing();
+    else settledFollowing = false;
+  }
+
   function saveInnerScroll(metrics: ScrollMetrics): void {
-    // Only a laid-out, scrollable clip has a position worth archiving. During
-    // unmount the content collapses before the row is gone, the browser clamps
-    // `scrollTop` to 0 and fires a scroll event for it — and that artifact
-    // overwrote the reader's real position (saved per-frame while they
-    // scrolled), so every remount parked the run at its top with the fade off.
-    // An unscrollable clip can only ever be at 0 anyway; refusing the save
-    // keeps the last meaningful position for the restore path.
+    // A thread switch can archive this run before teardown. Save each reader
+    // position, ignoring the zero reported after its rows leave the DOM.
     if (metrics.scrollHeight <= metrics.clientHeight) return;
     pane.activityRuns.saveScrollSnapshot(runId, {
       scrollTop: metrics.scrollTop,
-      // One fact — "the reader has left bottom-follow" — recorded from
-      // whichever half of the run owns it. The tail run's controller tracks it
-      // as `escapedFromLock`; a run without one tracks it as the absence of
-      // `followingBottom`. A run can change which half owns it (a tail run is
-      // displaced by a newer node), so the snapshot must not care which wrote it.
-      escaped: stick ? stick.escapedFromLock : !followingBottom,
+      escaped: stick ? stick.owner !== 'following' : !settledFollowing,
     });
   }
 
-  // Whether activity is currently passing under the clip's upper edge, which
-  // is the only state the top fade should paint in: a run resting at its first
-  // row has nothing above to dissolve, and tinting that row would just make it
-  // look dimmer than the rows below it. Sub-pixel slack because a fractional
-  // row height can leave a scroller "at the top" reporting 0.4.
-  let fadedTop = $state(false);
-  const FADE_EPSILON_PX = 1;
-
-  // Whether the clip should stay on the run's last row as content settles
-  // under it — and, read the other way, whether the reader has stepped into
-  // the run.
-  //
-  // A stored answer rather than a geometric one, and that is the whole point.
-  // "Is it at the bottom right now" is the wrong question during a settle: the
-  // clip is written to the bottom, the rows inside then grow, and the `scroll`
-  // event from that write arrives AFTER the growth — reporting, correctly, a
-  // position that is no longer at the bottom. Re-deriving from it dropped the
-  // follow on the first row that resolved, which is why a run reopened by a
-  // bulk expand landed near its top and stayed there. Growth moves
-  // the bottom away from the reader; only the reader can decide to leave it.
-  let followingBottom = $state(false);
-
-  /**
-   * The last geometry actually read from the clip. Kept so authored writes
-   * can state where the clip is without asking the DOM: every getter on a
-   * style-dirty tree forces a style recalc, and during streaming the tree is
-   * dirty on exactly the frames the follow writes land in — re-reading per
-   * write was one of the two extra forced-recalc passes per streamed frame
-   * (2026-08-26 attribution: `readScrollMetrics` 1310 forced recalcs/120s).
-   * Refreshed wherever a read is free or already owed: the mount seed, the
-   * ResizeObserver callbacks (which run AFTER layout, so their reads force
-   * nothing), and reader-owned scroll events.
-   */
-  let knownMetrics: ScrollMetrics | null = null;
-
-  /**
-   * Re-read what the clip's position looks like. Paint only — the fade is the
-   * one thing that IS a pure function of the current geometry, so it is the
-   * one thing read back from it after every move.
-   */
-  function syncPosition(clip: HTMLElement): ScrollMetrics {
-    const metrics = readScrollMetrics(clip);
-    knownMetrics = metrics;
+  function savePlacement(metrics: ScrollMetrics): void {
+    notePlacement(metrics.scrollTop);
+    pendingRestoreTop = null;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
-    return metrics;
+    saveInnerScroll(metrics);
   }
 
-  /**
-   * State the fade from a position this component (or the controller) just
-   * WROTE, using cached heights instead of a DOM read. The browser clamps a
-   * write against max-scroll, so the cached clamp is applied here too; a
-   * cache staler than the current frame is corrected by the next observer
-   * fire, which is at most one frame away for any size change.
-   */
-  function syncPositionFromWrittenTop(top: number, kind?: ScrollWriteKind): void {
-    if (kind !== 'reader') readerScrolling = false;
-    const known = knownMetrics;
-    if (!known) return;
-    const max = Math.max(0, known.scrollHeight - known.clientHeight);
-    const clamped = Math.min(Math.max(top, 0), max);
-    known.scrollTop = clamped;
-    fadedTop = clamped > FADE_EPSILON_PX;
-  }
-
-  // Whether the reader is driving the clip's position right now.
-  //
-  // Arming the paging gate on a GESTURE rather than on the resulting geometry
-  // is the same rule the scroll package states for the conversation: intent is
-  // event-sourced, never inferred from where the surface ended up. Inferring
-  // it here was wrong in the one case that matters — the mount write aims at
-  // `scrollHeight`, but the rows inside are not measured yet, so it lands near
-  // the top, and its own scroll event then read as "the reader scrolled to the
-  // top of the window" and paged in a chunk nobody asked for. Whose
-  // compensation then moved them there for real.
-  let readerScrolling = false;
-
-  // A mount restore that landed against unmeasured content. The mount write
-  // aims at the snapshot's scrollTop, but the rows inside are not measured at
-  // that instant, so the browser clamps the write — and for a run that is not
-  // bottom-following nothing ever re-asks: a settled scrollable run remounted
-  // mid-thread parked at its top, scrollable but faded-top off, until a
-  // gesture. The clamped target stays armed here and the geometry processor
-  // below re-applies it as the content measures; any newer authored write
-  // (`positionWritten`) or reader gesture supersedes it.
-  let pendingRestoreTop: number | null = null;
-
-  function armReaderScroll(): void {
-    readerScrolling = true;
-    pendingRestoreTop = null;
-  }
-
-  // The pointer-press arm is deliberately lighter: a press says "scroll
-  // events until the next authored write are the reader's" (selection drag,
-  // middle-click autoscroll), but unlike a wheel notch it is not yet a
-  // scrolling gesture, so it must not kill a clamped mount restore that a
-  // click-to-expand inside the run still wants re-applied.
-  function armReaderPress(): void {
-    readerScrolling = true;
-  }
-
-  /**
-   * Arm on the gestures that scroll a clip: wheel, touch drag, the keys a
-   * focused row inside it responds to, and a pointer press — a selection drag
-   * past the clip's edge and middle-click autoscroll both begin with
-   * `pointerdown` and then move `scrollTop` with no wheel or key event, and
-   * since `onClipScroll` only reads geometry on reader-owned frames, an
-   * unarmed browser-driven scroll would leave the fade and snapshot stale.
-   * A press that leads to no scrolling arms harmlessly: the next authored
-   * write disarms through `positionWritten`.
-   *
-   * An action rather than markup handlers because these observe a gesture
-   * rather than answer one — the clip is a scroll surface, not a control, and
-   * `onkeydown`/`ontouchmove` on a plain div would (correctly) ask for an ARIA
-   * role it has no business claiming. All passive: nothing here can cancel the
-   * scroll it is watching.
-   */
-  function readerGestures(el: HTMLElement) {
-    const opts = { passive: true } as const;
-    // When `stick` is attached (tail run), `stick`'s intent machine owns
-    // gesture attribution on `el` and reports through `onAttributedReaderInput`,
-    // avoiding false `readerScrolling` latches on disclosure clicks or shortcuts.
-    const onScrollGesture = () => {
-      if (stick !== null) return;
-      armReaderScroll();
-    };
-    // Ctrl + wheel zooms the interface (stores/zoom.ts); it is not the
-    // reader scrolling, and the reflow it causes must not read as theirs.
-    const onWheelGesture = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
-      onScrollGesture();
-    };
-    const onKeyGesture = (e: KeyboardEvent) => {
-      if (stick !== null) return;
-      if (navigationKeyScrollDelta(e, el) !== 0) armReaderScroll();
-    };
-    const onPressGesture = () => {
-      if (stick !== null) return;
-      armReaderPress();
-    };
-    const life = createLifetime();
-    life.listen(el, 'wheel', onWheelGesture, opts);
-    life.listen(el, 'touchmove', onScrollGesture, opts);
-    life.listen(el, 'keydown', onKeyGesture, opts);
-    life.listen(el, 'pointerdown', onPressGesture, opts);
-    return { destroy: life.dispose };
-  }
-
-  /**
-   * Record a position THIS COMPONENT wrote, and whether the run should keep
-   * chasing its tail from it.
-   *
-   * The arming drops because a write we made is not the reader scrolling — the
-   * next gesture re-arms, so a run cannot page itself backwards through its own
-   * history. `following` is stated by each write rather than measured, for the
-   * reason `followingBottom` exists: at the instant of a write the rows inside
-   * are routinely unmeasured, so the geometry cannot answer it yet.
-   *
-   * `writtenTop` is the value the caller just wrote. When given, the fade is
-   * stated from it against cached heights — no DOM read, because the write
-   * paths run on exactly the style-dirty frames where a read forces a recalc.
-   * Callers that have no value in hand (the mount seed, a jump that already
-   * read geometry to center) omit it and pay one real read.
-   */
-  function positionWritten(clip: HTMLElement, following: boolean, writtenTop?: number): void {
-    readerScrolling = false;
-    followingBottom = following;
-    // A newer authored position supersedes a clamped mount restore — the
-    // prepend compensation, the head-splice hold, the handoff, and a jump all
-    // own the position from here.
-    pendingRestoreTop = null;
-    if (writtenTop !== undefined && knownMetrics) {
-      syncPositionFromWrittenTop(writtenTop);
+  function shiftRows(clip: HTMLElement, metrics: ScrollMetrics, delta: number): void {
+    // Both prepend and head advance measure the remaining shift after layout.
+    if (!delta) {
+      savePlacement(metrics);
+    } else if (stick) {
+      const result = stick.applyMeasuredShift(delta);
+      if (result.status === 'applied') savePlacement(atScrollTop(metrics, result.top));
     } else {
-      syncPosition(clip);
+      shiftWithContent(clip, delta);
+      savePlacement(atScrollTop(metrics, clip.scrollTop));
     }
-    // Archived as the reader's position is: an authored write's scroll event
-    // is skipped, and the teardown of an evicted row cannot read a detached
-    // clip, so a row remounted before the reader next scrolls would restore
-    // an older position, or follow the tail and lose a jump's target.
-    if (knownMetrics) saveInnerScroll(knownMetrics);
   }
 
-  // One handler for everything the READER's position drives. Scroll events
-  // this component's own writes (and the controller's) produce are skipped
-  // wholesale: their positions were stated at the write site from cached
-  // geometry, and reading here forced a second style recalc per streamed
-  // frame against the reveal flush's dirty tree (2026-08-26 attribution).
-  // The skip also swallows the unmount clamp artifact (content collapses,
-  // browser clamps to 0, fires a scroll event) that `saveInnerScroll`'s
-  // scrollable guard exists to refuse.
-  function onClipScroll(): void {
+  function readAt(clip: HTMLElement, top: number): void {
+    if (stick) stick.readAt(top);
+    else {
+      settledFollowing = false;
+      clip.scrollTop = top;
+    }
+  }
+
+  function armPaging(): void {
+    pendingRestoreTop = null;
+    if (pagingArmed) return;
+    pagingArmed = true;
     const clip = clipEl;
-    if (!clip || !readerScrolling) return;
-    const metrics = syncPosition(clip);
-    // The two reader-owned decisions, both behind the same gate. Leaving the
-    // run's last row is a decision, so it is read from the geometry only when
-    // the reader produced that geometry; and reaching the top of the window
-    // pages the next chunk in, so browsing back through a long run is one
-    // continuous scroll — the same contract the conversation's own load-older
-    // gate offers. The boundary stays a button: it is the affordance for
-    // jumping a chunk without scrolling for it, and the only one the "N later"
-    // edge has.
-    followingBottom = activityRunAtBottom(metrics);
-    // After the flag, so the snapshot archives this frame's answer rather than
-    // the previous one's.
+    if (clip && placedTop !== null) {
+      const top = clip.scrollTop;
+      if (Math.abs(placedTop - top) > 1) recordReaderPosition(clip, top);
+    }
+  }
+
+  function attachSettledClip(clip: HTMLElement, life: Lifetime): void {
+    // The controller can retire after native travel but before its input.
+    // Compare to the last placement on this element, including across handoff.
+    let travel: UnclaimedTravel | undefined;
+    function pendingTravel(top: number, max: number): boolean {
+      if (placedTop === null || top >= Math.min(placedTop, max) - 1) return false;
+      if (!travel) {
+        travel = new UnclaimedTravel(() => life, measure);
+        travel.observe({ delta: top - placedTop, distFromBottom: max - top }, nowMs());
+      }
+      return travel.deferFollow();
+    }
+    function measure(): void {
+      let metrics = readScrollMetrics(clip);
+      const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+      if (settledFollowing && placedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
+        travel?.clear();
+        travel = undefined;
+        if (max !== metrics.scrollTop) {
+          shiftWithContent(clip, max - metrics.scrollTop);
+          metrics = atScrollTop(metrics, clip.scrollTop);
+        }
+        notePlacement(metrics.scrollTop);
+      }
+      processClipGeometry(metrics);
+    }
+    const geometry = life.observe(new ResizeObserver(measure), clip);
+    life.observe(geometry, clipContent(clip));
+
+    // A resize can arrive between input and native movement. Relinquish
+    // follow on upward input even when the first scroll is still pending.
+    function input(delta: number, nested = false): void {
+      if (delta === 0) return;
+      if (!nested && delta < 0 && settledFollowing && clip.scrollHeight > clip.clientHeight) {
+        settledFollowing = false;
+        travel?.clear();
+        travel = undefined;
+      }
+      armPaging();
+    }
+
+    const opts = { passive: true } as const;
+    let wheel: ScrollGesture | undefined;
+    life.listen(clip, 'wheel', (e) => {
+      if (e.ctrlKey) {
+        // Zoom invalidates the previous placement.
+        if (settledFollowing) notePlacement(null);
+      } else if (e.deltaY !== 0) {
+        wheel ??= new ScrollGesture('wheel');
+        input(e.deltaY, wheel.routesToChild(e.target, clip, e.deltaY, nowMs()));
+      }
+    }, opts);
+    let finger: TouchDrag | undefined;
+    let drag: ScrollGesture | undefined;
+    life.listen(clip, 'touchstart', (e) => {
+      drag?.reset();
+      finger ??= new TouchDrag();
+      finger.reset(e.touches[0]);
+    }, opts);
+    life.listen(clip, 'touchmove', (e) => {
+      const dy = finger?.move(e.touches[0]);
+      if (!dy || dy === 'horizontal') return;
+      drag ??= new ScrollGesture('touch');
+      input(-dy, drag.routesToChild(e.target, clip, -dy, nowMs()));
+    }, opts);
+    life.listen(clip, 'keydown', (e) => input(navigationKeyScrollDelta(e, clip)));
+    life.listen(clip, 'pointerdown', () => { pagingArmed = true; }, opts);
+  }
+
+  function onClipScroll(event: Event): void {
+    const clip = clipEl;
+    if (!clip || !pagingArmed) return;
+    recordReaderPosition(clip, observedScrollTopFromEvent(event) ?? clip.scrollTop);
+  }
+
+  function recordReaderPosition(clip: HTMLElement, scrollTop: number): void {
+    const metrics = {
+      scrollTop,
+      scrollHeight: clip.scrollHeight,
+      clientHeight: clip.clientHeight,
+    };
+    fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
+    if (!stick && dragOwner === null) {
+      settledFollowing = activityRunAtBottom(metrics);
+      if (settledFollowing) placedTop = scrollTop;
+    }
     saveInnerScroll(metrics);
     if (activityRunShouldMountEarlier(metrics, hiddenEarlier)) void mountEarlier();
   }
 
-  // Retirement follows the actual chase, including selection pauses. A
-  // deadline can expire while a reader is selecting and snap the remaining
-  // distance. Attached before the controller so tail loss keeps the
-  // existing controller until arrival or cancellation, without reattach.
-  let holdForGlide = $state(false);
-  let wantsController = $derived(isTail || holdForGlide);
-
-  const glideHoldFrames = createAnimationFrameBatcher('activity-run-glide-hold', 'dom-update');
-
-  function holdTailGlide(): (() => void) | undefined {
-    if (isTail) return;
-    const controller = untrack(() => stick);
-    if (!controller || controller.escapedFromLock || !controller.autoScrollInFlight()) return;
-    holdForGlide = true;
-    let disposed = false;
-    let frame = 0;
-    const check = (): void => {
-      frame = 0;
-      if (disposed) return;
-      if (controller.escapedFromLock || !controller.autoScrollInFlight()) {
-        holdForGlide = false;
-        return;
+  // Keep one writer for the whole gesture. Closing prose can displace a
+  // run between pointer capture and the next move, or disappear again.
+  let dragOwner = $state<'controller' | 'settle' | null>(null);
+  const scrollbarControl: OverlayScrollbarControl = {
+    geometry: scrollbarGeometry,
+    get following() {
+      return stick ? stick.overlayScrollbarControl.following : settledFollowing && !pagingArmed;
+    },
+    begin() {
+      dragOwner = stick ? 'controller' : 'settle';
+      if (stick) stick.overlayScrollbarControl.begin();
+      else {
+        settledFollowing = false;
+        armPaging();
       }
-      frame = glideHoldFrames.request(check);
-    };
-    frame = glideHoldFrames.request(check);
-    return () => {
-      disposed = true;
-      if (frame !== 0) glideHoldFrames.cancel(frame);
-      holdForGlide = false;
-    };
-  }
+    },
+    scrollTo(top) {
+      if (stick) stick.overlayScrollbarControl.scrollTo(top);
+      else if (clipEl) clipEl.scrollTop = top;
+    },
+    end(atBottom) {
+      dragOwner = null;
+      if (stick) stick.overlayScrollbarControl.end(atBottom);
+      else settledFollowing = atBottom;
+    },
+  };
 
-  // Controller lifetime and scroll-position persistence are ONE attachment on
-  // purpose. The saved snapshot carries the controller's escape flag, so
-  // splitting them would make the saved value depend on which teardown
-  // Svelte happened to run first.
-  //
-  // Inner position has to survive the virtualizer evicting this row:
-  // without it a run the user had scrolled up inside snaps back to its
-  // tail every time it leaves the buffer.
-  function attachController(clip: HTMLElement): () => void {
+  // Selection can pause a glide indefinitely. Retire on the spring's own
+  // completion or cancellation, without polling on every animation frame.
+  let wantsController = $derived(dragOwner !== null
+    ? dragOwner === 'controller'
+    : isTail || (stick?.autoScrollInFlight() ?? false));
+
+  function attachClip(clip: HTMLElement): () => void {
     const controller = wantsController ? createStick() : null;
+    const life = createLifetime();
     stick = controller;
-    if (controller) controller.attach(clip, clipContent(clip));
-
-    const snapshot = pane.activityRuns.scrollSnapshot(runId);
-    // One escaped-at-mount fact, stated to BOTH halves of the run's follow.
-    // A pinned window is the same "reader has left the bottom" fact recorded
-    // where a run without a controller could keep it: a historical run a
-    // jump pinned has no `escapedFromLock` to save, so becoming the tail
-    // would hand a fresh controller a clean flag — and the anchor effect
-    // below would release the pin the reader is standing on. The geometry
-    // processor reads the same fact through `followingBottom`, so a pinned
-    // run must not mount claiming to follow: the observer would pull the
-    // reader off their pin on the next content resize.
-    const pinned = pane.activityRuns.windowAnchor(runId) !== null;
-    const escapedAtMount = (snapshot?.escaped ?? false) || pinned;
-    // No DOM write here, deliberately. The rows inside are unmeasured at
-    // this instant, so a write aimed at `scrollHeight` (or a snapshot's
-    // position) clamps near the top — and the read it takes forces a
-    // whole-document layout flush per mounting run, mid-mount, with the
-    // tree dirty (2026-08-26: 159ms across 10 cold thread switches, the
-    // dominant switch cost). The geometry observer below owns the real
-    // position and fires post-layout IN THE SAME FRAME, before paint, where
-    // the reads are free and the geometry is finally true: it bottoms a
-    // following mount on its initial delivery and re-applies an escaped
-    // mount's armed target until the content can take it. Only the flags are
-    // stated synchronously. The processor's gate reads `followingBottom`
-    // on that first delivery.
-    readerScrolling = false;
-    followingBottom = !escapedAtMount;
-    pendingRestoreTop = snapshot && escapedAtMount ? snapshot.scrollTop : null;
-
-    // Escape is event-sourced, so it is carried into a new controller rather
-    // than re-derived from the geometry just written.
-    if (controller && escapedAtMount) {
-      controller.markEscaped();
+    if (controller) {
+      controller.attach(clip, clipContent(clip));
+      if (!settledFollowing) controller.stopFollowing();
+    } else {
+      attachSettledClip(clip, life);
     }
-
     return () => {
-      // The one fact the whole teardown hands off: has the reader left
-      // bottom-follow. The controller's flag is authoritative while it
-      // exists — it sees escapes this component never gets a gesture for
-      // (selection auto-scroll, middle-click autoscroll, a scrollbar
-      // drag) — so a run without one falls back to the component's own
-      // record.
-      const escaped = controller ? controller.escapedFromLock : !followingBottom;
-      controller?.detach();
-      // The retiring chase already owns the final position. Transfer its
-      // intent, including an escape known only to the controller, without
-      // authoring another scroll on detach or component destruction.
-      followingBottom = !escaped;
-      // Same laid-out-and-scrollable refusal as `saveInnerScroll`: on a
-      // windowing eviction this teardown can run against a clip whose content
-      // is already gone, and `clip.scrollTop` reads 0 there — archiving that
-      // destroyed the position the per-frame saves had kept. The escape flag
-      // rides the per-frame saves too, so nothing is lost by refusing.
-      if (clip.scrollHeight > clip.clientHeight) {
-        pane.activityRuns.saveScrollSnapshot(runId, {
-          scrollTop: clip.scrollTop,
-          escaped,
-        });
+      life.dispose();
+      saveInnerScroll(readScrollMetrics(clip));
+      if (controller) {
+        settledFollowing = controller.owner === 'following';
+        controller.detach();
       }
-      if (stick === controller) stick = null;
+      stick = null;
     };
   }
 
-  /**
-   * Process laid-out clip geometry once. Historical runs follow only while
-   * resting on their newest row. Every run also refreshes its read cache and
-   * advances a clamped mount restore until the content can hold the saved
-   * offset. The overlay notification runs last, after any position write.
-   */
-  function processClipGeometry(followHistorical: boolean, known?: ScrollMetrics): void {
+  function processClipGeometry(metrics: ScrollMetrics): void {
     const clip = clipEl;
     if (!clip) return;
-    if (known) {
-      knownMetrics = {
-        scrollTop: known.scrollTop,
-        scrollHeight: known.scrollHeight,
-        clientHeight: known.clientHeight,
-      };
-      fadedTop = known.scrollTop > FADE_EPSILON_PX;
-    } else {
-      syncPosition(clip);
+    const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+    if (pendingRestoreTop !== null && max > 0) {
+      readAt(clip, Math.min(pendingRestoreTop, max));
+      metrics = atScrollTop(metrics, clip.scrollTop);
+      notePlacement(metrics.scrollTop);
+      if (max >= pendingRestoreTop) pendingRestoreTop = null;
     }
-
-    if (followHistorical && followingBottom) {
-      const bottom = knownMetrics ? knownMetrics.scrollHeight : clip.scrollHeight;
-      clip.scrollTop = bottom;
-      readerScrolling = false;
-      syncPositionFromWrittenTop(bottom);
-    }
-
-    const target = pendingRestoreTop;
-    if (target !== null) {
-      const max = knownMetrics
-        ? knownMetrics.scrollHeight - knownMetrics.clientHeight
-        : clip.scrollHeight - clip.clientHeight;
-      if (max > 0) {
-        const restored = Math.min(target, max);
-        if (stick) {
-          stick.applyScrollTarget(restored);
-        } else {
-          clip.scrollTop = restored;
-        }
-        readerScrolling = false;
-        if (max >= target) pendingRestoreTop = null;
-        syncPositionFromWrittenTop(restored);
-      }
-    }
-    const finalMetrics = knownMetrics;
-    scrollbarGeometry.notify(
-      finalMetrics !== null &&
-        finalMetrics.scrollHeight - finalMetrics.clientHeight > 1,
-    );
+    fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
+    scrollbarGeometry.update(metrics);
   }
 
-  // Historical runs need one observer for content growth and clip-size
-  // changes. The tail controller already observes content, so its companion
-  // watches only the clip. This replaces the two overlapping observers every
-  // historical run previously mounted and avoids double deliveries without
-  // changing who owns bottom-follow.
-  function observeClipGeometry(clip: HTMLElement): () => void {
-    const controller = stick;
-    const life = createLifetime();
-    const geometry = life.observe(new ResizeObserver(() => {
-      processClipGeometry(controller === null);
-    }), clip);
-    if (controller === null) life.observe(geometry, clipContent(clip));
-    return life.dispose;
-  }
-
-  // Holds the reading position when the mount window's head ADVANCES, and
-  // hands the follow back to the spring afterwards.
-  //
-  // A tail-following window starts at `children.length - rows`, so an appended
-  // row drops one off the head in the same flush. That is not merely a
-  // stationary-content problem, and it is why the run stopped gliding: the
-  // clip's content shrinks by the dropped row and grows by the new one, so with
-  // the two roughly the same height the TOTAL barely changes. The content
-  // observer sees a delta near zero and reports nothing, no spring has anything
-  // to chase, and the rows the reader is watching are displaced upward by a row
-  // height in a single frame. A run glides through its first `mountedRows` rows
-  // and starts teleporting from the next one on — which is exactly what a long
-  // run of tool calls looked like, while thinking text growing 1→2→3 lines
-  // (growth with no slide) kept gliding throughout.
-  //
-  // Two halves of one flush. `$effect.pre` sees the new window against the DOM
-  // that still holds the old one, which is the only moment the departing rows
-  // can be priced; the post-flush attachment puts the anchor back and then
-  // states the growth the observer could not see.
-  //
-  // ADVANCES only, decided by which row moved rather than by the index: the
-  // new head is an advance exactly when the old window already mounted it,
-  // below the old head. A head that retreats is a chunk the reader paged in
-  // (`mountEarlier`, which compensates its own prepend) or a jump relocating the
-  // window (the focus attachment, which places its own target); compensating those
-  // here would be a second write for one change. A chunk fetched above the
-  // loaded span moves no row at all, only the indexes.
-  //
-  // Attached BEFORE the focus attachment so a jump wins: this holds a position
-  // the reader did not ask to leave, and a jump is a position they did ask for.
-  let headAdvance: { row: HTMLElement; viewportTop: number } | null = null;
+  // A sliding window can replace its first row with an equally tall last
+  // row. Hold the new head across the flush, then let the spring follow
+  // the append even though the total height stayed constant.
+  let headAdvance: ActivityRunHead | null = null;
   let headSeen: string | null = null;
 
   $effect.pre(() => {
@@ -863,14 +566,7 @@
     headAdvance = null;
     const clip = measuredClip;
     if (!clip || previous === null || key === null || key === previous) return;
-    // The keyed `{#each}` keeps this element through the flush, so the
-    // post-flush half holds the same row this one priced.
-    const row = activityRunKeyedRow(clip, key);
-    // Not mounted under the old window: a retreat, or a jump that relocated
-    // the window wholesale and owns where it lands. Also the path a
-    // remounting clip takes, whose own mount write positions it.
-    if (!row) return;
-    headAdvance = { row, viewportTop: activityRunRowViewportTop(clip, row) };
+    headAdvance = captureActivityRunHead(clip, key);
   });
 
   // The markup passes the head row's key, not the node: a new key re-creates
@@ -884,47 +580,15 @@
     const advance = headAdvance;
     headAdvance = null;
     if (!advance) return;
-    const target = activityRunScrollTopHoldingRow(clip, advance.row, advance.viewportTop);
-    if (target === null) return;
-    if (stick) {
-      // `activityRunScrollTopHoldingRow` already computed `target` against the
-      // post-layout row rect and post-clamp `clip.scrollTop`, so `target -
-      // clip.scrollTop` is the exact remaining shift (`skipClampAdjustment: true`).
-      stick.applyRelativeShift(target - clip.scrollTop, 'activityRun.prepend', {
-        skipClampAdjustment: true,
-      });
-      // The slide ate the runway the spring would have chased. After the
-      // compensation the appended row sits below the clip's edge, but the
-      // content's total height hardly moved, so the geometry observer has
-      // nothing to report — and this is the seam for precisely that, geometry
-      // the controller's own observers cannot see. The structural mark names
-      // what changed, so the follow glides rather than snapping even once the
-      // liveness stamp has lapsed (a completion pairing into a settled run).
-      stick.markStructuralContentPending();
-      stick.observe('live-content');
-    } else {
-      clip.scrollTop = target;
-    }
-    // Ours, so it is not the reader arriving anywhere; the follow state carries
-    // through untouched, because holding the anchor says nothing new about them.
-    // Refresh `knownMetrics` against the post-flush DOM heights (already laid
-    // out by `activityRunScrollTopHoldingRow` above) rather than clamping
-    // against stale pre-flush heights.
-    positionWritten(clip, followingBottom);
+    const metrics = readScrollMetrics(clip);
+    const shift = activityRunHeadShift(clip, advance, metrics);
+    if (shift === null) return;
+    shiftRows(clip, metrics, shift);
+    stick?.markStructuralContentPending();
+    stick?.observe('live-content');
   }
 
-  // Jump resolution, inner half: a search hit, review jump, or tray row
-  // whose item lives in this run has already relocated the mount window and
-  // expanded the run (`revealActivityRunItem`) — what is left
-  // is the scroll, which needs the mounted DOM this attachment runs after.
-  //
-  // Attached AFTER the snapshot attachment so it wins: a run mounting with
-  // both a saved position and a pending jump has to land on the jump target.
-  //
-  // The markup passes the registry revision, so a new request re-creates
-  // this attachment. The request is the dependency, not the node: a jump can
-  // target an item the current window already holds, which changes nothing
-  // on the node.
+  // A jump takes precedence over both a saved position and a head shift.
   function focusRequestedRow(_revision: number): Attachment<HTMLElement> {
     return (clip) => scrollToRequestedRow(clip);
   }
@@ -939,25 +603,12 @@
     if (row < run.mountedFrom || row >= run.mountedFrom + run.mountedRows) return;
     const el = activityRunChildElement(clip, row);
     if (!el) return;
-    // Explicit navigation inside the run, so it escapes bottom-follow the
-    // same way the outer timeline does — otherwise the next streamed chunk
-    // would yank the reader off the item they jumped to.
-    stick?.markEscaped();
-    // A relocated window inherited an offset into rows that are no longer
-    // mounted, so where the target sits under it is an accident — center it.
-    // An unmoved window means the reader is already looking at these rows;
-    // leave a target they can see where it is (utils/activityRunClip.ts).
     if (request.relocated || !activityRunRowFullyVisible(clip, el)) {
-      const target = activityRunCenteredScrollTop(clip, el);
-      if (stick) {
-        stick.applyScrollTarget(target);
-      } else {
-        clip.scrollTop = target;
-      }
+      readAt(clip, activityRunCenteredScrollTop(clip, el));
+    } else {
+      stopFollowing();
     }
-    // The jump owns the position now, so the geometry processor must not read the
-    // run's next growth as licence to pull the reader off the target.
-    positionWritten(clip, false);
+    savePlacement(readScrollMetrics(clip));
   }
 
   // Whether the window follows the run's tail is a question about the READER,
@@ -997,7 +648,7 @@
     const head = run.children[run.mountedFrom];
     pane.activityRuns.setWindowAnchor(
       run.runId,
-      controller.escapedFromLock && head ? timelineNodeItemId(head) : null,
+      controller.owner !== 'following' && head ? timelineNodeItemId(head) : null,
     );
   });
 
@@ -1085,12 +736,9 @@
           class="activity-run-clip pane-scroll-surface overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
           style={`max-height:${ACTIVITY_RUN_CAP_CSS}`}
           use:nestedScroll
-          use:readerGestures
-          {@attach trackMeasuredClip}
+          {@attach mountClip}
           {@attach observeExpansion(mountedWindowKey)}
-          {@attach holdTailGlide}
-          {@attach attachController}
-          {@attach observeClipGeometry}
+          {@attach attachClip}
           {@attach holdHeadRow(mountedHeadKey)}
           {@attach focusRequestedRow(pane.activityRuns.revision)}
           onscroll={onClipScroll}
@@ -1103,7 +751,10 @@
                 count={hiddenEarlier}
                 edge="earlier"
                 pending={fetchingEarlier}
-                onclick={mountEarlier}
+                onclick={() => {
+                  stick?.beginReaderLayout();
+                  void mountEarlier();
+                }}
               />
             {/if}
             <!-- The wrapper carries the row's index because that is the only
@@ -1176,34 +827,10 @@
           data-testid="activity-run-top-fade"
           data-faded={fadedTop ? 'true' : 'false'}
         ></div>
-        <!-- A zero-width native bar makes the scroll package's geometric
-             scrollbar-gutter hit test impossible, so a drag states its intent
-             instead of having it inferred.
-             The handlers are unconditional: a bar drag is the reader scrolling
-             whether or not this run holds the live tail, and the controller half
-             is what is optional (`stick?.`). Handing `undefined` for a historical
-             run made a drag the one gesture that armed nothing, so dragging to
-             the top of a run's window paged nothing in.
-
-             `ownerDrivenPosition` answers for BOTH halves of the run's
-             follow, because both write positions the reader did not ask
-             for: the controller's spring while it exists, and the geometry
-             processor's bottom-hold once it does not (`followingBottom` is
-             exactly "the next write is ours", and `readerScrolling` fences
-             the frame where a reader gesture's own scroll event arrives
-             before `followingBottom` has been re-read — the answer is
-             event-sourced, not listener-order-dependent). Answering only
-             for the controller made every historical bottom-hold write, and the
-             browser's own clamp when content shrinks under a resting clip —
-             flash the thumb as if the reader had scrolled (2026-08-19). -->
         <OverlayScrollbar
           target={clipEl}
-          contentGeometry={scrollbarGeometry}
           ariaLabel="Scroll activity run"
-          ownerDrivenPosition={() =>
-            stick ? stick.positionOwnerDriven : followingBottom && !readerScrolling}
-          control={stick?.overlayScrollbarControl}
-          onUserScrollStart={armReaderScroll}
+          control={scrollbarControl}
         />
       </div>
     </div>

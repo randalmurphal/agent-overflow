@@ -345,16 +345,7 @@ describe('threadSwitchLoad', () => {
     });
 
     it('bumps switchGeneration on every switchThread (including same-thread re-switch)', async () => {
-      // A forced in-place reload calls pane.switchThread(currentThread).
-      // pane.threadId does not change on that path, so MessageTimeline's
-      // restore $effect.pre would miss the event if it keyed only on
-      // pane.threadId. Exposing switchGeneration gives the timeline a
-      // second discriminator so the reset path (restoredThreadId = null,
-      // armWarmup, armRestoreSnap) still fires and the viewport restores
-      // to bottom instead of sticking at scrollTop=0 with the "Load older
-      // messages" banner visible. This test locks in the contract
-      // MessageTimeline depends on; the timeline-side behavior is
-      // covered by the integration test for revert flow.
+      // An in-place reload starts a new restore even though the ID is unchanged.
       const pane = createThreadPane();
       const initial = pane.switchGeneration;
 

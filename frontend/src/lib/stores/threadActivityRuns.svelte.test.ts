@@ -1081,7 +1081,7 @@ describe('viewport hold ownership', () => {
   // transaction and with which takeover, against a controller stub that
   // records the calls.
   function heldRegistry(overrides: { openLive?: boolean } = {}) {
-    const holds: { takeover: string; ranInside: boolean }[] = [];
+    const holds: { ranInside: boolean }[] = [];
     const controller: PaneScrollController = {
       pauseAutoScroll: () => () => {},
       autoScrollInFlight: () => false,
@@ -1091,8 +1091,8 @@ describe('viewport hold ownership', () => {
       preserveScrollAnchor: async (_anchor, action) => {
         await action();
       },
-      preserveViewportBottom: (change, opts) => {
-        const record = { takeover: opts?.takeover ?? 'claim', ranInside: false };
+      preserveViewportBottom: (change, layout) => {
+        const record = { ...layout, ranInside: false };
         holds.push(record);
         change();
         record.ranInside = true;
@@ -1114,18 +1114,18 @@ describe('viewport hold ownership', () => {
     return { runs, holds };
   }
 
-  it('setCollapsed writes inside a claim-takeover hold', () => {
+  it('setCollapsed writes inside a reader layout change', () => {
     const { runs, holds } = heldRegistry();
     const [run] = pass(runs, [['a']]);
     const revisionBefore = runs.revision;
 
     runs.setCollapsed(run.runId, true);
 
-    expect(holds).toEqual([{ takeover: 'claim', ranInside: true }]);
+    expect(holds).toEqual([{ source: 'reader', runId: run.runId, ranInside: true }]);
     expect(runs.revision, 'the write must land inside the hold').toBe(revisionBefore + 1);
   });
 
-  it('releaseOpenedLive runs the whole batch inside ONE yield-takeover hold', () => {
+  it('releaseOpenedLive runs the whole batch inside one automatic layout change', () => {
     const { runs, holds } = heldRegistry();
     // Both runs held open: each streamed as the tail once, so each recorded
     // an open-because-live hold that outlives its liveness.
@@ -1138,7 +1138,7 @@ describe('viewport hold ownership', () => {
 
     runs.releaseOpenedLive([first.runId, second.runId]);
 
-    expect(holds).toEqual([{ takeover: 'yield', ranInside: true }]);
+    expect(holds).toEqual([{ source: 'automatic', runIds: [first.runId, second.runId], ranInside: true }]);
     expect(runs.openedLiveRunIds()).toEqual([]);
   });
 

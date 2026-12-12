@@ -473,35 +473,21 @@ func TestExternalCodexReconciliationUsesCanonicalCredentialAsTruth(t *testing.T)
 	}
 }
 
+func newClaudeSwitchTestApp(t *testing.T, first, second []byte) *App {
+	t.Helper()
+	app := newTestAppWithStore(t)
+	// A successful switch also launches a background catalog probe.
+	app.switchedAccountProbeFn = func() error { return nil }
+	installUsageTestAccounts(t, app, usageTestAccount{"second", second}, usageTestAccount{"first", first})
+	return app
+}
+
 func TestManagedClaudeSwitchUpdatesLiveSessionsImmediately(t *testing.T) {
 	t.Parallel()
-	app := newTestAppWithStore(t)
-	app.settings = settings.NewService(t.TempDir())
-	installIdentityTestAccount(
-		t,
-		app,
-		string(provider.Claude),
-		"first",
-		"first@example.com",
+	app := newClaudeSwitchTestApp(t,
 		[]byte(`{"claudeAiOauth":{"accessToken":"first"}}`),
-	)
-	if err := providerCredentialsForTest(t, app).WriteAccountCredential(
-		string(provider.Claude),
-		"second",
 		[]byte(`{"claudeAiOauth":{"accessToken":"second"}}`),
-	); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.providerAccounts.MetadataStoreForTest().UpsertAndActivate(provideraccounts.Account{
-		ID:       "second",
-		Provider: string(provider.Claude),
-		Email:    "second@example.com",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.providerAccounts.MetadataStoreForTest().Activate(string(provider.Claude), "first"); err != nil {
-		t.Fatal(err)
-	}
+	)
 	app.sessionManager().put("thread", session{
 		Provider:             string(provider.Claude),
 		Token:                "claude-process",
@@ -543,35 +529,9 @@ func TestManagedClaudeSwitchUpdatesLiveSessionsImmediately(t *testing.T) {
 // nothing inside the app ever replaces the husk.
 func TestSwitchSucceedsAfterProviderBlanksCanonicalCredential(t *testing.T) {
 	t.Parallel()
-	app := newTestAppWithStore(t)
-	app.settings = settings.NewService(t.TempDir())
 	credFirst := []byte(`{"claudeAiOauth":{"accessToken":"first","refreshToken":"first-refresh"}}`)
 	credSecond := []byte(`{"claudeAiOauth":{"accessToken":"second","refreshToken":"second-refresh"}}`)
-	installIdentityTestAccount(
-		t,
-		app,
-		string(provider.Claude),
-		"first",
-		"first@example.com",
-		credFirst,
-	)
-	if err := providerCredentialsForTest(t, app).WriteAccountCredential(
-		string(provider.Claude),
-		"second",
-		credSecond,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.providerAccounts.MetadataStoreForTest().UpsertAndActivate(provideraccounts.Account{
-		ID:       "second",
-		Provider: string(provider.Claude),
-		Email:    "second@example.com",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.providerAccounts.MetadataStoreForTest().Activate(string(provider.Claude), "first"); err != nil {
-		t.Fatal(err)
-	}
+	app := newClaudeSwitchTestApp(t, credFirst, credSecond)
 	// A husk must not send reconciliation or the switch to the identity probe.
 	if _, err := app.settings.Update(map[string]any{
 		"claudeBinaryPath": filepath.Join(t.TempDir(), "must-not-run"),

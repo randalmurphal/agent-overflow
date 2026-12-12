@@ -9,6 +9,7 @@ import { mount, tick, unmount } from 'svelte';
 import TimelineVirtualizerHarness, { type HarnessRow } from './TimelineVirtualizerHarness.svelte';
 import type {
   ContentGeometrySample,
+  ControlledVirtualizerScrollHost,
   EngineCompensation,
   RowEstimate,
   TimelineVirtualizerHandle,
@@ -17,7 +18,7 @@ import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
 import { SCROLL_END_IDLE_MS, WHEEL_CONTINUATION_MIN_MS } from '../../utils/virtual/scrollEndSynthesis';
-import { createUseStickToBottomController, type ScrollShiftMark } from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
   resetFrontendErrorCaptureForTest,
@@ -62,19 +63,12 @@ function mountHarness(
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
     onscrollend: () => void;
-    onCompensation: (
-      compensation: EngineCompensation,
-      preTop?: number | null,
-      clampMark?: ScrollShiftMark | null,
-    ) => void;
+    onCompensation: (compensation: EngineCompensation) => void;
     applyScrollTarget: (top: number) => void;
-    knownScrollTop: () => number | null;
-    liveScrollTopForMutation: () => number | null;
-    captureShiftMark: () => ScrollShiftMark;
     readerInputRevision: () => number;
     onContentGeometry: (sample: ContentGeometrySample) => void;
     trackReadingAnchor: () => boolean;
-    forwardWriteReadback: boolean;
+    controlledHost: ControlledVirtualizerScrollHost;
   }> = {},
 ) {
   const host = document.createElement('div');
@@ -183,17 +177,21 @@ async function pinToBottomAndSettle(scrollEl: HTMLElement, label: string): Promi
 
 describe('mount + tail seeding', () => {
   for (const exact of [false, true]) it(`renders the actual viewport after an unchanged-bottom redirect (exact=${exact})`, async () => {
-    const controller = createUseStickToBottomController({ externalContentGeometry: true });
+    const controller = createUseStickToBottomController();
     onTestFinished(() => controller.detach());
     const compensations: EngineCompensation[] = [];
     const ctx = mountHarness({
       estimate: { at: () => ROW_PX, isExact: () => exact },
-      onCompensation: (compensation) => {
-        compensations.push(compensation);
-        controller.applyEngineCompensation(compensation);
+      controlledHost: {
+        ...controller.virtualizerHost,
+        onCompensation(compensation, mark) {
+          compensations.push(compensation);
+          return controller.virtualizerHost.onCompensation(compensation, mark);
+        },
       },
     });
     const scroller = ctx.scrollEl;
+    controller.attach(scroller, 'virtualizer');
     await waitForStableGeometry(scroller, 'initial mount');
     await pinToBottomAndSettle(scroller, 'initial bottom');
     if (!exact) {
@@ -208,8 +206,8 @@ describe('mount + tail seeding', () => {
       expect([...measured.values()].every((size) => size === ROW_PX)).toBe(true);
     }
     await pinToBottomAndSettle(scroller, 'initial bottom');
-    controller.attach(scroller, scroller.querySelector('[data-virtual-row-plane]') as HTMLElement);
     controller.skipWarmup();
+    compensations.length = 0;
     const top = scroller.scrollTop;
     const scrolls = vi.fn();
     scroller.addEventListener('scroll', scrolls);
@@ -705,7 +703,6 @@ describe('head-splice hold and authored writes', () => {
       onCompensation: (c) => {
         compensations.push(c);
         ctx.scrollEl.scrollTop = write(c);
-        ctx.harness.handle()?.noteScrollTopWritten(ctx.scrollEl.scrollTop);
         afterWrite(c);
       },
     });
@@ -718,7 +715,7 @@ describe('head-splice hold and authored writes', () => {
     compensations.length = 0;
     const authoredWrite = (top: number) => {
       scrollEl.scrollTop = top;
-      harness.handle()!.noteScrollTopWritten(scrollEl.scrollTop);
+      harness.externalWrite(scrollEl.scrollTop, 'place');
     };
     const prepend = () =>
       harness.setRows([
@@ -785,6 +782,7 @@ describe('head-splice hold and authored writes', () => {
       (c) => (redirect && c.kind === 'remeasure-above' ? c.target + TAKEOVER_PX : c.target),
       (c) => {
         if (!redirect || c.kind !== 'remeasure-above') return;
+        ctx.harness.externalWrite(ctx.scrollEl.scrollTop, 'place');
         redirect = false;
         redirected = { index: ctx.compensations.length, top: ctx.viewportTop('row-3') };
       },
@@ -1036,11 +1034,7 @@ describe('straddling-row attribution (reading anchor)', () => {
   });
 
   it('drops a live anchor the moment bottom-follow intent is regained', async () => {
-    // Transition, not state: bottom-follow can be regained with no scroll
-    // event and no measurement pass (markAtBottom, forceStick, the
-    // resolver's setIsAtBottom), so an anchor sampled while scrolled up is
-    // still armed at the flip. If it survived, its correction would land on
-    // top of the pin write as a double move.
+    // Follow can resume without another scroll event or measurement.
     let tracking = true;
     const { harness, compensations } = await mountStraddled(() => tracking);
 
@@ -1285,7 +1279,7 @@ describe('write timing: compensation is delivered post-flush', () => {
 
 describe('content geometry samples (engine-sourced contentRO replacement)', () => {
   // The adapter is the scroll controller's content-geometry source under
-  // `externalContentGeometry`: `onContentGeometry` samples replace the
+  // The list's geometry samples replace the
   // controller's contentEl ResizeObserver. These pin the source contract:
   // post-flush delivery (sample.height already in the DOM), change-only
   // delivery, per-row settle evidence, and width sampling from the
@@ -1512,7 +1506,7 @@ describe('scrollToIndex', () => {
     expect(Math.abs(scrollEl.scrollTop - takeover)).toBeLessThanOrEqual(2);
   });
 
-  it.each([true, false])('a prepend mid-convergence keeps the navigation on its row, not on its old index (readback forwarded: %s)', async (forward) => {
+  it.each([true, false])('a prepend mid-convergence keeps the navigation on its row, not on its old index (controlled: %s)', async (controlled) => {
     // The production sequence behind a rail jump landing rows early: the
     // navigation is still converging (its destination and the rows above
     // it are estimates) when the viewport fill's load-older prepends a
@@ -1523,22 +1517,21 @@ describe('scrollToIndex', () => {
     // times it on both sides of the splice and a stale index would be
     // invisible.
     let liveRows: () => HarnessRow[] = () => [];
+    const stick = controlled ? createUseStickToBottomController() : null;
     const ctx = mountHarness({
       estimate: {
         at: (index) => (liveRows()[index]?.id.startsWith('pre-') ? 2 * ROW_PX : ESTIMATE_PX),
       },
-      // The controller's topology: the compensation write is authored
-      // through the chokepoint and read back, so the next compensation
-      // starts from it. Unforwarded, the adapter learns each write from
-      // its scroll event, as with consumers that write directly.
-      forwardWriteReadback: forward,
-      onCompensation: (c) => {
-        ctx.scrollEl.scrollTop = c.target;
-        if (forward) ctx.harness.handle()?.noteScrollTopWritten(ctx.scrollEl.scrollTop);
-      },
+      controlledHost: stick?.virtualizerHost,
+      onCompensation: (c) => { ctx.scrollEl.scrollTop = c.target; },
     });
     const { harness, scrollEl } = ctx;
     liveRows = () => harness.getRows();
+    if (stick) {
+      stick.attach(scrollEl, 'virtualizer');
+      stick.stopFollowing();
+      onTestFinished(stick.detach);
+    }
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
 
@@ -1562,12 +1555,18 @@ describe('scrollToIndex', () => {
     ).toBeLessThanOrEqual(2);
   });
 
-  it.each([true, false])('reads a navigation\'s own write back at once (readback forwarded: %s)', async (forward) => {
+  it.each([true, false])('reads a navigation\'s own write back at once (controlled: %s)', async (controlled) => {
     // The adapter performed the write and read where it landed, so its
     // offset is that landing before the scroll event, whether or not the
     // consumer forwards readbacks. A correction computed in the same flush
     // starts from it rather than from where the reader was.
-    const ctx = mountHarness({ forwardWriteReadback: forward });
+    const stick = controlled ? createUseStickToBottomController() : null;
+    const ctx = mountHarness({ controlledHost: stick?.virtualizerHost });
+    if (stick) {
+      stick.attach(ctx.scrollEl, 'virtualizer');
+      stick.stopFollowing();
+      onTestFinished(stick.detach);
+    }
     const { harness, scrollEl } = ctx;
     await waitForStableGeometry(scrollEl, 'mount');
     await pinToBottomAndSettle(scrollEl, 'bottom seed');
@@ -1587,7 +1586,6 @@ describe('scrollToIndex', () => {
     const ctx = mountHarness({
       onCompensation: (c) => {
         ctx.scrollEl.scrollTop = c.target;
-        ctx.harness.handle()?.noteScrollTopWritten(ctx.scrollEl.scrollTop);
       },
     });
     const { harness, scrollEl } = ctx;
@@ -1622,7 +1620,6 @@ describe('scrollToIndex', () => {
     const ctx = mountHarness({
       onCompensation: (c) => {
         ctx.scrollEl.scrollTop = c.target;
-        ctx.harness.handle()?.noteScrollTopWritten(ctx.scrollEl.scrollTop);
       },
     });
     const { harness, scrollEl } = ctx;
@@ -2179,16 +2176,23 @@ describe('controller-backed virtualizer contracts', () => {
     const compensations: EngineCompensation[] = [];
     let staleKnownTop = 0;
     let liveScrollTop: number | null = null;
+    const controller = createUseStickToBottomController();
     const { harness, scrollEl } = mountHarness({
       initialRows: makeRows(30),
       bufferSize: 1200,
-      onCompensation: (c) => {
-        compensations.push(c);
-        scrollEl.scrollTop = c.target;
+      controlledHost: {
+        ...controller.virtualizerHost,
+        knownScrollTop: () => staleKnownTop,
+        liveScrollTopForMutation: () => liveScrollTop ?? scrollEl.scrollTop,
+        onCompensation(change, mark) {
+          compensations.push(change);
+          return controller.virtualizerHost.onCompensation(change, mark);
+        },
       },
-      knownScrollTop: () => staleKnownTop,
-      liveScrollTopForMutation: () => liveScrollTop ?? scrollEl.scrollTop,
     });
+    controller.attach(scrollEl, 'virtualizer');
+    controller.stopFollowing();
+    onTestFinished(controller.detach);
     await waitForStableGeometry(scrollEl, 'mount');
 
     // Park at row 5 (offset 500) so row 8 (800..900) is initially inside the viewport.
@@ -2234,7 +2238,7 @@ describe('controller-backed virtualizer contracts', () => {
     ]);
     // Trigger reconcile synchronously before the post-flush $effect runs.
     void handle.getTotalSize();
-    handle.noteScrollTopWritten(510, 'follow');
+    harness.externalWrite(510, 'follow');
     await waitForStableGeometry(scrollEl, 'follow preserves pending compensation');
     expect(compensations.some((c) => c.kind === 'head-splice' && c.delta === ROW_PX)).toBe(true);
 
@@ -2246,7 +2250,7 @@ describe('controller-backed virtualizer contracts', () => {
       ...harness.getRows(),
     ]);
     void handle.getTotalSize();
-    handle.noteScrollTopWritten(200, 'place');
+    harness.externalWrite(200, 'place');
     await waitForStableGeometry(scrollEl, 'place drops pending compensation');
     expect(compensations).toEqual([]);
   });
@@ -2261,7 +2265,6 @@ describe('controller-backed virtualizer contracts', () => {
       applyScrollTarget: (top) => {
         writes.push(top);
         scrollEl.scrollTop = top;
-        harness.handle()?.noteScrollTopWritten(scrollEl.scrollTop, 'place');
       },
     });
     await waitForStableGeometry(scrollEl, 'mount');
@@ -2317,17 +2320,23 @@ describe('controller-backed virtualizer contracts', () => {
   it('answers getScrollOffset from knownScrollTop after a silent ledger resync while preserving fresher live-synced mirror', async () => {
     let ledgerKnown: number | null = 900;
     let liveTop = 900;
+    const controller = createUseStickToBottomController();
     const { harness: controlled, scrollEl: controlledEl } = mountHarness({
       initialRows: makeRows(40),
       estimate: { at: () => ROW_PX },
-      knownScrollTop: () => ledgerKnown,
-      liveScrollTopForMutation: () => liveTop,
+      controlledHost: {
+        ...controller.virtualizerHost,
+        knownScrollTop: () => ledgerKnown,
+        liveScrollTopForMutation: () => liveTop,
+      },
     });
+    controller.attach(controlledEl, 'virtualizer');
+    onTestFinished(controller.detach);
     await waitForStableGeometry(controlledEl, 'controlled mount');
     const controlledHandle = controlled.handle()!;
 
     controlledEl.scrollTop = 900;
-    controlledHandle.noteScrollTopWritten(900, 'place');
+    controller.virtualizerHost.applyScrollTarget(900);
     await waitForStableGeometry(controlledEl, 'scroll to 900');
     expect(controlledHandle.getScrollOffset()).toBe(900);
 
@@ -2358,7 +2367,7 @@ describe('controller-backed virtualizer contracts', () => {
     await waitForStableGeometry(uncontrolledEl, 'uncontrolled mount');
     const uncontrolledHandle = uncontrolled.handle()!;
     uncontrolledEl.scrollTop = 750;
-    uncontrolledHandle.noteScrollTopWritten(750, 'place');
+    uncontrolled.externalWrite(750, 'place');
     expect(uncontrolledHandle.getScrollOffset()).toBe(750);
   });
 });

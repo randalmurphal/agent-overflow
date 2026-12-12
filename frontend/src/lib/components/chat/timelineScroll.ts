@@ -1,7 +1,7 @@
 import type { TimelineCursorLike } from '../../stores/threadItems';
 import type { Item } from '../../types/models';
 import { notificationCoverIds } from '../../utils/notificationFilter';
-import { createLifetime } from '../../utils/lifetime';
+import { nowMs } from '../../utils/clock';
 import {
   findTimelineNodeIndex,
   timelineNodeItemId,
@@ -72,27 +72,10 @@ export interface AutoLoadGateState {
 }
 
 export interface AutoLoadGate {
-  readonly armed: boolean;
-  reset(): void;
   shouldLoad(state: AutoLoadGateState): boolean;
-  /**
-   * Suspends auto-load until a real user gesture arrives (or the fallback
-   * cooldown elapses). Called after every load that was not refused (a
-   * refused page applied nothing, so no write follows it) — without this,
-   * the anchor-restore programmatic scroll that follows an older prepend,
-   * or the anchor-preserving prune that follows a newer append, re-fires
-   * the gate on the next tick and walks the history in a cascade.
-   */
+  /** Suppress the scroll caused by a page's own position correction. */
   disarm(): void;
-  /**
-   * Re-arms the gate. Wired to wheel / touchmove / keydown listeners on the
-   * scroll surface so a real user gesture re-enables auto-load exactly once
-   * per user action. Programmatic scrolls (`listRef.scrollToIndex`, anchor
-   * restore) don't fire these events so they cannot re-arm.
-   */
   armOnGesture(): void;
-  /** Unmount: releases the cooldown timer for good. */
-  dispose(): void;
 }
 
 export interface AutoLoadZoneThresholds {
@@ -100,13 +83,8 @@ export interface AutoLoadZoneThresholds {
   indexThreshold: number;
 }
 
-/**
- * Fallback cooldown that re-arms the gate even when no user gesture
- * is detected. Belt-and-braces against edge devices (e.g., touch
- * momentum-scroll that doesn't fire continuous `touchmove`) — the
- * primary mechanism is gesture detection. 350ms is the smallest
- * window that doesn't make the next intentional scroll feel laggy.
- */
+// A fresh gesture can page immediately. A coasting gesture waits before
+// fetching another page on the same edge.
 const AUTO_LOAD_COOLDOWN_MS = 350;
 
 /**
@@ -195,22 +173,8 @@ export function captureTimelineTailAnchor(
   };
 }
 
-/**
- * Precondition for BOTH auto-load zones: the scroller is long enough that
- * the top zone and the bottom zone are disjoint. The top zone is
- * `offset < offsetThreshold` and the bottom zone is
- * `range - offset < offsetThreshold`, so with `range < 2 × offsetThreshold`
- * every offset sits in at least one zone — and a timeline whose items
- * collapse into a few tall nodes (a single giant activity run: 700 items,
- * ~3 nodes, ~150px of outer range) sits in BOTH at once, forever. The
- * per-zone index gates cannot save it: they count NODES, and the run is one
- * node. In that state any scroll event with an armed gate fired
- * `loadOlder`, which escaped bottom-follow and head-pruned the live tail
- * out of the window (soak incident 2026-08-25: follow died mid-stream,
- * then the two zones ping-ponged loadOlder/loadNewer under the reader).
- * Auto-paging stands down until the geometry can express reader intent;
- * the manual chips and jump-to-latest remain the affordance.
- */
+// An overlapping range cannot identify which page to fetch. Upward
+// input can still request history, including at a clamped top edge.
 export function autoLoadZonesDisjoint(
   scrollRange: number,
   thresholds: AutoLoadZoneThresholds,
@@ -281,63 +245,16 @@ export function bottomEdgeGeometry(
  * `shouldLoad` call.
  */
 export function createAutoLoadGate(): AutoLoadGate {
-  let armed = true;
-  const life = createLifetime();
-  let cooldownTimer: (() => void) | null = null;
-
-  function clearCooldown(): void {
-    cooldownTimer?.();
-    cooldownTimer = null;
-  }
-
+  // A page can never start on expiry alone. Check the deadline when a
+  // scroll arrives, including momentum after the last wheel or touch.
+  let resumeAt = 0;
   return {
-    get armed() { return armed; },
-    reset(): void {
-      // Thread switch: the new thread should be free to auto-load from
-      // frame 0 if its initial slice triggers the geometry.
-      armed = true;
-      clearCooldown();
-    },
-    disarm(): void {
-      armed = false;
-      clearCooldown();
-      cooldownTimer = life.timeout(() => {
-        // Fallback: if no user gesture arrives within the cooldown window,
-        // re-arm anyway. Defends against edge devices where gesture
-        // detection misses an event (touch momentum scroll with sparse
-        // `touchmove`).
-        armed = true;
-        cooldownTimer = null;
-      }, AUTO_LOAD_COOLDOWN_MS);
-    },
-    armOnGesture(): void {
-      armed = true;
-      clearCooldown();
-    },
-    dispose(): void {
-      cooldownTimer = null;
-      life.dispose();
-    },
-    shouldLoad(state: AutoLoadGateState): boolean {
-      // Gesture-armed: after each load that was not refused, `disarm()`
-      // flips this false. Only a real user gesture (wheel/touchmove/keydown
-      // wired by the timeline) or the cooldown fallback flips it back true.
-      // Programmatic scrolls don't fire those events, so a post-load
-      // re-anchor cannot cascade.
-      if (!armed) return false;
-      if (!state.hasMore) return false;
-      if (state.loading) return false;
-      // Progress guard: don't repeat a query that already went nowhere
-      // while the user lingers at the edge.
-      if (state.stalled) return false;
-      // pane.loadOlder/loadNewer noop on a null floor, and a noop stalls
-      // nothing. Without this, malformed backend state (`hasMore=true` with
-      // no loaded items) re-fires the load on every scroll tick.
-      if (state.floorCursor === null) return false;
-      // Restoration must finish first. Loading mid-restore races the anchor
-      // capture against an unstable scrollTop.
+    disarm() { resumeAt = nowMs() + AUTO_LOAD_COOLDOWN_MS; },
+    armOnGesture() { resumeAt = 0; },
+    shouldLoad(state) {
+      if (!state.hasMore || state.loading || state.stalled || !state.floorCursor) return false;
       if (state.restoredThreadId !== state.threadId) return false;
-      // Expensive engine geometry — deferred until the cheap gates pass.
+      if (resumeAt && nowMs() < resumeAt) return false;
       return state.inTriggerZone();
     },
   };

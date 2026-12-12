@@ -61,7 +61,6 @@ function fakeListRef(nodes: readonly TimelineNode[], sizes: number[]): TimelineV
     revalidate: () => {},
     measureMountedRows: async () => {},
     subscribeContentGeometry: () => () => {},
-    noteScrollTopWritten: () => {},
     getScrollOffset: () => 0,
     getViewportSize: () => 0,
     getScrollSize: () => 0,

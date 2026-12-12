@@ -175,9 +175,15 @@ func TestWorkflowSteerRefusesElementsWithoutALocalTurn(t *testing.T) {
 	}
 	h.runner.mu.Lock()
 	delete(h.runner.tools, h.runKey)
-	h.runner.startProgress[h.runKey] = &workflowStartProgress{}
 	h.runner.mu.Unlock()
-	if delivery := h.steer("x"); delivery.Outcome != engine.SteerNotSteerable || !strings.Contains(delivery.Detail, "starting") {
+	// The engine can steer as soon as Start signals entry. Leave the driver
+	// unset so validation ends the start immediately after that observation.
+	var delivery engine.SteerDelivery
+	entered := func() { delivery = h.steer("x") }
+	if err := h.runner.Start(t.Context(), engine.RunRequest{Key: key}, entered, func(engine.Outcome) {}); err == nil {
+		t.Fatal("start without a driver succeeded")
+	}
+	if delivery.Outcome != engine.SteerNotSteerable || !strings.Contains(delivery.Detail, "starting") {
 		t.Fatalf("starting delivery = %+v", delivery)
 	}
 	refuteSteerWritten(t, sent, "an element without a local turn")

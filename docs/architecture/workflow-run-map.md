@@ -749,66 +749,29 @@ Interaction:
 
 ## 9. Scroll and follow: the intentionality contract
 
-Hard rules, in priority order. These are the product requirement, not
-implementation detail:
-
-1. **No scroll write without a cause the user can name.** The complete
-   set of writers: (a) placement on open, (b) user-clicked jump,
-   (c) follow mode tracking the frontier, (d) anchor-preserving
-   compensation (net visual delta zero). Anything else is a bug.
-   All writes go through one chokepoint function in
-   `runMapFollow.svelte.ts` with a caller tag (mirrors
-   `utils/scroll/chokepoint.ts` discipline, without importing the
-   timeline machinery, which is virtualizer/spring-shaped and
-   wrong-sized for this surface).
-2. **Escape is event-sourced, never geometry-inferred** (verbatim from
-   `utils/scroll/intent.ts:9-11`). Wheel-up, PageUp/ArrowUp/Home,
-   touch-drag down, scrollbar-gutter pointerdown, middle-click: any
-   of these disengages follow. A programmatic write can never
-   false-escape because escape only listens to input events, and it can
-   never be mistaken for input because inputs are the only escape
-   triggers. Text-selection inside the map holds writes (same rule as
-   the timeline).
-
-   The corollary is that follow may not run with no listeners installed,
-   and that is enforced by state rather than by a report. `attach()`
-   waits a few frames for a late-binding scroller and then LATCHES the
-   controller shut (`writeScrollTop` no-ops, follow disengages, the
-   chip hides) before it throws. The throw alone changed nothing: the
-   chokepoint reaches the element through the live getter rather than
-   through anything the failed install owned, so a scroller that turned
-   up moments later left follow gliding with nothing able to hear the
-   reader ask it to stop, which is precisely the state the message
-   names. A later successful `attach()` clears the latch completely.
-   Pinned by `runMapFollow.svelte.test.ts` "exhausting the attach frames
-   latches the controller shut, not just loud" and "a later successful
-   attach clears the latch completely".
-3. **Re-engage is explicit only**: clicking the follow chip. No
-   "scrolled near the frontier so we grabbed you back". (Deliberately
-   stricter than the thread timeline's bottom-restick: the map's
-   "bottom" is mid-content and moves, so implicit restick would be
-   exactly the force-grab the requirement forbids.)
-4. **Follow default** (decided): ON when opening a `running` run, OFF
-   when opening a parked/terminal run (placement rule below). Any user
-   scroll input disengages for the visit; only the chip re-engages.
-5. **Placement on open** is placement, not scrolling: running run ⇒
-   position the follow target in view (frontier visible, header
-   context above it); parked/terminal ⇒ top (digest + cause are the
-   payload). Placement happens pre-paint; the user never sees a jump.
-6. **Follow tracking**: when the follow target moves (frontier
-   advances / wave folds), scroll the target into a stable viewport
-   band. Frontier moves are minutes apart; use one short programmatic
-   glide (`motionReduced()` ⇒ instant). A second move during a glide
-   retargets, never queues.
-7. **Compensation**: any map-initiated height change **above** the
-   current viewport anchor while not following (fold/unfold, growth)
-   is wrapped in an anchor-hold: measure the anchor element's viewport
-   offset before the state flip, restore it after flush, pre-paint:
-   the `preserveScrollAnchor` pattern, map-local. User-initiated
-   expands keep the clicked row pinned. Because folds happen at the
-   frontier and escaped readers are above it, this path is rare, but
-   it is the difference between "solid" and "fights you", so it gets
-   tests, not hope.
+1. `runMapFollow.svelte.ts` writes only for placement on open, an explicit
+   jump, tracking the frontier or preserving a reading anchor. All four
+   go through `writeScrollTop`.
+2. Escape comes from input. Wheel up, an upward navigation key, a downward
+   touch drag, a scrollbar gutter press or middle click disengages follow
+   on a scrollable map. A text selection holds follow writes.
+   `requireWorkflowsScroller` requires the pane's reactive scroller getter.
+   `attach(el)` binds the writable element and its listeners together.
+   A late element becomes writable on attachment. Cleanup retires the
+   binding, its glide and any anchor captures made on that binding.
+3. Only the follow chip re-engages follow during a visit.
+4. Opening a run follows an active target that needs no human input.
+   Parked and terminal runs open with follow off.
+5. Place before paint. Show the follow target with context above it when
+   engaged, or the digest at the top otherwise.
+6. Track a moving frontier with a 250 ms cubic glide into the stable
+   viewport band. Reduced motion lands immediately. A new move retargets
+   the glide. Each frame applies only the remaining displacement along
+   the curve, preserving travel that preceded the input event.
+7. While disengaged, capture the anchor's screen position and scroll
+   offset before changing the map. After the DOM flush, compensate the
+   layout displacement, accounting for native travel and browser clamps.
+   User expansions keep the clicked row pinned.
 8. **Fold animation only when visible**: a fold whose region is
    outside the viewport applies instantly (no animation, one
    compensation). On-screen folds animate via `grid-template-rows`

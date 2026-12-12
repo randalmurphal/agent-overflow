@@ -32,6 +32,7 @@
 // is what collapsing would show), else from the height last measured while
 // the disclosure was collapsed (the content-dependent previews), else 0.
 
+import { travelSinceLayout } from './scroll/ledger';
 import type { ScrollMetrics } from './scroll/overlayScrollbar';
 import { createAnimationFrameBatcher } from './animationFrameBatcher';
 import { createLifetime, type Lifetime } from './lifetime';
@@ -421,40 +422,27 @@ export function activityRunChildElement(clip: Element, index: number): HTMLEleme
   return found instanceof HTMLElement ? found : null;
 }
 
-/**
- * The mounted wrapper for the run row whose node key (`timelineNodeKey`) is
- * `key`, or null when that row is outside the mount window.
- *
- * By identity rather than index for the window's head: rows fetched above
- * the loaded span shift every index without moving a mounted row, so an
- * index read against the previous flush's DOM names a different row.
- */
-export function activityRunKeyedRow(clip: Element, key: string): HTMLElement | null {
-  const found = clip.querySelector(`[data-run-key="${CSS.escape(key)}"]`);
-  return found instanceof HTMLElement ? found : null;
+export interface ActivityRunHead {
+  row: HTMLElement;
+  offset: number;
+  scrollTop: number;
 }
 
-/** Where `row` sits in `clip`'s viewport. */
-export function activityRunRowViewportTop(clip: HTMLElement, row: HTMLElement): number {
-  return row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
+// Fetching earlier pages changes indices. Only the keyed row that survives
+// the window slide can measure how much content moved above the reader.
+export function captureActivityRunHead(clip: HTMLElement, key: string): ActivityRunHead | null {
+  const row = clip.querySelector(`[data-run-key="${CSS.escape(key)}"]`);
+  if (!(row instanceof HTMLElement)) return null;
+  const offset = row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
+  return { row, offset, scrollTop: clip.scrollTop };
 }
 
-/**
- * The `scrollTop` that puts `row` back at `viewportTop`, or null when the row
- * is no longer in the clip.
- *
- * Read against the live `scrollTop` rather than against a content-space offset
- * captured earlier, so the answer holds whether or not the browser has already
- * clamped the position — a window slide shrinks the clip's content, and a
- * scroller resting at its end is clamped by the DOM change before this runs.
- */
-export function activityRunScrollTopHoldingRow(
-  clip: HTMLElement,
-  row: HTMLElement,
-  viewportTop: number,
+export function activityRunHeadShift(
+  clip: HTMLElement, head: ActivityRunHead, metrics: ScrollMetrics,
 ): number | null {
-  if (!clip.contains(row)) return null;
-  return clip.scrollTop + activityRunRowViewportTop(clip, row) - viewportTop;
+  if (!clip.contains(head.row)) return null;
+  const offset = head.row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
+  return offset - head.offset + travelSinceLayout(metrics, head.scrollTop, metrics.scrollTop);
 }
 
 /**

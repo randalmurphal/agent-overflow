@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, unmount } from 'svelte';
 import LongListVirtualizerHarness, { type LongListRow } from './LongListVirtualizerHarness.svelte';
+import type { ListAnchor } from '../../utils/scroll/list';
 import { HELD_LIMIT_PX, type HeldLimits } from '../../utils/virtual/heldRows';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 
@@ -28,7 +29,7 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
 async function mountHarness(
   rows: LongListRow[],
   limits: HeldLimits | undefined = LIMITS,
-  opts: { readerInputRevision?: () => number } = {},
+  opts: { anchor?: ListAnchor; readerInputRevision?: () => number } = {},
 ) {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -38,7 +39,7 @@ async function mountHarness(
       initialRows: rows,
       limits,
       viewportPx: VIEWPORT_PX,
-      readerInputRevision: opts.readerInputRevision,
+      ...opts,
     },
   });
   mounted.push({ app: harness, host });
@@ -83,6 +84,25 @@ function contentPosition(scrollEl: HTMLElement, rowPx: number): number {
 }
 
 describe('LongListVirtualizer', () => {
+  it.each([
+    ['row', 'r0', 'r1'],
+    ['row-or-start', 'first0', 'r1'],
+    ['offset', 'first0', 'r0'],
+  ] as const)('anchors a prepend by %s at the start and partway through a row', async (anchor, start, middle) => {
+    const rows = makeRows(40);
+    const { harness, scrollEl } = await mountHarness(rows, LIMITS, { anchor });
+    const first = [...makeRows(1, 100, 100, 'first'), ...rows];
+    harness.setRows(first);
+    await settle(scrollEl);
+    expect(topRow(scrollEl)).toMatchObject({ id: start, into: 0 });
+    scrollEl.scrollTop = 235;
+    await settle(scrollEl);
+    expect(topRow(scrollEl)).toMatchObject({ id: 'r1', into: 35 });
+    harness.setRows([...makeRows(1, 100, 100, 'second'), ...first]);
+    await settle(scrollEl);
+    expect(topRow(scrollEl)).toMatchObject({ id: middle, into: 35 });
+  });
+
   it('holds a list that fits whole', async () => {
     const { scrollEl } = await mountHarness(makeRows(100));
     expect(scrollEl.scrollHeight).toBe(10_000);

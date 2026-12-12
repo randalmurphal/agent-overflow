@@ -258,13 +258,15 @@ func New(
 // Written this way there is no named return for a defer to mutate, and the order
 // is the reading order.
 func (r *Runner) Start(ctx context.Context, request engine.RunRequest, entered func(), complete func(engine.Outcome)) error {
-	entered()
 	// The body runs under the start's own cancellable context and inside its
 	// progress record. `ctx` is rebound rather than shadowed by a new name so no
 	// downstream site can keep using the engine's original: the deadline's whole
 	// mechanism is that cancelling this context unwinds the start. See
 	// start_watchdog.go.
 	ctx, progress := r.beginStartProgress(ctx, request.Key, complete)
+	// Releasing the engine loop lets it call SteerTurn immediately. Publish
+	// the start first so a turn that hasn't begun can't look finished.
+	entered()
 	if request.Launch.FinalizesTakeover() {
 		// Registered on the record as well as handled below, because a wedged
 		// finalize start may never return: `reportDead` releases the registration

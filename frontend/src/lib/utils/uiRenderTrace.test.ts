@@ -168,11 +168,10 @@ describe('uiRenderTrace', () => {
     installUiRenderTraceApi(uiTraceFile);
     setUiRenderTraceEnabled(true);
     const hook = createStickStateDevHook({
-      flags: () => ({ isAtBottomState: true, escapedFromLockState: false, isNearBottomState: true, pauseDepth: 7, warm: true }),
-      spring: { stopRequested: () => false, token: () => 1, refusalLatched: () => false },
+      flags: () => ({ owner: 'following', pauseDepth: 7, warm: true }),
+      spring: { token: () => 1, refusalLatched: () => false },
       intent: { debugState: () => ({}) as never },
       scrollEl: () => undefined,
-      targetScrollTop: () => 0,
     });
     const capture = async (): Promise<unknown> => {
       clearUiRenderTrace();

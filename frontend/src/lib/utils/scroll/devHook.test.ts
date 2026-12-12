@@ -13,26 +13,21 @@ function scroller(): HTMLElement {
 function hookFor(flags: StickStateFlags, el: HTMLElement | null = scroller()) {
   return createStickStateDevHook({
     flags: () => flags,
-    spring: { stopRequested: () => false, token: () => 3, refusalLatched: () => false },
+    spring: { token: () => 3, refusalLatched: () => false },
     intent: {
       debugState: () => ({
         recentDownIntentActive: false,
         recentDownIntentUntil: 0,
         scrollbarDragSessionActive: false,
-        scrollbarDragSessionVersion: 0,
-        restoreSnapArmed: true,
         readerScrollActive: false,
       }),
     },
     scrollEl: () => el ?? undefined,
-    targetScrollTop: () => 400.4,
   });
 }
 
 const FOLLOWING: StickStateFlags = {
-  isAtBottomState: true,
-  escapedFromLockState: false,
-  isNearBottomState: true,
+  owner: 'following',
   pauseDepth: 0,
   warm: true,
 };
@@ -53,17 +48,15 @@ describe('createStickStateDevHook', () => {
     setUiRenderTraceEnabled(true);
     hookFor({ ...FOLLOWING, pauseDepth: 1 }).install();
     expect(window.__stickState?.()).toMatchObject({
-      isAtBottomState: true,
+      owner: 'following',
       pauseDepth: 1,
       springToken: 3,
-      restoreSnapArmed: true,
       scrollTop: 300,
       scrollHeight: 1000,
       clientHeight: 600,
       distanceFromBottom: 100,
       target: 400,
       publicIsSticky: false,
-      publicIsAtBottom: true,
     });
   });
 

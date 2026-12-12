@@ -5,53 +5,39 @@ import type { ContentGeometrySample } from '../virtual/types';
 
 function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
   const scrollEl = document.createElement('div');
-  let warm = false;
   let warmReason: string | null = null;
-  const refreshIsNearBottom = vi.fn(() => 0);
+  const readBottomGeometry = vi.fn(() => ({ scrollTop: 0, target: 0 }));
   const viewportGeometryChanged = vi.fn();
-  const contentGeometryProcessed = vi.fn();
-  const writeFollow = vi.fn(() => ({
+  const pinBottom = vi.fn(() => ({
     status: 'applied' as const,
     kind: 'place' as const,
     top: 0,
     actualDelta: 0,
   }));
-  const cacheExternalBottomTarget = vi.fn();
 
   const subject = createContentObserver({
     getScrollEl: () => scrollEl,
     getContentEl: () => undefined,
-    hasExternalGeometrySource: () => true,
     liveContentActive: () => false,
-    getQuietContextSignal: () => undefined,
-    warm: () => warm,
-    setWarm: (next) => { warm = next; },
+    quietContextSettled: () => undefined,
+    warm: () => warmReason !== null,
     setWarmReason: (reason) => { warmReason = reason; },
-    isAtBottom: () => true,
-    setIsAtBottom: () => {},
-    escaped: () => false,
     pauseDepth: () => 0,
-    isNearBottom: () => true,
-    targetScrollTop: () => 0,
-    refreshIsNearBottom,
+    readBottomGeometry,
     viewportGeometryChanged,
-    contentGeometryForSample: () => null,
-    cacheExternalBottomTarget,
-    writeFollow,
+    acceptVirtualGrowth: () => null,
+    pinBottom,
     resolverStateSnapshot: () => ({
-      isAtBottom: true,
-      isNearBottom: true,
-      escaped: false,
+      following: true,
       paused: false,
-      warm,
+      warm: warmReason !== null,
       springActive: false,
-      springStopRequested: false,
       structuralAppendPending: false,
       sentinelEntryTarget: -1,
       sentinelClampWitnessed: false,
     }),
     prefersReducedMotion: () => false,
-    contentGeometryProcessed,
+    elementResized: vi.fn(),
     spring: {
       structuralAppendPending: () => false,
       snapOscillationToBottom: () => {},
@@ -63,13 +49,11 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
 
   return {
     subject,
-    getWarm: () => warm,
+    getWarm: () => warmReason !== null,
     getWarmReason: () => warmReason,
-    refreshIsNearBottom,
+    readBottomGeometry,
     viewportGeometryChanged,
-    contentGeometryProcessed,
-    writeFollow,
-    cacheExternalBottomTarget,
+    pinBottom,
   };
 }
 
@@ -110,7 +94,7 @@ describe('content observer lifecycle and viewport-only delivery', () => {
       windowMeasured: true,
       maxFirstMeasureCorrectionPx: 0,
     });
-    h.refreshIsNearBottom.mockClear();
+    h.readBottomGeometry.mockClear();
     h.viewportGeometryChanged.mockClear();
 
     h.subject.deliverSample({
@@ -121,9 +105,9 @@ describe('content observer lifecycle and viewport-only delivery', () => {
       maxFirstMeasureCorrectionPx: 0,
     });
 
-    expect(h.refreshIsNearBottom).toHaveBeenCalledTimes(1);
+    expect(h.readBottomGeometry).toHaveBeenCalledTimes(1);
     expect(h.viewportGeometryChanged).toHaveBeenCalledTimes(1);
-    expect(h.cacheExternalBottomTarget).toHaveBeenLastCalledWith(1000, 632);
+    expect(h.viewportGeometryChanged).toHaveBeenCalledWith(h.readBottomGeometry.mock.results[0].value);
     h.subject.detach();
   });
 });
@@ -158,10 +142,8 @@ describe('content observer resource ownership', () => {
     const contentEl = document.createElement('div');
     const scrollEl = document.createElement('div');
     const h = makeObserver({
-      hasExternalGeometrySource: () => false,
       getContentEl: () => contentEl,
       getScrollEl: () => scrollEl,
-      cacheObservedBottomTarget: () => true,
     });
     return { ...h, contentEl, scrollEl };
   }
@@ -226,6 +208,24 @@ describe('content observer warm-up timers', () => {
 
     expect(h.getWarm()).toBe(true);
     expect(h.getWarmReason()).toBe('failsafe');
+  });
+
+  it('waits for the replacement list even when the old list was about to become quiet', () => {
+    const h = makeObserver();
+    h.subject.beginWarmup();
+    const sample = {
+      height: 1000, width: 400, viewportHeight: 600,
+      windowMeasured: false, maxFirstMeasureCorrectionPx: 100,
+    };
+    h.subject.deliverSample(sample);
+    vi.advanceTimersByTime(95);
+    h.subject.resetBaseline();
+    vi.advanceTimersByTime(105);
+    expect(h.getWarmReason()).toBeNull();
+    h.subject.deliverSample(sample);
+    vi.advanceTimersByTime(100);
+    expect(h.getWarmReason()).toBe('quiet');
+    h.subject.detach();
   });
 
   it('a re-armed warm-up replaces both of the previous warm-up timers', () => {

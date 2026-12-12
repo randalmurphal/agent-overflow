@@ -1,45 +1,11 @@
-// Scroll/follow controller for the run map (docs/architecture/workflow-run-map.md
-// §9, "the intentionality contract").
-//
-// The doctrine is the timeline's, deliberately re-derived rather than
-// imported: `utils/scroll/` is virtualizer- and spring-shaped, and the
-// map is one short document with one moving point of interest. What
-// carries over verbatim is the part that is product requirement rather
-// than machinery:
-//
-//   - ONE write chokepoint. Every scrollTop write in the map goes
-//     through `writeScrollTop` with a cause the user could name:
-//     'place' (open), 'jump' (chip click), 'follow' (frontier moved),
-//     'compensate' (net-zero anchor hold). Anything else is a bug.
-//   - Escape is EVENT-SOURCED, never geometry-inferred
-//     (`utils/scroll/intent.ts:9-11`). Only wheel/key/touch/pointer
-//     escape follow. `scroll` events never do: a programmatic write and
-//     a finger produce the same event, so geometry can never be
-//     evidence of intent. This is what makes a follow glide incapable
-//     of false-escaping itself.
-//   - Re-engage is EXPLICIT ONLY (§9.3). There is no "you scrolled back
-//     near the frontier so we grabbed you" path, deliberately stricter
-//     than the timeline's bottom-restick — the map's follow target sits
-//     mid-content and moves, so an implicit restick would be exactly the
-//     force-grab the requirement forbids.
-//   - The chip is an OFFER TO TRAVEL (§9.10). While disengaged it renders
-//     only when engaging would move the viewport: an affordance whose click
-//     lands the reader exactly where they already are is an affordance for
-//     nothing. Hiding it is not a re-engagement — the offer comes back the
-//     moment the run carries the target away from them.
-//   - This code does not author `will-change` or content transforms
-//     (§9.11). Promotion transitions caused visible flicker, while a
-//     permanent content layer later produced stale WebView2 pixels.
-//
-// No springs, no second render offset, no token ring: the glide is a
-// 250ms rAF ease and the only writer that runs across frames.
-//
-// The rect arithmetic all of this decides on lives next door in
-// `runMapGeometry.ts`, pure and directly tested. This module is the state
-// machine over it.
+// Workflow follow tracks the frontier with its own easing. The installed
+// scroller owns input and writes together. Only the chip re-engages follow.
+// See docs/architecture/workflow-run-map.md §9.
 
 import { flushSync } from 'svelte';
 import { createLifetime, type Lifetime } from '../../utils/lifetime';
+import { shiftWithContent, travelSinceLayout } from '../../utils/scroll/ledger';
+import { TouchDrag } from '../../utils/scroll/readerInput';
 import { motionReduced } from '../../utils/reducedMotion';
 import {
   BAND_REST_FRACTION,
@@ -57,33 +23,9 @@ export { BAND_REST_FRACTION };
 export const GLIDE_DURATION_MS = 250;
 /** §9.12 rate contract: end-to-start spacing for resize recomputation. */
 export const RESIZE_MIN_INTERVAL_MS = 100;
-/**
- * Sub-pixel writes are noise; both thresholds are "would the reader see it".
- *
- * The glide floor is EXPORTED because it is also the chip's floor — the offer
- * and the write it promises are the same number by construction — and the
- * controller's test drives that boundary from both sides. A restated literal
- * there would keep passing after a tuning change, asserting a threshold neither
- * the chip nor the glide still uses. Same precedent as `BAND_REST_FRACTION`.
- */
+// The chip offers a jump exactly when that jump would move the map.
 export const MIN_GLIDE_DISTANCE_PX = 1;
 const MIN_ANCHOR_DELTA_PX = 0.5;
-
-/**
- * Frames `attach` will wait for the scroller element before it gives up.
- *
- * The scroller is bound in an ANCESTOR frame (§9.9) and handed down as a
- * getter, so the honest answer to "is it there yet" at the moment a child
- * effect first runs is "today, yes" — Svelte binds parents before it runs
- * child effects. That is Svelte's ordering, not a contract this module can
- * state, and the failure it would leave behind is the one §9.1 and §9.2
- * forbid outright: `writeScrollTop` keeps writing through the live getter
- * while NO input listener is installed, so follow runs with no way for the
- * reader to escape it. Waiting a few frames heals a late bind; exhausting
- * them is a wiring bug, and it says so rather than presenting as "follow is
- * stuck on".
- */
-const ATTACH_MAX_FRAMES = 3;
 
 const UP_KEYS: ReadonlySet<string> = new Set(['PageUp', 'ArrowUp', 'Home']);
 
@@ -95,23 +37,10 @@ export interface RunMapScrollWrite {
 }
 
 export interface RunMapFollowDeps {
-  /** The overlay body scroll container. */
-  scroller: () => HTMLElement | null;
   /** DOM element of the current follow target; null before it renders. */
   followTargetEl: () => HTMLElement | null;
   /** True when the run opened in a running state (§9.4). */
   followDefault: () => boolean;
-  /**
-   * Observer over the write chokepoint, PER CONTROLLER. The controller's tests
-   * assert the cause sequence through it, rather than reverse-engineering
-   * intent from numbers a fake scroller saw — which is precisely the inference
-   * this controller refuses to make about the user.
-   *
-   * Deliberately an instance dependency and not a module-level seam: two
-   * controllers alive at once (a run detail remounting, two suites in one
-   * worker) would interleave into one log, and a seam nobody reset would leak
-   * across files.
-   */
   onWrite?: (write: RunMapScrollWrite) => void;
 }
 
@@ -131,33 +60,17 @@ export interface RunMapFollow {
   onFollowTargetChanged(): void;
   /** §9.7 — run a map-initiated layout mutation holding the reader's anchor. */
   holdAnchor<T>(mutate: () => T): T;
-  /**
-   * §9.7 for a layout change this controller cannot wrap: the store swaps the
-   * whole view and Svelte applies the new layout on its own flush. Measure in
-   * an `$effect.pre` (before the DOM changes) and call the returned function in
-   * the matching `$effect` (after) — same anchor, same compensation write, same
-   * "engaged owns the viewport" rule as `holdAnchor`, which is built on it.
-   *
-   * Deliberately NOT `holdAnchor(() => …)` at those call sites: `holdAnchor`
-   * flushes synchronously, and a `flushSync` raised from inside an effect
-   * re-enters the batch that is already flushing.
-   *
-   * The returned release is SINGLE-SHOT and bound to the world it measured:
-   * calling it twice, or after follow engaged, or after the controller was
-   * re-attached or the scroller swapped, writes nothing. A compensation is a
-   * statement about a specific layout delta, and none of those worlds is the
-   * one it measured.
-   */
+  /** Measure before a model swap. Release once after the same scroller flushes. */
   captureAnchor(): () => void;
-  /**
-   * Install input listeners + the resize observer; returns cleanup.
-   *
-   * Never yields a dead installation: if the scroller has not rendered yet it
-   * retries on the next frames and THROWS once `ATTACH_MAX_FRAMES` are spent.
-   * The returned cleanup is generation-guarded, so a stale one cannot tear down
-   * a newer attachment.
-   */
-  attach(): () => void;
+  attach(el: HTMLElement): () => void;
+}
+
+interface Glide {
+  cause: 'follow' | 'jump';
+  from: number;
+  to: number;
+  position: number;
+  start: number | null;
 }
 
 export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
@@ -165,111 +78,74 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
   let chipVisible = $state(false);
 
   let glideFrame: number | null = null;
-  let glideStartTs: number | null = null;
-  let glideFrom = 0;
-  let glideTo = 0;
-  let glideCause: RunMapScrollCause = 'follow';
+  let glide: Glide | null = null;
 
   /** The one pending chip refresh; scroll events coalesce onto it. */
   let scrollFrame: number | null = null;
 
-  let touchY: number | null = null;
+  const touch = new TouchDrag();
 
-  let attachFrame: number | null = null;
-  /**
-   * Bumped by every teardown, and therefore by every attach (which begins with
-   * one). It is the identity of "this installation", and it is what lets a
-   * cleanup closure and an anchor release tell the world they were made for
-   * from the one that replaced it.
-   */
-  let lifecycle = 0;
-  /** Owns this installation's listeners, ResizeObserver and resize cooldown. */
-  let installed: Lifetime | null = null;
+  let installed: { el: HTMLElement; life: Lifetime } | undefined;
   let resizeCooldown: (() => void) | null = null;
   let resizePending = false;
-  /**
-   * Latched when `attach()` spent its frames without a scroller to listen on.
-   *
-   * The throw alone was loud but inert: it unwinds a rAF callback, and the
-   * chokepoint reaches the element through `deps.scroller()` rather than
-   * through anything the failed install owned — so follow could still engage
-   * and glide with not one input listener attached, which IS §9.2's
-   * inescapable follow, the state the throw's own message names. The latch is
-   * what makes the message true: no writes, no engagement, no chip.
-   *
-   * Cleared by a successful `install`, so a scroller that arrives late (a
-   * remount, a re-attach after the frame binds) recovers completely.
-   */
-  let installFailed = false;
 
-  // ===== The write chokepoint =====
-
-  function writeScrollTop(top: number, cause: RunMapScrollCause): void {
-    if (installFailed) return;
-    const el = deps.scroller();
-    if (!el) return;
-    const next = Math.max(0, Math.min(maxScrollTop(el), top));
+  function writeScrollTop(el: HTMLElement, target: number, motion: 'place' | 'compensate' | Glide): void {
+    const before = el.scrollTop;
+    // A glide owns only the displacement along its curve. Native travel
+    // can reach the surface before the input event cancels this frame.
+    const goal = typeof motion === 'string' ? target : before + (target - motion.position);
+    const next = Math.max(0, Math.min(maxScrollTop(el), goal));
     if (!Number.isFinite(next)) return;
-    el.scrollTop = next;
-    deps.onWrite?.({ top: next, cause });
+    if (motion === 'place') el.scrollTop = next;
+    else shiftWithContent(el, next - before);
+    if (typeof motion !== 'string') motion.position += el.scrollTop - before;
+    deps.onWrite?.({ top: next, cause: typeof motion === 'string' ? motion : motion.cause });
   }
 
-  // ===== Glide =====
-
   function cancelGlide(): void {
-    if (glideFrame !== null) {
-      cancelAnimationFrame(glideFrame);
-      glideFrame = null;
-    }
-    glideStartTs = null;
+    if (glideFrame !== null) cancelAnimationFrame(glideFrame);
+    glideFrame = null;
+    glide = null;
   }
 
   function onGlideFrame(ts: number): void {
     glideFrame = null;
-    const el = deps.scroller();
-    if (!el) {
-      glideStartTs = null;
+    const el = installed?.el;
+    if (!el || !glide) {
+      glide = null;
       return;
     }
-    // First frame only establishes the time base. Writing at t=0 would
-    // re-write the position we already hold — a write with no motion.
-    if (glideStartTs === null) {
-      glideStartTs = ts;
+    if (glide.start === null) {
+      glide.start = ts;
       glideFrame = requestAnimationFrame(onGlideFrame);
       return;
     }
-    const t = Math.min(1, Math.max(0, (ts - glideStartTs) / GLIDE_DURATION_MS));
+    const t = Math.min(1, Math.max(0, (ts - glide.start) / GLIDE_DURATION_MS));
     const eased = 1 - (1 - t) ** 3;
-    writeScrollTop(glideFrom + (glideTo - glideFrom) * eased, glideCause);
+    writeScrollTop(el, glide.from + (glide.to - glide.from) * eased, glide);
     if (t < 1) {
       glideFrame = requestAnimationFrame(onGlideFrame);
       return;
     }
-    glideStartTs = null;
+    glide = null;
     refreshChip();
   }
 
-  /**
-   * Start — or retarget — the one glide. A second call mid-flight rebases
-   * the same rAF chain onto the new destination (§9.6: retargets, never
-   * queues), so two frontier moves in one animation produce one motion.
-   */
-  function startGlide(el: HTMLElement, desired: number, cause: RunMapScrollCause): void {
-    if (Math.abs(desired - el.scrollTop) < MIN_GLIDE_DISTANCE_PX) {
+  function startGlide(el: HTMLElement, to: number, cause: Glide['cause']): void {
+    const from = el.scrollTop;
+    if (Math.abs(to - from) < MIN_GLIDE_DISTANCE_PX) {
       cancelGlide();
       refreshChip();
       return;
     }
-    glideTo = desired;
-    glideCause = cause;
+    const next: Glide = { from, to, cause, start: null, position: from };
     if (motionReduced()) {
       cancelGlide();
-      writeScrollTop(desired, cause);
+      writeScrollTop(el, to, next);
       refreshChip();
       return;
     }
-    glideFrom = el.scrollTop;
-    glideStartTs = null;
+    glide = next;
     if (glideFrame === null) glideFrame = requestAnimationFrame(onGlideFrame);
   }
 
@@ -280,7 +156,7 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
    * never out from under a live selection.
    */
   function followBandCheck(): void {
-    const el = deps.scroller();
+    const el = installed?.el;
     const target = deps.followTargetEl();
     if (!engaged || !el || !target) return;
     if (inBand(el, target) || hasSelectionInside(el)) return;
@@ -310,11 +186,7 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
   function refreshChip(): void {
     // A chip offering to re-engage a follow that cannot write, on a surface
     // with no listeners, is an affordance for nothing.
-    if (installFailed) {
-      chipVisible = false;
-      return;
-    }
-    const el = deps.scroller();
+    const el = installed?.el;
     const target = deps.followTargetEl();
     if (!el || !target) {
       chipVisible = false;
@@ -335,7 +207,7 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
   // ===== Escape (event-sourced only) =====
 
   function escape(): void {
-    const el = deps.scroller();
+    const el = installed?.el;
     // Nothing to escape from on a surface that cannot scroll — and the
     // chip that would appear would be pure noise.
     if (!el || !canScroll(el) || !engaged) return;
@@ -354,26 +226,20 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
   }
 
   function onTouchStart(e: TouchEvent): void {
-    touchY = e.touches[0]?.clientY ?? null;
+    touch.reset(e.touches[0]);
   }
 
   function onTouchMove(e: TouchEvent): void {
-    if (touchY === null) return;
-    const y = e.touches[0]?.clientY ?? touchY;
-    const dy = y - touchY;
-    touchY = y;
-    // Finger DOWN (dy > 0) scrolls the page UP: the reader is going back
-    // for context above the frontier. Same sign convention as
-    // `utils/scroll/intent.ts` handleTouchMove.
-    if (dy > 1) escape();
+    const dy = touch.move(e.touches[0]);
+    if (typeof dy === 'number' && dy > 0) escape();
   }
 
   function onTouchEnd(): void {
-    touchY = null;
+    touch.reset();
   }
 
   function onPointerDown(e: PointerEvent): void {
-    const el = deps.scroller();
+    const el = installed?.el;
     if (!el) return;
     if (e.button === 1) {
       // Middle-click autoscroll: always intent, gutter or not.
@@ -426,7 +292,7 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
     followBandCheck();
     // End-to-start spacing: the cooldown starts after the work, so live
     // dragging can never queue recomputation faster than it completes.
-    resizeCooldown = installed?.timeout(() => {
+    resizeCooldown = installed?.life.timeout(() => {
       resizeCooldown = null;
       if (resizePending) runResize();
     }, RESIZE_MIN_INTERVAL_MS) ?? null;
@@ -443,30 +309,21 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
   // ===== Public surface =====
 
   function engage(): void {
-    if (installFailed) return;
+    if (!installed) return;
     engaged = true;
-    const el = deps.scroller();
+    const { el } = installed;
     const target = deps.followTargetEl();
-    // Unconditional, unlike follow: the reader asked to be taken there,
-    // so band membership does not get a vote.
-    if (el && target) startGlide(el, restingScrollTop(el, target), 'jump');
+    if (target) startGlide(el, restingScrollTop(el, target), 'jump');
     refreshChip();
   }
 
   function placeOnOpen(): void {
-    if (installFailed) return;
-    // Open-time state decides the visit; a run that starts running and
-    // then parks keeps the follow it opened with until the reader says
-    // otherwise.
+    if (!installed) return;
     engaged = deps.followDefault();
     cancelGlide();
-    const el = deps.scroller();
-    if (el) {
-      const target = deps.followTargetEl();
-      // Placement, not scrolling: instant regardless of motion settings,
-      // because there is no "before" for the reader to have seen.
-      writeScrollTop(engaged && target ? restingScrollTop(el, target) : 0, 'place');
-    }
+    const { el } = installed;
+    const target = deps.followTargetEl();
+    writeScrollTop(el, engaged && target ? restingScrollTop(el, target) : 0, 'place');
     refreshChip();
   }
 
@@ -506,23 +363,23 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
    * that wrote nothing, or a stale one, still states nothing false.
    */
   function captureAnchor(): () => void {
-    const el = deps.scroller();
-    if (!el || engaged || installFailed) return refreshChip;
+    const surface = installed;
+    if (!surface || engaged) return refreshChip;
+    const { el } = surface;
     const anchor = pickAnchor(el);
     if (!anchor) return refreshChip;
     const before = anchor.getBoundingClientRect().top;
-    const generation = lifecycle;
+    const beforeTop = el.scrollTop;
     let released = false;
     const compensate = (): void => {
-      // The world the measurement described has to still be the one we write
-      // into. Follow engaging means the viewport has a different owner; a
-      // different scroller or a newer installation means the measurement
-      // belongs to a layout nobody is looking at.
-      if (engaged || lifecycle !== generation || deps.scroller() !== el) return;
-      if (!anchor.isConnected) return;
-      const delta = anchor.getBoundingClientRect().top - before;
+      if (engaged || installed !== surface || !anchor.isConnected) return;
+      // A reader's movement and a content shift both change the screen
+      // coordinate. Remove the former, keeping any browser clamp.
+      const displacement = anchor.getBoundingClientRect().top - before;
+      const top = el.scrollTop;
+      const delta = displacement + travelSinceLayout(el, beforeTop, top);
       if (Number.isFinite(delta) && Math.abs(delta) >= MIN_ANCHOR_DELTA_PX) {
-        writeScrollTop(el.scrollTop + delta, 'compensate');
+        writeScrollTop(el, top + delta, 'compensate');
       }
     };
     return () => {
@@ -558,27 +415,19 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
   }
 
   function detach(): void {
-    lifecycle += 1;
-    installed?.dispose();
-    installed = null;
+    installed?.life.dispose();
+    installed = undefined;
+    chipVisible = false;
     resizeCooldown = null;
-    if (attachFrame !== null) {
-      cancelAnimationFrame(attachFrame);
-      attachFrame = null;
-    }
     resizePending = false;
-    touchY = null;
+    touch.reset();
     cancelGlide();
     cancelScrollFrame();
   }
 
-  function install(el: HTMLElement): void {
-    // A live installation is the recovery: the listeners exist again, so the
-    // reader can escape again, so the chokepoint may write again.
-    installFailed = false;
-    const life = (installed = createLifetime());
-    // Every listener is passive: this controller never calls
-    // preventDefault. It observes intent, it does not veto gestures.
+  function attach(el: HTMLElement): () => void {
+    detach();
+    const life = createLifetime();
     life.listen(el, 'wheel', onWheel, { passive: true });
     life.listen(el, 'keydown', onKeydown, { passive: true });
     life.listen(el, 'touchstart', onTouchStart, { passive: true });
@@ -587,48 +436,11 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
     life.listen(el, 'touchcancel', onTouchEnd, { passive: true });
     life.listen(el, 'pointerdown', onPointerDown, { passive: true });
     life.listen(el, 'scroll', onScroll, { passive: true });
-    if (typeof ResizeObserver !== 'undefined') life.observe(new ResizeObserver(onResize), el);
+    life.observe(new ResizeObserver(onResize), el);
+    installed = { el, life };
     refreshChip();
-  }
-
-  function attach(): () => void {
-    detach();
-    const generation = lifecycle;
-    let framesSpent = 0;
-    const tryInstall = (): void => {
-      attachFrame = null;
-      // A teardown or a newer attach retired this attempt; the frame it was
-      // riding is not cancelled from inside itself.
-      if (lifecycle !== generation) return;
-      const el = deps.scroller();
-      if (el) {
-        install(el);
-        return;
-      }
-      if (framesSpent >= ATTACH_MAX_FRAMES) {
-        // Latch BEFORE throwing: the throw is the report, and this is the
-        // thing it reports being prevented. Ordering matters — the throw
-        // unwinds out of a rAF callback, so nothing after it runs.
-        installFailed = true;
-        engaged = false;
-        chipVisible = false;
-        cancelGlide();
-        throw new Error(
-          'runMapFollow.attach: the overlay scroller never rendered, so the map has '
-            + 'no element to listen on — follow would run with no way for the reader to '
-            + 'escape it (RUN-MAP §9.2). Check that the frame owning the scroll '
-            + 'container binds its element (RUN-MAP §9.9).',
-        );
-      }
-      framesSpent += 1;
-      attachFrame = requestAnimationFrame(tryInstall);
-    };
-    tryInstall();
-    // Generation-guarded: a stale cleanup running after a newer attach would
-    // otherwise tear the NEWER installation down and leave the controller
-    // listening to nothing.
     return () => {
-      if (lifecycle === generation) detach();
+      if (installed?.life === life) detach();
     };
   }
 

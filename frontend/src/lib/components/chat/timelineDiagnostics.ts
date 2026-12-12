@@ -108,9 +108,8 @@ export function createTimelineDiagnostics(
     const snapshot: PaneGeometrySnapshot = {
       paneId: pane.paneId,
       threadId: pane.threadId || null,
-      isAtBottom: stick.isAtBottom,
+      owner: stick.owner,
       isSticky: stick.isSticky,
-      escapedFromLock: stick.escapedFromLock,
       isWarm: stick.isWarm,
       scrollTop: null,
       scrollHeight: null,

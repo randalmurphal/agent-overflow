@@ -155,8 +155,7 @@ describe('engine grid integration', () => {
     const { steps, writes } = glideSteps(h, 165);
     // First motion within a handful of ticks of the onset, no frozen run.
     expect(steps.findIndex((step) => step !== 0)).toBeLessThanOrEqual(5);
-    // Interior requests sit halfway into each flooring interval.
-    for (const value of writes.slice(0, -1)) expect(Number.isInteger(value - 0.5)).toBe(true);
+    for (const value of writes) expect(Number.isInteger(value)).toBe(true);
   });
 
   it('independent springs use the same measured grid from their first tick', () => {

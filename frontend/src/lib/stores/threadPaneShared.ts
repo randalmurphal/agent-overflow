@@ -1,8 +1,5 @@
 import type { ItemKind, Thread } from '../types/models';
-import type {
-  RequestBottomTakeover,
-  ScrollObservationKind,
-} from '../utils/scroll/index.svelte';
+import type { ScrollObservationKind } from '../utils/scroll/index.svelte';
 import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
 import type { ActiveTurn } from './threadStatuses.svelte';
 import { getSettings } from './settings.svelte';
@@ -307,7 +304,7 @@ export interface PaneScrollController {
    * Optional for the same reason the anchor transaction is. Go through
    * `withViewportBottomHeld` rather than reaching for it directly.
    */
-  preserveViewportBottom?(change: () => void, opts?: PreserveViewportBottomOptions): void;
+  preserveViewportBottom?(change: () => void, layout: RunLayoutChange): void;
   /**
    * Land the viewport at the thread's true tail and engage bottom-follow,
    * reconciling a windowed timeline first (`hasMoreNewer` → tail reload —
@@ -340,42 +337,18 @@ export interface PaneScrollController {
   persistSizePriors?(): void;
 }
 
-export interface PreserveViewportBottomOptions {
-  /**
-   * How the transaction's bottom restore resolves against the
-   * bottom-follow program (`UseStickToBottomController.requestBottom`).
-   * Default `'claim'`: the reader ASKED for this height change (a
-   * collapse/expand click), so the restore places the bottom instantly
-   * — their contract is that the clicked delta never animates, and
-   * user intent always may retarget the viewport. Pass `'yield'` when
-   * the transaction is UNASKED (the auto-collapse gate): a structural
-   * append can land in the 1-2 flushes between the change and its
-   * restore, and the restore must stand down so the armed spring
-   * glides the new row in instead of a bottom write landing it
-   * instantly (bug-report-20260731T141600Z).
-   */
-  takeover?: RequestBottomTakeover;
-}
+export type RunLayoutChange =
+  | { source: 'reader'; runId: string }
+  | { source: 'automatic'; runIds: readonly string[] };
 
-/**
- * Apply `change` with the viewport's bottom edge held, wherever the pane's
- * controller can do that, and plainly wherever it cannot.
- *
- * The fallback is the whole reason this exists: a caller that wrote
- * `controller?.preserveViewportBottom?.(change)` would silently do NOTHING on a
- * surface without one, and the run would simply not collapse.
- */
+/** A pane without a mounted timeline still applies the layout change. */
 export function withViewportBottomHeld(
   controller: PaneScrollController | null,
   change: () => void,
-  opts?: PreserveViewportBottomOptions,
+  layout: RunLayoutChange,
 ): void {
-  const hold = controller?.preserveViewportBottom;
-  if (!hold) {
-    change();
-    return;
-  }
-  hold.call(controller, change, opts);
+  if (controller?.preserveViewportBottom) controller.preserveViewportBottom(change, layout);
+  else change();
 }
 
 /**

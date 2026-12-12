@@ -199,12 +199,42 @@ async function streamThinking(
   });
 }
 
+// In an open stream the smoother stays armed. Wrapped text can grow
+// for many frames without changing the height of its current line.
+async function waitForStreamingText(scrollEl: HTMLElement, itemId: string, text: string): Promise<void> {
+  await waitFor(
+    () => scrollEl.querySelector(`[data-item-id="${itemId}"]`)?.textContent?.includes(text) === true,
+    `streaming text in ${itemId}`,
+  );
+  await waitForQuietBottom(scrollEl, `${itemId} growth settle`, QUIET_BOTTOM);
+}
+
 async function waitForDrain(pane: ThreadPane, id: string): Promise<void> {
   await waitFor(
     () => !pane.isItemSmoothing(id) && pane.revealBoundary === null,
     `smoother for ${id} to drain and the reveal gate to drop`,
   );
 }
+
+it('holds a restored bottom through later composer resizes until the reader takes over', async () => {
+  const id = 'restore-late-composer';
+  const { scrollEl } = await mountTimeline(id, seedTimelineItems(id, PROSE), QUIET_BOTTOM);
+  const before = scrollEl.scrollTop;
+  const inset = parseFloat(getComputedStyle(scrollEl).paddingBottom);
+  scrollEl.style.paddingBottom = `${inset + 83}px`;
+  await raf();
+  await raf();
+  expect(scrollEl.scrollTop - before).toBeCloseTo(83, 0);
+  expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(DRIFT_PX);
+
+  scrollEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
+  scrollEl.scrollTop -= 120;
+  const parked = scrollEl.scrollTop;
+  scrollEl.style.paddingBottom = `${inset + 136}px`;
+  await raf();
+  await raf();
+  expect(scrollEl.scrollTop).toBe(parked);
+});
 
 describe('append after a quiet gap — the growth glides', () => {
   it('a sent message keeps gliding when composer padding changes during the append', async () => {
@@ -586,7 +616,7 @@ describe('auto-collapse release vs streaming appends', () => {
     // stall (the incident's mid-prose pause), and a streaming item's
     // smoother stays armed for more input. Quiet-at-bottom is the actual
     // precondition — the reveal has visually caught up.
-    await waitForQuietBottom(scrollEl, 'streamed tail settle', QUIET_BOTTOM);
+    await waitForStreamingText(scrollEl, 'race-stream', PROSE.replyLead(110));
     await sleep(SILENT_GAP_MS);
     expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(2);
 
@@ -620,7 +650,7 @@ describe('auto-collapse release vs streaming appends', () => {
       delta: `\n\n${PROSE.replyLead(111)}\n\n${PROSE.replyList}`,
       updatedAt: 112,
     });
-    await waitForQuietBottom(scrollEl, 'resumed tail growth settle', QUIET_BOTTOM);
+    await waitForStreamingText(scrollEl, 'race-stream', 'inline code');
 
     const navWrites = getUiRenderTraceRecords().filter(
       (r) =>
@@ -667,7 +697,7 @@ describe('auto-collapse release vs streaming appends', () => {
       delta: `${PROSE.replyLead(110)}\n\n${PROSE.replyLead(111)}\n\n${PROSE.replyList}`,
       updatedAt: 111,
     });
-    await waitForQuietBottom(scrollEl, 'initial streaming settle', QUIET_BOTTOM);
+    await waitForStreamingText(scrollEl, 'final-report', 'inline code');
 
     // Reader scrolls up slightly (d ~ 180px above bottom) with the trackpad
     // while output is still streaming.

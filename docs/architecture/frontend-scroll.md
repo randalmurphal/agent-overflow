@@ -30,23 +30,24 @@ scroll controller (`utils/scroll/`).
     DOM: one lazy ResizeObserver for the scroller and every mounted row,
     scroll-event feed, spacer + absolute row positioning (`VirtualRow`),
     and the imperative handle (`TimelineVirtualizerHandle` in
-    `utils/virtual/types.ts`). It is also
-    the controller's **content-geometry source** in chat: the spacer
-    height it writes IS the content height, so it delivers
-    `ContentGeometrySample`s (`subscribeContentGeometry` →
-    `stick.deliverContentGeometry`) post-flush instead of the controller
-    re-observing the same element with a second ResizeObserver. Same
-    observation shape, one frame earlier, no duplicate layout read on
-    the streaming hot path. Each sample also carries the scroller's
-    content-box viewport height. While that viewport is stable, the
-    controller computes the bottom target directly as `height -
-    viewportHeight` and caches that absolute target alongside the last
-    observed `scrollTop`. Content deliveries and ordinary spring frames use
-    those two facts without re-reading `scrollHeight` / `clientHeight` at
-    display rate. Sentinel clamp detection and write-refusal retries force a
-    real target read; viewport/width changes take one real resync. Composer
-    clearance is scroller padding, so it cancels from `scrollHeight -
-    clientHeight` and cannot become hidden target-offset state.
+    `utils/virtual/types.ts`). For chat, subagent clips and CI logs the
+    controller attaches to the scroller with `'virtualizer'` as its content.
+    After Svelte commits the keyed branch and disconnects the previous list,
+    the new list registers its write listener and geometry source together
+    through `stick.virtualizerHost`. Once both the list and scroller mount,
+    the controller receives the current sample and subsequent updates.
+    Replacing a list changes the subscription while preserving the scroller's
+    input listeners. No extra ResizeObserver reads the mounted row plane.
+    Each sample includes full spacer height, width and the viewport's
+    content-box height. The list waits for the viewport measurement before
+    publishing. With stable width and viewport, growth uses
+    `round(height) - round(viewportHeight)`, matching the separate CSSOM
+    rounding of `scrollHeight` and `clientHeight`. Composer padding occurs
+    on both sides of the subtraction. The ledger holds that range and the
+    observed client height for both follow and scrollbar geometry.
+    Initial measurement, shrink, reflow, viewport changes and a transition
+    out of a zero range read the live range. Ordinary spring frames use the
+    accepted target. Arrival and write refusal verify it against the DOM.
     Row ResizeObserver deliveries use their supplied `contentRect` directly.
     A 0×0 box is the hidden-`display:none` signal and is ignored. Do not add a
     synchronous visibility query such as `offsetParent`: it forces layout for
@@ -57,67 +58,40 @@ scroll controller (`utils/scroll/`).
     target in the engine and perform the write through the controller
     chokepoint (`scrollHost.applyScrollTarget`). There is no second
     scrollTop writer to guard against by construction.
-  - **One typed scroll host.** Both virtualizers take a single required
-    `scrollHost: VirtualizerScrollHost`. The type checker requires every
-    member of a `ControlledVirtualizerScrollHost` (`stick.virtualizerHost`):
-    `applyScrollTarget`, `onCompensation`, `knownScrollTop`,
-    `liveScrollTopForMutation`, `captureShiftMark`, `readerInputRevision`
-    and `trackReadingAnchor`. A standalone host
-    (`standaloneScrollHost(write, overrides)`) requires only the writer;
-    absent members keep the adapter defaults. Both kinds satisfy the prop,
-    so `scrollContracts.static.test.ts` checks that a component creating a
-    scroll controller passes `virtualizerHost` and never builds a
-    standalone host.
-  - **The engine's offset never trails a controller write.** Every
-    chokepoint write is reported back (`onScrollTopWritten` →
-    `noteScrollTopWritten`) before the scroll event carrying it fires,
-    because a compensation computed between the two would be based a
-    frame behind the glide and land the viewport that far back.
-- `utils/scroll/` owns user scroll intent and **every** programmatic
-  `scrollTop` write. Inside the package:
-  - `resolver.ts` is the pure per-delivery reducer. Every contentRO
-    delivery and every engine compensation observation becomes an
-    observation; **the resolver's decision is the only authority on
-    what, if anything, gets written**. Adding a scroll behavior means
-    adding a decision branch here, not a write site somewhere else.
-  - `index.svelte.ts` is the controller: the reactive flags templates
-    subscribe to, geometry reads, wiring for the machines below, and
-    the public API. `types.ts` holds the consumer contract; consumers
-    import from `utils/scroll/index.svelte`. `reconnect.ts` owns
-    reconnect catch-up recovery and `devHook.ts` the `window.__stickState`
-    debug dump; the controller supplies their state through closures.
-  - `ledger.ts` is the single authoritative position ledger and the sole DOM
-    `.scrollTop =` / `.scrollBy(...)` write site in `utils/scroll/` (enforced
-    by `scrollContracts.static.test.ts`). It tracks `knownTop` (bounded
-    content coordinates separating elastic rubber-band overscroll from real
-    travel), pending FIFO `scrollBy` shifts (multi-epoch commit decoding
-    shared by `observe()` and `liveTopForMutation()`), monotonic `clampSeq`
-    and cumulative `totalClampDelta` (`captureShiftMark()`), and cached
-    post-layout metrics. Follow writes (`writeFollow`), coordinate-frame
-    shifts (`writeShift`), virtualizer target placements (`writePlacement`
-    with `transport: 'relative'`), and `grid.ts` calibration probes
-    (`probeRelativeScrollTop`) all step via relative
-    `scrollBy({ top, behavior: 'instant' })` (`writeRelativeScrollTop`) so
-    calibration and runtime writes share the same DOM scroll API and compose
-    with compositor scrolling-tree travel. Absolute `scrollTop = value`
-    (`writeAbsoluteScrollTop`) is confined to explicit reader/restore
-    placements (`forceStick`, `requestBottom`, `overlayScrollbar`) and
-    resetting the private offscreen calibration scroller. Pending-epoch
-    decoding and shift-clamp deduction are pure functions in `ledgerMath.ts`,
-    called with an explicit snapshot of ledger state.
-  - `chokepoint.ts` wraps `ledger.ts` with typed write classes
-    (`writeFollow`, `writePlacement`, `writeShift`), C3 enforcement
-    (follow-only writers throw in dev/test and decline in production while
-    escaped, and yield without mutating DOM or ledger state when main-thread
-    `scrollTop` already shows unobserved non-clamp upward travel),
-    arrival-readback acceptance, and spring-tick trace sampling. Each spring
-    write carries its
-    same-tick bottom target; the post-write near-bottom update uses that
-    target and the authoritative write readback. RO-backed scrollers still
-    refresh geometry each tick, but no longer reread the same range and
-    position after writing.
-    It records the requested-to-readback quantization
-    error but does not render a second position. Controller content must
+  - Both virtualizers take a `VirtualizerScrollHost`. A controller-backed
+    surface passes `stick.virtualizerHost`. The adapter subscribes to writes
+    for the lifetime of that host. The ledger reports the landed offset and
+    write kind synchronously, so compensation computed before the next scroll
+    event already includes the latest glide step. A standalone list uses
+    `standaloneScrollHost` (`utils/scroll/list.ts`) and reads the landing
+    from the DOM. Its index corrections and layout shifts both compose
+    with native travel. The board and backlog keep the offset on data
+    changes. The pull request list holds the first position at the top
+    and the reading row elsewhere. Other static lists hold the reading row.
+- `utils/scroll/` owns intent and programmatic writes for each controlled
+  scroller.
+  - `index.svelte.ts` connects the controller, observer, spring and ledger.
+    `types.ts` defines the public operations. `reconnect.ts` owns recovery
+    after a disconnect and `devHook.ts` exposes `window.__stickState`.
+  - `resolver.ts` chooses a pin, a spring action or no change for a content
+    observation. For a virtualizer correction it chooses between shifting
+    the reading position and redirecting to the end.
+  - `chokepoint.ts` authorizes and reports writes. A spring frame carries
+    a sampled position, its target and the grid that produced it. A bottom
+    pin takes only a target. Both yield to reader escape and to upward
+    travel already visible on the main thread. A virtualizer target, an
+    explicit takeover and a content shift each have their own operation.
+    Trace labels identify the caller.
+  - `ledger.ts` owns the position and shift accounting described below.
+    `grid.ts` owns calibration and DOM writes. Relative steps compose with
+    native movement still in flight. Only a bottom claim, an overlay drag
+    and calibration of the private scroller can place an absolute position.
+    `position.ts` samples the trajectory once. Each frame encodes the
+    difference between the accepted positions in grid units. Rounding
+    a fractional delta again in the compositor can change what the reader
+    sees even when every JavaScript readback matches the intended position.
+
+    Controller content must
     not carry authored `will-change`, `translate`, or `rotate` state.
     A permanent content layer caused stale WebView2 pixels while state,
     DOM, and input remained live (bug-report-20260823T224631Z). Earlier
@@ -132,7 +106,7 @@ scroll controller (`utils/scroll/`).
     compositor ownership in WebView2.
   - `intent.ts` is the synchronous event-sourced intent machine: wheel/scroll/
     pointer/key/touch listeners, nested-scroller gesture sessions, escape and
-    re-stick, restore-snap consent, `OverlayScrollbar` drag integration, and
+    re-stick, restore ownership, `OverlayScrollbar` drag integration, and
     `readerScrollActive` quiet-work gating. Intent is never geometry-inferred.
     Its target-capture scroll listener reads the event-time `scrollTop` once,
     records that observation on the native event, and classifies it through
@@ -171,10 +145,22 @@ scroll controller (`utils/scroll/`).
     private scroller, cached per document and invalidated by resize or DPR
     change. The reader's scroller never moves for calibration. DPR alone is
     not a scroll grid: a 2x display at 125% browser zoom can accept 0.8 CSS px
-    increments. Flooring engines receive interior requests centered in their
-    acceptance interval; target writes stay exact. Unexpected readbacks,
+    increments. The grid encodes interior samples for the measured
+    acceptance interval and requests endpoints exactly. Unexpected readbacks,
     clamping, and scale changes discard incompatible position residual.
     Retargeting preserves compatible residual and acceleration.
+
+    A relative write has two rounding steps on macOS WKWebView. At the
+    shell's default page scale, the DOM floors the position but the native
+    scrolling tree rounds the requested delta independently. A request of
+    101.5 from 100 reads back 101 while the layer moves to 102. Repeating
+    that extra pixel changes the displayed velocity without changing the
+    spring trace. When calibration confirms whole CSS pixel flooring in
+    both directions, the grid sends the accepted integer delta for
+    follow, virtualizer placement and compensation. Shifts retain the
+    unsent fraction. Other grids keep their measured precision. Relative
+    writes preserve trackpad travel already on the tree while JavaScript
+    is still processing the frame.
 
     The motion step allocates nothing and adds no DOM measurements. Cadence
     estimation remains diagnostic only. At 60 CSS px/s on a one-CSS-pixel
@@ -222,12 +208,10 @@ scroll controller (`utils/scroll/`).
     next frame, and cancellation remains per callback. Do not replace this
     with one native rAF loop per pane or reorder the phases without a traced
     active multi-pane A/B and the Chromium phase-order test.
-  - `observers.ts` is the content-geometry delivery pipeline and the warm-up
-    (quiescence) gate. Two sources feed the one pipeline: engine-sourced
-    samples in chat (`externalContentGeometry`), a contentEl ResizeObserver
-    everywhere else (the activity run's nested controller). Each delivery is
-    gathered here, decided by the resolver, and applied through the
-    controller's chokepoint, so "a content delivery" reads in one place.
+  - `observers.ts` owns content measurement and the warm-up gate. For an
+    ordinary element, one ResizeObserver watches content and viewport
+    together. A joint resize samples the range once and makes one follow
+    decision. List samples use the same resolver and write path.
 - The MessageTimeline scroll-session modules (extracted siblings in
   `components/chat/`; MessageTimeline keeps the thin `$effect` bodies
   that call into them):
@@ -241,8 +225,8 @@ scroll controller (`utils/scroll/`).
     persistence adapter (`utils/virtual/priorsStorage.ts`) at module
     scope.
   - `timelinePaging.ts` owns load-older/load-newer gates and handlers.
-  - `timelineWindowAnchor.svelte.ts` owns prune-shift anchoring when the
-    live window drops rows off the top.
+  - `timelineWindowAnchor.svelte.ts` protects visible rows during a cut and
+    holds the lower edge across activity-run layout changes.
   - `timelineRowProjection.svelte.ts` owns the node-derivation pipeline:
     structural grouping (subagent/wait/read groups), the reveal gate
     (`revealedNodes`), rail classification, and response-pill duration.
@@ -255,8 +239,7 @@ scroll controller (`utils/scroll/`).
     timeline's deferred structural work. Its passes: the recent-window
     prune retry, the activity-run auto-collapse releases, and the
     row-UI prune. Geometry-mutating passes run only while no glide is
-    running or armed, at most one per callback. Design rationale:
-    [`scroll-arbitration-plan.md`](scroll-arbitration-plan.md).
+    running or armed, at most one per callback.
     Its activity-run pass additionally uses
     `timelineVisibilityGeometry.ts`: a hidden document makes cached
     virtualizer geometry ineligible to prove an off-screen fold until the
@@ -291,10 +274,6 @@ scroll controller (`utils/scroll/`).
   consumer reads data through it, they all re-read the slot.
 - `threadScrollSnapshots.ts` owns semantic per-thread scroll snapshots:
   `{ kind: 'bottom' }` or `{ kind: 'anchor', itemId, offsetTop }`.
-
-Do not add another owner for any of those responsibilities. In
-particular, a new programmatic write path either goes through a resolver
-decision and the `writeScrollTop` chokepoint, or it doesn't go in.
 
 ## Thread Switch
 
@@ -333,25 +312,21 @@ tail (`hasMoreNewer`), scrolling near the bottom pages forward through
 `pane.loadNewer()`, with the "Load newer / Jump to latest" control as the
 fallback.
 
-The older probe fires from two sources. The scroll callback probes on
-every offset while the scroller is long enough for the top and bottom
-zones to be disjoint (`autoLoadZonesDisjoint`); in a shorter window, where
-an offset alone cannot say which edge the reader is heading for (a window
-of collapsed runs: soak incident 2026-08-25, where any scroll event fired
-`loadOlder` under a bottom-held live tail), only a decreasing offset
-probes. An upward gesture (wheel up, ArrowUp/PageUp/Home, a touch drag
-down the screen) probes directly through `probeOlderOnUpwardGesture`,
-regardless of geometry: at scrollTop 0 no scroll event exists to carry
-the probe, and the short-window case is exactly where history matters.
-The newer probe keeps the geometry gate; the jump-to-latest control is its
-fallback.
+The controller sends native travel and overlay drags to
+`timelinePaging.readerMove`. An authored placement, spring step or layout
+shift updates the virtualizer, snapshot and navigation rail without
+requesting history. Upward gestures also probe the older edge directly
+through `readerGesture`, including at the top where scrolling is clamped.
+When the prefetch zones overlap, only upward travel or an upward gesture
+can load older history. The newer probe requires disjoint zones.
 
 Both auto-load triggers share one direction-agnostic gate
 (`createAutoLoadGate` in `timelineScroll.ts`). It is gesture-armed:
-`disarm()` after every load that was not refused, re-armed only by a real
-wheel/touchmove/keydown (the post-load `shift` compensation is a
-programmatic scroll and must not re-arm) plus a 350ms cooldown fallback.
-`shouldLoad` only admits. The window owns the progress guard: each edge
+a completed load disarms the edge until a reader gesture or the 350ms
+cooldown expires. A compensation never arms it. The gate checks the clock
+when probed and belongs to the current thread. Loading either edge leaves
+scroll ownership intact. Only an explicit jump can request a new landing
+when its response arrives. The window owns the progress guard: each edge
 has a stalled flag (`olderStalled` / `newerStalled` on
 `threadTimelineWindow`). A page load at that edge (auto-load, the viewport
 fill, the Load older and Load newer buttons, an agent digest's boundary)
@@ -411,6 +386,10 @@ the review pane's collapse/expand, not just same-length reorders.
 
 ## Load Paging (keyed mutation inference)
 
+Fetching a page leaves scroll ownership unchanged. While a request is
+pending, a following timeline still tracks growth at the tail. A reader
+in history keeps their anchor as rows arrive.
+
 `loadOlder` grows the window at the head and, past
 `ACTIVE_TIMELINE_WINDOW_MAX_ITEMS`, cuts the tail in the same commit
 (`hasMoreNewer` offers it back). `loadNewer` mirrors this: it grows the
@@ -428,20 +407,20 @@ mutation. Callers cannot label a mutation or leave a mode bit armed.
 
 On a pure **head** change `applyLength` splices the size store at the head
 (`spliceHead`) and reports a `head-splice` compensation whose target keeps
-the viewport stationary. On a pure **tail** change it does neither.
-Until head-inserted rows have measured, the virtualizer also holds the
-retained row that spanned the viewport top, correcting through further
-`head-splice` compensations. The hold is valid only against the position
-it was taken at. Scroll input ends it, and so does any authored write that
-moves the viewport other than onto the compensation being delivered (a
-bottom pin, a restore, a navigation, a redirected compensation, a glide of
-sub-pixel frames); a later correction would otherwise pull the viewport
-back from where its owner put it. The same takeover drops a compensation
-still queued for the next flush, because the owner placed the viewport
-against the change that compensation describes. Coverage: the "head-splice
-hold and authored writes" and "scrollToIndex" describes in
-`timelineVirtualizer.browser.test.ts`, and `timeline-return-pinned.spec.ts`
-for the cached-thread return that pins over a fill's head splice.
+the viewport stationary. The header and the splice contribute to the same
+displacement when a page removes the Load older button. A header-only
+resize leaves a reader inside the header in place. A pure **tail** change
+does not shift the reading row.
+
+While the new rows measure, the virtualizer keeps the retained row that
+spanned the viewport top in place. A `shift` preserves this anchor. Reader
+travel, placement and spring frames end it. A pending shift survives a
+spring frame because the layout change still needs to land. A placement
+or overlay scrollbar move chooses a position in the new layout and clears
+the pending shift, even if the offset stays the same. See "head-splice
+hold and authored writes" and "scrollToIndex" in
+`timelineVirtualizer.browser.test.ts` and the cached-thread return in
+`timeline-return-pinned.spec.ts`.
 
 A combined head-and-tail page replacement uses `applyKeyedReorder`, which
 carries every surviving measurement by key and anchors the nearest surviving
@@ -504,10 +483,9 @@ scheduler's `viewport-fill` pass (`timelinePaging.ts#maybeFillViewport`)
 pages one section per pass, older first, until the window is taller
 than `clientHeight + 2 × AUTO_LOAD_OFFSET_PX`, there is nothing more to
 page, or the window holds `ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS` rows.
-It decides only once every mounted row has measured (the content-geometry
-sample's `windowMeasured`): a load pauses auto-scroll, so a fill started
-on estimates would leave a pinned reader where the estimates put the
-bottom while the rows measure taller under it.
+It waits for the content-geometry sample's `windowMeasured` so estimates
+do not trigger unnecessary pages. Fetching never suspends follow. A resize
+or a new stream chunk can arrive before the page.
 
 A mounted timeline normally defers the
 cut to visual quiet because reconciling hundreds of rows is still expensive
@@ -544,112 +522,39 @@ the agent pane.
 
 ## Run Height Changes
 
-A deliberate change to a run's height goes through
-`PaneScrollController.preserveViewportBottom` (`timelineWindowAnchor.svelte.ts`,
-the same module as the prune transaction, reached via
-`withViewportBottomHeld`). Today that is every activity-run collapse or
-expand: the ones the reader asked for (a run toggle)
-and the auto-collapse gate's batched off-screen releases. The hold is not a
-call-site convention. It lives inside the registry's own mutators
-(`ThreadActivityRuns.setCollapsed` /
-`releaseOpenedLive`), so a new caller cannot forget it and must not wrap a
-hold of its own. The one hold-free write is `expandForReveal`, reachable
-only through `revealActivityRunItem`: the jump owns the viewport, and a
-hold's bottom restore would write a position the jump replaces one flush
-later. Holds and navigations have separate lifetimes in the restore session
-(`timelineRestore.svelte.ts`): a hold never cancels a navigation, and a
-navigation ends every hold when it writes. The verb can only expand, so the
-hold-free path cannot be borrowed for a collapse. The releases are
-not reader-requested (the gate fires precisely because the reader is
-provably elsewhere), and they ride the same pause-lease transaction with
-takeover `'yield'` (reader-asked toggles keep the default `'claim'`). When
-the reader is holding the bottom, the yielded `requestBottom` hands off to
-any armed or active spring instead of writing a bottom that already contains
-a newly appended row. When the reader is NOT holding the bottom (escaped or
-reading older history), an unasked `'yield'` transaction uses `'engine'`
-mode: it skips tail-anchor capture and issues no absolute `scrollToIndex`,
-leaving offscreen above-viewport shrinks to `TimelineVirtualizer`'s relative
-engine compensation (`writeShift`). Reader-asked `'claim'` toggles still
-hold the bottom edge via `captureTimelineTailAnchor` + `scrollToIndex(align: 'end')`.
-One caveat follows from being unasked: the
-gate runs as a 'quiet' pass of the quiet scheduler (`timelineQuietWork.ts`),
-so it never fires while `autoScrollInFlight()` reports a glide running or
-armed. The transaction shares the prune's shape (capture intent, pause the
-spring, run the change, restore after the flush) and differs in which edge
-it holds:
+`ThreadActivityRuns.setCollapsed` and `releaseOpenedLive` bracket the
+mutation with `withViewportBottomHeld`. The source determines the work.
 
-- **The prune holds the TOP.** Rows vanish from an edge nobody is looking at,
-  so the first visible row keeps its offset and the change is absorbed below.
-- **A toggle holds the BOTTOM** (`captureTimelineTailAnchor`, restored with
-  `scrollToIndex(align: 'end')`). The change is absorbed ABOVE the viewport:
-  an expanded run reveals itself over the rows the reader is already reading
-  instead of shoving them down the page, and collapsing gives the height back
-  the same way. Holding a row above the change is what makes a toggle "open
-  downward", which is the wrong direction for something they clicked.
+- A reader toggle holds the viewport's lower edge. A following pane
+  re-pins to the new end. A reader in history keeps the last visible row
+  at its current distance from the bottom (`captureTimelineTailAnchor`).
+  Expansion spends the scrollback above the viewport first.
+- Automatic releases run during visual quiet. A following pane yields to
+  an armed or active glide. While reading, ordinary relative engine
+  compensation absorbs the offscreen change.
+- `expandForReveal` belongs to an explicit jump. The jump sets its own
+  destination and needs no hold.
 
-The `pauseAutoScroll` half is not incidental. Without it an expand while
-bottom-pinned reaches the controller as content growth and springs across the
-whole delta, which for a collapse-all is most of the conversation, animated. Under the
-transaction the sticky branch instantly re-pins the new bottom, so there is
-nothing left to animate.
+`timelineWindowAnchor.svelte.ts` pauses automatic writes through the DOM
+flush and fresh measurement of the affected mounted runs. The virtualizer
+reports when those measurements and their corrections have landed, including
+unchanged heights. A newer hold, reader input, a navigation landing, a switch
+or teardown aborts the wait. A hold cannot cancel a navigation. A re-pin
+can only continue existing follow and yields to visible upward travel, even
+if the input event has yet to arrive.
 
-Both restores rely on `scrollToIndex` converging: the target is recomputed as
-measurements land, so one `tick()` is enough to schedule a restore whose rows
-have not been measured yet. The navigation holds its destination by row KEY
-and re-resolves the index on every pass: the data can change inside its
-settle window (the viewport fill's load-older prepending a page, a subtree
-hydrating), and an absolute index would re-fire onto whichever row then sat at
-it, a page above the target (the rail's "latest" jump landing rows early,
-bug-report-20260918T143935Z; regression: the prepend-mid-convergence test in
-`timelineVirtualizer.browser.test.ts`). A destination the data dropped ends
-the navigation. Each pass renews a settle window of 150ms followed by two
-rendered frames: the measurement a pass's write causes lands in the first
-frame rendered after it, and a main thread too busy to render for 150ms
-otherwise ended the navigation before that measurement moved its destination
-(regression: the settle-floor test in `timelineVirtualizer.browser.test.ts`).
-The pending navigation outlives the transaction by these windows, so it
-carries a takeover guard: a pass only
-continues while the viewport still sits where the navigation's own writes (and
-compensations delivered on its behalf, and the browser's clamp when the
-content under it shrinks) left it. Each pass reads where its write landed
-back from the scroller and clamps expectations to the scroller's range, not
-the engine's: content after the rows (chat's "Load newer messages" footer)
-keeps a position the engine would call out of range. A write the browser
-clamped short, because the DOM did not hold the rows the engine planned yet,
-is written again on the next pass (regression: the "browser scroll range"
-tests in `timelineVirtualizer.browser.test.ts`). Anything else moving the viewport (a
-reader gesture, the spring's next glide) cancels it, because a stale
-absolute target re-fired over new motion is a visible yank (the
-release-then-glide "snaps mid-animation" bug; regression:
-`timelineVirtualizer.browser.test.ts` takeover tests,
-`activityRunAutoCollapse.browser.test.ts` glide-yank test). The takeover
-guard cannot see growth the navigation itself keeps chasing, so align-end
-convergence also excludes the DESTINATION row's own growth: once a pass has
-written against a measured destination, size gained past that baseline is
-subtracted from later targets. An align-end target decomposes as
-offset + size − viewport, and only the offset half (a fold's RO landing
-above, an estimate correcting) is the navigation's to hold. The size half
-growing is live content; chasing it re-fired the navigation as instant
-writes when streaming resumed inside the settle window of an auto-collapse
-bottom restore (bug-report-20260731T211929Z; regression:
-`appendAfterQuiet.browser.test.ts`, the settle-window test).
+`scrollToIndex` converges by row key. Each pass resolves the current index
+and records the offset the browser accepted. A prepend can change the index
+and a footer can extend the range beyond the rows. Subsequent measurements
+correct the destination only while the reader, another navigation or the
+spring has yet to move on. A removed key ends the request. The settle
+window includes two rendered frames after 150ms so busy frames can still
+deliver measurements.
 
-The same holds for a target past the end of the rows, at any alignment. The
-engine clamps it to that end, so it moves when the rows from the destination
-on grow. While one of those rows is an estimate, that movement is the
-correction the passes exist for. Once all are measured it is live content (a
-log's next line, a row appended): the first pass that finds the clamped
-target over a fully measured tail records the height from the destination's
-top to the end, and growth past it is kept out of the clamp. A view that
-landed at the end of a short list stays there until its owner moves it
-(regression: the "list's end stopped short" tests in
-`timelineVirtualizer.browser.test.ts`, the grown-log test in
-`reviewCILogFind.browser.test.ts`).
-
-**Bounded by the scrollback that exists.** Opening upward spends `scrollTop`,
-and a run near the top of a thread may not have enough. The write clamps at 0
-and the remainder falls downward. Inherent (nothing scrolls above the first
-row), not a fallback path.
+Once the destination is measured, align-end convergence corrects its offset
+and excludes subsequent growth of the row itself. For a target clamped to
+the list end, the same rule applies to the measured tail. A new log line or
+a resumed stream then belongs to the surface's follow policy.
 
 ## Warm-Up And Restore
 
@@ -658,100 +563,35 @@ corrects them as the per-row ResizeObserver fires. On long threads that
 correction can shift the viewport by hundreds of pixels, so chat hides
 `contentEl` while `!stick.isWarm`.
 
-Warm-up stays closed until a content ResizeObserver event has fired and
-then gone quiet for `QUIET_MS`, or until `FAILSAFE_MS` elapses. The quiet
-timer is gated on ResizeObserver evidence; do not replace it with a plain
-wall-clock delay.
+The warm-up deadline (`FAILSAFE_MS`) belongs to the surface. A mounted
+list owns its measurements and quiet timer. Replacing a list discards
+that evidence and keeps the deadline. Before the deadline, reveal
+requires a geometry sample from the current source.
 
-A consumer that knows its async typesetting (the markdown renderer's
-katex/mermaid) has settled can pass `quietContextSignal` to shorten
-the quiet window to `SETTLED_QUIET_MS` (~one frame). That shortcut is
-itself gated on **geometry stability**: `quietContextSignal` is blind to
-the engine's estimate→measure cascade, which grows `scrollHeight` over a
-series of contentRO fires spaced wider than `SETTLED_QUIET_MS`. Revealing
-on the short window mid-cascade shows the surface land right, flicker as
-the cascade finishes, then land right again. That is the idle-thread
-flicker. So
-the controller only takes the short window when the latest contentRO
-height delta is `≤ WARMUP_SETTLE_EPSILON_PX`; a larger delta (or the
-first fire, which has no baseline) holds the conservative `QUIET_MS`
-window, which each cascade fire resets so it closes only once the cascade
-goes quiet. A height delta of exactly `0` (a width-only / padding-var
-reflow) carries no new height information, so the gate keeps the prior
-magnitude rather than reading it as "settled". Otherwise a reflow firing
-in the gap between two cascade steps would trip the short window early
-(the cold-boot residual, where steps are far apart and font/layout
-reflows fire in the gaps). Reveal tracks `scrollHeight` stability, never a
-guess at how long the cascade takes. This lengthens the hidden window for
-genuinely cascading threads (the ones that would have flickered) by the
-minimum needed; `FAILSAFE_MS` still caps the worst case.
+MessageTimeline supplies `anyMarkdownSettledSinceArm ||
+mountedMarkdownCount === 0` as `quietContextSignal`. Mounting the first
+markdown row withdraws the absence signal. A false signal cancels the
+quiet timer and holds reveal until the signal changes or the deadline
+expires. Without a signal, measured geometry can settle on its own.
 
-The signal MessageTimeline supplies is composed:
-`anyMarkdownSettledSinceArm || mountedMarkdownCount === 0`. The second
-term is **settled-by-absence**: a mounted window containing zero
-`ChatMarkdown` rows (all tool output / terminals / images) has no async
-typesetting coming, so it must not sit behind the conservative window
-until the failsafe. Presence is a live count registered through
-`CHAT_MARKDOWN_PRESENCE_CONTEXT`, which makes the signal *withdrawable*:
-a markdown row mounting after the quiet timer armed flips the signal
-back to falsy, and `notifyQuietContextSignalChanged` then DISARMS the
-armed timer. The settled-by-absence license is gone, and only an earned
-settle (or the failsafe) may open the gate.
+- When every mounted row has been measured and the largest first
+  correction fits `WARMUP_SETTLE_EPSILON_PX`, reveal immediately. Stored
+  row measurements (`utils/virtual/priorsStorage.ts`) let a revisited
+  window meet this condition on its first measured pass.
+- Otherwise each sample restarts `QUIET_MS`. With a settled signal, a
+  small nonzero height correction earns `SETTLED_QUIET_MS`. A first sample
+  or a larger correction uses the full interval. A width-only update
+  keeps the interval selected by the last height change.
 
-The geometry gate only ever masks the cascade. It cannot prevent it,
-because the cascade settles in bursts spaced wider than any safe quiet
-window (trace `bug-report-20260622T225817Z`: a final +200–500px burst
-landed ~160ms after reveal, longer than even `QUIET_MS`). For a
-**revisited** thread the cascade is instead *eliminated*: the engine's
-row estimate resolves each unmeasured row from the previous visit's
-persisted measurement (the priors replay, described in "Row And Payload
-State" below), so the surface mounts at its final height. Chat's
-engine-sourced geometry samples carry the per-row settle evidence that
-proves it (every mounted row measured, all within
-`WARMUP_SETTLE_EPSILON_PX` of their estimates), and the warm gate then
-reveals **immediately**
-(`markWarm('settled')`), skipping the quiet wait entirely, once the
-markdown-settled signal also confirms no late typesetting wave is
-coming. A cold mount's corrections are tens-to-hundreds of px, so it can
-never fast-path; late async growth (mermaid, images) lands as a
-correction and holds the gate exactly as before. Priors are per-row and
-persist past a restart (`utils/virtual/priorsStorage.ts`), so the
-"revisited" case above now also covers a thread reopened after a fresh
-app boot, not just a same-session thread switch. The boot window only
-needs to be a suffix of a previously-captured, possibly much larger,
-window (see priors.ts's header for why the per-row key makes that
-robust to window-composition changes). The geometry gate therefore
-guards only a **genuine first-ever** visit to a thread, or rows whose
-content changed since their last capture (a per-row signature miss).
-Those are the cases where no valid prior exists and the estimate→measure
-cascade is unavoidable, and the gate is best-effort there. Both defenses coexist: priors
-remove the cascade when they can, the gate hides it when they can't.
+`beginRestore()` resets the outgoing geometry and arms warm-up before paint.
+Once verification completes, `finishRestore('bottom')` places the end and
+reopens measurement warm-up only if the restore still owns the viewport.
+A saved anchor instead navigates to its row. Composer and viewport changes
+arrive through the ordinary geometry path, including after the first frame.
 
-On thread switch, `MessageTimeline` must call `stick.armWarmup()` from
-`$effect.pre` so `isWarm=false` before the new DOM paints. The restore
-effect then calls `stick.forceStick({ reason: 'restore' })` and schedules
-one rAF `observe('content')` settle pass for late composer padding, row
-measurement, or Streamdown layout changes. The rAF pass is escape-aware.
-
-**That arm does not survive a fetch.** On the cache-miss path the pane
-sits EMPTY for the whole `ListThreadSliceAround` round trip, and an empty
-mount window is still a content-geometry delivery. The virtualizer
-reports `totalSize` 0, which arms the quiet timer exactly as a real
-cascade fire would, and the gate opens ~`QUIET_MS` in, against nothing.
-(The gate's own "arm the quiet timer only on geometry evidence" rule
-covers *no source yet*, not *no content yet*; under the RO-backed source
-the two coincided, because an unmounted `contentEl` has no observer.) So
-the rows that arrive 100–300ms later would mount through an open gate and
-run their estimate cascade in front of the reader.
-
-The **initial-slice re-arm** closes it again: `applyInitialSlice`'s call
-site in `threadPaneScroll.svelte.ts` (`armInitialSliceWarmup`) calls
-`PaneScrollController.armWarmup` synchronously with the item mutation
-(strictly before the flush that mounts those rows, the same ordering
-contract `markStructuralContentPending` carries), so the hide covers the
-mount from its first paint to the quiet edge, and `FAILSAFE_MS` still
-bounds it. Scope is exact, and each exclusion is a blank flash avoided
-rather than a missing case:
+An empty window can settle while `ListThreadSliceAround` is in flight.
+`armInitialSliceWarmup` in `threadPaneScroll.svelte.ts` re-arms the gate
+synchronously with `applyInitialSlice`, before the new rows mount.
 
 - **Initial slice only.** Streaming appends, reveal-gate releases, and
   load-older/newer pages mount against content the reader is already
@@ -779,14 +619,9 @@ A multi-read window is not attested by the initial sync stamp; subsequent
 sync verifies its held-window digest. A `fresh` answer keeps the painted
 window without additional reads.
 
-The chat adapter maps it to `armWarmupWithReset`, not the bare controller
-call: the incoming rows' markdown has not typeset yet, so the
-settled-since-arm latch has to start the cycle false or the shortened
-quiet window would open on a stale settle.
-
-Same-thread reloads must watch `pane.switchGeneration`, not just
-`pane.threadId`, because revert/reload can replace items without changing
-the thread id.
+`onWarmupArmed` clears the timeline's typesetting evidence for each
+measurement cycle. A same-thread reload changes `pane.switchGeneration`
+and starts a new restore even when `pane.threadId` stays the same.
 
 The controller also exposes `warmReason` alongside `isWarm`: which of
 `'quiet'` / `'failsafe'` / `'settled'` / `'skip'` last opened the gate, or
@@ -814,147 +649,79 @@ any other scrolling key. A key that scrolls is attributed like a wheel
 (see "Nested Scrollers And Gesture Attribution"): one a nested box or the
 editor consumes is neither escape nor down intent.
 
-Down input (wheel, key, touch) is the only consent path for re-sticking
-after escape, and it re-sticks on arrival, not proximity
-(`restickFromUserInput` traces the `ArrivalProof` that justified it). Two
-distinct quantities track a live down gesture: requested travel
-(`downGestureRequestedPx`, never spent; for touch, the finger's drag
-distance) sets how close it must land, while the landing budget
-(`downLandingTravelPx`, spent as scroll events land) bounds how far a late
-scroll may move after the 250 ms window. A gesture whose requested travel
-exceeds `AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance
-(rounding, OS acceleration, a bottom that moved); a smaller one must reach
-the bottom clamp (`bottomClampTolerancePx`: `LEDGER_CLAMP_TOLERANCE_PX` plus
-the engine's readback epsilon), so a reader who scrolled a few pixels up is
-not pulled back by a trackpad rebound. The tolerance is fixed when the scroll
-event arrives, before the landing spends the gesture's landing budget. A native
-scrollbar drag records no travel; dragging the thumb to the end is the
-request, so it keeps the full tolerance. A down input while the scroller
-already sits at the clamp re-sticks at once (because it produces no scroll
-event), except when an upward input from the clamp has uncommitted upward
-travel not yet offset or settled by a scroll event, preventing a same-frame
-trackpad micro-rebound from undoing escape before the compositor commits. A
-down gesture made while escaped stays pending until its scroll lands, with no
-clock. A gesture with a known scroll distance carries that distance as its
-landing budget, because a smooth scroll lands over several events: a wheel its `deltaY` in
-pixels (line and page modes converted by `wheelDeltaPx`; a second wheel
-adds to it), PageDown or Space the scroller's `clientHeight`, End no limit.
-Each unambiguous non-authored scroll event spends what it moved (under a pixel
-left counts as spent: a fractional delta's rounding); one that lands at the
-bottom (within the gesture's landing tolerance) while travel remains re-sticks
-synchronously however late a loaded host delivers it. Spending the travel, an
-upward event, a native clamp, or an event that moves further than the travel
-left plus the epsilon ends the late-landing gesture, so a later scroll with no
-input of its own (find-in-page, focus, an anchor) after the 250 ms recent
-down-intent window expires does not re-stick (inside the live 250 ms window,
-downward motion reaching the true bottom still re-sticks by design to
-accommodate OS/browser scroll acceleration; see
-[`scroll-contracts.md`](scroll-contracts.md) C5). Coordinate-frame
-shifts (`kind === 'shift'`) are authored by `ledger.ts`: they spend nothing,
-translate `downIntentShownEnd` by the shift delta, and never trigger a landing.
-Absolute placements (`kind === 'place'`) clear `downIntentShownEnd` and end an
-End. An arrow key or touch fling has no known scroll distance, so its landing
-budget is unbounded on its first unambiguous scroll event (for touch, the
-finger's drag distance still sets `downGestureRequestedPx`). An upward escape, a re-stick, or a
-detach also ends the pending gesture. Motion that continues a gesture past its
-first scroll event re-sticks through the 250 ms recent down-intent window,
-which each further downward user scroll renews. Scroll classification in
-`intent.ts` is strictly synchronous on the `scroll` event (no deferred timer
-and no resize-correlation window). `attach` is untracked: consumers attach from
-an effect whose teardown detaches, and a subscription to the controller's
-near-bottom state would re-run that effect at the bottom and drop the pending
-gesture.
+After escape, downward reader input can resume follow on arrival. A
+gesture longer than `AUTO_FOLLOW_BOTTOM_EPSILON_PX` can land within that
+band. A shorter gesture must reach the browser clamp, so trackpad recoil
+cannot undo an escape a few pixels from the end. Down input at the clamp
+produces no scroll event and counts immediately once it offsets any
+upward input still waiting for its first scroll.
 
-A down input also records the bottom target it aims at
-(`downIntentShownEnd`). The browser clamps a gesture to the end that stood
-when it computed the gesture, so a wheel or an End key's smooth scroll lands
-on that end even when rows mounting at the tail measure taller and move the
-bottom first. Landing on it, within the gesture's landing tolerance and by
-the reader's own movement, re-sticks, and the view then follows to the
-moved bottom through the pinned-growth path (`notifyLiveContentMaybeGrew`).
-The aimed end lives as long as the recent window or a pending landing does,
-so a gesture's late landing on it re-sticks too. Authored coordinate-frame shifts translate
-`downIntentShownEnd` rather than arriving on it; a later input re-aims; a
-position past the aimed end is not arrival.
+`intent.ts` records the requested distance for that tolerance separately
+from `downLanding`, the travel still expected from native scrolling.
+The 250 ms recent-input window accommodates acceleration. Each additional
+downward movement in that window renews it. A delayed event can still
+complete a pending landing after the window closes.
 
-A selection drag pauses the spring in place and escapes on the scroll
-events it causes (`isSelectingInside`: the primary button is held AND the
-selection's range shares ancestry with the scroller; a collapsed caret
-counts, matching the upstream port). The button half is READ from
-`event.buttons` on the pointer stream, never latched from a
-mousedown/mouseup pair: a native drag-and-drop (pane title handle,
-sidebar row, browser tab) fires mousedown and then no mouseup or click,
-and the latched version stayed "held" until the next click, so every
-spring in the app re-armed without writing while `isAtBottom` stayed true
-and no jump button appeared (bug-report-20260903T221457Z). `dragstart`
-and window `blur` clear it synchronously; `pointermove` resyncs. Touch is
-excluded (a finger is a scroll or a tap). The real-browser proof that a
-drag swallows the release lives in
-`scroll/selectionTracking.browser.test.ts`.
-A `dragstart` inside the scroller from anything but an explicit
-`draggable="true"` element is canceled (`handleDragStart`): pressing on
-already-selected timeline text and moving would otherwise start a native
-drag session the app has no drop target for, and the browser process owns
-that session once it begins. The veto keeps the button state held, read
-from the event's own bitmask, since the pointer stays with the page.
-Paused frames still advance the spring's clock without advancing its motion.
-Releasing selection must not integrate the pause or classify it as a browser
-stall (`spring.test.ts`). Escape remains a synchronous controller fact;
-reactive consumers subscribe through its revision. Svelte teardown can read
-previous rune values, so persisting an escape from a reactive boolean alone
-loses same-batch input (`intentSnapshot.svelte.test.ts`).
+- Wheel and page inputs provide a pixel distance. Each downward movement
+  spends that distance. Less than one pixel left counts as spent.
+- Arrow and touch inputs allow one unbounded event. The finger's drag
+  distance still determines touch tolerance.
+- End can span multiple events without a distance limit. A placement or
+  follow write ends it. Upward motion and browser shrink clamps cancel
+  pending landings.
+- A native scrollbar drag can land anywhere in the full arrival band.
+  A thumb release targeting the scroller can precede its last scroll.
+  That movement belongs to the drag within the same session gap as touch
+  and wheel. Cancellation, window blur and release elsewhere end the drag
+  immediately.
 
-Programmatic scrolls go through the controller:
+Rows can grow while the gesture is in flight. The same input sample
+records the end the browser showed when the reader aimed at it. A pending
+landing there also counts and the controller follows the new end.
+Coordinate shifts translate this target without spending travel.
+A placement clears it. See [contract C5](scroll-contracts.md).
 
-- `forceStick({ reason: 'user' })` for explicit bottom-follow.
-- `armRestoreSnap()` (sets the defensive escape, then arms consent)
-  followed by `forceStick({ reason: 'restore' })` for thread
-  restore. While the consent is armed, `restorePending` reports true;
-  `isAtBottom` keeps its honest meaning. The chip predicate is
-  `!restorePending && !isAtBottom` (chat also ors in `hasMoreNewer`),
-  so the chip stays down until the restore lands or a gesture clears the
-  consent: the escape in that window is the controller's guard, not
-  reader intent. Every bail path out of a restore transaction must
-  consume the consent, through the restore itself or
-  `clearRestoreConsent()`.
-- `markAtBottom()` for empty-timeline restore without writing scrollTop.
-- `markEscaped()` for reader-asked navigation away from the bottom (a
-  jump to an item, the anchor restore of a position the reader left).
-  Loads, fills and restores never write intent: a prepend under a
-  following reader leaves them following, and an escape asserted there
-  is saved into the thread snapshot and replayed on every later visit.
-- `requestBottom({ takeover })` for every out-of-band "put the reader at
-  the bottom" placement: transaction restores
-  (`timelineWindowAnchor.svelte.ts`), the pause-release re-pin, and the
-  host-layout re-pin. The takeover is the arbitration rule that replaced
-  those callers' pairwise stand-down guards: `'claim'` (the reader asked,
-  as in a disclosure click) cancels any bottom-follow program and places
-  instantly, because user intent always may retarget the viewport;
-  `'yield'` (the system asked) hands the trip to an engaged program (a
-  glide running or a structural-append arm holding one ready, exactly
-  `autoScrollInFlight()`) and writes nothing, because a one-shot
-  absolute write landing mid-glide collapses an animation the reader is
-  watching into a snap. The escape rule lives inside the API, not in
-  caller discipline: a `'yield'` while `escapedFromLock` writes nothing
-  at all, and a `'claim'` ends the escape (user intent re-establishing
-  bottom follow, with `markAtBottom`'s intent-state sweep.
-  `forceStick` routes its own cancel-and-place through this same claim
-  path). Virtualized surfaces pass a `write` callback
-  (`scrollToIndex(last, {align:'end'})` + `markAtBottom()`) so
-  placement converges through the engine; beyond escape,
-  `requestBottom` presumes bottom intent, so callers gate on their own
-  "was the reader holding the bottom" predicate first.
-- `observe(kind)` for out-of-content geometry changes ('content',
-  'live-content', 'composer-geometry', 'host-layout').
-- `pauseAutoScroll()` for drag/resize leases.
+Selection pauses motion while the primary button is held and the
+selection intersects the scroller. The clock continues to advance. A
+scroll during selection escapes. Pointer events report the current
+`buttons` mask, and native drag start and blur clear it because a drag
+can consume the release outside the page. Explicitly draggable elements
+own their drags. A drag on selected transcript text stays in the page.
 
-The virtualizer's own imperative scrolls route through the same
-chokepoint: `listRef.scrollToIndex(...)` computes the target in the
-engine and performs the write via the controller's `applyScrollTarget`
-(reached through `scrollHost={stick.virtualizerHost}`), so index scrolls are tagged
-and attributed like every other controller write, with no wrapper call at
-the call site. Engine compensation observations arrive through
-`applyEngineCompensation` (see **Engine Compensation Routing**).
+`intent.ts` owns one synchronous `owner`.
+
+- `following` permits automatic motion unless a pause is active. Pausing
+  keeps ownership. The final release reconciles the current end.
+- `reading` leaves placement to the reader. Only attributed arrival or a
+  new explicit destination can resume following.
+- `restoring` reserves the initial position until `finishRestore`, an
+  anchor landing or cancellation. Input and explicit navigation revoke
+  that reservation. The jump button stays hidden during restore.
+
+Templates subscribe to that same value. Teardown and callbacks see a change
+in the same event, including before Svelte flushes.
+
+A native scroll can precede its wheel event. The ledger can also see
+upward travel before the scroll event. Follow yields in either order.
+`UnclaimedTravel` in `readerInput.ts` retains the movement for the gesture
+session. A wheel attributed to the pane escapes synchronously. If the move
+was unclaimed, for example from focus, a deferred follow recomputes the
+current target at the end of the session. Movement alone never grants or
+revokes ownership. A browser clamp is a range change.
+
+Use the operation that owns the destination.
+
+- `jumpToBottom` opens a surface at the end or lands an explicit request.
+  `followReplacement` starts following a replacement whose tail is still
+  being rendered. `readAt` takes the reader to a row or position and
+  `stopFollowing` starts reading in place.
+- `repinBottom` preserves ownership across layout work. The virtualized
+  form takes the list, its last index and the source of the layout change.
+- `observe` reports geometry or content. `pauseAutoScroll` suspends ordinary
+  follow during a layout transaction. `preserveScrollAnchor` holds a
+  disclosure through its DOM flush.
+- `listRef.scrollToIndex` uses the host's `applyScrollTarget`. The engine
+  reports changes above the viewport separately through `onCompensation`.
 
 Every programmatic scroll write flows through `chokepoint.ts` into the single
 position ledger (`utils/scroll/ledger.ts`), which owns:
@@ -962,57 +729,30 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
 - `knownTop`: bounded content-coordinate position (`[0, maxScroll]`), keeping
   macOS elastic rubber-band overscroll (`< 0` or `> maxScroll`) out of content
   coordinates so bounce return never triggers a false clamp or reader move.
-- Pending FIFO `scrollBy` shifts (`unackedShifts`, O(1) bounded): coordinate
-  shifts (`writeShift`) use `scrollBy({ top, behavior: 'instant' })` so macOS
-  WKWebView preserves native ScrollingTree momentum during above-viewport
-  compensations. Autonomous follow writes (`writeFollow`) and virtualizer
-  target placements (`writePlacement` with `transport: 'relative'`) also step
-  via relative `scrollBy({ top, behavior: 'instant' })`
-  (`writeRelativeScrollTop`) from the raw `scrollTop` readback, while keeping
-  the same ledger commit semantics as absolute `writePlacement` (clearing
-  pending shifts so subsequent reader travel stays unambiguous and identical
-  to absolute writes on synchronous surfaces). `writeFollow` still checks live
-  `scrollTop` through the ledger classifier first and refuses without mutating
-  DOM or ledger state if unobserved non-clamp upward travel is already visible
-  on the main thread. Explicit reader/restore placements (`forceStick`,
-  `requestBottom`, `overlayScrollbar`) remain on absolute `scrollTop = value`,
-  selected at runtime from `SCROLL_WRITE_CALLER_META[caller].transport`. A
-  single non-mutating `resolvePendingEpoch` decoder is shared by `observe()`
-  and `liveTopForMutation()`, handling pre-commit drain events, partial prefix
-  commits (with or without coalesced motion), and full commits consistently.
+- Pending coordinate shifts. A shift carries the unspent fraction and
+  records applied movement in a bounded FIFO until the browser acknowledges
+  it. `observe()` and `liveTopForMutation()` use the same `resolvePendingEpoch`
+  decoder for partial and coalesced commits. A placement establishes a fresh
+  baseline and retires pending shifts. This distinction holds even though
+  both operations can issue a relative step.
 - Monotonic `clampSeq`, cumulative `totalClampDelta`, and `knownTopSeq`:
   `clampSeq` increments whenever the live DOM range shrinks beneath `knownTop`
   (`knownTop > maxScroll + 1` at the new `maxScroll`), so sentinel oscillation
-  recovery checks `clampSeq !== entrySeq`. `captureShiftMark()` returns an
-  opaque `ScrollShiftMark` (`{ clampDelta, knownTopSeq }`) that scopes negative
-  `writeShift` browser-clamp deductions to clamps witnessed strictly after that
-  compensation was queued and ensures a stale pre-scroll `knownTop` never
-  overrides a fresh `preTop` captured before the shrink.
-- External bottom target rounding: `Math.round(height) - Math.round(viewportHeight)`
-  matches CSSOM integer `scrollHeight - clientHeight` during read-free
-  streaming frames, and `spring.ts` verifies once against live DOM
-  (`targetScrollTop(true)`) at sentinel entry and final arrival so fractional
-  layouts never strand a 1px bottom gap on floor-on-write engines (WebKit).
+  recovery compares the entry sequence with the current one. A
+  `ScrollShiftMark` captures the pre-layout top, known position and
+  clamp history together. Only clamps since that mark can reduce a
+  negative shift. A displacement already measured after layout has
+  already absorbed any clamp.
+- External targets round the content and viewport heights separately
+  to match CSSOM integer geometry. The spring verifies against live
+  geometry at sentinel entry and final arrival to avoid a fractional
+  gap on floor-on-write engines.
 
 Architectural guardrails:
 
-- Enforced statically by `scrollContracts.static.test.ts`: keep a single
-  `.scrollTop =` site in `utils/scroll/` (`writeAbsoluteScrollTop` in
-  `ledger.ts`), ban `.scrollTop +=` and `.scrollBy(...)` outside `ledger.ts`
-  in `utils/scroll/` or inside `TimelineVirtualizer` / `LongListVirtualizer`,
-  keep `writeFollow` on literal `'relative'` transport, read
-  `SCROLL_WRITE_CALLER_META[caller].transport` in `chokepoint.ts`, and
-  restrict `transport: 'absolute'` to `forceStick`, `requestBottom`, and
-  `overlayScrollbar`; register every scrollable
-  transcript container under `components/chat/` with `use:nestedScroll`;
-  clear a reader's escape only in intent's `restickFromUserInput` (called
-  only from its three arrival proofs) and the controller's `markAtBottom`;
-  keep the landing band out of the immediate re-stick; schedule no timer,
-  microtask or frame callback in `handleScroll` itself.
-- Enforced by types and runtime in `chokepoint.ts`: follow-only callers route
-  only through `writeFollow`, which throws in dev/test and declines in
-  production while `escapedFromLock` is true (C3) and refuses to overwrite
-  unobserved main-thread non-clamp upward travel.
+- `scrollContracts.static.test.ts` confines DOM writes to the calibrated
+  grid, with the ledger as its only production writer. It also checks
+  nested scroller registration, host wiring and intent ownership.
 - Architecture rules backed by owning code and behavior tests:
   - Route custom scrollbars (`OverlayScrollbar`) through
     `stick.overlayScrollbarControl` instead of writing `scrollTop` directly.
@@ -1041,7 +781,7 @@ The engine compensates for geometry changes that move content above the
 viewport: above-viewport row remeasures (`remeasure-above`) and load-page
 head splices (`head-splice`). It does so by **reporting** an absolute
 scroll target instead of writing `scrollTop` itself. `TimelineVirtualizer` forwards each
-`EngineCompensation` to the controller's `applyEngineCompensation`, which
+`EngineCompensation` with its pre-layout mark to `onCompensation`, which
 delegates the decision to the pure `resolveEngineCompensation`
 (`utils/scroll/resolver.ts`) and applies at most one write through the
 controller's chokepoint. The controller is the single `scrollTop` writer
@@ -1095,141 +835,56 @@ the clip, sideways and textarea cases in the same describe, and
 `readRow` in `ao-tool-rows-more-helpers.ts`, which checks a row opens
 downward from where it was clicked.
 
-Tracking is gated on `scrollHost.trackReadingAnchor`, which the
-controller's `virtualizerHost` answers as "the controller does *not* hold
-bottom-follow intent". While pinned, the
-per-beat pin write already absorbs growth anywhere in the content, so the
-correction is unnecessary and a hit-test per scroll event would be pure
-cost. The gate is re-read when the measurer is *called*, not only when the
-anchor is sampled: bottom-follow can be regained with no scroll event and
-no measurement pass (`markAtBottom`, `forceStick`, the resolver's own
-`setIsAtBottom`), and a stale armed anchor would otherwise land a sub-row
-correction on top of the pin write. Coverage: the "straddling-row
-attribution" describe in `timelineVirtualizer.browser.test.ts` (real
-layout, including that transition), `readingAnchor.test.ts` for the
-measurement, and `engine.test.ts` for the attribution and its bound.
+`scrollHost.trackReadingAnchor` enables measurement while the surface
+needs a reading position. The controller rechecks ownership at measurement
+time. A reader can resume following between the anchor sample and the
+measurement, even when there is no scroll event.
 
-The resolver's decision order (each tier's regression provenance is
-documented at the function):
+`resolveEngineCompensation` always shifts for head splices, warm-up,
+reading, restoration and pauses. While following, a remeasurement can
+instead pin to the bottom when all three conditions hold.
 
-- **head-splice pass** applies head mutations (load-older prepend, paged
-  head-drop prune, a tail-following run clip's window advance)
-  verbatim: the engine's offset math is exact and the anchor must hold.
-  A head splice displaces `scrollTop` while the content height, and so
-  the bottom target, stays unchanged, which is byte-for-byte the shape of a
-  browser clamp after a content dip-and-restore; the provenance ledger
-  is what keeps the sentinel's oscillation guards from snapping the
-  splice's stated growth in instead of gliding it
-  (bug-report-20260801T213259Z, think → bash inside a run clip). The
-  splice's write goes through the chokepoint, so the ledger explains
-  the displaced position and the guards find no clamp evidence. No
-  special-casing at this tier.
-- **reading pass** (not warm, not at bottom, escaped, or paused): the
-  compensation lands unchanged (mount cascades, mid-thread reading).
-  Above-viewport visual stability is the whole point; suppressing these
-  visibly shifts the reading anchor.
-- **anchor-redirect** applies when the compensation requests a target
-  meaningfully *above* the bottom target while intent is pinned and
-  either (a) the DOM is already at true bottom (within
-  `AUTO_FOLLOW_BOTTOM_EPSILON_PX`) or (b) no spring chase is in flight
-  (`!springActive`, the idle displaced case): the write is rewritten to
-  `targetScrollTop()`. The engine's `delta` only compensates
-  above-viewport remeasures, not the at/below-fold growth that pushed
-  the bottom down, so letting the requested value land paints short of
-  bottom. That is the cold thread-switch flicker for (a); for (b), a post-warm
-  remeasure burst that grows the total in the same delivery defeats the
-  pinned-DOM check and strands the viewport viewports above the bottom,
-  displacement the next growth's spring then pays off as a multi-second
-  visible glide (bug-report-20260822T020840Z, seq 64892: an idle
-  reopen's `remeasure-above` left an 8118px gap). Only an in-flight
-  chase keeps verbatim relocation, because the spring re-reads
-  `el.scrollTop` per tick, so relocating it is loss-free.
-  A redirect that actually moved the viewport (landed more than the
-  epsilon from where it was) also opens the observers' 250ms
-  **pinned-remeasure settle window**: contentRO deltas inside it carry
-  `pinnedRemeasureActive` and sync-pin instead of gliding, because they
-  are the same correction wave still landing, not the bottom advancing.
-  The window is fixed, deliberately not refreshed by the deltas it
-  classifies, so a streaming turn that starts inside it cannot be
-  converted into indefinite sync-pins.
-  The **cold-load settle window** covers late initial measurement and
-  typesetting: warm-up arms open it, and post-warm growth sync-pins while
-  it remains open. The first delivery with live transcript content or an
-  armed structural append retires it; it also expires after 8s.
-  `skipWarmup` clears it.
+- The requested position is more than `AUTO_FOLLOW_BOTTOM_EPSILON_PX`
+  above the bottom.
+- The viewport is already within that band or the spring is idle.
+- No structural append is waiting for its glide.
 
-  History reconciliation has an explicit lifetime independent of those
-  windows. `installTimelineItems` advances `historyRevision`, shared by
-  the main and scoped agent timelines. Before rendering that revision,
-  `timelineReconciliation` acquires a controller correction lease. It
-  releases the lease after the virtualizer has freshly measured its
-  mounted rows and committed their geometry. Retained rows are measured
-  even when their size is unchanged; rows entering the window join the
-  measurement barrier. Replacement and unmount cancel obsolete requests.
-  Live activity cannot retire this lease. The normal escape and pause
-  rules still apply, so reconciliation cannot reclaim a reader's scroll
-  position or override reconnect recovery.
+`applyEngineCompensation` checks for reader travel at the write. If
+travel prevents a pin, the layout shift still applies. The ledger uses
+the pre-layout `ScrollShiftMark` to account for any browser clamp.
+`applyShift` translates the shown end by the content displacement and
+rebases a running spring on the actual scroll position. A measurement
+above the viewport therefore keeps the same reading row in view during
+a glide.
 
-  These correction sources feed `pinnedRemeasureActive`. The trace
-  distinguishes `coldLoadSettleActive` and `contentReconciliationActive`.
-- **pass**: anything else applies verbatim, mid-chase included. The
-  compensation is an exact coordinate shift: layout moved the content
-  under the viewport by `delta`, and the write moves the viewport by the
-  same `delta` before paint, holding the visual field stationary. The
-  spring re-reads `el.scrollTop` every tick, so an applied write
-  mid-chase just relocates the chase. The remaining gap is unchanged
-  and the glide continues.
+Three sources of measurement corrections feed `pinnedRemeasureActive`.
+A following viewport pins during these corrections.
 
-There is deliberately no **mid-chase decline** tier. The virtua-era gate
-declined sub-viewport compensations while a spring chase was in flight,
-but declining an exact compensation is what *caused* the visible jump: a
-background completion patching its collapsed tool row above the viewport
-shifted the content under a stationary viewport by the row's height
-delta, then the spring re-chased the same distance (2026-07-21). Nor is
-there an animation tier: the resolver's engaged tiers key on observed
-geometry (`pinned` + `moves-away`), which makes spring-lifecycle timing
-irrelevant to compensation handling. That is what retired the cross-file
-invariant that the animation-mode hold outlast
-`RETAIN_ANIMATION_DURATION_MS` (and, later, the mode latch itself).
+- A redirect across a gap larger than the bottom band opens a 250ms
+  **pinned-remeasure settle window**. Content deliveries do not extend it.
+- Warm-up opens an 8s **cold-load settle window** for late initial
+  measurements. Live content, a structural append or `skipWarmup` closes it.
+- `installTimelineItems` advances `historyRevision` for main and scoped
+  agent timelines. Before rendering the revision, `timelineReconciliation`
+  takes a correction lease until the virtualizer measures the mounted
+  rows and commits their geometry. Unchanged retained rows and rows
+  entering the window participate. Replacement and unmount cancel the
+  request. Live activity cannot retire this lease.
 
-Routed writes are controller writes: attributed (`engine.compensation` /
-`engine.anchorRedirect` in the `scroll.write` trace) and self-tagged for
-the scroll handler like every other programmatic write. Decision-level
-coverage lives in `resolver.test.ts`; the controller wiring in
-`scroll/index.svelte.test.ts` ("engine compensation applier"); the
-adapter seam (delivery timing, windowing, measurement) in
-`timelineVirtualizer.browser.test.ts`; and the user-visible outcomes in
-`compensationOutcome.browser.test.ts`.
+The `scroll.write` trace distinguishes `engine.compensation` and
+`engine.anchorRedirect`. See `resolver.test.ts` for the decisions,
+`scroll/index.svelte.test.ts` for the controller and
+`compensationOutcome.browser.test.ts` for the rendered result.
 
 ## Live Content Animation
 
-Autonomous content growth while pinned at the bottom has **one**
-behavior: the chase glides. There is no per-delivery animation mode and
-no "was this real content?" classifier in the physics path. The resolver
-asks only whether springing is *allowed* right now
-(`springGateIsOpen({springStopRequested, paused, isAtBottom, escaped,
-prefersReducedMotion})`), every input being an explicit signal about
-scroll state or user preference, never a guess about what produced the
-pixels.
-
-This is deliberate. The controller cannot distinguish "content arrived"
-from "layout got corrected": a shiki highlight resolving, KaTeX
-typesetting, a mermaid diagram sizing, an image decoding, and a text
-chunk landing all reach it as the same thing: the content box got
-taller under a pinned viewport. The retired `animationMode` latch
-guessed, keyed on a 500ms window after the last *stamped* content
-advance, and every growth that landed outside a stamp window teleported
-instead of gliding. Both of the 2026-07-25 jank reports were that one
-bug: a background command completing while the agent was idle (nothing
-stamps, the row jumps in), and post-turn markdown/highlight drain
-(stamps lapse mid-settle, so the tail alternates glide and jump).
-Misclassification is now impossible because there is no classification;
-both routes end at the same scrollTop, so the worst case degrades from a
-teleport to a slightly unnecessary glide.
-
-`prefers-reduced-motion` (OS setting or the app's low-power toggle) is
-the one input that turns growth back into an instant pin, which is the
-correct semantic for it.
+While following on a warm surface, content growth normally extends the
+same chase. Rendering a highlight, image, diagram or streamed chunk can
+all increase the measured height. The spring needs the target and elapsed
+time, independent of what produced the pixels. Width reflow, layout
+reconciliation, reduced motion and low power use instant placement.
+Explicit geometry notifications distinguish ongoing output from idle
+host layout so a composer resize can preserve an existing glide.
 
 ### Motion that is not a scroll write
 
@@ -1365,28 +1020,12 @@ the spring so estimate/correct row measurement pairs do not snap the
 viewport. Width-driven shrink corrections and large overshoots still
 snap immediately.
 
-At idle, with the spring settled (`springToken === 0`) and pinned at the
-bottom, the content box height can flip ±1-2px every ResizeObserver delivery when
-the fractional sub-pixel total lands on an X.5 boundary under a fractional
-device-pixel-ratio (WSLg / HiDPI). The bottom target
-(`scrollHeight - clientHeight`) flips with it, and the `contentRO`
-positive/negative-delta sync-pins re-pin `scrollTop` to that moving target
-on every wobble frame, a self-sustaining ±2px limit cycle (the whole idle
-viewport visibly vibrates). The **idle re-pin deadband** breaks it: when no
-spring is in flight and `scrollTop` is already within
-`IDLE_REPIN_DEADBAND_PX` of the target, the re-pin is skipped
-(`idlePinWithinDeadband`, folded into both pin predicates, and since the
-Stage-2 extraction this decision lives in `utils/scroll/resolver.ts`,
-the controller's pure decision core). It keys on distance-from-target,
-not delta magnitude,
-so genuine growth moves the target ≥ a line height (gap ≫ deadband) and
-pins normally; the `springToken === 0` gate makes it idle-scoped by
-construction. During streaming the spring holds its token across
-inter-chunk gaps, so an active chase is never touched. Full mechanism + the
-capture it was root-caused from:
-[`settle-flicker-analysis.md`](settle-flicker-analysis.md). Coverage: the
-net-zero `±2px` oscillation test (≤2 `scrollTop` writes with the gate, 24
-without).
+Fractional scaling can make the measured bottom alternate by one or two
+pixels. At rest, `resolveContentDelivery` skips a pin within
+`IDLE_REPIN_DEADBAND_PX` of the target. The distance to the target
+accumulates across small updates, so real growth still moves the reader.
+An active spring continues through small corrections. See
+[settle flicker](settle-flicker-analysis.md).
 
 ## The Print Doctrine
 
@@ -1560,27 +1199,16 @@ moving bottom instead of sync-pinning mid-chase.
 also set on the virtualizer's spacer). Browser scroll anchoring otherwise
 fights the engine's compensation targets and the controller's sync-pin.
 
-The pane scroll surface (the chat timeline) draws no
-native bar: `.pane-scroll-surface` (app.css) suppresses it and applies
-`will-change: scroll-position`, and an `<OverlayScrollbar>` sibling is
-the surface's scrollbar with zero layout width in every state, so an
-overflow transition can never re-wrap the transcript, and gestures on
-the strip state intent through `onUserScrollStart` / `onUserScrollEnd`
-(the intent machine's geometric gutter hit test reads
-`offsetWidth − clientWidth`, always 0 here by design). The
-composited-scrolling hint is why the follow spring's per-frame
-`scrollTop` write is cheap: without a composited scrolling layer, every
-offset change ran a full main-frame Layerize (~1.1ms × 155/s during
-two-pane streaming, 2026-08-25). This retired the
-`scrollbar-gutter: stable both-edges` reservation the chat scroller
-carried while it had a classic space-consuming bar (the reservation
-held the centered column aligned with the composer overlay across the
-bar's appearance; with no bar it would inset the column for nothing).
+`.pane-scroll-surface` suppresses the native gutter and uses
+`will-change: scroll-position` to keep the scroll layer composited. Its
+sibling `OverlayScrollbar` occupies no layout width. The same control
+receives gestures and supplies overflow and measurements from the surface
+owner. It retains overflow across mount order so a bar can reveal without
+another resize. Hidden bars sample position on reveal. They never observe
+the measured rows or their ancestors independently.
 
-A gutter never transferred to a scroller *inside* the centered column
-either: it would inset that box's content relative to the prose above
-and below. The activity-run clip suppresses its native bar the same way
-and renders the same overlay thumb. See
+Activity rows share a column with the surrounding prose. An inset for a
+native gutter would break that alignment. See
 [Nested scrollers](#the-activity-run-a-nested-scroller-with-the-panes-physics).
 
 Desktop transport banners overlay without resizing the scroll surface.
@@ -1669,10 +1297,9 @@ side ([`activity-runs.md`](activity-runs.md) has the rest):
   That is what keeps the outer engine quiet, and it keeps `rowDelta === 0` for
   the straddling row during inner scrolling, so the reading-anchor measurer
   never sees inner movement.
-- **The nested controller leaves `externalContentGeometry` unset** (no
-  virtualizer inside a run, so its own contentEl ResizeObserver is the right
-  source) and never touches
-  `pane.attachScrollController`.
+- **The nested controller observes the clip and its content together.**
+  Viewport changes refresh the cached range independently of row growth.
+  The pane controller remains attached to the outer timeline.
 - **Inner scroll position lives in the per-pane registry**, keyed by the
   registry-assigned `runId`, so a run the reader scrolled inside does not snap
   back to its tail every time the virtualizer evicts its row.
@@ -1683,8 +1310,8 @@ side ([`activity-runs.md`](activity-runs.md) has the rest):
   re-wrap the run's text every time it appeared. The consequence for this
   package: `offsetWidth - clientWidth === 0`, so `intent.ts`'s geometric
   scrollbar-drag test can never fire for the clip, and the overlay thumb
-  states its intent instead (`pointerdown` → escape, release at the bottom →
-  `markAtBottom()`). Event-sourced, per C6.
+  reports its own gesture. Press escapes and release at the bottom resumes
+  follow. The original control owns the drag through release.
 
 ## Row And Payload State
 
@@ -1976,11 +1603,11 @@ thread" notice.
    (`notificationCoverIds`). A row inside an activity run expands and
    re-windows the run (`revealActivityRunItem`). A row the reveal gate still
    withholds lands on the reveal frontier.
-3. The write claims the navigation (`claimNavigation`), escapes bottom
+3. The navigation claims the viewport at the write, escapes bottom
    follow, and centers the row with `listRef.scrollToIndex(index,
    { align: 'center' })`.
 
-Navigations and viewport holds have separate tokens. A hold (a run
+A pending navigation and a layout hold have separate lifetimes. A hold (a run
 collapse's bottom restore) never cancels a jump, and the jump's write ends
 every hold. A newer navigation, a switch, or reader input on the scroller
 (`noteReaderGesture`) ends a pending jump silently. Every jump ends with one
@@ -1994,7 +1621,16 @@ it toasts "Could not show that message" and reports a diagnostic.
 The spring's real-DOM regression tier includes
 `sendViewport.browser.test.ts` (composer/viewport resize during send),
 `grid.browser.test.ts` (engine scaling), and `springGrid.browser.test.ts`
-(motion under controlled refresh clocks). Pair those with a native visible
+(motion under controlled refresh clocks). In a macOS login session, run
+`make netns-tool` then `cd frontend && ../bin/ao-netns pnpm run check:native-scroll`.
+The native harness compares the streaming controller and direct placement
+of each sample in the same WKWebView's presentation layers. It injects
+AppKit scroll and momentum events during a spring frame, a static list
+prepend and a late index correction. Each must preserve the entire swipe.
+A final gesture delays wheel delivery to the controller across a layout update.
+The presented position must never reverse before follow stops.
+`motion.test.ts` independently records expected positions
+through a retarget at 60 and 120 Hz. Pair those with a native visible
 send that collapses a multiline composer, plus zoom/display-scale changes,
 reduced motion, idle keyboard pinning and user escape during the glide.
 Validate physical macOS/Android and high-refresh displays separately; browser
@@ -2090,13 +1726,12 @@ Useful trace records:
   the warm gate's per-row settle input).
 - `scroll.contentRO.widthReflow`: width-only content reflow that armed
   the short layout-correction window.
-- `scroll.escape.set`: escape state changes.
+- `scroll.escape.set` records the previous and current scroll owner.
 - `scroll.spring.selectionPause`: one record per pause session, on the
   first spring tick that re-armed without writing because a selection
   drag crossed the element. The chase summary carries the count; this
   marks WHEN. `springActive:true` with no `spring.tick` writes and no
   such record is a different stall, not a selection.
-- `scroll.refreshIsNearBottom`: geometric near-bottom changes.
 - `chat.state` / `chat.dom`: MessageTimeline snapshots.
 - `timeline.margin.diverge`: settle-flicker regression oracle. Fires when a
   row's bottom margin escapes its content box (the measured row total counts
@@ -2159,25 +1794,12 @@ Useful trace records:
   jump, that plus clean chase cadence points post-commit
   (WebView2/DWM presentation), not at the renderer.
 
-Work backward from the visible symptom to the last relevant
-`scroll.contentRO`. The record carries the resolver's decision
-(`writeCaller`, `startSpring`, `bumpTargetChanged`, `oscillationRecovery`,
-`setIsAtBottom`). If the user intended to stick and a negative delta shows
-`writeCaller: null` with `setIsAtBottom: false`, check whether the
-resolver's pin predicate should use logical intent (`isAtBottomState`) as
-well as geometry (`isNearBottomState`).
-
-Do not fix scroll regressions by adding `requestAnimationFrame`, a second
-observer, a length-watching `$effect`, or another `scrollTop` writer.
-Encode the failing ResizeObserver/geometry sequence in
-`scroll/index.svelte.test.ts` or `scroll.test.ts`, then fix the
-controller path. If the regression is two mechanisms interacting (a
-write landing inside another program's trip), add the missing op or
-starting state to `scroll/scrollInterleavings.test.ts` instead. Its
-ops × states product holds the frame invariants (bounded motion, no
-counter-chase movement, escaped viewports never move, quiet
-convergence) across every combination, so the whole defect class stays
-covered, not just the reported instance.
+Compare `scroll.contentRO` (`writeCaller`, `startSpring`,
+`bumpTargetChanged` and `oscillationRecovery`) with `scroll.write`
+and `scroll.follow.yield`. A pin decision can still yield to native
+travel at the write. Use the native presentation check for a mismatch
+between measured and displayed motion. `scrollInterleavings.test.ts`
+covers ownership, movement and convergence across event orderings.
 
 ## Accepted Tradeoffs
 

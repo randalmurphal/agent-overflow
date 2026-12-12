@@ -15,6 +15,7 @@ describe('withViewportBottomHeld', () => {
     withViewportBottomHeld(
       stubScrollController({ preserveViewportBottom: hold }),
       change,
+      { source: 'reader', runId: 'a' },
     );
 
     expect(hold).toHaveBeenCalledTimes(1);
@@ -29,8 +30,8 @@ describe('withViewportBottomHeld', () => {
     // collapses.
     const change = vi.fn();
 
-    withViewportBottomHeld(stubScrollController(), change);
-    withViewportBottomHeld(null, change);
+    withViewportBottomHeld(stubScrollController(), change, { source: 'reader', runId: 'a' });
+    withViewportBottomHeld(null, change, { source: 'automatic', runIds: ['a'] });
 
     expect(change).toHaveBeenCalledTimes(2);
   });
@@ -44,7 +45,7 @@ describe('withViewportBottomHeld', () => {
     });
     const ctrl: PaneScrollController = stubScrollController({ preserveViewportBottom });
 
-    withViewportBottomHeld(ctrl, () => {});
+    withViewportBottomHeld(ctrl, () => {}, { source: 'reader', runId: 'a' });
 
     expect(preserveViewportBottom.mock.contexts).toHaveLength(1);
     expect(preserveViewportBottom.mock.contexts[0]).toBe(ctrl);

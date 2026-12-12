@@ -38,16 +38,14 @@ export interface IndexScrollConvergenceDeps {
   /** Row keys of the data the engine holds. */
   keys(): readonly unknown[];
   headerSize(): number;
-  footerSize(): number;
   /** The observed scroller, or undefined before one attaches. */
   scroller(): Pick<HTMLElement, 'scrollHeight' | 'clientHeight'> | undefined;
   /** Bounded, ledger-aware viewport top. */
   viewportTop(): number;
   /** The host's reader-input revision; undefined when the host has none. */
   readerInputRevision(): number | undefined;
-  applyScrollTarget(top: number): void;
-  /** Forward a pass's write readback as an explicit placement. */
-  noteScrollTopWritten(top: number, kind: 'place'): void;
+  /** Perform one placement and return its browser-rounded position. */
+  applyScrollTarget(top: number): number;
 }
 
 export interface IndexScrollConvergence {
@@ -241,7 +239,8 @@ export function createIndexScrollConvergence(
     // the target.
     if (target === navigation.lastTarget && navigation.reached) return;
     const scroller = deps.scroller();
-    if (scroller && Number.isFinite(navigation.expectedPosition)) {
+    if (!scroller) return;
+    if (Number.isFinite(navigation.expectedPosition)) {
       // Where should the viewport be if nobody but this navigation (and
       // the compensations delivered on its behalf) has moved it? The
       // expectation, re-clamped against the CURRENT layout: when the
@@ -271,7 +270,7 @@ export function createIndexScrollConvergence(
     navigation.passesLeft--;
     navigation.lastTarget = target;
     armSettle(navigation);
-    deps.applyScrollTarget(target);
+    const landed = deps.applyScrollTarget(target);
     if (
       navigation.align === 'end' &&
       !Number.isFinite(navigation.destinationSizeBaseline) &&
@@ -279,20 +278,7 @@ export function createIndexScrollConvergence(
     ) {
       navigation.destinationSizeBaseline = engine.sizeAt(navigation.index);
     }
-    const landed = scroller
-      ? deps.viewportTop()
-      : Math.min(
-          Math.max(0, target),
-          Math.max(
-            0,
-            engine.getTotalSize() + headerSize + deps.footerSize() - engine.getViewportSize(),
-          ),
-        );
     navigation.expectedPosition = landed;
-    // A consumer that does not forward its readback leaves this write
-    // invisible until its scroll event, and a hold correction in the same
-    // flush would compute from the old offset and undo the navigation.
-    if (scroller) deps.noteScrollTopWritten(landed, 'place');
     navigation.reached = Math.abs(landed - Math.max(0, target)) <= SCROLL_TAKEOVER_TOLERANCE_PX;
   }
 

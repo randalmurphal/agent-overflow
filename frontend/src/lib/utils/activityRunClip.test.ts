@@ -9,8 +9,8 @@ import {
   activityRunDisclosureBodies,
   activityRunExpandedHeight,
   activityRunRecordCollapsedHeights,
-  activityRunKeyedRow,
-  activityRunScrollTopHoldingRow,
+  captureActivityRunHead,
+  activityRunHeadShift,
   activityRunShouldMountEarlier,
   observeActivityRunExpansion,
 } from './activityRunClip';
@@ -52,29 +52,29 @@ describe('the cap', () => {
 });
 
 describe('holding a row across a window slide', () => {
-  // The arithmetic needs real geometry and is asserted in
-  // activityRunScroll.browser.test.ts. What matters here is the ONE answer that
-  // is pure structure: a row the caller cannot find. Both callers treat null as
-  // "no shared row to hold, so leave the position to whoever owns it" — a jump
-  // that relocated the window wholesale, or a clip that just remounted. A zero
-  // in its place would compensate against a row that was never there and drag
-  // the reader to the top of the run.
-  it('reports no answer for a row outside the mount window', () => {
+  it('discards a row outside the window before or after the slide', () => {
     const clip = clipWith('<div data-run-key="l:t:a12"></div>');
-    expect(activityRunKeyedRow(clip, 'l:t:a40')).toBeNull();
-    // A row the flush unmounted between the measurement and the hold.
-    const departed = clipWith('<div data-run-key="l:t:a40"></div>').firstElementChild as HTMLElement;
-    expect(activityRunScrollTopHoldingRow(clip, departed, 80)).toBeNull();
+    expect(captureActivityRunHead(clip, 'l:t:a40')).toBeNull();
+    const head = captureActivityRunHead(clip, 'l:t:a12')!;
+    head.row.remove();
+    expect(activityRunHeadShift(clip, head, clip)).toBeNull();
   });
 
-  it('answers for a row that is mounted', () => {
-    // happy-dom lays nothing out, so every rect is zero — the value is a
-    // vacuous 0 and only its presence is meaningful. Asserted so the null above
-    // is known to be the missing-row branch rather than the only branch.
+  it.each([
+    ['native travel', 220, 800, -50],
+    ['an absorbed clamp', 250, 550, 0],
+    ['no travel', 300, 800, -50],
+  ] as const)('keeps the row through %s while the head advances', (_kind, scrollTop, scrollHeight, expected) => {
     const clip = clipWith('<div data-run-key="l:t:a12"></div>');
-    const row = activityRunKeyedRow(clip, 'l:t:a12');
-    expect(row).not.toBeNull();
-    expect(activityRunScrollTopHoldingRow(clip, row!, 0)).not.toBeNull();
+    const row = clip.firstElementChild!;
+    let rowTop = 400;
+    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, rowTop - clip.scrollTop, 80, 24));
+    clip.scrollTop = 300;
+    const head = captureActivityRunHead(clip, 'l:t:a12')!;
+    rowTop -= 50;
+    clip.scrollTop = scrollTop;
+    const metrics = { scrollTop, scrollHeight, clientHeight: 300 };
+    expect(activityRunHeadShift(clip, head, metrics)).toBe(expected);
   });
 });
 

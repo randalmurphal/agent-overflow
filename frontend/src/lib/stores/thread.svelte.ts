@@ -111,7 +111,6 @@ export type {
   LoadOlderResult,
   LoadUntilItemResult,
   PaneScrollController,
-  PreserveViewportBottomOptions,
 } from './threadPaneShared';
 
 /**

@@ -13,14 +13,11 @@ Contracts C1 through C27 provide stable review references. See
   follow synchronously. Same-frame growth must not pin.
 - **C3.** While escaped, nothing layout-driven moves the viewport (no snap,
   pin, shrink re-pin, clamp, composer/live nudge).
-- **C4.** Re-stick only on arrival: a down gesture whose inputs ask for
-  more than ~4px of travel (a touch drag's finger travel) and that lands
-  within ~4px of the bottom (5px stays escaped; the 70px band is
-  chip-visibility only), a native scrollbar drag that lands within ~4px, a
-  smaller down gesture that reaches the bottom clamp (a few-pixel upward
-  scroll is not undone by a rebound), explicit forceStick, or wheel-down
-  while already clamped at bottom (zero scroll events). In the
-  bug-report-20260520T010930Z lockout, 180 wheel events could not re-stick.
+- **C4.** Resume follow on a jump to the bottom or an input-backed
+  arrival. A down gesture requesting more than 4px or a scrollbar drag
+  may land within 4px of the end. Smaller gestures must reach the clamp.
+  A downward input at the clamp works without a scroll event. A small
+  rebound cannot undo upward travel still in flight.
 - **C5.** Down-intent is fresh: expires (~250ms), cancelled by any up input,
   and judged by distance seen at event time (Bug A: the bottom moves mid-window
   during streaming). Inside the live 250ms window, downward motion landing at
@@ -49,16 +46,15 @@ Contracts C1 through C27 provide stable review references. See
 
 ## Programmatic writes / virtualizer arbitration
 
-- **C9.** Controller writes flow through the single position ledger
-  (`utils/scroll/ledger.ts`) and are invisible to the intent model.
-  Follow writes (`writeFollow`), coordinate-frame shifts (`writeShift`),
-  and virtualizer target placements (`writePlacement` with relative
-  transport) use relative `scrollBy({ top, behavior: 'instant' })` so
-  simultaneous compositor scrolling-tree travel is preserved without
-  overwriting unobserved reader motion. Absolute `scrollTop = value` writes are
-  confined to explicit reader/restore placements (`forceStick`,
-  `requestBottom`, `overlayScrollbar`). `grid.ts` calibrates the scroll
-  lattice through the same relative write path (`probeRelativeScrollTop`).
+- **C9.** Programmatic writes never establish reader intent. Without
+  input or clamping, each frame displays the sampled spring position. A step already in
+  flight when a gesture begins preserves all outstanding reader travel
+  and momentum. Follow yields once upward movement is visible, including
+  when the wheel arrives in a later render. Only an
+  explicit reader action or consented restore may replace reader travel.
+  Coordinate shifts preserve the reading position through content changes.
+  The [WKWebView check](frontend-scroll.md#diagnostics) exercises both
+  displayed motion and concurrent reader input.
   A programmatic write must never trigger windowing buffer-drop remount
   churn: the streaming settle flicker, `./settle-flicker-analysis.md`
   2026-07-01 (`streamingOutcome.browser.test.ts` pins the outcome).
@@ -73,10 +69,10 @@ Contracts C1 through C27 provide stable review references. See
 
 ## Thread switch / restore
 
-- **C12.** Switch escapes first; restore-to-bottom needs one-shot consent
-  invalidated by any gesture; stale restores lose to an escaped user;
-  landing via the virtualizer then marking at bottom issues no redundant
-  write; exactly one writer at restore plus one settle pass.
+- **C12.** Thread restore owns the initial landing until it completes,
+  the reader intervenes or a new destination supersedes it. A late
+  response cannot overwrite that choice. One writer lands the restore.
+  Subsequent geometry changes obey current ownership.
 - **C13.** Per-thread position survives switch (anchor → same item, loading
   it into the window if needed; bottom → sticky, chip hidden); A→B→A reuses
   cached row geometry with a content-derived validity key (never a
@@ -132,20 +128,20 @@ Contracts C1 through C27 provide stable review references. See
 - **C23.** Composer growth re-pins in the same frame (no 200-400px flash);
   the live-capable path lets active output spring through activity-rail
   height changes while idle composer geometry sync-pins.
-- **C24.** Scroll-to-bottom chip lives outside the scroll container; shown
-  iff escaped AND not at bottom; never stranded over a draft/empty pane.
-- **C25.** `overflow-anchor: none` and symmetric scrollbar-gutter
-  reservation on the timeline scroller; desktop transport banners overlay
-  without reserving height. Compact warnings occupy a row while visible to
-  keep navigation reachable; viewport resizing preserves scroll intent.
-- **C26.** Load-older: one batch per explicit gesture, never an
-  auto-cascade, no request loops on null/in-flight/exhausted cursors (both
-  edges). Window pruning is invisible: vetoed if it would drop the visible
-  anchor; kept anchor restored; bottom re-pin must not consume user escape
-  intent. Disclosure toggles keep sticky users at bottom and escaped users
-  anchored to the toggled element, releasing after DOM flush. Pause leases
-  are depth-counted, block every auto-scroll path, re-pin sticky users
-  synchronously at release, and never strand.
+- **C24.** The jump button lives outside the scroller. Show it while
+  reading or following an older window that has newer pages. Hide it
+  during restoration and on empty drafts.
+- **C25.** The timeline disables browser scroll anchoring. Its overlay
+  scrollbar takes no layout width. Desktop transport banners overlay the
+  timeline. Compact warnings occupy a row to keep navigation reachable.
+  Resizing the viewport preserves scroll intent.
+- **C26.** Auto-paging respects both edge gates. No request loops on
+  missing, in-flight or exhausted cursors. Fetching leaves scrolling
+  responsive. Window pruning keeps the visible anchor or declines the
+  cut. Ordinary disclosures preserve the clicked element for a reader
+  in history. Activity-run toggles keep the lower edge. Overlapping
+  layout changes preserve follow and release their pauses when the
+  affected geometry settles. Reader input always takes precedence.
 - **C27.** Items stay `(turnIndex, itemIndex)`-ordered under late/out-of-
   order arrivals so anchor resolution and last-index auto-follow stay
   correct.

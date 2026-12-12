@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
+import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
+import { connectTestList } from '../../utils/scroll/testGeometry';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import OverlayScrollbar from './OverlayScrollbar.svelte';
 
@@ -108,106 +109,80 @@ function wheelOverTrack(
   return { defaultPrevented: event.defaultPrevented, reachedOuter };
 }
 
-function captureResizeObserverFallback(): {
-  observed: Element[];
-  disconnects: () => number;
-  deliver: () => void;
-  restore: () => void;
-} {
-  const NativeResizeObserver = globalThis.ResizeObserver;
-  const observed: Element[] = [];
-  const callbacks: ResizeObserverCallback[] = [];
-  let disconnectCount = 0;
-  class CapturingResizeObserver {
-    constructor(callback: ResizeObserverCallback) {
-      callbacks.push(callback);
-    }
-    observe(target: Element): void {
-      observed.push(target);
-    }
-    unobserve(): void {}
-    disconnect(): void {
-      disconnectCount += 1;
-    }
-  }
-  globalThis.ResizeObserver = CapturingResizeObserver as unknown as typeof ResizeObserver;
-  return {
-    observed,
-    disconnects: () => disconnectCount,
-    deliver() {
-      if (callbacks.length !== 1) {
-        throw new Error(`expected one mount fallback observer, found ${callbacks.length}`);
-      }
-      callbacks[0]([], {} as ResizeObserver);
-    },
-    restore() {
-      globalThis.ResizeObserver = NativeResizeObserver;
-    },
-  };
-}
-
 afterEach(() => {
   document.body.innerHTML = '';
 });
+
+function measure(geometry: ScrollbarGeometry, target: HTMLElement): void {
+  const metrics = readScrollMetrics(target);
+  geometry.update(metrics);
+}
+
+function controlFor(target: HTMLElement, handlers: {
+  following?: () => boolean;
+  begin?: () => void;
+  end?: (atBottom: boolean) => void;
+} = {}) {
+  return {
+    geometry: new ScrollbarGeometry(),
+    get following() { return handlers.following?.() ?? false; },
+    begin: () => handlers.begin?.(),
+    scrollTo: (top: number) => { target.scrollTop = top; },
+    end: (atBottom: boolean) => handlers.end?.(atBottom),
+  };
+}
 
 async function mount(options: {
   clientHeight?: number;
   scrollHeight?: number;
   trackPx?: number;
-  ownerDrivenPosition?: () => boolean;
-  onUserScrollStart?: () => void;
-  onUserScrollEnd?: (atBottom: boolean) => void;
+  following?: () => boolean;
+  begin?: () => void;
+  end?: (atBottom: boolean) => void;
 } = {}) {
   const target = makeScroller(options.clientHeight ?? 100, options.scrollHeight ?? 400);
   // The real shape: a content wrapper inside the scroller, which is what grows
   // while the scroller's own box stays capped.
   const content = document.createElement('div');
   target.appendChild(content);
-  const contentGeometry = createContentGeometryNotifier();
+  const control = controlFor(target, options);
   const view = render(OverlayScrollbar, {
     props: {
       target,
-      contentGeometry,
       ariaLabel: 'Scroll activity run',
-      ownerDrivenPosition: options.ownerDrivenPosition,
-      onUserScrollStart: options.onUserScrollStart,
-      onUserScrollEnd: options.onUserScrollEnd,
+      control,
     },
   });
   const track = view.getByTestId('overlay-scrollbar');
   stubTrackHeight(track, options.trackPx ?? 200);
-  // Re-sample now that the track has a height: the mount pass measured 0.
+  measure(control.geometry, target);
   target.scrollTop = 0;
   await tick();
-  return { ...view, target, content, contentGeometry, track };
+  return { ...view, target, content, geometry: control.geometry, track };
 }
 
 describe('<OverlayScrollbar>', () => {
-  it('takes a post-layout mount sample when the owner already delivered', async () => {
-    const resizeObserver = captureResizeObserverFallback();
-    try {
-      const target = makeScroller(100, 400);
-      const contentGeometry = createContentGeometryNotifier();
-      const view = render(OverlayScrollbar, {
-        props: {
-          target,
-          contentGeometry,
-          ariaLabel: 'Scroll activity run',
-        },
-      });
-      const track = view.getByTestId('overlay-scrollbar');
-      stubTrackHeight(track, 200);
+  it('accepts a drag immediately when the owner delivered before mount', async () => {
+    const target = makeScroller(100, 400);
+    const control = controlFor(target);
+    measure(control.geometry, target);
+    const read = vi.spyOn(target, 'scrollHeight', 'get');
+    const view = render(OverlayScrollbar, {
+      props: { target, control, ariaLabel: 'Scroll activity run' },
+    });
+    const track = view.getByTestId('overlay-scrollbar');
+    stubTrackHeight(track, 200);
+    stubPointerCapture(track);
+    await tick();
 
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      expect(resizeObserver.observed).toEqual([track]);
-      resizeObserver.deliver();
-      await tick();
-
-      expect(resizeObserver.disconnects()).toBe(1);
-      expect(view.getByTestId('overlay-scrollbar-thumb').style.height).toBe('50px');
-    } finally {
-      resizeObserver.restore();
-    }
+    expect(read).not.toHaveBeenCalled();
+    expect(track.dataset.visible).toBe('true');
+    await fireEvent(track.parentElement!, pointerEvent('pointermove', 25));
+    expect(track.dataset.shown).toBe('true');
+    await down(track, 25);
+    await move(track, 65);
+    await up(track, 65);
+    expect(target.scrollTop).toBe(80);
   });
 
   it('shows a thumb sized to the visible fraction', async () => {
@@ -274,11 +249,11 @@ describe('<OverlayScrollbar>', () => {
   it('rolls back the drag when the owner start callback fails', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => {
+      begin: () => {
         seen.push('start');
         throw new Error('owner start failed');
       },
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     const captured = stubPointerCapture(track);
 
@@ -297,8 +272,8 @@ describe('<OverlayScrollbar>', () => {
   it('clears the drag without notifying an owner when pointer capture fails', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => seen.push('start'),
-      onUserScrollEnd: () => seen.push('end'),
+      begin: () => seen.push('start'),
+      end: () => seen.push('end'),
     });
     const captureTarget = track as unknown as Record<string, unknown>;
     captureTarget.setPointerCapture = () => {
@@ -321,8 +296,8 @@ describe('<OverlayScrollbar>', () => {
   it('clears the drag and reports a free position when final geometry fails', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => seen.push('start'),
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      begin: () => seen.push('start'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     const captured = stubPointerCapture(track);
     await down(track, 25);
@@ -344,7 +319,7 @@ describe('<OverlayScrollbar>', () => {
   it('ends the drag when the capture is taken away, not only on pointerup', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     stubPointerCapture(track);
 
@@ -371,11 +346,11 @@ describe('<OverlayScrollbar>', () => {
   it('ends the old gesture before the controlled target changes', async () => {
     const seen: string[] = [];
     const mounted = await mount({
-      onUserScrollStart: () => seen.push('first:start'),
-      onUserScrollEnd: (atBottom) =>
+      begin: () => seen.push('first:start'),
+      end: (atBottom) =>
         seen.push(atBottom ? 'first:end:bottom' : 'first:end:free'),
     });
-    const { track, target: firstTarget, contentGeometry, rerender } = mounted;
+    const { track, target: firstTarget, rerender } = mounted;
     const captured = stubPointerCapture(track);
 
     await down(track, 25);
@@ -387,11 +362,11 @@ describe('<OverlayScrollbar>', () => {
     const secondTarget = makeScroller(100, 400);
     await rerender({
       target: secondTarget,
-      contentGeometry,
       ariaLabel: 'Scroll activity run',
-      onUserScrollStart: () => seen.push('second:start'),
-      onUserScrollEnd: (atBottom: boolean) =>
-        seen.push(atBottom ? 'second:end:bottom' : 'second:end:free'),
+      control: controlFor(secondTarget, {
+        begin: () => seen.push('second:start'),
+        end: (atBottom) => seen.push(atBottom ? 'second:end:bottom' : 'second:end:free'),
+      }),
     });
     await tick();
 
@@ -422,41 +397,41 @@ describe('<OverlayScrollbar>', () => {
 
   it('does not expose the old thumb while replacement geometry is pending', async () => {
     const mounted = await mount();
-    const { contentGeometry, getByTestId, queryByTestId, rerender } = mounted;
-    contentGeometry.notify(true);
+    const { geometry, target, getByTestId, queryByTestId, rerender } = mounted;
     await tick();
     expect(getByTestId('overlay-scrollbar-thumb')).toBeTruthy();
 
     const replacement = makeScroller(400, 400);
     await rerender({
       target: replacement,
-      contentGeometry,
       ariaLabel: 'Scroll activity run',
+      control: controlFor(replacement),
     });
     await tick();
 
+    measure(geometry, target); // A resize on the old owner no longer drives the bar.
+    await tick();
     expect(queryByTestId('overlay-scrollbar-thumb')).toBeNull();
     expect(getByTestId('overlay-scrollbar').dataset.visible).toBe('false');
   });
 
   it('attaches the replacement target after old drag finalization fails', async () => {
     const mounted = await mount({
-      onUserScrollStart: () => {},
-      onUserScrollEnd: () => { throw new Error('old owner end failed'); },
+      begin: () => {},
+      end: () => { throw new Error('old owner end failed'); },
     });
-    const { contentGeometry, rerender, track } = mounted;
+    const { rerender, track } = mounted;
     stubPointerCapture(track);
     await down(track, 25);
 
     const replacement = makeScroller(100, 400);
     const secondEnd = vi.fn();
+    const control = controlFor(replacement, { end: secondEnd });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(rerender({
       target: replacement,
-      contentGeometry,
       ariaLabel: 'Scroll activity run',
-      onUserScrollStart: () => {},
-      onUserScrollEnd: secondEnd,
+      control,
     })).resolves.toBeUndefined();
     await tick();
     expect(warn).toHaveBeenCalledWith(
@@ -465,7 +440,7 @@ describe('<OverlayScrollbar>', () => {
     );
     warn.mockRestore();
 
-    contentGeometry.notify(true);
+    measure(control.geometry, replacement);
     await tick();
     await down(track, 25);
     await up(track, 25);
@@ -475,8 +450,8 @@ describe('<OverlayScrollbar>', () => {
   it('pages on a track click, and says so, so the owner stops following', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => seen.push('start'),
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      begin: () => seen.push('start'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     stubPointerCapture(track);
 
@@ -494,11 +469,11 @@ describe('<OverlayScrollbar>', () => {
   it('balances a track-click gesture when the owner start callback fails', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => {
+      begin: () => {
         seen.push('start');
         throw new Error('track owner start failed');
       },
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
 
     await expect(down(track, 120)).rejects.toThrow('track owner start failed');
@@ -511,8 +486,8 @@ describe('<OverlayScrollbar>', () => {
   it('states scroll intent on grab and release', async () => {
     const seen: string[] = [];
     const { track } = await mount({
-      onUserScrollStart: () => seen.push('start'),
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      begin: () => seen.push('start'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     stubPointerCapture(track);
 
@@ -526,7 +501,7 @@ describe('<OverlayScrollbar>', () => {
   it('reports a release at the bottom so the owner can re-stick', async () => {
     const seen: string[] = [];
     const { track } = await mount({
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     stubPointerCapture(track);
 
@@ -540,8 +515,8 @@ describe('<OverlayScrollbar>', () => {
   it('lets only the pointer that grabbed the thumb drive or end the drag', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => seen.push('start'),
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      begin: () => seen.push('start'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
     const captured = stubPointerCapture(track);
 
@@ -580,8 +555,8 @@ describe('<OverlayScrollbar>', () => {
   it('scrolls the surface it sits beside, not the scroller behind it', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollStart: () => seen.push('start'),
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      begin: () => seen.push('start'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
 
     // The strip is a SIBLING of the surface, so this notch would otherwise
@@ -601,7 +576,7 @@ describe('<OverlayScrollbar>', () => {
   it('reports a wheel that lands at the bottom, so the owner can re-stick', async () => {
     const seen: string[] = [];
     const { track, target } = await mount({
-      onUserScrollEnd: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
+      end: (atBottom) => seen.push(atBottom ? 'end:bottom' : 'end:free'),
     });
 
     wheelOverTrack(track, 400);
@@ -646,7 +621,7 @@ describe('<OverlayScrollbar>', () => {
 
   it('stays faded while the owner drives the position, and shows the moment the reader does', async () => {
     let ownerDriven = true;
-    const { track, target } = await mount({ ownerDrivenPosition: () => ownerDriven });
+    const { track, target } = await mount({ following: () => ownerDriven });
 
     // A streaming surface pins itself to new content on every chunk. Fading on
     // those would mean a permanent bar for the whole turn.
@@ -664,7 +639,7 @@ describe('<OverlayScrollbar>', () => {
     vi.useFakeTimers();
     try {
       let ownerDriven = false;
-      const { getByTestId, target, track } = await mount({ ownerDrivenPosition: () => ownerDriven });
+      const { getByTestId, target, track } = await mount({ following: () => ownerDriven });
       expect(getByTestId('overlay-scrollbar-thumb').style.transform).toBe('translateY(0px)');
 
       // Streaming pins: owner-driven scroll events land while the bar is
@@ -688,26 +663,22 @@ describe('<OverlayScrollbar>', () => {
   });
 
   it('redraws from the owner geometry source when content grows inside a fixed scroller', async () => {
-    const { getByTestId, target, contentGeometry } = await mount();
-    // Burn the initial delivery. That one is the mount sample, and this
-    // test pins the GATED growth path behind it.
-    contentGeometry.notify(true);
+    const { getByTestId, target, geometry } = await mount();
     expect(getByTestId('overlay-scrollbar-thumb').style.height).toBe('50px');
 
     Object.defineProperty(target, 'scrollHeight', { get: () => 800, configurable: true });
-    contentGeometry.notify(true);
+    measure(geometry, target);
     await tick();
 
     expect(getByTestId('overlay-scrollbar-thumb').style.height).toBe('25px');
   });
 
   it('becomes interactive when an idle owner grows from no overflow to overflow', async () => {
-    const { getByTestId, queryByTestId, target, contentGeometry } = await mount({
+    const { getByTestId, queryByTestId, target, geometry } = await mount({
       clientHeight: 400,
       scrollHeight: 400,
-      ownerDrivenPosition: () => true,
+      following: () => true,
     });
-    contentGeometry.notify(false);
     await tick();
     expect(queryByTestId('overlay-scrollbar-thumb')).toBeNull();
 
@@ -715,7 +686,7 @@ describe('<OverlayScrollbar>', () => {
       get: () => 800,
       configurable: true,
     });
-    contentGeometry.notify(true);
+    measure(geometry, target);
     await tick();
 
     expect(getByTestId('overlay-scrollbar-thumb').style.height).toBe('100px');
@@ -730,9 +701,9 @@ describe('<OverlayScrollbar>', () => {
     // mount during a cold thread switch, and each sync read forced a layout
     // flush. The owner's first post-layout delivery carries the sample.
     const target = makeScroller(100, 400);
-    const contentGeometry = createContentGeometryNotifier();
+    const control = controlFor(target);
     const view = render(OverlayScrollbar, {
-      props: { target, contentGeometry, ariaLabel: 'Scroll activity run' },
+      props: { target, ariaLabel: 'Scroll activity run', control },
     });
     const track = view.getByTestId('overlay-scrollbar');
     stubTrackHeight(track, 200);
@@ -740,7 +711,7 @@ describe('<OverlayScrollbar>', () => {
     // No scroll, no interaction: the bar knows nothing yet.
     expect(track.getAttribute('data-visible')).toBe('false');
 
-    contentGeometry.notify(true);
+    measure(control.geometry, target);
     await tick();
 
     // The initial delivery sampled even though the bar is hidden and idle.
@@ -788,6 +759,8 @@ describe('<OverlayScrollbar>', () => {
     });
     const events: string[] = [];
     const control = {
+      geometry: new ScrollbarGeometry(),
+      following: false,
       begin: () => { events.push('begin'); },
       scrollTo: (top: number) => {
         events.push(`scrollTo:${Math.round(top)}`);
@@ -795,13 +768,12 @@ describe('<OverlayScrollbar>', () => {
       },
       end: (atBottom: boolean) => { events.push(atBottom ? 'end:bottom' : 'end:free'); },
     };
-    const contentGeometry = createContentGeometryNotifier();
     const view = render(OverlayScrollbar, {
-      props: { target, contentGeometry, ariaLabel: 'Scroll controlled', control },
+      props: { target, ariaLabel: 'Scroll controlled', control },
     });
     const track = view.getByTestId('overlay-scrollbar');
     stubTrackHeight(track, 200);
-    contentGeometry.notify(true);
+    measure(control.geometry, target);
     await tick();
     stubPointerCapture(track);
 
@@ -835,28 +807,25 @@ describe('<OverlayScrollbar>', () => {
     const target = makeScroller(100, 400);
     const content = document.createElement('div');
     target.appendChild(content);
-    const stick = createUseStickToBottomController({ externalContentGeometry: true });
-    stick.attach(target, content);
+    const stick = createUseStickToBottomController();
+    stick.attach(target, 'virtualizer');
     try {
       // Start pinned at the bottom (maxScroll = 300).
-      stick.forceStick({ reason: 'user' });
+      stick.jumpToBottom();
       expect(target.scrollTop).toBe(300);
-      expect(stick.escapedFromLock).toBe(false);
-      expect(stick.isAtBottom).toBe(true);
+      expect(stick.owner).toBe('following');
 
-      const contentGeometry = createContentGeometryNotifier();
+      const deliver = connectTestList(stick);
       const view = render(OverlayScrollbar, {
         props: {
           target,
-          contentGeometry,
           ariaLabel: 'Scroll with real controller',
-          ownerDrivenPosition: () => stick.positionOwnerDriven,
           control: stick.overlayScrollbarControl,
         },
       });
       const track = view.getByTestId('overlay-scrollbar');
       stubTrackHeight(track, 200);
-      contentGeometry.notify(true);
+      deliver({ height: 400, width: 100, viewportHeight: 100, windowMeasured: true, maxFirstMeasureCorrectionPx: 0 });
       await tick();
       stubPointerCapture(track);
 
@@ -866,13 +835,13 @@ describe('<OverlayScrollbar>', () => {
       await move(track, 75);
       await tick();
       expect(target.scrollTop).toBe(100);
-      expect(stick.knownScrollTop()).toBe(100);
-      expect(stick.escapedFromLock).toBe(true);
+      expect(stick.virtualizerHost.knownScrollTop()).toBe(100);
+      expect(stick.owner).not.toBe('following');
       expect(stick.readerScrollActive()).toBe(true);
 
       // Release mid-stream: stays escaped.
       await up(track, 75);
-      expect(stick.escapedFromLock).toBe(true);
+      expect(stick.owner).not.toBe('following');
 
       // Grab thumb again (at 50..100 -> grab 75) and drag back to bottom (175 -> scrollTop = 300).
       await down(track, 75);
@@ -882,8 +851,7 @@ describe('<OverlayScrollbar>', () => {
       await up(track, 175);
 
       // Releasing at bottom clears escape and restores bottom-follow.
-      expect(stick.escapedFromLock).toBe(false);
-      expect(stick.isAtBottom).toBe(true);
+      expect(stick.owner).toBe('following');
     } finally {
       stick.detach();
     }

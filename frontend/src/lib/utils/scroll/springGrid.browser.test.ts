@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createSpringChase, __resetSpringFrameBatcherForTest } from './spring';
-import { documentScrollGrid } from './grid';
+import { documentScrollGrid, ScrollGrid } from './grid';
+import { createWriteChokepoint } from './chokepoint';
 import { createScrollLedger } from './ledger';
 import { SpringMotion } from './motion';
 
@@ -33,32 +34,31 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
   __resetSpringFrameBatcherForTest();
   const reference = new SpringMotion();
   let referenceTop = 96;
-  const continuousGrid = { quantum: 1e-8, writeOffset: 0, readbackError: 0 };
+  const continuousGrid = new ScrollGrid(1e-8);
   const accept = (_: number, position: number) => position;
   const grid = documentScrollGrid(document);
-  const ledger = createScrollLedger();
+  const ledger = createScrollLedger(() => grid);
   let target = 160;
   let nextGrowth = 1000 / 7.5;
-  ledger.writePlacement(scroller, 96, target);
+  ledger.claimPosition(scroller, 96);
   referenceTop = scroller.scrollTop;
+  const writes = createWriteChokepoint({
+    getScrollEl: () => scroller,
+    ledger,
+    followBlock: () => null,
+    waitForScroll: () => {},
+    noteProgrammaticWrite: () => {},
+    traceState: () => ({ owner: 'following', pauseDepth: 0 }),
+  });
   const spring = createSpringChase({
-    getScrollEl: () => scroller, isPaused: () => false, isAtBottom: () => true,
-    isEscaped: () => false, selectionActive: () => false,
+    getScrollEl: () => scroller, canFollow: () => true,
+    selectionActive: () => false,
     targetScrollTop: () => target, currentScrollTop: () => scroller.scrollTop,
-    arrival: {
-      matches: () => false, record: () => {}, shouldWriteExact: (top) => scroller.scrollTop !== top,
-      writeExact: (_, top) => {
-        const res = ledger.writeFollow(scroller, top, target, grid);
-        if (!res.written) return { status: 'declined', reason: 'unobserved-travel' };
-        return { status: 'applied', kind: 'follow', top: res.after, actualDelta: res.actualDelta };
-      },
-      clear: () => {}, invalidateStale: () => {},
-    },
-    writeFollow: (_, top, bottomTarget) => {
-      const res = ledger.writeFollow(scroller, top, bottomTarget, grid);
-      if (!res.written) return { status: 'declined', reason: 'unobserved-travel' };
-      return { status: 'applied', kind: 'follow', top: res.after, actualDelta: res.actualDelta };
-    },
+    readBottomGeometry: () => ledger.readBottomGeometry(scroller),
+    currentClientHeight: () => scroller.clientHeight,
+    arrival: writes.arrivalReadback,
+    pinBottom: writes.pinBottom,
+    writeFrame: writes.writeFrame,
     liveContentActive: () => true, prefersReducedMotion: () => false,
     scrollGrid: () => grid, forceNextSpringTickTrace: () => {},
     clampSeq: () => ledger.clampSeq(),

@@ -1,27 +1,10 @@
-// Unit coverage for the anchored timeline-height transactions. The
-// physics-visible outcome (glide vs snap) lives in the real-Chromium
-// suites, and the takeover arbitration itself is the controller's
-// (utils/scroll/index.svelte.test.ts). These lock the DECISIONS this
-// module makes: which takeover priority each transaction's bottom
-// restore requests — the unasked prune always yields
-// (bug-report-20260801T214455Z — a claimed bottom landing mid-chase
-// collapsed the spring's remaining distance into an instant one-line
-// hop), viewport-bottom transactions carry their caller's priority —
-// and that the virtualized placement rides the `write` callback. They
-// also lock the release timing: a viewport-bottom transaction's pause
-// outlives the measurement flush (two rAFs past the restore), so the
-// release repin can never hand the toggle's still-measuring height
-// delta to an engaged spring (bug-report-20260802T011749Z — the
-// 1px-at-a-time crawl across the whole pane).
-
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { tick } from 'svelte';
+import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
-import type {
-  RequestBottomOptions,
-  UseStickToBottomController,
-} from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
+import { stubGeometry } from '../../utils/scroll/testGeometry';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import type { Item } from '../../types/models';
@@ -41,79 +24,55 @@ function makeHarness({
 }) {
   const scrollToIndex = vi.fn();
   const getScrollOffset = vi.fn(() => 0);
-  const observe = vi.fn();
-  const markAtBottom = vi.fn();
   const saveScrollSnapshot = vi.fn();
-  const release = vi.fn();
-  // Faithful to the controller contract this module programs against:
-  // a 'yield' while the program is engaged hands off to the
-  // live-content path; every other resolution places via the caller's
-  // `write`. The arbitration itself is controller-owned and tested
-  // there — this stub only mirrors its observable shape.
-  const requestBottom = vi.fn((opts: RequestBottomOptions) => {
-    if (opts.takeover === 'yield' && autoScrollInFlight) {
-      observe('live-content');
-      return;
-    }
-    opts.write?.();
-  });
-  const stick = {
-    isSticky: holdingBottom,
-    escapedFromLock: false,
-    isAtBottom: holdingBottom,
-    pauseAutoScroll: vi.fn(() => release),
-    observe,
-    markAtBottom,
-    requestBottom,
-    autoScrollInFlight: () => autoScrollInFlight,
-  } as unknown as UseStickToBottomController;
+  const stick = createUseStickToBottomController({ liveContentActive: () => true });
+  const scrollEl = document.createElement('div');
+  const geometry = { scrollHeight: 750, clientHeight: 200, scrollTop: 0, contentHeight: 750 };
+  stubGeometry(scrollEl, document.createElement('div'), geometry);
+  stick.attach(scrollEl, 'virtualizer');
+  onTestFinished(stick.detach);
+  if (holdingBottom) stick.jumpToBottom();
+  else stick.stopFollowing();
+  if (autoScrollInFlight) {
+    stick.skipWarmup();
+    geometry.scrollHeight += 100;
+    stick.observe('live-content');
+    expect(stick.autoScrollInFlight()).toBe(true);
+  }
 
   const nodes = [leaf('a'), leaf('b'), leaf('c')];
-  let token = 0;
+  const hold = new AbortController();
+  let commit!: () => void;
+  const measured = new Promise<void>((resolve) => { commit = resolve; });
   const anchor = createTimelineWindowAnchor({
     getPane: () => ({ switchGeneration: 1, hasMoreNewer }) as ThreadPane,
     stick,
     getListRef: () =>
       ({
         scrollToIndex,
+        measureMountedRows: () => measured,
         getScrollOffset,
         getViewportSize: () => 200,
         findItemIndex: () => 0,
         getItemOffset: () => 0,
         sizeAt: () => 250,
       }) as unknown as TimelineVirtualizerHandle,
-    getScrollEl: () => document.createElement('div'),
+    getScrollEl: () => scrollEl,
     getRevealedNodes: () => nodes,
     findTimelineNodeIndex: (id) => nodes.findIndex((n) => n.kind === 'leaf' && n.item.id === id),
     saveScrollSnapshot,
-    beginHold: () => ++token,
-    isHoldCurrent: (t) => t === token,
+    beginHold: () => hold.signal,
   });
-  return {
-    anchor,
-    scrollToIndex,
-    getScrollOffset,
-    observe,
-    markAtBottom,
-    requestBottom,
-    saveScrollSnapshot,
-    release,
-  };
+  async function commitMeasurement(): Promise<void> {
+    await settleRestore();
+    commit();
+    await settleRestore();
+  }
+  return { anchor, stick, geometry, scrollEl, scrollToIndex, getScrollOffset, saveScrollSnapshot, commitMeasurement };
 }
 
 async function settleRestore(): Promise<void> {
   await tick();
-  await Promise.resolve();
-}
-
-// The viewport-bottom release is deferred past the measurement flush
-// (two rAFs). This helper's own two rAFs are scheduled strictly after
-// the module's, so by the time they fire the deferred release has run;
-// the trailing microtask drains the resolve continuation.
-async function settleMeasurementFlush(): Promise<void> {
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  });
   await Promise.resolve();
 }
 
@@ -165,16 +124,8 @@ describe('visibleTimelineItemIds', () => {
     viewport?: number;
     rowHeight?: number;
   }) {
-    const stick = {
-      isSticky: holdingBottom,
-      escapedFromLock: !holdingBottom,
-      isAtBottom: holdingBottom,
-      pauseAutoScroll: vi.fn(() => vi.fn()),
-      observe: vi.fn(),
-      markAtBottom: vi.fn(),
-      requestBottom: vi.fn(),
-      autoScrollInFlight: () => false,
-    } as unknown as UseStickToBottomController;
+    const stick = createUseStickToBottomController();
+    if (!holdingBottom) stick.stopFollowing();
     return createTimelineWindowAnchor({
       getPane: () => ({ switchGeneration: 1 }) as ThreadPane,
       stick,
@@ -190,8 +141,7 @@ describe('visibleTimelineItemIds', () => {
       getRevealedNodes: () => nodes,
       findTimelineNodeIndex: () => 0,
       saveScrollSnapshot: vi.fn(),
-      beginHold: () => 1,
-      isHoldCurrent: () => true,
+      beginHold: () => new AbortController().signal,
     });
   }
 
@@ -215,88 +165,82 @@ describe('visibleTimelineItemIds', () => {
   });
 });
 
-describe('preserveViewportBottom — takeover priority', () => {
-  it("an unasked transaction's yield stands down for the engaged program", async () => {
-    const h = makeHarness({ autoScrollInFlight: true });
-    h.anchor.preserveViewportBottom(() => {}, { takeover: 'yield' });
+describe('preserveViewportBottom', () => {
+  it('keeps a streamed append in motion across an automatic collapse', async () => {
+    // Auto-collapse runs only at rest. A wire append can arrive before
+    // the transaction has restored the measured end.
+    const h = makeHarness({ autoScrollInFlight: false });
+    h.stick.skipWarmup();
+    h.anchor.preserveViewportBottom(() => { h.geometry.scrollHeight -= 20; }, { source: 'automatic', runIds: ['a'] });
+    h.stick.markStructuralContentPending();
+    h.geometry.scrollHeight += 100;
     await settleRestore();
-
-    expect(h.requestBottom).toHaveBeenCalledWith(
-      expect.objectContaining({ takeover: 'yield' }),
-    );
     expect(h.scrollToIndex).not.toHaveBeenCalled();
-    expect(h.observe).toHaveBeenCalledWith('live-content');
-    expect(h.saveScrollSnapshot).toHaveBeenCalled();
-    await settleMeasurementFlush();
-    expect(h.release).toHaveBeenCalled();
+    expect(h.stick.isSticky).toBe(false);
+    await h.commitMeasurement();
+    expect(h.stick.isSticky).toBe(true);
+    expect(h.stick.autoScrollInFlight()).toBe(true);
+    expect(h.geometry.scrollTop).toBeLessThan(630);
   });
 
-  it('a reader-asked transaction claims the bottom even mid-program', async () => {
+  it('places a clicked height change immediately and holds it through measurement', async () => {
+    const clock = installFakeRafClock();
+    onTestFinished(clock.restore);
     const h = makeHarness({ autoScrollInFlight: true });
-    h.anchor.preserveViewportBottom(() => {});
+    h.anchor.preserveViewportBottom(() => {}, { source: 'reader', runId: 'a' });
     await settleRestore();
-
-    // Default takeover is 'claim': the reader clicked this height
-    // change, and user intent always may retarget — the clicked delta
-    // never animates.
-    expect(h.requestBottom).toHaveBeenCalledWith(
-      expect.objectContaining({ takeover: 'claim' }),
-    );
-    expect(h.scrollToIndex).toHaveBeenCalledWith(2, { align: 'end' });
-    expect(h.markAtBottom).toHaveBeenCalled();
-    expect(h.saveScrollSnapshot).toHaveBeenCalled();
-
-    // The pause outlives the measurement flush: the toggled run's height
-    // has not measured yet — it lands one rendering update later via the
-    // virtualizer's ResizeObserver, and the convergence pass places the
-    // delta in that same update. Releasing here would let the release
-    // repin's yield hand that delta to the engaged spring, whose first
-    // tick kills the pending index scroll (bug-report-20260802T011749Z:
-    // 500-2000ms crawls starting ≤6ms after each toggle while a turn
-    // streamed).
-    expect(h.release).not.toHaveBeenCalled();
-    await settleMeasurementFlush();
-    expect(h.release).toHaveBeenCalled();
+    expect(h.scrollToIndex).toHaveBeenCalledExactlyOnceWith(2, { align: 'end' });
+    expect(h.stick.autoScrollInFlight()).toBe(false);
+    for (let frame = 0; frame < 4; frame++) {
+      clock.tick();
+      await tick();
+    }
+    expect(h.stick.isSticky).toBe(false);
+    expect(h.saveScrollSnapshot).toHaveBeenCalledOnce();
+    await h.commitMeasurement();
+    expect(h.stick.isSticky).toBe(true);
   });
 
-  it("an unasked 'yield' transaction while not holding bottom skips tail-anchor capture and scrollToIndex", async () => {
+  it('leaves automatic changes above the reader to engine compensation', async () => {
     const h = makeHarness({ autoScrollInFlight: false, holdingBottom: false });
-    h.anchor.preserveViewportBottom(() => {}, { takeover: 'yield' });
-    await settleRestore();
-
+    h.anchor.preserveViewportBottom(() => {}, { source: 'automatic', runIds: ['a'] });
+    await h.commitMeasurement();
     expect(h.getScrollOffset).not.toHaveBeenCalled();
-    expect(h.requestBottom).not.toHaveBeenCalled();
     expect(h.scrollToIndex).not.toHaveBeenCalled();
     expect(h.saveScrollSnapshot).not.toHaveBeenCalled();
-    expect(h.release).not.toHaveBeenCalled();
-    await settleMeasurementFlush();
-    expect(h.release).toHaveBeenCalled();
+    expect(h.stick.owner).toBe('reading');
   });
 
-  it("a reader-asked 'claim' transaction while not holding bottom restores the captured tail anchor", async () => {
+  it('restores a clicked tail anchor from the live viewport', async () => {
     const h = makeHarness({ autoScrollInFlight: false, holdingBottom: false });
-    h.anchor.preserveViewportBottom(() => {});
-    await settleRestore();
-
-    expect(h.getScrollOffset).toHaveBeenCalledTimes(1);
-    expect(h.requestBottom).not.toHaveBeenCalled();
-    // Viewport bottom is 0 + 200 = 200; node 'a' (index 0) spans 0..250,
-    // so offsetBottom = 250 - 200 = 50.
-    expect(h.scrollToIndex).toHaveBeenCalledWith(0, { align: 'end', offset: -50 });
-    expect(h.saveScrollSnapshot).toHaveBeenCalledTimes(1);
-    await settleMeasurementFlush();
-    expect(h.release).toHaveBeenCalled();
+    h.geometry.scrollTop = 15;
+    h.anchor.preserveViewportBottom(() => {}, { source: 'reader', runId: 'a' });
+    await h.commitMeasurement();
+    // The first row ends at 250, 35 px beyond the visible range of 15..215.
+    expect(h.scrollToIndex).toHaveBeenCalledExactlyOnceWith(0, { align: 'end', offset: -35 });
+    expect(h.saveScrollSnapshot).toHaveBeenCalledOnce();
+    expect(h.stick.owner).toBe('reading');
   });
-});
 
-describe('preserveViewportBottom — release timing', () => {
-  it('a change() throw releases the pause synchronously', () => {
+  it('yields a pending toggle to native travel before its wheel arrives', async () => {
     const h = makeHarness({ autoScrollInFlight: false });
-    expect(() =>
-      h.anchor.preserveViewportBottom(() => {
-        throw new Error('boom');
-      }),
-    ).toThrow('boom');
-    expect(h.release).toHaveBeenCalled();
+    h.anchor.preserveViewportBottom(() => {
+      h.geometry.scrollTop -= 90;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+    }, { source: 'reader', runId: 'a' });
+    await settleRestore();
+    expect(h.scrollToIndex).not.toHaveBeenCalled();
+    h.scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -90 }));
+    await h.commitMeasurement();
+    expect(h.stick.owner).toBe('reading');
+    expect(h.geometry.scrollTop).toBe(460);
+  });
+
+  it('releases immediately if the change throws', () => {
+    const h = makeHarness({ autoScrollInFlight: false });
+    expect(() => h.anchor.preserveViewportBottom(() => {
+      throw new Error('boom');
+    }, { source: 'reader', runId: 'a' })).toThrow('boom');
+    expect(h.stick.isSticky).toBe(true);
   });
 });

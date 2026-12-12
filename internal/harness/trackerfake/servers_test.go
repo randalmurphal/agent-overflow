@@ -4,9 +4,43 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 )
+
+func TestServersRouteOnlyTheirPublishedOrigin(t *testing.T) {
+	w := newWorld(t)
+	for _, base := range []string{w.srv.JiraURL(testSite), w.srv.TempoURL(), w.srv.LinearURL()} {
+		// Preview discovery reaches the same socket but addresses localhost.
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = net.JoinHostPort("localhost", req.URL.Port())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusMisdirectedRequest {
+			t.Errorf("request for %s reached %s with status %d", req.Host, base, resp.StatusCode)
+		}
+	}
+	if got := w.e.Requests(0).Requests; len(got) != 0 {
+		t.Fatalf("other origins reached the tracker log: %+v", got)
+	}
+
+	// An anonymous request to the same path on the tracker still counts.
+	if _, err := send(t.Context(), "GET", w.srv.JiraURL(testSite)+"/", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.e.Requests(0).Requests; len(got) != 1 || got[0].Route != "unauthorized" {
+		t.Fatalf("tracker log = %+v", got)
+	}
+}
 
 // TestServersCloseWaits checks that Close returns only after every serve
 // goroutine has: with no request in flight Close has nothing else to wait

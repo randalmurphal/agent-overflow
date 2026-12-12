@@ -21,14 +21,17 @@
 
 <script lang="ts">
   import TimelineVirtualizer from './TimelineVirtualizer.svelte';
+  import { standaloneScrollHost } from '../../utils/scroll/list';
   import {
-    standaloneScrollHost,
+    type VirtualizerScrollHost,
     type ContentGeometrySample,
+    type ControlledVirtualizerScrollHost,
+    type ScrollWriteListener,
     type EngineCompensation,
     type RowEstimate,
     type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
-  import type { ScrollShiftMark } from '../../utils/scroll/types';
+  import type { ScrollWriteKind } from '../../utils/scroll/types';
 
   interface Props {
     initialRows: HarnessRow[];
@@ -45,16 +48,9 @@
     footerPx?: number;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
-    onCompensation?: (
-      compensation: EngineCompensation,
-      preTop?: number | null,
-      clampMark?: ScrollShiftMark | null,
-    ) => void;
+    onCompensation?: (compensation: EngineCompensation) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
-    knownScrollTop?: () => number | null;
-    liveScrollTopForMutation?: () => number | null;
-    captureShiftMark?: () => ScrollShiftMark;
     readerInputRevision?: () => number;
     /** Wired through the handle's `subscribeContentGeometry` (the
      * production component no longer has a geometry prop); the fixture
@@ -66,10 +62,7 @@
      * tripwire counts these: a projection pass that reuses an unchanged
      * row's object must not re-fire mounted rows. */
     onRowRender?: (id: string) => void;
-    /** Whether index-scroll writes forward their readback, as the scroll
-     * controller does. Off models a consumer that writes and leaves the
-     * adapter to learn the position from the scroll event. */
-    forwardWriteReadback?: boolean;
+    controlledHost?: ControlledVirtualizerScrollHost;
   }
 
   let {
@@ -86,14 +79,11 @@
     onscrollend,
     onCompensation,
     applyScrollTarget: applyScrollTargetProp,
-    knownScrollTop,
-    liveScrollTopForMutation,
-    captureShiftMark,
     readerInputRevision,
     onContentGeometry,
     trackReadingAnchor,
     onRowRender,
-    forwardWriteReadback = true,
+    controlledHost,
   }: Props = $props();
 
   // svelte-ignore state_referenced_locally -- seed copy by design; the
@@ -111,6 +101,11 @@
   /** Replace the keyed data array; the virtualizer derives the mutation. */
   export function setRows(next: HarnessRow[]): void {
     rows = next;
+  }
+
+  let listKey = $state('first');
+  export function setListKey(key: string): void {
+    listKey = key;
   }
 
   export function getRows(): HarnessRow[] {
@@ -153,32 +148,27 @@
     currentIntrinsicViewportMaxHeight = next;
   }
 
-  // The suites exercise the adapter without a scroll controller, so the
-  // harness is the "chokepoint" for the scroll host's applyScrollTarget
-  // and writes directly, forwarding the readback the way the controller's
-  // chokepoint does: the next compensation starts from the authored
-  // offset, not from the last scroll event.
-  function applyScrollTarget(top: number): void {
-    if (applyScrollTargetProp) {
-      applyScrollTargetProp(top);
-      return;
-    }
-    if (!scrollEl) return;
-    scrollEl.scrollTop = top;
-    if (forwardWriteReadback) listRef?.noteScrollTopWritten(scrollEl.scrollTop);
+  let publishWrite: ScrollWriteListener | undefined;
+  export function externalWrite(top: number, kind: Exclude<ScrollWriteKind, 'shift'>): void {
+    publishWrite!(top, kind);
   }
 
-  // Flat props keep the suites declarative; the fixture assembles them
-  // into the standalone host the adapter takes.
-  const scrollHost = $derived(
-    standaloneScrollHost(applyScrollTarget, {
-      onCompensation,
-      knownScrollTop,
-      liveScrollTopForMutation,
-      captureShiftMark,
+  const list = standaloneScrollHost(() => scrollEl, 'offset');
+  const scrollHost = $derived<VirtualizerScrollHost>(
+    controlledHost ?? {
+      kind: 'standalone',
+      applyScrollTarget: applyScrollTargetProp ?? list.applyScrollTarget,
+      connect(list) {
+        publishWrite = list.noteScrollTopWritten;
+        return () => { publishWrite = undefined; };
+      },
+      onCompensation: onCompensation && ((change) => {
+        onCompensation?.(change);
+        return 'shift';
+      }),
       readerInputRevision,
       trackReadingAnchor,
-    }),
+    },
   );
 
   /** Renders as '' — exists so the row snippet carries a template
@@ -209,46 +199,48 @@
   style:height={currentIntrinsicViewportMaxHeight === undefined ? '100%' : 'auto'}
   style="box-sizing: border-box; overflow-y: auto; overflow-anchor: none;"
 >
-  <TimelineVirtualizer
-    bind:this={listRef}
-    data={rows}
-    getKey={(row) => row.id}
-    scrollRef={scrollEl}
-    intrinsicViewportMaxHeight={currentIntrinsicViewportMaxHeight}
-    {bufferSize}
-    {estimate}
-    {renderAll}
-    {onscroll}
-    {onscrollend}
-    {scrollHost}
-    headerSize={currentHeaderSize}
-    footerSize={currentFooterSize}
-  >
-    {#snippet header()}
-      <div data-testid="virtual-header" style="height: 100%;">Header</div>
-    {/snippet}
-    {#snippet footer()}
-      <div data-testid="virtual-owned-footer" style="height: 100%;">Footer</div>
-    {/snippet}
-    {#snippet children(row: HarnessRow, index: number)}
-      <div data-row-index={index} data-row-id={row.id} style="height: {row.heightPx}px;">{tapRowRender(row.id)}
-        {#if row.headPx}
-          <div data-row-head style="height: {row.headPx}px;">{row.label}</div>
-          {#if row.clipContentPx}
-            <div data-row-clip style="height: {row.heightPx - row.headPx}px; overflow-y: auto;">
-              {#each { length: Math.ceil(row.clipContentPx / 50) }, block}
-                <div data-clip-block={block} style="height: 50px;">Block {block}</div>
-              {/each}
-            </div>
+  {#key listKey}
+    <TimelineVirtualizer
+      bind:this={listRef}
+      data={rows}
+      getKey={(row) => row.id}
+      scrollRef={scrollEl}
+      intrinsicViewportMaxHeight={currentIntrinsicViewportMaxHeight}
+      {bufferSize}
+      {estimate}
+      {renderAll}
+      {onscroll}
+      {onscrollend}
+      {scrollHost}
+      headerSize={currentHeaderSize}
+      footerSize={currentFooterSize}
+    >
+      {#snippet header()}
+        <div data-testid="virtual-header" style="height: 100%;">Header</div>
+      {/snippet}
+      {#snippet footer()}
+        <div data-testid="virtual-owned-footer" style="height: 100%;">Footer</div>
+      {/snippet}
+      {#snippet children(row: HarnessRow, index: number)}
+        <div data-row-index={index} data-row-id={row.id} style="height: {row.heightPx}px;">{tapRowRender(row.id)}
+          {#if row.headPx}
+            <div data-row-head style="height: {row.headPx}px;">{row.label}</div>
+            {#if row.clipContentPx}
+              <div data-row-clip style="height: {row.heightPx - row.headPx}px; overflow-y: auto;">
+                {#each { length: Math.ceil(row.clipContentPx / 50) }, block}
+                  <div data-clip-block={block} style="height: 50px;">Block {block}</div>
+                {/each}
+              </div>
+            {:else}
+              <div data-row-body style="height: {row.heightPx - row.headPx}px;"></div>
+            {/if}
           {:else}
-            <div data-row-body style="height: {row.heightPx - row.headPx}px;"></div>
+            {row.label}
           {/if}
-        {:else}
-          {row.label}
-        {/if}
-      </div>
-    {/snippet}
-  </TimelineVirtualizer>
+        </div>
+      {/snippet}
+    </TimelineVirtualizer>
+  {/key}
   {#if footerPx > 0}
     <div data-testid="virtual-footer" style="height: {footerPx}px;"></div>
   {/if}

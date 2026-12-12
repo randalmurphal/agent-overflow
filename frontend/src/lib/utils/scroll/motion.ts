@@ -1,4 +1,4 @@
-import { sampleScrollPosition, scrollReadbackTolerance } from './position';
+import { type SampledPosition, sampleScrollPosition, scrollReadbackTolerance } from './position';
 import type { ScrollGrid } from './grid';
 
 // Units are CSS pixels and 60Hz-equivalent time, independent of display cadence.
@@ -99,8 +99,7 @@ export class SpringMotion {
   private modeled = 0;
   private readonly law = new SpringVelocity();
   private readback: number | null = null;
-  private quantum = 0;
-  private offset = 0;
+  private grid: ScrollGrid | null = null;
 
   get velocity(): number { return this.speed; }
 
@@ -124,12 +123,10 @@ export class SpringMotion {
 
   step(
     current: number, target: number, frames: number, grid: ScrollGrid,
-    write: (current: number, position: number, request: number, target: number, overshot: boolean) => number,
+    write: (current: number, position: SampledPosition, target: number, overshot: boolean, grid: ScrollGrid) => number,
   ): number {
-    if (!Number.isFinite(current) || !Number.isFinite(target) || !Number.isFinite(frames) || frames < 0
-      || !Number.isFinite(grid.quantum) || grid.quantum <= 0
-      || !Number.isFinite(grid.writeOffset) || !Number.isFinite(grid.readbackError) || grid.readbackError < 0) {
-      throw new RangeError('Spring step requires finite positions, nonnegative elapsed time and a valid grid');
+    if (!Number.isFinite(current) || !Number.isFinite(target) || !Number.isFinite(frames) || frames < 0) {
+      throw new RangeError('Spring step requires finite positions and nonnegative elapsed time');
     }
     this.synchronize(current, grid);
     if (frames === 0) return current;
@@ -137,7 +134,7 @@ export class SpringMotion {
     const position = sampleScrollPosition(modeled, current, target, grid);
     if (position === current) return current;
     const overshot = (current < target && modeled > target) || (current > target && modeled < target);
-    const readback = write(current, position, position === target ? target : position + grid.writeOffset, target, overshot);
+    const readback = write(current, position, target, overshot, grid);
     if (!Number.isFinite(readback)) throw new RangeError('Scroll write returned a nonfinite position');
     this.accept(readback, position, target, grid);
     if (overshot) this.law.acceleration = null;
@@ -145,12 +142,11 @@ export class SpringMotion {
   }
 
   private synchronize(current: number, grid: ScrollGrid): void {
-    if (grid.quantum !== this.quantum || grid.writeOffset !== this.offset
+    if (!grid.matches(this.grid)
       || (this.readback !== null && Math.abs(current - this.readback) > scrollReadbackTolerance(grid, current))) {
       this.rebase();
     }
-    this.quantum = grid.quantum;
-    this.offset = grid.writeOffset;
+    this.grid = grid;
     this.readback = current;
   }
 

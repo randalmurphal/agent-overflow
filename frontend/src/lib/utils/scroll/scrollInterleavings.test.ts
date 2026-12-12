@@ -14,7 +14,7 @@
 // snap; the drain is where only programs may move the viewport):
 //   1. Escaped viewports do not move. Nothing in the system may write
 //      while the user has scrolled away.
-//   2. Bounded motion: absent a declared snap write, no frame moves the
+//   2. Bounded motion: no frame moves the
 //      viewport more than the spring's bounded step
 //      (velocity cap × catch-up steps).
 //   3. Direction: while sticky, motion never runs opposite the chase
@@ -28,14 +28,15 @@
 // sampled ~1/12, but spring.tick is a bounded caller — only snap
 // callers need to be seen, and those are always recorded).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installFakeRafClock, type FakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { SEEDS, seededFraction } from '../../../test/helpers/seededRandom';
 import {
   createUseStickToBottomController,
   type UseStickToBottomController,
 } from './index.svelte';
-import { SCROLL_WRITE_CALLER_META, type ScrollWriteCaller } from './types';
+import { GESTURE_SESSION_GAP_MS } from './readerInput';
+import { sampleScrollPosition } from './position';
 import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
-import { SPRING_MAX_CATCHUP_STEPS, SPRING_MAX_VELOCITY_PX_PER_FRAME } from './motion';
 import {
   clearUiRenderTrace,
   getUiRenderTraceRecords,
@@ -43,23 +44,11 @@ import {
 } from '../uiRenderTrace';
 import { MockResizeObserver, stubGeometry, type Geometry } from './testGeometry';
 import { createScrollLedger } from './ledger';
-import type { ScrollGrid } from './grid';
+import { ScrollGrid } from './grid';
 
-// Callers whose writes are continuous-program motion, bounded by the
-// spring's step envelope. Everything else appearing in a drained frame
-// is a declared placement and exempts that frame from the motion checks
-// (invariant 4 still catches a placement that lands after quiet).
-// Derived from the exhaustive physics record so a NEW write caller
-// cannot reach this suite unclassified — the union member without a
-// record entry is a compile error in types.ts, and the classification
-// decision happens in the change that adds the writer.
-const BOUNDED_CALLERS = new Set<string>(
-  (Object.keys(SCROLL_WRITE_CALLER_META) as ScrollWriteCaller[]).filter(
-    (caller) => SCROLL_WRITE_CALLER_META[caller].physics === 'program',
-  ),
-);
-const MAX_FRAME_STEP =
-  SPRING_MAX_VELOCITY_PX_PER_FRAME * SPRING_MAX_CATCHUP_STEPS + 2;
+// One 60 Hz step at the tuned speed limit plus 2 px for rounding and arrival.
+// No write classification exempts a drain frame from this bound.
+const MAX_FRAME_STEP = 29;
 
 // Callers that must NEVER fire during a drained frame in this harness.
 // Every clamp this suite simulates happens synchronously inside an op,
@@ -117,20 +106,14 @@ describe('scroll interleavings — ops × states frame invariants', () => {
   const JITTERED: FrameProfile = (i) =>
     i % 16 === 15 ? 250 : i % 2 === 0 ? 8.33 : 33.34;
 
-  let mockNow = 0;
+  let clock: FakeRafClock;
   let frameProfile: FrameProfile = STEADY;
   let frameIndex = 0;
-  function nextFrame(): Promise<void> {
-    return new Promise<void>((resolve) =>
-      requestAnimationFrame(() => {
-        mockNow += frameProfile(frameIndex++);
-        resolve();
-      }),
-    );
+  // Advancing a task timer never paints a frame. Drive both explicitly
+  // so a gesture deadline cannot race a real happy-dom rAF.
+  async function nextFrame(): Promise<void> {
+    clock.tick(frameProfile(frameIndex++));
   }
-  // The controller's timers run on fake setTimeout/setInterval (installed
-  // in beforeEach), so a wait advances them instead of sleeping. rAF stays
-  // real (happy-dom's setImmediate) and `mockNow` drives performance.now.
   async function waitMs(ms: number): Promise<void> {
     await vi.advanceTimersByTimeAsync(ms);
   }
@@ -163,19 +146,16 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     originalRO = globalThis.ResizeObserver;
     (globalThis as unknown as { ResizeObserver: typeof MockResizeObserver }).ResizeObserver =
       MockResizeObserver;
-    mockNow = 0;
+    clock = installFakeRafClock();
     frameProfile = STEADY;
     frameIndex = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => mockNow);
 
     scrollEl = document.createElement('div');
     contentEl = document.createElement('div');
     scrollEl.appendChild(contentEl);
     document.body.appendChild(scrollEl);
 
-    // Room to grow, initial scrollTop exactly at bottom (target 400) so
-    // isAtBottomState is true on attach — the shared baseline of the
-    // spring-chase suite.
+    // Start following with the viewport at the end.
     geom = { scrollHeight: 1000, clientHeight: 600, scrollTop: 400, contentHeight: 800 };
     stubGeometry(scrollEl, contentEl, geom);
 
@@ -195,6 +175,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
       (globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver =
         originalRO;
     }
+    clock.restore();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -223,7 +204,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
   /** The gate production transactions use before asking for the bottom:
    * the reader was holding bottom intent when the transaction began. */
   function holdingBottom(): boolean {
-    return controller.isAtBottom && !controller.escapedFromLock;
+    return controller.owner === 'following';
   }
 
   async function enterState(state: StartState): Promise<(() => void) | undefined> {
@@ -259,7 +240,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         geom.scrollTop = 250;
         fireScroll(scrollEl);
         await waitMs(5);
-        expect(controller.escapedFromLock).toBe(true);
+        expect(controller.owner).not.toBe('following');
         return undefined;
       }
       case 'paused':
@@ -280,18 +261,12 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         grow(105);
         return;
       case 'prune-transaction': {
-        // The recent-window prune's shape: lease around the head
-        // splice, an anchor-holding compensation whose displacement has
-        // the exact numeric shape of a browser clamp (heights
-        // unchanged, scrollTop moved), then the bottom restore. The
-        // yield is DELIBERATELY ungated — requestBottom's own escape
-        // gate must make a forgetful caller harmless, and invariant 1
-        // (escaped viewports never move) proves it across every
-        // escaped case.
+        // Request a re-pin even on escaped surfaces to exercise ownership at the write.
         const release = controller.pauseAutoScroll();
         const target = Math.max(0, geom.scrollTop - 40);
-        controller.applyEngineCompensation({ kind: 'head-splice', delta: -40, target });
-        controller.requestBottom({ takeover: 'yield' });
+        const host = controller.virtualizerHost;
+        host.onCompensation({ kind: 'head-splice', delta: -40, target }, host.captureShiftMark(geom.scrollTop));
+        controller.repinBottom();
         release();
         return;
       }
@@ -305,9 +280,9 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         const release = controller.pauseAutoScroll();
         shrink(120);
         if (op === 'collapse-yield') {
-          controller.requestBottom({ takeover: 'yield' });
+          controller.repinBottom();
         } else if (holdingBottom()) {
-          controller.requestBottom({ takeover: 'claim' });
+          controller.jumpToBottom();
         }
         release();
         return;
@@ -331,8 +306,8 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         return;
       case 'restore-snap':
         // A consent-armed restore (thread switch): declared snap.
-        controller.armRestoreSnap();
-        controller.forceStick({ reason: 'restore' });
+        controller.beginRestore();
+        controller.finishRestore('bottom');
         return;
       case 'user-escape':
         fireWheel(scrollEl, -100);
@@ -347,9 +322,12 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         await nextFrame();
         expect(geom.scrollTop).toBe(movedTop);
         fireScroll(scrollEl);
-        if (!controller.escapedFromLock && !controller.autoScrollInFlight() && controller.isSticky) {
+        if (controller.isSticky && !controller.autoScrollInFlight()) {
           grow(40);
         }
+        // No matching input arrives before the gesture session expires.
+        clock.advance(GESTURE_SESSION_GAP_MS);
+        await waitMs(GESTURE_SESSION_GAP_MS);
         return;
       }
     }
@@ -372,14 +350,13 @@ describe('scroll interleavings — ops × states frame invariants', () => {
       forbidden,
       `${label}: recovery snap fired during the drain with no fresh clamp`,
     ).toEqual([]);
-    if (controller.escapedFromLock) {
+    if (controller.owner !== 'following') {
       expect(
         delta,
         `${label}: escaped viewport moved ${delta}px (writes: ${callers.join(',') || 'none'})`,
       ).toBe(0);
       return;
     }
-    if (callers.some((c) => !BOUNDED_CALLERS.has(c))) return;
     expect(
       Math.abs(delta),
       `${label}: frame step ${delta}px exceeds bounded motion (writes: ${callers.join(',') || 'none'})`,
@@ -403,7 +380,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     // The op (and any outer release repin) has fully applied; escape
     // state must already be final, and an escaped position may never
     // change again.
-    expect(controller.escapedFromLock).toBe(opts.endsEscaped);
+    expect(controller.owner !== 'following').toBe(opts.endsEscaped);
     const drainStartTop = geom.scrollTop;
 
     // Phase 1: converge under current liveness (8 consecutive still
@@ -445,7 +422,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     }
 
     if (opts.endsEscaped) {
-      expect(controller.escapedFromLock).toBe(true);
+      expect(controller.owner).not.toBe('following');
       expect(geom.scrollTop).toBe(drainStartTop);
     }
   }
@@ -474,7 +451,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         .filter((r) => r.seq > opMark && r.label === 'scroll.write')
         .filter((r) => {
           const d = r.data as { caller: string; afterTop: number; maxTarget: number };
-          return !BOUNDED_CALLERS.has(d.caller) && Math.abs(d.afterTop - d.maxTarget) <= 1;
+          return Math.abs(d.afterTop - d.maxTarget) <= 1;
         })
         .map((r) => (r.data as { caller: string }).caller);
       expect(
@@ -575,12 +552,12 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     fireWheel(scrollEl, -up);
     geom.scrollTop -= up;
     fireScroll(scrollEl);
-    expect(controller.escapedFromLock).toBe(true);
+    expect(controller.owner).not.toBe('following');
 
     const followWrites = () => getUiRenderTraceRecords()
       .filter((r) => r.label === 'scroll.write')
-      .map((r) => (r.data as { caller: ScrollWriteCaller }).caller)
-      .filter((caller) => SCROLL_WRITE_CALLER_META[caller]?.followOnly);
+      .map((r) => (r.data as { caller: string }).caller)
+      .filter((caller) => caller !== 'engine.compensation');
     clearUiRenderTrace();
     const steps: string[] = [];
     const stepCount = 6 + Math.floor(rng() * 7);
@@ -639,18 +616,19 @@ describe('scroll interleavings — ops × states frame invariants', () => {
           const delta = 5 + Math.floor(rng() * 30);
           geom.scrollHeight += delta;
           geom.contentHeight += delta;
-          controller.applyEngineCompensation({ kind: 'remeasure-above', delta, target: geom.scrollTop + delta });
+          const host = controller.virtualizerHost;
+          host.onCompensation({ kind: 'remeasure-above', delta, target: geom.scrollTop + delta }, host.captureShiftMark(geom.scrollTop));
           getRO().fire(contentEl, geom.contentHeight);
           break;
         }
         case 'idle':
           // Past the reader-idle tail: quiescence retires pending shifts.
           reboundRequestedInWindowPx = 0;
-          mockNow += 250;
+          clock.advance(250);
           await waitMs(250);
           break;
         case 'yield':
-          controller.requestBottom({ takeover: 'yield' });
+          controller.repinBottom();
           break;
         case 'lease':
           controller.pauseAutoScroll()();
@@ -660,7 +638,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
           break;
       }
       const label = `seed ${seed} up ${up} [${steps.join(' → ')}]`;
-      expect(controller.escapedFromLock, `${label}: escape was cleared without arrival`).toBe(true);
+      expect(controller.owner, `${label}: escape was cleared without arrival`).not.toBe('following');
       expect(followWrites(), `${label}: a follow write moved an escaped reader`).toEqual([]);
     }
 
@@ -668,12 +646,12 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     fireWheel(scrollEl, bottomTarget() - geom.scrollTop + 50);
     geom.scrollTop = bottomTarget();
     fireScroll(scrollEl);
-    expect(controller.escapedFromLock).toBe(false);
+    expect(controller.owner).toBe('following');
   });
 });
 
 describe('relative vs absolute ledger equivalence invariant', () => {
-  const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+  const UNIT_GRID = new ScrollGrid(1);
 
   function makePlainScroller(scrollHeight: number, clientHeight: number, scrollTop: number) {
     const el = document.createElement('div');
@@ -699,15 +677,15 @@ describe('relative vs absolute ledger equivalence invariant', () => {
   }
 
   it.each(Array.from({ length: SEEDS }, (_, seed) => seed + 1))(
-    'seed %i: relative writeFollow and relative writePlacement stay identical to absolute on plain scrollers',
+    'seed %i: spring frames and virtual targets stay identical to absolute on plain scrollers',
     (seed) => {
       const rng = seededFraction(seed * 7919 + 17);
       const rel = makePlainScroller(10000, 600, 6000);
       const abs = makePlainScroller(10000, 600, 6000);
-      const relLedger = createScrollLedger();
-      const absLedger = createScrollLedger();
-      relLedger.writePlacement(rel.el, 6000, 9400);
-      absLedger.writePlacement(abs.el, 6000, 9400);
+      const relLedger = createScrollLedger(() => UNIT_GRID);
+      const absLedger = createScrollLedger(() => UNIT_GRID);
+      relLedger.claimPosition(rel.el, 6000);
+      absLedger.claimPosition(abs.el, 6000);
 
       for (let step = 0; step < 80; step += 1) {
         const roll = rng();
@@ -731,12 +709,14 @@ describe('relative vs absolute ledger equivalence invariant', () => {
           const nextHeight = Math.max(700, rel.state.scrollHeight + delta);
           const actualDelta = nextHeight - rel.state.scrollHeight;
           const nextMax = nextHeight - rel.state.clientHeight;
+          const relMark = relLedger.captureShiftMark(relLedger.liveTopForMutation(rel.el));
+          const absMark = absLedger.captureShiftMark(absLedger.liveTopForMutation(abs.el));
           rel.state.scrollHeight = nextHeight;
           abs.state.scrollHeight = nextHeight;
           if (rel.state.scrollTop > nextMax) rel.state.scrollTop = nextMax;
           if (abs.state.scrollTop > nextMax) abs.state.scrollTop = nextMax;
-          relLedger.writeShift(rel.el, actualDelta);
-          absLedger.writeShift(abs.el, actualDelta);
+          relLedger.writeShift(rel.el, actualDelta, relMark);
+          absLedger.writeShift(abs.el, actualDelta, absMark);
         } else if (roll < 0.72) {
           // Autonomous follow write: relative transport vs absolute reference.
           const grow = Math.floor(rng() * 80);
@@ -744,19 +724,19 @@ describe('relative vs absolute ledger equivalence invariant', () => {
           abs.state.scrollHeight += grow;
           const nextMax = rel.state.scrollHeight - rel.state.clientHeight;
           const target = Math.min(nextMax, Math.max(0, Math.floor(rng() * (nextMax + 1))));
-          const relRes = relLedger.writeFollow(rel.el, target, nextMax, UNIT_GRID);
-          const absUnobserved = absLedger.detectUnobservedUpwardTravel(abs.el, UNIT_GRID);
+          const relRes = relLedger.writeFrame(rel.el, sampleScrollPosition(target, 0, nextMax, UNIT_GRID), nextMax, UNIT_GRID);
+          const absUnobserved = absLedger.detectUnobservedUpwardTravel(abs.el);
           if (absUnobserved) {
             expect(relRes.written, `seed ${seed} step ${step} follow yield`).toBe(false);
           } else {
             expect(relRes.written, `seed ${seed} step ${step} follow write`).toBe(true);
-            absLedger.writePlacement(abs.el, target, nextMax, 'absolute');
+            absLedger.claimPosition(abs.el, target);
           }
         } else if (roll < 0.84) {
           // Relative non-follow placement (`virtualizer.scrollTarget`) vs absolute reference.
           const target = Math.floor(rng() * (maxScroll + 1));
-          relLedger.writePlacement(rel.el, target, maxScroll, 'relative');
-          absLedger.writePlacement(abs.el, target, maxScroll, 'absolute');
+          relLedger.writeVirtualTarget(rel.el, target);
+          absLedger.claimPosition(abs.el, target);
         } else {
           // Scroll event observation.
           const relObs = relLedger.observe(rel.state.scrollTop, rel.el, UNIT_GRID);

@@ -1,41 +1,52 @@
 import { flushSync } from 'svelte';
 import { expect, it } from 'vitest';
-import { createUseStickToBottomController } from './index.svelte';
+import { createUseStickToBottomController, type ScrollOwner } from './index.svelte';
 
-it('publishes escape transitions reactively and reads current intent during teardown', () => {
+it('publishes ownership changes and reads the live owner during teardown', () => {
   const controller = createUseStickToBottomController();
-  const rendered: boolean[] = [];
-  const retired: { escaped: boolean; ownerDriven: boolean }[] = [];
+  const rendered: ScrollOwner[] = [];
+  const retired: ScrollOwner[] = [];
   const dispose = $effect.root(() => {
     $effect(() => {
-      rendered.push(controller.escapedFromLock);
-      return () => retired.push({
-        escaped: controller.escapedFromLock,
-        ownerDriven: controller.positionOwnerDriven,
-      });
+      rendered.push(controller.owner);
+      return () => retired.push(controller.owner);
     });
   });
   try {
     flushSync();
-    controller.markEscaped();
+    controller.beginRestore();
     flushSync();
-    expect(rendered).toEqual([false, true]);
-    expect(retired).toEqual([{ escaped: true, ownerDriven: false }]);
-
-    controller.markAtBottom();
+    controller.stopFollowing();
     flushSync();
-    expect(rendered).toEqual([false, true, false]);
-    expect(retired.at(-1)).toEqual({ escaped: false, ownerDriven: true });
-
-    controller.markAtBottom();
+    controller.followReplacement();
     flushSync();
-    expect(rendered).toHaveLength(3);
+    controller.followReplacement();
+    flushSync();
+    expect(rendered).toEqual(['following', 'restoring', 'reading', 'following']);
+    expect(retired).toEqual(['restoring', 'reading', 'following']);
 
-    controller.markEscaped();
+    controller.stopFollowing();
     dispose(); // Destroy in the same batch as the input event.
-    expect(retired.at(-1)).toEqual({ escaped: true, ownerDriven: false });
+    expect(retired.at(-1)).toBe('reading');
   } finally {
     dispose();
     controller.detach();
   }
+});
+
+it('releasing a layout pause during teardown leaves another pause intact', () => {
+  const controller = createUseStickToBottomController();
+  const dispose = $effect.root(() => {
+    $effect(() => {
+      const release = controller.pauseAutoScroll();
+      return release;
+    });
+  });
+  flushSync();
+  const release = controller.pauseAutoScroll();
+  dispose();
+  expect(controller.isSticky).toBe(false);
+  release();
+  expect(controller.isSticky).toBe(true);
+  controller.detach();
 });

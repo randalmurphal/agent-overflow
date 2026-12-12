@@ -4,7 +4,6 @@
   import ReviewFileHeaderRow from './ReviewFileHeaderRow.svelte';
   import ReviewDiffRow from './ReviewDiffRow.svelte';
   import {
-    createReviewScrollOwner,
     reviewScrollKey,
     saveReadingPosition,
     savedReadingPosition,
@@ -41,7 +40,9 @@
     type ReviewLeadRow,
     type ReviewRow,
   } from '../../utils/reviewRows';
-  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
+  import type { RowEstimate } from '../../utils/virtual/types';
+  import { shiftWithContent } from '../../utils/scroll/ledger';
+  import { standaloneScrollHost } from '../../utils/scroll/list';
   import type { LineRange } from '../../utils/reviewRange';
   import type { LineCommentGate } from '../../stores/reviewRangeComments';
   import type { ReviewMediaHost } from '../../stores/reviewDiffMedia.svelte';
@@ -231,11 +232,7 @@
       scroller = undefined;
     };
   }
-  const scroll = createReviewScrollOwner(() => scrollEl);
-  const scrollHost = standaloneScrollHost(scroll.applyScrollTarget, {
-    onCompensation: scroll.applyCompensation,
-    trackReadingAnchor: trackReviewReadingAnchor,
-  });
+  const scrollHost = standaloneScrollHost(() => scrollEl, 'row', { trackReadingAnchor: trackReviewReadingAnchor });
 
   // Save under the OUTGOING key ($effect.pre cleanup runs before the
   // flush); also fires at unmount.
@@ -260,7 +257,7 @@
     untrack(() => {
       const saved = savedReadingPosition(key);
       const target = saved === undefined ? readingAnchor : saved;
-      if (target) restoreAnchor(target);
+      if (target) restoreAnchor(target, 'open');
       else if (saved === null) restoreTop();
       // The engine tail-seeds its window until its first scroll input
       // (chat's bottom-anchored mount seeding). This surface is
@@ -334,29 +331,21 @@
     stickyFileIndex = fileIndex >= 0 && passedHeader ? fileIndex : -1;
   }
 
-  // ------------------------------------------------------------------
-  // Reading anchor: never move the reader unintentionally
-  // ------------------------------------------------------------------
-  // The top-of-viewport position is tracked as (file, line, pixel
-  // delta) on every scroll (math in utils/reviewAnchor.ts). When the
-  // row model rebuilds because the CONTENT changed under the same
-  // scroll key — a diff reload, a gap expansion, a PR poll replacing
-  // thread rows — the anchor is re-located in the new geometry and
-  // scrollTop restored to it, so the line being read stays put however
-  // much content above it grew or shrank. scrollTop 0 is deliberately
-  // unanchored: at the top, the top stays the top. User-driven
-  // rebuilds (collapse toggles, opening editors) do NOT re-anchor —
-  // files/prThreads identity is unchanged there.
+  // A saved key opens at its line. A reload of the same diff keeps the
+  // visible line, including travel the browser has yet to report.
+  // At offset zero the first row stays visible.
   let readingAnchor: ReadingAnchor | null = null;
+  let capturedTop = 0;
 
   function captureAnchor(offset: number): void {
     const ref = listRef;
+    capturedTop = offset;
     readingAnchor = ref ? captureReadingAnchor(built, files, blockRows, ref, offset) : null;
   }
 
   // A key saved at the top opens at the top.
   function restoreTop(): void {
-    scroll.applyScrollTarget(0);
+    scrollHost.applyScrollTarget(0);
   }
 
   // Every scroll made on the reader's behalf (a file, row, comment or
@@ -369,23 +358,23 @@
     listRef?.scrollToIndex(index, opts);
   }
 
-  function restoreAnchor(target: ReadingAnchor): void {
+  function restoreAnchor(target: ReadingAnchor, action: 'open' | 'hold'): void {
     const ref = listRef;
-    if (!ref) return;
+    const el = scroller;
+    if (!ref || !el) return;
     const position = resolveReadingAnchor(built, files, blockRows, target);
     if (!position) return;
     if (ref.holds(position.index)) {
-      scroll.applyScrollTarget(Math.max(0, ref.getItemOffset(position.index) + position.offset));
+      const top = Math.max(0, ref.getItemOffset(position.index) + position.offset);
+      if (action === 'open') scrollHost.applyScrollTarget(top);
+      else shiftWithContent(el, top - el.scrollTop);
     } else {
       ref.scrollToIndex(position.index, { offset: position.offset });
     }
   }
 
-  // Geometry can change without a scroll event (collapse toggle above
-  // the viewport, reload): re-read against the current offset. Content
-  // identity changes additionally restore the reading anchor first.
-  // Initial-value captures are deliberate: these are change trackers,
-  // re-assigned on every effect run.
+  // Only a content replacement under the same key holds a position.
+  // Collapsing a file or opening an editor rebuilds rows without a hold.
   // svelte-ignore state_referenced_locally
   let prevFiles = files;
   // svelte-ignore state_referenced_locally
@@ -404,7 +393,7 @@
     control: string | null;
     selection: [number, number, 'forward' | 'backward' | 'none'] | null;
   }
-  let focusedEditor: FocusedEditor | null = null;
+  let reload: { editor: FocusedEditor | null; line: ReadingAnchor | null } | null = null;
   let refocus: (() => void) | null = null;
   function editorNode(id: string): Element | null {
     return scrollEl?.querySelector(`[data-review-editor-id="${CSS.escape(id)}"]`) ?? null;
@@ -414,20 +403,35 @@
     const node = editorNode(id);
     return el && node ? node.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
   }
+  function focusedEditor(el: HTMLElement): FocusedEditor | null {
+    const active = el.ownerDocument.activeElement;
+    const node = active && el.contains(active) ? active.closest('[data-review-editor-id]') : null;
+    const id = node?.getAttribute('data-review-editor-id');
+    const top = id ? editorTop(id) : null;
+    if (!active || !id || top === null) return null;
+    const selection = active instanceof HTMLTextAreaElement
+      ? [active.selectionStart, active.selectionEnd, active.selectionDirection] as FocusedEditor['selection']
+      : null;
+    return { id, top, control: active.getAttribute('data-editor-control'), selection };
+  }
   $effect.pre(() => {
     void built;
     untrack(() => {
-      focusedEditor = null;
+      const changed = (files !== prevFiles || prThreads !== prevPrThreads) && scrollKey === prevScrollKey;
+      prevFiles = files;
+      prevPrThreads = prThreads;
+      prevScrollKey = scrollKey;
+      reload = null;
       const el = scroller;
-      const active = typeof document === 'undefined' ? null : document.activeElement;
-      const node = active instanceof Element && el?.contains(active) ? active.closest('[data-review-editor-id]') : null;
-      const id = node?.getAttribute('data-review-editor-id');
-      const top = id ? editorTop(id) : null;
-      if (!id || top === null) return;
-      const selection = active instanceof HTMLTextAreaElement
-        ? [active.selectionStart, active.selectionEnd, active.selectionDirection] as FocusedEditor['selection']
+      if (!changed || !el) return;
+      // Read before the list moves its held range. After that point each
+      // offset belongs to a different set of rows.
+      const top = el.scrollTop;
+      const travel = top - capturedTop;
+      const line = top > 0 && readingAnchor
+        ? { ...readingAnchor, delta: readingAnchor.delta + travel }
         : null;
-      focusedEditor = { id, top, control: active!.getAttribute('data-editor-control'), selection };
+      reload = { editor: focusedEditor(el), line };
     });
   });
   // Puts the focused editor's row back at the offset the box had, by its
@@ -443,7 +447,7 @@
     if (!el || !ref || index < 0) return false;
     const top = editorTop(keep.id);
     if (top === null) ref.scrollToIndex(index, { offset: -keep.top });
-    else if (top !== keep.top) scroll.applyScrollTarget(Math.max(0, el.scrollTop + top - keep.top));
+    else if (top !== keep.top) shiftWithContent(el, top - keep.top);
     const control = (): HTMLElement | null => {
       const node = editorNode(keep.id);
       const same = keep.control ? node?.querySelector<HTMLElement>(`[data-editor-control="${CSS.escape(keep.control)}"]:not(:disabled)`) : null;
@@ -453,7 +457,7 @@
     refocus = focusWhenShown(control, (area) => {
       if (keep.selection && area instanceof HTMLTextAreaElement) area.setSelectionRange(...keep.selection);
       const now = editorTop(keep.id);
-      if (now !== null && now !== keep.top) scroll.applyScrollTarget(Math.max(0, el.scrollTop + now - keep.top));
+      if (now !== null && now !== keep.top) shiftWithContent(el, now - keep.top);
     });
     return true;
   }
@@ -461,16 +465,12 @@
   $effect(() => {
     void built;
     untrack(() => {
-      const contentChanged = files !== prevFiles || prThreads !== prevPrThreads;
-      const keyChanged = scrollKey !== prevScrollKey;
-      prevFiles = files;
-      prevPrThreads = prThreads;
-      prevScrollKey = scrollKey;
-      const keep = focusedEditor;
-      focusedEditor = null;
-      if (contentChanged && !keyChanged && keep && restoreFocusedEditor(keep)) {
-        // The focused editor holds its place.
-      } else if (contentChanged && !keyChanged && readingAnchor) restoreAnchor(readingAnchor);
+      const keep = reload;
+      reload = null;
+      if (keep) {
+        const editorHeld = keep.editor && restoreFocusedEditor(keep.editor);
+        if (!editorHeld && keep.line) restoreAnchor(keep.line, 'hold');
+      }
       const offset = scroller?.scrollTop ?? 0;
       updateSticky(offset);
       captureAnchor(offset);
@@ -596,7 +596,7 @@
   /** Find: moves the view by `delta` pixels through the scroll owner. */
   export function scrollFindBy(delta: number): void {
     const el = scrollEl;
-    if (el && delta !== 0) scroll.applyScrollTarget(Math.max(0, el.scrollTop + delta));
+    if (el && delta !== 0) scrollHost.applyScrollTarget(Math.max(0, el.scrollTop + delta));
   }
 
   // Intra-row straddle-shift tracking (`sampleReadingAnchor`) only matters when

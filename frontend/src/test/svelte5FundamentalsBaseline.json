@@ -90,12 +90,5 @@
   "lib/stores/threadItemWindow.svelte.ts|createThreadItemWindow|coarseReactivity|counter historyRevision",
   "lib/stores/threadItemWindow.svelte.ts|createThreadItemWindow|coarseReactivity|counter searchRevision",
   "lib/stores/threadItemWindow.svelte.ts|createThreadItemWindow|coarseReactivity|counter timelineRevision",
-  "lib/utils/patchMemory.svelte.ts|<top>|coarseReactivity|counter version",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController.escapedFromLock|coarseReactivity|void escapeRevision",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController.isAtBottom|coarseReactivity|void escapeRevision",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController.isSticky|coarseReactivity|void escapeRevision",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController.positionOwnerDriven|coarseReactivity|void escapeRevision",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController.restorePending|coarseReactivity|void restoreConsentRevision",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController|coarseReactivity|counter escapeRevision",
-  "lib/utils/scroll/index.svelte.ts|createUseStickToBottomController|coarseReactivity|counter restoreConsentRevision"
+  "lib/utils/patchMemory.svelte.ts|<top>|coarseReactivity|counter version"
 ]

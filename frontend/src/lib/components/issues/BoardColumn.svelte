@@ -28,7 +28,8 @@
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
   import type { CardEditField } from './ticketEditors';
   import type { CarryColumn } from './listCarry';
-  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
+  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost } from '../../utils/scroll/list';
 
   const IS_TEST = import.meta.env.MODE === 'test'
     && typeof window !== 'undefined' && 'happyDOM' in window;
@@ -149,10 +150,7 @@
   // The slot's line, placed in the gap above the card it goes before.
   const slotY = $derived(slot === null ? null : slotOffset(slot));
 
-  function applyScrollTarget(top: number): void {
-    if (scrollEl) scrollEl.scrollTop = top;
-  }
-  const scrollHost = standaloneScrollHost(applyScrollTarget);
+  const scrollHost = standaloneScrollHost(() => scrollEl, 'offset');
 
   const more = $derived(column.moreFrom !== null);
 

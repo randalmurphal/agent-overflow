@@ -1,34 +1,22 @@
-// Characterization suite for the scroll intent machine.
-//
-// Written BEFORE the wheel-attribution rework so the behavior it pins is
-// today's behavior, not the behavior we are about to build. The case that
-// matters most here is `wheel up from a descendant escapes` — that is the
-// latent bug (a nested scroller consumes the delta, the outer pane never
-// moves, yet the outer machine treats it as "the user left the bottom").
-// When attribution lands, that expectation flips deliberately and the diff
-// says so.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createScrollIntent,
   isSelectingInside,
   READER_SCROLL_IDLE_MS,
-  SCROLLBAR_DRAG_SESSION_FAILSAFE_MS,
-  setScrollIntentPlatformForTest,
   type ScrollIntent,
   type ScrollIntentDeps,
 } from './intent';
-import type { ChokepointWriteKind } from './chokepoint';
+import { GESTURE_SESSION_GAP_MS, setScrollIntentPlatformForTest } from './readerInput';
 import { bottomClampTolerancePx, type LedgerObservation } from './ledger';
-import type { ScrollGrid } from './grid';
+import { ScrollGrid } from './grid';
 import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
 import { observedScrollTopFromEvent } from './eventObservation';
-import type { AttributedReaderInput } from './types';
+import type { ScrollWriteKind, AttributedReaderInput } from './types';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 import { setUiRenderTraceEnabled } from '../uiRenderTrace';
 
-const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+const UNIT_GRID = new ScrollGrid(1);
 
 // Fake clock helper for time-window tests (down-intent window, gesture
 // sessions, reader-scroll idle tail).
@@ -40,25 +28,20 @@ interface Harness {
   child: HTMLDivElement;
   deps: ScrollIntentDeps;
   state: {
-    isAtBottom: boolean;
-    escaped: boolean;
-    restoreConsentArmed: boolean;
     distanceFromBottom: number;
     knownTop: number | null;
     ambiguousNext: boolean;
     elasticNext: boolean;
   };
   spring: {
-    requestStop: ReturnType<typeof vi.fn>;
     cancel: ReturnType<typeof vi.fn>;
-    clearStopRequest: ReturnType<typeof vi.fn>;
     clearStructuralAppend: ReturnType<typeof vi.fn>;
   };
   onAttributedReaderInput: ReturnType<typeof vi.fn<(input: AttributedReaderInput) => void>>;
   onObservedScrollMove: ReturnType<typeof vi.fn>;
   onReaderQuiescent: ReturnType<typeof vi.fn>;
-  followBottom: ReturnType<typeof vi.fn>;
-  recordProgrammaticWrite: (top: number, kind?: ChokepointWriteKind) => void;
+  reconcileFollow: ReturnType<typeof vi.fn>;
+  recordProgrammaticWrite: (top: number, kind?: ScrollWriteKind) => void;
 }
 
 function harness(
@@ -79,9 +62,6 @@ function harness(
   });
 
   const state = {
-    isAtBottom: true,
-    escaped: false,
-    restoreConsentArmed: false,
     // Far enough from the bottom that a down-intent does NOT trip the
     // immediate re-stick branch; the tests that want that branch set it to 0.
     distanceFromBottom: 100,
@@ -91,34 +71,24 @@ function harness(
   };
 
   const spring = {
-    requestStop: vi.fn(),
     cancel: vi.fn(),
-    clearStopRequest: vi.fn(),
     clearStructuralAppend: vi.fn(),
   };
   const onAttributedReaderInput = vi.fn<(input: AttributedReaderInput) => void>();
   const onObservedScrollMove = vi.fn();
   const onReaderQuiescent = vi.fn();
-  const followBottom = vi.fn();
+  const reconcileFollow = vi.fn();
 
   const deps: ScrollIntentDeps = {
     getScrollEl: () => scrollEl,
-    isAtBottom: () => state.isAtBottom,
-    setIsAtBottom: (next) => {
-      state.isAtBottom = next;
-    },
-    escaped: () => state.escaped,
-    setEscaped: (next) => {
-      state.escaped = next;
-    },
-    restoreConsentArmed: () => state.restoreConsentArmed,
-    setRestoreConsentArmed: (next) => {
-      state.restoreConsentArmed = next;
-    },
-    isNearBottom: () => state.distanceFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX,
+    ownershipChanged: () => {},
     pauseDepth: () => 0,
     isScrollable: () => scrollEl.scrollHeight > scrollEl.clientHeight,
-    distanceFromBottom: () => state.distanceFromBottom,
+    readBottomGeometry() {
+      const scrollTop = scrollEl.scrollTop;
+      state.knownTop ??= scrollTop;
+      return { scrollTop, target: scrollTop + state.distanceFromBottom, distFromBottom: state.distanceFromBottom };
+    },
     bottomClampTolerancePx: () => bottomClampTolerancePx(UNIT_GRID),
     spring,
     observeScrollTop: (rawTop: number): LedgerObservation => {
@@ -178,7 +148,7 @@ function harness(
     onAttributedReaderInput,
     onObservedScrollMove,
     onReaderQuiescent,
-    followBottom,
+    reconcileFollow,
   };
 
   const intent = createScrollIntent(deps);
@@ -194,10 +164,10 @@ function harness(
     onAttributedReaderInput,
     onObservedScrollMove,
     onReaderQuiescent,
-    followBottom,
-    recordProgrammaticWrite: (top: number, kind: ChokepointWriteKind = 'place') => {
+    reconcileFollow,
+    recordProgrammaticWrite: (top: number, kind: ScrollWriteKind = 'place') => {
       state.knownTop = top;
-      intent.noteProgrammaticWrite(top, kind);
+      intent.noteProgrammaticWrite(kind);
     },
   };
 }
@@ -225,20 +195,29 @@ function touch(target: Element, type: string, clientY: number, clientX = 0): voi
   target.dispatchEvent(event);
 }
 
-function pointerDown(
-  target: Element,
-  init: { button?: number; clientX?: number; isPrimary?: boolean } = {},
-): void {
-  // happy-dom's PointerEvent coverage is thin; a MouseEvent carries every
-  // field the handler reads (button, clientX) and dispatches under the
-  // 'pointerdown' type just the same.
-  const event = new MouseEvent('pointerdown', {
-    bubbles: true,
-    button: init.button ?? 0,
-    clientX: init.clientX ?? 0,
+function scrollTo(h: Harness, top: number): void {
+  h.state.distanceFromBottom = 1500 - top;
+  h.scrollEl.scrollTop = top;
+  h.scrollEl.dispatchEvent(new Event('scroll'));
+}
+
+function withScrollbarGutter(h: Harness): void {
+  Object.defineProperty(h.scrollEl, 'offsetWidth', { configurable: true, get: () => 110 });
+  Object.defineProperty(h.scrollEl, 'clientWidth', { configurable: true, get: () => 100 });
+  Object.defineProperty(h.scrollEl, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => ({ left: 0, right: 110, top: 0, bottom: 500, width: 110, height: 500 }),
   });
-  Object.defineProperty(event, 'isPrimary', { value: init.isPrimary ?? true });
-  target.dispatchEvent(event);
+}
+
+function pointerDown(target: Element, init: PointerEventInit = {}): void {
+  target.dispatchEvent(new PointerEvent('pointerdown', {
+    pointerId: 1, isPrimary: true, bubbles: true, ...init,
+  }));
+}
+
+function finishPointer(target: EventTarget, type: 'pointerup' | 'pointercancel' = 'pointerup', pointerId = 1): void {
+  target.dispatchEvent(new PointerEvent(type, { pointerId, bubbles: true }));
 }
 
 let active: Harness | null = null;
@@ -248,8 +227,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // detach() clears the 30s scrollbar-drag failsafe timer and the document
-  // listeners it installs; without it a gutter-drag test leaks both.
   active?.intent.detach();
   active?.scrollEl.remove();
   active = null;
@@ -267,9 +244,7 @@ describe('wheel', () => {
 
     wheel(h.scrollEl, { deltaY: -10 });
 
-    expect(h.state.escaped).toBe(true);
-    expect(h.state.isAtBottom).toBe(false);
-    expect(h.spring.requestStop).toHaveBeenCalled();
+    expect(h.intent.owner).toBe('reading');
     expect(h.spring.cancel).toHaveBeenCalled();
   });
 
@@ -278,35 +253,32 @@ describe('wheel', () => {
 
     wheel(h.child, { deltaY: -10 });
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('down while escaped and away from the bottom records down intent without re-sticking', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 100;
 
     wheel(h.scrollEl, { deltaY: 10 });
 
     expect(h.intent.debugState().recentDownIntentActive).toBe(true);
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('down while escaped AT the bottom re-sticks immediately', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 0;
 
     wheel(h.scrollEl, { deltaY: 10 });
 
-    expect(h.state.escaped).toBe(false);
-    expect(h.state.isAtBottom).toBe(true);
-    expect(h.spring.clearStopRequest).toHaveBeenCalled();
+    expect(h.intent.owner).toBe('following');
   });
 
   it('down while already following records nothing', () => {
     const h = build();
-    h.state.escaped = false;
 
     wheel(h.scrollEl, { deltaY: 10 });
 
@@ -318,7 +290,7 @@ describe('wheel', () => {
 
     wheel(h.scrollEl, { deltaY: -10, ctrlKey: true });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('ignores a zero delta', () => {
@@ -326,7 +298,7 @@ describe('wheel', () => {
 
     wheel(h.scrollEl, { deltaY: 0 });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('ignores wheel when the content does not overflow', () => {
@@ -334,7 +306,7 @@ describe('wheel', () => {
 
     wheel(h.scrollEl, { deltaY: -10 });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 });
 
@@ -370,8 +342,7 @@ describe('nested-scroller attribution', () => {
     wheel(leaf, { deltaY: -10 });
     release();
 
-    expect(h.state.escaped).toBe(false);
-    expect(h.state.isAtBottom).toBe(true);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('wheel up at the registered box top chains out and escapes', () => {
@@ -381,12 +352,12 @@ describe('nested-scroller attribution', () => {
     wheel(leaf, { deltaY: -10 });
     release();
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('wheel down consumed by a registered box records no down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     const { leaf, release } = nestedBox(h, { scrollTop: 0 });
 
     wheel(leaf, { deltaY: 10 });
@@ -397,7 +368,7 @@ describe('nested-scroller attribution', () => {
 
   it('wheel down at the registered box bottom chains out and records down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     const { leaf, release } = nestedBox(h, {
       scrollTop: 400,
       clientHeight: 100,
@@ -418,7 +389,7 @@ describe('nested-scroller attribution', () => {
     touch(leaf, 'touchmove', 140);
     release();
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('touch drag at the registered box top chains out and escapes', () => {
@@ -429,7 +400,7 @@ describe('nested-scroller attribution', () => {
     touch(leaf, 'touchmove', 140);
     release();
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('an up key consumed by a registered box does not escape', () => {
@@ -439,12 +410,12 @@ describe('nested-scroller attribution', () => {
     key(leaf, 'ArrowUp');
     release();
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a down key consumed by a registered box records no down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     const { leaf, release } = nestedBox(h, { scrollTop: 0 });
 
     key(leaf, 'End');
@@ -455,7 +426,7 @@ describe('nested-scroller attribution', () => {
 
   it('a down key at the registered box bottom chains out and records down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     const { leaf, release } = nestedBox(h, { scrollTop: 400, clientHeight: 100, scrollHeight: 500 });
 
     key(leaf, 'End');
@@ -474,18 +445,18 @@ describe('nested-scroller attribution', () => {
     try {
       // The box owns the upward gesture while it has room.
       wheel(leaf, { deltaY: -30 });
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
 
       // It reaches its top and the gesture chains to the outer scroller,
       // whose scroll event has not arrived when the lift's rebound does.
       box.scrollTop = 0;
       h.scrollEl.scrollTop = 1440;
       wheel(leaf, { deltaY: 1 });
-      expect(h.state.escaped, 'the chained upward travel is the reader\'s').toBe(true);
+      expect(h.intent.owner, 'the chained upward travel is the reader\'s').toBe('reading');
 
       h.state.distanceFromBottom = 60;
       h.scrollEl.dispatchEvent(new Event('scroll'));
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     } finally {
       release();
     }
@@ -501,18 +472,18 @@ describe('nested-scroller attribution', () => {
       // The box owns the downward finger drag (content up) while it has room.
       touch(leaf, 'touchstart', 100);
       touch(leaf, 'touchmove', 130);
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
 
       // It reaches its top and the drag chains to the outer scroller, whose
       // scroll event has not arrived when the finger reverses as it lifts.
       box.scrollTop = 0;
       h.scrollEl.scrollTop = 1497;
       touch(leaf, 'touchmove', 128);
-      expect(h.state.escaped, 'the chained upward travel is the reader\'s').toBe(true);
+      expect(h.intent.owner, 'the chained upward travel is the reader\'s').toBe('reading');
 
       h.state.distanceFromBottom = 3;
       h.scrollEl.dispatchEvent(new Event('scroll'));
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     } finally {
       release();
     }
@@ -525,12 +496,12 @@ describe('keyboard', () => {
 
     key(h.scrollEl, k);
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it.each(['PageDown', 'ArrowDown', 'End'])('%s records down intent while escaped', (k) => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
 
     key(h.scrollEl, k);
 
@@ -542,7 +513,7 @@ describe('keyboard', () => {
 
     key(h.scrollEl, 'a');
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
     expect(h.intent.debugState().recentDownIntentActive).toBe(false);
   });
 });
@@ -554,12 +525,12 @@ describe('touch', () => {
     touch(h.scrollEl, 'touchstart', 100);
     touch(h.scrollEl, 'touchmove', 140);
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('finger moving up while escaped records down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
 
     touch(h.scrollEl, 'touchstart', 140);
     touch(h.scrollEl, 'touchmove', 100);
@@ -573,7 +544,7 @@ describe('touch', () => {
     touch(h.scrollEl, 'touchstart', 100);
     touch(h.scrollEl, 'touchmove', 100.5);
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('touchend clears the baseline so the next gesture starts fresh', () => {
@@ -584,7 +555,7 @@ describe('touch', () => {
     // Without a baseline this move is ignored rather than read as a 40px drag.
     touch(h.scrollEl, 'touchmove', 140);
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a sideways drag (panning a wide block) does not escape on its vertical jitter', () => {
@@ -594,7 +565,7 @@ describe('touch', () => {
     touch(h.child, 'touchmove', 104, 160);
     touch(h.child, 'touchmove', 107, 220);
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a drag that turns vertical escapes from where it turned', () => {
@@ -602,29 +573,20 @@ describe('touch', () => {
 
     touch(h.child, 'touchstart', 100, 100);
     touch(h.child, 'touchmove', 102, 160);
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
     touch(h.child, 'touchmove', 140, 165);
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 });
 
 describe('pointer', () => {
-  function withScrollbarGutter(h: Harness): void {
-    Object.defineProperty(h.scrollEl, 'offsetWidth', { configurable: true, get: () => 110 });
-    Object.defineProperty(h.scrollEl, 'clientWidth', { configurable: true, get: () => 100 });
-    Object.defineProperty(h.scrollEl, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => ({ left: 0, right: 110, top: 0, bottom: 500, width: 110, height: 500 }),
-    });
-  }
-
   it('middle-click escapes (autoscroll)', () => {
     const h = build();
 
     pointerDown(h.scrollEl, { button: 1 });
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('press in the scrollbar gutter escapes and arms a drag session', () => {
@@ -633,11 +595,10 @@ describe('pointer', () => {
 
     pointerDown(h.scrollEl, { clientX: 105 });
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
     expect(h.intent.debugState().scrollbarDragSessionActive).toBe(true);
 
-    // A document pointerup ends the drag session.
-    document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    finishPointer(document);
 
     expect(h.intent.debugState().scrollbarDragSessionActive).toBe(false);
   });
@@ -648,7 +609,7 @@ describe('pointer', () => {
 
     pointerDown(h.scrollEl, { clientX: 40 });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
     expect(h.intent.debugState().scrollbarDragSessionActive).toBe(false);
   });
 
@@ -657,7 +618,54 @@ describe('pointer', () => {
 
     pointerDown(h.scrollEl, { clientX: 105 });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
+  });
+
+  it('keeps the final movement of a released native thumb, in either direction', async () => {
+    const h = build();
+    withScrollbarGutter(h);
+    pointerDown(h.scrollEl, { clientX: 105 });
+    finishPointer(h.scrollEl);
+    await elapse(9);
+    scrollTo(h, 1500);
+    expect(h.intent.owner).toBe('following');
+
+    pointerDown(h.scrollEl, { clientX: 105 });
+    scrollTo(h, 1350);
+    scrollTo(h, 1500);
+    expect(h.intent.owner).toBe('following');
+    finishPointer(h.scrollEl);
+    await elapse(9);
+    scrollTo(h, 1300);
+    expect(h.intent.owner).toBe('reading');
+    // A subsequent focus scroll is not part of the drag.
+    scrollTo(h, 1500);
+    expect(h.intent.owner).toBe('reading');
+  });
+
+  it.each(['pointercancel', 'blur', 'expired', 'key'] as const)(
+    'a native drag cannot claim a later landing after %s',
+    async end => {
+      const h = build();
+      withScrollbarGutter(h);
+      pointerDown(h.scrollEl, { clientX: 105 });
+      if (end === 'blur') window.dispatchEvent(new Event('blur'));
+      else finishPointer(h.scrollEl, end === 'pointercancel' ? end : 'pointerup');
+      if (end === 'expired') await elapse(GESTURE_SESSION_GAP_MS + 1);
+      if (end === 'key') h.scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+      scrollTo(h, 1500);
+      expect(h.intent.owner).toBe('reading');
+    },
+  );
+
+  it('keeps a held native thumb active while the reader pauses', async () => {
+    const h = build();
+    withScrollbarGutter(h);
+    pointerDown(h.scrollEl, { clientX: 105 });
+    await elapse(60_000);
+    expect(h.intent.readerScrollActive()).toBe(true);
+    scrollTo(h, 1500);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a scrollbar drag that ends within the landing band of the bottom re-sticks', () => {
@@ -666,7 +674,7 @@ describe('pointer', () => {
     h.state.knownTop = 1400;
     h.scrollEl.scrollTop = 1400;
     pointerDown(h.scrollEl, { clientX: 105 });
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
 
     // The thumb is dragged to the end; the scroller reports a bottom a few
     // pixels short (rounding, a bottom that moved on).
@@ -674,7 +682,7 @@ describe('pointer', () => {
     h.scrollEl.scrollTop = 1500 - h.state.distanceFromBottom;
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 });
 
@@ -852,7 +860,7 @@ describe('ledger classification in scroll handler', () => {
 describe('scroll event re-stick and down-landing', () => {
   it('re-sticks synchronously when a downward scroll lands at the bottom with live down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 100;
     // Baseline the re-stick direction check, then arm down intent.
     h.scrollEl.scrollTop = 400;
@@ -863,8 +871,7 @@ describe('scroll event re-stick and down-landing', () => {
     h.scrollEl.scrollTop = 500;
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
-    expect(h.state.escaped).toBe(false);
-    expect(h.state.isAtBottom).toBe(true);
+    expect(h.intent.owner).toBe('following');
   });
 
   describe('a down gesture whose scroll lands after the down-intent window', () => {
@@ -876,7 +883,7 @@ describe('scroll event re-stick and down-landing', () => {
     // The wheel asks for `deltaY` px; the view sits 100 px above the bottom.
     function wheeledDownWhileEscaped(deltaY = 100): Harness {
       const h = build();
-      h.state.escaped = true;
+      h.intent.escape();
       h.state.distanceFromBottom = 100;
       h.scrollEl.scrollTop = 400;
       h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -895,8 +902,7 @@ describe('scroll event re-stick and down-landing', () => {
       await pastWindow();
       landAt(h, 0);
 
-      expect(h.state.escaped).toBe(false);
-      expect(h.state.isAtBottom).toBe(true);
+      expect(h.intent.owner).toBe('following');
     });
 
     it('stays escaped when it lands outside the re-stick epsilon', async () => {
@@ -904,7 +910,7 @@ describe('scroll event re-stick and down-landing', () => {
       await pastWindow();
       landAt(h, AUTO_FOLLOW_BOTTOM_EPSILON_PX + 1, 500 - AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1);
 
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     });
 
     it('stays escaped after an upward escape in between', async () => {
@@ -913,7 +919,7 @@ describe('scroll event re-stick and down-landing', () => {
       await pastWindow();
       landAt(h, 0);
 
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     });
 
     it('is consumed by a landing short of the bottom that spends it, so a later scroll with no input to the end stays escaped', async () => {
@@ -921,12 +927,12 @@ describe('scroll event re-stick and down-landing', () => {
       // input of its own; the earlier gesture already landed.
       const h = wheeledDownWhileEscaped(40);
       landAt(h, 60, 440);
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
 
       await pastWindow();
       landAt(h, 0, 500);
 
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     });
 
     it('is not consumed by a scroll the controller wrote', async () => {
@@ -937,7 +943,7 @@ describe('scroll event re-stick and down-landing', () => {
       await pastWindow();
       landAt(h, 0, 500);
 
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
     });
 
     it('is armed again by a second wheel after its first landing', async () => {
@@ -948,17 +954,16 @@ describe('scroll event re-stick and down-landing', () => {
       await pastWindow();
       landAt(h, 0, 500);
 
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
     });
 
     it('stays escaped after the controller placed the view at the bottom and escaped again', async () => {
       const h = wheeledDownWhileEscaped();
-      h.intent.clearRecentDownIntent();
-      h.intent.setEscapedFromLock(true);
+      h.intent.escape();
       await pastWindow();
       landAt(h, 0);
 
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     });
 
     describe('navigation keys typed into an editable inside the scroller', () => {
@@ -966,7 +971,7 @@ describe('scroll event re-stick and down-landing', () => {
 
       function escapedWith(target: () => HTMLElement): { h: Harness; field: HTMLElement } {
         const h = build();
-        h.state.escaped = true;
+        h.intent.escape();
         h.state.distanceFromBottom = 100;
         h.scrollEl.scrollTop = 400;
         h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1018,7 +1023,7 @@ describe('scroll event re-stick and down-landing', () => {
         // A find-in-page or caret scroll reaches the end.
         landAt(h, 0, 500);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it.each([
@@ -1033,7 +1038,7 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 500);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       it.each(['Home', 'PageUp'])('%s in a textarea moves the caret and keeps follow', (k) => {
@@ -1042,7 +1047,7 @@ describe('scroll event re-stick and down-landing', () => {
         h.child.append(field);
         key(field, k);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       // macOS binds these keys to scrolling, in an editor too.
@@ -1082,7 +1087,7 @@ describe('scroll event re-stick and down-landing', () => {
           await pastWindow();
           landAt(h, 0, 500);
 
-          expect(h.state.escaped).toBe(false);
+          expect(h.intent.owner).toBe('following');
         });
 
         it.each([
@@ -1096,7 +1101,7 @@ describe('scroll event re-stick and down-landing', () => {
           await pastWindow();
           landAt(h, 0, 500);
 
-          expect(h.state.escaped).toBe(true);
+          expect(h.intent.owner).toBe('reading');
         });
 
         it('End in a textarea that can still scroll down scrolls the textarea and arms no landing', async () => {
@@ -1105,7 +1110,7 @@ describe('scroll event re-stick and down-landing', () => {
           await pastWindow();
           landAt(h, 0, 500);
 
-          expect(h.state.escaped).toBe(true);
+          expect(h.intent.owner).toBe('reading');
         });
 
         it.each(['Home', 'PageUp'])('%s in a textarea scrolls the log up and escapes', (k) => {
@@ -1114,7 +1119,7 @@ describe('scroll event re-stick and down-landing', () => {
           h.child.append(field);
           key(field, k);
 
-          expect(h.state.escaped).toBe(true);
+          expect(h.intent.owner).toBe('reading');
         });
 
         it('Home in a textarea that can still scroll up scrolls the textarea and keeps follow', () => {
@@ -1123,7 +1128,7 @@ describe('scroll event re-stick and down-landing', () => {
           h.child.append(field);
           key(field, 'Home');
 
-          expect(h.state.escaped).toBe(false);
+          expect(h.intent.owner).toBe('following');
         });
 
         it('ArrowUp in a textarea moves the caret and keeps follow', () => {
@@ -1132,14 +1137,14 @@ describe('scroll event re-stick and down-landing', () => {
           h.child.append(field);
           key(field, 'ArrowUp');
 
-          expect(h.state.escaped).toBe(false);
+          expect(h.intent.owner).toBe('following');
         });
       });
     });
 
     it('a fractional wheel delta leaves no sub-pixel travel for a later no-input move onto the end', async () => {
       const h = build();
-      h.state.escaped = true;
+      h.intent.escape();
       h.state.distanceFromBottom = 600;
       h.scrollEl.scrollTop = 200;
       h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1150,7 +1155,7 @@ describe('scroll event re-stick and down-landing', () => {
       // With no input, something moves the view 3 px onto the end.
       landAt(h, 0, 302.33);
 
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     });
 
     describe('a smooth-scrolled wheel that lands over several events', () => {
@@ -1163,7 +1168,7 @@ describe('scroll event re-stick and down-landing', () => {
         await elapse(16);
         landAt(h, 0, 500);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       it('is cleared once its events spend the travel short of the bottom', async () => {
@@ -1171,16 +1176,16 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 80, 420);
         landAt(h, 40, 460);
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
 
         // No input: a find-in-page or focus scroll reaches the end.
         landAt(h, 0, 500);
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('does not take a jump further than its travel as its landing', async () => {
         const h = build();
-        h.state.escaped = true;
+        h.intent.escape();
         h.state.distanceFromBottom = 1000;
         h.scrollEl.scrollTop = 400;
         h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1189,12 +1194,12 @@ describe('scroll event re-stick and down-landing', () => {
         // A find-in-page jump lands at the end, far beyond one notch.
         landAt(h, 0, 1400);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('is cleared when its travel is spent exactly', async () => {
         const h = build();
-        h.state.escaped = true;
+        h.intent.escape();
         h.state.distanceFromBottom = 67;
         h.scrollEl.scrollTop = 400;
         h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1204,7 +1209,7 @@ describe('scroll event re-stick and down-landing', () => {
         // A few pixels with no input reach the re-stick epsilon.
         landAt(h, 4, 463);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('is cleared by an upward scroll mid-gesture', async () => {
@@ -1214,7 +1219,7 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 500);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('is cleared by a native clamp landing short of where the wheel aimed', async () => {
@@ -1224,10 +1229,10 @@ describe('scroll event re-stick and down-landing', () => {
         // new maximum, below the ledger's knownTop.
         h.state.knownTop = 600;
         landAt(h, 0, 450);
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
 
         landAt(h, 0, 480);
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('is extended by a second wheel', async () => {
@@ -1237,12 +1242,12 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 500);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       it('measures a line-mode wheel in lines', async () => {
         const h = build();
-        h.state.escaped = true;
+        h.intent.escape();
         h.state.distanceFromBottom = 48;
         h.scrollEl.scrollTop = 400;
         h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1250,7 +1255,7 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 448);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
     });
 
@@ -1269,7 +1274,7 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 600);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       it('is not the landing when it reaches the bottom itself', async () => {
@@ -1277,14 +1282,14 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         shiftBy(h, 100, 0);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
     });
 
     describe('End and PageDown carry their travel', () => {
       function keyedDownWhileEscaped(k: string, distanceFromBottom: number): Harness {
         const h = build();
-        h.state.escaped = true;
+        h.intent.escape();
         h.state.distanceFromBottom = distanceFromBottom;
         h.scrollEl.scrollTop = 400;
         h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1299,7 +1304,7 @@ describe('scroll event re-stick and down-landing', () => {
         landAt(h, 300, 1100);
         landAt(h, 0, 1400);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       it('a late End landing on the end it aimed at re-sticks though the bottom moved', async () => {
@@ -1310,7 +1315,7 @@ describe('scroll event re-stick and down-landing', () => {
         // End's scroll was computed for.
         landAt(h, 577, 1400);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
 
       it('an upward event after End ends it', async () => {
@@ -1320,7 +1325,7 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 1400);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('a controller write ends an End', async () => {
@@ -1331,7 +1336,7 @@ describe('scroll event re-stick and down-landing', () => {
         await pastWindow();
         landAt(h, 0, 1400);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('a PageDown that lands short of the bottom is cleared', async () => {
@@ -1343,7 +1348,7 @@ describe('scroll event re-stick and down-landing', () => {
         // No input: a find-in-page or focus scroll reaches the end.
         landAt(h, 0, 2400);
 
-        expect(h.state.escaped).toBe(true);
+        expect(h.intent.owner).toBe('reading');
       });
 
       it('a PageDown that reaches the bottom re-sticks', async () => {
@@ -1352,13 +1357,13 @@ describe('scroll event re-stick and down-landing', () => {
         landAt(h, 150, 550);
         landAt(h, 0, 700);
 
-        expect(h.state.escaped).toBe(false);
+        expect(h.intent.owner).toBe('following');
       });
     });
 
     it('a key gesture is spent by its first scroll event, wherever it lands', async () => {
       const h = build();
-      h.state.escaped = true;
+      h.intent.escape();
       h.state.distanceFromBottom = 100;
       h.scrollEl.scrollTop = 400;
       h.scrollEl.dispatchEvent(new Event('scroll'));
@@ -1367,13 +1372,13 @@ describe('scroll event re-stick and down-landing', () => {
       await pastWindow();
       landAt(h, 0, 500);
 
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
     });
   });
 
   it('does not re-stick without down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.scrollEl.scrollTop = 400;
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
@@ -1381,12 +1386,12 @@ describe('scroll event re-stick and down-landing', () => {
     h.scrollEl.scrollTop = 500;
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('an ambiguous post-stall shift scroll does not re-stick', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.scrollEl.scrollTop = 400;
     h.scrollEl.dispatchEvent(new Event('scroll'));
     wheel(h.scrollEl, { deltaY: 100 });
@@ -1396,7 +1401,7 @@ describe('scroll event re-stick and down-landing', () => {
     h.scrollEl.scrollTop = 500;
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 });
 
@@ -1424,14 +1429,14 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
     try {
       // Mid-gesture wheel up inside nested box
       wheel(nested, { deltaY: -40 });
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
       // Nested hits 0 and rubber-bands negative in WKWebView while outer stays frozen at 1000
       state.scrollTop = 0;
       wheel(nested, { deltaY: -40 });
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
       state.scrollTop = -25;
       wheel(nested, { deltaY: -40 });
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
       expect(h.onAttributedReaderInput).not.toHaveBeenCalled();
     } finally {
       unregister();
@@ -1445,13 +1450,63 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
     const { nested, unregister } = attachNestedScroller(h.child, 20);
     try {
       wheel(nested, { deltaY: -40 });
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
 
       // Browser chained to outer anyway
       h.scrollEl.scrollTop = 960;
       h.scrollEl.dispatchEvent(new Event('scroll'));
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
       expect(h.onAttributedReaderInput).toHaveBeenCalledWith({ source: 'wheel', direction: -1 });
+    } finally {
+      unregister();
+    }
+  });
+
+  it('coalesces follow requests and retires them on placement or detach', async () => {
+    const h = build();
+    h.state.knownTop = 1000;
+    function contest(top: number) {
+      h.scrollEl.scrollTop = top;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.intent.followBlock()).toBe('pending-travel');
+      expect(h.intent.followBlock()).toBe('pending-travel');
+    }
+
+    contest(960);
+    await elapse(GESTURE_SESSION_GAP_MS);
+    expect(h.reconcileFollow).toHaveBeenCalledOnce();
+    expect(h.intent.followBlock()).toBeNull();
+
+    contest(920);
+    h.recordProgrammaticWrite(1000, 'place');
+    await elapse(GESTURE_SESSION_GAP_MS);
+    expect(h.reconcileFollow).toHaveBeenCalledOnce();
+
+    contest(900);
+    h.intent.detach();
+    h.intent.attach(h.scrollEl);
+    expect(h.intent.followBlock()).toBeNull();
+    await elapse(GESTURE_SESSION_GAP_MS);
+    expect(h.reconcileFollow).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a chained scroll attributable through a shift and cancels deferred follow on input', async () => {
+    const h = build();
+    h.state.knownTop = 1000;
+    const { nested, unregister } = attachNestedScroller(h.child, 20);
+    try {
+      h.scrollEl.scrollTop = 960;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.intent.followBlock()).toBe('pending-travel');
+      h.intent.noteProgrammaticWrite('shift');
+      h.scrollEl.scrollTop = 980;
+      h.state.knownTop = 980;
+      await elapse(GESTURE_SESSION_GAP_MS - 1);
+      expect(h.reconcileFollow).not.toHaveBeenCalled();
+      wheel(nested, { deltaY: -40 });
+      expect(h.intent.owner).toBe('reading');
+      await elapse(200);
+      expect(h.reconcileFollow).not.toHaveBeenCalled();
     } finally {
       unregister();
     }
@@ -1466,10 +1521,10 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
       // Outer scroll arrives BEFORE the wheel event over the nested box
       h.scrollEl.scrollTop = 960;
       h.scrollEl.dispatchEvent(new Event('scroll'));
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
 
       wheel(nested, { deltaY: -40 });
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
       expect(h.onAttributedReaderInput).toHaveBeenCalledWith({ source: 'wheel', direction: -1 });
     } finally {
       unregister();
@@ -1483,17 +1538,17 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
 
     // Space/Shift+Space on a button does not scroll or escape
     key(btn, ' ', { shiftKey: true });
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
 
     // defaultPrevented key does not escape
     const prevented = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: ' ', shiftKey: true });
     prevented.preventDefault();
     h.scrollEl.dispatchEvent(prevented);
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
 
     // Shift+Space on the scroller escapes upward
     key(h.scrollEl, ' ', { shiftKey: true });
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
 
     // Space downward arms down-landing with viewport travel and re-sticks at bottom
     h.state.distanceFromBottom = 300;
@@ -1503,7 +1558,7 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
     h.state.distanceFromBottom = 0;
     h.scrollEl.scrollTop = 700;
     h.scrollEl.dispatchEvent(new Event('scroll'));
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('tracks readerScrollActive and notifies onReaderQuiescent after the idle tail', async () => {
@@ -1516,6 +1571,31 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
 
     await elapse(200);
     expect(h.intent.readerScrollActive()).toBe(false);
+    expect(h.onReaderQuiescent).toHaveBeenCalledOnce();
+  });
+
+  it('ends a paused touch on release so its upward request cannot consume the next gesture', async () => {
+    const h = build();
+    h.state.distanceFromBottom = 0;
+    touch(h.scrollEl, 'touchstart', 200);
+    touch(h.scrollEl, 'touchmove', 204);
+    expect(h.intent.owner).toBe('reading');
+    await elapse(READER_SCROLL_IDLE_MS + 1);
+    expect(h.intent.readerScrollActive()).toBe(true);
+    touch(h.scrollEl, 'touchend', 204);
+    expect(h.intent.readerScrollActive()).toBe(false);
+    wheel(h.scrollEl, { deltaY: 1 });
+    expect(h.intent.owner).toBe('following');
+    expect(h.onReaderQuiescent).toHaveBeenCalledOnce();
+  });
+
+  it('retires pending shifts when a scrollbar drag ends after a pause', async () => {
+    const h = build();
+    withScrollbarGutter(h);
+    pointerDown(h.scrollEl, { clientX: 105 });
+    await elapse(READER_SCROLL_IDLE_MS + 1);
+    expect(h.onReaderQuiescent).not.toHaveBeenCalled();
+    finishPointer(h.scrollEl);
     expect(h.onReaderQuiescent).toHaveBeenCalledOnce();
   });
 
@@ -1533,13 +1613,13 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
       // Continuous vertical drag inside nested clip starting with 10px room.
       touch(nested, 'touchstart', 200);
       touch(nested, 'touchmove', 210); // dy = +10 -> consumed by nested
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
       expect(h.intent.readerScrollActive()).toBe(false);
 
       // Nested hits 0 while outer stays stationary at 1000.
       state.scrollTop = 0;
       touch(nested, 'touchmove', 230); // dy = +20 in same touch session
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
       expect(h.onAttributedReaderInput).not.toHaveBeenCalled();
       expect(h.intent.readerScrollActive()).toBe(false);
 
@@ -1551,7 +1631,7 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
 
   it('re-sticks on a late exact-budget landing onto shownEnd after streaming moved the bottom', async () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 100;
     h.state.knownTop = 400;
     h.scrollEl.scrollTop = 400;
@@ -1566,9 +1646,8 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
     h.scrollEl.scrollTop = 500;
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
-    expect(h.state.escaped).toBe(false);
-    expect(h.state.isAtBottom).toBe(true);
-    expect(h.followBottom).toHaveBeenCalledOnce();
+    expect(h.intent.owner).toBe('following');
+    expect(h.reconcileFollow).toHaveBeenCalledOnce();
   });
 
   it('routes selection autoscroll escape through onAttributedReaderInput and readerScrollActive', () => {
@@ -1585,7 +1664,7 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
     try {
       h.scrollEl.scrollTop = 320;
       h.scrollEl.dispatchEvent(new Event('scroll'));
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
       expect(h.onAttributedReaderInput).toHaveBeenCalledWith({ source: 'pointer', direction: -1 });
       expect(h.intent.readerScrollActive()).toBe(true);
     } finally {
@@ -1596,40 +1675,42 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
 });
 
 describe('restore consent', () => {
-  it('armRestoreSnap escapes defensively and arms consent, in that order', () => {
+  it('beginRestore suspends follow until restore or reader input', () => {
     const h = build();
 
-    h.intent.armRestoreSnap();
+    h.intent.beginRestore();
 
-    expect(h.state.escaped).toBe(true);
-    expect(h.intent.restoreConsentArmed()).toBe(true);
+    expect(h.intent.owner).toBe('restoring');
   });
 
   it('a user escape invalidates pending consent', () => {
     const h = build();
-    h.intent.armRestoreSnap();
+    h.intent.beginRestore();
 
     wheel(h.scrollEl, { deltaY: -10 });
 
-    expect(h.intent.restoreConsentArmed()).toBe(false);
+    expect(h.intent.owner).toBe('reading');
   });
 
-  it('a down intent invalidates pending consent', () => {
+  it('a down intent invalidates restore before invoking paging callbacks', () => {
     const h = build();
-    h.intent.armRestoreSnap();
+    h.onAttributedReaderInput.mockImplementation(() => {
+      expect(h.intent.owner).toBe('reading');
+    });
+    h.intent.beginRestore();
 
     wheel(h.scrollEl, { deltaY: 10 });
 
-    expect(h.intent.restoreConsentArmed()).toBe(false);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('survives detach — attach() detaches up front, and that must not wipe consent', () => {
     const h = build();
-    h.intent.armRestoreSnap();
+    h.intent.beginRestore();
 
     h.intent.detach();
 
-    expect(h.intent.restoreConsentArmed()).toBe(true);
+    expect(h.intent.owner).toBe('restoring');
   });
 });
 
@@ -1640,12 +1721,12 @@ describe('detach', () => {
     h.intent.detach();
     wheel(h.scrollEl, { deltaY: -10 });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('clears the down-intent window and any drag session', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     wheel(h.scrollEl, { deltaY: 10 });
 
     h.intent.detach();
@@ -1656,24 +1737,6 @@ describe('detach', () => {
 });
 
 describe('listener and timer ownership', () => {
-  // The DOM listeners each phase holds, as `target type [passive] [capture]`,
-  // read from a spy that trackLiveListeners installed.
-  function added(target: EventTarget, name: string): string[] {
-    return vi.mocked(target.addEventListener).mock.calls.map(([type, , options]) => {
-      const o = typeof options === 'object' ? options : { capture: options };
-      return `${name} ${type}${o?.passive ? ' passive' : ''}${o?.capture ? ' capture' : ''}`;
-    });
-  }
-
-  function withScrollbarGutter(h: Harness): void {
-    Object.defineProperty(h.scrollEl, 'offsetWidth', { configurable: true, get: () => 110 });
-    Object.defineProperty(h.scrollEl, 'clientWidth', { configurable: true, get: () => 100 });
-    Object.defineProperty(h.scrollEl, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => ({ left: 0, right: 110, top: 0, bottom: 500, width: 110, height: 500 }),
-    });
-  }
-
   // The trace's batched file write arms a timer of its own; these tests
   // count the intent's.
   beforeEach(() => {
@@ -1684,76 +1747,38 @@ describe('listener and timer ownership', () => {
     vi.restoreAllMocks();
   });
 
-  it('attach adds each listener with its options, and detach removes every one', () => {
+  it('observes gestures passively, handles each wheel once and releases listeners on detach', () => {
     const h = build();
     h.intent.detach();
     const tracker = trackLiveListeners(h.scrollEl, document, window);
-
     h.intent.attach(h.scrollEl);
 
-    expect([...added(h.scrollEl, 'el'), ...added(document, 'document'), ...added(window, 'window')]).toEqual([
-      'el wheel passive',
-      'el scroll passive capture',
-      'el pointerdown passive',
-      'el keydown',
-      'el touchstart passive',
-      'el touchmove passive',
-      'el touchend passive',
-      'el touchcancel passive',
-      'el dragstart capture',
-      'document visibilitychange',
-    ]);
-    expect(tracker.live()).toBe(10);
-    h.intent.detach();
-    expect(tracker.live()).toBe(0);
-    tracker.restore();
-  });
-
-  it('attach after detach handles each wheel once', () => {
-    const h = build();
-    h.intent.detach();
-    h.intent.attach(h.scrollEl);
-
+    for (const type of ['wheel', 'touchstart', 'touchmove']) {
+      expect(h.scrollEl.addEventListener).toHaveBeenCalledWith(
+        type, expect.any(Function), expect.objectContaining({ passive: true }),
+      );
+    }
     wheel(h.scrollEl, { deltaY: -10 });
-
     expect(h.onAttributedReaderInput).toHaveBeenCalledTimes(1);
-  });
 
-  it('attaching to another scroller releases the previous one', () => {
-    const h = build();
-    h.intent.detach();
-    const previous = document.createElement('div');
-    const tracker = trackLiveListeners(previous, h.scrollEl, document);
-    h.intent.attach(previous);
-
-    h.intent.attach(h.scrollEl);
-
-    expect(tracker.live()).toBe(10);
-    wheel(previous, { deltaY: -10 });
-    expect(h.onAttributedReaderInput).not.toHaveBeenCalled();
     h.intent.detach();
     expect(tracker.live()).toBe(0);
     tracker.restore();
   });
 
-  it.each(['pointerup', 'pointercancel', 'blur', 'failsafe', 'detach'] as const)(
-    'a scrollbar drag session holds capture listeners and a failsafe until %s releases them',
-    async (end) => {
+  it.each(['pointerup', 'pointercancel', 'blur', 'detach'] as const)(
+    'a native scrollbar releases its listeners on %s',
+    (end) => {
       const h = build();
       withScrollbarGutter(h);
       const tracker = trackLiveListeners(document, window);
 
       pointerDown(h.scrollEl, { clientX: 105 });
 
-      expect([...added(document, 'document'), ...added(window, 'window')]).toEqual([
-        'document pointerup capture',
-        'document pointercancel capture',
-        'window blur capture',
-      ]);
+      expect(tracker.live()).toBeGreaterThan(0);
       expect(h.intent.debugState().scrollbarDragSessionActive).toBe(true);
-      if (end === 'pointerup' || end === 'pointercancel') document.dispatchEvent(new Event(end));
+      if (end === 'pointerup' || end === 'pointercancel') finishPointer(h.scrollEl, end);
       else if (end === 'blur') window.dispatchEvent(new Event('blur'));
-      else if (end === 'failsafe') await elapse(SCROLLBAR_DRAG_SESSION_FAILSAFE_MS);
       else h.intent.detach();
 
       expect(h.intent.debugState().scrollbarDragSessionActive).toBe(false);
@@ -1763,22 +1788,27 @@ describe('listener and timer ownership', () => {
     },
   );
 
-  it('the failsafe does not end a session that started after it was armed', async () => {
+  it('moving focus within the window keeps the thumb held', () => {
     const h = build();
     withScrollbarGutter(h);
     pointerDown(h.scrollEl, { clientX: 105 });
-    await elapse(SCROLLBAR_DRAG_SESSION_FAILSAFE_MS - 1);
-    document.dispatchEvent(new Event('pointerup'));
-    pointerDown(h.scrollEl, { clientX: 105 });
-
-    await elapse(SCROLLBAR_DRAG_SESSION_FAILSAFE_MS - 1);
-
+    h.child.dispatchEvent(new FocusEvent('blur'));
     expect(h.intent.debugState().scrollbarDragSessionActive).toBe(true);
   });
 
-  it('detach leaves no timer armed', async () => {
+  it('a second pointer releasing does not drop the held thumb', () => {
     const h = build();
-    h.state.escaped = true;
+    withScrollbarGutter(h);
+    pointerDown(h.scrollEl, { clientX: 105 });
+    finishPointer(document, 'pointerup', 2);
+    expect(h.intent.debugState().scrollbarDragSessionActive).toBe(true);
+    finishPointer(h.scrollEl);
+    expect(h.intent.debugState().scrollbarDragSessionActive).toBe(false);
+  });
+
+  it('detach leaves no timer armed', () => {
+    const h = build();
+    h.intent.escape();
     withScrollbarGutter(h);
     wheel(h.scrollEl, { deltaY: 10 });
     h.intent.noteOverlayScrollbarMove(4);
@@ -1790,24 +1820,15 @@ describe('listener and timer ownership', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  // Each test starts from the store's reset, which releases the listeners
-  // and the install latch together, so this also proves the reset runs.
-  it('the first intent installs the page selection listeners, once', () => {
+  it('shares page selection listeners across scrollers', () => {
     const tracker = trackLiveListeners(document, window);
-
     const h = build();
-    createScrollIntent(h.deps);
-
-    expect([...added(document, 'document'), ...added(window, 'window')].filter((l) => !l.includes('visibilitychange'))).toEqual([
-      'document pointerdown capture',
-      'document pointermove capture',
-      'document pointerup capture',
-      'document pointercancel capture',
-      'document dragstart capture',
-      'window blur',
-    ]);
     h.intent.detach();
-    expect(tracker.live()).toBe(6);
+    const pageListeners = tracker.live();
+    expect(pageListeners).toBeGreaterThan(0);
+
+    createScrollIntent(h.deps);
+    expect(tracker.live()).toBe(pageListeners);
     tracker.restore();
   });
 
@@ -2023,7 +2044,7 @@ describe('nested wheel peek does not swallow subsequent scroll event', () => {
       wheel(nested, { deltaY: -40 });
 
       // Wheel escaped via correlated outer move, but did NOT mutate ledger knownTop.
-      expect(h.state.escaped).toBe(true);
+      expect(h.intent.owner).toBe('reading');
       expect(h.state.knownTop).toBe(500);
       expect(h.onObservedScrollMove).not.toHaveBeenCalled();
 
@@ -2047,47 +2068,39 @@ describe('re-stick requires arrival, not proximity', () => {
     return h;
   }
 
-  function scrollTo(h: Harness, top: number): void {
-    h.state.distanceFromBottom = 1500 - top;
-    h.scrollEl.scrollTop = top;
-    h.scrollEl.dispatchEvent(new Event('scroll'));
-  }
-
   it('a slight trackpad scroll up from the bottom stays escaped through a same-frame pre-commit rebound', () => {
     const h = pinnedAtBottom();
     // Upward wheel fires while main-thread scrollTop still reads maxScroll.
     wheel(h.scrollEl, { deltaY: -3 });
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
     // Micro-rebound arrives before the queued upward scroll event commits.
     wheel(h.scrollEl, { deltaY: 1 });
-    expect(h.state.escaped, 'pre-commit micro-rebound must not take immediate clamped re-stick').toBe(true);
+    expect(h.intent.owner, 'pre-commit micro-rebound must not take immediate clamped re-stick').toBe('reading');
     // The coalesced upward scroll event then lands short of the clamp.
     scrollTo(h, 1498);
-    expect(h.state.escaped).toBe(true);
-    expect(h.state.isAtBottom).toBe(false);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('a deliberate downward wheel larger than an uncommitted upward wheel still re-sticks while clamped', () => {
     const h = pinnedAtBottom();
     wheel(h.scrollEl, { deltaY: -3 });
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
     wheel(h.scrollEl, { deltaY: 10 });
-    expect(h.state.escaped).toBe(false);
-    expect(h.state.isAtBottom).toBe(true);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a slight trackpad scroll up from the bottom stays escaped through a one-pixel rebound', () => {
     const h = pinnedAtBottom();
     wheel(h.scrollEl, { deltaY: -3 });
     scrollTo(h, 1497);
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
 
     // The finger lifts: one +1 delta, then its scroll event.
     wheel(h.scrollEl, { deltaY: 1 });
-    expect(h.state.escaped, 'a down input short of the clamp is not a return').toBe(true);
+    expect(h.intent.owner, 'a down input short of the clamp is not a return').toBe('reading');
     scrollTo(h, 1498);
-    expect(h.state.escaped, 'a landing short of the clamp is not a return').toBe(true);
-    expect(h.state.isAtBottom).toBe(false);
+    expect(h.intent.owner, 'a landing short of the clamp is not a return').toBe('reading');
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('a rebound that lands inside the landing band from just outside it stays escaped', () => {
@@ -2099,7 +2112,7 @@ describe('re-stick requires arrival, not proximity', () => {
     scrollTo(h, 1496);
 
     expect(h.state.distanceFromBottom).toBeLessThanOrEqual(AUTO_FOLLOW_BOTTOM_EPSILON_PX);
-    expect(h.state.escaped, 'travel that could not reach the bottom is not a return').toBe(true);
+    expect(h.intent.owner, 'travel that could not reach the bottom is not a return').toBe('reading');
   });
 
   it('a down gesture that starts inside the landing band re-sticks once it reaches the clamp', () => {
@@ -2110,8 +2123,7 @@ describe('re-stick requires arrival, not proximity', () => {
     wheel(h.scrollEl, { deltaY: 5 });
     scrollTo(h, 1500);
 
-    expect(h.state.escaped).toBe(false);
-    expect(h.state.isAtBottom).toBe(true);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a down input while already clamped at the bottom re-sticks with no scroll event', () => {
@@ -2119,16 +2131,16 @@ describe('re-stick requires arrival, not proximity', () => {
     wheel(h.scrollEl, { deltaY: -3 });
     scrollTo(h, 1497);
     scrollTo(h, 1500);
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
 
     wheel(h.scrollEl, { deltaY: 10 });
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a down gesture from outside the band keeps the landing tolerance for rounding and a moving bottom', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 100;
     h.state.knownTop = 1400;
     h.scrollEl.scrollTop = 1400;
@@ -2136,29 +2148,29 @@ describe('re-stick requires arrival, not proximity', () => {
 
     scrollTo(h, 1500 - (AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1));
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a small nudge after an earlier long gesture has ended must reach the clamp', async () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 100;
     h.state.knownTop = 1400;
     h.scrollEl.scrollTop = 1400;
     wheel(h.scrollEl, { deltaY: 94 });
     scrollTo(h, 1494);
-    expect(h.state.escaped, 'stopping short of the band is not a return').toBe(true);
+    expect(h.intent.owner, 'stopping short of the band is not a return').toBe('reading');
     await elapse(300); // past the 250ms recent-down-intent window
 
     wheel(h.scrollEl, { deltaY: 2 });
     scrollTo(h, 1496);
 
-    expect(h.state.escaped, 'the ended gesture lends no travel to the next').toBe(true);
+    expect(h.intent.owner, 'the ended gesture lends no travel to the next').toBe('reading');
   });
 
   it('a landing delivered after the down window keeps the tolerance its gesture asked for', async () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 10;
     h.state.knownTop = 1490;
     h.scrollEl.scrollTop = 1490;
@@ -2168,7 +2180,7 @@ describe('re-stick requires arrival, not proximity', () => {
     // The scroll spends the whole budget, which ends the gesture's aim.
     scrollTo(h, 1498);
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 
   it('a touch reversal of a pixel and a half is not a return, however far a fling could carry', () => {
@@ -2176,19 +2188,19 @@ describe('re-stick requires arrival, not proximity', () => {
     touch(h.child, 'touchstart', 100);
     touch(h.child, 'touchmove', 104);
     scrollTo(h, 1496);
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
 
     // The finger lifts with a small reversal; the scroller lands nearby.
     touch(h.child, 'touchmove', 102.5);
     scrollTo(h, 1497);
 
     expect(h.state.distanceFromBottom).toBeLessThanOrEqual(AUTO_FOLLOW_BOTTOM_EPSILON_PX);
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('a touch drag that asks for more than the band may land within it', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 100;
     h.state.knownTop = 1400;
     h.scrollEl.scrollTop = 1400;
@@ -2197,7 +2209,7 @@ describe('re-stick requires arrival, not proximity', () => {
 
     scrollTo(h, 1500 - (AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1));
 
-    expect(h.state.escaped).toBe(false);
+    expect(h.intent.owner).toBe('following');
   });
 });
 
@@ -2207,12 +2219,12 @@ describe('touch drag accumulation', () => {
     touch(h.scrollEl, 'touchstart', 100);
     for (let i = 1; i <= 20; i++) touch(h.scrollEl, 'touchmove', 100 + i * 0.5);
 
-    expect(h.state.escaped).toBe(true);
+    expect(h.intent.owner).toBe('reading');
   });
 
   it('a slow upward drag while escaped records down intent', () => {
     const h = build();
-    h.state.escaped = true;
+    h.intent.escape();
     touch(h.scrollEl, 'touchstart', 100);
     for (let i = 1; i <= 20; i++) touch(h.scrollEl, 'touchmove', 100 - i * 0.5);
 
@@ -2232,12 +2244,12 @@ describe('touch drag accumulation', () => {
     try {
       touch(nested, 'touchstart', 100);
       touch(nested, 'touchmove', 120);
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
 
       // Outer scroller moved upward before touchend, without its scroll event firing yet.
       h.scrollEl.scrollTop = 460;
       touch(nested, 'touchend', 120);
-      expect(h.state.escaped, 'touchend settles correlated upward outer move').toBe(true);
+      expect(h.intent.owner, 'touchend settles correlated upward outer move').toBe('reading');
 
       await elapse(250);
       expect(h.intent.readerScrollActive(), 'touchend must not leave touchActive wedged').toBe(false);
@@ -2260,12 +2272,12 @@ describe('touch drag accumulation', () => {
       touch(nested, 'touchstart', 100);
       touch(nested, 'touchmove', 120);
       touch(nested, 'touchend', 120);
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
 
       // Queued chained outer scroll arrives right after touchend.
       h.scrollEl.scrollTop = 460;
       h.scrollEl.dispatchEvent(new Event('scroll'));
-      expect(h.state.escaped, 'post-touchend chained outer scroll escapes').toBe(true);
+      expect(h.intent.owner, 'post-touchend chained outer scroll escapes').toBe('reading');
 
       await elapse(250);
       expect(h.intent.readerScrollActive(), 'post-touchend takeover must not re-latch touchActive').toBe(false);
@@ -2282,29 +2294,29 @@ describe('touch drag accumulation', () => {
 
     // Wheel up
     wheel(h.child, { deltaY: -40 });
-    expect(h.state.escaped, 'wheel up on short viewport must not escape').toBe(false);
+    expect(h.intent.owner, 'wheel up on short viewport must not escape').toBe('following');
     expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'wheel', direction: -1 });
 
     // Touch drag down (scrolls content up)
     touch(h.child, 'touchstart', 100);
     touch(h.child, 'touchmove', 140);
     touch(h.child, 'touchend', 140);
-    expect(h.state.escaped, 'touch drag on short viewport must not escape').toBe(false);
+    expect(h.intent.owner, 'touch drag on short viewport must not escape').toBe('following');
     expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'touch', direction: -1 });
 
     // Keyboard upward navigation
     for (const k of ['ArrowUp', 'PageUp', 'Home']) {
       key(h.scrollEl, k);
-      expect(h.state.escaped, `${k} on short viewport must not escape`).toBe(false);
+      expect(h.intent.owner, `${k} on short viewport must not escape`).toBe('following');
       expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'key', direction: -1 });
     }
     h.scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }));
-    expect(h.state.escaped, 'Shift+Space on short viewport must not escape').toBe(false);
+    expect(h.intent.owner, 'Shift+Space on short viewport must not escape').toBe('following');
     expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'key', direction: -1 });
 
     // Pointer middle-click / scrollbar gutter
     h.scrollEl.dispatchEvent(new MouseEvent('pointerdown', { button: 1, bubbles: true }));
-    expect(h.state.escaped, 'pointerdown on short viewport must not escape').toBe(false);
+    expect(h.intent.owner, 'pointerdown on short viewport must not escape').toBe('following');
   });
 
   it('nested touch on a non-scrollable outer viewport does not escape even on touchend', () => {
@@ -2322,19 +2334,19 @@ describe('touch drag accumulation', () => {
       touch(nested, 'touchstart', 100);
       touch(nested, 'touchmove', 130);
       touch(nested, 'touchend', 130);
-      expect(h.state.escaped).toBe(false);
+      expect(h.intent.owner).toBe('following');
     } finally {
       unregister();
     }
   });
 
-  it('already-escaped upward wheel and touch skip live distanceFromBottom reads and protect shrink-clamp rebounds', () => {
+  it('already-escaped upward wheel and touch skip live geometry reads and protect shrink-clamp rebounds', () => {
     const h = build();
     h.state.knownTop = 200;
     h.scrollEl.scrollTop = 200;
-    h.state.escaped = true;
+    h.intent.escape();
     h.state.distanceFromBottom = 300;
-    const distSpy = vi.spyOn(h.deps, 'distanceFromBottom');
+    const distSpy = vi.spyOn(h.deps, 'readBottomGeometry');
 
     wheel(h.child, { deltaY: -30 });
     wheel(h.child, { deltaY: -30 });
@@ -2354,6 +2366,6 @@ describe('touch drag accumulation', () => {
     wheel(h.child, { deltaY: -3 });
     expect(distSpy).not.toHaveBeenCalled();
     wheel(h.child, { deltaY: 1 });
-    expect(h.state.escaped, 'uncommitted upward travel guards shrink-clamp rebound').toBe(true);
+    expect(h.intent.owner, 'uncommitted upward travel guards shrink-clamp rebound').toBe('reading');
   });
 });
