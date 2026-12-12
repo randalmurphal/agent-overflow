@@ -80,6 +80,8 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `ALTER TABLE work_items DROP COLUMN model_overrides`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 186`)
 		// v185 widens the effort CHECKs in place; the lists it expects
 		// are put back so its rewrite runs on the reopen.
 		s.sqlOnStore(t, `PRAGMA writable_schema = ON;
