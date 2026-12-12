@@ -377,6 +377,9 @@ test('the plan names every job, from the event', () => {
   assert.deepEqual(plan('workflow_dispatch', undefined, harness), { ...all, 'dependency-review': false, 'cache-cleanup': false });
   const docsOnly = plan('pull_request', ['docs/x.md'], harness);
   assert.deepEqual(Object.entries(docsOnly).filter(([, runs]) => runs).map(([job]) => job), ['go-test', 'dependency-review']);
+  for (const path of ['frontend/src/lib/utils/scroll/ledger.ts', 'frontend/src/test/nativeScroll.ts', 'frontend/scripts/check-native-scroll.mjs']) {
+    assert.equal(plan('pull_request', [path], harness)['build-macos'], true, path);
+  }
   const store = plan('pull_request', ['internal/store/migrations.go'], harness);
   assert.equal(store['upgrade-lineage'], true);
   assert.equal(store['harness-build'], true);

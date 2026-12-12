@@ -338,8 +338,10 @@ export const everything = { 'go-checks': true, 'go-lint': true, frontend: true, 
 // ci-result, to whether a run of event with these suites runs it.
 export const jobs = {
   'go-checks': (suite) => suite['go-checks'],
-  // The macOS build reads what the lint does: Go code.
-  'build-macos': (suite) => suite['go-lint'],
+  // Only WKWebView exposes the native scroll layers to the spring check.
+  'build-macos': (suite, event, paths) => suite['go-lint'] || paths.some(path =>
+    path.startsWith('frontend/src/lib/utils/scroll/') ||
+    path === 'frontend/src/test/nativeScroll.ts' || path === 'frontend/scripts/check-native-scroll.mjs'),
   'go-lint': (suite) => suite['go-lint'],
   frontend: (suite) => suite.frontend,
   'go-test': () => true,
@@ -358,7 +360,7 @@ export function plan(event, paths, harnessPackages) {
   if (!events.includes(event)) throw new Error(`no plan for event ${event}; ci.yml runs on ${events.join(', ')}`);
   if (event === 'pull_request' && paths === undefined) throw new Error('a pull request plan needs its changed paths');
   const suite = event === 'pull_request' ? suites(paths, harnessPackages) : everything;
-  const result = Object.fromEntries(Object.entries(jobs).map(([job, runs]) => [job, runs(suite, event)]));
+  const result = Object.fromEntries(Object.entries(jobs).map(([job, runs]) => [job, runs(suite, event, paths)]));
   validatePlan(result);
   return result;
 }

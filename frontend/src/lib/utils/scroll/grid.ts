@@ -1,16 +1,41 @@
-import { probeRelativeScrollTop } from './ledger';
+import type { SampledPosition } from './position';
 import { createStore } from '../store.svelte';
 
 // The engine's actual scroll lattice is not necessarily a CSS or device
 // pixel: browser zoom introduces a third scale. Measure a private scroller,
 // never move the reader's viewport to discover a capability.
-export interface ScrollGrid {
-  /** Distance between accepted positions, in CSS pixels. */
-  readonly quantum: number;
-  /** Offset from a position to the middle of its accepted write interval. */
-  readonly writeOffset: number;
-  /** Largest observed position error after fitting the lattice. */
-  readonly readbackError: number;
+export class ScrollGrid {
+  // Whole-pixel flooring needs exact deltas. Other grids center interior
+  // samples in an accepted interval. Those encodings are mutually exclusive.
+  constructor(
+    readonly quantum: number,
+    readonly readbackError = 0,
+    private readonly encoding: 'floor' | number = 0,
+  ) {
+    if (!Number.isFinite(quantum) || quantum <= 0 || !Number.isFinite(readbackError) || readbackError < 0
+      || (encoding !== 'floor' && !Number.isFinite(encoding))) {
+      throw new RangeError('Invalid scroll grid');
+    }
+  }
+
+  matches(other: ScrollGrid | null): boolean {
+    return other !== null && this.quantum === other.quantum && this.encoding === other.encoding;
+  }
+
+  // WKWebView floors the DOM position but independently rounds the native
+  // delta. Send the displacement both accept, including for backward shifts.
+  applyScrollDelta(el: HTMLElement, delta: number): number {
+    const step = this.encoding === 'floor' ? Math.floor(delta) : delta;
+    sendDelta(el, step);
+    return step;
+  }
+
+  applyRelativePosition(el: HTMLElement, before: number, target: number, sample?: SampledPosition): number {
+    let position = sample ?? target;
+    if (position !== target && this.encoding !== 'floor') position += this.encoding;
+    const step = this.applyScrollDelta(el, position - before);
+    return step === 0 ? before : el.scrollTop;
+  }
 }
 
 const TRANSITIONS = 16;
@@ -54,13 +79,32 @@ export function measureScrollGrid(read: (requested: number, from: number) => num
   // Averaging multiple accepted positions avoids treating a readback's
   // limited precision (Android reports 1/32px) as the rendering quantum.
   const quantum = (previous - firstPosition) / TRANSITIONS;
-  if (!(quantum > 0) || !Number.isFinite(quantum)) {
-    throw new Error('Scroll grid calibration returned an invalid quantum');
-  }
   const offset = offsetSum / (TRANSITIONS + 1) + quantum / 2;
   const readbackError = Math.max(...positions.map((position, index) =>
     Math.abs(position - (index + 1) * quantum)));
-  return { quantum, writeOffset: Math.abs(offset) < quantum * 1e-5 ? 0 : offset, readbackError };
+  // Only replace fractional deltas when exact whole steps land and a
+  // fractional request above either step lands on that same pixel.
+  const floorsCssPixels = quantum === 1 && readbackError === 0
+    && read(1, 0) === 1 && read(1.75, 0) === 1
+    && read(1, 2) === 1 && read(1.75, 2) === 1;
+  const writeOffset = Math.abs(offset) < quantum * 1e-5 ? 0 : offset;
+  return new ScrollGrid(quantum, readbackError, floorsCssPixels ? 'floor' : writeOffset);
+}
+
+function sendDelta(el: HTMLElement, delta: number): void {
+  if (delta !== 0) el.scrollBy({ top: delta, behavior: 'instant' });
+}
+/** Only an explicit takeover or resetting the private probe may overwrite live travel. */
+export function claimScrollPosition(el: HTMLElement, top: number): number {
+  const original = el.style.scrollBehavior;
+  const suppress = original !== '' && original !== 'auto';
+  if (suppress) el.style.scrollBehavior = 'auto';
+  try {
+    el.scrollTop = top;
+    return el.scrollTop;
+  } finally {
+    if (suppress) el.style.scrollBehavior = original;
+  }
 }
 
 interface DocumentGrid {
@@ -125,7 +169,12 @@ export function documentScrollGrid(doc: Document): ScrollGrid {
   scroller.appendChild(content);
   doc.documentElement.appendChild(scroller);
   try {
-    const grid = measureScrollGrid((requested, from) => probeRelativeScrollTop(scroller, requested, from));
+    const grid = measureScrollGrid((requested, from) => {
+      const current = scroller.scrollTop;
+      const before = current === from ? current : claimScrollPosition(scroller, from);
+      sendDelta(scroller, requested - before);
+      return scroller.scrollTop;
+    });
     state.grid = grid;
     state.ratio = ratio;
     state.visualScale = visualScale;

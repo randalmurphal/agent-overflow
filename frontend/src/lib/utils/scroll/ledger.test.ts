@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createScrollLedger, readbackEpsilon } from './ledger';
+import { createScrollLedger as createLedger, readbackEpsilon } from './ledger';
+import { sampleScrollPosition } from './position';
+import { SpringMotion } from './motion';
 import { createWriteChokepoint } from './chokepoint';
-import type { ScrollGrid } from './grid';
+import { ScrollGrid } from './grid';
 
-const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+const UNIT_GRID = new ScrollGrid(1);
+
+function sample(position: number) {
+  return sampleScrollPosition(position, 0, position, UNIT_GRID);
+}
+
+function createScrollLedger(options: { cacheBottomTarget?: boolean } = {}) {
+  return createLedger({ scrollGrid: () => UNIT_GRID, ...options });
+}
 
 function makeScroller(initial: {
   scrollHeight: number;
@@ -238,7 +248,7 @@ describe('createScrollLedger', () => {
   it('deducts a witnessed shrink clamp after captureShiftMark even when upward motion lands before negative writeShift', () => {
     const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 1000);
+    ledger.claimPosition(el, 1000);
     const mark = ledger.captureShiftMark();
 
     // Range shrinks maxScroll 1000 -> 950; browser clamps scrollTop to 950 and observe witnesses it.
@@ -348,7 +358,7 @@ describe('createScrollLedger', () => {
   it('classifies macOS elastic rubber-band overscroll as elastic without tripping clampSeq', () => {
     const { el, state } = makeScroller({ scrollHeight: 30000, clientHeight: 600, scrollTop: 29400 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 29400);
+    ledger.claimPosition(el, 29400);
 
     // Bottom elastic bounce past maxScroll = 29400
     for (const raw of [29415, 29408]) {
@@ -363,7 +373,7 @@ describe('createScrollLedger', () => {
     expect(ledger.clampSeq()).toBe(0);
 
     // Top elastic bounce below 0
-    ledger.writePlacement(el, 0);
+    ledger.claimPosition(el, 0);
     state.scrollTop = -18;
     const topObs = ledger.observe(-18, el, UNIT_GRID);
     expect(topObs.kind).toBe('elastic');
@@ -374,7 +384,7 @@ describe('createScrollLedger', () => {
   it('subtracts browser shrink-clamp absorption from negative shifts without double-subtracting', () => {
     const { el, state } = makeScroller({ scrollHeight: 1000, clientHeight: 600, scrollTop: 400 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 400);
+    ledger.claimPosition(el, 400);
 
     // -66 px collapse above + 26 px append at tail = -40 px net; browser clamps 400 -> 360.
     state.scrollHeight = 960;
@@ -394,7 +404,7 @@ describe('createScrollLedger', () => {
       scrollTop: 8_000_000,
     });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 8_000_000);
+    ledger.claimPosition(el, 8_000_000);
 
     expect(readbackEpsilon(UNIT_GRID)).toBeLessThan(0.76);
     state.scrollTop = 7_999_999;
@@ -408,7 +418,7 @@ describe('createScrollLedger', () => {
   it('takes the zero-DOM-read fast path when rawTop matches knownTop', () => {
     const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 500 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 500, 1400);
+    ledger.claimPosition(el, 500, 1400);
     state.heightReads = 0;
     state.clientReads = 0;
 
@@ -421,7 +431,7 @@ describe('createScrollLedger', () => {
   it('increments clampSeq monotonically on real range shrink and never decrements', () => {
     const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 1400);
+    ledger.claimPosition(el, 1400);
     expect(ledger.clampSeq()).toBe(0);
 
     state.scrollHeight = 1600; // maxScroll = 1000
@@ -432,7 +442,7 @@ describe('createScrollLedger', () => {
     expect(ledger.knownTop()).toBe(1000);
 
     // Subsequent write does not erase clampSeq.
-    ledger.writePlacement(el, 1000);
+    ledger.claimPosition(el, 1000);
     expect(ledger.clampSeq()).toBe(1);
   });
 
@@ -449,14 +459,14 @@ describe('createScrollLedger', () => {
     expect(ledger.knownTop()).toBe(1380);
   });
 
-  it('uses scrollBy for writeShift and direct scrollTop assignment for writePlacement, ending relative epochs cleanly so post-placement reader travel is never inverted or swallowed', () => {
+  it('uses scrollBy for writeShift and direct scrollTop assignment for claimPosition, ending relative epochs cleanly so post-placement reader travel is never inverted or swallowed', () => {
     const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 500 });
     const spy = vi.spyOn(el, 'scrollBy');
     const ledger = createScrollLedger();
     ledger.seedIfUnset(500);
 
-    // Without a pending shift, writePlacement leaves unackedShift at 0.
-    ledger.writePlacement(el, 500, 3400);
+    // Without a pending shift, claimPosition leaves unackedShift at 0.
+    ledger.claimPosition(el, 500, 3400);
     expect(spy).toHaveBeenCalledTimes(0);
     expect(ledger.unackedShift()).toBe(0);
 
@@ -465,7 +475,7 @@ describe('createScrollLedger', () => {
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({ top: 120, behavior: 'instant' });
 
-    ledger.writePlacement(el, 640, 3400);
+    ledger.claimPosition(el, 640, 3400);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(el.scrollTop).toBe(640);
     expect(ledger.unackedShift()).toBe(0);
@@ -490,9 +500,9 @@ describe('createScrollLedger', () => {
     expect(ledger.knownTop()).toBe(620);
 
     // Repeat with -12px reader scroll to 628: must report -12px (never +8px).
-    ledger.writePlacement(el, 500, 3400);
+    ledger.claimPosition(el, 500, 3400);
     ledger.writeShift(el, 120);
-    ledger.writePlacement(el, 640, 3400);
+    ledger.claimPosition(el, 640, 3400);
     state.scrollTop = 628;
     const readerMove = ledger.observe(628, el, UNIT_GRID);
     expect(readerMove.kind).toBe('moved');
@@ -605,7 +615,7 @@ describe('createScrollLedger', () => {
   it('classify inspects movement without mutating knownTop, unackedShift, or clampSeq', () => {
     const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 1000 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 1000);
+    ledger.claimPosition(el, 1000);
 
     state.scrollTop = 940;
     const peek = ledger.classify(940, el, UNIT_GRID);
@@ -629,7 +639,7 @@ describe('createScrollLedger', () => {
   it('shields decision reads from macOS elastic rubber-band while preserving content collapse overshoot', () => {
     const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 1000);
+    ledger.claimPosition(el, 1000);
 
     // Bottom rubber-band past unchanged maxScroll=1000: decision read stays bounded at 1000.
     state.scrollTop = 1025;
@@ -643,13 +653,13 @@ describe('createScrollLedger', () => {
     expect(ledger.clampSeq()).toBe(0);
 
     // Top rubber-band below 0: decision read stays bounded at 0.
-    ledger.writePlacement(el, 0);
+    ledger.claimPosition(el, 0);
     state.scrollTop = -24;
     expect(ledger.readBottomGeometry(el).scrollTop).toBe(0);
     expect(ledger.liveTopForMutation(el)).toBe(0);
 
     // Content shrink beneath knownTop=1000 (un-clamped overshoot): preserved so overshoot guards fire.
-    ledger.writePlacement(el, 1000);
+    ledger.claimPosition(el, 1000);
     state.scrollHeight = 1400; // maxScroll = 800 < knownTop (1000)
     expect(ledger.readBottomGeometry(el).scrollTop).toBe(1000);
   });
@@ -657,7 +667,7 @@ describe('createScrollLedger', () => {
   it('ignores pre-mark shrink clamps even when preTop sits above the later maxScroll', () => {
     const { el, state } = makeScroller({ scrollHeight: 1650, clientHeight: 600, scrollTop: 1050 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 1050);
+    ledger.claimPosition(el, 1050);
 
     // Old tail shrink clamps 1050 -> 950 (-100 witnessed before the mark).
     state.scrollHeight = 1550;
@@ -700,15 +710,15 @@ describe('createScrollLedger', () => {
     });
   });
 
-  describe('writeFollow unobserved upward travel guard', () => {
+  describe('follow unobserved upward travel guard', () => {
     it('refuses unobserved non-clamp upward travel without mutating DOM or ledger state, leaving observe() intact', () => {
       const { el, state } = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 5300, 5300);
+      ledger.claimPosition(el, 5300, 5300);
 
       // Native upward scroll moves DOM before the scroll event reaches observe().
       state.scrollTop = 5100;
-      const refused = ledger.writeFollow(el, 5340, 5340, UNIT_GRID);
+      const refused = ledger.pinBottom(el, 5340);
       expect(refused).toEqual({ written: false, liveTop: 5100, travel: -200 });
       expect(state.scrollTop).toBe(5100);
       expect(ledger.knownTop()).toBe(5300);
@@ -727,7 +737,7 @@ describe('createScrollLedger', () => {
     it('the follow yield and observe() agree: travel proven upward under a pending shift is unambiguous to both', () => {
       const { el, state } = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 5000, 5300);
+      ledger.claimPosition(el, 5000, 5300);
       // A row above grew: a +20 shift is authored and its scroll event has not arrived.
       ledger.writeShift(el, 20);
       expect(ledger.knownTop()).toBe(5020);
@@ -735,7 +745,7 @@ describe('createScrollLedger', () => {
       // The reader moved the scroller up 60 before that event: one coalesced sample.
       // Before the shift commits it reads -40, after it -60; upward either way.
       state.scrollTop = 4960;
-      const refused = ledger.writeFollow(el, 5300, 5300, UNIT_GRID);
+      const refused = ledger.pinBottom(el, 5300);
       expect(refused.written).toBe(false);
       const peek = ledger.classify(4960, el, UNIT_GRID);
       expect(peek).toMatchObject({ kind: 'moved', ambiguousShift: false });
@@ -747,13 +757,13 @@ describe('createScrollLedger', () => {
       // not travel, so the follow write goes through.
       ledger.writeShift(el, 30);
       state.scrollTop = 4960;
-      expect(ledger.writeFollow(el, 5300, 5300, UNIT_GRID).written).toBe(true);
+      expect(ledger.pinBottom(el, 5300).written).toBe(true);
     });
 
     it('refuses follow writes when upward travel is carried in pendingPreShiftTravel after a shift', () => {
       const { el, state } = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 5300, 5300);
+      ledger.claimPosition(el, 5300, 5300);
 
       // Unobserved -200 upward move followed by a +100 shift lands DOM at 5200 === knownTop.
       state.scrollTop = 5100;
@@ -761,7 +771,7 @@ describe('createScrollLedger', () => {
       expect(state.scrollTop).toBe(5200);
       expect(ledger.knownTop()).toBe(5200);
 
-      const refused = ledger.writeFollow(el, 5300, 5300, UNIT_GRID);
+      const refused = ledger.pinBottom(el, 5300);
       expect(refused).toEqual({ written: false, liveTop: 5200, travel: -200 });
       expect(state.scrollTop).toBe(5200);
       expect(ledger.unackedShift()).toBe(100);
@@ -778,7 +788,7 @@ describe('createScrollLedger', () => {
     it('refuses follow writes when an ambiguous shift epoch still proves strictly upward net travel across every commit boundary', () => {
       const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 1000 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 1000, 3400);
+      ledger.claimPosition(el, 1000, 3400);
 
       // Native scroll 1000 -> 800, then +100 shift lands at 900 with pendingPreShiftTravel = -200.
       state.scrollTop = 800;
@@ -786,10 +796,10 @@ describe('createScrollLedger', () => {
       expect(state.scrollTop).toBe(900);
 
       // Raw sample at 880 gives -120 (shift pending) or -220 (shift committed): ambiguous magnitude,
-      // but guaranteed upward sign across every commit boundary -> writeFollow refuses AND
+      // but guaranteed upward sign across every commit boundary -> follow refuses AND
       // observe() reports unambiguous upward travel so nested-to-outer escape still fires.
       state.scrollTop = 880;
-      const refused = ledger.writeFollow(el, 3400, 3400, UNIT_GRID);
+      const refused = ledger.pinBottom(el, 3400);
       expect(refused).toEqual({ written: false, liveTop: 880, travel: -220 });
       expect(state.scrollTop).toBe(880);
       expect(ledger.knownTop()).toBe(900);
@@ -806,11 +816,11 @@ describe('createScrollLedger', () => {
       // pending gives -190 and committed gives -290, so both prove upward travel.
       const b = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 500 });
       const ledgerB = createScrollLedger();
-      ledgerB.writePlacement(b.el, 500, 3400);
+      ledgerB.claimPosition(b.el, 500, 3400);
       b.state.scrollTop = 300;
       ledgerB.writeShift(b.el, 100);
       b.state.scrollTop = 310;
-      expect(ledgerB.writeFollow(b.el, 600, 600, UNIT_GRID).written).toBe(false);
+      expect(ledgerB.pinBottom(b.el, 600).written).toBe(false);
       const obsB = ledgerB.observe(310, b.el, UNIT_GRID);
       expect(obsB.kind).toBe('moved');
       if (obsB.kind === 'moved') {
@@ -822,7 +832,7 @@ describe('createScrollLedger', () => {
     it('refuses follow writes at a newly clamped offset when prior upward travel is already recorded', () => {
       const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 500, 1000);
+      ledger.claimPosition(el, 500, 1000);
 
       // 500 -> 480 -> +100 -> 580 (records -20 pending upward travel).
       state.scrollTop = 480;
@@ -832,7 +842,7 @@ describe('createScrollLedger', () => {
       // Range shrinks to maxScroll=530 clamping DOM to 530 before observe/writeShift.
       state.scrollHeight = 1130;
       state.scrollTop = 530;
-      expect(ledger.writeFollow(el, 530, 530, UNIT_GRID)).toEqual({
+      expect(ledger.pinBottom(el, 530)).toEqual({
         written: false,
         liveTop: 530,
         travel: -20,
@@ -841,13 +851,13 @@ describe('createScrollLedger', () => {
       const second = ledger.writeShift(el, -100, 580, { clampMark: mark });
       expect(second.clampedByBrowser).toBe(-50);
       expect(second.after).toBe(480);
-      expect(ledger.writeFollow(el, 530, 530, UNIT_GRID).written).toBe(false);
+      expect(ledger.pinBottom(el, 530).written).toBe(false);
     });
 
     it('preserves proven upward travel across a second relative shift on an ambiguous epoch', () => {
       const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 500 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 500, 3400);
+      ledger.claimPosition(el, 500, 3400);
 
       // Native scroll 500 -> 300, +100 shift lands at 400 with pending -200, then raw sample 380
       // (guaranteed upward: -120 or -220) followed by another +50 shift before observe().
@@ -857,7 +867,7 @@ describe('createScrollLedger', () => {
       ledger.writeShift(el, 50);
       expect(state.scrollTop).toBe(430);
 
-      expect(ledger.writeFollow(el, 650, 650, UNIT_GRID)).toEqual({
+      expect(ledger.pinBottom(el, 650)).toEqual({
         written: false,
         liveTop: 430,
         travel: -120,
@@ -874,48 +884,48 @@ describe('createScrollLedger', () => {
       // null knownTop
       const a = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 100 });
       const ledgerA = createScrollLedger();
-      expect(ledgerA.writeFollow(a.el, 1400, 1400, UNIT_GRID).written).toBe(true);
+      expect(ledgerA.pinBottom(a.el, 1400).written).toBe(true);
       expect(a.state.scrollTop).toBe(1400);
 
       // equal position
       a.state.scrollHeight = 2100;
-      expect(ledgerA.writeFollow(a.el, 1500, 1500, UNIT_GRID).written).toBe(true);
+      expect(ledgerA.pinBottom(a.el, 1500).written).toBe(true);
       expect(a.state.scrollTop).toBe(1500);
 
       // shrink clamp (knownTop 1500 > new maxScroll 1200, DOM clamped at 1200)
       a.state.scrollHeight = 1800;
       a.state.scrollTop = 1200;
-      expect(ledgerA.writeFollow(a.el, 1200, 1200, UNIT_GRID).written).toBe(true);
+      expect(ledgerA.pinBottom(a.el, 1200).written).toBe(true);
 
       // bottom elastic bounce
       a.state.scrollTop = 1218;
-      expect(ledgerA.writeFollow(a.el, 1200, 1200, UNIT_GRID).written).toBe(true);
+      expect(ledgerA.pinBottom(a.el, 1200).written).toBe(true);
 
       // top elastic bounce
       const topCase = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 0 });
       const ledgerTop = createScrollLedger();
-      ledgerTop.writePlacement(topCase.el, 0, 1400);
+      ledgerTop.claimPosition(topCase.el, 0, 1400);
       topCase.state.scrollTop = -16;
-      expect(ledgerTop.writeFollow(topCase.el, 50, 1400, UNIT_GRID).written).toBe(true);
+      expect(ledgerTop.writeFrame(topCase.el, sample(50), 1400, UNIT_GRID).written).toBe(true);
       expect(topCase.state.scrollTop).toBe(50);
 
       // pre-commit / ambiguous shift sample at pre-shift offset
       const shiftCase = makeScroller({ scrollHeight: 3000, clientHeight: 600, scrollTop: 1000 });
       const ledgerShift = createScrollLedger();
-      ledgerShift.writePlacement(shiftCase.el, 1000, 2400);
+      ledgerShift.claimPosition(shiftCase.el, 1000, 2400);
       ledgerShift.writeShift(shiftCase.el, 200);
       shiftCase.state.scrollTop = 1000;
-      expect(ledgerShift.writeFollow(shiftCase.el, 1250, 2400, UNIT_GRID).written).toBe(true);
+      expect(ledgerShift.writeFrame(shiftCase.el, sample(1250), 2400, UNIT_GRID).written).toBe(true);
       expect(shiftCase.state.scrollTop).toBe(1250);
 
       // sub-epsilon jitter (-0.25 px)
       shiftCase.state.scrollTop = 1249.75;
-      expect(ledgerShift.writeFollow(shiftCase.el, 1300, 2400, UNIT_GRID).written).toBe(true);
+      expect(ledgerShift.writeFrame(shiftCase.el, sample(1300), 2400, UNIT_GRID).written).toBe(true);
       expect(shiftCase.state.scrollTop).toBe(1300);
 
       // downward unobserved travel (+40 px)
       shiftCase.state.scrollTop = 1340;
-      expect(ledgerShift.writeFollow(shiftCase.el, 1400, 2400, UNIT_GRID).written).toBe(true);
+      expect(ledgerShift.writeFrame(shiftCase.el, sample(1400), 2400, UNIT_GRID).written).toBe(true);
       expect(shiftCase.state.scrollTop).toBe(1400);
     });
   });
@@ -924,7 +934,7 @@ describe('createScrollLedger', () => {
     it('uses fresh preTop over stale priorKnown when an unwitnessed shrink clamp follows unobserved upward travel', () => {
       const { el, state } = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 5300, 5300);
+      ledger.claimPosition(el, 5300, 5300);
 
       // Reader scrolls up 200px (5300 -> 5100) before the scroll event reaches observe().
       state.scrollTop = 5100;
@@ -957,7 +967,7 @@ describe('createScrollLedger', () => {
     it('still lands at preTop + delta when a shrink clamp is witnessed between mark and writeShift', () => {
       const { el, state } = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 5300, 5300);
+      ledger.claimPosition(el, 5300, 5300);
 
       state.scrollTop = 5100;
       const preTop = ledger.liveTopForMutation(el);
@@ -975,7 +985,7 @@ describe('createScrollLedger', () => {
 
       // The -200 pre-clamp upward travel swallowed by reconcileClamp is recovered:
       // follow writes still refuse and the next observe() delivers moved(-200).
-      expect(ledger.writeFollow(el, 4344, 4344, UNIT_GRID)).toEqual({
+      expect(ledger.pinBottom(el, 4344)).toEqual({
         written: false,
         liveTop: 4144,
         travel: -200,
@@ -991,7 +1001,7 @@ describe('createScrollLedger', () => {
     it('preserves pre-shrink upward travel when the range shrinks to exactly preTop (zero browser clamp)', () => {
       const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 1000, 1000);
+      ledger.claimPosition(el, 1000, 1000);
 
       // Reader scrolls up 1000 -> 950; preTop=950 and mark are captured before shrink.
       state.scrollTop = 950;
@@ -1007,7 +1017,7 @@ describe('createScrollLedger', () => {
       expect(state.scrollTop).toBe(850);
 
       // Follow writes must refuse and observe(850) must still deliver moved(-50).
-      expect(ledger.writeFollow(el, 950, 950, UNIT_GRID)).toEqual({
+      expect(ledger.pinBottom(el, 950)).toEqual({
         written: false,
         liveTop: 850,
         travel: -50,
@@ -1023,7 +1033,7 @@ describe('createScrollLedger', () => {
     it('preserves pending upward travel across consecutive opposite shifts when the second clamps', () => {
       const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 500, 1000);
+      ledger.claimPosition(el, 500, 1000);
 
       // Native scroll 500 -> 480, then +100 shift lands at 580 with pendingPreShiftTravel = -20.
       state.scrollTop = 480;
@@ -1041,7 +1051,7 @@ describe('createScrollLedger', () => {
       expect(state.scrollTop).toBe(480);
 
       // Recorded -20 upward travel must survive: follow refuses and observe(480) reports moved(-20).
-      expect(ledger.writeFollow(el, 530, 530, UNIT_GRID)).toEqual({
+      expect(ledger.pinBottom(el, 530)).toEqual({
         written: false,
         liveTop: 480,
         travel: -20,
@@ -1058,13 +1068,13 @@ describe('createScrollLedger', () => {
       // moved(-20) once while consuming pendingPreShiftTravel so later follow writes do not wedge.
       const b = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledgerB = createScrollLedger();
-      ledgerB.writePlacement(b.el, 500, 1000);
+      ledgerB.claimPosition(b.el, 500, 1000);
       b.state.scrollTop = 480;
       ledgerB.writeShift(b.el, 100);
       const markB = ledgerB.captureShiftMark();
       b.state.scrollHeight = 1130;
       b.state.scrollTop = 530;
-      expect(ledgerB.writeFollow(b.el, 530, 530, UNIT_GRID)).toEqual({
+      expect(ledgerB.pinBottom(b.el, 530)).toEqual({
         written: false,
         liveTop: 530,
         travel: -20,
@@ -1084,7 +1094,7 @@ describe('createScrollLedger', () => {
       expect(ledgerB.observe(480, b.el, UNIT_GRID).kind).toBe('authored');
       // Follow writes are not wedged after the coalesced clamp scroll event was observed.
       b.state.scrollHeight = 1200;
-      expect(ledgerB.writeFollow(b.el, 600, 600, UNIT_GRID).written).toBe(true);
+      expect(ledgerB.pinBottom(b.el, 600).written).toBe(true);
       expect(b.state.scrollTop).toBe(600);
     });
 
@@ -1093,14 +1103,14 @@ describe('createScrollLedger', () => {
       // coalesced scroll event at 530 arrives, then tail grows to 600, 650, 700, 1000.
       const a = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledgerA = createScrollLedger();
-      ledgerA.writePlacement(a.el, 500, 1000);
+      ledgerA.claimPosition(a.el, 500, 1000);
       a.state.scrollTop = 480;
       ledgerA.writeShift(a.el, 100);
       a.state.scrollHeight = 1130;
       a.state.scrollTop = 530;
 
       // Before the coalesced scroll event arrives, follow refuses.
-      expect(ledgerA.writeFollow(a.el, 530, 530, UNIT_GRID)).toEqual({
+      expect(ledgerA.pinBottom(a.el, 530)).toEqual({
         written: false,
         liveTop: 530,
         travel: -20,
@@ -1114,7 +1124,7 @@ describe('createScrollLedger', () => {
       // Subsequent growth must follow cleanly without wedging.
       for (const target of [600, 650, 700, 1000]) {
         a.state.scrollHeight = target + 600;
-        const res = ledgerA.writeFollow(a.el, target, target, UNIT_GRID);
+        const res = ledgerA.pinBottom(a.el, target);
         expect(res.written).toBe(true);
         expect(a.state.scrollTop).toBe(target);
       }
@@ -1123,7 +1133,7 @@ describe('createScrollLedger', () => {
       // must not re-wedge follow whether it runs before or after observe(530).
       const b = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledgerB = createScrollLedger();
-      ledgerB.writePlacement(b.el, 500, 1000);
+      ledgerB.claimPosition(b.el, 500, 1000);
       b.state.scrollTop = 480;
       ledgerB.writeShift(b.el, 100);
       const markB = ledgerB.captureShiftMark();
@@ -1134,14 +1144,14 @@ describe('createScrollLedger', () => {
       const obsB = ledgerB.observe(530, b.el, UNIT_GRID);
       expect(obsB).toMatchObject({ kind: 'moved', top: 530, delta: -20, ambiguousShift: false });
       b.state.scrollHeight = 1200;
-      expect(ledgerB.writeFollow(b.el, 600, 600, UNIT_GRID).written).toBe(true);
+      expect(ledgerB.pinBottom(b.el, 600).written).toBe(true);
       expect(b.state.scrollTop).toBe(600);
 
       // Case 3: witnessed clamp from stale mark followed by a fully absorbed shift (sentDelta=0)
       // must not strand staleWitnessedGap into pendingPreShiftTravel.
       const c = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
       const ledgerC = createScrollLedger();
-      ledgerC.writePlacement(c.el, 5300, 5300);
+      ledgerC.claimPosition(c.el, 5300, 5300);
       c.state.scrollTop = 5100;
       const preTopC = ledgerC.liveTopForMutation(c.el);
       const markC = ledgerC.captureShiftMark();
@@ -1151,7 +1161,7 @@ describe('createScrollLedger', () => {
       const absorbedC = ledgerC.writeShift(c.el, -756, preTopC, { clampMark: markC });
       expect(absorbedC.sentDelta).toBe(0);
       c.state.scrollHeight = 5600;
-      expect(ledgerC.writeFollow(c.el, 5000, 5000, UNIT_GRID).written).toBe(true);
+      expect(ledgerC.pinBottom(c.el, 5000).written).toBe(true);
       expect(c.state.scrollTop).toBe(5000);
 
       // Case 3b: fractional remaining (-50.25 after -50 effective clamp) whose DOM
@@ -1164,7 +1174,7 @@ describe('createScrollLedger', () => {
         quantize: true,
       });
       const ledgerCFrac = createScrollLedger();
-      ledgerCFrac.writePlacement(cFrac.el, 1000, 1000);
+      ledgerCFrac.claimPosition(cFrac.el, 1000, 1000);
       cFrac.state.scrollTop = 950;
       const preTopCFrac = ledgerCFrac.liveTopForMutation(cFrac.el);
       const markCFrac = ledgerCFrac.captureShiftMark();
@@ -1178,7 +1188,7 @@ describe('createScrollLedger', () => {
       expect(fracRes.after).toBe(900);
       for (const target of [950, 1000, 1050]) {
         cFrac.state.scrollHeight = target + 600;
-        expect(ledgerCFrac.writeFollow(cFrac.el, target, target, UNIT_GRID).written).toBe(true);
+        expect(ledgerCFrac.pinBottom(cFrac.el, target).written).toBe(true);
         expect(cFrac.state.scrollTop).toBe(target);
       }
 
@@ -1189,7 +1199,7 @@ describe('createScrollLedger', () => {
         quantize: true,
       });
       const ledgerCCarry = createScrollLedger();
-      ledgerCCarry.writePlacement(cCarry.el, 990, 1100);
+      ledgerCCarry.claimPosition(cCarry.el, 990, 1100);
       // Seed +0.25 carried subpixel residual away from maxScroll via +10.25 shift -> quantized DOM lands at 1000.
       ledgerCCarry.writeShift(cCarry.el, 10.25);
       expect(ledgerCCarry.observe(1000, cCarry.el, UNIT_GRID).kind).toBe('authored');
@@ -1206,7 +1216,7 @@ describe('createScrollLedger', () => {
       expect(carryRes.after).toBe(900);
       for (const target of [950, 1000, 1050]) {
         cCarry.state.scrollHeight = target + 600;
-        expect(ledgerCCarry.writeFollow(cCarry.el, target, target, UNIT_GRID).written).toBe(true);
+        expect(ledgerCCarry.pinBottom(cCarry.el, target).written).toBe(true);
         expect(cCarry.state.scrollTop).toBe(target);
       }
 
@@ -1214,7 +1224,7 @@ describe('createScrollLedger', () => {
       // (never moved(+delta) at distFromBottom=0) whether observed directly or after readBottomGeometry.
       const d = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledgerD = createScrollLedger();
-      ledgerD.writePlacement(d.el, 500, 1000);
+      ledgerD.claimPosition(d.el, 500, 1000);
       d.state.scrollTop = 520;
       ledgerD.writeShift(d.el, 100);
       d.state.scrollHeight = 1130;
@@ -1223,7 +1233,7 @@ describe('createScrollLedger', () => {
 
       const e = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledgerE = createScrollLedger();
-      ledgerE.writePlacement(e.el, 500, 1000);
+      ledgerE.claimPosition(e.el, 500, 1000);
       e.state.scrollTop = 520;
       ledgerE.writeShift(e.el, 100);
       e.state.scrollHeight = 1130;
@@ -1236,7 +1246,7 @@ describe('createScrollLedger', () => {
       // Case A: mark at 1000, reader advances to 1050, shrink witnesses -100 clamp to 950.
       const a = makeScroller({ scrollHeight: 1650, clientHeight: 600, scrollTop: 1000 });
       const ledgerA = createScrollLedger();
-      ledgerA.writePlacement(a.el, 1000, 1050);
+      ledgerA.claimPosition(a.el, 1000, 1050);
       const markA = ledgerA.captureShiftMark();
       a.state.scrollTop = 1050;
       expect(ledgerA.observe(1050, a.el, UNIT_GRID).kind).toBe('moved');
@@ -1252,7 +1262,7 @@ describe('createScrollLedger', () => {
       // Case B: mark at 1000, shrink witnesses -100 clamp to 900, then tail append restores maxScroll=1000.
       const b = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
       const ledgerB = createScrollLedger();
-      ledgerB.writePlacement(b.el, 1000, 1000);
+      ledgerB.claimPosition(b.el, 1000, 1000);
       const markB = ledgerB.captureShiftMark();
       b.state.scrollHeight = 1500;
       b.state.scrollTop = 900;
@@ -1268,7 +1278,7 @@ describe('createScrollLedger', () => {
       // THEN reader coasts 900 -> 880 before delivery -> must still deduct only -50 and land at 830.
       const c = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
       const ledgerC = createScrollLedger();
-      ledgerC.writePlacement(c.el, 1000, 1000);
+      ledgerC.claimPosition(c.el, 1000, 1000);
       c.state.scrollTop = 950;
       const markC = ledgerC.captureShiftMark();
       c.state.scrollHeight = 1500;
@@ -1286,7 +1296,7 @@ describe('createScrollLedger', () => {
       // (browser actually absorbed -100 from 1000 -> 900) -> must deduct -100 and stay at 900.
       const d = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 950 });
       const ledgerD = createScrollLedger();
-      ledgerD.writePlacement(d.el, 950, 1000);
+      ledgerD.claimPosition(d.el, 950, 1000);
       d.state.scrollTop = 1000;
       const markD = ledgerD.captureShiftMark();
       d.state.scrollHeight = 1500;
@@ -1302,7 +1312,7 @@ describe('createScrollLedger', () => {
     it('uses priorKnown instead of stale preTop when knownTop advanced into the new range after captureShiftMark', () => {
       const { el, state } = makeScroller({ scrollHeight: 1650, clientHeight: 600, scrollTop: 1000 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 1000, 1050);
+      ledger.claimPosition(el, 1000, 1050);
 
       const mark = ledger.captureShiftMark();
       // Reader scrolls up 1000 -> 950 and observe() commits AFTER mark while maxScroll is still 1050.
@@ -1321,7 +1331,7 @@ describe('createScrollLedger', () => {
     it('uses priorKnown when knownTop genuinely advanced after captureShiftMark and sits above new maxScroll', () => {
       const { el, state } = makeScroller({ scrollHeight: 1650, clientHeight: 600, scrollTop: 1000 });
       const ledger = createScrollLedger();
-      ledger.writePlacement(el, 1000, 1050);
+      ledger.claimPosition(el, 1000, 1050);
 
       const mark = ledger.captureShiftMark();
       // Reader scrolls down 1000 -> 1050 and observe() commits it AFTER mark.
@@ -1341,7 +1351,7 @@ describe('createScrollLedger', () => {
 });
 
 describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
-  it('throws on follow-only callers in dev/test when escaped, while allowing shifts and placements', () => {
+  it('declines follow when escaped, while allowing shifts and placements', () => {
     const { el } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 400 });
     const ledger = createScrollLedger();
     ledger.seedIfUnset(400);
@@ -1349,10 +1359,10 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
     const chokepoint = createWriteChokepoint({
       getScrollEl: () => el,
       ledger,
-      scrollGrid: () => UNIT_GRID,
       scrollTopIsAtTarget: (target) => Math.abs(el.scrollTop - target) <= 1,
       setIsNearBottomFromDistance: () => {},
       noteProgrammaticWrite: () => {},
+      followBlock: () => escaped ? 'escaped' : null,
       traceState: () => ({
         isAtBottomState: false,
         escapedFromLockState: escaped,
@@ -1362,36 +1372,36 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
     });
 
     // Compile-time caller-class separation: placement callers cannot enter
-    // writeFollow and follow callers cannot enter writePlacement/writeShift.
+    // follow and follow callers cannot enter claimPosition/writeShift.
     if (false as boolean) {
       // @ts-expect-error forceStick is a placement caller, not a follow caller
-      chokepoint.writeFollow('forceStick', 1400, 1400);
+      chokepoint.pinBottom('forceStick', 1400);
       // @ts-expect-error spring.tick is a follow caller, not a placement caller
-      chokepoint.writePlacement('spring.tick', 1400, 1400);
+      chokepoint.claimPosition('spring.tick', 1400, 1400);
+      // @ts-expect-error a raw coordinate cannot substitute for a spring sample
+      chokepoint.writeFrame('spring.tick', 420, 1400, UNIT_GRID);
+      // @ts-expect-error a frame cannot pin the bottom
+      chokepoint.pinBottom('spring.tick', 1400);
       // @ts-expect-error spring.tick is not a shift caller
       chokepoint.writeShift('spring.tick', 40, 400);
     }
 
-    // Follow-only callers (including reconnect.catchup) must fail loudly under C3 while escaped.
-    expect(() => chokepoint.writeFollow('spring.tick', 420, 1400)).toThrow(/scroll C3 violation/);
-    expect(() => chokepoint.writeFollow('contentRO.positiveDelta', 1400, 1400)).toThrow(
-      /scroll C3 violation/,
-    );
-    expect(() => chokepoint.writeFollow('notifyContentMaybeGrew', 1400, 1400)).toThrow(
-      /scroll C3 violation/,
-    );
-    expect(() => chokepoint.writeFollow('reconnect.catchup', 1400, 1400)).toThrow(
-      /scroll C3 violation/,
-    );
-
-    // Non-follow callers (shifts, relative/absolute placements, scrollbar) are allowed while escaped.
+    expect(chokepoint.writeFrame('spring.tick', sample(420), 1400, UNIT_GRID)).toEqual({
+      status: 'declined', reason: 'escaped',
+    });
+    expect(chokepoint.pinBottom('contentRO.positiveDelta', 1400)).toEqual({
+      status: 'declined', reason: 'escaped',
+    });
+    expect(el.scrollTop).toBe(400);
     expect(chokepoint.writeShift('engine.compensation', 50, 400)).toBeDefined();
-    expect(chokepoint.writePlacement('virtualizer.scrollTarget', 300)).toBe(300);
-    expect(chokepoint.writePlacement('overlayScrollbar', 250)).toBe(250);
+    chokepoint.writeVirtualTarget(300);
+    expect(el.scrollTop).toBe(300);
+    chokepoint.claimPosition('overlayScrollbar', 250);
+    expect(el.scrollTop).toBe(250);
 
     // Once un-escaped, follow callers succeed normally.
     escaped = false;
-    expect(chokepoint.writeFollow('spring.tick', 270, 1400)).toEqual({
+    expect(chokepoint.writeFrame('spring.tick', sample(270), 1400, UNIT_GRID)).toEqual({
       status: 'applied',
       kind: 'follow',
       top: 270,
@@ -1402,28 +1412,27 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
   it('declines follow writes in production mode while escaped and on unobserved upward travel without side effects', () => {
     const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 1400, 1400);
+    ledger.claimPosition(el, 1400, 1400);
     let escaped = true;
     const nearBottomUpdates: number[] = [];
     const writeNotes: Array<{ top: number; kind: string }> = [];
     const chokepoint = createWriteChokepoint({
       getScrollEl: () => el,
       ledger,
-      scrollGrid: () => UNIT_GRID,
       scrollTopIsAtTarget: (target) => Math.abs(el.scrollTop - target) <= 1,
       setIsNearBottomFromDistance: (dist) => nearBottomUpdates.push(dist),
       noteProgrammaticWrite: (top, kind) => writeNotes.push({ top, kind }),
+      followBlock: () => escaped ? 'escaped' : null,
       traceState: () => ({
         isAtBottomState: !escaped,
         escapedFromLockState: escaped,
         pauseDepth: 0,
         isNearBottomState: !escaped,
       }),
-      throwOnEscapedFollow: false,
     });
 
     // Production C3: decline silently without touching DOM or observers.
-    expect(chokepoint.writeFollow('spring.tick', 1400, 1400)).toEqual({
+    expect(chokepoint.writeFrame('spring.tick', sample(1400), 1400, UNIT_GRID)).toEqual({
       status: 'declined',
       reason: 'escaped',
     });
@@ -1434,13 +1443,13 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
     // ledger, near-bottom, or arrivalReadback.
     escaped = false;
     state.scrollTop = 1200;
-    expect(chokepoint.writeFollow('spring.tick', 1400, 1400)).toEqual({
+    expect(chokepoint.writeFrame('spring.tick', sample(1400), 1400, UNIT_GRID)).toEqual({
       status: 'declined',
-      reason: 'unobserved-travel',
+      reason: 'pending-travel',
     });
     expect(chokepoint.arrivalReadback.writeExact('spring.arrive', 1400)).toEqual({
       status: 'declined',
-      reason: 'unobserved-travel',
+      reason: 'pending-travel',
     });
     expect(state.scrollTop).toBe(1200);
     expect(ledger.knownTop()).toBe(1400);
@@ -1457,10 +1466,10 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
     const chokepoint = createWriteChokepoint({
       getScrollEl: () => el,
       ledger,
-      scrollGrid: () => UNIT_GRID,
       scrollTopIsAtTarget: (target) => Math.abs(el.scrollTop - target) <= 1,
       setIsNearBottomFromDistance: () => {},
       noteProgrammaticWrite: (_top, kind) => kinds.push(kind),
+      followBlock: () => null,
       traceState: () => ({
         isAtBottomState: true,
         escapedFromLockState: false,
@@ -1469,13 +1478,13 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
       }),
     });
 
-    chokepoint.writeFollow('spring.tick', 450, 1400);
-    chokepoint.writeFollow('spring.arrive', 1400, 1400);
-    chokepoint.writeFollow('contentRO.positiveDelta', 1400, 1400);
-    chokepoint.writeFollow('pauseAutoScroll.release', 1400, 1400);
-    chokepoint.writeFollow('reconnect.catchup', 1400, 1400);
+    chokepoint.writeFrame('spring.tick', sample(450), 1400, UNIT_GRID);
+    chokepoint.arrivalReadback.writeExact('spring.arrive', 1400);
+    chokepoint.pinBottom('contentRO.positiveDelta', 1400);
+    chokepoint.pinBottom('pauseAutoScroll.release', 1400);
+    chokepoint.pinBottom('reconnect.catchup', 1400);
     chokepoint.writeShift('engine.compensation', 40, 1400);
-    chokepoint.writePlacement('overlayScrollbar', 1200);
+    chokepoint.claimPosition('overlayScrollbar', 1200);
 
     expect(kinds).toEqual(['follow', 'follow', 'place', 'place', 'place', 'shift', 'reader']);
   });
@@ -1484,8 +1493,8 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
 /**
  * Two-position async scrolling fake modeling macOS WKWebView's main thread and
  * UIProcess RemoteScrollingTree:
- * - `scrollBy({ top: delta })` advances `mainTop` synchronously and queues a
- *   relative `DeltaUpdate(delta)` that composes additively onto `treeTop`.
+ * - At shell scale WebKit floors the DOM position, but the layer rounds
+ *   the requested delta independently. Only a DOM move queues an update.
  * - `scrollTop = value` sets `mainTop` synchronously and queues an absolute
  *   `Programmatic(value)` that overwrites `treeTop` on commit (erasing any
  *   un-synced `userScrollOnTree` travel).
@@ -1520,7 +1529,7 @@ function createAsyncScrollingTreeSurface(initial: {
   };
   const clampMain = (v: number): number => {
     const max = Math.max(0, surface.scrollHeight - surface.clientHeight);
-    return Math.max(0, Math.min(max, v));
+    return Math.max(0, Math.min(max, Math.floor(v)));
   };
   Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => surface.scrollHeight });
   Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => surface.clientHeight });
@@ -1542,14 +1551,61 @@ function createAsyncScrollingTreeSurface(initial: {
       const before = surface.mainTop;
       const landed = clampMain(before + top);
       surface.mainTop = landed;
-      pending.push({ kind: 'relative', delta: landed - before });
+      if (landed !== before) pending.push({ kind: 'relative', delta: Math.round(top) });
     },
   });
   return surface;
 }
 
 describe('async RemoteScrollingTree relative transport and regression pins', () => {
-  it('writeFollow composes relatively on the scrolling tree and never erases unobserved upward reader travel', () => {
+  const floorGrid = new ScrollGrid(1, 0, 'floor');
+
+  it('keeps each native spring step aligned with direct placement through retargets and reversals', () => {
+    const grid = floorGrid;
+    const surface = createAsyncScrollingTreeSurface({ scrollHeight: 6000, clientHeight: 600, scrollTop: 3000 });
+    const ledger = createLedger({ scrollGrid: () => grid });
+    ledger.seedIfUnset(3000);
+    const motion = new SpringMotion();
+    const direct = new SpringMotion();
+    let expected = 3000;
+    for (let frame = 0; frame < 120; frame++) {
+      const target = frame < 60 ? 3200 + frame : 2900;
+      expected = direct.step(expected, target, 1, grid, (_, position) => position);
+      motion.step(surface.mainTop, target, 1, grid, (_, position) => {
+        const result = ledger.writeFrame(surface.el, position, target, grid);
+        if (!result.written) throw new Error('unexpected yield');
+        return result.after;
+      });
+      expect(surface.mainTop).toBe(expected);
+      surface.commitPendingToTree();
+      expect(surface.treeTop, `native position at frame ${frame}`).toBe(expected);
+    }
+    expect(surface.absoluteWrites).toBe(0);
+    expect(surface.relativeWrites).toBeGreaterThan(60);
+  });
+
+  it('keeps fractional virtualizer placements and accumulated shifts aligned through a swipe', () => {
+    const surface = createAsyncScrollingTreeSurface({ scrollHeight: 6000, clientHeight: 600, scrollTop: 3000 });
+    const ledger = createLedger({ scrollGrid: () => floorGrid });
+    ledger.seedIfUnset(3000);
+    const { el } = surface;
+    expect(ledger.writeVirtualTarget(el, 3002.75, 5400).after).toBe(3002);
+    surface.commitPendingToTree();
+    expect(surface.treeTop).toBe(3002);
+    expect(ledger.writeShift(el, -1.25).sentDelta).toBe(-2);
+    expect(ledger.writeShift(el, 0.125).sentDelta).toBe(0);
+    expect(ledger.writeShift(el, 0.125).sentDelta).toBe(1);
+    expect(surface.mainTop).toBe(3001);
+
+    surface.userScrollOnTree(-450);
+    expect(ledger.pinBottom(el, 3002.5).written).toBe(true);
+    surface.commitPendingToTree();
+    expect(surface.treeTop).toBe(2552);
+    expect(ledger.pinBottom(el, 3003.5).written).toBe(false);
+    expect(surface.absoluteWrites).toBe(0);
+  });
+
+  it('follow composes relatively on the scrolling tree and never erases unobserved upward reader travel', () => {
     const surface = createAsyncScrollingTreeSurface({
       scrollHeight: 6000,
       clientHeight: 600,
@@ -1567,7 +1623,7 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
     // Streaming appends +25 px; spring issues a follow write to 5025 before the
     // tree's swipe reaches the main thread.
     surface.scrollHeight = 6025;
-    const follow = ledger.writeFollow(surface.el, 5025, 5425, UNIT_GRID);
+    const follow = ledger.writeFrame(surface.el, sample(5025), 5425, UNIT_GRID);
     expect(follow.written).toBe(true);
     expect(surface.absoluteWrites).toBe(0);
     expect(surface.relativeWrites).toBe(1);
@@ -1591,10 +1647,10 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
     const chokepoint = createWriteChokepoint({
       getScrollEl: () => surface.el,
       ledger,
-      scrollGrid: () => UNIT_GRID,
       scrollTopIsAtTarget: (target) => Math.abs(surface.el.scrollTop - target) <= 1,
       setIsNearBottomFromDistance: () => {},
       noteProgrammaticWrite: () => {},
+      followBlock: () => 'escaped',
       traceState: () => ({
         isAtBottomState: false,
         escapedFromLockState: true,
@@ -1604,7 +1660,8 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
     });
 
     surface.userScrollOnTree(-300);
-    expect(chokepoint.writePlacement('virtualizer.scrollTarget', 4050, 5400)).toBe(4050);
+    chokepoint.writeVirtualTarget(4050);
+    expect(surface.mainTop).toBe(4050);
     expect(surface.absoluteWrites).toBe(0);
     expect(surface.relativeWrites).toBe(1);
 
@@ -1614,7 +1671,8 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
 
     // Explicit reader/restore placements stay on absolute transport.
     surface.userScrollOnTree(-200);
-    expect(chokepoint.writePlacement('forceStick', 5400, 5400)).toBe(5400);
+    chokepoint.claimPosition('forceStick', 5400, 5400);
+    expect(surface.mainTop).toBe(5400);
     expect(surface.absoluteWrites).toBe(1);
     surface.commitPendingToTree();
     expect(surface.treeTop).toBe(5400);
@@ -1623,31 +1681,31 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
   it('handles bottom and top rubber-band overscroll accurately in relative follow and placement writes', () => {
     const { el, state } = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 4400 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 4400, 4400);
+    ledger.claimPosition(el, 4400, 4400);
 
-    // Bottom overscroll (+20 px past maxScroll 4400): writeFollow(4400) lands at 4400
+    // Bottom overscroll (+20 px past maxScroll 4400): follow(4400) lands at 4400
     // and keeps knownTop === 4400 so the next tick never scrolls upward.
     state.scrollTop = 4420;
-    const first = ledger.writeFollow(el, 4400, 4400, UNIT_GRID);
+    const first = ledger.pinBottom(el, 4400);
     expect(first.written).toBe(true);
     expect(state.scrollTop).toBe(4400);
     expect(ledger.knownTop()).toBe(4400);
 
     state.scrollHeight = 5002;
-    const next = ledger.writeFollow(el, 4402, 4402, UNIT_GRID);
+    const next = ledger.pinBottom(el, 4402);
     expect(next.written).toBe(true);
     expect(state.scrollTop).toBe(4402);
     expect(ledger.knownTop()).toBe(4402);
 
     // Top overscroll (-30 px above 0): relative placement to 200 lands DOM and knownTop at 200.
     state.scrollTop = -30;
-    const topRes = ledger.writePlacement(el, 200, 4402, 'relative');
+    const topRes = ledger.writeVirtualTarget(el, 200, 4402);
     expect(state.scrollTop).toBe(200);
     expect(topRes.after).toBe(200);
     expect(ledger.knownTop()).toBe(200);
   });
 
-  it('clears pending shift on writeFollow so a -3 px upward nudge after shift + follow yields unambiguously', () => {
+  it('clears pending shift on follow so a -3 px upward nudge after shift + follow yields unambiguously', () => {
     const { el, state } = makeScroller({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2000 });
     const ledger = createScrollLedger();
     ledger.seedIfUnset(2000);
@@ -1655,14 +1713,14 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
     // Above-viewport shift precedes a follow write in the same frame (#467).
     ledger.writeShift(el, 40);
     expect(ledger.unackedShift()).toBe(40);
-    const follow = ledger.writeFollow(el, 2060, 2400, UNIT_GRID);
+    const follow = ledger.writeFrame(el, sample(2060), 2400, UNIT_GRID);
     expect(follow.written).toBe(true);
     expect(state.scrollTop).toBe(2060);
     expect(ledger.unackedShift()).toBe(0);
 
     // Reader nudges up 3 px immediately after: guard must yield and observe() must be unambiguous.
     state.scrollTop = 2057;
-    const blocked = ledger.writeFollow(el, 2080, 2400, UNIT_GRID);
+    const blocked = ledger.writeFrame(el, sample(2080), 2400, UNIT_GRID);
     expect(blocked.written).toBe(false);
     expect(state.scrollTop).toBe(2057);
 
@@ -1677,7 +1735,7 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
   it('bounds knownTop against DOM while scrolling up against repeated above-viewport row growth', () => {
     const { el, state } = makeScroller({ scrollHeight: 12000, clientHeight: 600, scrollTop: 6000 });
     const ledger = createScrollLedger();
-    ledger.writePlacement(el, 6000, 11400);
+    ledger.claimPosition(el, 6000, 11400);
 
     for (let frame = 0; frame < 60; frame += 1) {
       state.scrollHeight += 24;
@@ -1690,7 +1748,7 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
     expect(Math.abs((ledger.liveTopForMutation(el) ?? 0) - state.scrollTop)).toBeLessThanOrEqual(24);
   });
 
-  it('performs zero scrollHeight/clientHeight layout reads across steady-state writeFollow and observe cycles', () => {
+  it('performs zero scrollHeight/clientHeight layout reads across steady-state follow and observe cycles', () => {
     const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 3000 });
     const ledger = createScrollLedger();
     ledger.seedIfUnset(3000);
@@ -1701,7 +1759,7 @@ describe('async RemoteScrollingTree relative transport and regression pins', () 
       const target = 3000 + i * 10;
       const maxScroll = 3400 + i * 10;
       state.scrollHeight = 4000 + i * 10;
-      const res = ledger.writeFollow(el, target, maxScroll, UNIT_GRID);
+      const res = ledger.writeFrame(el, sample(target), maxScroll, UNIT_GRID);
       expect(res.written).toBe(true);
       const obs = ledger.observe(state.scrollTop, el, UNIT_GRID);
       expect(obs.kind).toBe('authored');

@@ -329,7 +329,7 @@ describe('createUseStickToBottomController', () => {
     for (let i = 0; i < 6; i++) await nextFrame();
     expect(writes).toHaveBeenCalledTimes(6);
     expect(height).toHaveBeenCalledTimes(6);
-    expect(top).toHaveBeenCalledTimes(18); // pre-tick current + writeFollow guard + post-write readback
+    expect(top).toHaveBeenCalledTimes(18); // pre-tick current + follow guard + post-write readback
     expect(geom.scrollTop).toBeGreaterThan(400);
     expect(geom.scrollTop).toBeLessThan(1000);
     // A viewport change still refreshes real geometry on the next tick.
@@ -800,7 +800,7 @@ describe('createUseStickToBottomController', () => {
       // Simulate a virtualizer compensation moving scrollTop away from
       // bottom AND the content shrinking at the same layout pass.
       // distance = 900 - 200 - 600 = 100, outside the 70px band.
-      geom.scrollTop = 200;
+      controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -200, target: 200 });
       fireScroll(scrollEl);
       geom.scrollHeight = 900;
       geom.contentHeight = 700;
@@ -3013,7 +3013,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       expect(controller.isWarm).toBe(true);
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
-      geom.scrollTop = 300; // position DOM below bottom (600) directly
+      controller.applyEngineCompensation({ kind: 'head-splice', delta: -100, target: 300 });
       fireScroll(scrollEl);
       expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 50, target: 350 })).toBe(true);
       expect(geom.scrollTop).toBe(600); // redirected to the bottom, no spring owed
@@ -3032,7 +3032,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       await waitMs(150);
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
-      geom.scrollTop = 300;
+      controller.applyEngineCompensation({ kind: 'head-splice', delta: -100, target: 300 });
       fireScroll(scrollEl);
       controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 50, target: 350 });
       expect(geom.scrollTop).toBe(600);
@@ -3053,7 +3053,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       await waitMs(150);
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
-      geom.scrollTop = 300;
+      controller.applyEngineCompensation({ kind: 'head-splice', delta: -100, target: 300 });
       fireScroll(scrollEl);
       controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 50, target: 350 });
       expect(geom.scrollTop).toBe(600);
@@ -3373,6 +3373,57 @@ describe('createUseStickToBottomController — spring chase', () => {
   });
 
   describe('unobserved upward travel guard across spring, sentinel, and reduced motion', () => {
+    it('keeps the first upward frame through layout, compensation and a late wheel', async () => {
+      getRO().fire(contentEl, 800);
+      await waitMs(150);
+      geom.scrollTop = 300;
+      fireScroll(scrollEl);
+      expect(controller.knownScrollTop()).toBe(300);
+      expect(controller.escapedFromLock).toBe(false);
+
+      controller.observe('content');
+      expect(geom.scrollTop).toBe(300);
+      const write = vi.fn();
+      controller.requestBottom({ takeover: 'yield', write });
+      expect(write).not.toHaveBeenCalled();
+
+      geom.scrollHeight += 40;
+      controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 40, target: 340 }, 300);
+      expect(geom.scrollTop).toBe(340);
+      controller.observe('content');
+      expect(geom.scrollTop).toBe(340);
+
+      fireWheel(scrollEl, -100);
+      await waitMs(250);
+      expect(controller.escapedFromLock).toBe(true);
+      expect(geom.scrollTop).toBe(340);
+    });
+
+    it('resumes a contested idle pin at the current bottom if no input arrives', async () => {
+      liveContent = false;
+      getRO().fire(contentEl, 800);
+      geom.scrollTop = 300;
+      fireScroll(scrollEl);
+      controller.observe('content');
+      expect(geom.scrollTop).toBe(300);
+      geom.scrollHeight += 50;
+      await nextTimer();
+      expect(geom.scrollTop).toBe(450);
+      expect(controller.isSticky).toBe(true);
+    });
+
+    it('publishes an upward gesture only after follow has relinquished the viewport', () => {
+      controller.detach();
+      controller = createUseStickToBottomController({
+        onAttributedReaderInput: () => controller.observe('content'),
+      });
+      controller.attach(scrollEl, contentEl);
+      getRO().fire(contentEl, 800);
+      geom.scrollHeight += 120;
+      fireWheel(scrollEl, -100);
+      expect(geom.scrollTop).toBe(400);
+    });
+
     it('yields mid-chase without overwriting or latching write refusal, escapes on scroll+wheel, and resumes on unattributed scroll alone', async () => {
       const ro = getRO();
       ro.fire(contentEl, 800);
@@ -3405,6 +3456,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       // Unattributed scroll event alone (e.g. find-in-page / focus scroll):
       // knownTop catches up to scrolledUp and follow resumes cleanly from there.
       fireScroll(scrollEl);
+      await nextTimer();
       await advanceUntil(() => Math.abs(geom.scrollTop - 700) <= 1);
       expect(controller.escapedFromLock).toBe(false);
 
@@ -3421,6 +3473,8 @@ describe('createUseStickToBottomController — spring chase', () => {
       expect(geom.scrollTop).toBe(escapedTop);
 
       fireScroll(scrollEl);
+      await nextFrame();
+      expect(geom.scrollTop).toBe(escapedTop);
       fireWheel(scrollEl, -120);
       expect(controller.escapedFromLock).toBe(true);
       for (let i = 0; i < 6; i++) await nextFrame();
@@ -3746,12 +3800,10 @@ describe('createUseStickToBottomController — spring chase', () => {
       const ro = getRO();
       ro.fire(contentEl, 800); // initial; warm is still false. isAtBottomState=true from attach.
 
-      // Simulate a routed compensation shifting scrollTop off the bottom
-      // (the cascade pattern: a row above the viewport remeasured
-      // larger, the compensation moved the visible row's offset down to
-      // preserve it). No scroll event fires — isAtBottomState stays
-      // true even though we're now 100 px above the geometric bottom.
-      geom.scrollTop = 300;
+      // A routed remeasure is an authored displacement, even when
+      // its scroll event arrives before the shrink notification.
+      controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -100, target: 300 });
+      expect(geom.scrollTop).toBe(300);
       fireScroll(scrollEl);
 
       // Content shrinks: scrollHeight 1000 -> 940. New target = 340.
@@ -7624,6 +7676,9 @@ describe('createUseStickToBottomController — spring chase', () => {
       fireScroll(scrollEl);
       controller.observe('live-content');
 
+      expect(geom.scrollTop).toBe(499);
+      await nextTimer();
+
       // Should NOT start a visible spring animation for 1px.
       // The nudge bumps lastTargetChangedAt and calls
       // startSpringIfNeeded which returns (spring still in sentinel).
@@ -8376,7 +8431,7 @@ describe('createUseStickToBottomController — external content-geometry source'
       expect(geom.scrollTop).toBeGreaterThan(400);
       expect(geom.scrollTop).toBeLessThan(800);
       expect(layoutReads()).toBe(0);
-      // Each writeFollow performs one pre-write guard read + one post-write readback, with 0 layout reads.
+      // Each frame performs one pre-write guard read + one post-write readback, with 0 layout reads.
       expect(scrollTopAccesses.reads()).toBe(scrollTopAccesses.writes() * 2);
     });
 

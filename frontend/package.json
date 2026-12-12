@@ -16,6 +16,7 @@
     "lint": "oxlint --deny-warnings",
     "deadcode": "cd .. && knip",
     "check:file": "node scripts/check-file.mjs",
+    "check:native-scroll": "node scripts/check-native-scroll.mjs",
     "check:browser-files": "node scripts/check-browser-files.mjs",
     "check:stall-watchdog": "node scripts/check-stalled-page-watchdog.mjs",
     "check:test-selection": "node scripts/vitest-changed.check.mjs",

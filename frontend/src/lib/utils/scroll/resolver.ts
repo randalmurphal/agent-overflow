@@ -177,7 +177,6 @@ export interface ContentDeltaObservation {
 // must not leave the first paint mid-thread.
 export interface ContentFirstObservation {
   kind: 'first';
-  target: number;
 }
 
 export type ContentObservation = ContentDeltaObservation | ContentFirstObservation;
@@ -190,50 +189,15 @@ export type ContentWriteCaller =
   | 'contentRO.negativeDeltaReflow'
   | 'contentRO.oscillationSnap';
 
-export interface ContentDecision {
-  /** At most one scrollTop write per delivery; value is always the bottom target. */
-  write: { caller: ContentWriteCaller; value: number } | null;
-  /** Start (or continue) the spring chase toward the new bottom. */
-  startSpring: boolean;
-  /**
-   * Refresh the spring's target-changed timestamp without starting a
-   * chase: the spring is mid-chase and the sync write was suppressed,
-   * but the target moved (downward) — without the bump the retain
-   * window could lapse between chunks.
-   */
-  bumpTargetChanged: boolean;
-  /**
-   * The stranded-at-bottom oscillation recovery fired: the controller
-   * zeroes the spring's velocity/accumulated and consumes the sentinel
-   * entry target so the rAF-side recovery no-ops for this oscillation.
-   */
-  oscillationRecovery: boolean;
-  /** Negative-delta re-stick flips the intent flag back to bottom follow. */
-  setIsAtBottom: boolean;
-}
+// An overshoot correction can precede a glide in the same delivery.
+// Every other synchronous pin settles the delivery on its own.
+export type ContentDecision =
+  | { pin: ContentWriteCaller | null; spring: null; setIsAtBottom: boolean }
+  | { pin: 'contentRO.overshoot' | null; spring: 'start'; setIsAtBottom: boolean }
+  | { pin: 'contentRO.overshoot' | null; spring: 'retarget'; setIsAtBottom: true };
 
-// Gate conditions for a spring chase. One predicate shared by the
-// delivery resolver, the controller's startSpringIfNeeded, and the
-// live-content observation path (internal notifyLiveContentMaybeGrew)
-// so the sites cannot drift on which conditions allow the spring. The `warm` check is deliberately NOT part
-// of this predicate — warmth gates whether a positive delta may spring
-// at all, and the callers that need it check it explicitly.
-//
-// Every input describes the SCROLLER'S STATE, not a guess about what
-// caused the growth. There is deliberately no "is this live content?"
-// term: while pinned at the bottom, the destination is the bottom
-// whatever moved the target, so the only question is the route, and the
-// route should always be the glide. Cases that genuinely must not
-// animate carry their own signal and are checked by their own gate —
-// mount/restore cascade (`warm`), layout correction for a width change
-// (`widthReflowActive`), reduced motion (here), sub-pixel idle wobble
-// (the deadband), user escape / lease (here). A recency window over the
-// last content stamp is not such a signal: it says when a stamp last
-// happened, not what this growth is, and keying physics on it teleported
-// every growth that no code path happened to stamp — late row enrichment
-// and any drain growth landing in a reveal gap (2026-07-25). Liveness
-// still has a job (spring sentinel, live-capable nudges); it just isn't
-// this one. See utils/liveContentActivity.ts.
+// Growth follows intent even when the last streaming stamp has expired.
+// Mount and reflow gates belong to the delivery that knows what changed.
 export interface SpringGateInputs {
   springStopRequested: boolean;
   paused: boolean;
@@ -318,247 +282,66 @@ export function resolveContentDelivery(
 ): ContentDecision {
   if (obs.kind === 'first') {
     return {
-      write: state.isAtBottom && !state.escaped
-        ? { caller: 'contentRO.firstFire', value: obs.target }
-        : null,
-      startSpring: false,
-      bumpTargetChanged: false,
-      oscillationRecovery: false,
+      pin: state.isAtBottom && !state.escaped ? 'contentRO.firstFire' : null,
+      spring: null,
       setIsAtBottom: false,
     };
   }
 
   const { delta, scrollTop, target } = obs;
-  const overshootMagnitude = Math.max(0, scrollTop - target);
-  const overshoot = overshootMagnitude > ARRIVAL_DISTANCE_PX;
-  // Idle re-pin deadband gate. Only while no spring is in flight (the
-  // spring holds its token across inter-chunk gaps during streaming, so
-  // this never trips mid-chase) AND scrollTop is already within the
-  // deadband of the bottom: a nonzero height delta here is the
-  // fractional-DPR content-box wobble, and re-pinning chases a target
-  // that never stops moving → the idle viewport-vibration limit cycle.
-  // Suppress the pin; real growth moves the target ≥ a line height away
-  // (gap ≫ deadband) and pins normally on the next delivery.
-  const distanceFromTarget = Math.abs(scrollTop - target);
-  const idlePinWithinDeadband =
-    !state.springActive && distanceFromTarget <= IDLE_REPIN_DEADBAND_PX;
-  const positiveWillPin = delta > 0
-    && state.isAtBottom
-    && !state.escaped
-    && !state.paused
-    && !idlePinWithinDeadband;
-  const negativeWillPin = delta < 0
-    && (state.isAtBottom || state.isNearBottom)
-    && !state.escaped
-    && !state.paused
-    && !idlePinWithinDeadband;
+  if (state.escaped || state.paused) return { pin: null, spring: null, setIsAtBottom: false };
 
-  let write: ContentDecision['write'] = null;
-  let startSpring = false;
-  let bumpTargetChanged = false;
-  let oscillationRecovery = false;
-  let setIsAtBottom = false;
+  // A running spring absorbs small corrections. A large collapse must
+  // immediately put the viewport back inside the new range.
+  const overshoot = scrollTop - target;
+  const pin = overshoot > ARRIVAL_DISTANCE_PX
+    && (!state.springActive || overshoot > SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX)
+    ? 'contentRO.overshoot' : null;
 
-  // Overshoot guard: browser auto-clamping or virtualizer corrections
-  // pushed scrollTop past the target — snap back. Two clauses past the
-  // escape / pause gates:
-  //
-  // 1. No spring in flight: any overshoot snaps. There is no other
-  //    writer that will absorb it (the original Bug-A defense for the
-  //    virtua-era applyJump landing past the bottom mid-cascade — the
-  //    warm gate keeps the spring suppressed there, so this clause is
-  //    always the one reached during the cascade).
-  // 2. Spring in flight AND magnitude exceeds the instant-snap
-  //    threshold: a large overshoot absorbed by the spring is fatal to
-  //    follow UX (the viewport visibly drifts down 100+px across many
-  //    frames).
-  //
-  // Small overshoots during a chase (≤ threshold) fall through both
-  // clauses and are absorbed by the symmetric spring: it sees diff < 0
-  // and damps down to target across rAF ticks — the fix for the
-  // parseIncompleteMarkdown few-pixel up-down jitter per chunk.
-  // prefers-reduced-motion users still get the snap on small overshoots:
-  // the spring gate is closed for them, so no spring is ever active and
-  // clause 1 fires.
-  if (
-    overshoot
-    && !state.escaped
-    && !state.paused
-    && (!state.springActive || overshootMagnitude > SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX)
-  ) {
-    write = { caller: 'contentRO.overshoot', value: target };
-  }
-
-  // The stranded check must see the scrollTop AS OF this point in the
-  // delivery — i.e. after the overshoot guard's write, if it fired.
-  // (The legacy controller read the live DOM here, which the overshoot
-  // write had already moved; a pre-write read would call an
-  // already-recovered position "stranded" and consume the sentinel.)
-  const scrollTopAfterOvershootGuard = write !== null ? write.value : scrollTop;
-
-  if (isSentinelOscillationStranded({
+  if (!pin && isSentinelOscillationStranded({
     springActive: state.springActive,
     sentinelEntryTarget: state.sentinelEntryTarget,
     sentinelClampWitnessed: state.sentinelClampWitnessed,
     isAtBottom: state.isAtBottom,
     escaped: state.escaped,
     paused: state.paused,
-    scrollTop: scrollTopAfterOvershootGuard,
+    scrollTop,
     target,
   })) {
-    write = { caller: 'contentRO.oscillationSnap', value: target };
-    oscillationRecovery = true;
-  } else if (positiveWillPin) {
-    // Positive delta: the content got taller while the viewport is
-    // pinned to the bottom, so the bottom moved and we follow it. That
-    // ALWAYS glides once the controller has warmed past mount settle and
-    // the delta is not width-reflow layout correction — no question
-    // about what produced the growth (see springGateIsOpen). Both routes
-    // end at the same scrollTop; the glide is the one that stays
-    // readable.
-    //
-    // The width-reflow carve-out exists because Mermaid, KaTeX, Shiki,
-    // images, and normal prose all change height when the content
-    // column width changes. That resize is layout correction for
-    // already-rendered content, not the bottom advancing — sync-pin it
-    // so a pane/sidebar/window reflow cannot produce a half-viewport
-    // spring chase from a stale bottom. (Width and height can arrive in
-    // separate RO deliveries; the controller holds the classification
-    // open for a settle window after a width change.)
-    //
-    // The warm gate is what keeps a thread-switch restore from chasing
-    // its mount cascade (e00723f): the cascade fires while !warm, so it
-    // sync-pins exactly as before. The pinned-remeasure settle window
-    // is the post-warm counterpart: a correction wave that outlived the
-    // gate (bug-report-20260822T020840Z) announces itself through the
-    // displaced anchor-redirect, and its trailing deltas are the same
-    // layout correction the width-reflow carve-out sync-pins.
-    if (
-      state.warm
-      && springGateIsOpen({
-        springStopRequested: state.springStopRequested,
-        paused: state.paused,
-        isAtBottom: state.isAtBottom,
-        escaped: state.escaped,
-        prefersReducedMotion: obs.prefersReducedMotion,
-      })
-      && !obs.widthReflowActive
-      && !obs.pinnedRemeasureActive
-    ) {
-      startSpring = true;
-    } else {
-      write = { caller: 'contentRO.positiveDelta', value: target };
-    }
-  } else if (negativeWillPin) {
-    // Negative delta: re-stick when EITHER the intent flag or the
-    // geometric near-bottom band says "stay at bottom". The geometric
-    // branch matches upstream's negative-resize re-stick; the intent
-    // branch defends against the virtualizer's compensation write
-    // flipping isNearBottom=false purely as a downstream effect of an
-    // above-viewport remeasure cascade (the "half-screen jump to
-    // bottom" on heavy uncached threads — see frontend-scroll.md).
-    setIsAtBottom = true;
-    // Spring carve-out: suppress the sync write while a spring is
-    // chasing so the engine's +ESTIMATE/-CORRECTION pair on row-append
-    // (e.g. +90 then -56 within ~5ms) doesn't race the spring. Without
-    // it, the negative write lands scrollTop at the corrected target
-    // before the spring's first paint and the spring ticks against
-    // current==target with no perceptible motion; with it, the spring
-    // reads the target each tick and absorbs the correction naturally.
-    // For that estimate-correct pair the spring has barely moved by the
-    // time the correction arrives, so the overshoot guard above is
-    // false and this gate is the only path that needed suppression.
-    // Bug-A defense (sync-pin running during the !warm cascade) is
-    // preserved by warm-gate ordering: the cascade fires while !warm,
-    // the spring gate requires warm, so no spring is active during the
-    // cascade and the sync-pin runs as before. Width reflow overrides
-    // the carve-out: the paired growth is layout correction and
-    // sync-pins, so the shrink must too — and the pinned-remeasure
-    // settle window overrides it for the same reason.
-    // A replacement can remove a large tail while adding a new user row.
-    // Its armed send still owes forward motion even when total height shrinks.
-    if (state.structuralAppendPending && state.warm
-      && target - scrollTop > ARRIVAL_DISTANCE_PX
-      && !obs.widthReflowActive && !obs.pinnedRemeasureActive
-      && springGateIsOpen({
-        springStopRequested: state.springStopRequested, paused: state.paused,
-        isAtBottom: state.isAtBottom, escaped: state.escaped,
-        prefersReducedMotion: obs.prefersReducedMotion,
-      })) {
-      startSpring = true;
-    } else if (!state.springActive || obs.widthReflowActive || obs.pinnedRemeasureActive) {
-      write = {
-        caller: obs.widthReflowActive ? 'contentRO.negativeDeltaReflow' : 'contentRO.negativeDelta',
-        value: target,
-      };
-    } else {
-      bumpTargetChanged = true;
-    }
+    return { pin: 'contentRO.oscillationSnap', spring: null, setIsAtBottom: false };
   }
 
-  return { write, startSpring, bumpTargetChanged, oscillationRecovery, setIsAtBottom };
-}
+  // Ignore fractional content-box wobble at rest. A shrink near the
+  // bottom can restore follow intent even if the reader was just off it.
+  const shrink = delta < 0 && (state.isAtBottom || state.isNearBottom);
+  const growth = delta > 0 && state.isAtBottom;
+  if ((!shrink && !growth) || (!state.springActive && Math.abs(overshoot) <= IDLE_REPIN_DEADBAND_PX)) {
+    return { pin, spring: null, setIsAtBottom: false };
+  }
 
-// ===== engine scroll-jump compensation (routed single writer) =====
-//
-// The bespoke timeline engine (utils/virtual/) compensates for
-// above-viewport row remeasurements and head splices by REPORTING an
-// absolute scroll target instead of writing scrollTop itself
-// (TimelineVirtualizer `onCompensation` → the controller's
-// `applyEngineCompensation`): this resolver decides what to do with each
-// observation, keeping the controller the single scrollTop writer during
-// follow by construction.
-//
-// Decision order (each tier's provenance):
-// - head-splice verbatim: head mutations (load-older prepend, paged
-//   head-drop prune) — the engine's offset math is exact and the anchor
-//   must hold.
-// - reading / paused / pre-warm: above-viewport visual stability is the
-//   whole point of the compensation; it must land (mount-cascade +
-//   revert-to-top histories — suppressing these visibly shifts the
-//   reading anchor).
-// - anchor-redirect: DOM already pinned at bottom && the engine requests
-//   a target meaningfully above it — its delta only compensates
-//   above-viewport remeasures, not the at/below-fold growth that moved
-//   the bottom. Landing it paints one frame a few hundred px short (the
-//   cold-thread-switch flicker, 8bf8b97f); redirect to the controller's
-//   own bottom target so the two writers cannot disagree on where the
-//   bottom is.
-// - otherwise: apply verbatim — mid-chase included. The compensation is
-//   an exact coordinate shift: layout moved everything under the
-//   viewport by delta, and the write moves the viewport by the same
-//   delta in the same post-flush moment, before paint, so the visual
-//   field holds still. The spring re-reads el.scrollTop every tick, so
-//   an applied write mid-chase just relocates the chase — the remaining
-//   gap (target − scrollTop) is unchanged and the glide continues
-//   seamlessly (same reason writes larger than the viewport were always
-//   applied: bug-report-20260622T041049Z's +2276px suppressed write →
-//   ~1s visible chase; and no-chase suppression produced the
-//   thread-switch flicker, bug-report-20260524T200233Z).
-//
-// There is deliberately NO mid-chase decline tier. The virtua-era gate
-// declined sub-viewport compensations while a spring chase was in
-// flight ("the spring is the single writer mid-chase", eb99de2e) — but
-// declining an exact compensation is what CAUSED the visible jump: the
-// content shifted under the stationary viewport by the full delta
-// (e.g. a background completion patching its collapsed tool row above
-// the viewport into its settled height), then the spring re-chased the
-// same distance. Design symmetry, not an incident, motivated the
-// decline; the settle-flicker snap it nominally guarded was root-caused
-// to margin divergence and is fixed structurally (flow-root row
-// containment + the timeline.margin.diverge oracle). A decline needs no
-// model re-sync (the engine's offset follows real scroll events), but
-// "safe to decline" was never "right to decline".
-//
-// Deliberate deviation from the legacy gate: there is no animation-mode
-// tier. The gate passed writes whenever the mode latch read 'instant',
-// which made arbitration depend on that latch's timing — a mode flip
-// while a chase/sentinel was alive opened the gate mid-spring ("snap up,
-// spring down" per wire-round gap), pinned in place only by a cross-file
-// hold > retain invariant. Keying on springActive — the actual thing the
-// arbitration protects — makes that timing irrelevant. The latch itself
-// is gone now (growth physics takes no such input, see springGateIsOpen),
-// so this tier could not come back even if someone wanted it.
+  const reflow = obs.widthReflowActive || obs.pinnedRemeasureActive;
+  // Replacing a long tail can move the bottom ahead while total height shrinks.
+  const append = state.structuralAppendPending && target - scrollTop > ARRIVAL_DISTANCE_PX;
+  if ((growth || append) && state.warm && !reflow && springGateIsOpen({
+    springStopRequested: state.springStopRequested,
+    paused: state.paused,
+    isAtBottom: state.isAtBottom,
+    escaped: state.escaped,
+    prefersReducedMotion: obs.prefersReducedMotion,
+  })) {
+    return { pin, spring: 'start', setIsAtBottom: shrink };
+  }
+
+  if (growth) return { pin: 'contentRO.positiveDelta', spring: null, setIsAtBottom: false };
+  // A shrink can be the correction half of an append. Keep the glide
+  // unless layout requires an immediate pin.
+  if (state.springActive && !reflow) return { pin, spring: 'retarget', setIsAtBottom: true };
+  return {
+    pin: obs.widthReflowActive ? 'contentRO.negativeDeltaReflow' : 'contentRO.negativeDelta',
+    spring: null,
+    setIsAtBottom: true,
+  };
+}
 
 export type EngineWriteCaller = 'engine.compensation' | 'engine.anchorRedirect';
 
@@ -573,61 +356,29 @@ export interface EngineCompensationObservation {
   bottomTarget: number;
 }
 
-export interface EngineCompensationDecision {
-  /**
-   * The one write this delivery makes, through the controller chokepoint
-   * (tagged like every controller write). Every delivery writes — the
-   * only choice is the value (verbatim target vs anchor-redirect to the
-   * controller's bottom target).
-   */
-  write: { caller: EngineWriteCaller; value: number };
-}
-
 export function resolveEngineCompensation(
   state: ResolverState,
   obs: EngineCompensationObservation,
-): EngineCompensationDecision {
+): EngineWriteCaller {
   if (obs.kind === 'head-splice') {
-    return { write: { caller: 'engine.compensation', value: obs.target } };
+    return 'engine.compensation';
   }
   if (!state.warm || !state.isAtBottom || state.escaped || state.paused) {
-    return { write: { caller: 'engine.compensation', value: obs.target } };
+    return 'engine.compensation';
   }
   const domAlreadyPinned =
     obs.bottomTarget - obs.scrollTop <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
   const movesAwayFromBottom =
     obs.bottomTarget - obs.target > AUTO_FOLLOW_BOTTOM_EPSILON_PX;
-  // The redirect keeps a pinned reader at the bottom through pure
-  // above-viewport corrections (estimate fixes, settled-height patches,
-  // sentinel-gap shrinks — springActive alone does NOT yield). But when
-  // the structural-append window is open, "the bottom" already includes
-  // a row whose arrival is owed a glide: an off-screen shrink landing in
-  // the same delivery as a tail append (auto-collapse release racing a
-  // tool-call arrival, bug-report-20260731T141600Z) would teleport the
-  // reader onto the new row and leave the armed spring with zero
-  // distance. Preserve the pre-append view instead; the arm's follow-up
-  // nudge glides the remainder to the bottom.
-  //
-  // The second clause (`!state.springActive`) covers the DISPLACED
-  // pinned reader: one remeasure burst can both shrink above-viewport
-  // rows and grow the total (a post-warm cold-load correction wave —
-  // bug-report-20260822T020840Z seq 64892: delta −4441 above, +3677
-  // total), so at delivery time scrollTop already sits far from the NEW
-  // bottom and `domAlreadyPinned` fails exactly when the correction is
-  // big enough to matter. Landing that compensation verbatim parked the
-  // viewport ~6 viewports short and handed the whole distance to a
-  // spring chase. Intent is still bottom-follow and nothing is
-  // animating, so the destination is the bottom — redirect. A live
-  // chase/sentinel (springActive) keeps the verbatim tier: an applied
-  // compensation mid-chase relocates the glide without changing its
-  // remaining distance, and redirecting would teleport over a running
-  // animation.
+  // Remeasurement may displace an idle pinned reader far from the new
+  // bottom. Redirect that correction, but preserve remaining glide distance
+  // during an append or an active chase away from the bottom.
   if (
     (domAlreadyPinned || !state.springActive)
     && movesAwayFromBottom
     && !state.structuralAppendPending
   ) {
-    return { write: { caller: 'engine.anchorRedirect', value: obs.bottomTarget } };
+    return 'engine.anchorRedirect';
   }
-  return { write: { caller: 'engine.compensation', value: obs.target } };
+  return 'engine.compensation';
 }

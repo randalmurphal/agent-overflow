@@ -131,6 +131,7 @@ jobs:
           go: "true"
           node: "true"
           frontend-dist: "true"
+          frontend-deps: "true"
           cache-name: build-macos
       - run: make go-build
       # The lint job reads every file Linux compiles; this pass reads the
@@ -154,6 +155,8 @@ jobs:
       # ao-darwin-harness, rendering unseen, never frontmost, stopped by down.
       - name: Run the background windowed harness smoke
         run: make harness-window-smoke
+      - name: Compare spring and reference scroll layers in WKWebView
+        run: cd frontend && ../bin/ao-netns pnpm run check:native-scroll
       # The vendored modernc.org/memory Darwin decommit patch and the
       # store-level physical-footprint tests (the burst decommit and
       # ReleaseIdleMemory) only compile and run on macOS.

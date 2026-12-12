@@ -7,6 +7,8 @@
 // module graph reachable through setup.ts's module scope.
 import { vi } from 'vitest';
 
-vi.mock('../lib/utils/scroll/grid', () => ({
-  documentScrollGrid: () => ({ quantum: 1, writeOffset: 0, readbackError: 0 }),
-}));
+vi.mock('../lib/utils/scroll/grid', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../lib/utils/scroll/grid')>();
+  const grid = new original.ScrollGrid(1);
+  return { ...original, documentScrollGrid: () => grid };
+});

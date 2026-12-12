@@ -10,7 +10,7 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
   const refreshIsNearBottom = vi.fn(() => 0);
   const viewportGeometryChanged = vi.fn();
   const contentGeometryProcessed = vi.fn();
-  const writeFollow = vi.fn(() => ({
+  const pinBottom = vi.fn(() => ({
     status: 'applied' as const,
     kind: 'place' as const,
     top: 0,
@@ -37,7 +37,7 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
     viewportGeometryChanged,
     contentGeometryForSample: () => null,
     cacheExternalBottomTarget,
-    writeFollow,
+    pinBottom,
     resolverStateSnapshot: () => ({
       isAtBottom: true,
       isNearBottom: true,
@@ -68,7 +68,7 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
     refreshIsNearBottom,
     viewportGeometryChanged,
     contentGeometryProcessed,
-    writeFollow,
+    pinBottom,
     cacheExternalBottomTarget,
   };
 }

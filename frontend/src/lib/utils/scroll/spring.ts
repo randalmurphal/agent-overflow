@@ -11,7 +11,8 @@ import {
   getCurrentFrameStepMs,
   __resetAnimationFrameCoordinatorForTest,
 } from '../animationFrameBatcher';
-import type { FollowWriteCaller } from './types';
+import type { RecoveryCaller } from './types';
+import type { ScrollGrid } from './grid';
 import type { SpringChase, SpringChaseDeps } from './springTypes';
 import {
   createFrameStep,
@@ -19,7 +20,7 @@ import {
   isObservedDisplayClockFallbackActive,
 } from './cadence';
 import { ChaseCadence, foldGlideChase } from './glideMeter';
-import { scrollReadbackTolerance } from './position';
+import { scrollReadbackTolerance, type SampledPosition } from './position';
 
 const SIXTY_FPS_INTERVAL_MS = 1000 / 60;
 const SPRING_STALL_TICK_FRAMES = 3;
@@ -308,8 +309,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     endChaseTelemetry();
   }
 
-  function snapOscillationToBottom(caller: FollowWriteCaller, top: number): void {
-    const outcome = deps.writeFollow(caller, top, top);
+  function snapOscillationToBottom(caller: RecoveryCaller, top: number): void {
+    const outcome = deps.pinBottom(caller, top);
     motion.reset();
     if (outcome.status === 'applied') {
       sentinelEntryTarget = -1;
@@ -327,10 +328,10 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     });
   }
 
-  function writeMotion(current: number, position: number, request: number, target: number, overshot: boolean): number {
+  function writeMotion(current: number, position: SampledPosition, target: number, overshot: boolean, grid: ScrollGrid): number {
     const now = nowMs();
-    const outcome = deps.writeFollow(
-      overshot ? 'spring.overshoot' : 'spring.tick', request, target,
+    const outcome = deps.writeFrame(
+      overshot ? 'spring.overshoot' : 'spring.tick', position, target, grid,
     );
     if (outcome.status !== 'applied') {
       tickYielded = true;
@@ -345,7 +346,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         deps.reportWriteRefusal({
           phase: 'healed',
           consecutiveRefusals: consecutiveRefusedWrites,
-          requested: request,
+          requested: position,
           scrollTop: postWriteTop,
           target,
           wedgeMs: Math.round(now - refusalLatchedAt),
@@ -355,7 +356,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         lastRefusalRetryAt = 0;
       }
       consecutiveRefusedWrites = 0;
-    } else if (Math.abs(position - current) >= deps.scrollGrid().quantum * (1 - 1e-6) && Math.abs(target - current) > ARRIVAL_DISTANCE_PX) {
+    } else if (Math.abs(position - current) >= grid.quantum * (1 - 1e-6) && Math.abs(target - current) > ARRIVAL_DISTANCE_PX) {
       consecutiveRefusedWrites += 1;
       if (chaseTelemetry) chaseTelemetry.refusedWrites += 1;
       if (
@@ -368,7 +369,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         deps.reportWriteRefusal({
           phase: 'latched',
           consecutiveRefusals: consecutiveRefusedWrites,
-          requested: request,
+          requested: position,
           scrollTop: postWriteTop,
           target,
           wedgeMs: 0,
@@ -542,7 +543,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           if (resumedFromDiscontinuity) {
             const chaseLimitPx = el.clientHeight * SPRING_MAX_CHASE_DISTANCE_VIEWPORTS;
             if (chaseLimitPx > 0 && Math.abs(target - current) > chaseLimitPx) {
-              const catchupOutcome = deps.writeFollow('spring.catchupSnap', target, target);
+              const catchupOutcome = deps.pinBottom('spring.catchupSnap', target);
               if (catchupOutcome.status === 'applied' && catchupOutcome.top !== current) {
                 current = catchupOutcome.top;
                 motion.reset();

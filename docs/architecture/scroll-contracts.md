@@ -49,16 +49,15 @@ Contracts C1 through C27 provide stable review references. See
 
 ## Programmatic writes / virtualizer arbitration
 
-- **C9.** Controller writes flow through the single position ledger
-  (`utils/scroll/ledger.ts`) and are invisible to the intent model.
-  Follow writes (`writeFollow`), coordinate-frame shifts (`writeShift`),
-  and virtualizer target placements (`writePlacement` with relative
-  transport) use relative `scrollBy({ top, behavior: 'instant' })` so
-  simultaneous compositor scrolling-tree travel is preserved without
-  overwriting unobserved reader motion. Absolute `scrollTop = value` writes are
-  confined to explicit reader/restore placements (`forceStick`,
-  `requestBottom`, `overlayScrollbar`). `grid.ts` calibrates the scroll
-  lattice through the same relative write path (`probeRelativeScrollTop`).
+- **C9.** Programmatic writes never establish reader intent. Without
+  input or clamping, each frame displays the sampled spring position. A step already in
+  flight when a gesture begins preserves all outstanding reader travel
+  and momentum. Follow yields once upward movement is visible, including
+  between a scroll event and its wheel in the same render. Only an
+  explicit reader action or consented restore may replace reader travel.
+  Coordinate shifts preserve the reading position through content changes.
+  The [WKWebView check](frontend-scroll.md#diagnostics) exercises both
+  displayed motion and concurrent reader input.
   A programmatic write must never trigger windowing buffer-drop remount
   churn: the streaming settle flicker, `./settle-flicker-analysis.md`
   2026-07-01 (`streamingOutcome.browser.test.ts` pins the outcome).

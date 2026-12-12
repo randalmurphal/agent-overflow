@@ -82,7 +82,6 @@ import { nowMs } from '../clock';
 import { trace } from './trace';
 import type {
   AttributedReaderInput,
-  FollowWriteCaller,
   OverlayScrollbarControl,
   RequestBottomOptions,
   ScrollObservationKind,
@@ -203,6 +202,7 @@ export function createUseStickToBottomController(
   // Single authoritative owner of bounded position (`knownTop`), unacked
   // relative shifts, monotonic clamp sequence, and cached post-layout metrics.
   const ledger = createScrollLedger({
+    scrollGrid: currentScrollGrid,
     cacheBottomTarget:
       options.externalContentGeometry === true || options.cacheObservedBottomTarget === true,
   });
@@ -272,13 +272,13 @@ export function createUseStickToBottomController(
   const chokepoint = createWriteChokepoint({
     getScrollEl: () => scrollEl,
     ledger,
-    scrollGrid: currentScrollGrid,
     scrollTopIsAtTarget,
     setIsNearBottomFromDistance,
     noteProgrammaticWrite: (top, kind) => {
       intent.noteProgrammaticWrite(top, kind);
       options.onScrollTopWritten?.(top, kind);
     },
+    followBlock: () => intent.followBlock(),
     traceState: () => ({
       isAtBottomState,
       escapedFromLockState,
@@ -288,8 +288,9 @@ export function createUseStickToBottomController(
   });
   const {
     followBlocked,
-    writeFollow,
-    writePlacement,
+    pinBottom,
+    claimPosition,
+    writeVirtualTarget,
     writeShift,
     clampSeq,
     arrivalReadback,
@@ -421,7 +422,8 @@ export function createUseStickToBottomController(
     sentinelRequiresGeometryRead:
       options.externalContentGeometry !== true && options.cacheObservedBottomTarget !== true,
     arrival: arrivalReadback,
-    writeFollow,
+    writeFrame: chokepoint.writeFrame,
+    pinBottom,
     liveContentActive: liveContentActiveNow,
     prefersReducedMotion: motionReduced,
     scrollGrid: currentScrollGrid,
@@ -465,7 +467,7 @@ export function createUseStickToBottomController(
     viewportGeometryChanged: notifyLiveContentMaybeGrew,
     cacheExternalBottomTarget,
     contentGeometryForSample,
-    writeFollow,
+    pinBottom,
     resolverStateSnapshot,
     prefersReducedMotion: motionReduced,
     contentGeometryProcessed: (scrollable, metricsFresh = true) => {
@@ -578,15 +580,15 @@ export function createUseStickToBottomController(
       scrollTop: ledger.liveTopForMutation(scrollEl) ?? ledger.currentTop(scrollEl, false),
       bottomTarget: targetScrollTop(),
     };
-    const decision = resolveEngineCompensation(resolverStateSnapshot(), observation);
+    const caller = resolveEngineCompensation(resolverStateSnapshot(), observation);
     if (isUiRenderTraceEnabled()) trace('scroll.engineCompensation', () => ({
       kind: compensation.kind,
       target: Math.round(compensation.target),
       delta: Math.round(compensation.delta),
       scrollTop: Math.round(observation.scrollTop),
       bottomTarget: Math.round(observation.bottomTarget),
-      writeCaller: decision.write.caller,
-      writeValue: Math.round(decision.write.value),
+      writeCaller: caller,
+      writeValue: Math.round(caller === 'engine.anchorRedirect' ? observation.bottomTarget : observation.target),
       springToken: spring.token(),
       warm,
       isAtBottomState,
@@ -605,23 +607,20 @@ export function createUseStickToBottomController(
       }
       return shiftResult !== undefined;
     };
-    if (decision.write.caller === 'engine.compensation') {
+    if (caller === 'engine.compensation') {
       return applyRelativeCompensation();
     }
-    const outcome = writeFollow(decision.write.caller, decision.write.value, observation.bottomTarget);
+    const outcome = pinBottom(caller, observation.bottomTarget);
     if (outcome.status !== 'applied') {
-      // If an absolute bottom redirect yielded because the reader already
+      // If a bottom redirect yielded because the reader already
       // scrolled upward on the main thread, still apply the relative
       // above-viewport compensation so content does not jump under them.
-      if (outcome.status === 'declined' && outcome.reason === 'unobserved-travel') {
+      if (outcome.status === 'declined' && outcome.reason === 'pending-travel') {
         return applyRelativeCompensation();
       }
       return false;
     }
-    if (
-      decision.write.caller === 'engine.anchorRedirect'
-      && observation.bottomTarget - observation.scrollTop > AUTO_FOLLOW_BOTTOM_EPSILON_PX
-    ) {
+    if (observation.bottomTarget - observation.scrollTop > AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
       observers.openPinnedRemeasureSettleWindow();
     }
     return true;
@@ -656,7 +655,7 @@ export function createUseStickToBottomController(
       const before = ledger.currentTop(scrollEl, false);
       const delta = top - before;
       intent.noteOverlayScrollbarMove(delta);
-      writePlacement('overlayScrollbar', top, undefined, 'reader');
+      claimPosition('overlayScrollbar', top);
     },
     end(atBottom: boolean): void {
       intent.noteOverlayScrollbarEnd(atBottom);
@@ -677,7 +676,7 @@ export function createUseStickToBottomController(
   // chokepoint-tagged; intent semantics (escape vs preserve) stay with
   // the navigation call sites.
   function applyScrollTarget(top: number): void {
-    writePlacement('virtualizer.scrollTarget', top, undefined, 'place');
+    writeVirtualTarget(top);
   }
 
 
@@ -818,7 +817,7 @@ export function createUseStickToBottomController(
       }
       if (!scrollEl) return;
       const target = targetScrollTop();
-      const outcome = writeFollow(opts.caller ?? 'requestBottom.yield', target, target);
+      const outcome = pinBottom(opts.caller ?? 'requestBottom.yield', target);
       if (outcome.status === 'applied') {
         isAtBottomState = true;
       }
@@ -839,7 +838,7 @@ export function createUseStickToBottomController(
     if (!scrollEl) return;
     isAtBottomState = true;
     const target = targetScrollTop();
-    writePlacement(opts.caller ?? 'requestBottom', target, target);
+    claimPosition(opts.caller ?? 'requestBottom', target, target);
   }
 
   function markAtBottom(): void {
@@ -891,39 +890,17 @@ export function createUseStickToBottomController(
     };
   }
 
-  function instantPinAfterExternalGeometryChange(
-    caller: FollowWriteCaller,
-    knownTarget?: number,
+  // Geometry changes retarget a running glide even after streaming goes idle.
+  // A collapse beyond the overshoot threshold still needs an immediate pin.
+  function followGeometry(
+    caller: 'notifyContentMaybeGrew' | 'notifyLiveContentMaybeGrew', target: number, current?: number,
   ): void {
-    const target = knownTarget ?? targetScrollTop();
-    writeFollow(caller, target, target);
-  }
-
-  // Mid-flight, the bottom target belongs to the chase. Both notify
-  // paths fall back to an instant pin for geometry the spring has no
-  // business animating (idle composer growth, warm-up, reduced motion,
-  // no-distance nudges) — but when a chase is ALREADY in flight that
-  // fallback is an instant write over a running animation: the visible
-  // "glide starts, then snaps to the bottom" defect. The gap it fired
-  // in is structural: liveness (500ms) and the structural one-shot
-  // (250ms) are short clocks that mid-chase retargets deliberately do
-  // not refresh, so a glide extended by async row settling (content
-  // previews, highlight spans) outlives both while still animating,
-  // and a composer-rail resize in that window used to stomp it. Not
-  // writing IS handling the observation — the tick re-reads
-  // `targetScrollTop()` every frame, so the chase follows the moved
-  // bottom on its own; `markTargetChanged` refreshes the retain window
-  // for when liveness returns. A large overshoot keeps the instant
-  // snap: content collapsed out from under the viewport, and animating
-  // upward across it is the same artifact the resolver's mid-spring
-  // threshold exists to prevent.
-  function absorbedByActiveSpring(knownTarget?: number): boolean {
-    if (!scrollEl || !spring.isActive()) return false;
-    const target = knownTarget ?? targetScrollTop();
-    const overshoot = ledger.currentTop(scrollEl, false) - target;
-    if (overshoot > SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX) return false;
-    spring.markTargetChanged();
-    return true;
+    if (spring.isActive()
+      && (current ?? ledger.currentTop(scrollEl)) - target <= SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX) {
+      spring.markTargetChanged();
+      return;
+    }
+    pinBottom(caller, target);
   }
 
   function notifyContentMaybeGrew(): void {
@@ -943,9 +920,7 @@ export function createUseStickToBottomController(
       target: scrollEl ? Math.round(targetScrollTop()) : null,
     }));
     if (!gate.canPin) return;
-    const target = targetScrollTop();
-    if (absorbedByActiveSpring(target)) return;
-    instantPinAfterExternalGeometryChange('notifyContentMaybeGrew', target);
+    followGeometry('notifyContentMaybeGrew', targetScrollTop());
   }
 
   function notifyLiveContentMaybeGrew(kind: 'live-content' | 'composer-geometry' = 'live-content'): void {
@@ -1015,33 +990,12 @@ export function createUseStickToBottomController(
       }
       return;
     }
-    if (willSpring && scrollEl) {
-      if (target - current > ARRIVAL_DISTANCE_PX) {
-        spring.markTargetChanged();
-        spring.start();
-        return;
-      }
-      const overshootMagnitude = current - target;
-      if (
-        overshootMagnitude > 0
-        && spring.isActive()
-        && overshootMagnitude <= SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX
-      ) {
-        // Match contentRO's spring policy: a small corrected-target
-        // overshoot while the spring is already chasing should damp
-        // through the symmetric spring, not snap via the structural
-        // nudge's instant fallback.
-        spring.markTargetChanged();
-        return;
-      }
+    if (willSpring && target - current > ARRIVAL_DISTANCE_PX) {
+      spring.markTargetChanged();
+      spring.start();
+      return;
     }
-
-    // Same instant fallback as notifyContentMaybeGrew for non-spring
-    // modes, warm-up, reduced-motion users, and no-distance/overshoot
-    // nudges where a spring has nothing useful to chase — but never
-    // over a chase already in flight (absorbedByActiveSpring).
-    if (absorbedByActiveSpring(target)) return;
-    instantPinAfterExternalGeometryChange('notifyLiveContentMaybeGrew', target);
+    followGeometry('notifyLiveContentMaybeGrew', target, current);
   }
 
   // Public observation entry point — maps the source hint onto the two
@@ -1125,7 +1079,7 @@ export function createUseStickToBottomController(
     readBottomGeometry,
     spring,
     snapToBottom: (target) => {
-      writeFollow('reconnect.catchup', target, target);
+      pinBottom('reconnect.catchup', target);
     },
   });
 

@@ -86,36 +86,18 @@ scroll controller (`utils/scroll/`).
     import from `utils/scroll/index.svelte`. `reconnect.ts` owns
     reconnect catch-up recovery and `devHook.ts` the `window.__stickState`
     debug dump; the controller supplies their state through closures.
-  - `ledger.ts` is the single authoritative position ledger and the sole DOM
-    `.scrollTop =` / `.scrollBy(...)` write site in `utils/scroll/` (enforced
-    by `scrollContracts.static.test.ts`). It tracks `knownTop` (bounded
-    content coordinates separating elastic rubber-band overscroll from real
-    travel), pending FIFO `scrollBy` shifts (multi-epoch commit decoding
-    shared by `observe()` and `liveTopForMutation()`), monotonic `clampSeq`
-    and cumulative `totalClampDelta` (`captureShiftMark()`), and cached
-    post-layout metrics. Follow writes (`writeFollow`), coordinate-frame
-    shifts (`writeShift`), virtualizer target placements (`writePlacement`
-    with `transport: 'relative'`), and `grid.ts` calibration probes
-    (`probeRelativeScrollTop`) all step via relative
-    `scrollBy({ top, behavior: 'instant' })` (`writeRelativeScrollTop`) so
-    calibration and runtime writes share the same DOM scroll API and compose
-    with compositor scrolling-tree travel. Absolute `scrollTop = value`
-    (`writeAbsoluteScrollTop`) is confined to explicit reader/restore
-    placements (`forceStick`, `requestBottom`, `overlayScrollbar`) and
-    resetting the private offscreen calibration scroller. Pending-epoch
-    decoding and shift-clamp deduction are pure functions in `ledgerMath.ts`,
-    called with an explicit snapshot of ledger state.
-  - `chokepoint.ts` wraps `ledger.ts` with typed write classes
-    (`writeFollow`, `writePlacement`, `writeShift`), C3 enforcement
-    (follow-only writers throw in dev/test and decline in production while
-    escaped, and yield without mutating DOM or ledger state when main-thread
-    `scrollTop` already shows unobserved non-clamp upward travel),
-    arrival-readback acceptance, and spring-tick trace sampling. Each spring
-    write carries its
-    same-tick bottom target; the post-write near-bottom update uses that
-    target and the authoritative write readback. RO-backed scrollers still
-    refresh geometry each tick, but no longer reread the same range and
-    position after writing.
+  - `chokepoint.ts` authorizes and reports writes. A spring frame carries
+    a sampled position, its target and the grid that produced it. A bottom
+    pin takes only a target. Both yield to reader escape and to upward
+    travel already visible on the main thread. A virtualizer target, an
+    explicit takeover and a content shift each have their own operation.
+    Trace labels identify the caller.
+  - `ledger.ts` owns the position and shift accounting described below.
+    `grid.ts` owns calibration and DOM writes. Only explicit takeover
+    (`forceStick`, `requestBottom` with a claim, scrollbar drag) and resetting
+    the private calibration scroller use absolute placement. Relative steps
+    compose with native reader movement still in flight.
+    The controller uses the frame's target and readback to update proximity.
     It records the requested-to-readback quantization
     error but does not render a second position. Controller content must
     not carry authored `will-change`, `translate`, or `rotate` state.
@@ -171,10 +153,22 @@ scroll controller (`utils/scroll/`).
     private scroller, cached per document and invalidated by resize or DPR
     change. The reader's scroller never moves for calibration. DPR alone is
     not a scroll grid: a 2x display at 125% browser zoom can accept 0.8 CSS px
-    increments. Flooring engines receive interior requests centered in their
-    acceptance interval; target writes stay exact. Unexpected readbacks,
+    increments. The grid encodes interior samples for the measured
+    acceptance interval and requests endpoints exactly. Unexpected readbacks,
     clamping, and scale changes discard incompatible position residual.
     Retargeting preserves compatible residual and acceleration.
+
+    A relative write has two rounding steps on macOS WKWebView. At the
+    shell's default page scale, the DOM floors the position but the native
+    scrolling tree rounds the requested delta independently. A request of
+    101.5 from 100 reads back 101 while the layer moves to 102. Repeating
+    that extra pixel changes the displayed velocity without changing the
+    spring trace. When calibration confirms whole CSS pixel flooring in
+    both directions, the grid sends the accepted integer delta for
+    follow, virtualizer placement and compensation. Shifts retain the
+    unsent fraction. Other grids keep their measured precision. Relative
+    writes preserve trackpad travel already on the tree while JavaScript
+    is still processing the frame.
 
     The motion step allocates nothing and adds no DOM measurements. Cadence
     estimation remains diagnostic only. At 60 CSS px/s on a one-CSS-pixel
@@ -814,6 +808,15 @@ any other scrolling key. A key that scrolls is attributed like a wheel
 (see "Nested Scrollers And Gesture Attribution"): one a nested box or the
 editor consumes is neither escape nor down intent.
 
+An upward scroll can reach the timeline before its wheel. The ledger
+commits the offset immediately so the virtualizer uses the new position.
+If that movement left the bottom and has no matching input yet, follow
+yields for the current browser turn. A coordinate shift keeps the same
+reading position. Escape cancels pending follow before calling consumers.
+If a follow request had to yield and no input arrives, the next task
+rechecks current intent and geometry once. A focus scroll alone leaves
+follow enabled.
+
 Down input (wheel, key, touch) is the only consent path for re-sticking
 after escape, and it re-sticks on arrival, not proximity
 (`restickFromUserInput` traces the `ArrivalProof` that justified it). Two
@@ -962,24 +965,12 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
 - `knownTop`: bounded content-coordinate position (`[0, maxScroll]`), keeping
   macOS elastic rubber-band overscroll (`< 0` or `> maxScroll`) out of content
   coordinates so bounce return never triggers a false clamp or reader move.
-- Pending FIFO `scrollBy` shifts (`unackedShifts`, O(1) bounded): coordinate
-  shifts (`writeShift`) use `scrollBy({ top, behavior: 'instant' })` so macOS
-  WKWebView preserves native ScrollingTree momentum during above-viewport
-  compensations. Autonomous follow writes (`writeFollow`) and virtualizer
-  target placements (`writePlacement` with `transport: 'relative'`) also step
-  via relative `scrollBy({ top, behavior: 'instant' })`
-  (`writeRelativeScrollTop`) from the raw `scrollTop` readback, while keeping
-  the same ledger commit semantics as absolute `writePlacement` (clearing
-  pending shifts so subsequent reader travel stays unambiguous and identical
-  to absolute writes on synchronous surfaces). `writeFollow` still checks live
-  `scrollTop` through the ledger classifier first and refuses without mutating
-  DOM or ledger state if unobserved non-clamp upward travel is already visible
-  on the main thread. Explicit reader/restore placements (`forceStick`,
-  `requestBottom`, `overlayScrollbar`) remain on absolute `scrollTop = value`,
-  selected at runtime from `SCROLL_WRITE_CALLER_META[caller].transport`. A
-  single non-mutating `resolvePendingEpoch` decoder is shared by `observe()`
-  and `liveTopForMutation()`, handling pre-commit drain events, partial prefix
-  commits (with or without coalesced motion), and full commits consistently.
+- Pending coordinate shifts. A shift carries the unspent fraction and
+  records applied movement in a bounded FIFO until the browser acknowledges
+  it. `observe()` and `liveTopForMutation()` use the same `resolvePendingEpoch`
+  decoder for partial and coalesced commits. A placement establishes a fresh
+  baseline and retires pending shifts. This distinction holds even though
+  both operations can issue a relative step.
 - Monotonic `clampSeq`, cumulative `totalClampDelta`, and `knownTopSeq`:
   `clampSeq` increments whenever the live DOM range shrinks beneath `knownTop`
   (`knownTop > maxScroll + 1` at the new `maxScroll`), so sentinel oscillation
@@ -996,23 +987,10 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
 
 Architectural guardrails:
 
-- Enforced statically by `scrollContracts.static.test.ts`: keep a single
-  `.scrollTop =` site in `utils/scroll/` (`writeAbsoluteScrollTop` in
-  `ledger.ts`), ban `.scrollTop +=` and `.scrollBy(...)` outside `ledger.ts`
-  in `utils/scroll/` or inside `TimelineVirtualizer` / `LongListVirtualizer`,
-  keep `writeFollow` on literal `'relative'` transport, read
-  `SCROLL_WRITE_CALLER_META[caller].transport` in `chokepoint.ts`, and
-  restrict `transport: 'absolute'` to `forceStick`, `requestBottom`, and
-  `overlayScrollbar`; register every scrollable
-  transcript container under `components/chat/` with `use:nestedScroll`;
-  clear a reader's escape only in intent's `restickFromUserInput` (called
-  only from its three arrival proofs) and the controller's `markAtBottom`;
-  keep the landing band out of the immediate re-stick; schedule no timer,
-  microtask or frame callback in `handleScroll` itself.
-- Enforced by types and runtime in `chokepoint.ts`: follow-only callers route
-  only through `writeFollow`, which throws in dev/test and declines in
-  production while `escapedFromLock` is true (C3) and refuses to overwrite
-  unobserved main-thread non-clamp upward travel.
+- `scrollContracts.static.test.ts` confines DOM writes to the calibrated
+  grid, with the ledger as its only production writer. It also checks
+  nested scroller registration, reader escape ownership, immediate
+  re-stick and synchronous scroll classification.
 - Architecture rules backed by owning code and behavior tests:
   - Route custom scrollbars (`OverlayScrollbar`) through
     `stick.overlayScrollbarControl` instead of writing `scrollTop` directly.
@@ -1994,7 +1972,16 @@ it toasts "Could not show that message" and reports a diagnostic.
 The spring's real-DOM regression tier includes
 `sendViewport.browser.test.ts` (composer/viewport resize during send),
 `grid.browser.test.ts` (engine scaling), and `springGrid.browser.test.ts`
-(motion under controlled refresh clocks). Pair those with a native visible
+(motion under controlled refresh clocks). In a macOS login session, run
+`make netns-tool` then `cd frontend && ../bin/ao-netns pnpm run check:native-scroll`.
+This compares WKWebView presentation layers during a streaming chase against
+direct placement of each sample in the same window. It also injects AppKit
+scroll and momentum events across a blocked frame and checks the resulting
+native displacement. A second swipe delays delivery of the wheel to the
+controller until a layout notification has run, checking for a reversal
+between the first upward scroll and escape.
+`motion.test.ts` independently records expected positions
+through a retarget at 60 and 120 Hz. Pair those with a native visible
 send that collapses a multiline composer, plus zoom/display-scale changes,
 reduced motion, idle keyboard pinning and user escape during the glide.
 Validate physical macOS/Android and high-refresh displays separately; browser

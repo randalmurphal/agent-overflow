@@ -18,7 +18,7 @@ import { nowMs } from '../clock';
 import { createLifetime, type Lifetime } from '../lifetime';
 import { createStore } from '../store.svelte';
 import { trace } from './trace';
-import type { AttributedReaderInput } from './types';
+import type { AttributedReaderInput, FollowBlock } from './types';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import {
   canConsumeDelta,
@@ -222,10 +222,7 @@ export interface ScrollIntentDeps {
   onObservedScrollMove(): void;
   /** Fired once reader scrolling settles past the idle tail to retire any pending `unackedShift`. */
   onReaderQuiescent(): void;
-  /**
-   * A re-stick landed short of a bottom that moved after the gesture aimed
-   * at it: bring the view to the bottom via the normal follow path.
-   */
+  /** Re-evaluate current follow intent and geometry after input resolution. */
   followBottom(): void;
 }
 
@@ -241,6 +238,8 @@ export interface ScrollIntent {
   clearRestoreConsent(): void;
   clearRecentDownIntent(): void;
   clearScrollbarDragSession(): void;
+  /** Check permission before any automatic bottom placement. */
+  followBlock(): FollowBlock | null;
   /** Record a controller write so intent state stays aligned with the ledger. */
   noteProgrammaticWrite(top: number, kind: ChokepointWriteKind): void;
   /** Translate `downIntentShownEnd` when the coordinate frame shifts by `delta`. */
@@ -325,6 +324,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   // `scroll` before or after `wheel`.
   let lastUnattributedMoveDir: -1 | 0 | 1 = 0;
   let lastUnattributedMoveAt = Number.NEGATIVE_INFINITY;
+
+  let cancelFollowRelease: (() => void) | null = null;
+  let followRequested = false;
 
   // Transient reader-scroll activity window (gates quiet housekeeping and
   // schedules `onReaderQuiescent` once momentum settles).
@@ -549,8 +551,35 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     }
   }
 
+  // Scroll classification is synchronous. A wheel can still be waiting
+  // behind this render, including its spring and layout callbacks. Yield
+  // the write turn without changing sticky intent or delaying normal input.
+  function yieldFollowTurn(): void {
+    cancelFollowRelease ??= life.timeout(() => {
+      cancelFollowRelease = null;
+      if (!followRequested) return;
+      followRequested = false;
+      deps.followBottom();
+    }, 0);
+  }
+
+  function clearFollowTurn(): void {
+    cancelFollowRelease?.();
+    cancelFollowRelease = null;
+    followRequested = false;
+  }
+
+  function followBlock(): FollowBlock | null {
+    if (deps.escaped()) return 'escaped';
+    if (!cancelFollowRelease) return null;
+    followRequested = true;
+    return 'pending-travel';
+  }
+
   function noteProgrammaticWrite(_top: number, kind: ChokepointWriteKind): void {
+    if (kind === 'shift') return;
     lastUnattributedMoveDir = 0;
+    if (cancelFollowRelease) clearFollowTurn();
     if (kind === 'place' || kind === 'follow') {
       // An End key's travel never runs out; a controller placement or follow
       // write ends it as spending would. Coordinate-frame shifts keep it live.
@@ -572,6 +601,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function setEscapedFromLock(next: boolean): void {
     if (!next && dragSession === null) clearScrollbarDragSession();
+    clearFollowTurn();
     if (!next) {
       wheelSession = null;
       touchSession = null;
@@ -642,7 +672,6 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     if (direction < 0 && requestedUpPx > 0) {
       uncommittedUpwardPx += requestedUpPx;
     }
-    deps.onAttributedReaderInput({ source, direction });
     touchReaderScrollActivity();
     deps.spring.clearStructuralAppend();
     if (source !== 'pointer') clearScrollbarDragSession();
@@ -654,7 +683,13 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
         escapedFromLockState: deps.escaped(),
       }));
     }
+    publishEscape(source, direction);
+  }
+
+  // Paging and layout callbacks can synchronously request another pin.
+  function publishEscape(source: AttributedReaderInput['source'], direction: -1 | 0 | 1): void {
     setEscapedFromLock(true);
+    deps.onAttributedReaderInput({ source, direction });
   }
 
   function hasCorrelatedOuterMove(dir: -1 | 1, scrollEl: HTMLElement, now: number): boolean {
@@ -848,9 +883,8 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       // so a zero-travel pre-commit duplicate from an authored shift never
       // falsely escapes a stationary selection.
       if (obs.kind === 'authored' && obs.initialized === true && isSelectingInside(scrollEl)) {
-        deps.onAttributedReaderInput({ source: 'pointer', direction: 0 });
         touchReaderScrollActivity();
-        setEscapedFromLock(true);
+        publishEscape('pointer', 0);
       }
       return;
     }
@@ -906,6 +940,8 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       lastUnattributedMoveAt = now;
     }
 
+    if (!deps.escaped() && moveDir < 0 && obs.distFromBottom > 0) yieldFollowTurn();
+
     if (isAttributedMovement(now)) {
       touchReaderScrollActivity();
     }
@@ -918,9 +954,8 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.escapeSelection', () => ({
         scrollTop: Math.round(obs.top),
       }));
-      deps.onAttributedReaderInput({ source: 'pointer', direction: moveDir });
       touchReaderScrollActivity();
-      setEscapedFromLock(true);
+      publishEscape('pointer', moveDir);
       return;
     }
 
@@ -1098,12 +1133,12 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   function noteOverlayScrollbarMove(delta: number): void {
     lastUnattributedMoveDir = 0;
     touchReaderScrollActivity();
-    if (!overlayScrollbarDragging) {
-      const dir: -1 | 0 | 1 = delta < 0 ? -1 : delta > 0 ? 1 : 0;
-      deps.onAttributedReaderInput({ source: 'scrollbar', direction: dir });
+    if (overlayScrollbarDragging) {
       if (delta < 0) setEscapedFromLock(true);
     } else if (delta < 0) {
-      setEscapedFromLock(true);
+      publishEscape('scrollbar', -1);
+    } else {
+      deps.onAttributedReaderInput({ source: 'scrollbar', direction: delta > 0 ? 1 : 0 });
     }
   }
 
@@ -1151,6 +1186,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     uncommittedUpwardPx = 0;
     lastUnattributedMoveDir = 0;
     lastUnattributedMoveAt = Number.NEGATIVE_INFINITY;
+    clearFollowTurn();
     touchStartY = null;
     touchStartX = null;
     // DELIBERATELY leave restore consent untouched across mount-time detach().
@@ -1170,6 +1206,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       clearDownLanding();
     },
     clearScrollbarDragSession: () => clearScrollbarDragSession(),
+    followBlock,
     noteProgrammaticWrite,
     translateShownEnd,
     noteOverlayScrollbarStart,

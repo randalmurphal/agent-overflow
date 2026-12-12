@@ -1,15 +1,16 @@
+import { ScrollGrid } from './grid';
 import { expect, it } from 'vitest';
 import { SpringMotion } from './motion';
 import { sampleScrollPosition } from './position';
 
-const grid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+const grid = new ScrollGrid(1);
 const accept = (_: number, position: number) => position;
 
 it('samples position with bounded error, including constant sub-grid speeds in both directions', () => {
   for (const quantum of [1.25, 1, 0.8, 1 / 2.625]) {
     for (const hz of [60, 144, 165, 240, 480]) for (const speed of [7, 60, 137, -7, -60, -137]) {
       let current = 1000;
-      const measured = { ...grid, quantum };
+      const measured = new ScrollGrid(quantum);
       let maximumError = 0;
       for (let i = 1; i <= hz * 2; i++) {
         const modeled = 1000 + speed * i / hz;
@@ -22,13 +23,13 @@ it('samples position with bounded error, including constant sub-grid speeds in b
 });
 
 it('does not select an exact endpoint merely because rounded readback is near it', () => {
-  const fractionalGrid = { ...grid, quantum: 2 / 3 };
+  const fractionalGrid = new ScrollGrid(2 / 3);
   expect(sampleScrollPosition(2.4, 8 / 3, 3, fractionalGrid)).toBe(8 / 3);
   expect(sampleScrollPosition(2.8, 8 / 3, 3, fractionalGrid)).toBe(3);
 });
 
 it('does not reverse motion to align an existing position to a newly measured grid', () => {
-  const changed = { ...grid, quantum: 0.8 };
+  const changed = new ScrollGrid(0.8);
   expect(sampleScrollPosition(1.1, 1, 60, changed)).toBe(1);
   expect(sampleScrollPosition(1.3, 1, 60, changed)).toBe(1.6);
   expect(sampleScrollPosition(1.5, 1.55, 0, changed)).toBe(1.55);
@@ -84,15 +85,12 @@ it('zero elapsed time and rejected inputs do not advance or contaminate motion',
     expect(() => motion.park(frames, true)).toThrow(RangeError);
     expect(() => motion.decay(frames)).toThrow(RangeError);
   }
-  for (const invalid of [{ ...grid, quantum: 0 }, { ...grid, writeOffset: NaN }, { ...grid, readbackError: -1 }]) {
-    expect(() => motion.step(0, 60, 1, invalid, accept)).toThrow(RangeError);
-  }
   expect(motion.step(0, 60, 1, grid, accept)).toBe(fresh.step(0, 60, 1, grid, accept));
   expect(motion.velocity).toBe(fresh.velocity);
 });
 
 it('requests an exact crossed endpoint even when the remaining write is below readback precision', () => {
-  const precise = { ...grid, quantum: 1e-8 };
+  const precise = new ScrollGrid(1e-8);
   for (const direction of [-1, 1]) {
     const current = 2110 - direction * 0.0001;
     expect(sampleScrollPosition(2110 + direction * 0.1, current, 2110, precise)).toBe(2110);
@@ -103,7 +101,7 @@ it('lands across initial distances without reversing or stopping short of the ta
   for (const hz of [60, 144, 165, 240, 480]) {
     for (const distance of [3, 6, 20, 60, 100, 115, 300, 600, 645, 1200, 2110, 4000]) {
       const motion = new SpringMotion();
-      const precise = { ...grid, quantum: 1e-8 };
+      const precise = new ScrollGrid(1e-8);
       let current = 0;
       let terminalSpeed = 0;
       let previousSpeed = 0;
@@ -125,7 +123,7 @@ it('lands across initial distances without reversing or stopping short of the ta
 it.each([60, 144, 165, 240, 480])('mirrors the same acceleration history for upward and downward streams at %iHz', (hz) => {
   const up = new SpringMotion();
   const down = new SpringMotion();
-  const precise = { ...grid, quantum: 1e-8 };
+  const precise = new ScrollGrid(1e-8);
   let upPosition = 0;
   let downPosition = 4000;
   let target = 20;
@@ -146,7 +144,7 @@ it.each([60, 144, 165, 240, 480])('mirrors the same acceleration history for upw
 it('shiftReadback preserves acceleration and velocity across coordinate-frame compensation', () => {
   const unshifted = new SpringMotion();
   const shifted = new SpringMotion();
-  const precise = { ...grid, quantum: 1e-8 };
+  const precise = new ScrollGrid(1e-8);
   let posA = 0;
   let posB = 0;
   let targetA = 600;
@@ -167,4 +165,20 @@ it('shiftReadback preserves acceleration and velocity across coordinate-frame co
     expect(shifted.velocity).toBeCloseTo(unshifted.velocity, 8);
     expect(posB - 40).toBeCloseTo(posA, 8);
   }
+});
+
+// Recorded from the tuned direct-write spring before the transport change.
+// Retarget at 250 ms. Check onset, acceleration, braking and arrival at 1 s.
+it.each([
+  [60, [1007, 1017, 1035, 1062, 1106, 1159, 1205, 1237, 1257, 1269, 1276, 1280]],
+  [120, [1006, 1017, 1033, 1060, 1102, 1155, 1203, 1236, 1257, 1270, 1277, 1280]],
+] as const)('preserves the retargeted glide at %i Hz', (hz, expected) => {
+  const motion = new SpringMotion();
+  const positions: number[] = [];
+  let current = 1000;
+  for (let frame = 1; frame <= hz; frame++) {
+    current = motion.step(current, frame <= hz / 4 ? 1200 : 1280, 60 / hz, grid, accept);
+    if (frame % (hz / 12) === 0) positions.push(current);
+  }
+  expect(positions).toEqual(expected);
 });

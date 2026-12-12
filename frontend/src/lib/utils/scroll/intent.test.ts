@@ -20,7 +20,7 @@ import {
 } from './intent';
 import type { ChokepointWriteKind } from './chokepoint';
 import { bottomClampTolerancePx, type LedgerObservation } from './ledger';
-import type { ScrollGrid } from './grid';
+import { ScrollGrid } from './grid';
 import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
 import { observedScrollTopFromEvent } from './eventObservation';
@@ -28,7 +28,7 @@ import type { AttributedReaderInput } from './types';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 import { setUiRenderTraceEnabled } from '../uiRenderTrace';
 
-const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+const UNIT_GRID = new ScrollGrid(1);
 
 // Fake clock helper for time-window tests (down-intent window, gesture
 // sessions, reader-scroll idle tail).
@@ -1452,6 +1452,54 @@ describe('gesture sessions, Space/Shift+Space, and readerScrollActive', () => {
       h.scrollEl.dispatchEvent(new Event('scroll'));
       expect(h.state.escaped).toBe(true);
       expect(h.onAttributedReaderInput).toHaveBeenCalledWith({ source: 'wheel', direction: -1 });
+    } finally {
+      unregister();
+    }
+  });
+
+  it('coalesces follow requests and retires them on placement or detach', async () => {
+    const h = build();
+    h.state.knownTop = 1000;
+    function contest(top: number) {
+      h.scrollEl.scrollTop = top;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.intent.followBlock()).toBe('pending-travel');
+      expect(h.intent.followBlock()).toBe('pending-travel');
+    }
+
+    contest(960);
+    await elapse(0);
+    expect(h.followBottom).toHaveBeenCalledOnce();
+    expect(h.intent.followBlock()).toBeNull();
+
+    contest(920);
+    h.recordProgrammaticWrite(1000, 'place');
+    await elapse(0);
+    expect(h.followBottom).toHaveBeenCalledOnce();
+
+    contest(900);
+    h.intent.detach();
+    h.intent.attach(h.scrollEl);
+    expect(h.intent.followBlock()).toBeNull();
+    await elapse(0);
+    expect(h.followBottom).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a chained scroll attributable through a shift and cancels deferred follow on input', async () => {
+    const h = build();
+    h.state.knownTop = 1000;
+    const { nested, unregister } = attachNestedScroller(h.child, 20);
+    try {
+      h.scrollEl.scrollTop = 960;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.intent.followBlock()).toBe('pending-travel');
+      h.intent.noteProgrammaticWrite(980, 'shift');
+      h.scrollEl.scrollTop = 980;
+      h.state.knownTop = 980;
+      wheel(nested, { deltaY: -40 });
+      expect(h.state.escaped).toBe(true);
+      await elapse(200);
+      expect(h.followBottom).not.toHaveBeenCalled();
     } finally {
       unregister();
     }

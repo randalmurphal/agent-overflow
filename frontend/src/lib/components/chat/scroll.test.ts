@@ -1369,7 +1369,10 @@ describe('scroll integration — auto-follow + button', () => {
     expect(scrollTop).toBe(399);
   });
 
-  it('layout-only upward scroll preserves auto-follow for later growth', async () => {
+  it.each([
+    ['layout-only upward scroll preserves auto-follow for later growth', false],
+    ['growth between an upward scroll and its wheel leaves the reader in place', true],
+  ] as const)('%s', async (_name, pendingWheel) => {
     const pane = await buildPane(undefined, [
       makeItem({ id: 'a', summary: 'a' }),
       makeItem({ id: 'b', itemIndex: 1, summary: 'b' }),
@@ -1395,17 +1398,24 @@ describe('scroll integration — auto-follow + button', () => {
 
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
     await flushScrollWork();
+    const ctrl = timelineStick();
     scrollTop = 399;
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await flushScrollWork();
+    if (!pendingWheel) await flushScrollWork();
 
-    const ctrl = timelineStick();
     expect(ctrl.escapedFromLock).toBe(false);
     expect(ctrl.isSticky).toBe(true);
 
     Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, get: () => 1200 });
     pane.scrollController?.observe('content');
-    expect(scrollTop).toBe(600);
+    if (pendingWheel) {
+      expect(scrollTop).toBe(399);
+      scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+      expect(ctrl.escapedFromLock).toBe(true);
+      expect(scrollTop).toBe(399);
+    } else {
+      expect(scrollTop).toBe(600);
+    }
   });
 
   it('Bug A: re-stick succeeds in a streaming-cadence sequence (60 Hz contentRO + wheel-down)', async () => {

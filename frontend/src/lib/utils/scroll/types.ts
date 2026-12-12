@@ -11,7 +11,7 @@ import type {
   ControlledVirtualizerScrollHost,
   EngineCompensation,
 } from '../virtual/types';
-import type { ContentWriteCaller, EngineWriteCaller } from './resolver';
+import type { ContentWriteCaller } from './resolver';
 
 /** Snapshot of scroll container geometry shared across ledger, scrollbar, and attribution. */
 export interface ScrollMetrics {
@@ -30,125 +30,25 @@ export interface ScrollShiftMark {
 /** Semantic category of a programmatic or scrollbar scroll write. */
 export type ScrollWriteKind = 'follow' | 'shift' | 'place' | 'reader';
 
-// Every programmatic scrollTop write names its origin AT the single write
-// site (`writeFollow` / `writePlacement` / `writeShift`). Trace attribution
-// and spring-tick trace sampling both key off it; the closed union keeps a new
-// write path from landing without declaring itself here. The contentRO.*
-// and engine.* members come from the resolver's decision unions so the
-// two cannot drift.
-export type ScrollWriteCaller =
+// Each operation takes only its own callers. Trace labels never choose DOM behavior.
+export type FrameCaller = 'spring.tick' | 'spring.overshoot';
+export type ArrivalCaller = 'spring.arrive' | 'notifyLiveContentMaybeGrew.arrive';
+export type RecoveryCaller = 'spring.oscillationSnap' | 'contentRO.oscillationSnap';
+export type PinCaller =
   | ContentWriteCaller
-  | EngineWriteCaller
-  | 'virtualizer.scrollTarget'
-  | 'spring.tick'
-  | 'spring.overshoot'
-  | 'spring.arrive'
+  | 'engine.anchorRedirect'
   | 'spring.oscillationSnap'
   | 'spring.catchupSnap'
   | 'notifyContentMaybeGrew'
   | 'notifyLiveContentMaybeGrew'
-  | 'notifyLiveContentMaybeGrew.arrive'
-  | 'forceStick'
-  | 'preserveScrollAnchor'
   | 'pauseAutoScroll.release'
-  | 'requestBottom'
   | 'requestBottom.yield'
-  | 'reconnect.catchup'
-  | 'overlayScrollbar'
-  | 'activityRun.prepend';
-
-export type ScrollWriteTransport = 'relative' | 'absolute';
-
-/**
- * Classification of every programmatic write caller (`physics`, `kind`,
- * `followOnly`, and `transport`):
- *
- * - `physics: 'program'`: one step of continuous motion, bounded per frame by
- *   the spring's step envelope (velocity cap × catch-up steps), or a
- *   sub-band arrival correction. These may fire on any frame while a
- *   program runs.
- * - `physics: 'placement'`: a one-shot placement. Legitimate at the
- *   moment an operation or delivery authors it; a placement landing on
- *   an arbitrary later frame is the "deferred one-shot write inside a
- *   continuous program" defect class the arbitration work eliminated.
- *
- * Exhaustive over `ScrollWriteCaller` BY TYPE: adding a caller to the
- * union without classifying it here is a compile error. Production code
- * (`chokepoint.ts`) reads `kind` and `transport` from `SCROLL_WRITE_CALLER_META`;
- * the interleaving invariant suite (`scrollInterleavings.test.ts`) derives its
- * bounded-motion set from `physics`.
- */
-export interface ScrollWriteCallerMeta {
-  readonly physics: 'program' | 'placement';
-  readonly kind: ScrollWriteKind;
-  /** C3: autonomous follow callers forbidden while escaped. */
-  readonly followOnly: boolean;
-  /**
-   * DOM write transport:
-   * - `'relative'`: `scrollBy({ top, behavior: 'instant' })` so macOS WKWebView's
-   *   RemoteScrollingTree composes the write additively onto live reader travel.
-   * - `'absolute'`: direct `scrollTop = value`, confined to explicit
-   *   reader-asked or consented-restore placements (`forceStick`,
-   *   `requestBottom`, `overlayScrollbar`).
-   */
-  readonly transport: ScrollWriteTransport;
-}
-
-/**
- * Exhaustive classification of every programmatic write caller.
- *
- * Adding a new member to `ScrollWriteCaller` without classifying it here is a
- * compile error. Both runtime chokepoint checks (`kind`, `transport`, and C3
- * `followOnly`) and the interleaving invariant suite (`physics`) derive from
- * this single table.
- */
-export const SCROLL_WRITE_CALLER_META = {
-  'contentRO.firstFire': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'contentRO.overshoot': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'contentRO.positiveDelta': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'contentRO.negativeDelta': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'contentRO.negativeDeltaReflow': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'contentRO.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'engine.compensation': { physics: 'placement', kind: 'shift', followOnly: false, transport: 'relative' },
-  'engine.anchorRedirect': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'virtualizer.scrollTarget': { physics: 'placement', kind: 'place', followOnly: false, transport: 'relative' },
-  'spring.tick': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
-  'spring.overshoot': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
-  'spring.arrive': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
-  'spring.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'spring.catchupSnap': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  notifyContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  notifyLiveContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'notifyLiveContentMaybeGrew.arrive': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
-  forceStick: { physics: 'placement', kind: 'place', followOnly: false, transport: 'absolute' },
-  preserveScrollAnchor: { physics: 'placement', kind: 'shift', followOnly: false, transport: 'relative' },
-  'pauseAutoScroll.release': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  requestBottom: { physics: 'placement', kind: 'place', followOnly: false, transport: 'absolute' },
-  'requestBottom.yield': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  'reconnect.catchup': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
-  overlayScrollbar: { physics: 'placement', kind: 'reader', followOnly: false, transport: 'absolute' },
-  'activityRun.prepend': { physics: 'placement', kind: 'shift', followOnly: false, transport: 'relative' },
-} as const satisfies Record<ScrollWriteCaller, ScrollWriteCallerMeta>;
-
-type ScrollWriteCallerMetaMap = typeof SCROLL_WRITE_CALLER_META;
-
-/** Autonomous bottom-follow callers; subject to escape and unobserved-upward-travel guards. */
-export type FollowWriteCaller = {
-  [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['followOnly'] extends true ? K : never;
-}[ScrollWriteCaller];
-
-/** Relative coordinate-frame shift callers (scrollBy). */
-export type ShiftWriteCaller = {
-  [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['kind'] extends 'shift' ? K : never;
-}[ScrollWriteCaller];
-
-/** Explicit reader-asked or consented-restore absolute placement callers (`scrollTop =`). */
-export type AbsolutePlacementCaller = {
-  [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['transport'] extends 'absolute' ? K : never;
-}[ScrollWriteCaller];
-
-/** Non-follow, non-shift placement callers (transport selected from `SCROLL_WRITE_CALLER_META`). */
-export type PlacementWriteCaller = Exclude<ScrollWriteCaller, FollowWriteCaller | ShiftWriteCaller>;
+  | 'reconnect.catchup';
+export type ShiftWriteCaller = 'engine.compensation' | 'preserveScrollAnchor' | 'activityRun.prepend';
+export type ClaimCaller = 'forceStick' | 'requestBottom' | 'overlayScrollbar';
+export type FollowBlock = 'escaped' | 'pending-travel';
+export type FollowWriteCaller = FrameCaller | ArrivalCaller | PinCaller;
+export type ScrollWriteCaller = FollowWriteCaller | ShiftWriteCaller | ClaimCaller | 'virtualizer.scrollTarget';
 
 /** Discriminated outcome returned by chokepoint / port writes so virtualizers
  * and callers know what actually landed instead of inferring takeover from offsets. */
@@ -167,7 +67,7 @@ export type ScrollWriteOutcome =
     }
   | {
       readonly status: 'declined';
-      readonly reason: 'escaped' | 'detached' | 'unobserved-travel';
+      readonly reason: 'detached' | FollowBlock;
     };
 
 /** Attributed outer-scroller reader gesture emitted by the intent pipeline. */
@@ -210,7 +110,7 @@ export type RequestBottomOptions =
        * Trace attribution for the default placement write. Ignored when
        * `write` is supplied (the callback's own writes carry their tags).
        */
-      caller?: AbsolutePlacementCaller;
+      caller?: 'forceStick' | 'requestBottom';
       /**
        * Custom placement for surfaces whose bottom is not a raw scrollTop
        * write — chat's virtualized timeline places via
@@ -227,7 +127,7 @@ export type RequestBottomOptions =
        * Trace attribution for the default follow write. Ignored when
        * `write` is supplied (the callback's own writes carry their tags).
        */
-      caller?: FollowWriteCaller;
+      caller?: 'pauseAutoScroll.release' | 'requestBottom.yield';
       /**
        * Custom placement for surfaces whose bottom is not a raw scrollTop
        * write. Runs only when not escaped, no program is engaged, and no

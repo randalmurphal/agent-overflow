@@ -223,7 +223,7 @@ export interface PreShiftTravelInput {
  * `pendingPreShiftTravel`, returning its new value. With no shift pending,
  * any gap between `before` and `expectedBefore` is real unobserved travel.
  * When fresh `preTop` owns the pre-shrink baseline while `priorKnown` was
- * stale, `preTop - priorKnown` is included so intent and `writeFollow`
+ * stale, `preTop - priorKnown` is included so intent and follow writes
  * still see the full upward movement. With shifts pending, unambiguous
  * movement from the latest epoch is folded in; when ambiguous, the
  * conservative guaranteed bound is kept if every commit boundary proves

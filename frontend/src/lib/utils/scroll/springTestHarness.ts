@@ -1,3 +1,4 @@
+import { ScrollGrid } from './grid';
 import { afterEach, beforeEach, vi } from 'vitest';
 import {
   __resetSpringFrameBatcherForTest,
@@ -125,6 +126,7 @@ export function makeHarness(
   };
 
   const el = {
+    scrollBy({ top }: { top: number }) { store(scrollTop + top); },
     get scrollTop() {
       return scrollTop;
     },
@@ -153,6 +155,8 @@ export function makeHarness(
   };
 
   let forcedGeometryReadCount = 0;
+  const grid = () => new ScrollGrid(quantum(), (opts.readbackPrecision ?? 0) / 2,
+    opts.floorGrid ? (quantum() === 1 ? 'floor' : quantum() / 2) : 0);
   const deps: SpringChaseDeps = {
     getScrollEl: () => attached ? el : undefined,
     isPaused: () => false,
@@ -178,15 +182,21 @@ export function makeHarness(
       return opts.clientHeight ?? 0;
     },
     arrival,
-    writeFollow: (caller, value) => {
+    pinBottom: (caller, value) => {
       writes.push({ caller, value });
       const before = scrollTop;
       store(value);
+      return { status: 'applied', kind: 'place', top: scrollTop, actualDelta: scrollTop - before };
+    },
+    writeFrame: (caller, value, target, scale) => {
+      writes.push({ caller, value });
+      const before = scrollTop;
+      scale.applyRelativePosition(el, before, target, value);
       return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     liveContentActive: () => liveContentActive,
     prefersReducedMotion: () => false,
-    scrollGrid: () => ({ quantum: quantum(), writeOffset: opts.floorGrid ? quantum() / 2 : 0, readbackError: (opts.readbackPrecision ?? 0) / 2 }),
+    scrollGrid: grid,
     forceNextSpringTickTrace: () => {},
     clampSeq: () => clampSeq,
     reportWriteRefusal: (event) => {

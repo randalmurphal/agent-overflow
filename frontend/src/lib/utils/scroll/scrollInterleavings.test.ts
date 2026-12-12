@@ -14,7 +14,7 @@
 // snap; the drain is where only programs may move the viewport):
 //   1. Escaped viewports do not move. Nothing in the system may write
 //      while the user has scrolled away.
-//   2. Bounded motion: absent a declared snap write, no frame moves the
+//   2. Bounded motion: no frame moves the
 //      viewport more than the spring's bounded step
 //      (velocity cap × catch-up steps).
 //   3. Direction: while sticky, motion never runs opposite the chase
@@ -33,9 +33,8 @@ import {
   createUseStickToBottomController,
   type UseStickToBottomController,
 } from './index.svelte';
-import { SCROLL_WRITE_CALLER_META, type ScrollWriteCaller } from './types';
+import { sampleScrollPosition } from './position';
 import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
-import { SPRING_MAX_CATCHUP_STEPS, SPRING_MAX_VELOCITY_PX_PER_FRAME } from './motion';
 import {
   clearUiRenderTrace,
   getUiRenderTraceRecords,
@@ -43,23 +42,11 @@ import {
 } from '../uiRenderTrace';
 import { MockResizeObserver, stubGeometry, type Geometry } from './testGeometry';
 import { createScrollLedger } from './ledger';
-import type { ScrollGrid } from './grid';
+import { ScrollGrid } from './grid';
 
-// Callers whose writes are continuous-program motion, bounded by the
-// spring's step envelope. Everything else appearing in a drained frame
-// is a declared placement and exempts that frame from the motion checks
-// (invariant 4 still catches a placement that lands after quiet).
-// Derived from the exhaustive physics record so a NEW write caller
-// cannot reach this suite unclassified — the union member without a
-// record entry is a compile error in types.ts, and the classification
-// decision happens in the change that adds the writer.
-const BOUNDED_CALLERS = new Set<string>(
-  (Object.keys(SCROLL_WRITE_CALLER_META) as ScrollWriteCaller[]).filter(
-    (caller) => SCROLL_WRITE_CALLER_META[caller].physics === 'program',
-  ),
-);
-const MAX_FRAME_STEP =
-  SPRING_MAX_VELOCITY_PX_PER_FRAME * SPRING_MAX_CATCHUP_STEPS + 2;
+// One 60 Hz step at the tuned speed limit plus 2 px for rounding and arrival.
+// No write classification exempts a drain frame from this bound.
+const MAX_FRAME_STEP = 29;
 
 // Callers that must NEVER fire during a drained frame in this harness.
 // Every clamp this suite simulates happens synchronously inside an op,
@@ -350,6 +337,8 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         if (!controller.escapedFromLock && !controller.autoScrollInFlight() && controller.isSticky) {
           grow(40);
         }
+        // Let the browser finish the turn with no matching input.
+        await waitMs(0);
         return;
       }
     }
@@ -379,7 +368,6 @@ describe('scroll interleavings — ops × states frame invariants', () => {
       ).toBe(0);
       return;
     }
-    if (callers.some((c) => !BOUNDED_CALLERS.has(c))) return;
     expect(
       Math.abs(delta),
       `${label}: frame step ${delta}px exceeds bounded motion (writes: ${callers.join(',') || 'none'})`,
@@ -474,7 +462,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         .filter((r) => r.seq > opMark && r.label === 'scroll.write')
         .filter((r) => {
           const d = r.data as { caller: string; afterTop: number; maxTarget: number };
-          return !BOUNDED_CALLERS.has(d.caller) && Math.abs(d.afterTop - d.maxTarget) <= 1;
+          return Math.abs(d.afterTop - d.maxTarget) <= 1;
         })
         .map((r) => (r.data as { caller: string }).caller);
       expect(
@@ -579,8 +567,8 @@ describe('scroll interleavings — ops × states frame invariants', () => {
 
     const followWrites = () => getUiRenderTraceRecords()
       .filter((r) => r.label === 'scroll.write')
-      .map((r) => (r.data as { caller: ScrollWriteCaller }).caller)
-      .filter((caller) => SCROLL_WRITE_CALLER_META[caller]?.followOnly);
+      .map((r) => (r.data as { caller: string }).caller)
+      .filter((caller) => caller !== 'engine.compensation');
     clearUiRenderTrace();
     const steps: string[] = [];
     const stepCount = 6 + Math.floor(rng() * 7);
@@ -673,7 +661,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
 });
 
 describe('relative vs absolute ledger equivalence invariant', () => {
-  const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+  const UNIT_GRID = new ScrollGrid(1);
 
   function makePlainScroller(scrollHeight: number, clientHeight: number, scrollTop: number) {
     const el = document.createElement('div');
@@ -699,15 +687,15 @@ describe('relative vs absolute ledger equivalence invariant', () => {
   }
 
   it.each(Array.from({ length: SEEDS }, (_, seed) => seed + 1))(
-    'seed %i: relative writeFollow and relative writePlacement stay identical to absolute on plain scrollers',
+    'seed %i: spring frames and virtual targets stay identical to absolute on plain scrollers',
     (seed) => {
       const rng = seededFraction(seed * 7919 + 17);
       const rel = makePlainScroller(10000, 600, 6000);
       const abs = makePlainScroller(10000, 600, 6000);
-      const relLedger = createScrollLedger();
-      const absLedger = createScrollLedger();
-      relLedger.writePlacement(rel.el, 6000, 9400);
-      absLedger.writePlacement(abs.el, 6000, 9400);
+      const relLedger = createScrollLedger({ scrollGrid: () => UNIT_GRID });
+      const absLedger = createScrollLedger({ scrollGrid: () => UNIT_GRID });
+      relLedger.claimPosition(rel.el, 6000, 9400);
+      absLedger.claimPosition(abs.el, 6000, 9400);
 
       for (let step = 0; step < 80; step += 1) {
         const roll = rng();
@@ -744,19 +732,19 @@ describe('relative vs absolute ledger equivalence invariant', () => {
           abs.state.scrollHeight += grow;
           const nextMax = rel.state.scrollHeight - rel.state.clientHeight;
           const target = Math.min(nextMax, Math.max(0, Math.floor(rng() * (nextMax + 1))));
-          const relRes = relLedger.writeFollow(rel.el, target, nextMax, UNIT_GRID);
-          const absUnobserved = absLedger.detectUnobservedUpwardTravel(abs.el, UNIT_GRID);
+          const relRes = relLedger.writeFrame(rel.el, sampleScrollPosition(target, 0, nextMax, UNIT_GRID), nextMax, UNIT_GRID);
+          const absUnobserved = absLedger.detectUnobservedUpwardTravel(abs.el);
           if (absUnobserved) {
             expect(relRes.written, `seed ${seed} step ${step} follow yield`).toBe(false);
           } else {
             expect(relRes.written, `seed ${seed} step ${step} follow write`).toBe(true);
-            absLedger.writePlacement(abs.el, target, nextMax, 'absolute');
+            absLedger.claimPosition(abs.el, target, nextMax);
           }
         } else if (roll < 0.84) {
           // Relative non-follow placement (`virtualizer.scrollTarget`) vs absolute reference.
           const target = Math.floor(rng() * (maxScroll + 1));
-          relLedger.writePlacement(rel.el, target, maxScroll, 'relative');
-          absLedger.writePlacement(abs.el, target, maxScroll, 'absolute');
+          relLedger.writeVirtualTarget(rel.el, target, maxScroll);
+          absLedger.claimPosition(abs.el, target, maxScroll);
         } else {
           // Scroll event observation.
           const relObs = relLedger.observe(rel.state.scrollTop, rel.el, UNIT_GRID);

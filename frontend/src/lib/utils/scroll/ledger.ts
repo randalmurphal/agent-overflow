@@ -1,9 +1,7 @@
-// Single authoritative position ledger and DOM scroll-write primitive for
+// Single authoritative position ledger for
 // controller-owned and virtualized scroll surfaces.
 //
 // Owns:
-// - The sole `.scrollTop =` and `.scrollBy(...)` write sites in the scroll
-//   slice (enforced by lint).
 // - `knownTop`: last accepted bounded position in current content coordinates
 //   (`[0, maxScroll]`), separating macOS elastic rubber-band overscroll from
 //   real content travel.
@@ -18,7 +16,8 @@
 // Pending-epoch decoding and shift-clamp arithmetic are pure functions in
 // ledgerMath.ts; this module passes them a snapshot of its state.
 
-import type { ScrollGrid } from './grid';
+import { claimScrollPosition, type ScrollGrid } from './grid';
+import type { SampledPosition } from './position';
 import {
   clampBounded,
   ELASTIC_EDGE_TOLERANCE_PX,
@@ -28,7 +27,7 @@ import {
   resolvePreShiftTravel,
   resolveShiftClamp,
 } from './ledgerMath';
-import type { ScrollMetrics, ScrollShiftMark, ScrollWriteTransport } from './types';
+import type { ScrollMetrics, ScrollShiftMark } from './types';
 
 /**
  * Classification of an observed raw DOM `scrollTop` sample against the ledger.
@@ -78,6 +77,9 @@ export interface LedgerWriteResult {
   readonly after: number;
   /** Actual DOM scrollTop change observed synchronously (or net coordinate shift). */
   readonly actualDelta: number;
+}
+
+export interface LedgerShiftResult extends LedgerWriteResult {
   /** Amount of a negative shift already absorbed by a browser shrink clamp. */
   readonly clampedByBrowser: number;
   /** Remaining delta sent to the DOM (for relative writes). */
@@ -92,6 +94,7 @@ export type LedgerFollowWriteResult =
       readonly travel: number;
     };
 export interface ScrollLedgerOptions {
+  scrollGrid(): ScrollGrid;
   /** Whether the surface publishes authoritative bottom targets (virtualizer or cached RO). */
   cacheBottomTarget?: boolean;
 }
@@ -120,7 +123,7 @@ export interface ScrollLedger {
   /** Cached bottom target when valid and `cacheBottomTarget` is enabled, else live DOM read. */
   targetScrollTop(scrollEl: HTMLElement | undefined, forceLayoutRead?: boolean): number;
   /** Live DOM geometry read (updates all caches and witnesses any clamp against `knownTop`). */
-  readBottomGeometry(scrollEl: HTMLElement | undefined, grid?: ScrollGrid): {
+  readBottomGeometry(scrollEl: HTMLElement | undefined): {
     target: number;
     scrollTop: number;
     distFromBottom: number;
@@ -147,39 +150,16 @@ export interface ScrollLedger {
   retireUnacked(scrollEl: HTMLElement | undefined): void;
 
   /** Read-only check for unobserved main-thread upward non-clamp travel before a follow write. */
-  detectUnobservedUpwardTravel(
-    scrollEl: HTMLElement,
-    grid: ScrollGrid,
-  ): { liveTop: number; travel: number } | null;
+  detectUnobservedUpwardTravel(scrollEl: HTMLElement): { liveTop: number; travel: number } | null;
 
+  /** Explicit takeover. Only this operation replaces outstanding native movement. */
+  claimPosition(scrollEl: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult;
+  writeVirtualTarget(scrollEl: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult;
+  /** Both follow operations yield to upward travel already visible on the main thread. */
+  pinBottom(scrollEl: HTMLElement, target: number): LedgerFollowWriteResult;
+  writeFrame(scrollEl: HTMLElement, position: SampledPosition, target: number, grid: ScrollGrid): LedgerFollowWriteResult;
   /**
-   * Author a placement write (`'absolute'` for explicit reader/restore callers,
-   * `'relative'` for virtualizer target placements). Clears any pending shift
-   * epoch so subsequent travel is measured from the new baseline.
-   */
-  writePlacement(
-    scrollEl: HTMLElement,
-    value: number,
-    bottomTarget?: number,
-    transport?: ScrollWriteTransport,
-  ): LedgerWriteResult;
-  /**
-   * Author an autonomous bottom-follow write via `scrollBy({ top: value - before, behavior: 'instant' })`
-   * (spring ticks, contentRO sync-pins, anchor redirect, reconnect catchup).
-   * Refuses without mutating DOM or ledger state if main-thread `scrollTop`
-   * already shows unobserved non-clamp upward travel since `knownTop`.
-   * Relative transport preserves unobserved RemoteScrollingTree travel on
-   * macOS WKWebView while keeping ledger state identical to `writePlacement` on
-   * synchronous scroll surfaces.
-   */
-  writeFollow(
-    scrollEl: HTMLElement,
-    value: number,
-    bottomTarget: number | undefined,
-    grid: ScrollGrid,
-  ): LedgerFollowWriteResult;
-  /**
-   * Author a relative coordinate-frame shift via `scrollBy({ top: remaining, behavior: 'instant' })`.
+   * Author a relative coordinate-frame shift, carrying any fractional remainder.
    *
    * On macOS WKWebView, `scrollBy` composes relatively onto WebKit's
    * ScrollingTree during momentum instead of overwriting un-synced travel.
@@ -192,7 +172,7 @@ export interface ScrollLedger {
     delta: number,
     preTop?: number | null,
     opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
-  ): LedgerWriteResult;
+  ): LedgerShiftResult;
 
   /** Live DOM scrollTop resolved against any pending unacked relative shift,
    * for pre-mutation virtualizer anchoring (ResizeObserver / keyed splice). */
@@ -208,8 +188,7 @@ export interface ScrollLedger {
  * readback jitter stays absorbed.
  */
 export function readbackEpsilon(grid: ScrollGrid): number {
-  const quantum = Number.isFinite(grid.quantum) && grid.quantum > 0 ? grid.quantum : 1;
-  return Math.min(0.75, Math.max(0.5, quantum / 2 + 0.05));
+  return Math.min(0.75, Math.max(0.5, grid.quantum / 2 + 0.05));
 }
 
 /**
@@ -221,70 +200,7 @@ export function bottomClampTolerancePx(grid: ScrollGrid): number {
   return LEDGER_CLAMP_TOLERANCE_PX + readbackEpsilon(grid);
 }
 
-function withInstantScrollBehavior<T>(scrollEl: HTMLElement, fn: () => T): T {
-  const original = scrollEl.style.scrollBehavior;
-  const suppress = original !== '' && original !== 'auto';
-  if (suppress) scrollEl.style.scrollBehavior = 'auto';
-  try {
-    return fn();
-  } finally {
-    if (suppress) scrollEl.style.scrollBehavior = original;
-  }
-}
-
-/**
- * Sole absolute `scrollTop = value` primitive in `utils/scroll/`. Private to
- * `ledger.ts` and reached only by `writePlacement` with `transport === 'absolute'`
- * and `probeRelativeScrollTop` (to reset the detached calibration scroller).
- */
-function writeAbsoluteScrollTop(scrollEl: HTMLElement, value: number): number {
-  return withInstantScrollBehavior(scrollEl, () => {
-    scrollEl.scrollTop = value;
-    return scrollEl.scrollTop;
-  });
-}
-
-function applyInstantScrollBy(scrollEl: HTMLElement, delta: number): void {
-  scrollEl.scrollBy({ top: delta, behavior: 'instant' });
-}
-
-/**
- * Single calibrated relative `scrollBy` primitive shared by `ledger.writeFollow`,
- * relative `ledger.writePlacement`, and `grid.ts` calibration probes so lattice
- * calibration and runtime writes use one DOM scroll API and compose additively
- * onto WebKit's RemoteScrollingTree.
- */
-export function writeRelativeScrollTop(
-  scrollEl: HTMLElement,
-  value: number,
-  before = scrollEl.scrollTop,
-): number {
-  const delta = value - before;
-  if (delta !== 0) {
-    applyInstantScrollBy(scrollEl, delta);
-    return scrollEl.scrollTop;
-  }
-  return before;
-}
-
-/**
- * Calibration probe for `grid.ts`: restores the private offscreen scroller to
- * `from` after a wider binary-search probe, then measures the exact forward
- * `writeRelativeScrollTop` step from `from` to `requested`.
- */
-export function probeRelativeScrollTop(
-  scrollEl: HTMLElement,
-  requested: number,
-  from: number,
-): number {
-  const current = scrollEl.scrollTop;
-  if (current !== from) {
-    writeAbsoluteScrollTop(scrollEl, from);
-  }
-  return writeRelativeScrollTop(scrollEl, requested);
-}
-
-export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLedger {
+export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
   const cacheBottomTarget = options.cacheBottomTarget === true;
 
   let knownTop: number | null = null;
@@ -620,7 +536,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     // commit boundary of the pending shifts explains it as zero travel or the
     // opposite way. When every boundary agrees on the sign (the bounds share
     // it), the travel is real in that direction even if its exact magnitude
-    // depends on which shifts the browser has applied. `writeFollow`'s yield
+    // depends on which shifts the browser has applied. the follow yield
     // and intent read this one classification, so a move the spring refuses
     // to overwrite is a move intent can attribute.
     let ambiguousShift = false;
@@ -682,71 +598,43 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     return null;
   }
 
-  function detectUnobservedUpwardTravel(
-    scrollEl: HTMLElement,
-    grid: ScrollGrid,
-  ): { liveTop: number; travel: number } | null {
+  function detectUnobservedUpwardTravel(scrollEl: HTMLElement): { liveTop: number; travel: number } | null {
     if (knownTop === null) return null;
-    return detectUnobservedUpwardTravelFrom(scrollEl.scrollTop, scrollEl, grid);
+    return detectUnobservedUpwardTravelFrom(scrollEl.scrollTop, scrollEl, options.scrollGrid());
   }
 
-  function commitPlacementWrite(
-    scrollEl: HTMLElement,
-    value: number,
-    bottomTarget: number | undefined,
-    transport: ScrollWriteTransport,
-    beforeRaw?: number,
-  ): LedgerWriteResult {
-    const rawBefore =
-      beforeRaw !== undefined
-        ? beforeRaw
-        : knownTop === null || transport === 'relative'
-          ? scrollEl.scrollTop
-          : undefined;
-    const before = knownTop ?? rawBefore!;
-    const after =
-      transport === 'relative'
-        ? writeRelativeScrollTop(scrollEl, value, rawBefore!)
-        : writeAbsoluteScrollTop(scrollEl, value);
-    // Establish a fresh authoritative baseline; end any pending relative-shift
-    // epoch so subsequent reader travel is measured directly from `after`
-    // without offset-collision false suppression or #467 ambiguity.
+  // A placement establishes a new baseline. A content shift instead carries
+  // fractional displacement and waits for its scroll events in writeShift.
+  function commitPosition(el: HTMLElement, after: number, bottomTarget: number | undefined): void {
     clearUnackedShifts();
     pendingPreShiftTravel = 0;
     subpixelShiftResidual = 0;
-    syncAfterWrite(scrollEl, after, bottomTarget);
-    return {
-      before,
-      after,
-      actualDelta: after - before,
-      clampedByBrowser: 0,
-      sentDelta: after - before,
-    };
+    syncAfterWrite(el, after, bottomTarget);
   }
 
-  function writePlacement(
-    scrollEl: HTMLElement,
-    value: number,
-    bottomTarget?: number,
-    transport: ScrollWriteTransport = 'absolute',
-  ): LedgerWriteResult {
-    return commitPlacementWrite(scrollEl, value, bottomTarget, transport);
+  function claimPosition(el: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult {
+    const before = knownTop ?? el.scrollTop;
+    const after = claimScrollPosition(el, top);
+    commitPosition(el, after, bottomTarget);
+    return { before, after, actualDelta: after - before };
   }
 
-  function writeFollow(
-    scrollEl: HTMLElement,
-    value: number,
-    bottomTarget: number | undefined,
-    grid: ScrollGrid,
-  ): LedgerFollowWriteResult {
-    const beforeRaw = scrollEl.scrollTop;
-    const unobserved =
-      knownTop === null ? null : detectUnobservedUpwardTravelFrom(beforeRaw, scrollEl, grid);
-    if (unobserved) {
-      return { written: false, liveTop: unobserved.liveTop, travel: unobserved.travel };
-    }
-    const result = commitPlacementWrite(scrollEl, value, bottomTarget, 'relative', beforeRaw);
-    return { written: true, ...result };
+  function writeVirtualTarget(el: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult {
+    const live = el.scrollTop;
+    const before = knownTop ?? live;
+    const after = options.scrollGrid().applyRelativePosition(el, live, top);
+    commitPosition(el, after, bottomTarget);
+    return { before, after, actualDelta: after - before };
+  }
+
+  function follow(el: HTMLElement, target: number, grid: ScrollGrid, sample?: SampledPosition): LedgerFollowWriteResult {
+    const live = el.scrollTop;
+    const unobserved = knownTop === null ? null : detectUnobservedUpwardTravelFrom(live, el, grid);
+    if (unobserved) return { written: false, liveTop: unobserved.liveTop, travel: unobserved.travel };
+    const before = knownTop ?? live;
+    const after = grid.applyRelativePosition(el, live, target, sample);
+    commitPosition(el, after, target);
+    return { written: true, before, after, actualDelta: after - before };
   }
 
   function writeShift(
@@ -754,7 +642,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     delta: number,
     preTop?: number | null,
     opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
-  ): LedgerWriteResult {
+  ): LedgerShiftResult {
     if (!Number.isFinite(delta) || delta === 0) {
       const pos = knownTop ?? scrollEl.scrollTop;
       return { before: pos, after: pos, actualDelta: 0, clampedByBrowser: 0, sentDelta: 0 };
@@ -804,7 +692,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     }
 
     const requested = remaining + subpixelShiftResidual;
-    applyInstantScrollBy(scrollEl, requested);
+    const sentDelta = options.scrollGrid().applyScrollDelta(scrollEl, requested);
     const afterRaw = scrollEl.scrollTop;
     const after = clampBounded(afterRaw, maxScroll);
     const appliedDom = after - before;
@@ -833,7 +721,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       after,
       actualDelta: clampedByBrowser + appliedDom,
       clampedByBrowser,
-      sentDelta: requested,
+      sentDelta,
     };
   }
 
@@ -921,8 +809,10 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     seedIfUnset,
     retireUnacked,
     detectUnobservedUpwardTravel,
-    writePlacement,
-    writeFollow,
+    claimPosition,
+    writeVirtualTarget,
+    pinBottom: (el, target) => follow(el, target, options.scrollGrid()),
+    writeFrame: (el, position, target, grid) => follow(el, target, grid, position),
     writeShift,
     liveTopForMutation,
     reset,

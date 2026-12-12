@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.unmock('./grid');
-import { documentScrollGrid, measureScrollGrid } from './grid';
+import { sampleScrollPosition } from './position';
+import { documentScrollGrid, measureScrollGrid, ScrollGrid } from './grid';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 
 describe('scroll grid measurement', () => {
@@ -13,12 +14,20 @@ describe('scroll grid measurement', () => {
           return precision ? Math.round(position * precision) / precision : position;
         };
         const grid = measureScrollGrid(read);
+        const el = document.createElement('div');
+        el.scrollBy = (options?: ScrollToOptions | number, y?: number) => {
+          const step = typeof options === 'number' ? y : options?.top;
+          el.scrollTop = read(el.scrollTop + (step ?? 0));
+        };
         expect(grid.quantum).toBeCloseTo(quantum, precision ? 2 : 6);
-        for (const initial of [10, 100, 10000]) {
+        for (const initial of [300, 1000, 10000]) {
           let current = read(initial);
           for (const direction of [1, -1, 1]) {
             for (let event = 0; event < 100; event++) {
-              const next = read(current + direction * grid.quantum + grid.writeOffset);
+              el.scrollTop = current;
+              const target = direction > 0 ? 20000 : -20000;
+              const sample = sampleScrollPosition(current + direction * grid.quantum, current, target, grid);
+              const next = grid.applyRelativePosition(el, current, target, sample);
               expect((next - current) * direction).toBeGreaterThan(0);
               expect(Math.abs(next - current) - quantum).toBeCloseTo(0, precision ? 1 : 6);
               current = next;
@@ -28,6 +37,21 @@ describe('scroll grid measurement', () => {
       }
     }
   });
+  it('keeps the measured bias if backward writes round differently', () => {
+    const grid = measureScrollGrid((request, from) =>
+      request < from ? Math.round(request) : Math.floor(request));
+    const el = document.createElement('div');
+    const send = vi.spyOn(el, 'scrollBy');
+    grid.applyRelativePosition(el, 1, 3, sampleScrollPosition(2, 1, 3, grid));
+    expect(send).toHaveBeenCalledWith({ top: 1.5, behavior: 'instant' });
+  });
+
+  it('rejects invalid measurements before any motion starts', () => {
+    expect(() => new ScrollGrid(0)).toThrow(RangeError);
+    expect(() => new ScrollGrid(1, -1)).toThrow(RangeError);
+    expect(() => new ScrollGrid(1, 0, NaN)).toThrow(RangeError);
+  });
+
   it('fails clearly on an unscrollable calibration surface', () => {
     expect(() => measureScrollGrid(() => 0)).toThrow('could not advance');
   });

@@ -19,7 +19,7 @@
 //
 // Each delivery is gathered here, decided by the pure resolver
 // (scroll/resolver.ts), and applied here — through the controller's
-// writeFollow chokepoint and spring instance, both reached via the
+// pinBottom chokepoint and spring instance, both reached via the
 // deps interface — so everything about "a content delivery" reads in
 // one place. The reactive `warm` flag stays controller-owned (consumers
 // subscribe to `isWarm`); this module drives it through accessors.
@@ -27,13 +27,14 @@
 import {
   resolveContentDelivery,
   type ContentDeltaObservation,
+  type ContentWriteCaller,
   type ResolverState,
 } from './resolver';
 import type { SpringChase } from './springTypes';
 import { nowMs } from '../clock';
 import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
-import type { FollowWriteCaller, ScrollWriteOutcome, WarmReason } from './types';
+import type { ScrollWriteOutcome, WarmReason } from './types';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import type { ContentGeometrySample } from '../virtual/types';
@@ -209,7 +210,7 @@ export interface ContentObserverDeps {
   ): { target: number; scrollTop: number } | null;
   /** Publish the exact bottom target carried by an external geometry sample. */
   cacheExternalBottomTarget(height: number, viewportHeight: number): void;
-  writeFollow(caller: FollowWriteCaller, value: number, bottomTarget?: number): ScrollWriteOutcome;
+  pinBottom(caller: ContentWriteCaller, target: number): ScrollWriteOutcome;
   resolverStateSnapshot(): ResolverState;
   /** OS prefers-reduced-motion OR the app's low-power setting. */
   prefersReducedMotion(): boolean;
@@ -551,19 +552,18 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       const firstTarget = deps.targetScrollTop();
       const decision = resolveContentDelivery(deps.resolverStateSnapshot(), {
         kind: 'first',
-        target: firstTarget,
       });
       if (isUiRenderTraceEnabled()) trace('scroll.contentRO.firstFire', () => ({
         nextHeight: Math.round(nextHeight),
-        willPin: decision.write !== null,
+        willPin: decision.pin !== null,
         isAtBottomState: deps.isAtBottom(),
         escapedFromLockState: deps.escaped(),
         scrollTop: Math.round(scrollEl.scrollTop),
         scrollHeight: Math.round(scrollEl.scrollHeight),
         clientHeight: Math.round(scrollEl.clientHeight),
       }));
-      if (decision.write) {
-        deps.writeFollow(decision.write.caller, decision.write.value, firstTarget);
+      if (decision.pin) {
+        deps.pinBottom(decision.pin, firstTarget);
       } else {
         deps.refreshIsNearBottom();
       }
@@ -639,7 +639,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     // take the real reads below, which resync cached scrollTop. A shrink
     // the browser clamps ahead of us is seen here as overshoot and
     // resolved by the same overshoot-snap the real read produced; the
-    // chokepoint's `writeFollow` guards the actual write against unobserved
+    // chokepoint's `pinBottom` guards the actual write against unobserved
     // main-thread upward travel.
     const cachedGeometry = viewportStable && !widthChanged && delta > 0
       ? deps.contentGeometryForSample(nextHeight, nextViewportHeight)
@@ -681,10 +681,10 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       delta: Math.round(delta),
       overshootMagnitude: Math.round(Math.max(0, scrollTopAtDelivery - target)),
       distanceFromTarget: Math.round(Math.abs(scrollTopAtDelivery - target)),
-      writeCaller: decision.write?.caller ?? null,
-      startSpring: decision.startSpring,
-      bumpTargetChanged: decision.bumpTargetChanged,
-      oscillationRecovery: decision.oscillationRecovery,
+      writeCaller: decision.pin,
+      startSpring: decision.spring === 'start',
+      bumpTargetChanged: decision.spring === 'retarget',
+      oscillationRecovery: decision.pin === 'contentRO.oscillationSnap',
       setIsAtBottom: decision.setIsAtBottom,
       isAtBottomState: deps.isAtBottom(),
       escapedFromLockState: deps.escaped(),
@@ -715,29 +715,15 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     // logic: intent flip first (the write's trace data reads it),
     // then the single write, then spring bookkeeping.
     if (decision.setIsAtBottom) deps.setIsAtBottom(true);
-    if (decision.oscillationRecovery && decision.write) {
-      // Route through the shared snap so this synchronous recovery and
-      // the spring tick's rAF-side recovery cannot drift on the effect
-      // body (see the FOOTGUN comment on spring.snapOscillationToBottom,
-      // scroll/spring.ts). The
-      // recovery runs here — same RO delivery as the regrow, before
-      // paint — because rAF callbacks fire BEFORE ResizeObserver
-      // callbacks within a frame, so the tick-side snap always lands
-      // one frame late (bug-report-20260615T182227Z: ~37px one-frame
-      // upward jolt on an above-viewport image row remeasure).
-      deps.spring.snapOscillationToBottom(decision.write.caller, decision.write.value);
-    } else if (decision.write) {
-      deps.writeFollow(decision.write.caller, decision.write.value, target);
+    if (decision.pin === 'contentRO.oscillationSnap') {
+      // Recover before paint and retire the same sentinel as the rAF path.
+      deps.spring.snapOscillationToBottom(decision.pin, target);
+    } else if (decision.pin) {
+      deps.pinBottom(decision.pin, target);
     }
-    if (decision.startSpring) {
+    if (decision.spring) {
       deps.spring.markTargetChanged();
-      deps.spring.start();
-    } else if (decision.bumpTargetChanged) {
-      // Spring is the single writer mid-chase and the sync write was
-      // suppressed, but the target moved — without the bump the retain
-      // window could lapse between chunks and the spring would
-      // arrive-and-stop while a follow-up chunk was on its way.
-      deps.spring.markTargetChanged();
+      if (decision.spring === 'start') deps.spring.start();
     }
 
     reportProcessedGeometry();
