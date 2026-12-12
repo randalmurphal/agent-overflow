@@ -504,19 +504,33 @@ func (r *Router) Handle(evt provider.ProviderEvent) error {
 	return err
 }
 
+// FrameResult is what the host needs to know about a frame triage handled.
+type FrameResult struct {
+	// Current reports whether the frame's session still owned the thread
+	// once its handling finished.
+	Current bool
+	// TurnEndDeferred reports a turn end triage deferred: a Claude soft
+	// round close of a posts turn that has not resolved its output
+	// (deferPostsSoftClose). The turn stays open and its round running,
+	// so the host runs none of a turn end's work for it.
+	TurnEndDeferred bool
+}
+
 // HandleSessionFrame is Handle for a provider frame the host acts on after
-// triage. current reports whether the frame's session still owned the
+// triage (FrameResult). Current reports whether the frame's session still owned the
 // thread once its handling finished: false for a frame of a session a
 // replacement retired before or while it was handled, which the host must
 // not act on either. The writers of process-bound state refuse such a frame
 // themselves (frameRetiredLocked); current carries the same answer to the
 // host. A stop alone does not retire a session, so a stopped thread's own
 // trailing frames still report true, as the host's teardown needs them.
-func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, err error) {
+func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (result FrameResult, err error) {
 	defer mustEnter(&r.inflight)()
 	// Deferred before the hook so it runs after it: the final check sees
 	// every replacement committed while the frame was being handled.
-	defer func() { current = evt.SessionToken == "" || r.SessionCurrent(evt.ThreadID, evt.SessionToken) }()
+	defer func() {
+		result.Current = evt.SessionToken == "" || r.SessionCurrent(evt.ThreadID, evt.SessionToken)
+	}()
 	defer r.fireEventHook(evt)
 
 	if refusal := r.frameRefusal(evt); refusal != "" {
@@ -531,7 +545,7 @@ func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, e
 		if evt.Kind != provider.EventSessionStatus || evt.Content != "disconnected" {
 			log.Printf("triage: dropping %s event for thread %s: %s", evt.Kind, evt.ThreadID, refusal)
 		}
-		return false, nil
+		return FrameResult{}, nil
 	}
 	// A §E6 resume carrier is a LIFECYCLE row, not a transcript root:
 	// the agent's own rows stay parented to the original launch across
@@ -541,7 +555,7 @@ func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, e
 	if root := r.carrierRootRewrite(evt.ThreadID, evt.ParentToolUseID); root != "" {
 		evt.ParentToolUseID = root
 	}
-	return true, r.dispatchReportingRefusals(evt)
+	return result, r.dispatchReportingRefusals(evt, &result)
 }
 
 // HandleSynthetic routes a host-synthesized event exactly like Handle
@@ -553,20 +567,23 @@ func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, e
 func (r *Router) HandleSynthetic(evt provider.ProviderEvent) error {
 	defer mustEnter(&r.inflight)()
 	defer r.fireEventHook(evt)
-	return r.dispatchReportingRefusals(evt)
+	return r.dispatchReportingRefusals(evt, nil)
 }
 
 // dispatchReportingRefusals routes evt and gives its thread the error row
-// of a write the store refused (reportShownHistoryRefusal).
-func (r *Router) dispatchReportingRefusals(evt provider.ProviderEvent) error {
-	err := r.dispatch(evt)
+// of a write the store refused (reportShownHistoryRefusal). result, when
+// set, takes what the host needs of the frame (dispatch).
+func (r *Router) dispatchReportingRefusals(evt provider.ProviderEvent, result *FrameResult) error {
+	err := r.dispatch(evt, result)
 	if _, reportErr := r.reportShownHistoryRefusal(evt.ThreadID, err); reportErr != nil {
 		err = errors.Join(err, reportErr)
 	}
 	return err
 }
 
-func (r *Router) dispatch(evt provider.ProviderEvent) error {
+// dispatch routes evt. result, when set, takes what the host needs of the
+// frame: a turn end triage deferred.
+func (r *Router) dispatch(evt provider.ProviderEvent, result *FrameResult) error {
 	// Forward-progress for the api_retry row: any wire event that
 	// proves the provider went through with the next API call flips an
 	// open retry row from running to completed. The list excludes
@@ -636,7 +653,11 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 	case provider.EventThreadRenamed:
 		return r.handleThreadRename(evt)
 	case provider.EventTurnComplete:
-		return r.handleTurnComplete(evt)
+		deferred, err := r.handleTurnComplete(evt)
+		if result != nil {
+			result.TurnEndDeferred = deferred
+		}
+		return err
 	case provider.EventBackgroundTaskTerminal:
 		if err := r.handleBackgroundTaskTerminal(evt); err != nil {
 			return err
@@ -1386,7 +1407,7 @@ func (r *Router) synthesizeTruncatedTurnComplete(threadID string, now int64) err
 		TurnComplete: &provider.TruncatedTurnCompleteMeta{Synthetic: true},
 		Timestamp:    time.UnixMilli(now),
 	}
-	err := r.handleTurnComplete(synth)
+	_, err := r.handleTurnComplete(synth)
 	r.fireEventHook(synth)
 	return err
 }

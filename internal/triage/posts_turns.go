@@ -258,3 +258,23 @@ func turnEndCheckNotification(threadID, text string) provider.ProviderEvent {
 		Timestamp: time.Now(),
 	}
 }
+
+// deferPostsSoftClose reports whether a Claude soft round close of
+// turnIndex, the open turn of sessionToken's session of threadID, is
+// deferred: it is a posts turn whose main agent has neither posted nor
+// ended it quiet. The turn-end check, which runs after the soft close,
+// may continue it, so the turn stays open and its round running; the
+// continuation or the result ends it.
+func (r *Router) deferPostsSoftClose(threadID, sessionToken string, turnIndex int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return false
+	}
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || !st.openTurnSet || st.openTurn != turnIndex || st.settledTurns[turnIndex] {
+		return false
+	}
+	pt := st.postsTurns[turnIndex]
+	return pt != nil && !pt.outputResolved()
+}

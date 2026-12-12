@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -515,5 +516,46 @@ func TestAPostsRegistrationKeepsTheSessionsRoute(t *testing.T) {
 	}
 	if len(listing.Tools) != 2 || listing.Tools[0].Name != threadtools.ToolPost || listing.Tools[1].Name != threadtools.ToolQuiet {
 		t.Fatalf("the session's first route lists %+v", listing.Tools)
+	}
+}
+
+// A posts turn's deferred soft close reaches no turn observer: the turn
+// has not ended. Its result does, once.
+func TestADeferredSoftCloseReachesNoTurnObserver(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	thread := testThread("thread-deferred-observers")
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	const token = "posts-deferred"
+	handle := startedSessionEventHandler(app, thread.ID, token, string(provider.Claude))
+	app.triageRouter().AdmitPostsSession(thread.ID, token)
+	var mu sync.Mutex
+	ends := 0
+	unsubscribe := app.subscribeGlobalTurnObserver(func(threadID string, evt provider.ProviderEvent) {
+		if threadID == thread.ID && evt.Kind == provider.EventTurnComplete {
+			mu.Lock()
+			ends++
+			mu.Unlock()
+		}
+	})
+	t.Cleanup(unsubscribe)
+	send := func(frames []provider.ProviderEvent) int {
+		for _, evt := range frames {
+			evt.ThreadID, evt.Timestamp = thread.ID, time.Now()
+			handle(evt)
+		}
+		waitProviderEvents(t, app, thread.ID)
+		mu.Lock()
+		defer mu.Unlock()
+		return ends
+	}
+	send([]provider.ProviderEvent{{Kind: provider.EventTurnStart, TurnIndex: 0}})
+	if n := send(claudeWireFrames(t, thread.ID, softCloseLine)); n != 0 {
+		t.Fatalf("observers saw %d turn ends at the deferred soft close", n)
+	}
+	if n := send(claudeWireFrames(t, thread.ID, mockClaudeResultLine)); n != 1 {
+		t.Fatalf("observers saw %d turn ends at the result, want 1", n)
 	}
 }

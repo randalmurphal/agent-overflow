@@ -310,7 +310,7 @@ func TestProcessStateWritersRefuseARetiredSessionsFrame(t *testing.T) {
 			if err := r.handleTurnStart(fromSession(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: threadID, TurnID: "turn-b", Timestamp: time.Now()}, "session-b")); err != nil {
 				t.Fatal(err)
 			}
-			if err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: "turn-b", TurnComplete: normalTurnCompleteMeta(), Timestamp: time.Now()}, token)); err != nil {
+			if _, err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: "turn-b", TurnComplete: normalTurnCompleteMeta(), Timestamp: time.Now()}, token)); err != nil {
 				t.Fatal(err)
 			}
 		}, func(r *Router) bool { return r.openRoundID(threadID) == "" || !r.HasInFlightTurnOrRound(threadID) }},
@@ -319,7 +319,7 @@ func TestProcessStateWritersRefuseARetiredSessionsFrame(t *testing.T) {
 			// turn boundary may send it.
 			r.SetFlushDispatcher((&recordingDispatcher{}).dispatch)
 			r.RegisterQueueItem(threadID, makeQueueItem("queue:0", "for the live session"))
-			if err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: normalTurnCompleteMeta(), Timestamp: time.Now()}, token)); err != nil {
+			if _, err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: normalTurnCompleteMeta(), Timestamp: time.Now()}, token)); err != nil {
 				t.Fatal(err)
 			}
 		}, func(r *Router) bool { return !r.HasQueuedFlushItems(threadID) }},
@@ -426,7 +426,8 @@ func TestHandleSessionFrameReportsWhetherTheFramesSessionStillOwnsTheThread(t *t
 	r.MarkThreadActive(threadID, "session-a")
 	frame := func(token string) bool {
 		t.Helper()
-		current, err := r.HandleSessionFrame(fromSession(compactionStatusEvent(t, threadID, provider.CompactionStatusMeta{}, time.Now()), token))
+		result, err := r.HandleSessionFrame(fromSession(compactionStatusEvent(t, threadID, provider.CompactionStatusMeta{}, time.Now()), token))
+		current := result.Current
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -737,7 +738,7 @@ func TestARetiredSessionsResultLeavesTheReplacementsTurnAlone(t *testing.T) {
 		StopReason: "end_turn", Usage: &provider.TokenUsage{InputTokens: 9, OutputTokens: 9},
 		ErrorMessage: "the dead session failed", FastMode: &provider.FastModeStatus{State: "on"},
 	}
-	if err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: late, Timestamp: time.Now()}, "session-a")); err != nil {
+	if _, err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: late, Timestamp: time.Now()}, "session-a")); err != nil {
 		t.Fatal(err)
 	}
 	if !replaced {
@@ -788,7 +789,7 @@ func TestARetiredSessionsErrorResultBeforeTheReplacementStartsWritesNothing(t *t
 	failed := &provider.WireTurnCompleteMeta{
 		StopReason: "error", ErrorMessage: "the dead session failed", FastMode: &provider.FastModeStatus{State: "on"},
 	}
-	if err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: failed, Timestamp: time.Now()}, "session-a")); err != nil {
+	if _, err := r.handleTurnComplete(fromSession(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: failed, Timestamp: time.Now()}, "session-a")); err != nil {
 		t.Fatal(err)
 	}
 	if !replaced {

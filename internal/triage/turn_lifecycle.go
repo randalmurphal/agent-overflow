@@ -394,11 +394,11 @@ func isTurnIndexCollisionError(err error) bool {
 	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "turns.turn_index")
 }
 
-func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
+func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, err error) {
 	// A retired session's in-flight complete must not take the replacement's
 	// round, settle or fold into its turn, or flush its queue.
 	if r.frameRetired(evt.ThreadID, evt.SessionToken) {
-		return nil
+		return false, nil
 	}
 	flushQueueAtBoundary := true
 	defer func() {
@@ -450,6 +450,16 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 		}
 	}
 	now := eventTimestampMillis(evt)
+
+	// A Claude soft close of a posts turn that has not resolved its output
+	// is deferred before it takes the round or claims the settlement: the
+	// turn-end check may continue the turn. Only the boundary work above
+	// and the queue flush run, and the frame reports the deferral
+	// (FrameResult.TurnEndDeferred).
+	if _, soft := evt.TurnComplete.(*provider.SoftRoundCloseMeta); soft && err == nil && owned && countsAsActivity &&
+		r.deferPostsSoftClose(evt.ThreadID, evt.SessionToken, turnIndex) {
+		return true, nil
+	}
 
 	// Per-round emission. The round is claimed before the
 	// claimTurnSettlement gate so a second `result` envelope for the same
@@ -517,24 +527,24 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 		switch attributedTurn, claim := r.claimOrphanError(evt.ThreadID, turnIndex, evt.SessionToken); claim {
 		case orphanErrorRetired:
 			flushQueueAtBoundary = false
-			return nil
+			return false, nil
 		case orphanErrorClaimed:
 			// A session that just reported a hard failure cannot serve
 			// queued sends: leave the flush queue for the next session.
 			flushQueueAtBoundary = false
-			return r.persistProviderErrorItem(evt.ThreadID, attributedTurn, meta.Error, nil, "", "", now)
+			return false, r.persistProviderErrorItem(evt.ThreadID, attributedTurn, meta.Error, nil, "", "", now)
 		case orphanErrorNone:
 		}
 	}
 
 	if err == nil && !countsAsActivity {
-		return nil
+		return false, nil
 	}
 	// The fallback turn is a waiting message's or a previous session's
 	// finished turn: nothing here owns the completion.
 	if err == nil && !owned {
 		log.Printf("triage: turn complete for %s matches no turn of this session; nothing to settle", evt.ThreadID)
-		return nil
+		return false, nil
 	}
 
 	// A Stop held for this turn (stop_waiting_send.go) is resolved in the
@@ -556,7 +566,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 			// The session was replaced while this result was handled:
 			// the turn it resolved to is the replacement's.
 			flushQueueAtBoundary = false
-			return nil
+			return false, nil
 		}
 		if claim == settlementTaken {
 			// Late-fold path: a second activity-counting complete for an
@@ -611,7 +621,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 			lateErr = errors.Join(lateErr, r.reportMissedTurnEndCheck(evt, turnIndex))
 			r.FlushUsageEmitThrottle(evt.ThreadID)
 			r.noteTurnSettled(evt.ThreadID, turnIndex, evt)
-			return lateErr
+			return false, lateErr
 		}
 	}
 	var persistErr error
@@ -736,7 +746,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	r.FlushUsageEmitThrottle(evt.ThreadID)
 	r.noteTurnSettled(evt.ThreadID, turnIndex, evt)
 
-	return persistErr
+	return false, persistErr
 }
 
 // noteTurnSettled records whether the CLI turn behind a settled logical
