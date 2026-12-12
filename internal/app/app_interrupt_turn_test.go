@@ -423,7 +423,9 @@ func TestThreadCancelOnAnIdleThreadStopsNothing(t *testing.T) {
 
 // An interrupt that entered while a Codex thread/revert owned the app
 // thread lock names the old history generation and must not wake afterward to
-// send a startup interrupt against the reloaded thread.
+// send a startup interrupt against the reloaded thread. The Stop it was not
+// sent for withdraws its stop of the posts turn, which runs on to its
+// reminder.
 func TestInterruptTurnDropsIntentThatWaitedAcrossCodexRevert(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
@@ -459,6 +461,14 @@ func TestInterruptTurnDropsIntentThatWaitedAcrossCodexRevert(t *testing.T) {
 		Token:    "codex-stale-interrupt-token",
 		Codex:    sess,
 	})
+	router := triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})
+	app.setTriageRouter(router)
+	router.MarkThreadActive(thread.ID, "codex-stale-interrupt-token")
+	router.AdmitPostsSession(thread.ID, "codex-stale-interrupt-token")
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID,
+		SessionToken: "codex-stale-interrupt-token", Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 
 	unlock := app.threadLocks().Lock(thread.ID)
 	interruptDone := make(chan error, 1)
@@ -482,6 +492,9 @@ func TestInterruptTurnDropsIntentThatWaitedAcrossCodexRevert(t *testing.T) {
 		t.Fatalf("stale interrupt reached reloaded thread: %s", data)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("read interrupt log: %v", err)
+	}
+	if !router.DecideTurnEnd(thread.ID, "codex-stale-interrupt-token", nil) {
+		t.Fatal("a Stop that was not sent left the posts turn stopped")
 	}
 }
 

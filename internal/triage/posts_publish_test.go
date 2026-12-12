@@ -178,6 +178,12 @@ func TestATurnsClaimWaitsForItsPostsInFlight(t *testing.T) {
 			}
 		},
 		"a replacement's end of it": func(_ *testing.T, r *Router) { r.EndReplacedSessionTurn("t1") },
+		"the person's Stop": func(t *testing.T, r *Router) {
+			endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "interrupted"})
+		},
+		"a queued echo's split of it": func(_ *testing.T, r *Router) {
+			r.openQueuedEchoTurn("t1", 2, time.Now().UnixMilli(), -1, "posts")
+		},
 	}
 	for name, end := range ends {
 		for _, fails := range []bool{false, true} {
@@ -224,6 +230,15 @@ func TestATurnsClaimWaitsForItsPostsInFlight(t *testing.T) {
 				want := 1
 				if fails {
 					want = 0
+				}
+				// A split settles the replaced turn without the settle
+				// gate: its row is ended once the post's write ended.
+				if name == "a queued echo's split of it" {
+					turn, found, err := st.GetTurnByThreadIndex("t1", 1)
+					if err != nil || !found || turn.CompletedAt == nil || postsTurnState(r, 1).committed != want {
+						t.Fatalf("the replaced turn %+v (%v, %v) counting %d posts, want it ended counting %d", turn, found, err, postsTurnState(r, 1).committed, want)
+					}
+					return
 				}
 				if len(settledCommitted) != 1 || settledCommitted[0] != want {
 					t.Fatalf("the turn settled counting %v posts, want %d", settledCommitted, want)

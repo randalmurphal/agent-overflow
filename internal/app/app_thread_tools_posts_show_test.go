@@ -156,3 +156,44 @@ func TestAPostsThreadPagesAndExportsByItsPosts(t *testing.T) {
 		t.Error("include all left out the activity text")
 	}
 }
+
+// A request answered by a posts turn reads the turn's post; a posts turn
+// with no post answers that it ended without a message, at its turn's end
+// and at the thread's rest alike, never with the text it did not post. An
+// ordinary turn answers with its last text, as it always has.
+func TestAPostsTurnWithNoPostAnswersWithoutAMessage(t *testing.T) {
+	t.Parallel()
+	f := newThreadToolsFixture(t)
+	unposted := f.thread(t, "posts-unposted")
+	working := textItem("u-working", "assistant_text", "looking at the logs")
+	working.Posts = store.PostsTurn
+	f.turn(t, unposted.ID, 0, 1_000, textItem("u-ask", "user_text", "fix the build"), working)
+	posted := f.thread(t, "posts-posted")
+	before := textItem("q-working", "assistant_text", "looking at the logs")
+	before.Posts = store.PostsTurn
+	post := textItem("q-post", "assistant_text", "the build is fixed")
+	post.Posts = store.PostsPost
+	after := textItem("q-after", "assistant_text", "tidying up")
+	after.Posts = store.PostsTurn
+	f.turn(t, posted.ID, 0, 1_000, textItem("q-ask", "user_text", "fix the build"), before, post, after)
+	plain := f.thread(t, "plain-answer")
+	f.turn(t, plain.ID, 0, 1_000, textItem("o-ask", "user_text", "fix the build"), textItem("o-answer", "assistant_text", "the build is fixed"))
+
+	for threadID, want := range map[string]string{
+		unposted.ID: "That thread's turn ended without a message.",
+		posted.ID:   "the build is fixed",
+		plain.ID:    "the build is fixed",
+	} {
+		atEnd, err := f.app.turnSettlement(threadID, store.Turn{ThreadID: threadID, TurnIndex: 0, StopReason: "end_turn"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		atRest, err := f.app.restAnswer(threadID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(atEnd.Answer) != want || string(atRest.Answer) != want {
+			t.Errorf("%s answered %q at its end and %q at rest, want %q", threadID, atEnd.Answer, atRest.Answer, want)
+		}
+	}
+}

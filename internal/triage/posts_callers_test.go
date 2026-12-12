@@ -455,3 +455,25 @@ func TestACodexPostsTurnKeepsItsProviderTurnOnEveryOpening(t *testing.T) {
 		}
 	})
 }
+
+// A Claude main agent's call whose tool-use frame the router has not yet
+// handled is refused as unconfirmed. The model's retry is a new call
+// under a fresh tool-use id, whose frame the stream names before the call
+// reaches the app: it is taken.
+func TestAClaudeCallRefusedBeforeItsFrameIsTakenOnRetry(t *testing.T) {
+	r, _, _ := postsDeferralThread(t, "s", true)
+	first := Post{Caller: provider.ToolCaller{ToolUse: "toolu_late"}, Text: "Done."}
+	if result, err := r.PublishPost("t1", "s", first); err != nil || result.Refusal != PostUnconfirmed {
+		t.Fatalf("a call before its frame: %+v, %v; want it unconfirmed", result, err)
+	}
+	if err := r.Handle(outputToolStart("t1", "s", "toolu_late", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Handle(outputToolStart("t1", "s", "toolu_retry", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
+	retry := Post{Caller: provider.ToolCaller{ToolUse: "toolu_retry"}, Text: "Done."}
+	if result, err := r.PublishPost("t1", "s", retry); err != nil || result.Refusal != PostTaken {
+		t.Fatalf("the retry under a fresh id: %+v, %v; want it taken", result, err)
+	}
+}

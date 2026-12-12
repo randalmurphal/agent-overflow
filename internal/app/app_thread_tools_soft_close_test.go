@@ -2,12 +2,14 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 )
 
 // A Claude soft close (the message's stop reason, before the result) ends
@@ -118,5 +120,43 @@ func TestARequestRunningAtADeathAfterADeferredSoftCloseSettlesWithTheDeath(t *te
 	row := q.f.request(t, r.token)
 	if receipt.State != store.ThreadReceiptInterrupted || row.State != store.ThreadRequestInterrupted || row.Cause != threadtools.CauseSessionEndedMidTurn {
 		t.Fatalf("receipt %s, request %s cause %q; want both interrupted mid-turn", receipt.State, row.State, row.Cause)
+	}
+}
+
+// In a posts session the soft close of a turn that has not posted is
+// deferred; a message queued during the turn is delivered in the
+// continuation, the turn-end check reminds, and the post that follows
+// answers the request the queued message bound, not with the turn's
+// folded text.
+func TestARemindedPostReachesItsRequester(t *testing.T) {
+	t.Parallel()
+	q := newQueuedRequestsIn(t, true)
+	// The fixture marked the session active and admitted it; marking it
+	// again, as startedSessionEventHandler does, would start a new record.
+	w := &targetWire{q: q, parser: claude.NewParser(), handle: q.f.app.sessionEventHandler(q.target.ID, q.session, string(provider.Claude))}
+	r := q.queue(t, 1, 1)
+	r.bind(t)
+	w.feed(t, requestAnswer, wireSoftClose)
+	r.wantRunning(t, "after the deferred soft close")
+
+	w.echo(t, r)
+	// Drained into the running turn, the message is that turn's: the
+	// request is bound to turn 0.
+	r.wantRunningIn(t, "after its message was delivered in the continuation", 0)
+	if !q.f.app.triageRouter().DecideTurnEnd(q.target.ID, q.session, nil) {
+		t.Fatal("the turn-end check did not remind the turn that has not posted")
+	}
+	w.feed(t, `{"type":"assistant","message":{"id":"msg-post","role":"assistant","content":[{"type":"tool_use","id":"toolu_post","name":"mcp__ao-thread-tools__thread_post","input":{"text":"Backfill done."}}]},"parent_tool_use_id":null,"session_id":"sess-request"}`)
+	result, err := q.f.app.triageRouter().PublishPost(q.target.ID, q.session, triage.Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Backfill done: 41,220 rows."})
+	if err != nil || result.Refusal != triage.PostTaken {
+		t.Fatalf("the continuation's post: %+v, %v", result, err)
+	}
+	if result.Row.TurnIndex != 0 {
+		t.Fatalf("the post was written into turn %d, want turn 0, which the request is bound to", result.Row.TurnIndex)
+	}
+	w.feed(t, `{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":"end_turn","session_id":"sess-request","usage":{"input_tokens":6,"output_tokens":34}}`)
+	r.wantFinishedWith(t, "Backfill done: 41,220 rows.")
+	if receipt := q.f.receipt(t, r.token); strings.Contains(string(receipt.Answer), "The backfill touched") {
+		t.Fatalf("answer %q carries the turn's folded text", receipt.Answer)
 	}
 }
