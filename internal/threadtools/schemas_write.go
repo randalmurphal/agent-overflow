@@ -104,7 +104,7 @@ func sendSchema(shape Shape) map[string]any {
 	}
 	waitProperties(properties, 0, shape.maxWaitSeconds(), "answer")
 	computerIDProperty(shape, properties, "the thread")
-	description := "Queue a follow-up message on an existing thread" + pairedSuffix(shape, " (local or remote)") + " (not self) and return a token. Use thread_ask for read-only questions."
+	description := "Send a message to a thread" + pairedSuffix(shape, " (local or remote)") + " (not self); it steers a running turn. Returns a token. Use thread_ask for read-only questions."
 	return tool("thread_send", description, properties, "thread_id", "message")
 }
 

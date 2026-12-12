@@ -273,7 +273,7 @@ func (c *call) wait(ctx context.Context, runID string, args waitArgs) (Wait, *Re
 // binding: the bound thread is woken whenever the run comes to rest (D17).
 // Nothing here binds a run; binding is the overlay's, or the start's.
 const (
-	notifyBound       = "This run is bound to your thread: when it comes to rest, a message naming what to do next arrives here at your next turn boundary. You do not need to poll."
+	notifyBound       = "This run is bound to your thread: when it comes to rest, a message naming what to do next arrives here. You do not need to poll."
 	notifyUnbound     = "This run is not bound to your thread; poll run_status again or bind it from the overlay."
 	notifyPhase       = "A workflow phase session receives no wakes; call run_status again to read where the run stands."
 	notifyElsewhereF  = "This run reports to thread %s, not to yours; poll run_status again."

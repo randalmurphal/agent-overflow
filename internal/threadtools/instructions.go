@@ -53,13 +53,13 @@ func instructionsFinding(shape Shape) string {
 // name another provider only where one is offered (spawnWhen).
 func instructionsStarting(shape Shape) string {
 	if !shape.Spawn.CanSpawn() {
-		return fmt.Sprintf("Starting. You are %s of sub-threads below the user's thread (the deepest allowed, so you cannot open new threads or subagents). `thread_send` queues a follow-up `message` on an existing thread; `thread_ask` asks a question of a hidden read-only fork (full context without touching or interrupting the real thread). Both return a `token`; neither targets self.", LevelCount(shape.Spawn.Level))
+		return fmt.Sprintf("Starting. You are %s of sub-threads below the user's thread (the deepest allowed, so you cannot open new threads or subagents). `thread_send` sends a `message` (steers a running turn) to an existing thread; `thread_ask` asks a question of a hidden read-only fork (full context without touching or interrupting the real thread). Both return a `token`; neither targets self.", LevelCount(shape.Spawn.Level))
 	}
 	homeFiles := " Standing agents can attach `home_files`."
 	if shape.AssistantsOff {
 		homeFiles = ""
 	}
-	text := "Starting. `thread_spawn` creates your worker thread (no sidebar row by default) and runs `prompt`; supports `from_thread`, `worktree` (existing branch, tag detached when not a branch, or new branch from `base`/origin unless `base_local`), `instructions`, `placement` and `group`. `thread_send` queues a `message`; `thread_ask` asks a question of a hidden read-only fork (consults its context without touching or interrupting it)." + homeFiles + " All three return a `token`. Prefer native subagents for small subtasks; use `thread_spawn` " + spawnWhen(shape) + "."
+	text := "Starting. `thread_spawn` creates your worker thread (no sidebar row by default) and runs `prompt`; supports `from_thread`, `worktree` (existing branch, tag detached when not a branch, or new branch from `base`/origin unless `base_local`), `instructions`, `placement` and `group`. `thread_send` sends a `message` (steers a running turn); `thread_ask` asks a question of a hidden read-only fork (consults its context without touching or interrupting it)." + homeFiles + " All three return a `token`. Prefer native subagents for small subtasks; use `thread_spawn` " + spawnWhen(shape) + "."
 	if shape.Spawn.spawnsAtLimit() {
 		text += " Spawned threads are at the deepest sub-thread level allowed and cannot spawn threads or subagents."
 	}

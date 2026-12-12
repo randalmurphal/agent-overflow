@@ -482,7 +482,7 @@ func ackNote(result ackResult) string {
 		// that thread calls thread_reply, and promising a message would
 		// leave the agent waiting for one that may never be sent.
 		if result.Notify {
-			return "Still working. The answer will arrive in this thread as a message at your next turn boundary; you do not need to poll. To wait again instead of ending your turn, call thread_status with token " + result.Token + "."
+			return "Still working. The answer will arrive in this thread as a message; you do not need to poll. To wait again instead of ending your turn, call thread_status with token " + result.Token + "."
 		}
 		return "Still working. With no wait and no notify, this thread hears back only if that thread calls thread_reply; its last message is not delivered when its turn ends. To have the outcome delivered either way, call thread_status with token " + result.Token + " and wait_seconds: a wait that ends first arms the message."
 	}
