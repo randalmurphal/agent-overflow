@@ -136,6 +136,15 @@ func TestOutputReadersSkipFoldedRows(t *testing.T) {
 			if !slices.Contains(ids, "ask") || !slices.Contains(ids, tc.answerID) {
 				t.Errorf("title context %v lacks the ask or %s", ids, tc.answerID)
 			}
+			// The turn's mode as its rows hold it (TurnInPosts): a posts
+			// turn on the thread's own rows and on those a fork shows.
+			inPosts, err := s.TurnInPosts(tc.threadID, 0)
+			if want := tc.folded != nil; err != nil || inPosts != want {
+				t.Errorf("TurnInPosts = %v, %v; want %v", inPosts, err, want)
+			}
+			if inPosts, err := s.TurnInPosts(tc.threadID, 1); err != nil || inPosts {
+				t.Errorf("TurnInPosts of a turn with no rows = %v, %v; want false", inPosts, err)
+			}
 		})
 	}
 }
