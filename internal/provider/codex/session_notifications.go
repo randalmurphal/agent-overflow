@@ -610,6 +610,9 @@ func (s *Session) updateNotificationState(evt *provider.ProviderEvent) {
 		evt.StructuredOutput = s.takeStructuredOutput(evt.TurnID)
 		if meta, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta); ok && meta != nil {
 			s.attachTurnUsage(meta)
+			if s.takeCompactTurn() {
+				meta.OrdinaryModelEnd = false
+			}
 		}
 		s.mu.Lock()
 		s.turn.activeTurnID = ""

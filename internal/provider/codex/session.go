@@ -102,6 +102,11 @@ type sessionTurnState struct {
 	// to one row instead of none.
 	safetyBufferingNoticed    bool
 	safetyBufferingNoticeTurn string
+	// compactRequested is set while a thread/compact/start this session
+	// sent is owed its turn's end. CompactThread asks only while no turn
+	// runs, and a compaction turn takes no steer, so the next turn end is
+	// the compaction's (takeCompactTurn).
+	compactRequested bool
 }
 
 // sessionTurnOrigins answers "did WE start this turn?" for every

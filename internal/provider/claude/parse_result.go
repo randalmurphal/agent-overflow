@@ -88,6 +88,8 @@ func (p *Parser) parseResult(threadID string, raw map[string]json.RawMessage, no
 	// success.
 	acked := p.takeInterruptAcked()
 	aborted := detectInterrupted(subtype, raw["errors"]) || (acked && subtype == "error_during_execution")
+	// Read before settleMirroredCommandAtTurnResult closes the window.
+	commandTurn := p.directCommandOpen()
 
 	// Resolve error message: any error_* subtype, or a `success` envelope
 	// flagged `is_error:true`. Interrupt always wins (the user explicitly
@@ -109,6 +111,10 @@ func (p *Parser) parseResult(threadID string, raw map[string]json.RawMessage, no
 		// read back against it.
 		log.Printf("claude: result without stop_reason for thread %s: %s", threadID, boundedWireLine(line))
 	}
+
+	// stopReason is "interrupted" or "error" by now for an abort, an error
+	// subtype with a message and a success flagged is_error.
+	ordinaryModelEnd := subtype == "success" && (stopReason == "end_turn" || stopReason == "stop_sequence") && !commandTurn
 
 	assistantMessageID := p.takeLastAssistantMessageID()
 	// Drop the per-turn snapshot discriminator + recovery state at the
@@ -151,6 +157,7 @@ func (p *Parser) parseResult(threadID string, raw map[string]json.RawMessage, no
 			Aborted:            aborted,
 			ErrorMessage:       errorMessage,
 			FastMode:           fastMode,
+			OrdinaryModelEnd:   ordinaryModelEnd,
 		},
 		Timestamp: now,
 		Raw:       line,

@@ -600,6 +600,20 @@ type WireTurnCompleteMeta struct {
 	// not turn accounting: triage forwards it to the frontend and does
 	// not persist it.
 	FastMode *FastModeStatus
+	// OrdinaryModelEnd is true when the model finished the turn on its own
+	// with nothing wrong: the provider's own success report, no error, no
+	// abort, and a turn the model ran, not one a provider command ran in
+	// its place (a compaction, a review, a slash command). It is the end
+	// at which the provider runs its turn-end (Stop) hook. False is the
+	// safe reading: an adapter that cannot tell leaves it false.
+	//   - Claude: result subtype success, is_error false, wire stop reason
+	//     end_turn or stop_sequence, and no direct slash command open.
+	//   - Codex: turn status completed with no error, and not the session's
+	//     own compaction or review turn.
+	//   - ACP: prompt stop reason end_turn, no error carried from a steered
+	//     prompt, and not a /compact prompt; the end the adapter makes for
+	//     a spontaneous wake is not one.
+	OrdinaryModelEnd bool
 }
 
 func (*WireTurnCompleteMeta) isTurnCompleteMeta() {}

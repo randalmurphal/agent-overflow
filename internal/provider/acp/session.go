@@ -1957,6 +1957,9 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		OwnUsage:     totalUsage,
 		ErrorMessage: carriedErrMsg,
 		Aborted:      stopReason == "cancelled",
+		// A carried error made stopReason "error". A /compact prompt runs
+		// no model turn of its own.
+		OrdinaryModelEnd: stopReason == "end_turn" && !wasCompact,
 	}
 	if stopReason == "refusal" {
 		meta.ErrorMessage = "provider refused the turn"

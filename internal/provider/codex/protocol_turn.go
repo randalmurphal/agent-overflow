@@ -111,6 +111,9 @@ func classifyTurnCompleted(threadID string, params json.RawMessage, now time.Tim
 			StopReason:   stopReason,
 			Aborted:      aborted,
 			ErrorMessage: errorMsg,
+			// The session clears it for its own compaction and review
+			// turns (takeCompactTurn, handleReviewOuterTurnCompleted).
+			OrdinaryModelEnd: status == "completed" && errorMsg == "",
 		},
 		Failure:   failure,
 		Timestamp: now,
