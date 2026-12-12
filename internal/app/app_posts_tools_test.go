@@ -363,20 +363,43 @@ func TestAPostsReasonIsItsFirstLine(t *testing.T) {
 	}
 }
 
-// A post or quiet end made before the app published its session (Codex
-// can start a turn while its session start is still finishing) is refused
-// as any thread tools call then is: the call is not taken, and nothing is
-// written or shown to the person.
+// An output call that comes before its session is published, from a
+// turn the provider starts during its start, is told no turn is open and
+// to call again, and writes nothing. Every other thread tool, and an
+// output call of a session that is not a posts session, still reads that
+// the session is no longer active.
 func TestAPostBeforeTheSessionIsPublishedIsRefused(t *testing.T) {
 	t.Parallel()
 	app, _, _ := newMCPTestApp(t)
 	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
 	thread, _, endpoint := postsToolsThread(t, app)
-	app.sessionManager().put(thread.ID, session{Token: "the-previous-session", Provider: string(provider.Claude)})
-	for _, name := range threadtools.PostsToolNames {
-		if refused, text := postsToolCall(t, endpoint, name, map[string]any{"text": "early"}, claudeCallMeta("toolu_main")); !refused || !strings.HasPrefix(text, "[thread_session_inactive]") {
-			t.Fatalf("%s before the session was published: refused %v, %s", name, refused, text)
+	const inactive = "[thread_session_inactive] The agent session is no longer active. Resume the conversation before using thread tools."
+	// The registry holds no session of the thread at all, and then the
+	// session the new one replaces.
+	for _, held := range []string{"", "the-previous-session"} {
+		if held == "" {
+			app.sessionManager().take(thread.ID)
+		} else {
+			app.sessionManager().put(thread.ID, session{Token: held, Provider: string(provider.Claude)})
 		}
+		for name, want := range map[string]string{
+			threadtools.ToolPost:  "[post_refused] Nothing was posted: no turn of yours is open right now. If you are in a turn, call this again.",
+			threadtools.ToolQuiet: "[post_refused] The turn was not ended: no turn of yours is open right now. If you are in a turn, call this again.",
+			"thread_status":       inactive,
+		} {
+			if refused, text := postsToolCall(t, endpoint, name, map[string]any{"text": "early"}, claudeCallMeta("toolu_main")); !refused || text != want {
+				t.Fatalf("%s before the session was published (registry holds %q): refused %v, %s", name, held, refused, text)
+			}
+		}
+	}
+	plain, token := remoteMCPThread(t, app, string(provider.Claude))
+	servers, err := app.threadMCPServer().RegisterThread(plain.ID, token, threadMCPAccess{ThreadID: plain.ID, SessionToken: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(plain.ID, session{Token: "the-previous-session", Provider: string(provider.Claude)})
+	if refused, text := postsToolCall(t, servers[threadMCPName].(map[string]any)["url"].(string), threadtools.ToolPost, map[string]any{"text": "early"}, nil); !refused || text != inactive {
+		t.Fatalf("an ordinary session's thread_post before it was published: refused %v, %s", refused, text)
 	}
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {

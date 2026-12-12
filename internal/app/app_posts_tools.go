@@ -28,9 +28,29 @@ import (
 // postRefusedCode is the public code of a refused post or quiet end.
 const postRefusedCode = "post_refused"
 
+// What a refused post and a refused quiet end each open with.
+const (
+	postNothing  = "Nothing was posted"
+	quietNothing = "The turn was not ended"
+)
+
+// postNoTurnRefusal refuses the posts tool named tool when no turn of the
+// caller's session is open to take it.
+func postNoTurnRefusal(tool string) error {
+	nothing := postNothing
+	if tool == threadtools.ToolQuiet {
+		nothing = quietNothing
+	}
+	return noTurnRefusal(nothing)
+}
+
+func noTurnRefusal(nothing string) error {
+	return errorsx.Public(postRefusedCode, nothing+": no turn of yours is open right now. If you are in a turn, call this again.", nil)
+}
+
 // Post writes call into the caller's open posts turn, with its flag change.
 func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, call threadtools.PostCall) error {
-	who, err := t.postsCaller(ctx, caller, "Nothing was posted")
+	who, err := t.postsCaller(ctx, caller, postNothing)
 	if err != nil {
 		return err
 	}
@@ -40,7 +60,7 @@ func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, cal
 	if err != nil {
 		return err
 	}
-	if err := postRefusal(result.Refusal, "Nothing was posted"); err != nil {
+	if err := postRefusal(result.Refusal, postNothing); err != nil {
 		return err
 	}
 	t.app.announceThreadIfChanged(triage.ThreadActionFull, caller.ThreadID, result.FlagChanged)
@@ -58,11 +78,11 @@ func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, cal
 
 // EndTurnQuiet ends the caller's open posts turn showing nothing.
 func (t threadToolsApp) EndTurnQuiet(ctx context.Context, caller threadtools.Caller) error {
-	who, err := t.postsCaller(ctx, caller, "The turn was not ended")
+	who, err := t.postsCaller(ctx, caller, quietNothing)
 	if err != nil {
 		return err
 	}
-	return postRefusal(t.app.triageRouter().EndTurnQuiet(caller.ThreadID, caller.Session, who), "The turn was not ended")
+	return postRefusal(t.app.triageRouter().EndTurnQuiet(caller.ThreadID, caller.Session, who), quietNothing)
 }
 
 // postsCaller is who made caller's call, as its session's provider reads
@@ -73,7 +93,7 @@ func (t threadToolsApp) EndTurnQuiet(ctx context.Context, caller threadtools.Cal
 func (t threadToolsApp) postsCaller(ctx context.Context, caller threadtools.Caller, nothing string) (provider.ToolCaller, error) {
 	live, ok := t.app.sessionManager().get(caller.ThreadID)
 	if !ok || live.Token != caller.Session || live.ToolCaller == nil {
-		return provider.ToolCaller{}, errorsx.Public(postRefusedCode, nothing+": no turn of yours is open right now. If you are in a turn, call this again.", nil)
+		return provider.ToolCaller{}, noTurnRefusal(nothing)
 	}
 	if err := t.app.providerEvents.drainUnless(ctx.Done(), caller.ThreadID); err != nil {
 		return provider.ToolCaller{}, fmt.Errorf("posts: handle %s's queued events: %w", caller.ThreadID, err)
@@ -106,7 +126,7 @@ func postRefusal(refusal triage.PostRefusal, nothing string) error {
 		return errorsx.Public(postRefusedCode, nothing+": Agent Overflow could not confirm this call came from the main assistant. If you are the main assistant, call it again.", nil)
 	case triage.PostNoTurn:
 	}
-	return errorsx.Public(postRefusedCode, nothing+": no turn of yours is open right now. If you are in a turn, call this again.", nil)
+	return noTurnRefusal(nothing)
 }
 
 // postAttention is what call's needs does to the thread's flag: raise it

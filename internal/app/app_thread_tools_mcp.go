@@ -299,6 +299,13 @@ func (a *App) revokeThreadMCP(threadID, token string) {
 func (a *App) callThreadMCP(w http.ResponseWriter, ctx context.Context, req threadmcp.Request, access threadMCPAccess) {
 	live, ok := a.sessionManager().get(access.ThreadID)
 	if !ok || live.Token != access.SessionToken {
+		// A posts session's output call can come before its session is
+		// published (a turn the provider starts during its start), and is
+		// told to call again, as when no turn of it is open.
+		if call, err := threadmcp.DecodeToolCall(req.Params); err == nil && access.Posts && threadtools.IsPostsTool(call.Name) {
+			threadmcp.WriteToolError(w, req.ID, postNoTurnRefusal(call.Name))
+			return
+		}
 		threadmcp.WriteToolError(w, req.ID, errorsx.Public("thread_session_inactive",
 			"The agent session is no longer active. Resume the conversation before using thread tools.", nil))
 		return
