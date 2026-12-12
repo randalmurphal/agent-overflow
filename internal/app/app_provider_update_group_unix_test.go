@@ -35,7 +35,9 @@ func shellUpdateCommand(t *testing.T, script string) providerupdate.Command {
 // ending the run ends that child too, not just the updater.
 func TestProviderUpdateCancellationEndsTheUpdatersChildren(t *testing.T) {
 	t.Parallel()
-	command := shellUpdateCommand(t, "sleep 300 &\necho $! > child.pid\necho installing\nwait\n")
+	// The script prints before it reports its child, so its output is in the
+	// pipe before the test cancels the run.
+	command := shellUpdateCommand(t, "sleep 300 &\necho installing\necho $! > child.pid\nwait\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	type result struct {

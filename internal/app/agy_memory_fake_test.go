@@ -52,6 +52,8 @@ type fakeAgyCall struct {
 	Prompt       string   `json:"prompt"`
 	Messages     []string `json:"messages"`
 	Failures     []string `json:"failures,omitempty"`
+	// Hooks are the commands of the handlers the call ran.
+	Hooks []string `json:"hooks,omitempty"`
 }
 
 // fakeAgyOpen is one session the fake opened.
@@ -369,6 +371,7 @@ func (f *fakeAgy) invoke(conversation, root string, db *sql.DB, text string) ([]
 		return nil, err
 	}
 	for _, h := range handlers {
+		call.Hooks = append(call.Hooks, h.handler.Command)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(h.handler.Timeout)*time.Second)
 		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", h.handler.Command)
 		cmd.Dir = h.folder
