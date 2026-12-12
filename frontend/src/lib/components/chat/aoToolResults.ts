@@ -27,7 +27,6 @@ import {
   WORKFLOW_TOOLS_SERVER,
   TRACKER_TOOLS_SERVER,
   READONLY_TOOLS_SERVER,
-  startsLoop,
   runName,
   shortId,
   threadName,
@@ -523,7 +522,9 @@ export function threadResultView(tool: string, data: string, input: Input, names
   if (!reply) return null;
   switch (tool) {
     case 'thread_remind':
-      return startsLoop(input) ? threadWakeView(reply) : threadAckView(tool, reply, input, names);
+      // The reply says what was registered: a loop answers with its row,
+      // a one-shot reminder with its request.
+      return str(reply, 'kind') === 'loop' ? threadWakeView(reply) : threadAckView(tool, reply, input, names);
     case 'thread_spawn':
     case 'thread_send':
     case 'thread_ask':

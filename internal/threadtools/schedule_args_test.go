@@ -192,6 +192,11 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		{args: `{"after_seconds":60,"every_seconds":60,"label":"l","note":"n"}`, refusal: refused(exactlyOne2)},
 		{args: `{"at":"2026-09-20T09:00:00Z","every_seconds":60,"label":"l","note":"n"}`, refusal: refused(exactlyOne2)},
 		{args: `{"after_seconds":60,"at":"2026-09-20T09:00:00Z","every_seconds":60,"label":"l","note":"n"}`, refusal: refused(exactlyOne3)},
+		// The decoder matches a field's key without case, and presence comes
+		// from that one match.
+		{args: `{"note":"check","AT":"2027-01-01T00:00:00Z","every_seconds":60,"label":"board"}`, refusal: refused(exactlyOne2)},
+		{args: `{"note":"check","AFTER_SECONDS":60}`, want: once(now.Add(time.Minute).UnixMilli(), "check")},
+		{args: `{"note":"check","after_seconds":60,"LABEL":"board"}`, refusal: refused(labelOneShot)},
 		{args: `{"after_seconds":-5,"note":"check"}`, refusal: refused(afterPositive)},
 		{args: `{"at":"tomorrow","note":"check"}`, refusal: refused(atFormat)},
 		{args: `{"at":"2026-09-20T09:00:00","note":"check"}`, refusal: refused(atFormat)},

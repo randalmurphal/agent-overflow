@@ -463,7 +463,8 @@ thread for it; this home stays.
 - thread_remind: wake the thread with a note once, later, or as a loop every
   interval (every_seconds and a label).
 
-thread_status lists them, and thread_cancel with a label stops one.
+thread_status lists them. Use thread_cancel with the token for a one-shot
+reminder or the label for a loop or watch.
 
 A script outside the app can message the assistant's thread:
 

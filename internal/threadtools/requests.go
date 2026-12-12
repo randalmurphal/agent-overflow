@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
+
+	"agent-overflow/internal/mcpargs"
 )
 
 // thread_reply, thread_status, thread_cancel and thread_remind: the four
@@ -375,38 +377,74 @@ func (c *session) cancel(ctx context.Context, raw json.RawMessage) (any, error) 
 	}, nil
 }
 
+// remindArgs holds the schedule fields raw: nil when the call left a field
+// out, `null` when it passed null. The one decode decides which fields the
+// call carried, so presence and value come from the same key matching.
 type remindArgs struct {
-	AfterSeconds *int    `json:"after_seconds"`
-	At           *string `json:"at"`
-	EverySeconds *int    `json:"every_seconds"`
-	Label        *string `json:"label"`
-	Note         string  `json:"note"`
+	AfterSeconds json.RawMessage `json:"after_seconds"`
+	At           json.RawMessage `json:"at"`
+	EverySeconds json.RawMessage `json:"every_seconds"`
+	Label        json.RawMessage `json:"label"`
+	Note         string          `json:"note"`
 }
 
-// scheduleArg is the one decision on an empty schedule argument. A field
-// the call left out is not given; a field it named that holds nothing
-// (null, 0, or text that is blank once trimmed) is refused. named is the
-// fields the call carried, null included; value is the field as decoded,
-// nil for null or absent. Text is returned trimmed.
-func scheduleArg[T int | string](named map[string]json.RawMessage, name string, value *T) (T, bool, error) {
-	var zero T
-	if _, ok := named[name]; !ok {
-		return zero, false, nil
+// scheduleArg is one schedule argument as the call carried it: named when
+// the field was in the call, null included, and held when it holds a
+// value (not 0, not blank once trimmed).
+type scheduleArg struct {
+	name  string
+	named bool
+	held  bool
+	// empty names what the field held instead: "0" or "empty".
+	empty string
+}
+
+// given is the one decision on an empty schedule argument: a field the
+// call left out is not given, and a field it named that holds nothing is
+// refused.
+func (a scheduleArg) given() (bool, error) {
+	if !a.named {
+		return false, nil
 	}
-	if value != nil {
-		given := *value
-		if text, ok := any(given).(string); ok {
-			given = any(trim(text)).(T)
+	if !a.held {
+		return false, invalidf("%s cannot be %s or null; leave it out instead.", a.name, a.empty)
+	}
+	return true, nil
+}
+
+// intArg reads an integer schedule argument, refusing a value of the
+// wrong type with the field named.
+func intArg(name string, raw json.RawMessage) (int, scheduleArg, error) {
+	arg := scheduleArg{name: name, named: raw != nil, empty: "0"}
+	var value *int
+	if raw != nil {
+		if err := mcpargs.DecodeValue(name, raw, &value); err != nil {
+			return 0, arg, publicf(CodeInvalidRequest, "%s", err.Error())
 		}
-		if given != zero {
-			return given, true, nil
+	}
+	if value == nil {
+		return 0, arg, nil
+	}
+	arg.held = *value != 0
+	return *value, arg, nil
+}
+
+// textArg reads a text schedule argument, trimmed, refusing a value of the
+// wrong type with the field named.
+func textArg(name string, raw json.RawMessage) (string, scheduleArg, error) {
+	arg := scheduleArg{name: name, named: raw != nil, empty: "empty"}
+	var value *string
+	if raw != nil {
+		if err := mcpargs.DecodeValue(name, raw, &value); err != nil {
+			return "", arg, publicf(CodeInvalidRequest, "%s", err.Error())
 		}
 	}
-	empty := "0"
-	if _, ok := any(zero).(string); ok {
-		empty = "empty"
+	if value == nil {
+		return "", arg, nil
 	}
-	return zero, false, invalidf("%s cannot be %s or null; leave it out instead.", name, empty)
+	text := trim(*value)
+	arg.held = text != ""
+	return text, arg, nil
 }
 
 // remindSchedule is one thread_remind call as parseRemind reads it: a
@@ -433,21 +471,32 @@ type remindEvery struct {
 }
 
 // parseRemind is the one reading of thread_remind's arguments. It checks
-// the note, then refuses a schedule field that holds nothing, then picks
-// the one schedule, then checks what goes with it. The clock is read for
-// a one-shot only, once its schedule is chosen and before it is parsed.
+// each schedule field's type, then the note, then refuses a schedule field
+// that holds nothing, then picks the one schedule, then checks what goes
+// with it. The clock is read for a one-shot only, once its schedule is
+// chosen and before it is parsed.
 // floor is the shortest every_seconds the session accepts.
 func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remindSchedule, error) {
 	var args remindArgs
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	// decode accepted one object, so this reads the same fields it did.
-	named := map[string]json.RawMessage{}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &named); err != nil {
-			return nil, err
-		}
+	// Every field's type is checked before any value is.
+	afterSeconds, afterArg, err := intArg("after_seconds", args.AfterSeconds)
+	if err != nil {
+		return nil, err
+	}
+	at, atArg, err := textArg("at", args.At)
+	if err != nil {
+		return nil, err
+	}
+	everySeconds, everyArg, err := intArg("every_seconds", args.EverySeconds)
+	if err != nil {
+		return nil, err
+	}
+	label, labelArg, err := textArg("label", args.Label)
+	if err != nil {
+		return nil, err
 	}
 	note := trim(args.Note)
 	if note == "" {
@@ -456,15 +505,15 @@ func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remind
 	if utf8.RuneCountInString(note) > MaxNoteRunes {
 		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
 	}
-	afterSeconds, after, err := scheduleArg(named, "after_seconds", args.AfterSeconds)
+	after, err := afterArg.given()
 	if err != nil {
 		return nil, err
 	}
-	at, atGiven, err := scheduleArg(named, "at", args.At)
+	atGiven, err := atArg.given()
 	if err != nil {
 		return nil, err
 	}
-	everySeconds, every, err := scheduleArg(named, "every_seconds", args.EverySeconds)
+	every, err := everyArg.given()
 	if err != nil {
 		return nil, err
 	}
@@ -472,9 +521,9 @@ func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remind
 		return nil, invalidf("Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed %d.", count)
 	}
 	if every {
-		return parseRemindEvery(args.Label, note, everySeconds, floor)
+		return parseRemindEvery(label, note, everySeconds, floor)
 	}
-	if _, ok := named["label"]; ok {
+	if labelArg.named {
 		return nil, invalidf("label names a loop and goes with every_seconds; a one-shot reminder is stopped by its token.")
 	}
 	reminder := remindOnce{note: note, now: clock()}
@@ -495,11 +544,7 @@ func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remind
 
 // parseRemindEvery checks what goes with every_seconds: the label that
 // names the loop, then the interval.
-func parseRemindEvery(rawLabel *string, note string, everySeconds, floor int) (remindEvery, error) {
-	var label string
-	if rawLabel != nil {
-		label = trim(*rawLabel)
-	}
+func parseRemindEvery(label, note string, everySeconds, floor int) (remindEvery, error) {
 	if label == "" {
 		return remindEvery{}, invalidf("label is required with every_seconds: it names the loop in thread_status and thread_cancel.")
 	}
