@@ -351,7 +351,7 @@ func (e *Engine) loop() {
 			}
 			command.reply <- e.commandResponse(err)
 		case startCommand:
-			err = e.startNewItem(command.item, command.resolved)
+			err = e.startNewItem(command.item, command.resolved, false)
 			if command.waitForStarts {
 				command.reply <- e.itemCommandResponse(command.item.ID, err)
 			} else {

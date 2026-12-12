@@ -186,7 +186,7 @@ func (e *Engine) invokeCall(item *runtimeItem, invocation callInvocation, plan c
 	// wrote it with these same args), so a crash between the two leaves an
 	// attempt with no child — which rebuild re-invokes. The reverse order would
 	// leave a child whose parent has no record of calling it.
-	return "", e.startNewItem(child, &plan.resolved)
+	return "", e.startNewItem(child, &plan.resolved, true)
 }
 
 // refreshWorkspace re-reads the workspace columns the runner owns. The engine

@@ -1074,21 +1074,17 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 		goal = strings.TrimSpace(resolved.Workflow.Name)
 	}
 	baseBranch := strings.TrimSpace(input.BaseBranch)
-	// The start's identity is resolved from this computer's own state only:
-	// the computer against its pairings, each profile against the roster.
-	// What a profile runs is a catalog read that can reach another computer,
-	// so it happens only once the start is known to be new: a phase replaying
-	// its start finds its run while that computer is offline, and after a
-	// family gained a newer model.
+	// The start's identity is the request as this computer reads it alone:
+	// the computer resolved against its pairings, and the profile names as
+	// asked. Everything else a profile needs, the roster entry and the model
+	// it runs, is read only once the start is known to be new, so a phase
+	// replaying its start finds its run after the roster or a family changed
+	// and while the computer a profile resolves on is offline.
 	var choices workflowStartChoices
 	if choices.Computer, err = a.resolveWorkflowStartComputer(ctx, input.Computer); err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
-	profileChoices, err := a.chooseWorkflowProfiles(ctx, resolved.Workflow, input.Profiles)
-	if err != nil {
-		return WorkflowAgentStartResult{}, err
-	}
-	hash, err := effectPayloadHash(workflowStartEffectArgs(resolved, goal, seedValues, baseBranch, input.StepMode, choices.Computer, profileChoices))
+	hash, err := effectPayloadHash(workflowStartEffectArgs(resolved, goal, seedValues, baseBranch, input.StepMode, choices.Computer, input.Profiles))
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
@@ -1103,6 +1099,16 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 		}, nil
 	}
 
+	// Profiles are resolved before admission: the catalog read can wait on
+	// another computer, and an admission holds off the thread's Stop and
+	// archive for as long as it lasts.
+	profileChoices, err := a.chooseWorkflowProfiles(ctx, resolved.Workflow, input.Profiles)
+	if err != nil {
+		return WorkflowAgentStartResult{}, err
+	}
+	if choices.ModelOverrides, err = a.resolveWorkflowProfiles(ctx, scope.ThreadID, choices.Computer, profileChoices); err != nil {
+		return WorkflowAgentStartResult{}, err
+	}
 	// Admitted from the start to the binding, so a rest of the thread finds
 	// the run reporting to it.
 	done, err := a.admitWork(scope.ThreadID, scope.Session)
@@ -1110,9 +1116,6 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 		return WorkflowAgentStartResult{}, err
 	}
 	defer done()
-	if choices.ModelOverrides, err = a.resolveWorkflowProfiles(ctx, scope.ThreadID, choices.Computer, profileChoices); err != nil {
-		return WorkflowAgentStartResult{}, err
-	}
 	sourceRef := ""
 	if scope.IsPhase() {
 		sourceRef = phaseSourceRef(scope, hash)
@@ -1152,15 +1155,15 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 }
 
 // workflowStartEffectArgs is what a run start's effect hash covers. The
-// choices enter it as this computer resolves them without asking another:
-// the computer's ID, so naming it by name or by ID is one start, and each
-// target's profile by its roster name, so case does not matter. The models a
-// profile resolves to are not part of it: they are a catalog's answer, which
-// changes as a family gains a model and cannot be read while a computer is
-// offline, and a replay must find its run either way. Each choice key is
+// choices enter it as this computer reads the request alone: the computer's
+// ID, so naming it by name or by ID is one start, and each target's profile
+// name as asked, trimmed and lowercased, as the roster matches it. Neither
+// the roster entry nor the model it resolves to is part of it: a roster edit
+// or a family gaining a model must not make a replay a new start, and a
+// catalog cannot be read while its computer is offline. Each choice key is
 // present only when set, so a start without them hashes as it always has and
 // a phase re-entered across an upgrade still finds the run it started.
-func workflowStartEffectArgs(resolved def.ResolvedWorkflow, goal string, seeds map[string]any, baseBranch string, stepMode bool, computer string, profiles []workflowProfileChoice) map[string]any {
+func workflowStartEffectArgs(resolved def.ResolvedWorkflow, goal string, seeds map[string]any, baseBranch string, stepMode bool, computer string, profiles map[string]string) map[string]any {
 	args := map[string]any{
 		"workflow": resolved.Workflow.ID, "scope": string(resolved.Scope), "goal": goal,
 		"seeds": seeds, "baseBranch": baseBranch, "stepMode": stepMode,
@@ -1170,8 +1173,8 @@ func workflowStartEffectArgs(resolved def.ResolvedWorkflow, goal string, seeds m
 	}
 	if len(profiles) > 0 {
 		names := make(map[string]string, len(profiles))
-		for _, choice := range profiles {
-			names[choice.target] = choice.profile.Name
+		for target, name := range profiles {
+			names[target] = strings.ToLower(strings.TrimSpace(name))
 		}
 		args["profiles"] = names
 	}

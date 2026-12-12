@@ -103,11 +103,12 @@ work before sending it again.
   and `profiles` are described under intake in
   [workflows-system.md](workflows-system.md#8-intake-creating-and-starting-runs).
   A phase's repeated start with the same arguments returns the first run with
-  `skipped: true`. The computer's ID and each target's profile name are part
-  of that identity, so a computer named by its name and by its ID is one
-  start; the models a profile resolves to are not, so a replay finds its run
-  after a family gains a model or while the computer it resolves on is
-  offline. Every argument,
+  `skipped: true`. The computer's ID and each target's profile name as asked
+  (case and surrounding space ignored) are part of that identity, so a
+  computer named by its name and by its ID is one start; the roster entry and
+  the models a profile resolves to are not, so a replay finds its run after
+  the roster changes, after a family gains a model, or while the computer it
+  resolves on is offline. Every argument,
   `wait_seconds` included, is checked before the run starts; once it has
   started the answer always carries `start`, and a run that cannot be read
   back afterwards answers `outcome: "unknown"` with `readError` rather than an

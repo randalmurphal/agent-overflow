@@ -514,6 +514,12 @@ func TestBudgetOnACalledRunIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "parent linkage is set by the call path") {
 		t.Fatalf("externally admitted linkage = %v", err)
 	}
+	// A definition the starter resolved does not make an intake start a call.
+	resolved := ResolvedDefinition{Workflow: childWorkflow("child")}
+	err = h.engine.StartItemDetachedStarts(child, &resolved)
+	if err == nil || !strings.Contains(err.Error(), "parent linkage is set by the call path") {
+		t.Fatalf("externally admitted linkage with a resolved definition = %v", err)
+	}
 }
 
 func TestCancelTearsDownTheChildSubtreeFirst(t *testing.T) {

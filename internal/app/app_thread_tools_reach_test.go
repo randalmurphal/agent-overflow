@@ -585,10 +585,32 @@ type peerFaults struct {
 	// closed, after telling resolveHeld.
 	resolveHold atomic.Pointer[chan struct{}]
 	resolveHeld chan struct{}
+	// queryGate, when set, holds every forwarded query (ThreadToolQuery)
+	// until its release closes, after closing its held once.
+	queryGate atomic.Pointer[peerGate]
+}
+
+// peerGate holds a destination's calls: held closes when the first arrives,
+// and every call waits for release.
+type peerGate struct {
+	held, release chan struct{}
+	once          sync.Once
+}
+
+func newPeerGate() *peerGate {
+	return &peerGate{held: make(chan struct{}), release: make(chan struct{})}
 }
 
 func (p *peerFaults) ThreadToolQuery(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
 	defer p.endWatch(call)
+	if gate := p.queryGate.Load(); gate != nil {
+		gate.once.Do(func() { close(gate.held) })
+		select {
+		case <-gate.release:
+		case <-ctx.Done():
+			return ThreadPeerReply{}, ctx.Err()
+		}
+	}
 	return p.App.ThreadToolQuery(ctx, call)
 }
 

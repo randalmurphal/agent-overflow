@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/claudecatalog"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
@@ -23,8 +25,15 @@ import (
 // parallel: the probe catalog is process-wide.
 func choicesPair(t *testing.T) *reachPair {
 	t.Helper()
+	return choicesPairServedBy(t, func(t *testing.T, app *App) *pairedBackend { return servePairedApp(t, app) })
+}
+
+// choicesPairServedBy is choicesPair with the paired computer's listener
+// built by the caller, as newReachPairServedBy takes it.
+func choicesPairServedBy(t *testing.T, serve func(*testing.T, *App) *pairedBackend) *reachPair {
+	t.Helper()
 	remotetest.Require(t)
-	pair := newReachPair(t)
+	pair := newReachPairServedBy(t, serve)
 	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
 	installMockClaudeTurns(t, pair.source, [][]string{{mockClaudeInitLine}})
 	listing := func(model string) []claude.WireModel {
@@ -145,21 +154,7 @@ func TestRunStartProfilesResolveOnTheComputerTheTurnRunsOn(t *testing.T) {
 // process-wide.
 func TestAPhaseReplayFindsItsRunWhileThePairedComputerIsOffline(t *testing.T) {
 	pair := choicesPair(t)
-	configRoot := t.TempDir()
-	dir := filepath.Join(configRoot, "workflows")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	placed := strings.Replace(choicesWorkflow(false), "    access: read-only", "    access: read-only\n    computer: "+pair.computer, 1)
-	if err := os.WriteFile(filepath.Join(dir, "tool-flow.yaml"), []byte("id: tool-flow\nname: Tool flow\nphases:"+placed+"\ncleanup: manual\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture := &toolWorkflowFixture{
-		app: pair.source, configRoot: configRoot,
-		project: mustReloadProject(t, pair.source.store, testutil.EnsureProject(t, pair.source.store, t.TempDir()).ID),
-	}
-	writeReviewPrompt(t, fixture, "Review the change.")
-	fixture.writeProfile(t, map[string][]string{"verify": {filepath.Join(t.TempDir(), "missing-check")}}, nil, "")
+	fixture := placedReviewFixture(t, pair)
 
 	scope := phaseScope(fixture, "caller-item", def.GrantStartRun)
 	scope.ThreadID = pair.caller.ID
@@ -187,4 +182,93 @@ func TestAPhaseReplayFindsItsRunWhileThePairedComputerIsOffline(t *testing.T) {
 	if _, err := pair.source.workflowAgentStartRun(ctx, input); err == nil {
 		t.Fatal("a new start resolved a profile on a computer that is offline")
 	}
+}
+
+// A Stop of the calling thread does not wait for a profile resolving on a
+// slow paired computer, and the start that was waiting starts nothing once
+// that computer answers: its session ended. Not parallel: the probe catalog
+// is process-wide.
+func TestAStopDoesNotWaitForAProfileResolvingOnASlowComputer(t *testing.T) {
+	var faults *peerFaults
+	pair := choicesPairServedBy(t, func(t *testing.T, app *App) *pairedBackend {
+		wire, served := serveFaultyApp(t, app)
+		faults = served
+		return wire
+	})
+	fixture := placedReviewFixture(t, pair)
+	if err := pair.source.startSessionTakingLock(context.Background(), pair.caller.ID); err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	live, ok := pair.source.sessionManager().get(pair.caller.ID)
+	if !ok {
+		t.Fatal("the caller has no session")
+	}
+	gate := newPeerGate()
+	faults.queryGate.Store(gate)
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(gate.release)
+		}
+	}
+	t.Cleanup(release)
+
+	scope := interactiveScope(fixture, pair.caller.ID)
+	scope.Session = live.Token
+	started := make(chan error, 1)
+	go func() {
+		_, err := pair.source.workflowAgentStartRun(transport.WithCallerScope(context.Background(), scope),
+			WorkflowAgentStartInput{WorkflowID: "tool-flow", Goal: "slow profile", Profiles: map[string]string{"review": "Opus"}})
+		started <- err
+	}()
+	awaitClosed(t, gate.held, "the profile's catalog read reaching the paired computer")
+
+	stopped := make(chan struct{})
+	go func() {
+		var stop ThreadAgentStop
+		pair.source.restThreadHere(context.Background(), pair.caller.ID, userRestStop(), map[string]bool{}, &stop)
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(15 * time.Second):
+		release()
+		t.Fatal("the Stop waited for a catalog read on another computer")
+	}
+	release()
+	select {
+	case err := <-started:
+		if err == nil {
+			t.Fatal("the start waiting on the catalog read started a run after its session ended")
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the start never returned after the paired computer answered")
+	}
+	if runs, err := pair.source.store.ListWorkItems(store.WorkItemListFilter{}); err != nil || len(runs) != 0 {
+		t.Fatalf("runs after the stopped start = %d, %v; want none", len(runs), err)
+	}
+}
+
+// placedReviewFixture installs, on the pair's calling computer, the choices
+// workflow with its review turn placed on the paired computer, a check
+// binding that parks the run at its first phase, and a started engine.
+func placedReviewFixture(t *testing.T, pair *reachPair) *toolWorkflowFixture {
+	t.Helper()
+	configRoot := t.TempDir()
+	dir := filepath.Join(configRoot, "workflows")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	placed := strings.Replace(choicesWorkflow(false), "    access: read-only", "    access: read-only\n    computer: "+pair.computer, 1)
+	if err := os.WriteFile(filepath.Join(dir, "tool-flow.yaml"), []byte("id: tool-flow\nname: Tool flow\nphases:"+placed+"\ncleanup: manual\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := &toolWorkflowFixture{
+		app: pair.source, configRoot: configRoot,
+		project: mustReloadProject(t, pair.source.store, testutil.EnsureProject(t, pair.source.store, t.TempDir()).ID),
+	}
+	writeReviewPrompt(t, fixture, "Review the change.")
+	fixture.writeProfile(t, map[string][]string{"verify": {filepath.Join(t.TempDir(), "missing-check")}}, nil, "")
+	return fixture
 }
