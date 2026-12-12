@@ -102,34 +102,45 @@ func (c *session) loop(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	label, err := wakeLabel(args.Label)
-	if err != nil {
-		return nil, err
-	}
 	if args.Stop {
+		label, err := wakeLabel(args.Label)
+		if err != nil {
+			return nil, err
+		}
 		if args.Note != "" || args.EverySeconds != 0 {
 			return nil, invalidf("stop takes only the label.")
 		}
 		return c.stopWake(ctx, label, KindLoop)
 	}
-	note := trim(args.Note)
+	return c.registerLoop(ctx, args.Label, args.Note, args.EverySeconds)
+}
+
+// registerLoop is the one registration of a repeating wake: it checks the
+// label, the note and the interval, in that order, registers the loop with
+// the app and says when it fires.
+func (c *session) registerLoop(ctx context.Context, rawLabel, rawNote string, everySeconds int) (any, error) {
+	label, err := wakeLabel(rawLabel)
+	if err != nil {
+		return nil, err
+	}
+	note := trim(rawNote)
 	if note == "" {
 		return nil, invalidf("note is required: it is what each fire tells you.")
 	}
 	if utf8.RuneCountInString(note) > MaxNoteRunes {
 		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
 	}
-	if err := checkInterval(args.EverySeconds, c.wakeFloor, true); err != nil {
+	if err := checkInterval(everySeconds, c.wakeFloor, true); err != nil {
 		return nil, err
 	}
-	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: label, Note: note, EverySeconds: args.EverySeconds})
+	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: label, Note: note, EverySeconds: everySeconds})
 	if err != nil {
 		return nil, err
 	}
 	state = state.stamped()
 	return wakeResult{WakeState: state, Note: fmt.Sprintf(
 		"Loop %q fires next at %s and every %d seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label %q or thread_loop stop.",
-		label, state.NextFire, args.EverySeconds, label)}, nil
+		label, state.NextFire, everySeconds, label)}, nil
 }
 
 func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
