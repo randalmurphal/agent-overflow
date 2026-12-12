@@ -118,16 +118,9 @@ func (a *App) moveSessionForAccessLocked(thread store.Thread) error {
 	if !ok || !sessionMustMoveForAccess(live.Provider, live.LaunchOptions.RuntimeMode, mode) {
 		return nil
 	}
-	if err := a.providerEvents.drain(thread.ID); err != nil {
-		return fmt.Errorf("move the session for its access mode: its provider events are still being handled: %w", err)
-	}
-	if (live.Liveness != nil && live.Liveness.ActiveTurns.Load() > 0) ||
-		(a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(thread.ID)) {
-		return nil
-	}
-	if awaiting, err := a.userMessageAwaitingStart(thread.ID); err != nil {
+	if quiet, err := a.threadQuietForSessionMove(thread.ID, live); err != nil {
 		return fmt.Errorf("move the session for its access mode: %w", err)
-	} else if awaiting {
+	} else if !quiet {
 		return nil
 	}
 	if err := a.reconnectSessionPreservingQueueLocked(a.lifeCtx(), thread.ID); err != nil {
@@ -137,4 +130,22 @@ func (a *App) moveSessionForAccessLocked(thread store.Thread) error {
 		return errors.New("the session did not move for its access mode; retry after its reconnect finishes")
 	}
 	return nil
+}
+
+// threadQuietForSessionMove reports whether threadID, its provider events
+// handled, has no turn or round open on live and no prompt written and
+// waiting for its turn row: a session restart would cut nothing.
+func (a *App) threadQuietForSessionMove(threadID string, live session) (bool, error) {
+	if err := a.providerEvents.drain(threadID); err != nil {
+		return false, fmt.Errorf("its provider events are still being handled: %w", err)
+	}
+	if (live.Liveness != nil && live.Liveness.ActiveTurns.Load() > 0) ||
+		(a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(threadID)) {
+		return false, nil
+	}
+	awaiting, err := a.userMessageAwaitingStart(threadID)
+	if err != nil {
+		return false, err
+	}
+	return !awaiting, nil
 }

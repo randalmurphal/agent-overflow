@@ -1149,8 +1149,10 @@ func TestAgyFallbackAfterTheTurnEndsRunsUnrestricted(t *testing.T) {
 			if item.Kind != "user_text" || !strings.Contains(item.Summary, "after the turn") {
 				continue
 			}
-			turns, err := f.app.store.ListRecentTurns(threadID, 1)
-			return err == nil && len(turns) == 1 && turns[0].TurnIndex == item.TurnIndex && turns[0].CompletedAt != nil
+			// Its own turn: the message queued in the window may follow in
+			// a later one.
+			turn, found, err := f.app.store.GetTurnByThreadIndex(threadID, item.TurnIndex)
+			return err == nil && found && turn.CompletedAt != nil
 		}
 		return false
 	})
@@ -1368,5 +1370,83 @@ func TestAgyPublishedSiblingSendsNothingToABreachedProcess(t *testing.T) {
 	waitfor.Until(t, "the sweep to stop the sibling", func() bool { return f.liveToken(sibling) == "" })
 	if next := f.send(t, sibling, "again", ""); next == first || !f.gated(t, next) {
 		t.Fatalf("the sibling's next message ran on %s at %q, want a new gated process", next, f.launches(t)[next])
+	}
+}
+
+// A flush refused twice for a session that must move, the second time after
+// its move waited for a prompt awaiting its turn row that never ran, is sent
+// once the thread is quiet: the requeued batch is not left for a turn
+// boundary that already passed.
+func TestAgyFallbackRefusedTwiceIsStillSent(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	ctx := context.Background()
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	var released atomic.Bool
+	turnEnded := make(chan struct{})
+	var endOnce sync.Once
+	f.app.providerEventHandleForTest = func(id string, evt provider.ProviderEvent) {
+		if id == threadID && released.Load() && evt.Kind == provider.EventTurnComplete && evt.ParentToolUseID == "" {
+			endOnce.Do(func() { close(turnEnded) })
+		}
+	}
+	stepBudget := waitfor.StepBudget(t)
+	var steers atomic.Int32
+	var armed atomic.Bool
+	f.app.flushSteerForTest = func(id string) {
+		if id != threadID || !armed.Load() {
+			return
+		}
+		switch steers.Add(1) {
+		case 1:
+			// A prompt awaiting its turn row keeps the retry's move waiting.
+			next, err := f.app.store.NextTurnIndex(threadID)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			f.app.triageRouter().RegisterPendingSendWithExpectation(threadID, "awaiting-row", next+1, triage.PendingSendExpectation{})
+			released.Store(true)
+			if err := os.WriteFile(f.release, nil, 0o600); err != nil {
+				t.Error(err)
+				return
+			}
+			budget, err := stepBudget()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			select {
+			case <-turnEnded:
+			case <-time.After(budget):
+				t.Error("the read-only turn did not end before the steer")
+			}
+		case 2:
+			// It never runs: nothing more ends a turn on this thread.
+			f.app.triageRouter().ClearPendingSendForFailure(threadID, "awaiting-row")
+		}
+	}
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	f.send(t, threadID, "hello", "")
+	if _, err := f.app.SendMessageWithOptions(ctx, threadID, "please wait", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the read-only turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	if _, err := f.app.UpdateThreadRuntimeMode(ctx, threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	if _, err := f.app.sendMessageWithOptions(ctx, threadID, "refused twice", sendMessageOptions{SendID: uuid.NewString(), Admission: admitQueueing}); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the message to reach agy", func() bool { return len(f.promptPIDs(t, "refused twice")) > 0 })
+	if n := steers.Load(); n < 2 {
+		t.Fatalf("the dispatch steered %d times, want the refused attempt and its retry", n)
+	}
+	if pids := f.promptPIDs(t, "refused twice"); len(pids) != 1 || f.gated(t, pids[0]) {
+		t.Fatalf("the message was read by %v (launches %v), want once by an unrestricted process", pids, f.launches(t))
 	}
 }

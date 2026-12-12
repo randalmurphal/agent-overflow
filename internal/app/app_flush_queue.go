@@ -1181,7 +1181,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			// the session must move for the thread's access. The group goes
 			// again now, from its commit, ahead of anything queued since:
 			// that attempt moves the session first. A second refusal
-			// requeues it for the next turn boundary.
+			// requeues it (kickMovedFlush).
 			retried = true
 			releaseSettle()
 			groups[i] = requeue
@@ -1269,6 +1269,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			releaseSettle()
 			a.noteFlushDispatchGroupSettled(threadID, back)
 			a.emitQueueStateChanged(threadID)
+			if errors.Is(err, errFlushSessionMustMove) {
+				a.kickMovedFlush(threadID)
+			}
 			return
 		}
 		if !flushedEmitted {
@@ -1544,6 +1547,27 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 		ids = append(ids, item.ID)
 	}
 	return strings.Join(ids, " ")
+}
+
+// kickMovedFlush sends again a batch requeued a second time because its
+// session must move: the session's move waited for work in flight. That
+// work's end is a turn boundary that drains the queue, unless it ended
+// before the batch was back, so a thread already quiet now is flushed here.
+// The check follows the requeue, so a boundary either finds the batch or
+// came first and leaves the thread quiet for this check.
+func (a *App) kickMovedFlush(threadID string) {
+	live, ok := a.sessionManager().get(threadID)
+	if !ok {
+		return
+	}
+	quiet, err := a.threadQuietForSessionMove(threadID, live)
+	if err != nil {
+		log.Printf("flush dispatch: thread=%s: a batch waiting for its session to move: %v", threadID, err)
+		return
+	}
+	if quiet {
+		a.triageRouter().FlushQueuedItems(threadID)
+	}
 }
 
 // errFlushSessionMustMove is a flush whose turn ended before the steer and

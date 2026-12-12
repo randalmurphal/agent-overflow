@@ -29,6 +29,13 @@ func agyReadOnlyCrossing(providerName string, from, to provider.RuntimeMode) boo
 	return readOnlyAgySession(providerName, from) != readOnlyAgySession(providerName, to)
 }
 
+// agySessionMustStopForReadOnly reports whether threadID's live session is
+// an agy session that mode moves onto a read-only process.
+func (a *App) agySessionMustStopForReadOnly(threadID string, mode provider.RuntimeMode) bool {
+	live, ok := a.sessionManager().get(threadID)
+	return ok && mode == provider.RuntimeReadOnly && agyReadOnlyCrossing(live.Provider, live.LaunchOptions.RuntimeMode, mode)
+}
+
 // stopAgySessionForReadOnly stops threadID's live agy session when its
 // access is about to become read-only, so nothing sent after the change runs
 // on the unrestricted process: the next send starts a read-only session.
@@ -36,8 +43,7 @@ func agyReadOnlyCrossing(providerName string, from, to provider.RuntimeMode) boo
 // restart nobody asked for. Caller holds the thread action lock, which every
 // send takes.
 func (a *App) stopAgySessionForReadOnly(threadID string, mode provider.RuntimeMode) error {
-	live, ok := a.sessionManager().get(threadID)
-	if !ok || mode != provider.RuntimeReadOnly || !agyReadOnlyCrossing(live.Provider, live.LaunchOptions.RuntimeMode, mode) {
+	if !a.agySessionMustStopForReadOnly(threadID, mode) {
 		return nil
 	}
 	if err := a.stopSessionForRestart(threadID); err != nil {

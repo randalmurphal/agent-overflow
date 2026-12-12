@@ -581,17 +581,29 @@ func (a *App) UpdateThreadModelSelection(ctx context.Context, threadID string, p
 		}
 		return a.noteAccessNarrowing(threadID, from, to)
 	})
-	// The stop's teardown takes the mutation lock for the queue.
-	unlock()
 	if err != nil {
+		unlock()
 		return store.Thread{}, err
 	}
-	if err := a.stopAgySessionForReadOnly(threadID, provider.NormalizeRuntimeMode(update.Thread.RuntimeMode)); err != nil {
-		// The session left the registry before its teardown failed, so no
-		// send reaches it; the failed cleanup is the thread's to show.
-		log.Printf("thread %s: model selection: %v", threadID, err)
-		a.emitErrorToThread(threadID, "The model changed and this conversation is now read-only, but its previous agy session did not stop cleanly: "+err.Error())
+	if mode := provider.NormalizeRuntimeMode(update.Thread.RuntimeMode); a.agySessionMustStopForReadOnly(threadID, mode) {
+		// The stop's teardown takes the mutation lock for the queue. Nothing
+		// has reconciled the new selection yet, so no follow of it can land
+		// before the lock is taken again.
+		unlock()
+		if err := a.stopAgySessionForReadOnly(threadID, mode); err != nil {
+			// The session left the registry before its teardown failed, so
+			// no send reaches it; the failed cleanup is the thread's to show.
+			log.Printf("thread %s: model selection: %v", threadID, err)
+			a.emitErrorToThread(threadID, "The model changed and this conversation is now read-only, but its previous agy session did not stop cleanly: "+err.Error())
+		}
+		if unlock, err = a.threadApplication().LockMutable(a.lifeCtx(), threadID); err != nil {
+			return store.Thread{}, err
+		}
 	}
+	// Under the mutation lock: a follow of a mode the session changes on its
+	// own takes it too, so it lands after this switch's broadcast and
+	// notices (applyClaudePermissionMode).
+	defer unlock()
 	return a.finishThreadModelUpdate(update)
 }
 
