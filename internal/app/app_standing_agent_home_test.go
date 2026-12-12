@@ -87,7 +87,7 @@ func TestCodexDeveloperInstructionsCarryTheHomeBlock(t *testing.T) {
 	f := newThreadToolsFixture(t)
 	thread := f.thread(t, "agent")
 	row := testAssistant(t, f.app, thread.ID)
-	agent, err := f.app.readStandingAgentSession(thread)
+	agent, err := f.app.readStandingAgentSession(thread, false)
 	block := agent.Block
 	if err != nil || !strings.HasPrefix(block, standingAgentIdentity(thread.Title, thread.ID, row.Home)) {
 		t.Fatalf("readStandingAgentSession = %+v, %v", agent, err)

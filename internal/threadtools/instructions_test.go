@@ -87,10 +87,9 @@ func TestInstructionsOnlyNameThingsThatExist(t *testing.T) {
 	}
 }
 
-// A posts session's Scheduling paragraph ends with what an unattended turn
-// does when nothing needs the user; any other session's names no way to
-// reach the user from one, since it has none.
-func TestOnlyAPostsSessionIsToldToEndAnUnattendedTurnQuiet(t *testing.T) {
+// A posts session's Scheduling paragraph says that loop and watch turns
+// run unattended; any other session's says nothing of them.
+func TestOnlyAPostsSessionIsToldLoopTurnsRunUnattended(t *testing.T) {
 	for _, assistantsOff := range []bool{false, true} {
 		want := instructionsUnattendedPosts
 		if assistantsOff {

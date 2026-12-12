@@ -33,8 +33,8 @@ import (
 
 // postsReminder is what a posts turn that ends without a post or a quiet
 // end is told, once.
-const postsReminder = "[Agent Overflow] You ended this turn without thread_post or thread_quiet. " +
-	"The user sees nothing else. Post what they need, or call thread_quiet."
+const postsReminder = "[Agent Overflow] Call thread_post with what the user needs, or thread_quiet if they need nothing. " +
+	"Ending without either will flag the thread."
 
 // postsOn reports whether this app admits posts sessions. Only tests turn
 // it on (postsSessionsOn); postsAdmission and the agy process hooks

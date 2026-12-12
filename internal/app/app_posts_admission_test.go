@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
@@ -114,6 +115,35 @@ func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
 			marks := postsMarks(t, f.app, thread.ID)
 			if marks["user_text"] != tc.want || marks["assistant_text"] != tc.want {
 				t.Fatalf("rows marked by kind = %v, want marked %v", marks, tc.want)
+			}
+		})
+	}
+}
+
+// An assistant's session block ends with the posts bullet exactly when the
+// session is a posts session: the admission the start decided, not the
+// thread's record alone.
+func TestOnlyAPostsSessionsBlockCarriesThePostsBullet(t *testing.T) {
+	t.Parallel()
+	for _, posts := range []bool{true, false} {
+		t.Run(map[bool]string{true: "posts session", false: "thread tools switched off"}[posts], func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			f.app.postsSessionsOn = true
+			target, _ := f.assistantTarget(t, "Helper.")
+			record := filepath.Join(t.TempDir(), "argv.txt")
+			if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": writeArgvRecordingClaude(t, record), "threadToolsEnabled": posts}); err != nil {
+				t.Fatalf("settings: %v", err)
+			}
+			started := claudeStarted(f.app, target.ID, record)(t)
+			if !strings.Contains(started.block, "## How you work") {
+				t.Fatalf("the session carries no home block: %q", started.block)
+			}
+			if got := strings.Contains(started.block, agenthome.PostsInstructions); got != posts {
+				t.Fatalf("the block carries the posts bullet = %v, want %v:\n%s", got, posts, started.block)
+			}
+			if strings.Contains(started.block, "thread_attention") {
+				t.Fatalf("the block names the retired flag tool:\n%s", started.block)
 			}
 		})
 	}

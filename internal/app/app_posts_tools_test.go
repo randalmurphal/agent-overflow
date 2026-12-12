@@ -181,10 +181,10 @@ func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 		meta map[string]any
 		want string
 	}{
-		"a subagent's call": {claudeCallMeta("toolu_sub"), "Only the main assistant can post or end the turn quiet. Report this to the assistant instead."},
-		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "Nothing was posted: Agent Overflow could not confirm this call came from the main assistant. If you are the main assistant, call it again."},
-		"no caller":         {nil, "Nothing was posted: this call does not say who made it, so it cannot be accepted. The user has been told."},
-		"another caller":    {map[string]any{"progressToken": 1}, "Nothing was posted: this call does not say who made it, so it cannot be accepted. The user has been told."},
+		"a subagent's call": {claudeCallMeta("toolu_sub"), "Subagents cannot post or end quietly. Report your findings to the main assistant."},
+		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "Nothing was posted. Caller unconfirmed. Main assistant, retry this call. Subagents, report back instead."},
+		"no caller":         {nil, "Nothing was posted. Caller identity missing. Do not retry. The user was warned."},
+		"another caller":    {map[string]any{"progressToken": 1}, "Nothing was posted. Caller identity missing. Do not retry. The user was warned."},
 	} {
 		refused, text := postsToolCall(t, endpoint, threadtools.ToolPost, map[string]any{"text": "x"}, tc.meta)
 		if !refused || text != "["+postRefusedCode+"] "+tc.want {
@@ -212,9 +212,9 @@ func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 		meta map[string]any
 		want string
 	}{
-		"a subagent's call": {claudeCallMeta("toolu_sub"), "Only the main assistant can post or end the turn quiet. Report this to the assistant instead."},
-		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "The turn was not ended: Agent Overflow could not confirm this call came from the main assistant. If you are the main assistant, call it again."},
-		"no caller":         {nil, "The turn was not ended: this call does not say who made it, so it cannot be accepted. The user has been told."},
+		"a subagent's call": {claudeCallMeta("toolu_sub"), "Subagents cannot post or end quietly. Report your findings to the main assistant."},
+		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "The turn was not ended. Caller unconfirmed. Main assistant, retry this call. Subagents, report back instead."},
+		"no caller":         {nil, "The turn was not ended. Caller identity missing. Do not retry. The user was warned."},
 	} {
 		if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, tc.meta); !refused || text != "["+postRefusedCode+"] "+tc.want {
 			t.Errorf("quiet, %s: refused %v, %s", name, refused, text)
@@ -394,8 +394,8 @@ func TestAPostBeforeTheSessionIsPublishedIsRefused(t *testing.T) {
 			app.sessionManager().put(thread.ID, session{Token: held, Provider: string(provider.Claude)})
 		}
 		for name, want := range map[string]string{
-			threadtools.ToolPost:  "[post_refused] Nothing was posted: no turn of yours is open right now. If you are in a turn, call this again.",
-			threadtools.ToolQuiet: "[post_refused] The turn was not ended: no turn of yours is open right now. If you are in a turn, call this again.",
+			threadtools.ToolPost:  "[post_refused] Nothing was posted. No open turn. Retry only if you're the main assistant still in this turn.",
+			threadtools.ToolQuiet: "[post_refused] The turn was not ended. No open turn. Retry only if you're the main assistant still in this turn.",
 			"thread_status":       inactive,
 		} {
 			if refused, text := postsToolCall(t, endpoint, name, map[string]any{"text": "early"}, claudeCallMeta("toolu_main")); !refused || text != want {
@@ -635,8 +635,8 @@ func TestADeferredSoftCloseReachesNoTurnObserver(t *testing.T) {
 // refused; the main agent's post is taken.
 func TestCodexAndAgyOutputCallsArePlacedByTheirMeta(t *testing.T) {
 	t.Parallel()
-	notMain := "Only the main assistant can post or end the turn quiet. Report this to the assistant instead."
-	noCaller := "Nothing was posted: this call does not say who made it, so it cannot be accepted. The user has been told."
+	notMain := "Subagents cannot post or end quietly. Report your findings to the main assistant."
+	noCaller := "Nothing was posted. Caller identity missing. Do not retry. The user was warned."
 	codexMeta := func(thread, turn, parent string) map[string]any {
 		turnMeta := map[string]any{"turn_id": turn}
 		if parent != "" {

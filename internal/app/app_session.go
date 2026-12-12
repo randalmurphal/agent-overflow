@@ -413,7 +413,7 @@ func (a *App) startSessionNow(threadID string) error {
 		}
 	}
 
-	agent, err := a.readStandingAgentSession(t)
+	agent, err := a.readStandingAgentSession(t, posts)
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}

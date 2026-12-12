@@ -47,6 +47,13 @@ type quietResult struct {
 	Quiet bool `json:"quiet"`
 }
 
+// postDescription and quietDescription are what a model reads of the
+// posts tools.
+const (
+	postDescription  = "Post text to the user; only posts reach them. needs raises the thread flag; none clears it."
+	quietDescription = "End the turn showing nothing."
+)
+
 // PostsTools are the schemas of the posts tools.
 func PostsTools() []map[string]any {
 	return []map[string]any{postSchema(), quietSchema()}
@@ -57,11 +64,11 @@ func postSchema() map[string]any {
 		"text":  map[string]any{"type": "string"},
 		"needs": map[string]any{"type": "string", "enum": []string{AttentionDecision, AttentionReview, AttentionProblem, AttentionNone}},
 	}
-	return tool(ToolPost, "Show the user text; all they see of this turn. needs flags the thread; none lowers the flag.", properties, "text")
+	return tool(ToolPost, postDescription, properties, "text")
 }
 
 func quietSchema() map[string]any {
-	return tool(ToolQuiet, "End the turn showing nothing.", map[string]any{})
+	return tool(ToolQuiet, quietDescription, map[string]any{})
 }
 
 // IsPostsTool reports whether name is a posts tool: one that ends a posts

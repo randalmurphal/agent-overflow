@@ -276,7 +276,7 @@ func TestNewAssistantToolCreatesAnAssistantThatReportsToItsCreator(t *testing.T)
 			thread.Provider, thread.Model, thread.ReasoningEffort, thread.RuntimeMode, thread.WorkspacePath, thread.HelperOfAgentID,
 			f.caller.Provider, f.caller.Model, f.caller.ReasoningEffort, f.caller.RuntimeMode)
 	}
-	agent, err := f.app.readStandingAgentSession(thread)
+	agent, err := f.app.readStandingAgentSession(thread, false)
 	if err != nil || !strings.Contains(agent.Block, `You report to the standing agent "`+f.caller.Title+`" (thread `+f.caller.ID+`), which created you.`) {
 		t.Fatalf("session block = %q, %v", agent.Block, err)
 	}
