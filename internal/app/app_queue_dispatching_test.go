@@ -56,6 +56,22 @@ func queueFramesFor(rec *emitRecorder, threadID, id string) []queueFrame {
 	return out
 }
 
+// threadSnapshots is each queue snapshot published for threadID, in order,
+// as each listed message's id and its dispatching mark.
+func threadSnapshots(rec *emitRecorder, threadID string) []map[string]bool {
+	var out []map[string]bool
+	for _, call := range rec.snapshot() {
+		if evt, ok := call.Data.(QueueStateChangedEvent); ok && evt.ThreadID == threadID {
+			snap := make(map[string]bool, len(evt.Items))
+			for _, item := range evt.Items {
+				snap[item.ID] = item.Dispatching
+			}
+			out = append(out, snap)
+		}
+	}
+	return out
+}
+
 func newDispatchingQueue(t *testing.T, steerOutcome string) (*codexQueue, *emitRecorder) {
 	t.Helper()
 	q := newCodexQueueSteering(t, steerOutcome)
@@ -127,17 +143,23 @@ func TestAWaitingMessageStaysListedWhenALaterOneIsHandedOver(t *testing.T) {
 	q, rec := newDispatchingQueue(t, "not-steerable")
 	first := queueAgentMessage(t, q.app, q.thread.ID)
 	q.app.flushDispatch.wg.Wait()
-	putBack := len(queueFramesFor(rec, q.thread.ID, first))
 	second := queueAgentMessage(t, q.app, q.thread.ID)
 	q.app.flushDispatch.wg.Wait()
-	frames := queueFramesFor(rec, q.thread.ID, first)
-	if len(frames) <= putBack {
-		t.Fatalf("frames = %+v, want snapshots after the second message", frames)
-	}
-	for _, frame := range frames[putBack-1:] {
-		if frame.flushed || frame.dispatching {
-			t.Fatalf("frames = %+v: the waiting message was hidden after it was listed at frame %d", frames, putBack-1)
+	// From the snapshot that first lists it as waiting (its put-back) on,
+	// every snapshot of the thread lists it as waiting: it is never sent.
+	waiting := false
+	for i, snap := range threadSnapshots(rec, q.thread.ID) {
+		dispatching, listed := snap[first]
+		if !waiting {
+			waiting = listed && !dispatching
+			continue
 		}
+		if !listed || dispatching {
+			t.Fatalf("snapshot %d = %v: the waiting message %s was hidden after it was listed", i, snap, first)
+		}
+	}
+	if !waiting {
+		t.Fatal("no snapshot listed the put-back message as waiting")
 	}
 	later := queueFramesFor(rec, q.thread.ID, second)
 	if len(later) < 2 || !later[0].dispatching || later[len(later)-1].dispatching {
@@ -162,21 +184,31 @@ func TestASnapshotDuringTheHandOffMarksTheMessageDispatching(t *testing.T) {
 		app.beginFlushDispatchVisibility(id, items)
 	})
 	defer app.endFlushDispatchVisibility(thread.ID)
-	queued := make(chan string, 1)
+	type registered struct {
+		id  string
+		err error
+	}
+	queued := make(chan registered, 1)
 	go func() {
 		item, err := app.registerQueueItem(thread.ID, "now", SendMessageOptions{SendID: workflowWakeSendIDRoot + entityid.New()}, injectedQueueOptions{
 			preserveDraft: true, appWritten: true, origin: agentmeta.OriginAgentWake,
 		})
-		if err != nil {
-			t.Error(err)
-		}
-		queued <- item.ID
+		queued <- registered{item.ID, err}
 	}()
-	<-at
+	select {
+	case <-at:
+	case done := <-queued:
+		close(proceed)
+		t.Fatalf("the registration returned before its hand-off: %+v", done)
+	}
 	app.emitQueueStateChanged(thread.ID)
 	snapshots := rec.snapshot()
 	close(proceed)
-	id := <-queued
+	done := <-queued
+	if done.err != nil {
+		t.Fatal(done.err)
+	}
+	id := done.id
 	var listed []bool
 	for _, call := range snapshots {
 		if evt, ok := call.Data.(QueueStateChangedEvent); ok && evt.ThreadID == thread.ID {
