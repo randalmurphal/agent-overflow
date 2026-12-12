@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -137,6 +138,7 @@ done
 func newRevertSession(t *testing.T, binary string) *Session {
 	t.Helper()
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:    providertest.Home(),
 		Reaper:  procutiltest.Reaper(),
 		Binary:  binary,
 		Model:   "test-model",

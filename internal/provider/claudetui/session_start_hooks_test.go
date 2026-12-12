@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -341,6 +342,7 @@ func TestNewSessionFollowsTheHook(t *testing.T) {
 	} {
 		rec := &eventRecorder{}
 		s, err := NewSession(context.Background(), testThread, Config{
+			Home:   providertest.Home(),
 			Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0),
 			Binary: binary, WorkDir: t.TempDir(), HookCmd: "/opt/ao", Resume: tc.resume, SessionStartHook: tc.hook,
 		}, rec.record)
@@ -356,6 +358,7 @@ func TestNewSessionFollowsTheHook(t *testing.T) {
 	}
 
 	_, err := NewSession(context.Background(), testThread, Config{
+		Home:   providertest.Home(),
 		Binary: binary, WorkDir: t.TempDir(), HookCmd: "/opt/ao",
 		SessionStartHook: &provider.SessionStartHook{Label: "a", Parts: []provider.SessionStartPart{{Command: "a"}}},
 	}, func(provider.ProviderEvent) {})

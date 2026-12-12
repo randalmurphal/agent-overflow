@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -76,6 +77,7 @@ func TestResumeExcludesTheThreadFromMemories(t *testing.T) {
 			tc.cfg.Reaper = procutiltest.Reaper()
 			var mu sync.Mutex
 			var errs []string
+			tc.cfg.Home = providertest.Home()
 			sess, err := NewSession(context.Background(), "thread-1", tc.cfg, func(evt provider.ProviderEvent) {
 				if evt.Kind == provider.EventError {
 					mu.Lock()
@@ -138,6 +140,7 @@ func TestTurnStartCarriesTheSessionWritableRoots(t *testing.T) {
 	mockexec.Write(t, scriptPath, codexTurnCaptureScript(capturePath))
 	roots := []string{"/config/memory/user"}
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:          providertest.Home(),
 		Binary:        scriptPath,
 		WorkDir:       "/tmp",
 		Sandbox:       "read-only",

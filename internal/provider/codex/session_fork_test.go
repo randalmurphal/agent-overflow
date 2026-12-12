@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -75,6 +76,7 @@ done
 	capture := forkCapture{request: dir + "/fork-request.json", turns: dir + "/fork-turns-request.json"}
 
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:    providertest.Home(),
 		Reaper:  procutiltest.Reaper(),
 		Binary:  scriptPath,
 		Model:   "test-model",
@@ -242,6 +244,7 @@ func TestForkThreadCutsOnAThreadlessAppServer(t *testing.T) {
 	scriptPath := forkThreadMockBinary(t, dir, requestLog, forkResultReply)
 
 	forked, err := ForkThread(forkContext(t), ForkSpec{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         scriptPath,
 		WorkDir:        dir,
@@ -290,6 +293,7 @@ func TestForkThreadWithoutAnAnchorSendsNoLastTurnIdAndReadsNoTail(t *testing.T) 
 	binary := forkThreadMockBinary(t, dir, requestLog, forkResultReply)
 
 	forked, err := ForkThread(forkContext(t), ForkSpec{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		WorkDir:        dir,
@@ -323,6 +327,7 @@ func TestForkThreadSurfacesTheAppServersRefusalAndClosesTheProcess(t *testing.T)
 	binary := forkThreadMockBinary(t, dir, requestLog, forkErrorReply)
 
 	forked, err := ForkThread(forkContext(t), ForkSpec{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		WorkDir:        dir,
@@ -343,7 +348,7 @@ func TestForkThreadSurfacesTheAppServersRefusalAndClosesTheProcess(t *testing.T)
 
 func TestForkThreadRequiresASource(t *testing.T) {
 	t.Parallel()
-	if _, err := ForkThread(context.Background(), ForkSpec{Reaper: procutiltest.Reaper(), Binary: "/nonexistent/codex"}); err == nil {
+	if _, err := ForkThread(context.Background(), ForkSpec{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: "/nonexistent/codex"}); err == nil {
 		t.Fatal("ForkThread() error = nil, want missing source failure")
 	}
 }

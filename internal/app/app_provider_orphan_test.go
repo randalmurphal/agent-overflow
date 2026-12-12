@@ -70,7 +70,7 @@ func TestProviderBackendHelper(t *testing.T) {
 			return
 		}
 		thread.SessionRef = "thr-fork-source"
-		started <- app.withCodexThreadSessionPreparedBy(thread, nil, func(*codex.Session) error { return nil })
+		started <- app.withCodexThreadSessionPreparedBy(thread, testHome(t, app), nil, func(*codex.Session) error { return nil })
 	}()
 	waitfor.Until(t, "the registry to hold the provider's group", func() bool {
 		records, err := app.orphanRegistry.Load()

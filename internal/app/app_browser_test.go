@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
@@ -96,6 +97,7 @@ func TestRefreshLiveBrowserMCPUsesClaudeToggle(t *testing.T) {
 	app, _, _ := newMCPTestApp(t)
 	captureDir := t.TempDir()
 	sess, err := claude.NewSession(context.Background(), "browser-claude", claude.Config{
+		Home:      providertest.Home(),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    writeClaudeMcpToggleCaptureBinary(t, captureDir),
@@ -120,6 +122,7 @@ func TestRefreshLiveBrowserMCPPreservesThreadDisable(t *testing.T) {
 	app.browser.mcp.SetThreadEnabled("browser-claude-disabled", false)
 	captureDir := t.TempDir()
 	sess, err := claude.NewSession(context.Background(), "browser-claude-disabled", claude.Config{
+		Home:      providertest.Home(),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    writeClaudeMcpToggleCaptureBinary(t, captureDir),
@@ -143,6 +146,7 @@ func TestBrowserSettingsCoalescingKeepsSkippedEnableTransition(t *testing.T) {
 	app, _, _ := newMCPTestApp(t)
 	captureDir := t.TempDir()
 	sess, err := claude.NewSession(context.Background(), "browser-coalesced", claude.Config{
+		Home:      providertest.Home(),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    writeClaudeMcpToggleCaptureBinary(t, captureDir),
@@ -175,6 +179,7 @@ func TestRefreshLiveBrowserMCPUsesCodexReload(t *testing.T) {
 	app, _, _ := newMCPTestApp(t)
 	captureDir := t.TempDir()
 	sess, err := codex.NewSession(context.Background(), "browser-codex", codex.Config{
+		Home:    providertest.Home(),
 		Reaper:  procutiltest.Reaper(),
 		Binary:  writeCodexRefreshCaptureBinary(t, captureDir, "browser-codex-provider", ""),
 		Model:   "gpt-5",

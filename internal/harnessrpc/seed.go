@@ -243,7 +243,7 @@ func (h *Harness) seed(spec HarnessSeedSpec) (result HarnessSeedResult, err erro
 // seedHomeFile writes one providerHome file under the harness-owned
 // credential home. CredentialHome, not HomeDir: HomeDir is empty under
 // AO_HARNESS_KEEP_HOME, while CredentialHome is always `<dataRoot>/home`
-// — the home App.providerHome() resolves against — so a seeded fixture
+// — the home App.canonicalHome() resolves against — so a seeded fixture
 // can never land in the developer's real `~/.claude`.
 func (h *Harness) seedHomeFile(file HarnessSeedHomeFile) (string, error) {
 	if h.config.CredentialHome == "" {

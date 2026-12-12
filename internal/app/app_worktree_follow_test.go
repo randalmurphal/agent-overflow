@@ -375,7 +375,7 @@ func TestSettleClaudeTranscriptMovesFileUnderCurrentWorkspaceSlug(t *testing.T) 
 	thread.WorkspacePath = worktree
 	thread.WorktreePath = worktree
 
-	app.settleClaudeTranscriptForWorkspace(thread)
+	app.settleClaudeTranscriptForWorkspace(thread, testHome(t, app))
 
 	want := filepath.Join(home, ".claude", "projects", claudeProjectSlugForTest(t, worktree), sessionID+".jsonl")
 	if _, err := os.Stat(want); err != nil {
@@ -388,7 +388,7 @@ func TestSettleClaudeTranscriptMovesFileUnderCurrentWorkspaceSlug(t *testing.T) 
 		t.Errorf("LocateSessionFile = %q, %v; want %q", located, err, want)
 	}
 	// Already in place: a second settle is a no-op that keeps the file.
-	app.settleClaudeTranscriptForWorkspace(thread)
+	app.settleClaudeTranscriptForWorkspace(thread, testHome(t, app))
 	if _, err := os.Stat(want); err != nil {
 		t.Errorf("second settle removed the transcript: %v", err)
 	}
@@ -407,12 +407,12 @@ func TestSettleClaudeTranscriptLeavesForkSourceAndOtherProvidersAlone(t *testing
 	pendingFork.Provider = string(provider.Claude)
 	pendingFork.PendingForkRef = sessionID
 	pendingFork.WorkspacePath = worktree
-	app.settleClaudeTranscriptForWorkspace(pendingFork)
+	app.settleClaudeTranscriptForWorkspace(pendingFork, testHome(t, app))
 
 	codex := testThread("thread-settle-codex")
 	codex.SessionRef = sessionID
 	codex.WorkspacePath = worktree
-	app.settleClaudeTranscriptForWorkspace(codex)
+	app.settleClaudeTranscriptForWorkspace(codex, testHome(t, app))
 
 	if _, err := os.Stat(src); err != nil {
 		t.Errorf("fork source / foreign provider transcript moved: %v", err)

@@ -142,21 +142,21 @@ func TestClaudeCleanupPeriodDaysFollowsTheSavedWindowAndTheClaudeFile(t *testing
 	t.Parallel()
 	app, _ := setupE2EApp(t)
 
-	if got := app.claudeCleanupPeriodDays(""); got != 0 {
+	if got := app.claudeCleanupPeriodDays(testHome(t, app), ""); got != 0 {
 		t.Fatalf("default window: got %d, want 0", got)
 	}
 	setTestRetentionDays(t, app, 90)
-	if got := app.claudeCleanupPeriodDays(""); got != 90 {
+	if got := app.claudeCleanupPeriodDays(testHome(t, app), ""); got != 90 {
 		t.Fatalf("90-day window: got %d, want 90", got)
 	}
 	writeTestClaudeSettings(t, app, `{"cleanupPeriodDays":365}`)
-	if got := app.claudeCleanupPeriodDays(""); got != 0 {
+	if got := app.claudeCleanupPeriodDays(testHome(t, app), ""); got != 0 {
 		t.Fatalf("user keeps 365 days: got %d, want 0", got)
 	}
 
 	writeTestClaudeSettings(t, app, `not json`)
 	for range 2 {
-		if got := app.claudeCleanupPeriodDays(""); got != 0 {
+		if got := app.claudeCleanupPeriodDays(testHome(t, app), ""); got != 0 {
 			t.Fatalf("unreadable file: got %d, want 0", got)
 		}
 	}
@@ -165,14 +165,14 @@ func TestClaudeCleanupPeriodDaysFollowsTheSavedWindowAndTheClaudeFile(t *testing
 	}
 
 	writeTestClaudeSettings(t, app, `{}`)
-	if got := app.claudeCleanupPeriodDays(""); got != 90 {
+	if got := app.claudeCleanupPeriodDays(testHome(t, app), ""); got != 90 {
 		t.Fatalf("repaired file: got %d, want 90", got)
 	}
 	if len(app.claudeRetentionLogged) != 0 {
 		t.Fatalf("a repaired file kept the logged failure %v", app.claudeRetentionLogged)
 	}
 	setTestRetentionDays(t, app, 0)
-	if got := app.claudeCleanupPeriodDays(""); got != settings.MaxRetentionDays {
+	if got := app.claudeCleanupPeriodDays(testHome(t, app), ""); got != settings.MaxRetentionDays {
 		t.Fatalf("disabled cleanup: got %d, want %d", got, settings.MaxRetentionDays)
 	}
 }
@@ -197,10 +197,10 @@ func TestClaudeCleanupPeriodDaysResolvesPerWorkingDirectory(t *testing.T) {
 			writeTestClaudeSettings(t, app, tc.user)
 			workspace := writeTestWorkspaceClaudeSettings(t, tc.workspace)
 
-			if got := app.claudeCleanupPeriodDays(workspace); got != tc.inWorkspace {
+			if got := app.claudeCleanupPeriodDays(testHome(t, app), workspace); got != tc.inWorkspace {
 				t.Fatalf("workspace settings %s under user settings %s: got %d, want %d", tc.workspace, tc.user, got, tc.inWorkspace)
 			}
-			if got := app.claudeCleanupPeriodDays(t.TempDir()); got != tc.elsewhere {
+			if got := app.claudeCleanupPeriodDays(testHome(t, app), t.TempDir()); got != tc.elsewhere {
 				t.Fatalf("workspace with no Claude settings under user settings %s: got %d, want %d", tc.user, got, tc.elsewhere)
 			}
 		})
@@ -277,7 +277,7 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 	keepsLonger := writeTestWorkspaceClaudeSettings(t, `{"cleanupPeriodDays":365}`)
 
 	tuiDays := func(workDir string) int {
-		cfg, err := app.claudeTUISessionConfig("thread", provider.SessionOptions{
+		cfg, err := app.claudeTUISessionConfig("thread", testHome(t, app), provider.SessionOptions{
 			Provider: string(provider.ClaudeTUI),
 			WorkDir:  workDir,
 		}, "", nil, sessionMemory{})
@@ -307,7 +307,12 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 
 	for name, launch := range map[string]func(workDir string) int{
 		"interactive TUI": tuiDays,
-		"MCP sign-in":     func(workDir string) int { return resolve(mcpSignIn, workDir) },
+		"MCP sign-in": func(workDir string) int {
+			if mcpSignIn == nil {
+				return 0
+			}
+			return mcpSignIn(testHome(t, app), workDir).CleanupPeriodDays()
+		},
 		"text generation": func(workDir string) int {
 			return resolve(textgenPreferred.ClaudeRetention, workDir)
 		},
@@ -438,9 +443,9 @@ func TestForgetClaudeRetentionLogRemovesOnlyTargetPaths(t *testing.T) {
 		t.Fatalf("symlink worktree: %v", err)
 	}
 
-	app.claudeCleanupPeriodDays(goneProject)
-	app.claudeCleanupPeriodDays(symlinkWorktree)
-	app.claudeCleanupPeriodDays(keptProject)
+	app.claudeCleanupPeriodDays(testHome(t, app), goneProject)
+	app.claudeCleanupPeriodDays(testHome(t, app), symlinkWorktree)
+	app.claudeCleanupPeriodDays(testHome(t, app), keptProject)
 
 	app.forgetClaudeRetentionLog(goneProject, goneWorktree, "")
 
@@ -454,5 +459,27 @@ func TestForgetClaudeRetentionLogRemovesOnlyTargetPaths(t *testing.T) {
 	}
 	if app.claudeRetentionLogged[claudeRetentionLogKey(keptProject)] == "" {
 		t.Fatalf("surviving project path %q was removed from claudeRetentionLogged", keptProject)
+	}
+}
+
+// Retention needs the home its settings file is under. With no home it
+// builds no path, carries no cleanup override, and reports and logs why.
+func TestClaudeRetentionRefusesNoHome(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	setTestRetentionDays(t, app, 90)
+	state := claudeTranscriptRetention(provider.Home{}, app.currentSettings().Retention, "")
+	if state.SettingsPath != "" || !strings.Contains(state.Error, provider.ErrNoHome.Error()) {
+		t.Fatalf("claudeTranscriptRetention with no home = %+v, want no settings path and the no-home error", state)
+	}
+	workDir := t.TempDir()
+	if got := app.claudeRetention(provider.Home{}, workDir); got != claude.UserHomeRetention(0) {
+		t.Fatalf("claudeRetention with no home = %+v, want no cleanup override", got)
+	}
+	app.claudeRetentionLogMu.Lock()
+	logged := app.claudeRetentionLogged[claudeRetentionLogKey(workDir)]
+	app.claudeRetentionLogMu.Unlock()
+	if !strings.Contains(logged, provider.ErrNoHome.Error()) {
+		t.Fatalf("logged retention problem = %q, want the no-home error", logged)
 	}
 }

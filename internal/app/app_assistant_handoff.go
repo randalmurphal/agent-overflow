@@ -113,7 +113,7 @@ const assistantSessionGoneMessage = "The provider cleaned up this assistant's se
 // (provider.NoResumeTranscript) refuses the resume itself
 // (startSessionNow). A check that cannot tell lets the start go on, and the
 // provider's own refusal decides.
-func (a *App) requireAssistantSession(t store.Thread, opts provider.SessionOptions) error {
+func (a *App) requireAssistantSession(t store.Thread, home provider.Home, opts provider.SessionOptions) error {
 	if opts.Resume == "" || opts.ForkSession || t.AgentID == "" {
 		return nil
 	}
@@ -121,11 +121,7 @@ func (a *App) requireAssistantSession(t store.Thread, opts provider.SessionOptio
 	case provider.NoResumeTranscript:
 		return nil
 	case provider.ClaudeProjectsTranscript:
-		projectsDir, err := a.claudeProjectsDir()
-		if err != nil {
-			return err
-		}
-		gone, err := sessionfork.ResumeTranscriptGone(projectsDir, opts.Resume, opts.WorkDir)
+		gone, err := sessionfork.ResumeTranscriptGone(claudeProjectsDir(home), opts.Resume, opts.WorkDir)
 		if err != nil {
 			log.Printf("assistants: check the transcript of %s: %v", t.ID, err)
 			return nil

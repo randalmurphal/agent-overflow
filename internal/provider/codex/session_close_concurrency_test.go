@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -344,6 +345,7 @@ while True:
 	defer cancel()
 
 	conn, err := Dial(ctx, ConnConfig{
+		Home:    providertest.Home(),
 		Binary:  binary,
 		WorkDir: t.TempDir(),
 		Reaper:  procutiltest.Reaper(),
@@ -353,11 +355,11 @@ while True:
 	}
 	defer func() { _ = conn.Close() }()
 
-	sessA, err := conn.OpenPooled(ctx, "ao-bp-a", Config{WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}, nil)
+	sessA, err := conn.OpenPooled(ctx, "ao-bp-a", Config{Home: providertest.Home(), WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}, nil)
 	if err != nil {
 		t.Fatalf("OpenPooled A: %v", err)
 	}
-	sessB, err := conn.OpenPooled(ctx, "ao-bp-b", Config{WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}, nil)
+	sessB, err := conn.OpenPooled(ctx, "ao-bp-b", Config{Home: providertest.Home(), WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}, nil)
 	if err != nil {
 		t.Fatalf("OpenPooled B: %v", err)
 	}

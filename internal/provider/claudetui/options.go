@@ -15,6 +15,11 @@ type Config struct {
 	// Binary is the resolved `claude` executable path (app-provided, same
 	// source as the headless provider's binary).
 	Binary string
+	// Home is the provider home Agent Overflow reads and writes this
+	// session's files under. The process still inherits its own home from
+	// the environment (provider.Home). Required: NewSession refuses the zero
+	// value (provider.ErrNoHome).
+	Home provider.Home
 	// HookCmd is the absolute path to the AO executable that hosts the
 	// __claude-hook subcommand. Empty means "use the running executable".
 	HookCmd string

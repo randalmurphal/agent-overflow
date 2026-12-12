@@ -199,7 +199,7 @@ func newProviderAccountManager(app *App) *provideraccountapp.Manager {
 		ShutdownError:   ErrShuttingDown,
 		CurrentSettings: app.currentSettings,
 		ProviderBinary:  app.providerBinaryPath,
-		ClaudeRetention: app.claudeRetention,
+		ClaudeRetention: app.claudeRetentionUnder(app.canonicalHome),
 		OpenBrowser:     app.openExternalURL,
 		LoginSpawnEnv:   func() map[string]string { return app.providerExtraEnv },
 		HTTPClient:      app.rateLimitProbeClient,

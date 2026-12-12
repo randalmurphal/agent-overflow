@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // The reconcile half of the settings-owned prompt axis. A prompt change
@@ -202,6 +203,7 @@ func registerLiveClaudeCaptureSession(t *testing.T, app *App, threadID, workspac
 	cfg.Binary = binary
 	cfg.WorkDir = workspace
 	cfg.SystemPromptDir = t.TempDir()
+	cfg.Home = providertest.Home()
 	sess, err := claude.NewSession(context.Background(), threadID, cfg, func(evt provider.ProviderEvent) {
 		if evt.Kind == provider.EventInit {
 			once.Do(func() { close(initSeen) })

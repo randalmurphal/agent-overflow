@@ -129,6 +129,12 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	if err := a.store.CheckThreadExecutionAccess(args.thread); err != nil {
 		return cut, err
 	}
+	var home provider.Home
+	if providerHasThreadHome(args.thread.Provider) {
+		if home, err = a.threadHome(args.thread.ProviderRef()); err != nil {
+			return cut, fmt.Errorf("%s: %w", args.errorPrefix, err)
+		}
+	}
 	// Confirmed background-task kill runs before the provider rollback:
 	// the Codex terminal-clean RPC needs the session still live, and the
 	// tray rows flip inactive immediately after provider-owned work is
@@ -148,7 +154,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, args.anchor); err != nil {
+		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, home, args.anchor); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Claude):
@@ -169,7 +175,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
-		if err := a.rollbackClaudeThreadToMessage(args.thread, args.anchor, args.userItem); err != nil {
+		if err := a.rollbackClaudeThreadToMessage(args.thread, home, args.anchor, args.userItem); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Agy):
@@ -249,7 +255,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 // work: that branch spawns no app-server today, and paying for a process
 // to preserve a provider thread whose history would be empty buys
 // nothing AO can observe.
-func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thread, anchor store.MessageAnchor) error {
+func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thread, home provider.Home, anchor store.MessageAnchor) error {
 	// Which provider thread this AO thread WAS, sampled before any cut can
 	// change it — see the forget below.
 	previousRef := thread.SessionRef
@@ -318,7 +324,7 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 				if err := a.stopSessionLocked(thread.ID); err != nil {
 					return fmt.Errorf("codex rollback: stop session for fork fallback: %w", err)
 				}
-				cut, err = a.forkCodexThreadHistory(thread, forkAnchor)
+				cut, err = a.forkCodexThreadHistory(thread, home, forkAnchor)
 				if err != nil {
 					return fmt.Errorf("codex rollback: fork history through %s: %w", forkAnchor, err)
 				}
@@ -332,7 +338,7 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 			if err := a.stopSessionLocked(thread.ID); err != nil {
 				return fmt.Errorf("codex rollback: stop session: %w", err)
 			}
-			cut, err = a.cutCodexThreadHistory(thread, forkAnchor, revertAnchor)
+			cut, err = a.cutCodexThreadHistory(thread, home, forkAnchor, revertAnchor)
 			if err != nil {
 				return fmt.Errorf("codex rollback: cut history through %s: %w", forkAnchor, err)
 			}

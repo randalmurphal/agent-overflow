@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
@@ -69,19 +68,20 @@ type Deps struct {
 	AgyCanonicalHome func(ctx context.Context) (agy.Home, error)
 	// ClaudeRetention is a Claude sign-in process's answer to the
 	// transcript sweep (claude.Config.Retention).
-	ClaudeRetention      func(workDir string) claude.Retention
+	ClaudeRetention      func(home provider.Home, workDir string) claude.Retention
 	ReadClaudeCredential func() ([]byte, error)
 	Emit                 func(eventchan.Event)
 	EmitThreadError      func(threadID, message string)
 	EmitWireError        func(threadID, message string)
 	Store                *store.Store
 	Logger               *logging.Logger
+	// MainHome is the main provider home: its settings files hold the MCP
+	// servers this service reads and writes, and its MCP sign-in processes
+	// carry it (claude.Config.Home).
+	MainHome             func() (provider.Home, error)
 	ClaudeConfig         *claudeconfig.Store
-	ClaudeConfigPath     func() (string, error)
 	CodexConfig          *codexconfig.Store
-	CodexConfigPath      func() (string, error)
 	AgyConfig            *agyconfig.Store
-	AgyConfigPath        func() (string, error)
 	StatusCache          *mcpstatus.Cache
 	WorkspaceAuthStarter WorkspaceAuthStarter
 	ShutdownError        error
@@ -170,13 +170,30 @@ func (a *Service) sessionProcessEnv(providerName string) provider.EnvInput {
 	return a.deps.SessionProcessEnv(providerName)
 }
 
+// mainHome is the main provider home (Deps.MainHome). A missing resolver
+// and a resolver that answers with no home are both refused before any path
+// is built from it.
+func (a *Service) mainHome() (provider.Home, error) {
+	if a.deps.MainHome == nil {
+		return provider.Home{}, provider.ErrNoHome
+	}
+	home, err := a.deps.MainHome()
+	if err != nil {
+		return provider.Home{}, err
+	}
+	if err := home.Require(); err != nil {
+		return provider.Home{}, err
+	}
+	return home, nil
+}
+
 // claudeRetention is the zero Retention, which refuses the launch, when the
 // dependency is missing.
-func (a *Service) claudeRetention(workDir string) claude.Retention {
+func (a *Service) claudeRetention(home provider.Home, workDir string) claude.Retention {
 	if a == nil || a.deps.ClaudeRetention == nil {
 		return claude.Retention{}
 	}
-	return a.deps.ClaudeRetention(workDir)
+	return a.deps.ClaudeRetention(home, workDir)
 }
 
 func (a *Service) shutdownError() error {
@@ -259,31 +276,20 @@ func (b *appMCPStatusBus) Emit(s mcpstatus.ServerStatus) {
 	b.app.emit(StatusChannel.With(s))
 }
 
-// claudeConfig returns the lazy-init Claude config-file adapter bound
-// to ~/.claude.json by default. Tests can pre-populate
-// a.claudeConfigStore before calling this; production callers rely on
-// the default path.
+// claudeConfig returns the lazy-init Claude config-file adapter bound to
+// the main home's `.claude.json`. Tests can pre-populate a.claudeConfigStore
+// before calling this.
 func (a *Service) claudeConfig() (*claudeconfig.Store, error) {
 	if a.claudeConfigStore != nil {
 		return a.claudeConfigStore, nil
 	}
 	a.claudeConfigOnce.Do(func() {
-		var path string
-		var err error
-		if a.deps.ClaudeConfigPath != nil {
-			path, err = a.deps.ClaudeConfigPath()
-		} else {
-			var home string
-			home, err = os.UserHomeDir()
-			if err == nil {
-				path = claudeconfig.PathForHome(home)
-			}
-		}
+		home, err := a.mainHome()
 		if err != nil {
 			a.claudeConfigErr = err
 			return
 		}
-		a.claudeConfigStore = claudeconfig.New(path)
+		a.claudeConfigStore = claudeconfig.New(claudeconfig.PathForHome(home.Dir()))
 	})
 	if a.claudeConfigErr != nil {
 		return nil, fmt.Errorf("claude config: %w", a.claudeConfigErr)
@@ -297,30 +303,19 @@ func (a *Service) ClaudeConfig() (*claudeconfig.Store, error) {
 	return a.claudeConfig()
 }
 
-// codexConfig returns the lazy-init Codex TOML adapter bound to
-// ~/.codex/config.toml by default. Same test-injection pattern as
-// claudeConfig.
+// codexConfig returns the lazy-init Codex TOML adapter bound to the main
+// home's `.codex/config.toml`. Same test-injection pattern as claudeConfig.
 func (a *Service) codexConfig() (*codexconfig.Store, error) {
 	if a.codexConfigStore != nil {
 		return a.codexConfigStore, nil
 	}
 	a.codexConfigOnce.Do(func() {
-		var path string
-		var err error
-		if a.deps.CodexConfigPath != nil {
-			path, err = a.deps.CodexConfigPath()
-		} else {
-			var home string
-			home, err = os.UserHomeDir()
-			if err == nil {
-				path = codexconfig.PathForHome(home)
-			}
-		}
+		home, err := a.mainHome()
 		if err != nil {
 			a.codexConfigErr = err
 			return
 		}
-		a.codexConfigStore = codexconfig.New(path)
+		a.codexConfigStore = codexconfig.New(codexconfig.PathForHome(home.Dir()))
 	})
 	if a.codexConfigErr != nil {
 		return nil, fmt.Errorf("codex config: %w", a.codexConfigErr)
@@ -334,29 +329,19 @@ func (a *Service) CodexConfig() (*codexconfig.Store, error) {
 	return a.codexConfig()
 }
 
-// agyConfig returns the lazy-init Antigravity MCP JSON adapter bound to
-// ~/.gemini/config/mcp_config.json by default.
+// agyConfig returns the lazy-init Antigravity MCP JSON adapter bound to the
+// main home's `.gemini/config/mcp_config.json`.
 func (a *Service) agyConfig() (*agyconfig.Store, error) {
 	if a.agyConfigStore != nil {
 		return a.agyConfigStore, nil
 	}
 	a.agyConfigOnce.Do(func() {
-		var path string
-		var err error
-		if a.deps.AgyConfigPath != nil {
-			path, err = a.deps.AgyConfigPath()
-		} else {
-			var home string
-			home, err = os.UserHomeDir()
-			if err == nil {
-				path = agyconfig.PathForHome(home)
-			}
-		}
+		home, err := a.mainHome()
 		if err != nil {
 			a.agyConfigErr = err
 			return
 		}
-		a.agyConfigStore = agyconfig.New(path)
+		a.agyConfigStore = agyconfig.New(agyconfig.PathForHome(home.Dir()))
 	})
 	if a.agyConfigErr != nil {
 		return nil, fmt.Errorf("agy config: %w", a.agyConfigErr)

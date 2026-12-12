@@ -40,16 +40,16 @@ type forkResumeState struct {
 // including idle sources. This prevents later source turns from entering an unstarted
 // fork's context. Codex materializes its native fork through a temporary
 // app-server; an active tail uses its native interrupted-fork semantics.
-func (a *App) resolveForkResumeState(ctx context.Context, source store.Thread, forkID string, atTurnIndex *int, midTurnCut *claudeMidTurnCut, agyCutMaxIdx *int, lineage string) (forkResumeState, error) {
+func (a *App) resolveForkResumeState(ctx context.Context, source store.Thread, home provider.Home, forkID string, atTurnIndex *int, midTurnCut *claudeMidTurnCut, agyCutMaxIdx *int, lineage string) (forkResumeState, error) {
 	switch source.Provider {
 	case string(provider.Codex):
-		ref, err := a.forkCodexThread(ctx, source, atTurnIndex, lineage)
+		ref, err := a.forkCodexThread(ctx, source, home, atTurnIndex, lineage)
 		if err != nil {
 			return forkResumeState{}, fmt.Errorf("fork thread: fork codex provider state: %w", err)
 		}
 		return forkResumeState{SessionRef: ref}, nil
 	case string(provider.Claude):
-		return a.forkClaudeThread(source, atTurnIndex, midTurnCut)
+		return a.forkClaudeThread(source, home, atTurnIndex, midTurnCut)
 	case string(provider.Agy):
 		return a.forkAgyThread(source, forkID, atTurnIndex, agyCutMaxIdx)
 	default:
@@ -57,7 +57,7 @@ func (a *App) resolveForkResumeState(ctx context.Context, source store.Thread, f
 	}
 }
 
-func (a *App) resolveMessageForkResumeState(ctx context.Context, source store.Thread, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
+func (a *App) resolveMessageForkResumeState(ctx context.Context, source store.Thread, home provider.Home, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
 	switch source.Provider {
 	case string(provider.Codex):
 		// Codex forks are turn-granular (thread/fork cuts at a turn
@@ -68,13 +68,13 @@ func (a *App) resolveMessageForkResumeState(ctx context.Context, source store.Th
 			return forkResumeState{}, nil
 		}
 		lastKeptTurn := anchor.TurnIndex - 1
-		ref, err := a.forkCodexThread(ctx, source, &lastKeptTurn, "")
+		ref, err := a.forkCodexThread(ctx, source, home, &lastKeptTurn, "")
 		if err != nil {
 			return forkResumeState{}, fmt.Errorf("fork thread from message: fork codex provider state: %w", err)
 		}
 		return forkResumeState{SessionRef: ref}, nil
 	case string(provider.Claude):
-		return a.forkClaudeThreadBeforeMessage(source, anchor, anchorItem)
+		return a.forkClaudeThreadBeforeMessage(source, home, anchor, anchorItem)
 	case string(provider.Agy):
 		return a.forkAgyThreadBeforeMessage(source, anchor, anchorItem)
 	default:

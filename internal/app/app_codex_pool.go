@@ -53,6 +53,7 @@ func codexPoolKey(
 func (a *App) acquireCodexConn(
 	ctx context.Context,
 	threadID string,
+	home provider.Home,
 	binary string,
 	workDir string,
 	env provider.EnvInput,
@@ -76,6 +77,7 @@ func (a *App) acquireCodexConn(
 		func(dialCtx context.Context) (provider.Connection, error) {
 			conn, dialErr := codex.Dial(dialCtx, codex.ConnConfig{
 				Binary:      binary,
+				Home:        home,
 				WorkDir:     connWorkDir,
 				Env:         env,
 				EventLogger: a.logger,
