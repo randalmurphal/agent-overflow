@@ -2,6 +2,7 @@ package threadtools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -80,8 +81,54 @@ func TestShowFoldsARunOfHiddenRowsIntoOneLine(t *testing.T) {
 	if result["items"] != float64(10) || result["done"] != true {
 		t.Errorf("items = %v done = %v, want every row counted", result["items"], result["done"])
 	}
-	if note, _ := result["note"].(string); !strings.Contains(note, "include tool_calls") {
-		t.Errorf("a folded page must say how to unfold it: %q", note)
+	if note, _ := result["note"].(string); !strings.Contains(note, "include tool_calls") || strings.Contains(note, "activity") {
+		t.Errorf("a folded page must say how to unfold it, and a page with no activity text says nothing of it: %q", note)
+	}
+}
+
+// TestShowFoldsAPostsTurnsActivityText: a posts turn's text that is not a
+// post folds with the turn's calls, counted, and the note says how to read
+// it; its post is an assistant message, and include activity adds the
+// folded text under its own head.
+func TestShowFoldsAPostsTurnsActivityText(t *testing.T) {
+	app := newFakeApp("Laptop")
+	app.addThread(Thread{ID: localThreadID, Title: "Posts"})
+	app.addItems(localThreadID,
+		Item{ID: "u1", Position: 1, Kind: "user_text", Role: "user", TurnID: "t1", Text: "fix it", Size: 6},
+		Item{ID: "w1", Position: 2, Kind: "activity_text", Role: "activity", TurnID: "t1", Text: "reading the logs", Size: 16},
+		Item{ID: "b1", Position: 3, Kind: "tool_call", Role: "tool", TurnID: "t1", Name: "Bash", Size: 1024},
+		Item{ID: "p1", Position: 4, Kind: "assistant_text", Role: "assistant", TurnID: "t1", Text: "fixed", Size: 5},
+	)
+	server := New(app)
+	result := call(t, server, localCaller(), "thread_show", `{"thread_id":"`+localThreadID+`"}`)
+	want := strings.Join([]string{
+		"--- turn t1 ---",
+		"[user u1] fix it",
+		"(1 tool call: Bash 1; 1 activity text; 1.0 KB not shown)",
+		"[assistant p1] fixed",
+	}, "\n")
+	if got := result["transcript"].(string); got != want {
+		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+	}
+	if note, _ := result["note"].(string); !strings.Contains(note, "include activity adds them") {
+		t.Errorf("a page that folds activity text must say how to read it: %q", note)
+	}
+	withActivity := call(t, server, localCaller(), "thread_show", `{"thread_id":"`+localThreadID+`","include":["activity"]}`)
+	if got := withActivity["transcript"].(string); !strings.Contains(got, "[activity w1] reading the logs") {
+		t.Errorf("include activity did not render the text under its own head:\n%s", got)
+	}
+	withAll := call(t, server, localCaller(), "thread_show", `{"thread_id":"`+localThreadID+`","include":["all"]}`)
+	if got := withAll["transcript"].(string); !strings.Contains(got, "[activity w1] reading the logs") {
+		t.Errorf("include all left out the activity text:\n%s", got)
+	}
+	for _, schema := range server.Tools(soloShape()) {
+		if schema["name"] != "thread_show" {
+			continue
+		}
+		include := schema["inputSchema"].(map[string]any)["properties"].(map[string]any)["include"].(map[string]any)
+		if enum := include["items"].(map[string]any)["enum"].([]string); !slices.Contains(enum, IncludeActivity) {
+			t.Errorf("thread_show's include lists %q, want %q among them", enum, IncludeActivity)
+		}
 	}
 }
 

@@ -209,6 +209,9 @@ func (c *session) showLocal(ctx context.Context, target Target, args showArgs, p
 	if rendered.folded {
 		result.Note = appendNote(result.Note, "Lines in parentheses fold a run of tool calls and thinking whose bodies this read leaves out. include tool_calls lists each call with its item id; tool_outputs, thinking or diffs add their bodies.")
 	}
+	if rendered.foldedActivity {
+		result.Note = appendNote(result.Note, "Activity texts are what the assistant wrote and did not post; include activity adds them.")
+	}
 	if rendered.listed {
 		result.Note = appendNote(result.Note, "Read a row's body with thread_item and its item id.")
 	}
@@ -328,7 +331,7 @@ func windowQuery(threadID string, args showArgs) (WindowQuery, error) {
 }
 
 func normalizeInclude(include []string) ([]string, error) {
-	known := []string{IncludeToolCalls, IncludeThinking, IncludeToolOutputs, IncludeDiffs, IncludeSubagents, IncludeAll}
+	known := []string{IncludeToolCalls, IncludeThinking, IncludeToolOutputs, IncludeDiffs, IncludeSubagents, IncludeActivity, IncludeAll}
 	out := make([]string, 0, len(include))
 	for _, kind := range include {
 		kind = trim(kind)

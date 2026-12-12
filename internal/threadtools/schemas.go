@@ -204,7 +204,7 @@ func showSchema(shape Shape) map[string]any {
 		"since":   map[string]any{"type": "string", "description": "RFC 3339 anchor for since."},
 		"include": map[string]any{
 			"type":     "array",
-			"items":    map[string]any{"type": "string", "enum": []string{IncludeToolCalls, IncludeThinking, IncludeToolOutputs, IncludeDiffs, IncludeSubagents, IncludeAll}},
+			"items":    map[string]any{"type": "string", "enum": []string{IncludeToolCalls, IncludeThinking, IncludeToolOutputs, IncludeDiffs, IncludeSubagents, IncludeActivity, IncludeAll}},
 			"minItems": 1,
 		},
 		"max_bytes": map[string]any{
