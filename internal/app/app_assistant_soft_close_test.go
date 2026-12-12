@@ -106,8 +106,9 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 
 				// Before the soft close: a client was sent the answer's
 				// text, and the turn is open with no round completed. The
-				// row's settled status reaches the client at the next wire
-				// refresh, a quiet second away or the turn's completion.
+				// text block's stop started a tracked settle that persists
+				// the row's completed status and emits its patch; it may
+				// still be running here, so the status is not checked.
 				wantClientAnswer(t, rec, thread.ID, "")
 				if open := turnZero(t, a, thread.ID); open.CompletedAt != nil {
 					t.Fatalf("turn 0 before the soft close = %+v, want it open", open)
@@ -126,10 +127,11 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 				if n := turnCompletions(rec); n != 1 {
 					t.Fatalf("turn_completed emissions at the soft close = %d, want 1", n)
 				}
-				// The soft close's own settlement publishes the answer's
-				// settled status (settleTurnStreaming waits out the
-				// thread's settles in flight), so it is sent by the time
-				// the handler returns, whatever the wire refresh timer does.
+				// The block stop's settle emits the completed patch; the
+				// soft close does not emit it. The soft close joins that
+				// settle if it is still running (settleTurnStreaming waits
+				// out the thread's settles in flight), so the patch has
+				// been sent by the time the handler returns.
 				wantClientAnswer(t, rec, thread.ID, "completed")
 
 				feedClaudeWire(t, a, thread.ID, parser, handle, wireResult)
