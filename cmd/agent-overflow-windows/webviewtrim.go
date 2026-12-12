@@ -63,12 +63,19 @@ func (a wailsWebviewTrimActions) IsMinimised() bool { return a.w.IsMinimised() }
 // Returns a terminal stop function wired into OnShutdown as a backstop to
 // WindowClosing.
 func attachWebviewTrimController(w *application.WebviewWindow) func() {
-	controller := uiwindow.NewTrimController(
-		wailsWebviewTrimActions{w: w},
-		suspendAfterMinimiseDelay,
-		lowMemoryAfterInactiveDelay,
-		log.Printf,
-	)
+	return attachTrimController(w, wailsWebviewTrimActions{w: w}, suspendAfterMinimiseDelay, lowMemoryAfterInactiveDelay, log.Printf)
+}
+
+// attachTrimController is attachWebviewTrimController with its actions,
+// delays and log sink as parameters, so the trim flash experiment drives the
+// same event wiring with short delays and observed actions.
+func attachTrimController(
+	w *application.WebviewWindow,
+	actions uiwindow.TrimActions,
+	suspendDelay, lowMemoryDelay time.Duration,
+	logf func(format string, args ...any),
+) func() {
+	controller := uiwindow.NewTrimController(actions, suspendDelay, lowMemoryDelay, logf)
 
 	// WindowUnMinimise fires exactly once per un-minimise on both exit
 	// paths (restore-to-normal and restore-to-maximised). WindowRestore

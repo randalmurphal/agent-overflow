@@ -793,6 +793,10 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 		}
 	}
 
+	if selected("e-controller") {
+		p.unfocusMain()
+		runControllerSequence(t, p, out, reps)
+	}
 	if !selected("a-pressure") && !selected("b-pressure") && !selected("d-pressure") {
 		return
 	}
