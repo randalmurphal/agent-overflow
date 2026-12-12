@@ -39,6 +39,7 @@ it as a process root.
 | Read-only search and git tools for read-only Antigravity sessions (`ao-readonly-tools`) | `readonlytools/` (package comment), `app/app_readonly_tools_mcp.go` |
 | Agent tracker tools (`ao-tracker-tools`) | `trackertools/` (package comment), `app/app_tracker_tools_mcp.go`; contract in [tracker-backend.md](../docs/architecture/tracker-backend.md#agent-tools) |
 | A standing agent's session block, role line and `home_files` | `agenthome/` (package comment); contract in [standing-agents.md](../docs/specs/standing-agents.md#agent-home-contents) |
+| A posts session's turn-end check: the hook process and its grant files | `postshook/` (package comment), `app/app_posts_hooks.go` |
 | Memory scopes, fact files, the delivery and its hooks | `memory/` (package comment), `app/app_memory*.go`; contract in [memory.md](../docs/specs/memory.md) |
 | Loopback MCP transport for built-in tool servers | [threadmcp/](threadmcp/AGENTS.md), `mcpargs/` |
 | Settings ownership and persistence | [settings/](settings/AGENTS.md) |
