@@ -378,6 +378,9 @@ func (a *App) threadToolsCaller(threadID string) (threadtools.Caller, error) {
 	}, nil
 }
 
+// withThreadMCPRow adds or corrects the thread tools row of thread's MCP
+// menu. A posts session whose switches turned the tools off keeps its
+// server on and its row says so (UntilRestart).
 func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live bool) []ThreadMCPServer {
 	if !provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP {
 		return rows
@@ -388,9 +391,14 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 	}
 	enabled := a.threadMCPServer().ThreadEnabled(thread.ID)
 	available := enabled && a.threadToolsEnabledFor(thread.ID)
+	untilRestart := !available && a.threadMCPKeepsPosts(thread.ID)
 	toggleDisabledReason := ""
-	if !a.threadToolsEnabledFor(thread.ID) {
-		toggleDisabledReason = "Thread tools are disabled in Settings."
+	switch {
+	case a.threadToolsEnabledFor(thread.ID):
+	case untilRestart:
+		toggleDisabledReason = threadToolsOffPostsKept
+	default:
+		toggleDisabledReason = threadToolsOff
 	}
 	source := mcpRowSourceConfig
 	if live {
@@ -402,6 +410,7 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 		}
 		rows[i].Source = source
 		rows[i].ToggleDisabledReason = toggleDisabledReason
+		rows[i].UntilRestart = untilRestart
 		rows[i].Disabled = !enabled
 		if !available {
 			rows[i].Status = string(mcpstatus.StatusDisabled)
@@ -413,8 +422,16 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 	if !available {
 		status = mcpstatus.StatusDisabled
 	}
-	return append(rows, ThreadMCPServer{Provider: thread.Provider, Name: threadMCPName, Status: string(status), Disabled: !enabled, Source: source, ToggleDisabledReason: toggleDisabledReason})
+	return append(rows, ThreadMCPServer{Provider: thread.Provider, Name: threadMCPName, Status: string(status), Disabled: !enabled, Source: source, ToggleDisabledReason: toggleDisabledReason, UntilRestart: untilRestart})
 }
+
+// Why the thread tools row's toggle is disabled: the Settings switch is
+// off, and for a posts session, which keeps its posts tools, that it can
+// still post until it restarts.
+const (
+	threadToolsOff          = "Thread tools are disabled in Settings."
+	threadToolsOffPostsKept = "Thread tools are disabled in Settings. This session can still post until it restarts."
+)
 
 // setThreadToolsThreadMCPEnabled is the per-conversation toggle in the MCP
 // menu. It is ANDed with the settings switch: a conversation the user

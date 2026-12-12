@@ -8714,6 +8714,13 @@ export class ThreadMCPServer {
     "toggleDisabledReason"?: string;
 
     /**
+     * UntilRestart marks the thread tools row of a posts session whose
+     * switches turned the tools off: its server stays on so the session
+     * can still post until it restarts (threadMCPKeepsPosts).
+     */
+    "untilRestart"?: boolean;
+
+    /**
      * Source is "session" when the row is live provider truth for this
      * thread, "config" when it is the config+cache fallback.
      */

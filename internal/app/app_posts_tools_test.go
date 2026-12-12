@@ -267,6 +267,22 @@ func TestThePostsToolsOutliveTheSwitches(t *testing.T) {
 			if tools := app.threadMCPTools(threadMCPAccess{ThreadID: thread.ID, SessionToken: token}); off == "settings" && len(tools) != 0 {
 				t.Fatalf("a registration that is not a posts session's kept %d tools", len(tools))
 			}
+			// The menu row says the tools stay on until the session restarts.
+			wantReason := ""
+			if off == "settings" {
+				wantReason = "Thread tools are disabled in Settings. This session can still post until it restarts."
+			}
+			if rows := app.withThreadMCPRow(thread, nil, true); len(rows) != 1 || !rows[0].UntilRestart || rows[0].ToggleDisabledReason != wantReason {
+				t.Fatalf("menu rows %+v, want the thread tools on until restart, reason %q", rows, wantReason)
+			}
+			// Once the registration is no posts session's, the row is off.
+			if _, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token}); err != nil {
+				t.Fatal(err)
+			}
+			if rows := app.withThreadMCPRow(thread, nil, true); len(rows) != 1 || rows[0].UntilRestart ||
+				(off == "settings" && rows[0].ToggleDisabledReason != "Thread tools are disabled in Settings.") {
+				t.Fatalf("menu rows of a session that is not a posts session %+v", rows)
+			}
 		})
 	}
 }
