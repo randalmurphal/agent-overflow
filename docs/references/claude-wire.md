@@ -645,6 +645,54 @@ its stamp's time is not before that start or compaction
 (`claudetui/session_start.go`). A claude-tui session closed before that
 request forgets the records.
 
+## Stop hook (verified 2.1.335)
+
+Captured on Linux, claude 2.1.335 in print mode with Agent Overflow's
+stream-json flags, synthetic prompts. Agent Overflow uses a Stop hook as
+a posts session's turn-end check (`internal/postshook`).
+
+A Stop group in the inline `--settings` JSON takes no matcher; its
+timeout is in seconds. A Stop group with a matcher was not captured.
+
+```json
+{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "...", "timeout": 3}]}]}}
+```
+
+- Input on stdin: `session_id`, `transcript_path`, `cwd`, `prompt_id`,
+  `permission_mode`, `effort`, `hook_event_name` (`Stop`),
+  `stop_hook_active`, `last_assistant_message`, `background_tasks` and
+  `session_crons`. `stop_hook_active` is true on the run that follows a
+  block. `prompt_id` changes with each invocation: a message, or a wake
+  after a background task.
+- The hook runs 23 to 32 ms after the main agent's `message_delta`
+  `end_turn` and before `result`. A block continues the same turn, and
+  the hook runs again at its next end with `stop_hook_active` true. One
+  `result` covers the invocation, continuation included. With a
+  background agent running, the hook still runs and `result` follows
+  the allow while the agent runs.
+- Exit 0 with `{"decision":"block","reason":"<text>"}` on stdout blocks;
+  exit 0 with no output allows; exit 2 blocks with stderr as the
+  feedback, `Stop hook feedback:\n[<command>]: <text>\n`. Exit 1 lets
+  the turn end with a `stop-hook-error` notification and no feedback
+  frame. A run past its timeout lets the turn end about the timeout
+  after the end, with no notification. Exit 0 with invalid JSON was not
+  captured.
+- A block writes a feedback frame and then a notification, even when
+  the block succeeds; an allow writes no frame:
+
+  ```json
+  {"type":"user","message":{"role":"user","content":[{"type":"text","text":"Stop hook feedback:\n<text>"}]},"parent_tool_use_id":null,"isSynthetic":true}
+  {"type":"system","subtype":"notification","key":"stop-hook-error","text":"stop hook problem · ctrl+o to see","priority":"immediate"}
+  ```
+
+- Whether an interrupt runs the hook was not captured.
+
+The parser renders neither frame: a top-level user frame is not a
+message (`parseUser`), and `system/notification` is skipped
+(`TestATurnEndBlockRendersNothing`). Agent Overflow registers its check
+as a group of its own, timeout 60 (`postshook.TimeoutSeconds`),
+beside the SessionStart hook's groups (`inlineSettingsHooksForCLI`).
+
 ## Auto memory and additional directories (verified 2.1.283)
 
 Source read in the decompiled 2.1.88 tree; each point checked in the

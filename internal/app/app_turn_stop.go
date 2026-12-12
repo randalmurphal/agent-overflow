@@ -150,9 +150,15 @@ type recordedTurnStop struct {
 // read still needs it. It also goes with the thread's last open request
 // (forgetReceiptRunning), so the records are bounded by the stopped turns
 // whose end a request may still read.
+//
+// Every stop, with requests open or not, also tells a posts turn that it
+// was stopped, so its turn-end check lets it end (Router.DecideTurnEnd).
 func (a *App) recordTurnStop(threadID string, turn stoppedTurn, stop turnStop) {
 	if turn.index < 0 {
 		return
+	}
+	if router := a.triageRouter(); router != nil {
+		router.SetPostsTurnStopped(threadID, turn.index, true)
 	}
 	a.threadRequests.mu.Lock()
 	defer a.threadRequests.mu.Unlock()
@@ -173,6 +179,9 @@ func (a *App) recordTurnStop(threadID string, turn stoppedTurn, stop turnStop) {
 // dropTurnStop withdraws a stop whose interrupt was not delivered: the turn
 // runs on, and a later end of it was not this stop's doing.
 func (a *App) dropTurnStop(threadID string, turnIndex int) {
+	if router := a.triageRouter(); router != nil {
+		router.SetPostsTurnStopped(threadID, turnIndex, false)
+	}
 	a.forgetTurnStops(threadID, func(recorded recordedTurnStop) bool { return recorded.turn.index == turnIndex })
 }
 

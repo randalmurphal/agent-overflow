@@ -233,15 +233,15 @@ func TestThreadParamsCarryTheSessionStartHook(t *testing.T) {
 	// A load that runs the hook at its resume copies the params rather than
 	// editing the ones Resume keeps.
 	params := buildThreadParams(Config{SessionStartHook: partsHook()}, newerCodex)
-	resumed := withSessionStartHook(params, partsHook(), true, newerCodex)
+	resumed := withSessionFlagsHooks(params, partsHook(), nil, true, newerCodex)
 	if got, want := sessionStartHooksJSON(t, resumed["config"].(map[string]any)["hooks"]), wantSessionStartHook(t, true, newerCodex); got != want {
 		t.Fatalf("resume hooks = %s\nwant          %s", got, want)
 	}
 	if got, want := sessionStartHooksJSON(t, params["config"].(map[string]any)["hooks"]), wantSessionStartHook(t, false, newerCodex); got != want {
-		t.Fatalf("withSessionStartHook edited its input: %s", got)
+		t.Fatalf("withSessionFlagsHooks edited its input: %s", got)
 	}
-	if got := withSessionStartHook(params, nil, true, newerCodex); sessionStartHooksJSON(t, got) != sessionStartHooksJSON(t, params) {
-		t.Fatalf("withSessionStartHook without a hook = %v", got)
+	if got := withSessionFlagsHooks(params, nil, nil, true, newerCodex); sessionStartHooksJSON(t, got) != sessionStartHooksJSON(t, params) {
+		t.Fatalf("withSessionFlagsHooks without a hook = %v", got)
 	}
 }
 

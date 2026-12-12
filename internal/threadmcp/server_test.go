@@ -843,3 +843,53 @@ func listToolsOnce(t *testing.T, server *Server[string]) []map[string]any {
 	}
 	return body.Result.Tools
 }
+
+// A path under HooksPath is not found until a handler is mounted, which
+// then receives it after the MCP admission with its body bounded; a
+// second mount is refused, and a request the admission refuses never
+// reaches the handler.
+func TestHooksAreServedOnceMounted(t *testing.T) {
+	server := New("test-tools", "", func(string) []map[string]any { return nil }, nil)
+	t.Cleanup(func() { _ = server.Close() })
+	post := func(body string, header http.Header) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, HooksPath+"grant", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:4000"
+		req.Header.Set("Content-Type", "application/json")
+		for name, values := range header {
+			req.Header[name] = values
+		}
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post("{}", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unmounted hooks answered %d", rec.Code)
+	}
+	var reached []string
+	url, err := server.MountHooks(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		reached = append(reached, r.URL.Path+" "+string(body))
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(url, server.baseURL) || strings.TrimPrefix(url, server.baseURL) != HooksPath {
+		t.Fatalf("hooks URL = %q", url)
+	}
+	if rec := post(`{"a":1}`, nil); rec.Code != http.StatusOK || len(reached) != 1 || reached[0] != HooksPath+`grant {"a":1}` {
+		t.Fatalf("mounted hooks answered %d, reached %v", rec.Code, reached)
+	}
+	if rec := post(strings.Repeat("x", maxHookRequestBytes+1), nil); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("an oversized body answered %d", rec.Code)
+	}
+	if rec := post("{}", http.Header{"Origin": {"http://page.example"}}); rec.Code != http.StatusForbidden || len(reached) != 1 {
+		t.Fatalf("a request with an Origin answered %d, reached %v", rec.Code, reached)
+	}
+	if _, err := server.MountHooks(http.NotFoundHandler()); err == nil {
+		t.Fatal("a second mount was accepted")
+	}
+}

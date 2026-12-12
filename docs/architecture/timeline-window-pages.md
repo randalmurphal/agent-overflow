@@ -38,8 +38,11 @@ not the person (`agentMessageRowExpr`, the reading of the client's
 generated image: an `assistant_text` row whose `items.posts` is 1 and whose
 meta has no `questions` array and no non-empty `generatedImage.error`
 (`postsScanSQL`, the reading of the client's `isPostsFoldedMember`). A
-**run member** is a rail row, an agent message, a `notification` or a
-folded row. A run is a **posts run** when any member's `posts` is not 0. A
+**standing warning** is a `notification` whose tool name is in
+`standingWarningKinds` (`turn_end_check`, the client's
+`STANDING_WARNING_KINDS`): it stays in view on its own row. A
+**run member** is a rail row, an agent message, a `notification` other
+than a standing warning, or a folded row. A run is a **posts run** when any member's `posts` is not 0. A
 run is a maximal consecutive stretch of members; any other row ends the
 run. Payload kind is only known after the payload join, so
 classification happens in Go over a narrow scan, never in SQL alone.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 )
 
@@ -887,6 +888,56 @@ func (s *Store) UpdateItemMetaMerge(threadID, id string, transform func(string) 
 		return Item{}, false, err
 	}
 	return item, changed, nil
+}
+
+// RaiseTurnPosts raises the thread's own top-level rows of turnIndex that
+// stand below PostsTurn to PostsTurn, through the stamp every write of a
+// row's posts takes (updateItemMetaTx), and returns the rows it changed. It
+// is for a turn whose mode is known only once it opens: rows written before
+// then stand where their own writes put them.
+func (s *Store) RaiseTurnPosts(threadID string, turnIndex int, updatedAt int64) ([]Item, error) {
+	var changed []Item
+	err := s.groupWriteItems(threadID, nil, "raise turn posts", func(tx *sql.Tx, w *cardWrite) error {
+		changed = nil
+		rows, err := tx.Query(`SELECT id, meta FROM items
+			WHERE thread_id = ? AND turn_index = `+boundInt+` AND parent_id = '' AND posts < `+strconv.Itoa(PostsTurn),
+			threadID, turnIndex)
+		if err != nil {
+			return fmt.Errorf("store: raise turn posts %s/%d: %w", threadID, turnIndex, err)
+		}
+		type lower struct{ id, meta string }
+		var found []lower
+		for rows.Next() {
+			var row lower
+			if err := rows.Scan(&row.id, &row.meta); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("store: raise turn posts %s/%d: %w", threadID, turnIndex, err)
+			}
+			found = append(found, row)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return fmt.Errorf("store: raise turn posts %s/%d: %w", threadID, turnIndex, err)
+		}
+		for _, row := range found {
+			old, err := readMutableSubagentRowTx(tx, threadID, row.id, "store: raise turn posts")
+			if err != nil {
+				return err
+			}
+			if err := updateItemMetaTx(tx, w, old, row.meta, PostsTurn, &updatedAt); err != nil {
+				return err
+			}
+			item, err := readBackItemTx(tx, threadID, row.id)
+			if err != nil {
+				return fmt.Errorf("store: raise turn posts re-read %s/%s: %w", threadID, row.id, err)
+			}
+			changed = append(changed, item)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return changed, nil
 }
 
 // updateItemMetaTx writes a row's meta, raises its posts to posts when

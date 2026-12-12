@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/identity"
+	"agent-overflow/internal/postshook"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/agy"
@@ -584,8 +585,8 @@ func TestAgyBreachHandledAfterAStopStillRetiresTheProcess(t *testing.T) {
 	}
 }
 
-// The boot deletes the hook folders and the memory index entries an
-// earlier run left.
+// The boot deletes the hook folders, the memory index entries and the
+// turn-end grants an earlier run left.
 //
 // Serial: the boot fixture sets HOME.
 func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
@@ -615,6 +616,10 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	if err := agy.WriteMemorySession(index, entry); err != nil {
 		t.Fatal(err)
 	}
+	grant := filepath.Join(postshook.GrantsRoot(a.configDir), "earlier-thread.json")
+	if err := postshook.WriteGrant(grant, postshook.Grant{URL: "http://127.0.0.1:1/hooks/", ID: "earlier", Secret: "earlier"}); err != nil {
+		t.Fatal(err)
+	}
 	for i, step := range a.startBeforeClients() {
 		if err := step(); err != nil {
 			t.Fatalf("boot step %d: %v", i, err)
@@ -625,6 +630,9 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	}
 	if _, err := os.Stat(index); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("leftover memory index after the boot: stat err %v", err)
+	}
+	if _, err := os.Stat(postshook.GrantsRoot(a.configDir)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("leftover turn-end grants after the boot: stat err %v", err)
 	}
 }
 

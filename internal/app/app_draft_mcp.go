@@ -27,6 +27,7 @@ func (a *App) forgetThreadMCP(threadID string) {
 	if a.browser.mcp != nil {
 		a.browser.mcp.UnregisterThread(threadID)
 	}
+	a.forgetThreadTurnEnd(threadID)
 }
 
 func (a *App) applyDraftMCPPreferences(threadID string, preferences draftMCPPreferences) {

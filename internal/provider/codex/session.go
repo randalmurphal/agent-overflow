@@ -102,6 +102,11 @@ type sessionTurnState struct {
 	// to one row instead of none.
 	safetyBufferingNoticed    bool
 	safetyBufferingNoticeTurn string
+	// compactRequested is set while a thread/compact/start this session
+	// sent is owed its turn's end. CompactThread asks only while no turn
+	// runs, and a compaction turn takes no steer, so the next turn end is
+	// the compaction's (takeCompactTurn).
+	compactRequested bool
 }
 
 // sessionTurnOrigins answers "did WE start this turn?" for every
@@ -320,6 +325,9 @@ type Session struct {
 	// to run, guarded by mu (session_start_hooks.go).
 	sessionStart        *provider.SessionStartDelivery
 	sessionStartDueTurn string
+	// turnEndHook is Config.TurnEndHook, which a cold reload registers
+	// again (withSessionFlagsHooks). Set at construction, never changed.
+	turnEndHook *provider.TurnEndHook
 	// rehydrateParams holds the thread-scoped params this session loaded
 	// its thread with that turn/start does not repeat (see
 	// threadRehydrateParams). Guarded by mu; read by Resume.
@@ -835,10 +843,15 @@ type Config struct {
 	// SessionStartHook runs at the thread's start, after a compaction and
 	// after a clear, and its PromptCommand at each turn's input, registered
 	// with their trust in the thread/start|resume `config` map
-	// (sessionStartHookConfig). A start or compaction whose next turn
+	// (sessionFlagsHookConfig). A start or compaction whose next turn
 	// completes without its output, and a failed prompt run, is reported
 	// as a warning (session_start_hooks.go). nil for none.
 	SessionStartHook *provider.SessionStartHook
+	// TurnEndHook is a posts session's turn-end check, registered as the
+	// thread's Stop hook with its trust in the same `config` map
+	// (sessionFlagsHookConfig). Its runs render no row
+	// (observeTurnEndHookRun). nil for none.
+	TurnEndHook *provider.TurnEndHook
 	// SessionStartForget forgets what the thread's records say its model
 	// was shown, so the next prompt delivers the whole memory: it runs at a
 	// compaction, whose hook Codex runs only at the next turn, perhaps in

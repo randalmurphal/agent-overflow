@@ -15,16 +15,16 @@ import (
 	"agent-overflow/internal/usermessage"
 )
 
-// setPostsTurn puts turn of the thread's current process in posts mode.
-// Admission is a later slice; nothing in production writes postsTurns yet.
+// setPostsTurn puts turn of the thread's current process in posts mode,
+// as a posts session's turn start does (enterPostsTurnLocked).
 func setPostsTurn(r *Router, threadID string, turn int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.state(threadID)
 	if st.postsTurns == nil {
-		st.postsTurns = map[int]struct{}{}
+		st.postsTurns = map[int]*postsTurn{}
 	}
-	st.postsTurns[turn] = struct{}{}
+	st.postsTurns[turn] = &postsTurn{}
 }
 
 func handlePostsEvent(t *testing.T, r *Router, evt provider.ProviderEvent) {

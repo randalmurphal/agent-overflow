@@ -52,12 +52,26 @@ type processBound struct {
 	lastSettled    settledTurnOutcome
 	lastSettledSet bool
 
-	// postsTurns are this process's turns in posts mode, by turn index:
-	// every top-level row the router writes into one stands in it
-	// (store.PostsTurn, markPostsRow). Admission decides a turn's mode for the
-	// session that runs it, and a replacement reuses turn indexes, so the
-	// mode goes with the process.
-	postsTurns map[int]struct{}
+	// postsTurns are this process's turns in posts mode, by turn index,
+	// with each one's live state (postsTurn): every top-level row the
+	// router writes into one stands in it (store.PostsTurn, markPostsRow).
+	// Admission decides a turn's mode for the session that runs it, and a
+	// replacement reuses turn indexes, so the mode goes with the process.
+	postsTurns map[int]*postsTurn
+	// postsSession is true when the app admitted this process's session as
+	// a posts session at its registration (AdmitPostsSession): every turn
+	// it opens enters posts mode (enterPostsTurnLocked).
+	postsSession bool
+	// turnEndChecked is true once the turn-end check reached the router
+	// (DecideTurnEnd) since this process's latest turn start (setOpenTurn):
+	// one provider invocation, which the turns its queued echoes open
+	// (openQueuedEchoTurn) do not split. The provider runs the check once
+	// per invocation, before its end.
+	turnEndChecked bool
+	// turnEndCheckWarned is true once this session was warned that it runs
+	// without its turn-end check (claimTurnEndCheckWarning): one warning
+	// per session registration.
+	turnEndCheckWarned bool
 
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains

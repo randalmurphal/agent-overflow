@@ -147,6 +147,12 @@ describe('<NotificationRow> permission notices', () => {
       kind: 'codex_queue_unreconciled',
       summary: "Codex couldn't be asked about its message queue when this thread reopened, so 1 queued message can't be confirmed. It runs if Codex still has it; reopen the thread later to check.",
     },
+    // A posts session runs without its turn-end check: a standing warning,
+    // shown on its own row outside activity runs.
+    {
+      kind: 'turn_end_check',
+      summary: 'Agent Overflow did not receive the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged.',
+    },
     {
       kind: 'transcript_mirror_degraded',
       summary: "Some early agent activity could not be shown because Claude's transcript mirror exceeded Agent Overflow's safety bound.",
@@ -355,6 +361,21 @@ describe('<NotificationRow> inside an activity run', () => {
     const line = await vi.waitFor(() => view.getByTestId('activity-run-header-notification'));
     expect(line.textContent).toBe('Bash was denied by a permission rule');
     expect(line.className).toContain('text-warning');
+  });
+
+  it('a standing warning is no run member: it shows on its own row', async () => {
+    const line = 'Agent Overflow did not receive the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged.';
+    const pane = await buildPane(makeThread(), idleWake({
+      toolName: 'turn_end_check',
+      summary: line,
+      meta: JSON.stringify({ kind: 'turn_end_check' }),
+    }));
+    const view = render(MessageTimeline, { props: { pane } });
+
+    const row = await vi.waitFor(() => view.getByTestId('notification-row'));
+    expect(row.textContent).toContain(line);
+    expect(row.className).toContain('text-warning');
+    expect(view.queryByTestId('activity-run')).toBeNull();
   });
 
   it('a notification beside work is counted, not named', async () => {

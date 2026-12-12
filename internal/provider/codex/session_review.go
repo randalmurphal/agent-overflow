@@ -320,10 +320,26 @@ func (s *Session) CompactThread(ctx context.Context) error {
 	if rootThreadID == "" {
 		return fmt.Errorf("codex: %s: session has no thread id", threadCompactStartMethod)
 	}
+	s.mu.Lock()
+	s.turn.compactRequested = true
+	s.mu.Unlock()
 	if _, err := s.sendRequest(ctx, threadCompactStartMethod, map[string]any{
 		"threadId": rootThreadID,
 	}); err != nil {
+		s.mu.Lock()
+		s.turn.compactRequested = false
+		s.mu.Unlock()
 		return fmt.Errorf("codex: %s: %w", threadCompactStartMethod, err)
 	}
 	return nil
+}
+
+// takeCompactTurn reports whether the turn ending now is the compaction
+// this session asked for, and forgets the request.
+func (s *Session) takeCompactTurn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	requested := s.turn.compactRequested
+	s.turn.compactRequested = false
+	return requested
 }

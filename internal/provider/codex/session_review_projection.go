@@ -304,6 +304,10 @@ func (s *Session) handleReviewOuterTurnCompleted(params json.RawMessage) bool {
 	for _, evt := range classifyTurnCompleted(s.threadID, params, now) {
 		if evt.Kind == provider.EventTurnComplete {
 			evt.TurnIndex = copy.turnIndex
+			// A review is a sub-conversation, not a model turn of the thread.
+			if complete, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta); ok {
+				complete.OrdinaryModelEnd = false
+			}
 			if wire.Turn.Status == "failed" && hasReviewResult {
 				evt.Failure = nil
 				if complete, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta); ok {

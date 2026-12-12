@@ -192,6 +192,13 @@ func (p *Parser) turnOpener() provider.TurnOpener {
 	return provider.TurnOpenerCommand
 }
 
+// directCommandOpen reports whether the CLI turn running now was started
+// for a direct slash command: the started window names a command the
+// mirror tracks (startMirroredCommand), not an ordinary message.
+func (p *Parser) directCommandOpen() bool {
+	return p != nil && p.activeCommandUUID != "" && p.transcriptMirror != nil && p.transcriptMirror.commands[p.activeCommandUUID] != nil
+}
+
 // settleMirroredCommandAtTurnResult closes a direct command on Claude's
 // authoritative turn result. The wire emits result before the command's
 // terminal command_lifecycle frame, while triage force-closes every unresolved

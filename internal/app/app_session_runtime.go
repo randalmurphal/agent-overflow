@@ -183,6 +183,7 @@ func (a *App) revokeSessionMCP(threadID, token string) {
 	if a.browser.mcp != nil {
 		a.browser.mcp.RevokeThread(threadID, token)
 	}
+	a.revokeTurnEnd(threadID, token)
 }
 
 func (a *App) closeProviderSession(threadID string, sess session) error {

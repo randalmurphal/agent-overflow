@@ -186,11 +186,21 @@ func (q *providerEventQueue) offer(item queuedProviderEvent) (start, queued bool
 // the stall bound first; the events stay queued and are still handled, in
 // order, after drain returns.
 func (qs *providerEventQueues) drain(threadID string) error {
+	return qs.drainUnless(nil, threadID)
+}
+
+// errDrainLeft is the drain of a waiter that left before the events it
+// waited for were handled (drainUnless).
+var errDrainLeft = errors.New("the waiter left before the provider events were handled")
+
+// drainUnless is drain for a waiter that can leave: it returns errDrainLeft
+// once left closes. A nil left never closes.
+func (qs *providerEventQueues) drainUnless(left <-chan struct{}, threadID string) error {
 	q := qs.lookup(threadID)
 	if q == nil {
 		return nil
 	}
-	return q.waitHandled(qs.drainStallBound())
+	return q.waitHandled(left, qs.drainStallBound())
 }
 
 // drainAll drains every thread's queue and reports the threads whose
@@ -207,7 +217,7 @@ func (qs *providerEventQueues) drainAll() error {
 	errs := make([]error, len(queues))
 	var wg sync.WaitGroup
 	for i, q := range queues {
-		wg.Go(func() { errs[i] = q.waitHandled(stall) })
+		wg.Go(func() { errs[i] = q.waitHandled(nil, stall) })
 	}
 	wg.Wait()
 	return errors.Join(errs...)
@@ -303,7 +313,7 @@ func (qs *providerEventQueues) retireIfIdle(q *providerEventQueue) {
 
 // waitHandled waits until every event enqueued before the call has been
 // handled, failing when the worker handles none for stall.
-func (q *providerEventQueue) waitHandled(stall time.Duration) error {
+func (q *providerEventQueue) waitHandled(left <-chan struct{}, stall time.Duration) error {
 	q.mu.Lock()
 	target, progress := q.enqueued, q.handled
 	q.mu.Unlock()
@@ -324,6 +334,8 @@ func (q *providerEventQueue) waitHandled(stall time.Duration) error {
 		q.mu.Unlock()
 		select {
 		case <-wait:
+		case <-left:
+			return errDrainLeft
 		case <-timer.C:
 			return fmt.Errorf("%d provider event(s) for thread %s not handled: none handled for %s", pending, q.threadID, stall)
 		}

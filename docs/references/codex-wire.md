@@ -141,7 +141,7 @@ Authoritative method list from
 | `rawResponseItem/completed` | Raw response items: `spawn_agent` / `wait_agent` / `write_stdin` enrichment and the live mailbox carrier. Only available on a fresh `thread/start` with `experimentalRawEvents`. See §`<subagent_notification>`. |
 | `item/mcpToolCall/progress`, `item/autoApprovalReview/started`, `item/autoApprovalReview/completed` | Recognised and dropped (consumed, so never opted out). |
 | `autoApprovalReview/strictReviewRequired` | 0.149. Reachable only in the `auto` runtime mode: strict review replaced the cheap in-line assessment, so tool calls slow down. One warning row; the payload carries no reason. |
-| `hook/started`, `hook/completed` | Hook lifecycle; one notification row each, except the runs of the thread's own SessionStart and UserPromptSubmit hooks (`source` `sessionFlags`), which render none. `run.eventName` and `run.status` are camelCase (`HookEventName`, `HookRunStatus`: `running`, `completed`, `failed`, `blocked`, `stopped`). `preModelRequest` and `postModelRequest` (0.164) fire around every model request, so they get no row on `hook/started` and a row on `hook/completed` only when the status is not `completed`. Codex does not write hook runs to the rollout. See §SessionStart hooks. |
+| `hook/started`, `hook/completed` | Hook lifecycle; one notification row each, except the runs of the thread's own SessionStart and UserPromptSubmit hooks and of a posts session's Stop hook (`source` `sessionFlags`), which render none. `run.eventName` and `run.status` are camelCase (`HookEventName`, `HookRunStatus`: `running`, `completed`, `failed`, `blocked`, `stopped`). `preModelRequest` and `postModelRequest` (0.164) fire around every model request, so they get no row on `hook/started` and a row on `hook/completed` only when the status is not `completed`. Codex does not write hook runs to the rollout. See §SessionStart hooks and §Stop hook. |
 | `thread/started` | Session-level. First notification on a new thread; emits `EventSessionInit`. |
 | `thread/status/changed` | Session-level. Thread status transitions; emits `EventSessionStatus`. |
 | `thread/archived`, `thread/unarchived`, `thread/closed` | Recognised, no event. |
@@ -2226,6 +2226,52 @@ the text as it was at the last start or compaction.
 - A rehydrate registers the hook for `resume` while the open
   expectation still waits for it, since the unload dropped what Codex had
   queued.
+
+## Stop hook (verified 0.177.1)
+
+Captured on Linux, codex-cli 0.177.1, synthetic prompts. Agent Overflow
+uses a Stop hook as a posts session's turn-end check
+(`internal/postshook`, `internal/provider/codex/turn_end_hook.go`).
+
+A Stop group in the session-flags layer takes no matcher, and its trust
+key is `/<session-flags>/config.toml:stop:0:0`. A Stop group with a
+matcher, and a run with a wrong or missing trust hash, were not
+captured.
+
+```json
+{"Stop":[{"hooks":[{"type":"command","command":"<command>","timeout":3}]}],
+ "state":{"/<session-flags>/config.toml:stop:0:0":{"trusted_hash":"sha256:<hex>"}}}
+```
+
+- The hash is the §Trust computation of
+  `{"event_name":"stop","hooks":[{"async":false,"command":"<command>","timeout":3,"type":"command"}]}`.
+  With it the hook ran; it is the only form captured.
+- Input on stdin: `session_id` (the thread id), `turn_id`,
+  `transcript_path`, `cwd`, `hook_event_name` (`Stop`), `model`,
+  `permission_mode`, `stop_hook_active` and `last_assistant_message`.
+  `stop_hook_active` is true on the run after a block.
+- The hook runs after the final `agentMessage` and before
+  `turn/completed`. Its run is reported with id
+  `stop:0:/<session-flags>/config.toml`, `eventName` `stop`, `scope`
+  `turn` and `source` `sessionFlags`.
+- Exit 0 with `{"decision":"block","reason":"<text>"}` on stdout
+  completes the run `blocked` and continues the same turn; exit 0 with no
+  output completes it `completed`. Exit 2 blocks too, with the stderr
+  text as a `feedback` entry. Exit 1 completes it `failed`
+  (`hook exited with code 1`) and lets the turn end; so does a run past
+  its timeout (`hook timed out after 3s`). Exit 0 with invalid JSON was
+  not captured.
+- A block adds a `hookPrompt` item holding the reason, between the run
+  and the continuation, which runs in the same `turnId`; the hook runs
+  again at its end with `stop_hook_active` true. The turn ends with one
+  `turn/completed`, after the last run.
+- Whether an interrupt runs the hook was not captured.
+
+Agent Overflow registers its check beside the SessionStart hook's groups
+(`sessionFlagsHookConfig`), timeout 60 (`postshook.TimeoutSeconds`).
+The runs of the check render no row (`observeTurnEndHookRun`); a Stop
+hook from another layer renders as every hook run does. `hookPrompt`
+items are dropped for every hook (`protocol_item.go`).
 
 ## Memories and writable roots (verified 0.162.1)
 

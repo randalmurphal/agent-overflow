@@ -1,0 +1,200 @@
+package triage
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+)
+
+// Posts sessions and their turns. The app decides once, at a session's
+// registration, whether it is a posts session (App.postsAdmission) and
+// tells the router before the process can emit (AdmitPostsSession). Every
+// turn that process opens then enters posts mode at its start
+// (enterPostsTurnLocked), the one step that puts a turn in posts mode. The
+// rows the turn already holds when it opens, such as the user row a send
+// persisted before its session or turn started, are marked in the same
+// step (stampPostsTurnRows); every row written into the turn after it
+// carries the marker from its own write (markPostsRow).
+
+// AdmitPostsSession records that sessionToken's session of threadID is a
+// posts session. The host calls it after MarkThreadActive committed the
+// thread to that session and before the session's process starts, so no
+// frame of the process precedes it. A retired token records nothing; the
+// record goes with the process (processBound).
+func (r *Router) AdmitPostsSession(threadID, sessionToken string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return
+	}
+	r.state(threadID).postsSession = true
+}
+
+// enterPostsTurnLocked puts turnIndex in posts mode when the thread's
+// process is a posts session. True when it did: the caller then stamps
+// the rows the turn already holds (stampPostsTurnRows) once it has
+// released r.mu.
+func (st *threadState) enterPostsTurnLocked(turnIndex int) bool {
+	if !st.postsSession {
+		return false
+	}
+	if st.postsTurns == nil {
+		st.postsTurns = map[int]*postsTurn{}
+	}
+	if st.postsTurns[turnIndex] == nil {
+		st.postsTurns[turnIndex] = &postsTurn{}
+	}
+	return true
+}
+
+// stampPostsTurnRows raises the top-level rows turnIndex held when it
+// entered posts mode to store.PostsTurn, and emits each changed row. A row
+// written after the turn entered posts mode stands in it from its own write
+// (markPostsRow), so the rows raised here are the ones written before it: a
+// send persists its user row before the turn it opens starts, and before
+// its session starts when the send starts it; a queued echo's row is
+// committed before its turn opens; a direct send drained into a running
+// turn opens its turn without a confirmation write.
+func (r *Router) stampPostsTurnRows(threadID string, turnIndex int) error {
+	rows, err := r.store.RaiseTurnPosts(threadID, turnIndex, time.Now().UnixMilli())
+	if err != nil {
+		return fmt.Errorf("triage: mark posts turn %s/%d: %w", threadID, turnIndex, err)
+	}
+	for _, row := range rows {
+		r.emitItemUpsert(row)
+	}
+	return nil
+}
+
+// postsTurn is the live state of one posts turn, from its start for as long
+// as its process runs. It is the turn's logical state, so a compaction or a
+// reopened soft close keeps it.
+type postsTurn struct {
+	// reminders counts the turn-end reminders the turn was sent
+	// (DecideTurnEnd): one at most.
+	reminders int
+	// stopped is the person's Stop of the turn, which ends it without a
+	// reminder (SetPostsTurnStopped).
+	stopped bool
+}
+
+// outputResolved reports whether the turn showed the person a post or ended
+// quiet. thread_post and thread_quiet do not exist yet, so no turn has.
+func (pt *postsTurn) outputResolved() bool {
+	return false
+}
+
+// DecideTurnEnd answers a posts session's turn-end check: true when the
+// turn ending now must go on with one reminder, which it counts. The turn
+// ending is the open one, or the one a soft round close settled, whose
+// result the check runs before (Claude). It lets the turn end when the
+// session is retired or not a posts session, no posts turn is ending, the
+// person stopped the turn, the turn resolved its output, or it was already
+// reminded once.
+func (r *Router) DecideTurnEnd(threadID, sessionToken string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return false
+	}
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	st.turnEndChecked = true
+	turn, ok := st.openTurn, st.openTurnSet
+	if !ok {
+		turn, ok = st.softClosedTurn, st.softClosedTurnSet
+	}
+	// Only a posts session's turns are in postsTurns.
+	pt := st.postsTurns[turn]
+	if !ok || pt == nil || pt.stopped || pt.outputResolved() || pt.reminders > 0 {
+		return false
+	}
+	pt.reminders++
+	return true
+}
+
+// SetPostsTurnStopped records whether the person's Stop of turnIndex
+// stands, for DecideTurnEnd: set when the Stop is about to be sent, cleared
+// when its interrupt was not delivered and the turn runs on. A turn that is
+// not a posts turn of the thread's current process keeps nothing.
+func (r *Router) SetPostsTurnStopped(threadID string, turnIndex int, stopped bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		if pt := st.postsTurns[turnIndex]; pt != nil {
+			pt.stopped = stopped
+		}
+	}
+}
+
+// A posts session that runs without its turn-end check gets one warning
+// (store.TurnEndCheckNotificationKind), which stands outside activity runs:
+// when setting the check up failed (WarnTurnEndCheck), or when a provider
+// ended a posts turn ordinarily and the check, which it runs before that
+// end, never reached the router (reportMissedTurnEndCheck).
+
+// WarnTurnEndCheck warns that sessionToken's posts session of threadID
+// runs without its turn-end check because setting it up failed (cause),
+// unless the session was warned.
+func (r *Router) WarnTurnEndCheck(threadID, sessionToken string, cause error) error {
+	if !r.claimTurnEndCheckWarning(threadID, sessionToken, func(*threadState) bool { return true }) {
+		return nil
+	}
+	return r.HandleSynthetic(turnEndCheckWarningEvent(threadID, cause))
+}
+
+// reportMissedTurnEndCheck warns when evt, a provider's last end of
+// turnIndex (its first settlement, or the result folded into a turn a soft
+// close settled), ends a posts turn ordinarily
+// (WireTurnCompleteMeta.OrdinaryModelEnd) and the turn-end check did not
+// reach the router during the invocation, unless the session was warned.
+func (r *Router) reportMissedTurnEndCheck(evt provider.ProviderEvent, turnIndex int) error {
+	end, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta)
+	if !ok || !end.OrdinaryModelEnd {
+		return nil
+	}
+	if !r.claimTurnEndCheckWarning(evt.ThreadID, evt.SessionToken, func(st *threadState) bool {
+		return st.postsTurns[turnIndex] != nil && !st.turnEndChecked
+	}) {
+		return nil
+	}
+	return r.handleTimelineNotification(turnEndCheckWarningEvent(evt.ThreadID, nil))
+}
+
+// claimTurnEndCheckWarning marks the session warned and reports true when
+// it was not warned, its frame is live, and due holds.
+func (r *Router) claimTurnEndCheckWarning(threadID, sessionToken string, due func(*threadState) bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return false
+	}
+	st := r.state(threadID)
+	if st.turnEndCheckWarned || !due(st) {
+		return false
+	}
+	st.turnEndCheckWarned = true
+	return true
+}
+
+// turnEndCheckWarningEvent is the warning's notification, with the known
+// cause when there is one.
+func turnEndCheckWarningEvent(threadID string, cause error) provider.ProviderEvent {
+	text := "Agent Overflow did not receive the turn-end check in this session"
+	if cause != nil {
+		text += " (setting it up failed: " + cause.Error() + ")"
+	}
+	text += ", so the assistant is not reminded to post. Turns that end without a post are flagged."
+	return provider.ProviderEvent{
+		Kind:      provider.EventNotification,
+		ThreadID:  threadID,
+		Content:   text,
+		Meta:      json.RawMessage(`{"kind":"` + store.TurnEndCheckNotificationKind + `"}`),
+		Timestamp: time.Now(),
+	}
+}

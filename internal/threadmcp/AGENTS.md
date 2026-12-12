@@ -32,6 +32,10 @@ and protocol extensions. Tool arguments are decoded by `internal/mcpargs`
 fields such as `_meta`. Exercise realistic metadata in adapter wire tests, not
 just name/arguments envelopes.
 
+MountHooks serves one handler under HooksPath, for provider hook commands
+such as the posts turn-end check (`internal/postshook`). Its requests pass
+the same admission and a body bound; the handler authenticates them.
+
 Capability lifetime is documented on RegisterThread, RevokeThread,
 UnregisterThread and Retire. Close cannot be followed by another listener
 start. Tool handlers run outside the registry mutex; they must independently

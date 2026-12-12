@@ -43,6 +43,10 @@ import (
 // before the call; "please hide" names an artifact folder the hook cannot
 // find the history from. Every call is a line in
 // <state>/calls.jsonl, every session open a line in <state>/opens.jsonl.
+// After each reply, before the prompt's response, it runs the Stop
+// handlers as agy 1.5.29 does (agy-wire.md, "Stop hook") and records what
+// they printed as a line in <state>/stops.jsonl; it does not act on a
+// block.
 const fakeAgyMemorySubcommand = "__fake-agy-memory"
 
 // fakeAgyCall is one hook call the fake made.
@@ -216,6 +220,9 @@ func (f *fakeAgy) handle(line []byte) error {
 		}
 		if err := f.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.SessionID,
 			"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Reply from " + p.SessionID}}}}); err != nil {
+			return err
+		}
+		if err := f.stop(p.SessionID); err != nil {
 			return err
 		}
 		return f.result(msg.ID, map[string]any{"stopReason": "end_turn"})
@@ -405,4 +412,56 @@ func (f *fakeAgy) invoke(conversation, root string, db *sql.DB, text string) ([]
 		return nil, err
 	}
 	return call.Messages, nil
+}
+
+// fakeAgyStop is one turn end the fake ran the Stop handlers of.
+type fakeAgyStop struct {
+	Conversation string   `json:"conversation"`
+	Outputs      []string `json:"outputs"`
+}
+
+// stop runs every registered Stop handler for the end of conversation's
+// turn, each through /bin/sh in its folder with the captured input shape.
+func (f *fakeAgy) stop(conversation string) error {
+	input, err := json.Marshal(map[string]any{
+		"conversationId": conversation, "rootConversationId": conversation, "hookEventName": "Stop",
+		"continuationActive": false, "executionNum": 0, "terminationReason": "NO_TOOL_CALL",
+	})
+	if err != nil {
+		return err
+	}
+	stop := fakeAgyStop{Conversation: conversation}
+	for _, folder := range f.folders {
+		raw, err := os.ReadFile(filepath.Join(folder, ".agents", "hooks.json"))
+		if err != nil {
+			return err
+		}
+		var file map[string]map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &file); err != nil {
+			return err
+		}
+		for _, events := range file {
+			list, ok := events["Stop"]
+			if !ok {
+				continue
+			}
+			var handlers []fakeAgyHandler
+			if err := json.Unmarshal(list, &handlers); err != nil {
+				return err
+			}
+			for _, h := range handlers {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Duration(h.Timeout)*time.Second)
+				cmd := exec.CommandContext(ctx, "/bin/sh", "-c", h.Command)
+				cmd.Dir = folder
+				cmd.Stdin = bytes.NewReader(input)
+				out, err := cmd.Output()
+				cancel()
+				if err != nil {
+					return fmt.Errorf("Stop handler: %w", err)
+				}
+				stop.Outputs = append(stop.Outputs, string(out))
+			}
+		}
+	}
+	return f.log("stops.jsonl", stop)
 }

@@ -260,10 +260,10 @@ func TestShouldDropParentIDOverLinks(t *testing.T) {
 	}
 }
 
-// TestForgetToolCallLinksAfterCut: a live cut deletes a scope whose turn
+// TestForgetCutHistoryDropsToolCallLinks: a live cut deletes a scope whose turn
 // the links hold. Forgetting them sends a late event for that scope to
 // the current turn, as the store would, instead of the deleted turn.
-func TestForgetToolCallLinksAfterCut(t *testing.T) {
+func TestForgetCutHistoryDropsToolCallLinks(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	for turn := 0; turn <= 2; turn++ {
@@ -286,7 +286,7 @@ func TestForgetToolCallLinksAfterCut(t *testing.T) {
 	if _, _, err := st.DeleteConversationFromTurn("t1", 2); err != nil {
 		t.Fatalf("cut: %v", err)
 	}
-	router.ForgetToolCallLinks("t1")
+	router.ForgetCutHistory("t1", 2)
 	turn, err := router.turnIndexForScope("t1", "agent-1")
 	if err != nil {
 		t.Fatalf("scope turn after cut: %v", err)

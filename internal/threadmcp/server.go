@@ -58,6 +58,9 @@ type Server[T any] struct {
 	threadToToken map[string]string
 	capabilities  map[string]capability[T]
 	threadEnabled map[string]bool
+	// hooks serves HooksPath once MountHooks mounted it; nil until then,
+	// and every request under the path is not found.
+	hooks http.Handler
 	// requests counts each thread's admitted requests still running; an
 	// entry exists only while its count is positive. requestsDone is
 	// broadcast on mu when a count reaches zero.
@@ -127,6 +130,35 @@ func (s *Server[T]) RegisterThread(threadID, session string, access T) (map[stri
 	}
 	s.capabilities[token] = capability[T]{threadID: threadID, session: session, access: access}
 	return map[string]any{s.name: map[string]any{"url": s.baseURL + "/mcp/" + token}}, nil
+}
+
+// HooksPath is where a handler MountHooks mounted is reached: a provider's
+// hook command posts to a path under it.
+const HooksPath = "/hooks/"
+
+// maxHookRequestBytes bounds a hook request's body. A provider's hook
+// input carries the model's last message, so the bound is generous.
+const maxHookRequestBytes = 8 << 20
+
+// MountHooks serves handler under HooksPath on the server's listener,
+// starting the listener if it has not started, and returns the path's URL.
+// A request passes the admission every MCP call passes (validMCPRequest)
+// and has its body bounded before handler runs; handler authenticates it.
+// One handler serves for the server's life: a second mount fails.
+func (s *Server[T]) MountHooks(handler http.Handler) (string, error) {
+	if err := s.ensureStarted(); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", fmt.Errorf("MCP server is closed")
+	}
+	if s.hooks != nil {
+		return "", fmt.Errorf("MCP: hooks are already mounted")
+	}
+	s.hooks = handler
+	return s.baseURL + HooksPath, nil
 }
 
 // UnregisterThread revokes the thread's capability, whichever session holds
@@ -274,6 +306,18 @@ func (s *Server[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validMCPRequest(w, r) {
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, HooksPath) {
+		s.mu.Lock()
+		hooks := s.hooks
+		s.mu.Unlock()
+		if hooks == nil {
+			http.NotFound(w, r)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxHookRequestBytes)
+		hooks.ServeHTTP(w, r)
 		return
 	}
 	threadID, access, done, ok := s.admit(r.URL.Path)

@@ -16,6 +16,7 @@ import type { TimelineSelection } from '../../../bindings/agent-overflow/interna
 import { RAIL_EXEMPT_PAYLOAD_KINDS, RAIL_LEAF_KINDS } from './timelineRail';
 import { isAgentMessageItem } from './agentMessage';
 import { isPostsFoldedMember } from './postsRows';
+import { isStandingWarningRow } from './notificationKind';
 
 /** Eligible direct rows of the selected transcript; mirrors the store filter. */
 export function isWindowedTimelineRow(item: Item, selection: TimelineSelection = {}): boolean {
@@ -39,7 +40,8 @@ export function isActivityRailRow(item: Item): boolean {
  * A row that is a run member on sight, wherever it lands: a rail row, an
  * agent message (`isAgentMessageItem`: a message the app wrote into the
  * thread for an agent, such as another thread's reply or request, a wake,
- * a reminder, a loop or a watch), a `notification`, or a posts turn's
+ * a reminder, a loop or a watch), a `notification` other than a standing
+ * warning (`isStandingWarningRow`), or a posts turn's
  * folded model output (`isPostsFoldedMember`: its prose and generated
  * images, which are not what it posted). Agent messages and notifications
  * are activity the reader did not write and the model did not say, so
@@ -47,8 +49,8 @@ export function isActivityRailRow(item: Item): boolean {
  * (`timelineRail.ts`). The store's twin is `activityScanRow.isMember`.
  */
 export function isActivityRunMemberRow(item: Item): boolean {
-  return isActivityRailRow(item) || item.kind === 'notification' || isAgentMessageItem(item)
-    || isPostsFoldedMember(item);
+  return isActivityRailRow(item) || (item.kind === 'notification' && !isStandingWarningRow(item))
+    || isAgentMessageItem(item) || isPostsFoldedMember(item);
 }
 
 /**

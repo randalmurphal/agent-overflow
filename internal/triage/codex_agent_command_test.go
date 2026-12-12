@@ -143,7 +143,7 @@ func TestCodexAgentCommandCompletionWritesNothingOnceACutRemovedItsAgent(t *test
 				if _, _, err := st.DeleteConversationFromTurn("t1", 1); err != nil {
 					t.Errorf("cut: %v", err)
 				}
-				r.ForgetToolCallLinks("t1")
+				r.ForgetCutHistory("t1", 1)
 			}
 			switch tc.cutAt {
 			case "before":
@@ -286,7 +286,7 @@ func TestCodexAgentTerminalInteractionLandsOnAgentTurn(t *testing.T) {
 				if _, _, err := st.DeleteConversationFromTurn("t1", 0); err != nil {
 					t.Errorf("cut: %v", err)
 				}
-				r.ForgetToolCallLinks("t1")
+				r.ForgetCutHistory("t1", 0)
 			}
 			switch {
 			case tc.rootRunning:

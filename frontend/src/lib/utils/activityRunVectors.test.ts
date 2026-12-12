@@ -40,6 +40,7 @@ import {
 import type { ActivityRunStubFacts } from '../stores/activityRunStubs';
 import type { Item } from '../types/models';
 import { makeItem } from '../../test/helpers/chat';
+import { STANDING_WARNING_KINDS } from './notificationKind';
 
 interface VectorItem {
   id: string;
@@ -192,6 +193,13 @@ function countsOf(summary: ActivityRunSummary): { total: number; byLabel: Record
 }
 
 describe('activity-run shared vectors', () => {
+  // The store's set is held to the same list (activity_runs_test.go), so
+  // the two cannot name different kinds.
+  it('the standing-warning kinds are the shared list', () => {
+    expect(vectors.standingWarningKinds.length).toBeGreaterThan(0);
+    expect([...STANDING_WARNING_KINDS].sort()).toEqual([...vectors.standingWarningKinds].sort());
+  });
+
   for (const vector of cases) {
     describe(vector.name, () => {
       const items = vector.items.map(itemOf);

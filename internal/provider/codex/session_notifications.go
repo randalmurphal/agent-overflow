@@ -306,7 +306,7 @@ func (s *Session) classifyAndEmitNotification(
 	parentToolUseID string,
 	mappedChildThreadIDs []string,
 ) {
-	if parentToolUseID == "" && s.observeSessionStartHooks(method, params, frame) {
+	if parentToolUseID == "" && (s.observeSessionStartHooks(method, params, frame) || s.observeTurnEndHookRun(method, params)) {
 		return
 	}
 	events, handled := s.classifyNotificationWithBufferedPlan(method, params, frame)
@@ -610,6 +610,9 @@ func (s *Session) updateNotificationState(evt *provider.ProviderEvent) {
 		evt.StructuredOutput = s.takeStructuredOutput(evt.TurnID)
 		if meta, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta); ok && meta != nil {
 			s.attachTurnUsage(meta)
+			if s.takeCompactTurn() {
+				meta.OrdinaryModelEnd = false
+			}
 		}
 		s.mu.Lock()
 		s.turn.activeTurnID = ""
