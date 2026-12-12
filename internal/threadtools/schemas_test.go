@@ -51,8 +51,16 @@ func schemaProperties(t *testing.T, tool map[string]any) map[string]any {
 
 // TestToolsAreTheFifteenInBothShapes: no tool is pairing-only, so the set
 // never changes with the pairing set. Only the computer parameters do. A
-// retired tool is neither listed nor known.
+// posts session has the two posts tools too, seventeen. A retired tool is
+// neither listed nor known.
 func TestToolsAreTheFifteenInBothShapes(t *testing.T) {
+	for _, base := range []Shape{soloShape(), pairedShape()} {
+		posts := base
+		posts.Posts = true
+		if got := len(toolsByName(t, posts)); got != 17 {
+			t.Fatalf("paired=%v: a posts session has %d tools, want 17", base.Paired(), got)
+		}
+	}
 	for _, shape := range []Shape{soloShape(), pairedShape()} {
 		byName := toolsByName(t, shape)
 		if len(byName) != 15 {
