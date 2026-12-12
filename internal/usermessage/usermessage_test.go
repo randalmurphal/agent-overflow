@@ -497,8 +497,9 @@ func TestProjectionCarriesBoundedShellMetadata(t *testing.T) {
 	}
 }
 
-// A row is a tick only when every message in it is a wake: a person's
-// message joined to one, which only the recorded parts name, makes it not.
+// A row is a tick only when every message in it is a loop's or a watch's
+// wake: a reminder's wake is not one, and a person's message joined to one,
+// which only the recorded parts name, makes it not.
 func TestIsTickNeedsEveryMemberToBeAWake(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -506,6 +507,7 @@ func TestIsTickNeedsEveryMemberToBeAWake(t *testing.T) {
 		want bool
 	}{
 		{"a wake", Meta{SendID: "agent-wake:w1:1"}, true},
+		{"a reminder's wake", Meta{SendID: "thread-wake:tok-1"}, false},
 		{"a person's", Meta{}, false},
 		{"joined wakes", Meta{JoinedSendIDs: []string{"agent-wake:w1:1", "agent-wake:w2:1"}}, true},
 		{"a person joined to a wake", Meta{
