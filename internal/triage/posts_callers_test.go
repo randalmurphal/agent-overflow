@@ -281,3 +281,47 @@ func TestARetiredSessionsTurnStartRecordsNoProviderTurn(t *testing.T) {
 		t.Fatalf("open turn %d, posts turns %v, want turn 1 named turn-new only", state.openTurn, state.postsTurns)
 	}
 }
+
+// A posts turn whose only check could not be confirmed as the main
+// agent's warns saying so, not that no check arrived. A refused check
+// followed by the main agent's does not warn, and the next turn starts
+// with no refusal.
+func TestARefusedCheckIsWhatTheWarningSays(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	initWithRoot(t, r, "t1", "posts", "root")
+
+	startProviderTurn(t, r, "t1", "posts", 1, "turn-1")
+	child := provider.ToolCaller{Conversation: "child", Parent: "root"}
+	r.DecideTurnEnd("t1", "posts", &child)
+	main := provider.ToolCaller{Conversation: "root", Turn: "turn-1"}
+	r.DecideTurnEnd("t1", "posts", &main)
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 0 {
+		t.Fatalf("warnings = %d after the main agent's check counted", n)
+	}
+
+	startProviderTurn(t, r, "t1", "posts", 2, "turn-2")
+	stale := provider.ToolCaller{Conversation: "root", Turn: "turn-1"}
+	r.DecideTurnEnd("t1", "posts", &stale)
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	warnings := turnEndCheckWarnings(t, st, "t1")
+	want := "Agent Overflow could not confirm that the assistant ran the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged."
+	if len(warnings) != 1 || warnings[0].Summary != want {
+		t.Fatalf("warnings = %+v, want one saying the check was refused", warnings)
+	}
+
+	r.MarkThreadActive("t1", "next")
+	r.AdmitPostsSession("t1", "next")
+	initWithRoot(t, r, "t1", "next", "root")
+	startProviderTurn(t, r, "t1", "next", 3, "turn-3")
+	r.DecideTurnEnd("t1", "next", &stale)
+	startProviderTurn(t, r, "t1", "next", 4, "turn-4")
+	endTurnOf(t, r, "t1", "next", ordinaryEnd())
+	warnings = turnEndCheckWarnings(t, st, "t1")
+	if len(warnings) != 2 || warnings[1].Summary == want {
+		t.Fatalf("a refusal in an earlier turn named the next turn's missing check: %+v", warnings)
+	}
+}

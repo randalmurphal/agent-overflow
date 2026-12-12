@@ -73,6 +73,12 @@ type processBound struct {
 	// (openQueuedEchoTurn) do not split. The provider runs the check once
 	// per invocation, before its end.
 	turnEndChecked bool
+	// turnEndRefused is true once a turn-end check reached the router
+	// since this process's latest turn start that it could not confirm was
+	// the main agent's (DecideTurnEnd): a child's, or the main agent's
+	// when the session's stream does not place it. It names the cause in
+	// the missing-check warning.
+	turnEndRefused bool
 	// turnEndCheckWarned is true once this session was warned that it runs
 	// without its turn-end check (claimTurnEndCheckWarning): one warning
 	// per session registration.

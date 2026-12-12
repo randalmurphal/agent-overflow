@@ -1429,6 +1429,7 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 	// the second complete takes the late-fold path.
 	delete(st.settledTurns, turnIndex)
 	st.turnEndChecked = false
+	st.turnEndRefused = false
 	stampPosts := st.enterPostsTurnLocked(turnIndex, providerTurn)
 	r.mu.Unlock()
 	if scheduleNotify != nil {

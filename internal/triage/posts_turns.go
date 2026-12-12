@@ -139,6 +139,7 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.T
 	if caller != nil {
 		if verdict := st.postsCallerLocked(pt, *caller); verdict != callerMain {
 			log.Printf("triage: the turn-end check of %s/%d was not the main agent's (verdict %d); it lets the turn end", threadID, turn, verdict)
+			st.turnEndRefused = true
 			return false
 		}
 	}
@@ -183,17 +184,24 @@ func (r *Router) WarnTurnEndCheck(threadID, sessionToken string, cause error) er
 // reportMissedTurnEndCheck warns when evt, a provider's last end of
 // turnIndex (its first settlement, or the result folded into a turn a soft
 // close settled), ends a posts turn ordinarily
-// (WireTurnCompleteMeta.OrdinaryModelEnd) and the turn-end check did not
-// reach the router during the invocation, unless the session was warned.
+// (WireTurnCompleteMeta.OrdinaryModelEnd) and no turn-end check of the
+// main agent counted during the invocation, unless the session was warned.
+// The warning says whether no check arrived or only checks the router
+// could not confirm were the main agent's (DecideTurnEnd).
 func (r *Router) reportMissedTurnEndCheck(evt provider.ProviderEvent, turnIndex int) error {
 	end, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta)
 	if !ok || !end.OrdinaryModelEnd {
 		return nil
 	}
+	refused := false
 	if !r.claimTurnEndCheckWarning(evt.ThreadID, evt.SessionToken, func(st *threadState) bool {
+		refused = st.turnEndRefused
 		return st.postsTurns[turnIndex] != nil && !st.turnEndChecked
 	}) {
 		return nil
+	}
+	if refused {
+		return r.handleTimelineNotification(turnEndCheckRefusedEvent(evt.ThreadID))
 	}
 	return r.handleTimelineNotification(turnEndCheckWarningEvent(evt.ThreadID, nil))
 }
@@ -214,6 +222,13 @@ func (r *Router) claimTurnEndCheckWarning(threadID, sessionToken string, due fun
 	return true
 }
 
+// turnEndCheckRefusedEvent is the warning's notification when the only
+// checks that arrived could not be confirmed as the main agent's.
+func turnEndCheckRefusedEvent(threadID string) provider.ProviderEvent {
+	return turnEndCheckNotification(threadID, "Agent Overflow could not confirm that the assistant ran the turn-end check in this session, "+
+		"so the assistant is not reminded to post. Turns that end without a post are flagged.")
+}
+
 // turnEndCheckWarningEvent is the warning's notification, with the known
 // cause when there is one.
 func turnEndCheckWarningEvent(threadID string, cause error) provider.ProviderEvent {
@@ -222,6 +237,11 @@ func turnEndCheckWarningEvent(threadID string, cause error) provider.ProviderEve
 		text += " (setting it up failed: " + cause.Error() + ")"
 	}
 	text += ", so the assistant is not reminded to post. Turns that end without a post are flagged."
+	return turnEndCheckNotification(threadID, text)
+}
+
+// turnEndCheckNotification is the turn-end check warning saying text.
+func turnEndCheckNotification(threadID, text string) provider.ProviderEvent {
 	return provider.ProviderEvent{
 		Kind:      provider.EventNotification,
 		ThreadID:  threadID,
