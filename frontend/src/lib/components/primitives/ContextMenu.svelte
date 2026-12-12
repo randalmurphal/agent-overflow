@@ -1,20 +1,5 @@
 <script lang="ts">
-  /**
-   * Cursor-anchored menu shell. Owns the three things every right-click
-   * menu needs and nothing else: viewport clamping (the menu stands no
-   * taller than the visual viewport, its rows scrolling inside it),
-   * click-outside, and Escape. Callers supply the rows as `<MenuItem>` children and keep
-   * ownership of what the rows do.
-   *
-   * Paired with `Menu` (roles + roving tabindex + arrow nav) rather than
-   * `Popover`, which anchors to an element rather than a point.
-   *
-   * The same on the phone: a long press is a point too, and the menu
-   * opens where the finger is, clamped into the viewport (owner ruling
-   * 2026-09-13; it was a bottom sheet before, which put every menu at
-   * the bottom edge regardless of where the press was).
-   */
-
+  // A long press and a right-click both anchor the menu at a viewport point.
   import { onMount, type Snippet } from 'svelte';
   import Menu from './Menu.svelte';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
@@ -38,45 +23,16 @@
 
   // Read by the outside-click handler.
   let menuEl: HTMLDivElement | undefined;
-  let adjustedX = $state(0);
-  let adjustedY = $state(0);
-  let maxHeight = $state(viewportSize().height - 2 * MARGIN_PX);
+  let viewport = $state.raw(viewportSize());
 
-  // Moved to `document.body` on mount, as Modal and Popover are. A menu is
-  // rendered where its owner sits, and an owner inside a stacking context
-  // (every pane section, a header's `z-10`) would cap the menu's z-index
-  // at that context's level, so a neighboring pane or the composer overlay
-  // painted over the part of the menu that reached it. Declared before the
-  // clamp so the clamp measures the menu where it is shown. The place it
-  // was rendered stays its anchor, so a surface that must not unmount
-  // under an open menu (the sidebar peek) can tell the menu is its own.
+  const width = $derived(viewport.width - 2 * MARGIN_PX);
+  const height = $derived(viewport.height - 2 * MARGIN_PX);
 
-  // Menu dimensions are only known once it is in the DOM, so the clamp runs
-  // in an attachment rather than at init: it runs after the insert and before
-  // paint, so the menu is never seen at the unclamped position, and it ends
-  // with the element. Re-runs when `x` or `y` change.
-  function clampToViewport(node: HTMLDivElement): void {
-    const rect = node.getBoundingClientRect();
-    // The visual viewport, not the layout one: with the soft keyboard up a
-    // long-press menu near the bottom would otherwise be clamped under it.
-    const viewport = viewportSize();
-    maxHeight = viewport.height - 2 * MARGIN_PX;
-    const maxX = viewport.width - rect.width - MARGIN_PX;
-    const maxY = viewport.height - rect.height - MARGIN_PX;
-    adjustedX = Math.max(MARGIN_PX, Math.min(x, maxX));
-    adjustedY = Math.max(MARGIN_PX, Math.min(y, maxY));
+  // The first grid track takes the space up to the press, giving it back
+  // as the menu grows. The second holds the menu at its intrinsic size.
+  function tracks(point: number): string {
+    return `minmax(0, ${Math.max(0, point - MARGIN_PX)}px) max-content`;
   }
-
-  // A menu whose rows change while open (a Show more, a page of it) is
-  // clamped again at its new size.
-  function reclampOnResize(node: HTMLDivElement): (() => void) | undefined {
-    if (typeof ResizeObserver === 'undefined') return;
-    const life = createLifetime();
-    life.observe(new ResizeObserver(() => clampToViewport(node)), node);
-    return life.dispose;
-  }
-
-  let style = $derived(`left: ${adjustedX}px; top: ${adjustedY}px;`);
 
   onMount(() => {
     // Capture phase so dismissal runs before any child click handler.
@@ -116,6 +72,8 @@
       onDismiss();
     };
     const life = createLifetime();
+    // A soft keyboard changes the visual viewport without resizing the menu.
+    life.listen(window.visualViewport ?? window, 'resize', () => { viewport = viewportSize(); });
     life.listen(document, 'pointerdown', handleDocPointerDown, true);
     life.listen(document, 'mousedown', handleDocPointer, true);
     life.listen(document, 'keydown', handleDocKey, true);
@@ -124,17 +82,25 @@
 </script>
 
 <div
-  bind:this={menuEl}
-  class="fixed z-[80]"
-  {style}
+  class="pointer-events-none fixed z-[80] grid"
+  style:left={`${MARGIN_PX}px`}
+  style:top={`${MARGIN_PX}px`}
+  style:width={`${width}px`}
+  style:height={`${height}px`}
+  style:grid-template={`${tracks(y)} / ${tracks(x)}`}
   data-context-menu
   data-placement="point"
-  use:airspaceSurface
   {@attach portalToBodyAnchored}
-  {@attach reclampOnResize}
-  {@attach clampToViewport}
 >
-  <Menu {ariaLabel} onClose={onDismiss} {minWidthClass} {maxHeight}>
-    {@render children()}
-  </Menu>
+  <div
+    bind:this={menuEl}
+    class="pointer-events-auto"
+    style:grid-area="2 / 2"
+    style:max-width={`${width}px`}
+    use:airspaceSurface
+  >
+    <Menu {ariaLabel} onClose={onDismiss} {minWidthClass} maxHeight={height}>
+      {@render children()}
+    </Menu>
+  </div>
 </div>
