@@ -101,6 +101,7 @@ var sessionCloseFieldDispositions = map[string]string{
 	"usageAcct":                        "fixed-size accounting scalars",
 	"requestTimeoutOverride":           "scalar config",
 	"closeTimeoutOverride":             "scalar config",
+	"turnEndHook":                      "bounded: the configured turn-end check, set once at open; read only by notifications, which stop once Close joins the read loop, and by Resume, which a closed session refuses",
 	"sessionStart":                     "bounded: the configured hook, its flags and the context it delivered until the next Settle; read only by notifications, which stop once Close joins the read loop, and by Resume, which a closed session refuses",
 	"sessionStartDueTurn":              "one turn id, replaced per turn",
 	"writableRoots":                    "bounded: the configured memory and project folders, set once at start; read only by Send, which a closed session refuses",

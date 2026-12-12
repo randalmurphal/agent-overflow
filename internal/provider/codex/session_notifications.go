@@ -306,7 +306,7 @@ func (s *Session) classifyAndEmitNotification(
 	parentToolUseID string,
 	mappedChildThreadIDs []string,
 ) {
-	if parentToolUseID == "" && s.observeSessionStartHooks(method, params, frame) {
+	if parentToolUseID == "" && (s.observeSessionStartHooks(method, params, frame) || s.observeTurnEndHookRun(method, params)) {
 		return
 	}
 	events, handled := s.classifyNotificationWithBufferedPlan(method, params, frame)

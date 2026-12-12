@@ -106,17 +106,35 @@ func hookKey(event string, h int) string {
 	return sessionFlagsHookKeySource + ":" + event + ":0:" + strconv.Itoa(h)
 }
 
-// sessionStartHookConfig is the `hooks` value of the thread config for a
-// Codex of codexVersion: one SessionStart matcher group holding a command
-// handler per part, with the resume sources when resume is set, one
-// UserPromptSubmit group holding each part's PromptCommand, and the
-// handlers' trust state. nil without a hook.
-func sessionStartHookConfig(hook *provider.SessionStartHook, resume bool, codexVersion string) map[string]any {
-	if hook == nil {
+// sessionFlagsHookConfig is the `hooks` value of the thread config for a
+// Codex of codexVersion, the session-flags layer's every hook with its
+// trust state: for hook, one SessionStart matcher group holding a command
+// handler per part, with the resume sources when resume is set, and one
+// UserPromptSubmit group holding each part's PromptCommand; for turnEnd,
+// one Stop group holding its command. nil with neither.
+func sessionFlagsHookConfig(hook *provider.SessionStartHook, turnEnd *provider.TurnEndHook, resume bool, codexVersion string) map[string]any {
+	if hook == nil && turnEnd == nil {
 		return nil
 	}
-	matcher := provider.SessionStartMatcher(resume)
 	state := map[string]any{}
+	config := map[string]any{"state": state}
+	if hook != nil {
+		addSessionStartHook(config, state, hook, resume, codexVersion)
+	}
+	if turnEnd != nil {
+		// A Stop handler takes no matcher and no context limit: its
+		// identity is the captured one (codex-wire.md, Stop hook).
+		handler := sessionStartHandler{command: turnEnd.Command, timeout: turnEnd.TimeoutSeconds}
+		state[hookKey("stop", 0)] = map[string]any{"trusted_hash": handler.trustHash("stop", "")}
+		config["Stop"] = []any{map[string]any{"hooks": []any{handler.config()}}}
+	}
+	return config
+}
+
+// addSessionStartHook adds hook's groups and their trust to config and
+// state (sessionFlagsHookConfig).
+func addSessionStartHook(config, state map[string]any, hook *provider.SessionStartHook, resume bool, codexVersion string) {
+	matcher := provider.SessionStartMatcher(resume)
 	var starts, prompts []any
 	for _, part := range hook.Parts {
 		handler := newSessionStartHandler(part.Command, codexVersion)
@@ -128,21 +146,17 @@ func sessionStartHookConfig(hook *provider.SessionStartHook, resume bool, codexV
 			prompts = append(prompts, prompt.config())
 		}
 	}
-	config := map[string]any{
-		"SessionStart": []any{map[string]any{"matcher": matcher, "hooks": starts}},
-		"state":        state,
-	}
+	config["SessionStart"] = []any{map[string]any{"matcher": matcher, "hooks": starts}}
 	if len(prompts) > 0 {
 		config["UserPromptSubmit"] = []any{map[string]any{"hooks": prompts}}
 	}
-	return config
 }
 
-// withSessionStartHook is a copy of a thread's params whose `config`
-// registers hook for a Codex of codexVersion, for its resume as well when
-// resume is set.
-func withSessionStartHook(params map[string]any, hook *provider.SessionStartHook, resume bool, codexVersion string) map[string]any {
-	if hook == nil {
+// withSessionFlagsHooks is a copy of a thread's params whose `config`
+// registers hook and turnEnd for a Codex of codexVersion, hook for its
+// resume as well when resume is set.
+func withSessionFlagsHooks(params map[string]any, hook *provider.SessionStartHook, turnEnd *provider.TurnEndHook, resume bool, codexVersion string) map[string]any {
+	if hook == nil && turnEnd == nil {
 		return params
 	}
 	config, _ := params["config"].(map[string]any)
@@ -150,7 +164,7 @@ func withSessionStartHook(params map[string]any, hook *provider.SessionStartHook
 	if config == nil {
 		config = map[string]any{}
 	}
-	config["hooks"] = sessionStartHookConfig(hook, resume, codexVersion)
+	config["hooks"] = sessionFlagsHookConfig(hook, turnEnd, resume, codexVersion)
 	params = maps.Clone(params)
 	params["config"] = config
 	return params

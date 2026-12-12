@@ -67,6 +67,13 @@ type Config struct {
 	// (Parser.sessionStart). Stamped at spawn like AppendSystemPrompt; nil
 	// for none.
 	SessionStartHook *provider.SessionStartHook
+	// TurnEndHook is a posts session's turn-end check, registered as the
+	// session's Stop hook in the inline `--settings` payload
+	// (inlineSettingsHooksForCLI). The CLI emits nothing for a run this
+	// parser keeps: a block's feedback frame and its stop-hook-error
+	// notification produce no event (claude-wire.md, Stop hook). nil for
+	// none.
+	TurnEndHook *provider.TurnEndHook
 	// SessionStartForget forgets what the thread's records say its model
 	// was shown, so the next prompt delivers the whole memory: it runs when
 	// a start or a compaction ended without the hook's output. nil for

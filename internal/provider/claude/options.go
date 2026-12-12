@@ -604,8 +604,9 @@ type cliInlineSettings struct {
 	// mechanism.
 	OutputStyle string            `json:"outputStyle,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
-	// Hooks carries Config.SessionStartHook. The flagSettings layer's hooks
-	// merge with the user's own and run beside them.
+	// Hooks carries Config.SessionStartHook and Config.TurnEndHook. The
+	// flagSettings layer's hooks merge with the user's own and run beside
+	// them.
 	Hooks map[string]any `json:"hooks,omitempty"`
 	// AutoMemoryEnabled is false for Config.NativeMemoryOff and nil, so
 	// omitted, otherwise: the CLI then neither reads nor writes its
@@ -830,15 +831,30 @@ func commandHandler(command string) map[string]any {
 // inlineSettingsHooksForCLI is the block's `hooks` value; nil without a
 // hook.
 func inlineSettingsHooksForCLI(cfg Config) map[string]any {
-	hook := cfg.SessionStartHook
-	if hook == nil {
+	hooks := map[string]any{}
+	if hook := cfg.SessionStartHook; hook != nil {
+		hooks["SessionStart"] = []any{SessionStartHookGroup(*hook)}
+		if prompt := UserPromptSubmitHookGroup(*hook); prompt != nil {
+			hooks["UserPromptSubmit"] = []any{prompt}
+		}
+	}
+	if turnEnd := cfg.TurnEndHook; turnEnd != nil {
+		hooks["Stop"] = []any{map[string]any{"hooks": []any{map[string]any{
+			"type":    "command",
+			"command": turnEnd.Command,
+			"timeout": turnEnd.TimeoutSeconds,
+		}}}}
+	}
+	if len(hooks) == 0 {
 		return nil
 	}
-	hooks := map[string]any{"SessionStart": []any{SessionStartHookGroup(*hook)}}
-	if prompt := UserPromptSubmitHookGroup(*hook); prompt != nil {
-		hooks["UserPromptSubmit"] = []any{prompt}
-	}
 	return hooks
+}
+
+// TurnEndReminder is the Stop hook output that keeps the turn going with
+// reason as the model's next input (claude-wire.md, Stop hook).
+func TurnEndReminder(reason string) ([]byte, error) {
+	return json.Marshal(map[string]string{"decision": "block", "reason": reason})
 }
 
 // inlineSettingsEnvForCLI builds the `env` half of the block. Returns nil

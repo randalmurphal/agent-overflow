@@ -457,6 +457,7 @@ func (c *Conn) newSession(
 		nativeMemoryOff: cfg.NativeMemoryOff,
 		onEvent:         onEvent,
 		sessionStart:    sessionStart,
+		turnEndHook:     cfg.TurnEndHook,
 		readDone:        make(chan struct{}),
 		collab: sessionCollabState{
 			childParentByThread:       make(map[string]string),
