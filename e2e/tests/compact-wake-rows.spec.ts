@@ -51,7 +51,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     test.setTimeout(180_000);
     const agent = await seedWakeAgent(harness, provider, 'compact-wake-tray', 'Phone agent');
     await registerThrough(harness, provider, agent, `compact-wake-tray-${provider}`, [
-      { tool: 'thread_loop', args: { label: 'standup', note: 'post the standup summary', every_seconds: 3600 } },
+      { tool: 'thread_remind', args: { label: 'standup', note: 'post the standup summary', every_seconds: 3600 } },
       { tool: 'thread_watch', args: { label: 'ci', command: run('ci.sh'), every_seconds: 3600 } },
       { tool: 'thread_watch', args: { label: 'events', command: 'exec sleep 3600', long_running: true } },
       { tool: 'thread_remind', args: { after_seconds: 3600, note: REMINDER } },

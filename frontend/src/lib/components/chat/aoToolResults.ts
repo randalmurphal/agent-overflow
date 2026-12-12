@@ -27,6 +27,7 @@ import {
   WORKFLOW_TOOLS_SERVER,
   TRACKER_TOOLS_SERVER,
   READONLY_TOOLS_SERVER,
+  isRepeatingRemind,
   runName,
   shortId,
   threadName,
@@ -521,10 +522,11 @@ export function threadResultView(tool: string, data: string, input: Input, names
   const reply = obj(parsed);
   if (!reply) return null;
   switch (tool) {
+    case 'thread_remind':
+      return isRepeatingRemind(input) ? threadWakeView(reply) : threadAckView(tool, reply, input, names);
     case 'thread_spawn':
     case 'thread_send':
     case 'thread_ask':
-    case 'thread_remind':
       return threadAckView(tool, reply, input, names);
     case 'thread_reply':
       return threadReplyView(reply, names);

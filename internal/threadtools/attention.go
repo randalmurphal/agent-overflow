@@ -85,7 +85,7 @@ func attentionSchema() map[string]any {
 		"kind":   map[string]any{"type": "string", "enum": []string{AttentionDecision, AttentionReview, AttentionProblem, AttentionNone}},
 		"reason": map[string]any{"type": "string", "maxLength": MaxAttentionReasonRunes, "description": "One-line sidebar label (required unless none)."},
 	}
-	description := "Flag thread in sidebar and notify user at turn end (required from loop/watch turns)."
+	description := "Flag thread in sidebar and notify user at turn end (required from repeating reminder/watch turns)."
 	return tool("thread_attention", description, properties, "kind")
 }
 

@@ -277,10 +277,10 @@ func (c *session) listRequests(ctx context.Context, rawCursor string, budget int
 			return nil, err
 		}
 		for _, wake := range wakes {
-			result.Wakes = append(result.Wakes, wake.stamped())
+			result.Wakes = append(result.Wakes, wake.forAgent())
 		}
 		if len(result.Wakes) > 0 {
-			result.Note = appendNote(result.Note, "wakes lists this thread's loops and watches with their next fire, last outcome and missed count; stop one with thread_cancel label.")
+			result.Note = appendNote(result.Note, "wakes lists this thread's repeating reminders and watches with their next fire, last outcome and missed count; stop one with thread_cancel label.")
 		}
 		if kept, clipped := clipWakeOutputs(result.Wakes, budget); kept {
 			result.Note = appendNote(result.Note, "A watch's last_output is a wake of it that never reached you: read it for the event you missed.")
@@ -341,14 +341,14 @@ func (c *session) cancel(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	token, ref, label := trim(args.Token), trim(args.ThreadID), trim(args.Label)
 	if count := countSet(token != "", ref != "", label != ""); count != 1 {
-		return nil, invalidf("Pass exactly one of token, to cancel a request you made, thread_id, to interrupt a thread you started, or label, to stop one of your loops or watches. This call passed %d.", count)
+		return nil, invalidf("Pass exactly one of token, to cancel a request you made, thread_id, to interrupt a thread you started, or label, to stop one of your repeating reminders or watches. This call passed %d.", count)
 	}
 	if label != "" {
 		if Forwarded(ctx) {
-			return nil, invalidf("A loop or watch belongs to the calling thread on its own computer; cancel it there.")
+			return nil, invalidf("A repeating reminder or watch belongs to the calling thread on its own computer; cancel it there.")
 		}
 		if args.ComputerID != "" {
-			return nil, invalidf("label stops a loop or watch of this thread and takes no computer_id.")
+			return nil, invalidf("label stops a repeating reminder or watch of this thread and takes no computer_id.")
 		}
 		return c.stopWake(ctx, label, "")
 	}
@@ -376,65 +376,153 @@ func (c *session) cancel(ctx context.Context, raw json.RawMessage) (any, error) 
 }
 
 type remindArgs struct {
-	AfterSeconds int    `json:"after_seconds"`
-	At           string `json:"at"`
-	Note         string `json:"note"`
+	AfterSeconds *int    `json:"after_seconds"`
+	At           *string `json:"at"`
+	EverySeconds *int    `json:"every_seconds"`
+	Label        *string `json:"label"`
+	Note         string  `json:"note"`
 }
 
-// remindOnce is one thread_remind call as parseRemind reads it: a reminder
-// that fires once, at dueAt (Unix milliseconds), with now the server time
-// the call was resolved against.
+// scheduleArg is the one decision on an empty schedule argument. A field
+// the call left out is not given; a field it named that holds nothing
+// (null, 0, or text that is blank once trimmed) is refused. named is the
+// fields the call carried, null included; value is the field as decoded,
+// nil for null or absent. Text is returned trimmed.
+func scheduleArg[T int | string](named map[string]json.RawMessage, name string, value *T) (T, bool, error) {
+	var zero T
+	if _, ok := named[name]; !ok {
+		return zero, false, nil
+	}
+	if value != nil {
+		given := *value
+		if text, ok := any(given).(string); ok {
+			given = any(trim(text)).(T)
+		}
+		if given != zero {
+			return given, true, nil
+		}
+	}
+	empty := "0"
+	if _, ok := any(zero).(string); ok {
+		empty = "empty"
+	}
+	return zero, false, invalidf("%s cannot be %s or null; leave it out instead.", name, empty)
+}
+
+// remindSchedule is one thread_remind call as parseRemind reads it: a
+// reminder that fires once (remindOnce) or a repeating reminder
+// (remindEvery). arm registers it and returns the call's result.
+type remindSchedule interface {
+	arm(ctx context.Context, c *session) (any, error)
+}
+
+// remindOnce fires once, at dueAt (Unix milliseconds), with now the server
+// time the call was resolved against.
 type remindOnce struct {
 	note  string
 	dueAt int64
 	now   time.Time
 }
 
+// remindEvery fires every everySeconds, first one interval after it is
+// registered, until thread_cancel stops it by label. The app stores it as
+// a loop (KindLoop); an agent reads it as a repeating reminder.
+type remindEvery struct {
+	label        string
+	note         string
+	everySeconds int
+}
+
 // parseRemind is the one reading of thread_remind's arguments. It checks
-// the note before the schedule, and reads the clock once the schedule is
-// chosen, before that schedule is parsed.
-func parseRemind(raw json.RawMessage, clock func() time.Time) (remindOnce, error) {
+// the note, then refuses a schedule field that holds nothing, then picks
+// the one schedule, then checks what goes with it. The clock is read for
+// a one-shot only, once its schedule is chosen and before it is parsed.
+// floor is the shortest every_seconds the session accepts.
+func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remindSchedule, error) {
 	var args remindArgs
 	if err := decode(raw, &args); err != nil {
-		return remindOnce{}, err
+		return nil, err
+	}
+	// decode accepted one object, so this reads the same fields it did.
+	named := map[string]json.RawMessage{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &named); err != nil {
+			return nil, err
+		}
 	}
 	note := trim(args.Note)
 	if note == "" {
-		return remindOnce{}, invalidf("note is required: it is what the reminder tells you when it fires.")
+		return nil, invalidf("note is required: it is what the reminder tells you when it fires.")
 	}
 	if utf8.RuneCountInString(note) > MaxNoteRunes {
-		return remindOnce{}, invalidf("note must be at most %d characters.", MaxNoteRunes)
+		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
 	}
-	at := trim(args.At)
-	if count := countSet(args.AfterSeconds != 0, at != ""); count != 1 {
-		return remindOnce{}, invalidf("Pass exactly one of after_seconds or at. This call passed %d.", count)
+	afterSeconds, after, err := scheduleArg(named, "after_seconds", args.AfterSeconds)
+	if err != nil {
+		return nil, err
+	}
+	at, atGiven, err := scheduleArg(named, "at", args.At)
+	if err != nil {
+		return nil, err
+	}
+	everySeconds, every, err := scheduleArg(named, "every_seconds", args.EverySeconds)
+	if err != nil {
+		return nil, err
+	}
+	if count := countSet(after, atGiven, every); count != 1 {
+		return nil, invalidf("Pass exactly one of after_seconds or at, to wake once, or every_seconds, to repeat. This call passed %d.", count)
+	}
+	if every {
+		return parseRemindEvery(args.Label, note, everySeconds, floor)
+	}
+	if _, ok := named["label"]; ok {
+		return nil, invalidf("label names a repeating reminder and goes with every_seconds; a one-shot reminder is stopped by its token.")
 	}
 	reminder := remindOnce{note: note, now: clock()}
-	if at != "" {
+	if atGiven {
 		due, err := parseTimestamp(at, "at")
 		if err != nil {
-			return remindOnce{}, err
+			return nil, err
 		}
 		reminder.dueAt = due
 		return reminder, nil
 	}
-	if args.AfterSeconds < 0 {
-		return remindOnce{}, invalidf("after_seconds must be a positive number of seconds from now.")
+	if afterSeconds < 0 {
+		return nil, invalidf("after_seconds must be a positive number of seconds from now.")
 	}
-	reminder.dueAt = reminder.now.Add(time.Duration(args.AfterSeconds) * time.Second).UnixMilli()
+	reminder.dueAt = reminder.now.Add(time.Duration(afterSeconds) * time.Second).UnixMilli()
 	return reminder, nil
 }
 
+// parseRemindEvery checks what goes with every_seconds: the label that
+// names the repeating reminder, then the interval.
+func parseRemindEvery(rawLabel *string, note string, everySeconds, floor int) (remindEvery, error) {
+	var label string
+	if rawLabel != nil {
+		label = trim(*rawLabel)
+	}
+	if label == "" {
+		return remindEvery{}, invalidf("label is required with every_seconds: it names the repeating reminder in thread_status and thread_cancel.")
+	}
+	if err := checkLabelLength(label); err != nil {
+		return remindEvery{}, err
+	}
+	if err := checkInterval(everySeconds, floor); err != nil {
+		return remindEvery{}, err
+	}
+	return remindEvery{label: label, note: note, everySeconds: everySeconds}, nil
+}
+
 func (c *session) remind(ctx context.Context, raw json.RawMessage) (any, error) {
-	reminder, err := parseRemind(raw, c.now)
+	reminder, err := parseRemind(raw, c.now, c.wakeFloor)
 	if err != nil {
 		return nil, err
 	}
-	return c.armReminder(ctx, reminder)
+	return reminder.arm(ctx, c)
 }
 
-// armReminder arms a one-shot reminder and says when it fires.
-func (c *session) armReminder(ctx context.Context, reminder remindOnce) (any, error) {
+// arm arms a one-shot reminder and says when it fires.
+func (reminder remindOnce) arm(ctx context.Context, c *session) (any, error) {
 	ack, err := c.app.Remind(ctx, c.caller, RemindCall{DueAtUnixMs: reminder.dueAt, Note: reminder.note})
 	if err != nil {
 		return nil, err
@@ -471,7 +559,7 @@ func cancelNote(effect string, remoteRequest bool) string {
 	case EffectLeftRunning:
 		return "The request is cancelled and no answer will come, but its message had already reached the thread. The thread keeps working on its current turn, which this request did not start, and may still act on the message; nothing was interrupted."
 	case EffectThreadStopped:
-		return "The thread you spawned was stopped: its session ended; its queued messages, loops, watches, reminders and requests were cancelled; the workflow runs that report to it were paused, to be resumed from the workflows view; and the threads it spawned were stopped the same way. Nothing it did was undone, and no message about it will come. A later message starts it again."
+		return "The thread you spawned was stopped: its session ended; its queued messages, reminders, watches and requests were cancelled; the workflow runs that report to it were paused, to be resumed from the workflows view; and the threads it spawned were stopped the same way. Nothing it did was undone, and no message about it will come. A later message starts it again."
 	default:
 		return "This interrupted the work; it did not undo anything already done."
 	}

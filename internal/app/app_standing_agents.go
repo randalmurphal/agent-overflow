@@ -456,12 +456,12 @@ thread for it; this home stays.
 
 ## What it can register
 
-- thread_loop: wake the thread every interval with a note.
 - thread_watch: run a script on an interval, or keep it running, and wake the
   thread with what it prints. Watches run with this directory in
   AO_AGENT_HOME and no Agent Overflow credentials. Keep a script's cursor
   here: a restart runs it from scratch.
-- thread_remind: wake the thread once, later.
+- thread_remind: wake the thread with a note once, later, or as a repeating
+  reminder every interval (every_seconds and a label).
 
 thread_status lists them, and thread_cancel with a label stops one.
 

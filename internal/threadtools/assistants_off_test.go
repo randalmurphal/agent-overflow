@@ -40,8 +40,8 @@ func TestAssistantsOffShapeSaysNothingOfAssistants(t *testing.T) {
 			t.Errorf("paired=%v limit=%v: the guide mentions %q", shape.Paired(), shape.Spawn.Limit, found)
 		}
 		// The tools a session can call, and the parameters it can pass:
-		// shared tools keep their descriptions, which mention loops and
-		// watches together.
+		// shared tools keep their descriptions, which mention repeating
+		// reminders and watches together.
 		tools := New(newFakeApp("laptop")).Tools(shape)
 		for _, tool := range tools {
 			for property := range schemaProperties(t, tool) {
@@ -76,10 +76,10 @@ func TestAssistantsOffShapeSaysNothingOfAssistants(t *testing.T) {
 			t.Errorf("the guide no longer has %q", sentence)
 		}
 	}
-	if !strings.Contains(instructionsStopping, "(stop a loop or watch)") {
+	if !strings.Contains(instructionsStopping, "(stop a repeating reminder or watch)") {
 		t.Error("the Stopping paragraph no longer has the text the off shape rewrites")
 	}
-	for _, words := range []string{"no background work, loop, watch, reminder or child threads", "an armed loop or watch holds completion"} {
+	for _, words := range []string{"no background work, reminder, watch or child threads", "an armed repeating reminder or watch holds completion"} {
 		if !strings.Contains(instructionsWaiting(soloShape()), words) {
 			t.Errorf("the Waiting paragraph no longer has %q, which the off shape rewrites", words)
 		}

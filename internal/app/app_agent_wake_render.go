@@ -14,7 +14,8 @@ import (
 	"agent-overflow/internal/usermessage"
 )
 
-// renderAgentLoopWake renders one loop fire, headed in its row by its note.
+// renderAgentLoopWake renders one fire of a repeating reminder (a stored
+// loop), headed in its row by its note.
 func renderAgentLoopWake(row store.AgentWake, fire agentWakeFire) (usermessage.AgentMessage, error) {
 	var out strings.Builder
 	writeAgentWakeFireLines(&out, fire)

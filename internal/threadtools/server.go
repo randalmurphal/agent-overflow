@@ -19,8 +19,8 @@ type Server struct {
 	// now is the clock thread_remind resolves after_seconds against.
 	// Tests replace it; nothing else does.
 	now func() time.Time
-	// wakeFloor is the shortest interval thread_loop and thread_watch
-	// accept, in seconds: WakeFloorSeconds unless a test boot lowered it
+	// wakeFloor is the shortest interval a repeating reminder and
+	// thread_watch accept, in seconds: WakeFloorSeconds unless a test boot lowered it
 	// (SetWakeFloor).
 	wakeFloor int
 }
@@ -28,7 +28,7 @@ type Server struct {
 // New returns a server over app.
 func New(app App) *Server { return &Server{app: app, now: time.Now, wakeFloor: WakeFloorSeconds} }
 
-// SetWakeFloor lowers the shortest loop and watch interval for a test boot,
+// SetWakeFloor lowers the shortest repeating reminder and watch interval for a test boot,
 // whose App enforces the same floor. Call it before the server serves.
 func (s *Server) SetWakeFloor(seconds int) { s.wakeFloor = max(seconds, 1) }
 
@@ -103,8 +103,6 @@ func (s *Server) call(ctx context.Context, caller Caller, name string, args json
 		return call.remind(ctx, args)
 	case "thread_attention":
 		return call.attention(ctx, args)
-	case "thread_loop":
-		return call.loop(ctx, args)
 	case "thread_watch":
 		return call.watch(ctx, args)
 	case "thread_new_assistant":

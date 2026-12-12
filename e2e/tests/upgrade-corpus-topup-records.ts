@@ -254,7 +254,7 @@ export async function writePeerSpawns(harness: HarnessApp, version: string, nonc
         { text: 'Finished over here.' },
         {
           steps: [
-            { call: { tool: 'thread_loop', args: { label: 'peer-notes', note: 'look at the notes', every_seconds: 3600 } } },
+            { call: { tool: 'thread_remind', args: { label: 'peer-notes', note: 'look at the notes', every_seconds: 3600 } } },
             ...(hold ? [{ gate: hold.nudge }] : []),
           ],
           text: 'Watching the notes.',
@@ -267,7 +267,7 @@ export async function writePeerSpawns(harness: HarnessApp, version: string, nonc
       provider: 'codex',
       turns: [{
         steps: [
-          { call: { tool: 'thread_loop', args: { label: 'peer-board', note: 'look at the board', every_seconds: 3600 } } },
+          { call: { tool: 'thread_remind', args: { label: 'peer-board', note: 'look at the board', every_seconds: 3600 } } },
           ...(hold ? [{ gate: hold.spawn }] : []),
         ],
         text: 'Watching the board.',

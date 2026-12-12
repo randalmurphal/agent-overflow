@@ -67,7 +67,11 @@ type reportKind struct {
 var reportKinds = map[ReportKind]reportKind{
 	ReportLoop: {
 		category: "loop", label: "Loop", title: "Loop wake", badge: "Loop", data: true,
-		wire: func(w OriginWake) string { return "your loop " + quoteName(w.Label) },
+		// An agent registers it as a repeating reminder (thread_remind
+		// with every_seconds) and reads it by that name; the person's row
+		// says loop.
+		transcript: func(w OriginWake) string { return "repeating reminder " + quoteName(w.Label) },
+		wire:       func(w OriginWake) string { return "your repeating reminder " + quoteName(w.Label) },
 	},
 	ReportWatch: {
 		category: "watch", label: "Watch", title: "Watch wake", badge: "Watch", data: true,

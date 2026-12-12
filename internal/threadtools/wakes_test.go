@@ -19,7 +19,7 @@ func TestWakeIntervalsAreRefusedAtTheTool(t *testing.T) {
 		}
 		for _, tool := range server.Tools(Shape{}) {
 			name, _ := tool["name"].(string)
-			if name != "thread_loop" && name != "thread_watch" {
+			if name != "thread_remind" && name != "thread_watch" {
 				continue
 			}
 			every := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["every_seconds"].(map[string]any)
@@ -29,18 +29,18 @@ func TestWakeIntervalsAreRefusedAtTheTool(t *testing.T) {
 		}
 		under := `{"label":"l","note":"n","every_seconds":` + strconv.Itoa(floor-1) + `}`
 		if floor > 1 {
-			message := callErr(t, server, localCaller(), "thread_loop", under, CodeInvalidRequest)
+			message := callErr(t, server, localCaller(), "thread_remind", under, CodeInvalidRequest)
 			if !strings.Contains(message, "between "+strconv.Itoa(floor)+" and 2592000") {
 				t.Errorf("floor %d: refusal %q", floor, message)
 			}
 			callErr(t, server, localCaller(), "thread_watch", `{"label":"w","command":"true","every_seconds":`+strconv.Itoa(floor-1)+`}`, CodeInvalidRequest)
 		}
-		call(t, server, localCaller(), "thread_loop", `{"label":"l","note":"n","every_seconds":`+strconv.Itoa(floor)+`}`)
+		call(t, server, localCaller(), "thread_remind", `{"label":"l","note":"n","every_seconds":`+strconv.Itoa(floor)+`}`)
 		call(t, server, localCaller(), "thread_watch", `{"label":"w","command":"true","every_seconds":`+strconv.Itoa(floor)+`,"timeout_seconds":3600}`)
-		callErr(t, server, localCaller(), "thread_loop", `{"label":"l","note":"n","every_seconds":2592001}`, CodeInvalidRequest)
+		callErr(t, server, localCaller(), "thread_remind", `{"label":"l","note":"n","every_seconds":2592001}`, CodeInvalidRequest)
 		callErr(t, server, localCaller(), "thread_watch", `{"label":"w","command":"true","every_seconds":60,"timeout_seconds":3601}`, CodeInvalidRequest)
 		if len(app.loops) != 1 || len(app.watches) != 1 {
-			t.Errorf("floor %d: %d loops and %d watches reached the app, want one each", floor, len(app.loops), len(app.watches))
+			t.Errorf("floor %d: %d repeating reminders and %d watches reached the app, want one each", floor, len(app.loops), len(app.watches))
 		}
 	}
 }

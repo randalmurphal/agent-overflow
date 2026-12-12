@@ -7,18 +7,34 @@ import (
 	"unicode/utf8"
 )
 
-// thread_loop and thread_watch: the calling thread's own schedule
-// (docs/specs/standing-agents.md, "Wake supervisor"). Both act on the caller
-// alone, so they never forward to another computer, and both are listed by
-// thread_status and stopped by thread_cancel by label.
+// thread_remind's repeating reminders and thread_watch: the calling
+// thread's own schedule (docs/specs/standing-agents.md, "Wake supervisor").
+// Both act on the caller alone, so they never forward to another computer,
+// and both are listed by thread_status and stopped by thread_cancel by
+// label.
 
-// Wake kinds, as thread_status lists them and as a wake's badge names them.
+// Wake kinds as the app stores them and as a wake's badge names them. A
+// repeating reminder is stored as a loop; agentKind names it for an agent.
 const (
 	KindLoop  = "loop"
 	KindWatch = "watch"
 )
 
-// LoopCall registers or replaces one loop of the calling thread.
+// KindRemind is the kind an agent reads for a stored loop.
+const KindRemind = "remind"
+
+// agentKind is the one mapping from a stored wake kind to the kind an
+// agent reads: thread_remind registers a loop, so an agent sees it as a
+// reminder.
+func agentKind(kind string) string {
+	if kind == KindLoop {
+		return KindRemind
+	}
+	return kind
+}
+
+// LoopCall registers or replaces one repeating reminder of the calling
+// thread.
 type LoopCall struct {
 	Label        string `json:"label"`
 	Note         string `json:"note"`
@@ -37,7 +53,8 @@ type WatchCall struct {
 	LongRunning    bool   `json:"long_running,omitempty"`
 }
 
-// WakeState is one loop or watch as thread_status lists it.
+// WakeState is one loop or watch as the app reports it; forAgent turns
+// it into what an agent reads.
 type WakeState struct {
 	Kind         string `json:"kind"`
 	Label        string `json:"label"`
@@ -66,17 +83,12 @@ type WakeState struct {
 	Missed      int64  `json:"missed,omitempty"`
 }
 
-// stamped fills the RFC 3339 renderings of the two times.
-func (w WakeState) stamped() WakeState {
+// forAgent is the wake as an agent reads it: its kind named by agentKind
+// and the RFC 3339 renderings of its two times filled.
+func (w WakeState) forAgent() WakeState {
+	w.Kind = agentKind(w.Kind)
 	w.NextFire, w.LastRun = unixMsToRFC3339(w.NextFireAt), unixMsToRFC3339(w.LastRunAt)
 	return w
-}
-
-type loopArgs struct {
-	Label        string `json:"label"`
-	Note         string `json:"note"`
-	EverySeconds int    `json:"every_seconds"`
-	Stop         bool   `json:"stop"`
 }
 
 type watchArgs struct {
@@ -94,53 +106,20 @@ type wakeResult struct {
 	Note string `json:"note,omitempty"`
 }
 
-func (c *session) loop(ctx context.Context, raw json.RawMessage) (any, error) {
+// arm registers the repeating reminder with the app and says when it
+// fires. parseRemind has checked the label, the note and the interval.
+func (reminder remindEvery) arm(ctx context.Context, c *session) (any, error) {
 	if Forwarded(ctx) {
-		return nil, invalidf("thread_loop schedules the calling thread on its own computer and is not forwarded.")
+		return nil, invalidf("A repeating reminder schedules the calling thread on its own computer and is not forwarded.")
 	}
-	var args loopArgs
-	if err := decode(raw, &args); err != nil {
-		return nil, err
-	}
-	if args.Stop {
-		label, err := wakeLabel(args.Label)
-		if err != nil {
-			return nil, err
-		}
-		if args.Note != "" || args.EverySeconds != 0 {
-			return nil, invalidf("stop takes only the label.")
-		}
-		return c.stopWake(ctx, label, KindLoop)
-	}
-	return c.registerLoop(ctx, args.Label, args.Note, args.EverySeconds)
-}
-
-// registerLoop is the one registration of a repeating wake: it checks the
-// label, the note and the interval, in that order, registers the loop with
-// the app and says when it fires.
-func (c *session) registerLoop(ctx context.Context, rawLabel, rawNote string, everySeconds int) (any, error) {
-	label, err := wakeLabel(rawLabel)
+	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: reminder.label, Note: reminder.note, EverySeconds: reminder.everySeconds})
 	if err != nil {
 		return nil, err
 	}
-	note := trim(rawNote)
-	if note == "" {
-		return nil, invalidf("note is required: it is what each fire tells you.")
-	}
-	if utf8.RuneCountInString(note) > MaxNoteRunes {
-		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
-	}
-	if err := checkInterval(everySeconds, c.wakeFloor, true); err != nil {
-		return nil, err
-	}
-	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: label, Note: note, EverySeconds: everySeconds})
-	if err != nil {
-		return nil, err
-	}
-	state = state.stamped()
+	state = state.forAgent()
 	return wakeResult{WakeState: state, Note: fmt.Sprintf(
-		"Loop %q fires next at %s and every %d seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label %q or thread_loop stop.",
-		label, state.NextFire, everySeconds, label)}, nil
+		"Repeating reminder %q fires next at %s and every %d seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label %q.",
+		reminder.label, state.NextFire, reminder.everySeconds, reminder.label)}, nil
 }
 
 func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -151,8 +130,11 @@ func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	label, err := wakeLabel(args.Label)
-	if err != nil {
+	label := trim(args.Label)
+	if label == "" {
+		return nil, invalidf("label is required: it names the watch in thread_status and thread_cancel.")
+	}
+	if err := checkLabelLength(label); err != nil {
 		return nil, err
 	}
 	if args.Stop {
@@ -176,7 +158,7 @@ func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
 			return nil, invalidf("timeout_seconds bounds one run of an interval watch; a long_running watch is restarted when it exits instead.")
 		}
 	} else {
-		if err := checkInterval(args.EverySeconds, c.wakeFloor, false); err != nil {
+		if err := checkInterval(args.EverySeconds, c.wakeFloor); err != nil {
 			return nil, err
 		}
 		if args.TimeoutSeconds != 0 && (args.TimeoutSeconds < 1 || args.TimeoutSeconds > MaxWakeTimeoutSeconds) {
@@ -190,7 +172,7 @@ func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	state = state.stamped()
+	state = state.forAgent()
 	note := fmt.Sprintf("Watch %q runs next at %s and every %d seconds after, each run stopped after %d seconds; non-empty stdout wakes this thread.", label, state.NextFire, args.EverySeconds, state.TimeoutSeconds)
 	if args.LongRunning {
 		note = fmt.Sprintf("Watch %q is running; each stdout line wakes this thread, lines within a second together.", label)
@@ -199,49 +181,39 @@ func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
 	return wakeResult{WakeState: state, Note: note}, nil
 }
 
+// stopWake stops the caller's live wake named label: a watch with kind
+// KindWatch (thread_watch stop), either kind with kind empty
+// (thread_cancel label).
 func (c *session) stopWake(ctx context.Context, label, kind string) (any, error) {
 	state, cancelled, err := c.app.CancelWake(ctx, c.caller, label, kind)
 	if err != nil {
 		return nil, err
 	}
 	if !cancelled {
+		what := "repeating reminder or watch"
+		if kind != "" {
+			what = kind
+		}
 		return cancelResult{Label: label, Kind: kind, State: "none", Effect: EffectNothing,
-			Note: fmt.Sprintf("This thread has no live %s named %q; nothing was stopped. thread_status lists what it has.", kind, label)}, nil
+			Note: fmt.Sprintf("This thread has no live %s named %q; nothing was stopped. thread_status lists what it has.", what, label)}, nil
 	}
-	return cancelResult{Label: label, Kind: state.Kind, State: "cancelled", Effect: EffectWakeCancelled,
+	return cancelResult{Label: label, Kind: agentKind(state.Kind), State: "cancelled", Effect: EffectWakeCancelled,
 		Note: cancelNote(EffectWakeCancelled, false)}, nil
 }
 
-func wakeLabel(raw string) (string, error) {
-	label := trim(raw)
-	if label == "" {
-		return "", invalidf("label is required: it names the loop or watch in thread_status and thread_cancel.")
-	}
+// checkLabelLength bounds a trimmed, non-empty wake label.
+func checkLabelLength(label string) error {
 	if utf8.RuneCountInString(label) > MaxWakeLabelRunes {
-		return "", invalidf("label must be at most %d characters.", MaxWakeLabelRunes)
-	}
-	return label, nil
-}
-
-func checkInterval(seconds, floor int, required bool) error {
-	if seconds == 0 && required {
-		return invalidf("every_seconds is required: it is how often the loop fires.")
-	}
-	if seconds < floor || seconds > MaxWakeIntervalSeconds {
-		return invalidf("every_seconds must be between %d and %d (30 days): each fire is a turn.", floor, MaxWakeIntervalSeconds)
+		return invalidf("label must be at most %d characters.", MaxWakeLabelRunes)
 	}
 	return nil
 }
 
-func loopSchema(floor int) map[string]any {
-	properties := map[string]any{
-		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes},
-		"note":          map[string]any{"type": "string", "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
-		"every_seconds": map[string]any{"type": "integer", "minimum": floor, "maximum": MaxWakeIntervalSeconds},
-		"stop":          map[string]any{"type": "boolean"},
+func checkInterval(seconds, floor int) error {
+	if seconds < floor || seconds > MaxWakeIntervalSeconds {
+		return invalidf("every_seconds must be between %d and %d (30 days): each fire is a turn.", floor, MaxWakeIntervalSeconds)
 	}
-	description := "Repeat a wake note every every_seconds until stopped (arrives as data; stop=true with label cancels). Use thread_remind for one-shot."
-	return tool("thread_loop", description, properties, "label")
+	return nil
 }
 
 func watchSchema(floor int) map[string]any {

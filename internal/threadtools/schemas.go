@@ -18,7 +18,7 @@ import (
 // limit (SpawnShape.CanSpawn), and thread_watch and thread_new_assistant,
 // the assistants' own tools, while assistants are turned off.
 
-// ToolNames is the seventeen tools in the order Tools returns them; a
+// ToolNames is the sixteen tools in the order Tools returns them; a
 // session at the sub-thread limit is listed all but thread_spawn, and one
 // with assistants off all but the last two.
 //
@@ -43,9 +43,16 @@ var ToolNames = []string{
 	"thread_group",
 	"thread_remind",
 	"thread_attention",
-	"thread_loop",
 	"thread_watch",
 	"thread_new_assistant",
+}
+
+// RetiredToolNames is the tools this server no longer serves whose calls
+// stay in conversation history, so a client can still name their rows.
+// A call to one is refused as an unknown tool, and IsKnownTool does not
+// report one.
+var RetiredToolNames = []string{
+	"thread_loop",
 }
 
 // IsKnownTool reports whether name is one of the thread tools.
@@ -73,9 +80,8 @@ func (s *Server) Tools(shape Shape) []map[string]any {
 		cancelSchema(shape),
 		updateSchema(shape),
 		groupSchema(shape),
-		remindSchema(),
+		remindSchema(s.wakeFloor),
 		attentionSchema(),
-		loopSchema(s.wakeFloor),
 	)
 	if shape.AssistantsOff {
 		return tools

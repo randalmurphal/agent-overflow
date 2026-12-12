@@ -6,11 +6,12 @@
 // included, is the standing-agent-wake-recovery, -give-back and
 // -start-failures specs', on both.
 //
-// Coverage: an assistant's home and README; a loop, an interval watch and a
-// long-running watch registered through real MCP calls, each fire arriving
-// in its thread as a badged message that quotes its data; a non-zero exit
-// recorded on the row and never delivered; the refusal of a watch on a
-// thread that is not a standing agent; thread_status listing loops and
+// Coverage: an assistant's home and README; a loop (thread_remind's
+// repeating reminder), an interval watch and a long-running watch
+// registered through real MCP calls, each fire arriving in its thread as a
+// badged message that quotes its data; a non-zero exit recorded on the row
+// and never delivered; the refusal of a watch on a thread that is not a
+// standing agent; thread_status listing loops, as repeating reminders, and
 // watches; thread_cancel by label; `agent-overflow thread send` from outside
 // the app; a loop tick raising no notification while a person's turn does;
 // a graceful restart replaying a missed loop fire once with its count,
@@ -207,7 +208,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
             steps: [
               {
                 call: {
-                  tool: 'thread_loop',
+                  tool: 'thread_remind',
                   args: { label: 'board', note: 'check the board for new cards', every_seconds: 4 },
                 },
               },
@@ -216,14 +217,15 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
           },
           {
             // The tick: stretch the loop to an hour so the restart below
-            // has a schedule to miss.
+            // has a schedule to miss, then list it as the agent reads it.
             steps: [
               {
                 call: {
-                  tool: 'thread_loop',
+                  tool: 'thread_remind',
                   args: { label: 'board', note: 'check the board for new cards', every_seconds: 3600 },
                 },
               },
+              { call: { tool: 'thread_status', args: {} } },
             ],
             text: 'No new cards.',
           },
@@ -313,25 +315,36 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     await harness.startSession(loopThread);
     const firstRest = harness.waitForEvent<NotificationSend>('notification:send', turnComplete, 60_000);
     await harness.send(loopThread, 'keep an eye on the board');
-    const loopAck = await awaitToolAnswer<WakeRow>(harness, { tool: 'thread_loop', cwd: homes[loopThread], timeoutMs: 60_000 });
+    const loopAck = await awaitToolAnswer<WakeRow & { note?: string }>(harness, { tool: 'thread_remind', cwd: homes[loopThread], timeoutMs: 60_000 });
     expect(loopAck.isError, loopAck.text).toBe(false);
-    expect(loopAck.value!.kind).toBe('loop');
+    expect(loopAck.value!.kind).toBe('remind');
     expect(loopAck.value!.label).toBe('board');
     expect(loopAck.value!.every_seconds).toBe(4);
+    expect(loopAck.value!.note).toBe(
+      `Repeating reminder "board" fires next at ${loopAck.value!.next_fire} and every 4 seconds after, each fire a message in this thread. ` +
+        'End your turn: the fire starts a new one. Stop it with thread_cancel label "board".',
+    );
     await awaitTurnCompleted(harness, loopThread);
     await firstRest;
     const restsBefore = harness.countEvents<NotificationSend>('notification:send', turnComplete);
     const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retraction);
 
     const loopWake = await wakeInput(harness, homes[loopThread], 'Loop "board" fired.');
-    expect(loopWake.report.input?.startsWith(`${aoMessageOpening('your loop "board"')}Loop "board" fired.`), loopWake.report.input).toBe(true);
+    expect(loopWake.report.input?.startsWith(`${aoMessageOpening('your repeating reminder "board"')}Loop "board" fired.`), loopWake.report.input).toBe(true);
     expect(loopWake.report.input?.endsWith(AO_MESSAGE_CLOSING), loopWake.report.input).toBe(true);
     expect(loopWake.report.input).toContain(DATA_NOTICE);
     expect(loopWake.report.input).toContain('note: "check the board for new cards"');
     expect(loopWake.report.input).not.toContain('missed');
-    const stretched = await awaitToolAnswer<WakeRow>(harness, { tool: 'thread_loop', cwd: homes[loopThread], timeoutMs: 60_000 });
+    const stretched = await awaitToolAnswer<WakeRow>(harness, { tool: 'thread_remind', cwd: homes[loopThread], timeoutMs: 60_000 });
     expect(stretched.isError, stretched.text).toBe(false);
     expect(stretched.value!.every_seconds).toBe(3600);
+    // thread_status lists the stored loop as the repeating reminder the
+    // agent registered.
+    const loopStatus = await awaitToolAnswer<StatusAnswer>(harness, { tool: 'thread_status', cwd: homes[loopThread], timeoutMs: 60_000 });
+    expect(loopStatus.isError, loopStatus.text).toBe(false);
+    expect(loopStatus.value!.wakes).toEqual([
+      expect.objectContaining({ kind: 'remind', label: 'board', state: 'armed', every_seconds: 3600 }),
+    ]);
     await awaitTurnCompleted(harness, loopThread);
 
     // The barrier: notifications go out in one order, so another thread's
@@ -644,7 +657,7 @@ test(`claude: archive and delete stop loops and watches, a handoff moves them, a
           turns: [
             {
               steps: [
-                { call: { tool: 'thread_loop', args: { label: 'beat', note: 'check in', every_seconds: 3600 } } },
+                { call: { tool: 'thread_remind', args: { label: 'beat', note: 'check in', every_seconds: 3600 } } },
                 { call: { tool: 'thread_watch', args: { label: 'hold', command: run('hold.sh'), long_running: true } } },
               ],
               text: 'Holding.',
@@ -839,7 +852,7 @@ test.describe('an assistant copied to another computer', () => {
         turns: [
           {
             steps: [
-              { call: { tool: 'thread_loop', args: { label: 'beat', note: 'check in', every_seconds: 3600 } } },
+              { call: { tool: 'thread_remind', args: { label: 'beat', note: 'check in', every_seconds: 3600 } } },
               { call: { tool: 'thread_watch', args: { label: 'hold', command: run('hold.sh'), long_running: true } } },
             ],
             text: 'Holding.',
@@ -1032,7 +1045,7 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
       echoUserMessage: true,
       turns: [
         {
-          steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
+          steps: [{ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
           text: 'Ticking.',
         },
         { fail: 'the board API is down' },
@@ -1176,7 +1189,7 @@ test('codex: a tick whose turn opens before its wake is echoed takes back no not
       echoUserMessage: true,
       turns: [
         {
-          steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
+          steps: [{ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
           text: 'Ticking.',
         },
         { text: 'Nothing new on the board.' },
@@ -1432,8 +1445,8 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
   await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const pickupHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', pickup)).home;
   const drainHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', drain)).home;
-  const loop = (every: number) => ({ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look again', every_seconds: every } } });
-  const stop = { call: { tool: 'thread_loop', args: { label: 'tick', stop: true } } };
+  const loop = (every: number) => ({ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look again', every_seconds: every } } });
+  const stop = { call: { tool: 'thread_cancel', args: { label: 'tick' } } };
   await setScenario(harness, pickupHome, {
     ...threadToolsScenario({
       name: 'tick-pickup',
@@ -1488,6 +1501,10 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
     await advanceGate(harness, mockId, 'hold');
     await expect.poll(() => turnsOf(thread), { timeout: 60_000 }).toBe(turns);
     expect(countInputs(harness, cwd, 'Loop "tick" fired.')).toBe(1);
+    // thread_cancel stops the repeating reminder by its label.
+    const stopped = await awaitToolAnswer(harness, { tool: 'thread_cancel', cwd, timeoutMs: 60_000 });
+    expect(stopped.isError, stopped.text).toBe(false);
+    expect(stopped.value).toMatchObject({ kind: 'remind', label: 'tick', state: 'cancelled' });
     await settleNotifications();
     // The person's turn notifies once; the tick neither notifies nor
     // withdraws it.

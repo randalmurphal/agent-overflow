@@ -64,7 +64,7 @@ function overdue(agent: WakeAgent): number {
 async function withLoop(harness: HarnessApp, tag: string, title: string): Promise<WakeAgent> {
   const agent = await seedWakeAgent(harness, 'claude', tag, title);
   await registerThrough(harness, 'claude', agent, tag, [
-    { tool: 'thread_loop', args: { label: 'beat', note: 'check in', every_seconds: EVERY_SECONDS } },
+    { tool: 'thread_remind', args: { label: 'beat', note: 'check in', every_seconds: EVERY_SECONDS } },
   ]);
   return agent;
 }

@@ -216,10 +216,15 @@ describe('thread tool results', () => {
     expect(view.lines[0]).toMatchObject({ title: 'remind', detail: 'accepted · note' });
   });
 
-  it('reads a cancel, a loop and a group change', () => {
+  it('reads a cancel, a loop, a repeating reminder and a group change', () => {
     expect(threadResultView('thread_cancel', json({ token: 't', state: 'cancelled', effect: 'turn_interrupted' }), {}, names)!.outcome)
       .toBe('turn interrupted · cancelled');
     expect(threadResultView('thread_loop', json({ kind: 'loop', label: 'board', state: 'active', note: 'n' }), {}, names)!.outcome).toBe('active');
+    // A repeating reminder answers as a loop did, not with a request token.
+    const repeat = threadResultView('thread_remind', json({ kind: 'remind', label: 'board', state: 'armed', next_fire: '2026-09-19T13:00:00Z', note: 'Repeating reminder "board" fires next.' }), { label: 'board', note: 'n', every_seconds: 3600 }, names)!;
+    expect(repeat.outcome).toMatch(/^armed · next /);
+    expect(repeat.note).toBe('Repeating reminder "board" fires next.');
+    expect(repeat.link).toBeNull();
     expect(threadResultView('thread_group', json({ group: 'Bugs', action: 'deleted', ungrouped: 3 }), {}, names)!.outcome)
       .toBe('deleted Bugs · 3 threads ungrouped');
   });

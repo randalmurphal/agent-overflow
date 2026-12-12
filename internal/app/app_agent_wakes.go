@@ -18,7 +18,8 @@ import (
 	"agent-overflow/internal/usermessage"
 )
 
-// thread_loop and thread_watch: a thread's own schedule
+// thread_remind's repeating reminders, stored as loops, and thread_watch: a
+// thread's own schedule
 // (docs/specs/standing-agents.md, "Wake supervisor"). The rows live in
 // `agent_wakes`; the thread request sweep fires them (app_agent_wake_runs.go)
 // and delivers each wake through the queue reminders use
@@ -127,7 +128,8 @@ func (a *App) agentWakeFloor() time.Duration {
 
 func newAgentWakeID() string { return entityid.New() }
 
-// Loop registers or replaces one loop of the caller's thread.
+// Loop registers or replaces one loop of the caller's thread: a
+// thread_remind call's repeating reminder.
 func (t threadToolsApp) Loop(_ context.Context, caller threadtools.Caller, call threadtools.LoopCall) (threadtools.WakeState, error) {
 	if _, err := t.localThread(caller.ThreadID); err != nil {
 		return threadtools.WakeState{}, err
@@ -162,11 +164,11 @@ func (t threadToolsApp) Watch(_ context.Context, caller threadtools.Caller, call
 	}
 	if !standing {
 		return threadtools.WakeState{}, errorsx.Public(threadtools.CodeInvalidRequest,
-			"thread_watch is for assistants, and this thread is not an assistant's current thread: a watch runs a script with the assistant's own home directory. Use thread_loop, which any thread may register, or ask the user to create an assistant for this work.", nil)
+			"thread_watch is for assistants, and this thread is not an assistant's current thread: a watch runs a script with the assistant's own home directory. Use thread_remind with every_seconds, which any thread may register, or ask the user to create an assistant for this work.", nil)
 	}
 	if provider.NormalizeRuntimeMode(thread.RuntimeMode) == provider.RuntimeReadOnly {
 		return threadtools.WakeState{}, errorsx.Public(threadtools.CodeInvalidRequest,
-			"thread_watch cannot create or replace a watch while this thread's access mode is Read-only: a watch runs its command as a shell script on this computer, outside the permission checks Read-only relies on. You can still stop a watch (thread_watch stop or thread_cancel label), list them with thread_status, and schedule text with thread_loop or thread_remind. If this work needs a watch, ask the user to change this thread's access mode.", nil)
+			"thread_watch cannot create or replace a watch while this thread's access mode is Read-only: a watch runs its command as a shell script on this computer, outside the permission checks Read-only relies on. You can still stop a watch (thread_watch stop or thread_cancel label), list them with thread_status, and schedule text with thread_remind. If this work needs a watch, ask the user to change this thread's access mode.", nil)
 	}
 	row := store.AgentWake{
 		ThreadID: caller.ThreadID, Kind: store.AgentWakeWatch, Label: call.Label,
@@ -273,10 +275,10 @@ func (a *App) registerAgentWake(row store.AgentWake, session string) (store.Agen
 	switch {
 	case errors.Is(err, store.ErrAgentWakeLabelTaken):
 		return store.AgentWake{}, errorsx.Public(threadtools.CodeInvalidRequest, fmt.Sprintf(
-			"Another of this thread's loops or watches is already named %q. Choose another label, or stop that one first with thread_cancel label.", row.Label), err)
+			"Another of this thread's repeating reminders or watches is already named %q. Choose another label, or stop that one first with thread_cancel label.", row.Label), err)
 	case errors.Is(err, store.ErrAgentWakeLimit):
 		return store.AgentWake{}, errorsx.Public(threadtools.CodeInvalidRequest, fmt.Sprintf(
-			"This thread already has %d loops and watches, the most one thread keeps. Stop one with thread_cancel label first.", store.MaxAgentWakesPerThread), err)
+			"This thread already has %d repeating reminders and watches, the most one thread keeps. Stop one with thread_cancel label first.", store.MaxAgentWakesPerThread), err)
 	case err != nil:
 		return store.AgentWake{}, err
 	}

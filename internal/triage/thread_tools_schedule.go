@@ -7,8 +7,8 @@ import (
 	"agent-overflow/internal/threadtools"
 )
 
-// stampScheduledNextFire records on a thread_loop, thread_watch or
-// thread_remind row the next fire time its reply names (`next_fire_at`, Unix
+// stampScheduledNextFire records on a thread_watch, thread_remind or retired
+// thread_loop row the next fire time its reply names (`next_fire_at`, Unix
 // milliseconds), so the row's summary line can say when it fires without
 // reading the reply's payload, and the row's own time (`next_fire_from`), so
 // the line says the time alone when the fire is on the row's day and the date

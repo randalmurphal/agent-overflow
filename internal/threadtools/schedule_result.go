@@ -10,14 +10,14 @@ import (
 // provider names it on a tool call.
 const MCPServerName = "ao-thread-tools"
 
-// ScheduledNextFire reads the next fire time a thread_loop, thread_watch or
-// thread_remind reply carries, in Unix milliseconds, so the call's timeline
+// ScheduledNextFire reads the next fire time a thread_watch or
+// thread_remind reply carries, or a retired thread_loop's in history, in Unix milliseconds, so the call's timeline
 // row can say when it fires. False for any other tool, a stop or cancel
 // reply, a long-running watch, which has no fire time, and a reply that is
 // not one of this package's.
 func ScheduledNextFire(tool, reply string) (int64, bool) {
 	switch tool {
-	case "thread_loop", "thread_watch", "thread_remind":
+	case "thread_watch", "thread_remind", "thread_loop":
 	default:
 		return 0, false
 	}

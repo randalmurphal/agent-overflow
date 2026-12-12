@@ -232,15 +232,15 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
         turns: [{
           steps: [
             { call: { tool: 'thread_spawn', args: { prompt: 'Collect the inbox notes.', title: `Top-up v${version}: helper`, provider: 'codex', instructions: 'Keep each note to one line.', wait_seconds: 0 } } },
-            { call: { tool: 'thread_loop', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
+            { call: { tool: 'thread_remind', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
             // A run prints nothing on stdout, so it wakes nobody, and the
             // line on stderr is kept on the row (last_stderr).
             { call: { tool: 'thread_watch', args: { label: 'inbox', command: 'echo "inbox: nothing new" >&2', cwd: home, every_seconds: 3600, timeout_seconds: 30 } } },
             // Its directory does not exist, so its run cannot start and the
             // watch raises its failure notice (failure_noticed_at).
             { call: { tool: 'thread_watch', args: { label: 'mailbox', command: 'true', cwd: path.join(home, 'mailbox'), every_seconds: 3600 } } },
-            { call: { tool: 'thread_loop', args: { label: 'retired', note: 'an old check', every_seconds: 3600 } } },
-            { call: { tool: 'thread_loop', args: { label: 'retired', stop: true } } },
+            { call: { tool: 'thread_remind', args: { label: 'retired', note: 'an old check', every_seconds: 3600 } } },
+            { call: { tool: 'thread_cancel', args: { label: 'retired' } } },
             {
               call: {
                 tool: 'thread_watch',

@@ -64,7 +64,7 @@ export async function runAssistantsToggle(harness: HarnessApp, page: Page, layou
   const projectName = `${tag}-${provider}`;
   const agent = await seedWakeAgent(harness, provider, tag, TITLE);
   await registerThrough(harness, provider, agent, `${tag}-${provider}`, [
-    { tool: 'thread_loop', args: { label: 'beat', note: 'check in', every_seconds: EVERY_SECONDS } },
+    { tool: 'thread_remind', args: { label: 'beat', note: 'check in', every_seconds: EVERY_SECONDS } },
   ]);
   // On: the loop fires, the section lists the assistant and its pane takes messages.
   await wakeInput(harness, agent.home, LOOP_FIRED);
