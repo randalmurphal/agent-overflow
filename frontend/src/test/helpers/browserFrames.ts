@@ -3,10 +3,37 @@
 // a frame at a time — for ResizeObserver deliveries, scroll events, and
 // layout to settle.
 
+import { onTestFinished, vi } from 'vitest';
 import { cdp } from 'vitest/browser';
 
 export function raf(): Promise<void> {
   return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/**
+ * Holds the page clock through a gesture and advances it one frame's worth per
+ * frame, so consecutive wheel events stay inside one gesture session however
+ * long the runner takes to deliver them. `release` returns the real clock.
+ */
+export function holdGestureClock(): { frames(count: number): Promise<void>; release(): void } {
+  let now = performance.now();
+  const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    spy.mockRestore();
+  };
+  onTestFinished(release);
+  return {
+    async frames(count: number) {
+      for (let i = 0; i < count; i++) {
+        await raf();
+        now += 16;
+      }
+    },
+    release,
+  };
 }
 
 /**
