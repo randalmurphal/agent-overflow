@@ -45,6 +45,9 @@ func TestTerminalChildInheritsHOME(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", processHome)
+			// The launch clears a config home this process has, so the child
+			// never sees one Agent Overflow did not choose.
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "sentinel"))
 			capture := filepath.Join(t.TempDir(), "child-home")
 			cfg := tuiExitConfig(t, `#!/bin/sh
 printf '%s|%s\n' "$HOME" "${CLAUDE_CONFIG_DIR-unset}" > "$CAPTURE_FILE.tmp" && mv "$CAPTURE_FILE.tmp" "$CAPTURE_FILE"

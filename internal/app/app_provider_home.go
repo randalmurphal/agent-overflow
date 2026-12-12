@@ -31,6 +31,7 @@ import (
 	"agent-overflow/internal/codexconfig"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
+	"agent-overflow/internal/store"
 )
 
 // canonicalHome is the user's own provider home, the directory every
@@ -56,13 +57,9 @@ import (
 // resolution found (homeBase), the directory a relative path named for the
 // backend before; a provider child still inherits HOME unchanged.
 func (a *App) canonicalHome() (provider.Home, error) {
-	dir := a.credentialHomeOverride
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return provider.Home{}, fmt.Errorf("locate provider home directory: %w", err)
-		}
-		dir = home
+	dir, err := a.userHome()
+	if err != nil {
+		return provider.Home{}, err
 	}
 	if !filepath.IsAbs(dir) {
 		base, err := a.homeBase.dir()
@@ -72,6 +69,22 @@ func (a *App) canonicalHome() (provider.Home, error) {
 		dir = filepath.Join(base, dir)
 	}
 	return provider.CanonicalHome(dir)
+}
+
+// userHome is the user's home as the boot spells it: the isolation override
+// when one is pinned, else the OS home, relative when that is. Agent
+// Overflow's project-memory keys are derived from this spelling, so a
+// relative home keeps the keys its notes were filed under; provider paths
+// take canonicalHome.
+func (a *App) userHome() (string, error) {
+	if a.credentialHomeOverride != "" {
+		return a.credentialHomeOverride, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate provider home directory: %w", err)
+	}
+	return home, nil
 }
 
 // homeBase reads the working directory once.
@@ -91,25 +104,26 @@ func (b *homeBase) dir() (string, error) {
 var errNoThreadHome = errors.New("this provider's threads have no provider home of their own")
 
 // providerHasThreadHome reports whether threads of providerName have a
-// provider home of their own (provider.Capabilities.ThreadHome). Antigravity
-// is single-account and keeps its data in the main home, so its sessions and
-// MCP configuration never take a thread's home.
+// provider home of their own (provider.Capabilities.OwnThreadHomes).
+// Antigravity is single-account and keeps its data in the main home, so its
+// sessions and MCP configuration never take a thread's home.
 func providerHasThreadHome(providerName string) bool {
-	return provider.CapabilitiesForProvider(providerName).ThreadHome != provider.NoThreadHome
+	return provider.CapabilitiesForProvider(providerName).OwnThreadHomes
 }
 
 // threadHome is the provider home an admitted operation runs the provider
-// work of thread threadID, of providerName, in. It is resolved once, where
-// the operation is admitted, and passed to everything below it; nothing
-// below resolves a home for itself. Every thread's home is the canonical
-// one. A provider without thread homes is refused (errNoThreadHome).
-func (a *App) threadHome(threadID, providerName string) (provider.Home, error) {
-	if !providerHasThreadHome(providerName) {
-		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", threadID, errNoThreadHome)
+// work of thread in. It is resolved once, where the operation is admitted,
+// and passed to everything below it; nothing below resolves a home for
+// itself. Every thread's home is the canonical one. A thread of a provider
+// without thread homes is refused (errNoThreadHome), so it never yields a
+// path.
+func (a *App) threadHome(thread store.Thread) (provider.Home, error) {
+	if !providerHasThreadHome(thread.Provider) {
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID, errNoThreadHome)
 	}
 	home, err := a.canonicalHome()
 	if err != nil {
-		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", threadID, err)
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID, err)
 	}
 	return home, nil
 }

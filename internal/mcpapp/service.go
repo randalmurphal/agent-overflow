@@ -68,7 +68,7 @@ type Deps struct {
 	AgyCanonicalHome func(ctx context.Context) (agy.Home, error)
 	// ClaudeRetention is a Claude sign-in process's answer to the
 	// transcript sweep (claude.Config.Retention).
-	ClaudeRetention      func(workDir string) claude.Retention
+	ClaudeRetention      func(home provider.Home, workDir string) claude.Retention
 	ReadClaudeCredential func() ([]byte, error)
 	Emit                 func(eventchan.Event)
 	EmitThreadError      func(threadID, message string)
@@ -189,11 +189,11 @@ func (a *Service) mainHome() (provider.Home, error) {
 
 // claudeRetention is the zero Retention, which refuses the launch, when the
 // dependency is missing.
-func (a *Service) claudeRetention(workDir string) claude.Retention {
+func (a *Service) claudeRetention(home provider.Home, workDir string) claude.Retention {
 	if a == nil || a.deps.ClaudeRetention == nil {
 		return claude.Retention{}
 	}
-	return a.deps.ClaudeRetention(workDir)
+	return a.deps.ClaudeRetention(home, workDir)
 }
 
 func (a *Service) shutdownError() error {

@@ -2,13 +2,16 @@ package app
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"agent-overflow/internal/agyconfig"
+	"agent-overflow/internal/attachment"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
 )
 
 // testProviderHome is the provider home the App resolves: the fixture's own
@@ -24,7 +27,7 @@ func testProviderHome(t *testing.T, app *App) string {
 // testHome is the provider home app resolves for its threads.
 func testHome(t *testing.T, app *App) provider.Home {
 	t.Helper()
-	home, err := app.threadHome("test-thread", string(provider.Claude))
+	home, err := app.threadHome(store.Thread{ID: "test-thread", Provider: string(provider.Claude)})
 	if err != nil {
 		t.Fatalf("resolve test provider home: %v", err)
 	}
@@ -66,7 +69,7 @@ func TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride(t *testing.T) {
 	if home.Dir() != pinned {
 		t.Fatalf("canonicalHome = %q, want the override %q", home.Dir(), pinned)
 	}
-	threadHome, err := app.threadHome("thread-1", string(provider.Codex))
+	threadHome, err := app.threadHome(store.Thread{ID: "thread-1", Provider: string(provider.Codex)})
 	if err != nil {
 		t.Fatalf("threadHome: %v", err)
 	}
@@ -119,40 +122,127 @@ func TestThreadHomeIsOnlyForClaudeAndCodexThreads(t *testing.T) {
 	t.Parallel()
 	app := &App{credentialHomeOverride: t.TempDir()}
 	for _, name := range []provider.ProviderKind{provider.Claude, provider.ClaudeTUI, provider.Codex} {
-		if _, err := app.threadHome("thread-1", string(name)); err != nil {
+		if _, err := app.threadHome(store.Thread{ID: "thread-1", Provider: string(name)}); err != nil {
 			t.Errorf("threadHome(%s) = %v, want the thread's home", name, err)
 		}
 	}
 	for _, name := range []string{string(provider.Agy), "unknown", ""} {
-		if home, err := app.threadHome("thread-1", name); !errors.Is(err, errNoThreadHome) || !home.IsZero() {
+		if home, err := app.threadHome(store.Thread{ID: "thread-1", Provider: name}); !errors.Is(err, errNoThreadHome) || !home.IsZero() {
 			t.Errorf("threadHome(%q) = %q, %v; want errNoThreadHome", name, home.Dir(), err)
 		}
 	}
 }
 
-// A relative home resolves against the working directory, as the paths
-// built under it did before, rather than refusing the boot.
+// A relative home resolves against the working directory the first
+// resolution found, as the paths built under it did before, rather than
+// refusing the boot. A later change of working directory does not move it.
 func TestRelativeProviderHomeResolvesAgainstTheWorkingDirectory(t *testing.T) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := t.TempDir()
+	t.Chdir(first)
 	t.Setenv("HOME", filepath.Join("relative", "home"))
 	t.Setenv("USERPROFILE", filepath.Join("relative", "home"))
 	for name, app := range map[string]*App{
 		"the OS home":      {},
 		"an isolation pin": {credentialHomeOverride: filepath.Join("relative", "pinned")},
 	} {
+		t.Chdir(first)
+		want := filepath.Join(first, "relative", "home")
+		if app.credentialHomeOverride != "" {
+			want = filepath.Join(first, app.credentialHomeOverride)
+		}
 		home, err := app.canonicalHome()
 		if err != nil {
 			t.Fatalf("%s: canonicalHome: %v", name, err)
 		}
-		want := filepath.Join(cwd, "relative", "home")
-		if app.credentialHomeOverride != "" {
-			want = filepath.Join(cwd, app.credentialHomeOverride)
-		}
 		if home.Dir() != want {
 			t.Fatalf("%s: canonicalHome = %q, want %q", name, home.Dir(), want)
 		}
+		t.Chdir(t.TempDir())
+		again, err := app.canonicalHome()
+		if err != nil {
+			t.Fatalf("%s: canonicalHome after a working directory change: %v", name, err)
+		}
+		if again != home {
+			t.Fatalf("%s: canonicalHome after a working directory change = %q, want %q", name, again.Dir(), home.Dir())
+		}
+	}
+}
+
+// Agent Overflow's project memory keys a project by its path from the
+// user's home as the boot spells it. Under a relative home that is the
+// project's whole path, and notes already filed under that key keep
+// loading even though provider paths resolve the home to an absolute one.
+func TestProjectMemoryKeyKeepsARelativeHomesSpelling(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	app := &App{configDir: t.TempDir(), credentialHomeOverride: filepath.Join("profiles", "main")}
+	project := filepath.Join(cwd, "profiles", "main", "work")
+	filed := filepath.Join(app.configDir, "memory", "projects", strings.ReplaceAll(filepath.ToSlash(project), "/", "--"))
+	if err := os.MkdirAll(filed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filed, "note.md"), []byte("filed earlier\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.canonicalHome(); err != nil {
+		t.Fatalf("canonicalHome: %v", err)
+	}
+	dir, err := app.projectMemoryDir(project)
+	if err != nil {
+		t.Fatalf("projectMemoryDir: %v", err)
+	}
+	if dir != filed {
+		t.Fatalf("projectMemoryDir = %q, want the folder its notes were filed in, %q", dir, filed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "note.md")); err != nil {
+		t.Fatalf("the filed note does not load: %v", err)
+	}
+}
+
+// A transferred thread's own provider root is in its own home and every
+// other provider root is the main home's. A thread whose provider has no
+// thread homes takes both from the main home.
+func TestTransferProviderRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
+	t.Parallel()
+	mainHome, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownHome, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		provider      provider.ProviderKind
+		own           provider.Home
+		claude, codex provider.Home
+	}{
+		{provider.Claude, ownHome, ownHome, mainHome},
+		{provider.ClaudeTUI, ownHome, ownHome, mainHome},
+		{provider.Codex, ownHome, mainHome, ownHome},
+		{provider.Agy, provider.Home{}, mainHome, mainHome},
+	} {
+		got := transferProviderRoots(mainHome, tc.own, string(tc.provider))
+		want := map[string]string{"claude": claudeProjectsDir(tc.claude), "codex": codexHomeDir(tc.codex)}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: roots = %v, want %v", tc.provider, got, want)
+		}
+	}
+}
+
+// A generated image is imported from the home of the thread the store has.
+// A thread the store cannot read is refused at that lookup, before any
+// directory is chosen.
+func TestGeneratedImageImportRefusesAThreadItCannotRead(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	attStore, err := attachment.NewStore(attachment.Config{RootDir: filepath.Join(t.TempDir(), "attachments")}, app.store)
+	if err != nil {
+		t.Fatalf("attachment.NewStore: %v", err)
+	}
+	app.attachments = attStore
+	_, err = app.importCodexGeneratedImage("no-such-thread", filepath.Join(t.TempDir(), "image.png"))
+	if err == nil || !strings.Contains(err.Error(), "read thread no-such-thread") {
+		t.Fatalf("importCodexGeneratedImage = %v, want the thread lookup's error", err)
 	}
 }

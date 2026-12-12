@@ -81,7 +81,7 @@ func (a *App) providerUpdateService() *providerupdate.Service {
 			WorkDir:   os.UserHomeDir,
 			// doctor and update start the Claude CLI against the user's
 			// home like every other Claude launch.
-			ClaudeRetention: a.claudeRetention,
+			ClaudeRetention: a.claudeRetentionUnder(a.canonicalHome),
 			// The rule every Claude start follows: none on a login past its
 			// refresh deadline.
 			ClaudeLoginExpired: func() (bool, error) {

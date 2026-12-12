@@ -44,6 +44,9 @@ func TestSessionChildInheritsHOME(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", processHome)
+			// The launch clears a config home this process has, so the child
+			// never sees one Agent Overflow did not choose.
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "sentinel"))
 			capture := filepath.Join(t.TempDir(), "child-home")
 			s, err := NewSession(t.Context(), testThread, Config{
 				Home:      filesHome,
