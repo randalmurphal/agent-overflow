@@ -288,7 +288,6 @@ var legacyCtxlessMethods = []string{
 	"UpdateThreadContextWindow",
 	"UpdateThreadFastMode",
 	"UpdateThreadMode",
-	"UpdateThreadModelSelection",
 	"UpdateThreadReasoningEffort",
 	"UpdateThreadWorkspace",
 	"Version",

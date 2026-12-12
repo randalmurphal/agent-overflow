@@ -1130,7 +1130,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 	defer unlock()
 
 	groups := a.groupFlushDispatch(threadID, items)
-	for i, group := range groups {
+	retried := false
+	for i := 0; i < len(groups); i++ {
+		group := groups[i]
 		if !a.isFlushDispatchGenerationCurrent(threadID, generation) {
 			return
 		}
@@ -1174,6 +1176,18 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			}
 		}
 		flushedItems, flushedEmitted, requeue, written, err := a.dispatchFlushGroup(threadID, group, &doneSettle)
+		if errors.Is(err, errFlushSessionMustMove) && !retried {
+			// The turn the group was to join ended before the steer, and
+			// the session must move for the thread's access. The group goes
+			// again now, from its commit, ahead of anything queued since:
+			// that attempt moves the session first. A second refusal
+			// requeues it for the next turn boundary.
+			retried = true
+			releaseSettle()
+			groups[i] = requeue
+			i--
+			continue
+		}
 		if errors.Is(err, errEmptyUserMessage) {
 			// Older clients admitted empty rows. They have no input to retry
 			// or restore, and must not block the meaningful tail of the queue.
@@ -1255,11 +1269,6 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			releaseSettle()
 			a.noteFlushDispatchGroupSettled(threadID, back)
 			a.emitQueueStateChanged(threadID)
-			if errors.Is(err, errFlushSessionMustMove) {
-				// The turn the batch was to join has ended, so no boundary
-				// will drain it: it goes out again now, after the move.
-				a.triageRouter().FlushQueuedItems(threadID)
-			}
 			return
 		}
 		if !flushedEmitted {
@@ -1970,8 +1979,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 			// A fresh prompt runs with the thread's access. An agy session
 			// kept on the other kind of process for the turn that just ended
-			// must move first, which the next dispatch does
-			// (moveAgySessionForAccessLocked); the batch goes back for it.
+			// must move first, which the group's next attempt does
+			// (moveAgySessionForAccessLocked, dispatchFlushWithGeneration).
 			if sess.ACP != nil && agyReadOnlyCrossing(sess.Provider, sess.LaunchOptions.RuntimeMode, provider.NormalizeRuntimeMode(thread.RuntimeMode)) {
 				return nil, eagerPersist, requeue, "", unclaim(errFlushSessionMustMove)
 			}

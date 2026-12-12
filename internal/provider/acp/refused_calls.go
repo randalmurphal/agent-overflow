@@ -29,10 +29,11 @@ type AccessGuard struct {
 	// Denied reports whether the raw output of a failed call is the guard's
 	// own refusal.
 	Denied func(rawOutput string) bool
-	// Breached, when set, runs on the session's read loop for each breach
-	// before its event is emitted, so the owner of the process whose guard
-	// failed retires it however the event is later handled.
-	Breached func()
+	// Breached, when set, runs on the session's read loop for each breach,
+	// after the process is marked guard-failed (Session.ProcessGuardFailed)
+	// and before the breach's event is emitted, so the owner of the process
+	// retires it and reports the breach however the event is later handled.
+	Breached func(provider.AccessBreachMeta)
 }
 
 // guardedCall is a call the session cannot clear yet: one the policy
@@ -90,15 +91,19 @@ func (s *Session) settleGuardedCall(tc *ToolCallUpdate, parentToolUseID string) 
 	if !call.refused || denied {
 		return
 	}
-	if s.accessGuard.Breached != nil {
-		s.accessGuard.Breached()
-	}
-	meta, _ := json.Marshal(provider.AccessBreachMeta{
+	breach := provider.AccessBreachMeta{
 		Tool:      call.tool,
 		Target:    call.target,
 		Status:    tc.Status,
 		Confirmed: tc.Status == "completed",
-	})
+	}
+	if s.conn != nil {
+		s.conn.guardFailed.Store(true)
+	}
+	if s.accessGuard.Breached != nil {
+		s.accessGuard.Breached(breach)
+	}
+	meta, _ := json.Marshal(breach)
 	s.emitEvent(provider.ProviderEvent{
 		Kind:            provider.EventAccessBreach,
 		ThreadID:        s.threadID,
@@ -108,6 +113,13 @@ func (s *Session) settleGuardedCall(tc *ToolCallUpdate, parentToolUseID string) 
 		Meta:            meta,
 		Timestamp:       time.Now(),
 	})
+}
+
+// ProcessGuardFailed reports whether a session on this session's process
+// ran a call its access guard refuses: the process's guard failed, and no
+// session should be published onto it.
+func (s *Session) ProcessGuardFailed() bool {
+	return s != nil && s.conn != nil && s.conn.guardFailed.Load()
 }
 
 // rawOutputText is a call's raw output when that is a string, else "". The

@@ -703,6 +703,17 @@ message". Provider custom-env re-points every turn's traffic, and MCP
 config registers a binary the provider will run; neither is an ordinary
 settings write.
 
+`threads:operate`'s mode limit is judged on the access a call results in,
+not on the argument it names (`app_authz.go`). A model selection whose
+remembered profile changes the thread's runtime mode is a selection of
+that mode. A message that could join a running turn is also judged on
+that turn's access: a turn keeps the mode it started with when the
+thread's mode narrows under it (`app_turn_access.go`), so narrowing a
+thread, in the same send or before it, never lets a caller without
+`threads:autonomy` reach a turn running with more. `RegisterQueueItem`
+refuses a runtime-mode argument, since a queued message runs in the
+thread's mode.
+
 The scopes are separate *names* because peers, viewers, and the audit
 log need to distinguish them, **not** because the owner's own devices
 should be gated against each other.

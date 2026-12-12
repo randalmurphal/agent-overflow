@@ -156,7 +156,7 @@ func TestUserProfileControlRemembersOnlySelectedFields(t *testing.T) {
 					_, err = f.app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{ContextWindow: 1000000, AutoCompactStandardPercent: 63, AutoCompactExtendedPercent: 73})
 					profile.ContextWindow, profile.AutoCompactStandardPercent, profile.AutoCompactExtendedPercent = 1000000, 63, 73
 				case "model":
-					_, err = f.app.UpdateThreadModelSelection(thread.ID, thread.Provider, thread.Model)
+					_, err = f.app.UpdateThreadModelSelection(t.Context(), thread.ID, thread.Provider, thread.Model)
 				}
 				if err != nil {
 					t.Fatal(err)

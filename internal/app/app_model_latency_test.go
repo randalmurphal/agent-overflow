@@ -38,7 +38,7 @@ func TestModelControlsTrustExpiredCatalogAndRememberedSelection(t *testing.T) {
 	if _, err := app.UpdateThreadFastMode(thread.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.5"); err != nil {
+	if _, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.5"); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
@@ -52,11 +52,11 @@ func TestModelControlsTrustExpiredCatalogAndRememberedSelection(t *testing.T) {
 	if err := app.store.UpsertChatModelProfile(store.ChatModelProfile{Provider: "codex", Model: "gpt-5.5", ReasoningEffort: "max", FastMode: true}); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.4")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.4")
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err = app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.5")
+	updated, err = app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.5")
 	if err != nil {
 		t.Fatal(err)
 	}

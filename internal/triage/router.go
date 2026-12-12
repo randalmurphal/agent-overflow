@@ -693,8 +693,9 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 		// row. Nothing to persist here.
 		return nil
 	case provider.EventAccessBreach:
-		// The app reports the breach on the thread and quarantines the
-		// provider process (app_agy_read_only.go). Nothing to persist here.
+		// The app reports the breach on the thread and retires the provider
+		// process when the session finds it (acp.AccessGuard.Breached,
+		// app_agy_read_only.go). Nothing to persist here.
 		return nil
 	default:
 		// No-op: the event has no routing decision. Return the sentinel so

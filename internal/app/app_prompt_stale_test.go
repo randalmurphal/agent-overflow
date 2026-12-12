@@ -264,7 +264,7 @@ func TestAModelChangeCanFlagTheLiveThread(t *testing.T) {
 	registerLiveClaudeCaptureSession(t, app, id, workspace, promptOverrideOptions(t, app, id))
 	take := recordProviderStatuses(app)
 
-	if _, err := app.UpdateThreadModelSelection(id, claude, "claude-fable-5"); err != nil {
+	if _, err := app.UpdateThreadModelSelection(context.Background(), id, claude, "claude-fable-5"); err != nil {
 		t.Fatalf("UpdateThreadModelSelection: %v", err)
 	}
 	expectOnePromptStale(t, take(), id, claude)

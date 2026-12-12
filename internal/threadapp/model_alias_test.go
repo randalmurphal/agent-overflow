@@ -24,17 +24,17 @@ func TestModelInputsRefuseClaudeAliases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create(claude-opus-5): %v", err)
 	}
-	if _, err := service.UpdateModelSelection(thread.ID, "claude", "sonnet[1m]"); !errors.Is(err, provider.ErrModelAlias) {
+	if _, err := service.UpdateModelSelection(thread.ID, "claude", "sonnet[1m]", nil); !errors.Is(err, provider.ErrModelAlias) {
 		t.Fatalf("UpdateModelSelection(claude, sonnet[1m]) error = %v, want ErrModelAlias", err)
 	}
-	if _, err := service.UpdateModelSelection(thread.ID, "claude", "haiku"); !errors.Is(err, provider.ErrModelAlias) {
+	if _, err := service.UpdateModelSelection(thread.ID, "claude", "haiku", nil); !errors.Is(err, provider.ErrModelAlias) {
 		t.Fatalf("UpdateModelSelection(claude, haiku) error = %v, want ErrModelAlias", err)
 	}
 	stored, err := database.GetThread(thread.ID)
 	if err != nil || stored.Model != "claude-opus-5" {
 		t.Fatalf("stored model = %q, %v; want the refused updates to leave claude-opus-5", stored.Model, err)
 	}
-	updated, err := service.UpdateModelSelection(thread.ID, "claude", "claude-opus-5-5[1m]")
+	updated, err := service.UpdateModelSelection(thread.ID, "claude", "claude-opus-5-5[1m]", nil)
 	if err != nil || updated.Thread.Model != "claude-opus-5-5" {
 		t.Fatalf("UpdateModelSelection(claude, claude-opus-5-5[1m]) = %q, %v; want claude-opus-5-5", updated.Thread.Model, err)
 	}
@@ -55,7 +55,7 @@ func TestValidProviderAndUpdateModelSelectionAcceptsAgy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	updated, err := service.UpdateModelSelection(thread.ID, string(provider.Agy), "gemini-4-neon")
+	updated, err := service.UpdateModelSelection(thread.ID, string(provider.Agy), "gemini-4-neon", nil)
 	if err != nil {
 		t.Fatalf("UpdateModelSelection(agy, gemini-4-neon): %v", err)
 	}

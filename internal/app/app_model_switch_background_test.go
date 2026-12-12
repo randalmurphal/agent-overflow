@@ -120,12 +120,15 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 						t.Fatalf("tray lost live job: %+v, %v", rows, err)
 					}
 				}
-				if _, err := app.UpdateThreadModelSelection(thread.ID, providerName, nextModel); err != nil {
+				if _, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, providerName, nextModel); err != nil {
 					t.Fatal(err)
 				}
 				assertPreserved()
 				for i, selectModel := range []func() error{
-					func() error { _, err := app.UpdateThreadModelSelection(thread.ID, providerName, nextModel); return err },
+					func() error {
+						_, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, providerName, nextModel)
+						return err
+					},
 				} {
 					meta, _ := json.Marshal(map[string]string{"fallbackModel": thread.Model})
 					if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventModelFallback, ThreadID: thread.ID, ItemID: string(rune('a' + i)), Meta: meta}); err != nil {

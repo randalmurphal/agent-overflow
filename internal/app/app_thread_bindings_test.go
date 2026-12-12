@@ -258,7 +258,7 @@ func TestUpdateThreadModelRefusesAClaudeAlias(t *testing.T) {
 		t.Fatalf("createTestThread: %v", err)
 	}
 
-	if _, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "opus"); !errors.Is(err, provider.ErrModelAlias) {
+	if _, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "opus"); !errors.Is(err, provider.ErrModelAlias) {
 		t.Fatalf("UpdateThreadModelSelection(opus) error = %v, want ErrModelAlias", err)
 	}
 	stored, err := app.store.GetThread(thread.ID)

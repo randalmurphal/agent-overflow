@@ -560,20 +560,27 @@ func (a *App) UnpinThread(id string) (store.Thread, error) {
 // reasserts the requested model on the live session.
 //
 // The profile carries a runtime mode, so a selection can change the thread's
-// access. It holds the thread action lock, which every send and steer takes,
-// from the write through the stop of an agy session the new access moves to
-// a read-only process (stopAgySessionForReadOnly): nothing reaches the
+// access, and one that does is judged as choosing that access through
+// UpdateThreadRuntimeMode: a mode that needs threads:autonomy needs it here.
+// It holds the thread action lock, which every send and steer takes, from
+// the write through the stop of an agy session the new access moves to a
+// read-only process (stopAgySessionForReadOnly): nothing reaches the
 // unrestricted session once the row says read-only.
 //
 //ao:scope threads:operate
-func (a *App) UpdateThreadModelSelection(threadID string, providerName string, model string) (store.Thread, error) {
+func (a *App) UpdateThreadModelSelection(ctx context.Context, threadID string, providerName string, model string) (store.Thread, error) {
 	unlockAction := a.threadLocks().Lock(threadID)
 	defer unlockAction()
 	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}
-	update, err := a.threadApplication().UpdateModelSelection(threadID, providerName, model)
+	update, err := a.threadApplication().UpdateModelSelection(threadID, providerName, model, func(from, to provider.RuntimeMode) error {
+		if err := a.requireAutonomy(ctx, string(to)); err != nil {
+			return err
+		}
+		return a.noteAccessNarrowing(threadID, from, to)
+	})
 	// The stop's teardown takes the mutation lock for the queue.
 	unlock()
 	if err != nil {

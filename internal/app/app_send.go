@@ -618,6 +618,11 @@ func (a *App) sendMessageLocked(
 		}
 	}()
 
+	// Again under the action lock: a turn that started after the caller was
+	// authorized keeps its own access whatever the override sets.
+	if err := a.requireAutonomyForRunningTurn(ctx, thread); err != nil {
+		return store.Item{}, err
+	}
 	// Before placement, so a queued message runs in the mode its caller was
 	// authorized for (requireAutonomyForThread judges the override): the
 	// queue dispatches under the thread's mode. A change into read-only that

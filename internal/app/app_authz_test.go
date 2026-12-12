@@ -487,6 +487,52 @@ func TestQueueRegistrationRefusesARuntimeModeOverride(t *testing.T) {
 	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
 }
 
+// TestModelSelectionCannotWidenWithoutAutonomy. A model's remembered profile
+// carries a runtime mode, so a selection that changes the thread's access is
+// judged as choosing that access: a caller without threads:autonomy cannot
+// widen a read-only thread by picking a model, and the refused selection
+// saves nothing. A selection that keeps the access, or narrows it, is not an
+// autonomy act; a caller holding the scope widens freely.
+func TestModelSelectionCannotWidenWithoutAutonomy(t *testing.T) {
+	t.Parallel()
+	app, granted, ungranted := autonomyApp(t)
+	if err := app.store.UpsertChatModelProfile(store.ChatModelProfile{
+		Provider: "claude", Model: "claude-opus-4-7", RuntimeMode: string(provider.RuntimeFullAccess),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.UpsertChatModelProfile(store.ChatModelProfile{
+		Provider: "claude", Model: "claude-haiku-4-5", RuntimeMode: string(provider.RuntimeReadOnly),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := threadInMode(t, app, provider.RuntimeReadOnly)
+
+	_, err := app.UpdateThreadModelSelection(callFrom(ungranted, false), readOnly.ID, "claude", "claude-opus-4-7")
+	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
+	after, err := app.store.GetThread(readOnly.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Model != readOnly.Model || provider.NormalizeRuntimeMode(after.RuntimeMode) != provider.RuntimeReadOnly {
+		t.Fatalf("a refused selection saved model %q mode %q", after.Model, after.RuntimeMode)
+	}
+
+	if _, err := app.UpdateThreadModelSelection(callFrom(ungranted, false), readOnly.ID, "claude", "claude-haiku-4-5"); err != nil {
+		t.Fatalf("a selection that keeps read-only: %v", err)
+	}
+	widened, err := app.UpdateThreadModelSelection(callFrom(granted, false), readOnly.ID, "claude", "claude-opus-4-7")
+	if err != nil {
+		t.Fatalf("a caller holding threads:autonomy widening: %v", err)
+	}
+	if provider.NormalizeRuntimeMode(widened.RuntimeMode) != provider.RuntimeFullAccess {
+		t.Fatalf("widened mode = %q, want full-access", widened.RuntimeMode)
+	}
+	if _, err := app.UpdateThreadModelSelection(callFrom(ungranted, false), readOnly.ID, "claude", "claude-haiku-4-5"); err != nil {
+		t.Fatalf("a selection that narrows: %v", err)
+	}
+}
+
 // TestEffectiveModeLeavesSessionlessCallersAlone. Every path above, from a
 // caller with no session: the workflow engine drives full-access threads
 // constantly and must keep doing so.

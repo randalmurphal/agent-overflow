@@ -144,19 +144,24 @@ func TestSessionWithoutAccessGuardReportsNoBreach(t *testing.T) {
 	}
 }
 
-// Breached runs once for each breach, on the read loop before the breach's
-// event is emitted, and never for a call the guard denied or one the policy
-// allows.
+// Breached runs once for each breach, with its meta, on the read loop after
+// the process is marked guard-failed and before the breach's event is
+// emitted; a call the guard denied or one the policy allows does neither.
 func TestBreachedRunsBeforeTheBreachIsEmitted(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
 	s := guardedUnitSession(t, &events, &mu)
 	var emittedBefore []int
-	s.accessGuard.Breached = func() {
+	var seen []provider.AccessBreachMeta
+	s.accessGuard.Breached = func(meta provider.AccessBreachMeta) {
 		mu.Lock()
 		defer mu.Unlock()
 		emittedBefore = append(emittedBefore, len(breaches(t, events)))
+		seen = append(seen, meta)
+		if !s.ProcessGuardFailed() {
+			t.Error("Breached ran before the process was marked guard-failed")
+		}
 	}
 	start := func(id, name string) {
 		s.handleToolCallStart(&ToolCallUpdate{ToolCallID: id, Name: name, Status: "in_progress", RawInput: json.RawMessage(`{"Path":"/w/a.txt"}`)}, "")
@@ -168,6 +173,9 @@ func TestBreachedRunsBeforeTheBreachIsEmitted(t *testing.T) {
 	end("denied", "failed", output(testGuardDenial+": file changes are refused."))
 	start("read", "read_file")
 	end("read", "completed", nil)
+	if s.ProcessGuardFailed() {
+		t.Fatal("a denied call or an allowed one marked the process guard-failed")
+	}
 	start("ran", "write_file")
 	end("ran", "completed", nil)
 	start("again", "edit_file")
@@ -178,7 +186,11 @@ func TestBreachedRunsBeforeTheBreachIsEmitted(t *testing.T) {
 	if len(emittedBefore) != 2 || emittedBefore[0] != 0 || emittedBefore[1] != 1 {
 		t.Fatalf("Breached saw %v breaches already emitted at each run, want [0 1]", emittedBefore)
 	}
-	if got := breaches(t, events); len(got) != 2 {
+	got := breaches(t, events)
+	if len(got) != 2 {
 		t.Fatalf("breaches = %+v, want ran and again", got)
+	}
+	if len(seen) != 2 || seen[0] != got["ran"] || seen[1] != got["again"] {
+		t.Fatalf("Breached got %+v, want the breaches' meta %+v and %+v", seen, got["ran"], got["again"])
 	}
 }

@@ -263,6 +263,9 @@ type App struct {
 	memoryReports appMemoryReportsState
 	// agyProcesses joins the work agy processes start off the session path.
 	agyProcesses appAgyProcessState
+	// turnAccess records the access a running turn kept when its thread's
+	// mode lost autonomy under it (app_turn_access.go).
+	turnAccess appTurnAccessState
 	// assistantHandOffs holds each assistant's running handoff and the
 	// messages it carries (StartNextAssistantThread,
 	// recoverAssistantSessionLoss).

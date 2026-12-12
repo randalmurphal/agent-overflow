@@ -447,6 +447,18 @@ func (a *App) startSessionNow(threadID string) error {
 		}
 		return ErrShuttingDown
 	}
+	// A session that opened on an agy process whose guard failed meanwhile
+	// is not handed over. The check follows the publication, so either the
+	// sweep of the process's sessions saw this one (stopSessionsOnBreachedProcess)
+	// or this sees the mark the sweep came after.
+	if newSess.ACP != nil && newSess.ACP.ProcessGuardFailed() {
+		if published, ok := a.sessionManager().unregister(threadID, newSess.Token); ok {
+			if closeErr := a.closeProviderSession(threadID, published); closeErr != nil {
+				log.Printf("start session: close the session opened on a guard-failed agy process for %s: %v", threadID, closeErr)
+			}
+		}
+		return fmt.Errorf("start session: %w", errAgyProcessGuardFailed)
+	}
 	registeredTools = true
 	if !a.shuttingDown.Load() {
 		if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
@@ -950,7 +962,7 @@ func (a *App) spawnProviderSession(
 				Denied:  agy.ReadOnlyGateDenied,
 				// Bound to this process, not to the thread's registry entry,
 				// which a Stop or reconnect may already have taken.
-				Breached: func() { a.retireBreachedAgyProcess(threadID, conn) },
+				Breached: func(meta provider.AccessBreachMeta) { a.retireBreachedAgyProcess(threadID, conn, meta) },
 			}
 		}
 		// The session's memory route goes once the session closes, after the
