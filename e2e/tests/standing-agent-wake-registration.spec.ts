@@ -305,7 +305,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     await harness.send(plainThread, 'watch something for me');
     const refused = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: plainP.path, timeoutMs: 60_000 });
     expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("thread_watch is for assistants, and this thread is not an assistant's current thread");
+    expect(refused.text).toContain("thread_watch needs an assistant's current thread.");
     await awaitTurnCompleted(harness, plainThread);
 
     // ---- Loop: a person's turn notifies, the loop's tick does not.
@@ -320,10 +320,8 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     expect(loopAck.value!.kind).toBe('loop');
     expect(loopAck.value!.label).toBe('board');
     expect(loopAck.value!.every_seconds).toBe(4);
-    expect(loopAck.value!.note).toBe(
-      `Loop "board" fires next at ${loopAck.value!.next_fire} and every 4 seconds after, each fire a message in this thread. ` +
-        'End your turn: the fire starts a new one. Stop it with thread_cancel label "board".',
-    );
+    expect(Date.parse(loopAck.value!.next_fire ?? '')).toBeGreaterThan(Date.now() - 60_000);
+    expect(loopAck.value!.note).toBe('End your turn: the loop wakes you. Stop it with thread_cancel label "board".');
     await awaitTurnCompleted(harness, loopThread);
     await firstRest;
     const restsBefore = harness.countEvents<NotificationSend>('notification:send', turnComplete);

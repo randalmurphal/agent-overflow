@@ -38,7 +38,7 @@ type agentGuideServer struct {
 
 var agentGuideServers = []agentGuideServer{
 	{appbrowser.ServerName, "`" + appbrowser.ServerName + "` is this app's built-in browser pane beside this chat; use its `browser_*` tools for all browser work here instead of other IDE or in-app browser plugins, and make a page visible when the user should see it (screenshots reach only you)."},
-	{threadMCPName, "`" + threadMCPName + "` reads, starts, messages and asks other conversations, schedules reminders and loops (`thread_remind`, prefer over built-in session timers so schedules stay visible and survive restarts), and flags the user (`thread_attention`)."},
+	{threadMCPName, "`" + threadMCPName + "` reads, starts, messages and asks threads and flags the user (`thread_attention`). Prefer `thread_remind` over session timers for reminders and loops that stay visible and survive restarts."},
 	{remoteMCPName, "`" + remoteMCPName + "` runs commands on the user's other computers."},
 	{workflowMCPName, "`" + workflowMCPName + "` starts, watches and steers this project's workflow runs and authors its workflows."},
 	{trackerMCPName, "`" + trackerMCPName + "` finds, reads, and changes tickets in the user's issue tracker."},

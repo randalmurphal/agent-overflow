@@ -518,13 +518,13 @@ func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remind
 		return nil, err
 	}
 	if count := countSet(after, atGiven, every); count != 1 {
-		return nil, invalidf("Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed %d.", count)
+		return nil, invalidf("Got %d schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label).", count)
 	}
 	if every {
 		return parseRemindEvery(label, note, everySeconds, floor)
 	}
 	if labelArg.named {
-		return nil, invalidf("label names a loop and goes with every_seconds; a one-shot reminder is stopped by its token.")
+		return nil, invalidf("Omit label for reminders. Loops need every_seconds and label.")
 	}
 	reminder := remindOnce{note: note, now: clock()}
 	if atGiven {
@@ -546,7 +546,7 @@ func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remind
 // names the loop, then the interval.
 func parseRemindEvery(label, note string, everySeconds, floor int) (remindEvery, error) {
 	if label == "" {
-		return remindEvery{}, invalidf("label is required with every_seconds: it names the loop in thread_status and thread_cancel.")
+		return remindEvery{}, invalidf("every_seconds requires a label (the loop's name).")
 	}
 	if err := checkLabelLength(label); err != nil {
 		return remindEvery{}, err

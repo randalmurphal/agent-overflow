@@ -88,7 +88,7 @@ type wakeResult struct {
 	Note string `json:"note,omitempty"`
 }
 
-// arm registers the loop with the app and says when it fires. parseRemind has checked the label, the note and the interval.
+// arm registers the loop with the app; the reply's next_fire and every_seconds say when it fires. parseRemind has checked the label, the note and the interval.
 func (reminder remindEvery) arm(ctx context.Context, c *session) (any, error) {
 	if Forwarded(ctx) {
 		return nil, invalidf("A loop schedules the calling thread on its own computer and is not forwarded.")
@@ -99,8 +99,7 @@ func (reminder remindEvery) arm(ctx context.Context, c *session) (any, error) {
 	}
 	state = state.stamped()
 	return wakeResult{WakeState: state, Note: fmt.Sprintf(
-		"Loop %q fires next at %s and every %d seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label %q.",
-		reminder.label, state.NextFire, reminder.everySeconds, reminder.label)}, nil
+		"End your turn: the loop wakes you. Stop it with thread_cancel label %q.", reminder.label)}, nil
 }
 
 func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -173,7 +172,7 @@ func (c *session) stopWake(ctx context.Context, label, kind string) (any, error)
 			what = kind
 		}
 		return cancelResult{Label: label, Kind: kind, State: "none", Effect: EffectNothing,
-			Note: fmt.Sprintf("This thread has no live %s named %q; nothing was stopped. thread_status lists what it has.", what, label)}, nil
+			Note: fmt.Sprintf("No live %s named %q here. thread_status lists labels.", what, label)}, nil
 	}
 	return cancelResult{Label: label, Kind: state.Kind, State: "cancelled", Effect: EffectWakeCancelled,
 		Note: cancelNote(EffectWakeCancelled, false)}, nil

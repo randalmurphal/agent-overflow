@@ -460,11 +460,11 @@ thread for it; this home stays.
   thread with what it prints. Watches run with this directory in
   AO_AGENT_HOME and no Agent Overflow credentials. Keep a script's cursor
   here: a restart runs it from scratch.
-- thread_remind: wake the thread with a note once, later, or as a loop every
-  interval (every_seconds and a label).
+- thread_remind: delivers note once (after_seconds or at) or as a loop
+  (every_seconds and label).
 
-thread_status lists them. Use thread_cancel with the token for a one-shot
-reminder or the label for a loop or watch.
+List with thread_status. Stop with thread_cancel: token for a reminder, label
+for a loop or watch.
 
 A script outside the app can message the assistant's thread:
 

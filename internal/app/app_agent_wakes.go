@@ -164,11 +164,11 @@ func (t threadToolsApp) Watch(_ context.Context, caller threadtools.Caller, call
 	}
 	if !standing {
 		return threadtools.WakeState{}, errorsx.Public(threadtools.CodeInvalidRequest,
-			"thread_watch is for assistants, and this thread is not an assistant's current thread: a watch runs a script with the assistant's own home directory. Use thread_remind with every_seconds, which any thread may register, or ask the user to create an assistant for this work.", nil)
+			"thread_watch needs an assistant's current thread. Ask the user to create an assistant, or use thread_remind with every_seconds for a loop.", nil)
 	}
 	if provider.NormalizeRuntimeMode(thread.RuntimeMode) == provider.RuntimeReadOnly {
 		return threadtools.WakeState{}, errorsx.Public(threadtools.CodeInvalidRequest,
-			"thread_watch cannot create or replace a watch while this thread's access mode is Read-only: a watch runs its command as a shell script on this computer, outside the permission checks Read-only relies on. You can still stop a watch (thread_watch stop or thread_cancel label), list them with thread_status, and schedule text with thread_remind. If this work needs a watch, ask the user to change this thread's access mode.", nil)
+			"Read-only blocks creating or replacing a watch. Ask the user to change this thread's access mode if a watch is needed. thread_status, thread_cancel label, and thread_remind still work.", nil)
 	}
 	row := store.AgentWake{
 		ThreadID: caller.ThreadID, Kind: store.AgentWakeWatch, Label: call.Label,

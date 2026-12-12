@@ -109,9 +109,9 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 	tooLongLabel := strings.Repeat("l", MaxWakeLabelRunes+1)
 
 	const (
-		exactlyOne0   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed 0."
-		exactlyOne2   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed 2."
-		exactlyOne3   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed 3."
+		exactlyOne0   = "Got 0 schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label)."
+		exactlyOne2   = "Got 2 schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label)."
+		exactlyOne3   = "Got 3 schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label)."
 		afterEmpty    = "after_seconds cannot be 0 or null; leave it out instead."
 		atEmpty       = "at cannot be empty or null; leave it out instead."
 		everyEmpty    = "every_seconds cannot be 0 or null; leave it out instead."
@@ -119,8 +119,8 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		noteTooLong   = "note must be at most 16000 characters."
 		afterPositive = "after_seconds must be a positive number of seconds from now."
 		atFormat      = "at must be an RFC 3339 timestamp with an offset, for example 2026-09-19T14:30:00Z."
-		labelRequired = "label is required with every_seconds: it names the loop in thread_status and thread_cancel."
-		labelOneShot  = "label names a loop and goes with every_seconds; a one-shot reminder is stopped by its token."
+		labelRequired = "every_seconds requires a label (the loop's name)."
+		labelOneShot  = "Omit label for reminders. Loops need every_seconds and label."
 		labelTooLong  = "label must be at most 80 characters."
 		everyRange    = "every_seconds must be between 60 and 2592000 (30 days): each fire is a turn."
 	)
@@ -289,7 +289,7 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		}},
 		{`{"every_seconds":3600,"label":"board","note":"check"}`, map[string]any{
 			"kind": "loop", "label": "board", "state": "armed", "next_fire": "2026-09-19T13:00:00Z", "every_seconds": float64(3600),
-			"note": `Loop "board" fires next at 2026-09-19T13:00:00Z and every 3600 seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label "board".`,
+			"note": `End your turn: the loop wakes you. Stop it with thread_cancel label "board".`,
 		}},
 	}
 	for _, tc := range results {
@@ -373,7 +373,7 @@ func TestALoopFromThreadRemindIsListedAndStoppedAsALoop(t *testing.T) {
 		{"thread_cancel", `{"label":"feed"}`, map[string]any{"label": "feed", "kind": "watch", "state": "cancelled"}},
 		{"thread_cancel", `{"label":"gone"}`, map[string]any{
 			"label": "gone", "kind": nil, "state": "none", "effect": EffectNothing,
-			"note": `This thread has no live loop or watch named "gone"; nothing was stopped. thread_status lists what it has.`,
+			"note": `No live loop or watch named "gone" here. thread_status lists labels.`,
 		}},
 	} {
 		wantFields(t, tc.tool+" "+tc.args, call(t, server, localCaller(), tc.tool, tc.args), tc.want)
@@ -388,7 +388,7 @@ func TestALoopFromThreadRemindIsListedAndStoppedAsALoop(t *testing.T) {
 	app.wakes = []WakeState{{Kind: KindLoop, Label: "board", State: "armed"}}
 	wantFields(t, "thread_watch stop", call(t, New(app), localCaller(), "thread_watch", `{"label":"board","stop":true}`), map[string]any{
 		"label": "board", "kind": "watch", "state": "none",
-		"note": `This thread has no live watch named "board"; nothing was stopped. thread_status lists what it has.`,
+		"note": `No live watch named "board" here. thread_status lists labels.`,
 	})
 	if app.wakes[0].State != "armed" {
 		t.Error("thread_watch stop cancelled a loop")
