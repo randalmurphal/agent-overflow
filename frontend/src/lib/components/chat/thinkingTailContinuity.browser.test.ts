@@ -7,9 +7,9 @@
 //   - a visible glyph moving inside its clip by more than the line-slide
 //     tracker can move it in one frame (a re-pack teleport: the slide
 //     cleared on a box-growth-plus-overflow frame, or saturated under
-//     short lines — tailSlide.ts);
+//     short lines in tailSlide.ts);
 //   - the run clip or the pane moving in ONE isolated frame (the tail
-//     controller handoff snapping a glide that was still in flight —
+//     controller handoff snapping a glide still in flight, see
 //     ActivityRun.svelte `holdForGlide`);
 //   - a completed block resting with a blank line above or below its text
 //     (the box taller than the text it holds).
@@ -37,10 +37,6 @@ setupTimelineHarness();
 const QUIET_BOTTOM: QuietBottomOptions = { epsilonPx: 2, stableFrames: 12, frameBudget: 480 };
 const LINE_PX = 19.5;
 const FRAME_MS = 1000 / 60;
-// A scroll offset that moves once, alone, is a snap: a glide accelerates in
-// over several frames and decelerates out, so its neighbours are never this
-// much smaller. Compared per frame of wall time so a gap's catch-up step
-// reads as the glide it is.
 const SNAP_MIN_PX = 8;
 const SNAP_ISOLATION = 3;
 
@@ -320,23 +316,34 @@ function fmt(fr: Frame): string {
 
 type Finding = { at: number; what: string };
 
-function isolatedSnap(deltas: number[], perFrame: number[], i: number): boolean {
-  if (Math.abs(deltas[i] ?? 0) < SNAP_MIN_PX) return false;
-  const d = Math.abs(perFrame[i] ?? 0);
-  const before = Math.abs(perFrame[i - 1] ?? 0);
-  const after = Math.abs(perFrame[i + 1] ?? 0);
-  return d > SNAP_ISOLATION * Math.max(before, after);
+function isolatedSnap(deltas: number[], elapsedMs: number[], i: number): boolean {
+  // The spring caps integration at one 60Hz step per dispatch. A stall on
+  // either side can depress the measured rate without shrinking the step.
+  const step = (j: number) => Math.abs(deltas[j] ?? 0);
+  if (step(i) < SNAP_MIN_PX || step(i) <= SNAP_ISOLATION * Math.max(step(i - 1), step(i + 1))) return false;
+  // A sample spanning multiple dispatches can accumulate a large step
+  // during a steady glide. Require an isolated spike in rate too.
+  const perFrame = (j: number) => (step(j) * FRAME_MS) / Math.max(FRAME_MS, elapsedMs[j] ?? 0);
+  return perFrame(i) > SNAP_ISOLATION * Math.max(perFrame(i - 1), perFrame(i + 1));
 }
+
+describe('isolated scroll snap', () => {
+  it.each([
+    { name: 'steady glide between stalled dispatches', deltas: [7, 8, 8], elapsedMs: [63.6, 21.2, 84.8], snap: false },
+    { name: 'catch-up during a glide', deltas: [4, 16, 4], elapsedMs: [16, 64, 16], snap: false },
+    { name: 'jump from rest', deltas: [0, 16, 0], elapsedMs: [16, 16, 16], snap: true },
+    { name: 'jump amid small steps', deltas: [1, 16, 1], elapsedMs: [16, 16, 16], snap: true },
+    { name: 'threshold jump between stalled dispatches', deltas: [1, 8, 1], elapsedMs: [63.6, 21.2, 84.8], snap: true },
+  ])('$name', ({ deltas, elapsedMs, snap }) => {
+    expect(isolatedSnap(deltas, elapsedMs, 1)).toBe(snap);
+  });
+});
 
 function analyse(frames: Frame[]): Finding[] {
   const findings: Finding[] = [];
   const clipDeltas = frames.map((fr, i) => (i === 0 ? 0 : fr.clipTop - frames[i - 1]!.clipTop));
   const paneDeltas = frames.map((fr, i) => (i === 0 ? 0 : fr.paneTop - frames[i - 1]!.paneTop));
-  const elapsed = (fr: Frame): number => fr.steps.reduce((sum, step) => sum + step, 0);
-  const perFrame = (deltas: number[]): number[] =>
-    deltas.map((d, i) => (i === 0 ? 0 : (d * FRAME_MS) / Math.max(FRAME_MS, elapsed(frames[i]!))));
-  const clipPerFrame = perFrame(clipDeltas);
-  const panePerFrame = perFrame(paneDeltas);
+  const elapsedMs = frames.map((fr) => fr.steps.reduce((sum, step) => sum + step, 0));
   let restFrames = 0;
   for (let i = 1; i < frames.length; i += 1) {
     const a = frames[i - 1]!;
@@ -351,8 +358,8 @@ function analyse(frames: Frame[]): Finding[] {
       }
     }
     // 2. The clip or the pane moved once, alone: a snap, not a glide.
-    if (isolatedSnap(clipDeltas, clipPerFrame, i)) findings.push({ at: i, what: `clip snap ${clipDeltas[i]!.toFixed(1)}px` });
-    if (isolatedSnap(paneDeltas, panePerFrame, i)) findings.push({ at: i, what: `pane snap ${paneDeltas[i]!.toFixed(1)}px` });
+    if (isolatedSnap(clipDeltas, elapsedMs, i)) findings.push({ at: i, what: `clip snap ${clipDeltas[i]!.toFixed(1)}px` });
+    if (isolatedSnap(paneDeltas, elapsedMs, i)) findings.push({ at: i, what: `pane snap ${paneDeltas[i]!.toFixed(1)}px` });
     // 3. A completed block at rest (no slide pending, geometry unchanged for
     //    a few frames) never has a blank line above or below its text.
     const atRest =
