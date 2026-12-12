@@ -239,7 +239,7 @@ func (a *App) startSessionNow(threadID string) error {
 	// gets none.
 	var home provider.Home
 	if providerHasThreadHome(t.Provider) {
-		if home, err = a.threadHome(t); err != nil {
+		if home, err = a.threadHome(t.ProviderRef()); err != nil {
 			return fmt.Errorf("start session: %w", err)
 		}
 	}

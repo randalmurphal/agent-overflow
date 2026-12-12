@@ -178,7 +178,7 @@ func (a *App) agyAppDataDir() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home.Dir(), ".gemini", agy.DefaultAppDataName)
+	return agyAppDataDirIn(home)
 }
 
 func (a *App) withAgyImportConn(ctx context.Context, appDataDir, avoidSessionID string, fn func(*acp.Conn) error) error {

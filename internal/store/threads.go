@@ -647,6 +647,32 @@ func (s *Store) GetThreadProviderWorkspace(id string) (provider, workspacePath s
 	return provider, workspacePath, nil
 }
 
+// ThreadProviderRef names a thread and the provider it runs on. Only this
+// package builds one, from a stored thread, so its provider is always the
+// thread's own.
+type ThreadProviderRef struct{ id, provider string }
+
+// ID is the thread's id.
+func (r ThreadProviderRef) ID() string { return r.id }
+
+// Provider is the provider the thread runs on.
+func (r ThreadProviderRef) Provider() string { return r.provider }
+
+// ProviderRef is the thread's id and provider.
+func (t Thread) ProviderRef() ThreadProviderRef {
+	return ThreadProviderRef{id: t.ID, provider: t.Provider}
+}
+
+// GetThreadProviderRef is GetThreadProviderWorkspace with the provider
+// carried as the thread's ThreadProviderRef.
+func (s *Store) GetThreadProviderRef(id string) (ThreadProviderRef, string, error) {
+	providerName, workspacePath, err := s.GetThreadProviderWorkspace(id)
+	if err != nil {
+		return ThreadProviderRef{}, "", err
+	}
+	return ThreadProviderRef{id: id, provider: providerName}, workspacePath, nil
+}
+
 // ThreadNotificationFacts is what an OS notification may learn about a
 // thread: its label, and whether the sidebar lists it (Mode, judged by
 // threadmode.IsHidden). Exists is false for a thread that is gone.

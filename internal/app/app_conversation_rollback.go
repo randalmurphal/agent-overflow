@@ -131,7 +131,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	}
 	var home provider.Home
 	if providerHasThreadHome(args.thread.Provider) {
-		if home, err = a.threadHome(args.thread); err != nil {
+		if home, err = a.threadHome(args.thread.ProviderRef()); err != nil {
 			return cut, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	}

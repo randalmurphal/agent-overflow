@@ -153,7 +153,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	}
 	var home provider.Home
 	if providerHasThreadHome(source.Provider) {
-		if home, err = a.threadHome(source); err != nil {
+		if home, err = a.threadHome(source.ProviderRef()); err != nil {
 			return store.Thread{}, fmt.Errorf("fork thread: %w", err)
 		}
 	}
@@ -406,7 +406,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	}
 	var home provider.Home
 	if providerHasThreadHome(source.Provider) {
-		if home, err = a.threadHome(source); err != nil {
+		if home, err = a.threadHome(source.ProviderRef()); err != nil {
 			return store.Thread{}, fmt.Errorf("fork thread from message: %w", err)
 		}
 	}

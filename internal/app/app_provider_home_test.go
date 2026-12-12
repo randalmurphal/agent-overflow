@@ -27,7 +27,7 @@ func testProviderHome(t *testing.T, app *App) string {
 // testHome is the provider home app resolves for its threads.
 func testHome(t *testing.T, app *App) provider.Home {
 	t.Helper()
-	home, err := app.threadHome(store.Thread{ID: "test-thread", Provider: string(provider.Claude)})
+	home, err := app.threadHome(store.Thread{ID: "test-thread", Provider: string(provider.Claude)}.ProviderRef())
 	if err != nil {
 		t.Fatalf("resolve test provider home: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride(t *testing.T) {
 	if home.Dir() != pinned {
 		t.Fatalf("canonicalHome = %q, want the override %q", home.Dir(), pinned)
 	}
-	threadHome, err := app.threadHome(store.Thread{ID: "thread-1", Provider: string(provider.Codex)})
+	threadHome, err := app.threadHome(store.Thread{ID: "thread-1", Provider: string(provider.Codex)}.ProviderRef())
 	if err != nil {
 		t.Fatalf("threadHome: %v", err)
 	}
@@ -122,12 +122,12 @@ func TestThreadHomeIsOnlyForClaudeAndCodexThreads(t *testing.T) {
 	t.Parallel()
 	app := &App{credentialHomeOverride: t.TempDir()}
 	for _, name := range []provider.ProviderKind{provider.Claude, provider.ClaudeTUI, provider.Codex} {
-		if _, err := app.threadHome(store.Thread{ID: "thread-1", Provider: string(name)}); err != nil {
+		if _, err := app.threadHome(store.Thread{ID: "thread-1", Provider: string(name)}.ProviderRef()); err != nil {
 			t.Errorf("threadHome(%s) = %v, want the thread's home", name, err)
 		}
 	}
 	for _, name := range []string{string(provider.Agy), "unknown", ""} {
-		if home, err := app.threadHome(store.Thread{ID: "thread-1", Provider: name}); !errors.Is(err, errNoThreadHome) || !home.IsZero() {
+		if home, err := app.threadHome(store.Thread{ID: "thread-1", Provider: name}.ProviderRef()); !errors.Is(err, errNoThreadHome) || !home.IsZero() {
 			t.Errorf("threadHome(%q) = %q, %v; want errNoThreadHome", name, home.Dir(), err)
 		}
 	}
@@ -201,8 +201,9 @@ func TestProjectMemoryKeyKeepsARelativeHomesSpelling(t *testing.T) {
 
 // A transferred thread's own provider root is in its own home and every
 // other provider root is the main home's. A thread whose provider has no
-// thread homes takes both from the main home.
-func TestTransferProviderRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
+// thread homes takes every root from the main home, and its home is never
+// asked for.
+func TestTransferRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
 	t.Parallel()
 	mainHome, err := provider.CanonicalHome(t.TempDir())
 	if err != nil {
@@ -214,18 +215,69 @@ func TestTransferProviderRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T)
 	}
 	for _, tc := range []struct {
 		provider      provider.ProviderKind
-		own           provider.Home
 		claude, codex provider.Home
+		asked         bool
 	}{
-		{provider.Claude, ownHome, ownHome, mainHome},
-		{provider.ClaudeTUI, ownHome, ownHome, mainHome},
-		{provider.Codex, ownHome, mainHome, ownHome},
-		{provider.Agy, provider.Home{}, mainHome, mainHome},
+		{provider.Claude, ownHome, mainHome, true},
+		{provider.ClaudeTUI, ownHome, mainHome, true},
+		{provider.Codex, mainHome, ownHome, true},
+		{provider.Agy, mainHome, mainHome, false},
 	} {
-		got := transferProviderRoots(mainHome, tc.own, string(tc.provider))
-		want := map[string]string{"claude": claudeProjectsDir(tc.claude), "codex": codexHomeDir(tc.codex)}
-		if !maps.Equal(got, want) {
-			t.Errorf("%s: roots = %v, want %v", tc.provider, got, want)
+		thread := store.Thread{ID: "thread-1", Provider: string(tc.provider)}.ProviderRef()
+		asked := false
+		got, err := transferRoots(thread, mainHome, func(ref store.ThreadProviderRef) (provider.Home, error) {
+			asked = true
+			if ref != thread {
+				t.Errorf("%s: asked for the home of %v, want %v", tc.provider, ref, thread)
+			}
+			return ownHome, nil
+		})
+		if err != nil {
+			t.Fatalf("%s: transferRoots: %v", tc.provider, err)
+		}
+		want := map[string]string{
+			"claude": claudeProjectsDir(tc.claude),
+			"codex":  codexHomeDir(tc.codex),
+			"agy":    agyAppDataDirIn(mainHome),
+		}
+		if !maps.Equal(got, want) || asked != tc.asked {
+			t.Errorf("%s: roots = %v (home asked: %v), want %v (home asked: %v)", tc.provider, got, asked, want, tc.asked)
+		}
+	}
+	failing := errors.New("no home")
+	thread := store.Thread{ID: "thread-1", Provider: string(provider.Codex)}.ProviderRef()
+	if _, err := transferRoots(thread, mainHome, func(store.ThreadProviderRef) (provider.Home, error) {
+		return provider.Home{}, failing
+	}); !errors.Is(err, failing) {
+		t.Fatalf("transferRoots with a home that does not resolve = %v, want its error", err)
+	}
+}
+
+// The roots are built only from a combination that can be true: a provider
+// with thread homes has one, a provider without has none, and the main home
+// is known.
+func TestRouteTransferRootsRefusesAnImpossibleHome(t *testing.T) {
+	t.Parallel()
+	mainHome, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownHome, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		provider  provider.ProviderKind
+		main, own provider.Home
+	}{
+		{"an Antigravity thread with a home of its own", provider.Agy, mainHome, ownHome},
+		{"a Codex thread without its home", provider.Codex, mainHome, provider.Home{}},
+		{"a Claude thread without its home", provider.Claude, mainHome, provider.Home{}},
+		{"no main home", provider.Claude, provider.Home{}, ownHome},
+	} {
+		if roots, err := routeTransferRoots(string(tc.provider), tc.main, tc.own); err == nil {
+			t.Errorf("%s: roots = %v, want a refusal", tc.name, roots)
 		}
 	}
 }

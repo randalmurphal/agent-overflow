@@ -30,6 +30,7 @@ import (
 	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/codexconfig"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
 )
@@ -116,14 +117,14 @@ func providerHasThreadHome(providerName string) bool {
 // and passed to everything below it; nothing below resolves a home for
 // itself. Every thread's home is the canonical one. A thread of a provider
 // without thread homes is refused (errNoThreadHome), so it never yields a
-// path.
-func (a *App) threadHome(thread store.Thread) (provider.Home, error) {
-	if !providerHasThreadHome(thread.Provider) {
-		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID, errNoThreadHome)
+// path. The store builds the reference, so its provider is the thread's.
+func (a *App) threadHome(thread store.ThreadProviderRef) (provider.Home, error) {
+	if !providerHasThreadHome(thread.Provider()) {
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID(), errNoThreadHome)
 	}
 	home, err := a.canonicalHome()
 	if err != nil {
-		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID, err)
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID(), err)
 	}
 	return home, nil
 }
@@ -150,6 +151,11 @@ func codexHomeDir(home provider.Home) string {
 // directory a generated-image import is allowed to read from.
 func codexGeneratedImagesDir(home provider.Home) string {
 	return filepath.Join(codexHomeDir(home), "generated_images")
+}
+
+// agyAppDataDirIn is Antigravity's app data directory under home.
+func agyAppDataDirIn(home provider.Home) string {
+	return filepath.Join(home.Dir(), ".gemini", agy.DefaultAppDataName)
 }
 
 // codexConfigTOMLPath is `<home>/.codex/config.toml`.
