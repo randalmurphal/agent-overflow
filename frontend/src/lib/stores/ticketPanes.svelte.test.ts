@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTicketTrail, ticketPaneTrailState, type OpenTicket } from './issuesPane.svelte';
+import { createTicketTrail, ticketPaneTrailState } from './issuesPane.svelte';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import { getPaneLayoutItems, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { focusPane, getFocusedPaneId } from './panes.svelte';
@@ -13,6 +13,7 @@ import {
   ticketPaneCarrier,
   ticketPaneRecord,
   ticketPaneRefs,
+  type OpenTicket,
 } from './ticketPanes.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 

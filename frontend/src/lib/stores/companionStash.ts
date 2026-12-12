@@ -36,7 +36,7 @@ import {
 } from './companionPanes.svelte';
 import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import { getPaneLayoutItems, type PaneLayoutItem } from './paneLayout.svelte';
-import { parsePersistedAgentScope } from './paneLayoutPersistence';
+import { parsePersistedAgentScope } from '../utils/persistedAgentScope';
 import {
   addPaneThreadMountedObserver,
   createPane,
@@ -45,7 +45,7 @@ import {
   mountThreadInPane,
 } from './panes.svelte';
 import { deleteSideChatThread } from './sideChatThread';
-import { assistantCurrentThread, addThreadRemovedObserver, getThreadById } from './threads.svelte';
+import { assistantCurrentThread, onThreadDrop, getThreadById } from './threads.svelte';
 import { addErrorToast } from './toast.svelte';
 
 type StashedKind = Exclude<CompanionKind, 'browser'>;
@@ -348,7 +348,7 @@ export function followAssistantHandOffsInStash(successorOf: (thread: Thread) => 
 export function installCompanionStash(): void {
   uninstall.current?.();
   const offMounted = addPaneThreadMountedObserver(reopenStashedCompanions);
-  const offRemoved = addThreadRemovedObserver(onThreadRemoved);
+  const offRemoved = onThreadDrop('removed', onThreadRemoved);
   uninstall.current = store.lifetime.add(() => {
     offMounted();
     offRemoved();

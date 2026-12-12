@@ -27,7 +27,7 @@ vi.mock('./companionPanes.svelte', async (importOriginal) => {
 });
 vi.mock('./threads.svelte', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./threads.svelte')>();
-  return { ...actual, addThreadRemovedObserver: counted(actual.addThreadRemovedObserver, 'threadRemoved') };
+  return { ...actual, onThreadDrop: counted(actual.onThreadDrop, 'threadRemoved') };
 });
 
 function subject(): ReviewSubject {
@@ -36,17 +36,22 @@ function subject(): ReviewSubject {
   return { identity: companionSubjectKey({ thread, workspace }), threadId: thread.id, rowId: thread.id, workspace };
 }
 
+// Startup wiring also registers for live state drops. Count the review
+// store's additional registration relative to that baseline.
+const startup = { ...live };
+const attached = { companionClosed: startup.companionClosed + 1, threadRemoved: startup.threadRemoved + 1 };
+
 // Runs after the reset that follows the test.
 afterAll(() => {
-  expect(live).toEqual({ companionClosed: 0, threadRemoved: 0 });
+  expect(live).toEqual(startup);
   const state = reviewStateForPane('pane-1', subject(), { deferInitialLoad: true });
-  expect(live).toEqual({ companionClosed: 1, threadRemoved: 1 });
+  expect(live).toEqual(attached);
   disposeReviewStateForPane('pane-1', state);
 });
 
 it('attaches each observer once on the first state, and the reset detaches them', () => {
-  expect(live).toEqual({ companionClosed: 0, threadRemoved: 0 });
+  expect(live).toEqual(startup);
   reviewStateForPane('pane-1', subject(), { deferInitialLoad: true });
   reviewStateForPane('pane-2', subject(), { deferInitialLoad: true });
-  expect(live).toEqual({ companionClosed: 1, threadRemoved: 1 });
+  expect(live).toEqual(attached);
 });

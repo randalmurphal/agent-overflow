@@ -12,7 +12,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { provideHostedBack } from '../panes/hostedBack';
   import ReviewPane from '../review/ReviewPane.svelte';
-  import type { TicketPullRequestOpen } from '../../stores/issuesPane.svelte';
+  import type { TicketPullRequestOpen } from '../../stores/ticketPanes.svelte';
   import { paneFindRegionKey } from '../../stores/paneFind.svelte';
   import { disposePRReviewStates } from '../../stores/reviewPanePinned.svelte';
   import type { BackendKey } from '../../transport/backendKey';

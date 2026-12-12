@@ -6,7 +6,7 @@ import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
 import { applyBrowserCompanionState, noteBrowserPaneError } from '../../stores/browserCompanion.svelte';
-import { paneForTest } from '../../../test/helpers/browserPane';
+import { paneForTest, watchBrowserThreadForTest } from '../../../test/helpers/browserPane';
 import { openBrowserTab } from '../../stores/browserActions';
 import { BROWSER_FIND_DEBOUNCE_MS, BROWSER_FIND_STOP_ATTEMPTS, BROWSER_FIND_STOP_RETRY_MS } from '../../stores/browserFind.svelte';
 import { closePaneFind, hasPaneFindProvider, isPaneFindOpen, openPaneFind } from '../../stores/paneFind.svelte';
@@ -37,6 +37,7 @@ function state(pages: ReturnType<typeof page>[]) {
 
 describe('<BrowserPane> suspended pages', () => {
   beforeEach(() => {
+    watchBrowserThreadForTest(THREAD);
     setBindingMock('BrowserCompanionPaneDetach', async () => undefined);
     setBindingMock('BrowserCompanionPaneRect', async () => undefined);
   });

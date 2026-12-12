@@ -4,7 +4,7 @@
 // A read stamp is a timestamp, so a later read is a bigger number — but
 // explicit unread is persisted as epoch 0, which is the SMALLEST value
 // the field takes and means the most recent thing that happened to it.
-// So the merge in `eventsThreadRows.ts` cannot decide between a wire row
+// So the merge in `threadRowMerge.ts` cannot decide between a wire row
 // and a local one from the values alone.
 //
 // It used to try: any 0 in the merge won, from any source, forever. That

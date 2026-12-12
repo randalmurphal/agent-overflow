@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { watchBrowserThreadForTest } from '../../test/helpers/browserPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { BrowserCompanionEvent, BrowserDownload } from './bindings';
 import { applyBrowserCompanionState } from './browserCompanion.svelte';
@@ -105,6 +106,7 @@ describe('browser downloads', () => {
   });
 
   it('withdraws Show in folder when a later state shows the list cleared, keeping the toast', () => {
+    watchBrowserThreadForTest(THREAD);
     announceBrowserDownload(finished());
     // A state read before the announcement (no list yet), and a later one
     // of the same list, leave the action.
@@ -117,12 +119,14 @@ describe('browser downloads', () => {
   });
 
   it('withdraws Show in folder when the thread\'s browser closed, which leaves no list', () => {
+    watchBrowserThreadForTest(THREAD);
     announceBrowserDownload(finished());
     applyBrowserCompanionState(state(6, 0));
     expect(getToasts()[0].action).toBeUndefined();
   });
 
   it('withdraws Show in folder when a restarted backend sends the thread\'s state', () => {
+    watchBrowserThreadForTest(THREAD);
     __setTransportHelloForTest(hello('launch-1'));
     announceBrowserDownload(finished());
     __setTransportHelloForTest(hello('launch-2'));
@@ -132,6 +136,7 @@ describe('browser downloads', () => {
   });
 
   it('offers no Show in folder for a download its list no longer resolves when announced', () => {
+    watchBrowserThreadForTest(THREAD);
     announceBrowserDownload(finished({ downloadsGen: 0 }));
     expect(getToasts()).toMatchObject([{ type: 'success', message: 'Downloaded report.pdf' }]);
     expect(getToasts()[0].action).toBeUndefined();

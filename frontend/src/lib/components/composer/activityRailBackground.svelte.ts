@@ -27,7 +27,7 @@
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { ListLiveBackgroundTasks } from '../../stores/bindings';
 import { onBackgroundTrayEvent } from '../../stores/eventsBackgroundTray';
-import { onItemUpsert } from '../../stores/eventsItemStream';
+import { onItemUpsert } from '../../stores/itemUpserts';
 import { wailsEventOn } from '../../stores/wailsEvents';
 import { getTransportStatusFor, onBackendStatusChange } from '../../stores/transportStatus.svelte';
 import { threadBackend } from '../../transport/entityIndex';

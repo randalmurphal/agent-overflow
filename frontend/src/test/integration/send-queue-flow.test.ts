@@ -33,7 +33,7 @@ import {
   replaceQueueForThread,
 } from '../../lib/stores/sendQueue.svelte';
 import { clearThreadStatus } from '../../lib/stores/threadStatuses.svelte';
-import { onItemUpsert } from '../../lib/stores/eventsItemStream';
+import { onItemUpsert } from '../../lib/stores/itemUpserts';
 import {
   flush,
   installAnimateShim,

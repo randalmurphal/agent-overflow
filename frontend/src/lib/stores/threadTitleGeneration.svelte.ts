@@ -21,7 +21,7 @@
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { RegenerateThreadTitle } from './bindings';
 import { findPaneShowingThread } from './panes.svelte';
-import { addThreadRemovedObserver } from './threads.svelte';
+import { onThreadDrop } from './threads.svelte';
 import { onBackendDetached } from '../transport/backends';
 import { onTransportStatusChange } from './transportStatus.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
@@ -53,7 +53,7 @@ function dropThreadTitleGenerationState(threadId: string): void {
 function ensureThreadRemovalObserver(): void {
   if (threadRemovalObserverInstalled.current) return;
   threadRemovalObserverInstalled.current = true;
-  store.lifetime.add(addThreadRemovedObserver(dropThreadTitleGenerationState));
+  store.lifetime.add(onThreadDrop('removed', dropThreadTitleGenerationState));
   store.lifetime.add(onBackendDetached(({ threadIds }) => {
     for (const id of threadIds) dropThreadTitleGenerationState(id);
   }));

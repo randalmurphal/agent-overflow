@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import BrowserJarControl from './BrowserJarControl.svelte';
 import BrowserJarControlHarness from './BrowserJarControlHarness.svelte';
+import { watchBrowserThreadForTest } from '../../../test/helpers/browserPane';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import {
   applyBrowserCompanionState,
@@ -44,6 +45,7 @@ describe('<BrowserJarControl>', () => {
   let live = true;
   let act: ReturnType<typeof vi.fn>;
   beforeEach(() => {
+    watchBrowserThreadForTest(THREAD);
     live = true;
     act = setBindingMock('BrowserCompanionDo', vi.fn(async (_thread: string, action: { jar?: string; confirmed?: boolean }) => {
       if (live && !action.confirmed) {

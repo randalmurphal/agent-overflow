@@ -99,10 +99,8 @@
     ticketCommentOrder,
     ticketSectionOpen,
     type TicketPlacement,
-    type TicketPullRequestOpen,
-    type TicketSeed,
   } from '../../stores/issuesPane.svelte';
-  import { opensTicketPane, ticketPanesOffered } from '../../stores/ticketPanes.svelte';
+  import { opensTicketPane, ticketPanesOffered, type TicketPullRequestOpen, type TicketSeed } from '../../stores/ticketPanes.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { getProjectLabelText } from '../../stores/projects.svelte';
   import { acquireTrackerSetup, editTrackerSetup, pokerOn, trackerRegroupsOf, trackerSetupOf } from '../../stores/trackerSetup.svelte';

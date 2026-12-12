@@ -1,5 +1,3 @@
-import { dropOpenThreadSignal, getAllPanes } from './panes.svelte';
-import { reconcileThreadRows } from './eventsThreadRows';
 import { computerCatalogWriter } from './computerCatalogWriter';
 import { computerCatalog, retainUnavailableComputerRows, type CatalogPart, type ComputerRows } from './computerRows';
 import { currentThreadRow, noteThread, onThreadOwnershipChanged, threadBackend, threadGroupBackend } from '../transport/entityIndex';
@@ -24,7 +22,6 @@ import { invalidateReplicaCatalog } from '../replica/session';
 import { forgetLiveUsageSnapshot } from './threadContextWindow';
 import { clearThreadStatus } from './threadStatuses.svelte';
 import { forgetThreadWorkerSummary } from './threadWorkerSummaries.svelte';
-import { forgetMessageRevertForThread } from './eventsMessageRevert';
 import { forgetAddressFocusForThread } from './browserAddressFocus.svelte';
 import { forgetQueueForThread } from './sendQueue.svelte';
 import { notifyStandingAgentEnded } from './standingAgentEnded';
@@ -76,11 +73,9 @@ function storeThreads(rows: readonly Thread[]): void {
 function setThreads(rows: readonly Thread[]): void {
   const before = threads.current;
   storeThreads(oneCurrentThreadPerAssistant(before, rows));
-  let currentThreadOf: Map<string, string> | null = null;
   for (const row of before) {
     if (!row.agentId) continue;
-    currentThreadOf ??= new Map(threads.current.flatMap((t) => (t.agentId ? [[t.agentId, t.id] as const] : [])));
-    if (currentThreadOf.get(row.agentId) === row.id) continue;
+    if (assistantCurrentThread(row.agentId)?.id === row.id) continue;
     // The wakes store reads this one, so it listens rather than being called.
     notifyStandingAgentEnded(row.id);
   }
@@ -111,9 +106,14 @@ function oneCurrentThreadPerAssistant(before: readonly Thread[], rows: readonly 
   }
   if (!duplicated) return rows;
   return rows.map((row) => (row.agentId && current!.get(row.agentId) !== row
-    ? { ...row, agentId: undefined, pastAgentId: row.agentId }
+    ? pastAssistantThread(row)
     : row));
 }
+
+function pastAssistantThread(row: Thread): Thread {
+  return { ...row, agentId: undefined, pastAgentId: row.agentId };
+}
+
 // Ownership changes before the destination's row is applied. Fence the
 // former owner's offline snapshot and rewrite it without the moved row;
 // otherwise removing the destination could expose the old offline snapshot.
@@ -165,23 +165,20 @@ export function threadRowsWith(result: ComputerRows<Thread>): Thread[] {
   return currentRows(retainUnavailableComputerRows(threads.current, result, threadRowOwner));
 }
 
-// Every thread answer, on time, late or retried, merges with live local
-// state: a read mark or completion newer than the snapshot survives it.
-function commitThreadRows(result: ComputerRows<Thread>): void {
-  reconcileThreadRows(threadRowsWith(result));
-  settleCatalogAnswers('threads', result.answered);
-}
-
 /**
  * How the thread catalog is read from each computer and committed. The
  * sidebar reads it only beside the groups that gather these rows and the
  * projects they hang from, as one round (./sidebarCatalogs.ts).
  */
-export function threadCatalogPart(): CatalogPart<Thread> {
+export function threadCatalogPart(reconcile: (rows: Thread[]) => void): CatalogPart<Thread> {
   return {
     read: listThreadRows,
     note: noteThreadRow,
-    commit: commitThreadRows,
+    commit(result) {
+      // On-time, late and retried answers all merge with newer local state.
+      reconcile(threadRowsWith(result));
+      settleCatalogAnswers('threads', result.answered);
+    },
     catalog: computerCatalog('threads'),
     admit: currentThreadRow,
   };
@@ -199,7 +196,7 @@ function currentRows(rows: Thread[]): Thread[] {
 /**
  * Wholesale registry replacement for catalog answers. The caller owns the
  * merge policy — rows must already be reconciled against local state
- * (see eventsThreadRows.reconcileThreadRows); this setter stays dumb so
+ * (see threadRowMerge.reconcileThreadRows); this setter stays dumb so
  * that policy lives in one place. It writes no replica record: an answer
  * alone is no tree, and the round that answers all three catalogs writes the
  * tree (./sidebarCatalogs.ts).
@@ -212,19 +209,35 @@ export function replaceAllThreads(rows: Thread[]): void {
   liveActivityAt.reset();
 }
 
-export function prependThread(thread: Thread): void {
-  catalogWriter.mutate(threadBackend(thread.id), (rows) => [thread, ...rows.filter((t) => t.id !== thread.id)]);
+// Listing an assistant's successor also makes the previous thread past.
+// Journal both changes together. A stale read can land before the old
+// thread leaves, when the live list already names the successor.
+function writeListedThread(thread: Thread, position: 'first' | 'keep'): void {
+  catalogWriter.mutate(threadBackend(thread.id), (rows) => {
+    const next: Thread[] = [];
+    let replaced = false;
+    for (const row of rows) {
+      if (row.id === thread.id) {
+        if (position === 'keep') {
+          next.push(thread);
+          replaced = true;
+        }
+        continue;
+      }
+      next.push(thread.agentId && row.agentId === thread.agentId ? pastAssistantThread(row) : row);
+    }
+    if (!replaced) next.unshift(thread);
+    return next;
+  });
 }
 
-/**
- * The row belongs in the sidebar (a `listed` frame): replaced where it is,
- * prepended when absent. One transform for both, because a catalog read in
- * flight replays it over an answer that may lack the row.
- */
+export function prependThread(thread: Thread): void {
+  writeListedThread(thread, 'first');
+}
+
+/** A listed frame replaces the row in place, prepending it when absent. */
 export function listThread(thread: Thread): void {
-  catalogWriter.mutate(threadBackend(thread.id), (rows) => rows.some((t) => t.id === thread.id)
-    ? rows.map((t) => t.id === thread.id ? thread : t)
-    : [thread, ...rows]);
+  writeListedThread(thread, 'keep');
 }
 
 /**
@@ -258,33 +271,36 @@ export function prependThreadReply(reply: Thread, mark: number): Thread {
   return row;
 }
 
-// Other modules' stores subscribe here and remove their observer at their
-// own reset; a restart of this store alone keeps the list, as they live on.
-const threadRemovedObservers = store.registryCell<readonly ((id: string) => void)[]>(() => []);
+type ThreadDropReason = 'archived' | 'deleted' | 'detached';
+type ThreadDropObserver = (id: string, reason: ThreadDropReason) => void;
 
-/**
- * Run `observer` after every `removeThread`: the thread was deleted or
- * archived, so per-thread state kept outside this store must go with it.
- */
-export function addThreadRemovedObserver(observer: (id: string) => void): () => void {
-  threadRemovedObservers.current = [...threadRemovedObservers.current, observer];
-  return () => {
-    threadRemovedObservers.current = threadRemovedObservers.current.filter((existing) => existing !== observer);
-  };
+// The subscribing stores own their registrations across a threads restart.
+// Each observer runs at one point: live signals go before cache eviction,
+// removal observers after it. Detaching only drops live state.
+type ThreadDropPhase = 'live' | 'removed';
+const dropObservers = store.registryCell<Record<ThreadDropPhase, readonly ThreadDropObserver[]>>(() => ({
+  live: [],
+  removed: [],
+}));
+
+export function onThreadDrop(phase: ThreadDropPhase, observer: ThreadDropObserver): () => void {
+  const observers = dropObservers.current;
+  observers[phase] = [...observers[phase], observer];
+  return () => { observers[phase] = observers[phase].filter((existing) => existing !== observer); };
 }
 
-function removeThreadInternal(id: string, permanent: boolean): void {
-  dropThreadRow(id);
+function dropLiveThreadState(id: string, reason: ThreadDropReason): void {
   liveActivityAt.drop(id);
-  // Drop any live-status entry so the sidebar doesn't keep painting a
-  // dot for a thread that no longer exists in the list.
   clearThreadStatus(id);
   forgetQueueForThread(id);
-  dropOpenThreadSignal(id);
-  // Drop the live-todo UI prefs entry too so the module-scoped map
-  // doesn't accumulate dead-thread keys across long sessions.
+  for (const observer of dropObservers.current.live) observer(id, reason);
   dropLiveTodoUiPrefs(id);
   dropActivityRailUiPrefs(id);
+}
+
+function removeThreadInternal(id: string, reason: 'archived' | 'deleted'): void {
+  dropThreadRow(id);
+  dropLiveThreadState(id, reason);
   // Symmetric eviction so a deleted thread doesn't leave a multi-MB
   // snapshot wedged in the LRU and so a fork-then-delete-then-fork
   // pattern can't surface stale items if a generated id ever recurs.
@@ -299,21 +315,19 @@ function removeThreadInternal(id: string, permanent: boolean): void {
   clearItemProjectionSourcesForThread(id);
   clearPayloadCacheForThread(id);
   forgetAddressFocusForThread(id);
-  if (permanent) {
+  if (reason === 'deleted') {
     // Durable review scope/base-branch preferences, whole-row frame tracking,
-    // worker summary watermarks, and revert-revision dedup must survive
-    // archive/unarchive and are cleared only on permanent deletion.
+    // and worker summary watermarks survive archive and unarchive.
     clearPersistedScope(id);
     forgetThreadRowFrames(id);
     forgetThreadWorkerSummary(id);
-    forgetMessageRevertForThread(id);
     dropOwedRead(id);
   }
   clearProposedPlansForThread(id);
   clearActiveDiffReviewSourceForThread(id);
   forgetLiveUsageSnapshot(id);
   releaseThreadTerminalState(id);
-  for (const observer of threadRemovedObservers.current) observer(id);
+  for (const observer of dropObservers.current.removed) observer(id, reason);
 }
 
 /**
@@ -322,7 +336,7 @@ function removeThreadInternal(id: string, permanent: boolean): void {
  * intact for unarchive.
  */
 export function removeThread(id: string): void {
-  removeThreadInternal(id, false);
+  removeThreadInternal(id, 'archived');
 }
 
 /**
@@ -330,7 +344,7 @@ export function removeThread(id: string): void {
  * durable per-thread preferences and frame bookkeeping.
  */
 export function removeDeletedThread(id: string): void {
-  removeThreadInternal(id, true);
+  removeThreadInternal(id, 'deleted');
 }
 
 export function updateThreadTitle(id: string, title: string): void {
@@ -676,6 +690,10 @@ export function updateThreadGroupState(
   }));
 }
 
+export function withoutThreadGroup(thread: Thread): Thread {
+  return { ...thread, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined };
+}
+
 /**
  * Drop a deleted group's membership from every cached row. A thread leaving
  * a group leaves its pin behind, so the pin goes with it, matching what
@@ -684,17 +702,11 @@ export function updateThreadGroupState(
  */
 export function clearThreadGroupMembership(groupId: string): void {
   if (!groupId) return;
-  // Empty placeholders have no catalog row but still carry the group intent.
-  for (const pane of getAllPanes().values()) {
-    if (pane.thread?.groupId === groupId) {
-      pane.replaceThread({ ...pane.thread, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined });
-    }
-  }
   // A group's members live on the group's computer; a read of it in flight
   // may carry members this client has not listed yet.
   const backends = [threadGroupBackend(groupId), ...threads.current.filter((t) => t.groupId === groupId).map((t) => threadBackend(t.id))];
   catalogWriter.mutate(backends, (rows) => rows.map((t) => t.groupId === groupId
-    ? { ...t, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined }
+    ? withoutThreadGroup(t)
     : t));
 }
 
@@ -717,12 +729,7 @@ export function dropThreadsForDetachedBackend(ids: readonly string[]): void {
   // Every indexed thread, listed or not: live state can be held for a
   // thread that only a pane, a search or a snapshot named.
   for (const id of ids) {
-    liveActivityAt.drop(id);
-    clearThreadStatus(id);
-    forgetQueueForThread(id);
-    dropOpenThreadSignal(id);
-    dropLiveTodoUiPrefs(id);
-    dropActivityRailUiPrefs(id);
+    dropLiveThreadState(id, 'detached');
     releaseThreadTerminalState(id);
     dropOwedRead(id);
   }

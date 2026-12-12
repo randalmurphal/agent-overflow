@@ -364,28 +364,23 @@ it('drops resend markers and revert revision tracking on permanent delete, while
   const seen: number[] = [];
   const off = onUserMessageReverted((cut) => seen.push(cut.historyRev ?? 0));
   try {
-    applyUserMessageReverted({
+    const cut = {
       threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
       historyEpoch: 1, historyRev: 10, draftPendingResend: true,
-    });
+    };
+    applyUserMessageReverted(cut);
+    removeThread(cut.threadId);
+    expect(consumeResendRevertMarker(cut.threadId, cut.userItemId)).toBe(true);
+    applyUserMessageReverted(cut);
     expect(seen).toEqual([10]);
 
-    // Archive preserves both the resend marker and the revision dedup watermark.
-    removeThread('thread-a');
-    applyUserMessageReverted({
-      threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
-      historyEpoch: 1, historyRev: 10,
-    });
-    expect(seen).toEqual([10]);
-
-    // Permanent delete clears both the pending resend marker and the applied revision.
-    removeDeletedThread('thread-a');
-    expect(consumeResendRevertMarker('thread-a', 'u:1')).toBe(false);
-    applyUserMessageReverted({
-      threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
-      historyEpoch: 1, historyRev: 10,
-    });
-    expect(seen).toEqual([10, 10]);
+    const next = { ...cut, historyRev: 11 };
+    applyUserMessageReverted(next);
+    expect(seen).toEqual([10, 11]);
+    removeDeletedThread(cut.threadId);
+    expect(consumeResendRevertMarker(cut.threadId, cut.userItemId)).toBe(false);
+    applyUserMessageReverted(next);
+    expect(seen).toEqual([10, 11, 11]);
   } finally {
     off();
   }

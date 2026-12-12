@@ -7,8 +7,8 @@ import { expect, it, vi } from 'vitest';
 it('reconciles the thread list once for an on-time refresh of three listed computers', async () => {
   vi.resetModules();
   const reconcile = vi.fn();
-  vi.doMock('./eventsThreadRows', async (importOriginal) => {
-    const original = await importOriginal<typeof import('./eventsThreadRows')>();
+  vi.doMock('./threadRowMerge', async (importOriginal) => {
+    const original = await importOriginal<typeof import('./threadRowMerge')>();
     reconcile.mockImplementation(original.reconcileThreadRows);
     return { ...original, reconcileThreadRows: reconcile };
   });
@@ -36,7 +36,7 @@ it('reconciles the thread list once for an on-time refresh of three listed compu
     expect(reconcile).toHaveBeenCalledTimes(1);
   } finally {
     resetStagedBackends();
-    vi.doUnmock('./eventsThreadRows');
+    vi.doUnmock('./threadRowMerge');
     vi.resetModules();
   }
 });

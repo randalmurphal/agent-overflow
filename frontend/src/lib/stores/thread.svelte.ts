@@ -39,6 +39,7 @@ import type {
   SessionBannerKind,
   UserInputRequest,
 } from '../types/events';
+import type * as Roles from './threadPaneRoles';
 import { getThreadById } from './threads.svelte';
 import { GetThread } from './bindings';
 import { refreshWatchedThreads } from './watchedThreads';
@@ -1684,3 +1685,18 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
 }
 
 export type ThreadPane = ReturnType<typeof createThreadPane>;
+
+type Conforms<Role, Impl extends Role> = Impl;
+
+/** @public Compile-time check that names the role if the pane stops satisfying it. */
+export type ThreadPaneRoleConformance = {
+  paneSession: Conforms<Roles.PaneSession, ThreadPane>;
+  timelineSource: Conforms<Roles.TimelineSource, ThreadPane>;
+  timelineWindow: Conforms<Roles.TimelineWindow, ThreadPane>;
+  scrollHost: Conforms<Roles.ScrollHost, ThreadPane>;
+  rowUiRegistry: Conforms<Roles.RowUiRegistry, ThreadPane>;
+  revealRead: Conforms<Roles.RevealRead, ThreadPane>;
+  paneDoors: Conforms<Roles.PaneDoors, ThreadPane>;
+  errorSurface: Conforms<Roles.ErrorSurface, ThreadPane>;
+  ingest: Conforms<Roles.ThreadPaneIngest, ThreadPane>;
+};

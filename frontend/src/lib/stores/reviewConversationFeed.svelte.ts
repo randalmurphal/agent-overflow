@@ -14,8 +14,19 @@
 
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import type { ReviewThread } from '../types/models';
-import type { ConversationFeedItem } from './reviewPane.svelte';
+import type { BranchCommit } from '../types/git';
+import type { ReviewEvent, ReviewThread, ReviewVerdict } from '../types/models';
+
+/** One row of the Conversation section's chronological feed: a review
+ * thread's card, a verdict one-liner, a forge event one-liner (an
+ * approval, a merge, a draft flip), or one contiguous run of pushed
+ * commits by one author. Ids are prefixed per kind (`t:`/`v:`/`e:`/`c:`)
+ * so the held order can place all four at once. */
+export type ConversationFeedItem =
+  | { kind: 'thread'; id: string; thread: ReviewThread }
+  | { kind: 'verdict'; id: string; verdict: ReviewVerdict }
+  | { kind: 'event'; id: string; event: ReviewEvent }
+  | { kind: 'commits'; id: string; author: string; commits: readonly BranchCommit[] };
 
 export interface ConversationFeedEntry {
   readonly timeMs: number;

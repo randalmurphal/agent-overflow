@@ -16,9 +16,16 @@ import { pageIdOf, type PageId } from '../../lib/stores/browserActionWire';
 import { installCompanionPanes } from '../../lib/stores/companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { createPane } from '../../lib/stores/panes.svelte';
+import { registerWatchedThreadSource } from '../../lib/stores/watchedThreads';
 import { makeThread } from './chat';
 import type { EntityAttachment } from '../../lib/stores/entityStore.svelte';
 import { setBindingMock } from '../mocks/bindings-app';
+
+// A browser surface mounted without its real source pane still needs
+// that pane's thread in the watched set before the first state arrives.
+export function watchBrowserThreadForTest(threadId: string): void {
+  onTestFinished(registerWatchedThreadSource(() => [threadId]));
+}
 
 export async function attachBrowserPaneForTest(threadId: string, mount: string): Promise<EntityAttachment<BrowserPaneMount>> {
   const state = browserThreadState(threadId) ?? { kind: 'state', threadId, pages: [] };

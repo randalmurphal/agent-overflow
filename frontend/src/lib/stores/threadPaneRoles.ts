@@ -39,7 +39,7 @@
 // member list — from a `satisfies Pick<ThreadPane, …>` over its
 // forwarded getters instead.
 //
-// `ThreadPaneRoleConformance` at the bottom is the drift tripwire: it
+// `ThreadPaneRoleConformance` in thread.svelte.ts is the drift tripwire: it
 // fails to compile the moment `ThreadPane` stops satisfying a role, and
 // the error names the role.
 
@@ -85,7 +85,6 @@ import type {
   RowUiStateRetention,
 } from './threadRowUiState.svelte';
 import type { SettledTurn, TimelineTurnFacet } from './threadTurnProjection';
-import type { ThreadPane } from './thread.svelte';
 import type { ProvenAppend } from '../markdown';
 import type { PresentingRowPromotion, RowPromotionPresenter } from './threadRowPromotions.svelte';
 
@@ -453,30 +452,3 @@ export interface ThreadPaneIngest {
   readonly replaceThread: (nextThread: Thread) => void;
   readonly refreshFromBackend: (requireItems?: boolean) => Promise<void>;
 }
-
-/**
- * `Impl` must satisfy `Role`, and evaluates to `Impl`. Used only to
- * force the constraint check below; instantiating it is the assertion.
- */
-type Conforms<Role, Impl extends Role> = Impl;
-
-/**
- * Compile-time proof that `ThreadPane` still satisfies every role above.
- * Purely a type — nothing constructs this. If a role drifts away from
- * the pane (a member renamed, a signature changed, a getter dropped),
- * the failing field names the role and the error names the member.
- *
- * @public Nothing imports it: the export only keeps noUnusedLocals from
- * reporting the declaration that is the check.
- */
-export type ThreadPaneRoleConformance = {
-  paneSession: Conforms<PaneSession, ThreadPane>;
-  timelineSource: Conforms<TimelineSource, ThreadPane>;
-  timelineWindow: Conforms<TimelineWindow, ThreadPane>;
-  scrollHost: Conforms<ScrollHost, ThreadPane>;
-  rowUiRegistry: Conforms<RowUiRegistry, ThreadPane>;
-  revealRead: Conforms<RevealRead, ThreadPane>;
-  paneDoors: Conforms<PaneDoors, ThreadPane>;
-  errorSurface: Conforms<ErrorSurface, ThreadPane>;
-  ingest: Conforms<ThreadPaneIngest, ThreadPane>;
-};

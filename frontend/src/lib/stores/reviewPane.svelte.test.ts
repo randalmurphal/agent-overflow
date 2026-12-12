@@ -18,9 +18,9 @@ import {
   disposeReviewStateForPane,
   PROGRESS_PUBLISH_MS,
   reviewStateForPane,
-  type ConversationFeedItem,
   type ReviewSubject,
 } from './reviewPane.svelte';
+import type { ConversationFeedItem } from './reviewConversationFeed.svelte';
 import { openReviewCompanion, reviewSubjectForPane } from './threadPaneCompanions';
 import {
   COLLAPSE_ROW_LIMIT,

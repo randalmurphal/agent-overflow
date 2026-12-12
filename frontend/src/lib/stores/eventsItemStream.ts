@@ -4,7 +4,7 @@ import { noteCacheActivity } from '../utils/cacheActivity';
 import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadBackend, HOME_BACKEND } from '../transport/entityIndex';
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
-import { addThreadRemovedObserver } from './threads.svelte';
+import { onThreadDrop } from './threads.svelte';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 // Item-stream event batching: the provider:item_event ordered mutation
 // queue (upsert/delta/meta/patch actions sharing one wire channel), its
@@ -26,6 +26,7 @@ import { isPendingFlushRow } from '../utils/userMessageMeta';
 import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';
 import { createStore } from '../utils/store.svelte';
 import { itemEventQueued, itemEventsSettled, resetItemEventSettlement } from './itemEventSettlement';
+import { notifyItemUpserts } from './itemUpserts';
 import { flushPendingHighlightLive } from './eventsHighlight';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
@@ -51,7 +52,6 @@ export function snapAllTimelinesToReceived(): void {
 
 // Owns the event queue, the revert cuts, the flush timers and their handles.
 const store = createStore();
-const itemUpsertSubscribers = store.registry(new Set<(item: Item) => void>());
 const ITEM_EVENT_FLUSH_MAX_DELAY_MS = 50;
 export const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
 const ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS = 2_000;
@@ -86,7 +86,7 @@ const cutRemovalObserverInstalled = store.value(() => false);
 function ensureCutRemovalObserver(): void {
   if (cutRemovalObserverInstalled.current) return;
   cutRemovalObserverInstalled.current = true;
-  store.lifetime.add(addThreadRemovedObserver((id) => {
+  store.lifetime.add(onThreadDrop('removed', (id) => {
     cuts.delete(id);
   }));
 }
@@ -241,27 +241,6 @@ function isValidItemForThread(item: Item | null | undefined, threadId: string): 
   if (!Number.isInteger(item.rev)) return false;
   if (item.streamEnd !== undefined && !isStreamOffset(item.streamEnd)) return false;
   return true;
-}
-
-export function onItemUpsert(handler: (item: Item) => void): () => void {
-  itemUpsertSubscribers.add(handler);
-  return () => {
-    itemUpsertSubscribers.delete(handler);
-  };
-}
-
-function notifyItemUpserts(items: Item[]): void {
-  if (items.length === 0 || itemUpsertSubscribers.size === 0) return;
-  const subscribers = [...itemUpsertSubscribers];
-  for (const item of items) {
-    for (const handler of subscribers) {
-      try {
-        handler(item);
-      } catch (error) {
-        reportFrontendDiagnostic('Item upsert subscriber failed', errString(error));
-      }
-    }
-  }
 }
 
 function providerUpsertAdvancesLiveContent(existing: Item | undefined, incoming: Item): boolean {

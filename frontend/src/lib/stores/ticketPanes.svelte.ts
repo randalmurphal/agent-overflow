@@ -54,7 +54,8 @@
 // every ticket a record names (`ticketPaneRefs`, `onTicketPanesChanged`).
 
 import { SvelteMap } from 'svelte/reactivity';
-import type { OpenTicket, TicketPullRequestOpen } from './issuesPane.svelte';
+import type { CardView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
+import type { PRRef } from '../utils/prReference';
 import { isCompactLayout } from './layoutMode.svelte';
 import {
   addPaneLayoutItem,
@@ -71,6 +72,33 @@ import { createOpenFocusRequest, type OpenFocusRequest } from '../utils/openFocu
 import { randomId } from '../utils/randomId';
 import type { PaneLayoutPersistedTicket } from '../types/settings';
 import { createStore } from '../utils/store.svelte';
+
+/** What the pane knew of a ticket when it opened, drawn until its view is
+ * read: the card clicked on the board, or the parent a ticket named. */
+export interface TicketSeed {
+  readonly key: string;
+  readonly title: string;
+  readonly card: CardView | null;
+}
+
+/** A ticket open in a pane. */
+export interface OpenTicket {
+  readonly ref: TrackerTicketRef;
+  readonly seed: TicketSeed;
+  /** The project the opener named (a thread's, a pull request's); null
+   * for a ticket opened from the board, whose project is the board's. */
+  readonly project: string | null;
+}
+
+/** A pull request a ticket's Work row shows in the ticket's place: its
+ * reference, the project of the ticket's computer whose checkout shows it
+ * (`TicketPullRequest.reviewProjectId`), and its link and title for the
+ * bar over the review. */
+export interface TicketPullRequestOpen {
+  readonly pr: PRRef;
+  readonly projectId: string;
+  readonly url: string;
+}
 
 /** What a ticket pane is saved as. */
 export type TicketPaneCarrier = Readonly<PaneLayoutPersistedTicket>;

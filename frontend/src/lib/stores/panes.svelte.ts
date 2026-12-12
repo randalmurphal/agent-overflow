@@ -19,7 +19,7 @@ import {
   type PaneLayoutItem,
 } from './paneLayout.svelte';
 import { isToolKind, type ToolPaneKind } from '../types/toolPane';
-import { getThreadById, replaceThread as replaceThreadInRegistry } from './threads.svelte';
+import { getThreadById, onThreadDrop, replaceThread as replaceThreadInRegistry } from './threads.svelte';
 import { carryUnsavedDraftOffDeletedThread } from './deletedDraftThread';
 import { threadReplyRow } from './threadRowFrames';
 import { setGitStatusPaneBridge } from './gitStatusStore.svelte';
@@ -83,7 +83,7 @@ function syncOpenThreads(): void {
 }
 
 /** Release the per-thread open/shown signal boxes when a thread is removed. */
-export function dropOpenThreadSignal(id: string): void {
+function dropOpenThreadSignal(id: string): void {
   openThreadIdSet.delete(id);
   openThreads.drop(id);
   for (const pane of registry.current.values()) pane.dropShownThreadSignal(id);
@@ -1136,6 +1136,7 @@ onBackendDetached(({ threadIds, projectIds }) => {
 });
 
 const wiring = store.wiring((life) => {
+  life.add(onThreadDrop('live', dropOpenThreadSignal));
   life.add(onWatchedThreadsComposed(() => syncOpenThreads()));
   // Every open pane's thread is watched, foreground and background alike:
   // the registry is the whole membership question and nothing about where a
@@ -1177,7 +1178,7 @@ const wiring = store.wiring((life) => {
   }));
 });
 
-/** Installs the pane registry into the watched set, selected routing and git status: wired at boot by stores/wireAppStores.ts. */
+/** Registers thread cleanup, watches, selected routing and git status, wired at boot by stores/wireAppStores.ts. */
 export function wirePanes(): () => void {
   return wiring();
 }

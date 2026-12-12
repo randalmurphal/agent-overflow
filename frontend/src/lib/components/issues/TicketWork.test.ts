@@ -23,7 +23,7 @@ import { getToasts } from '../../stores/toast.svelte';
 import { ticketWriteSurfaceContext } from './ticketWriteSurface';
 import { drawTicketWrite, fieldTarget, moveTicket, ticketWrite } from '../../stores/trackerTicketWrites.svelte';
 import { formatTimeOfDay } from '../../utils/format';
-import type { TicketPullRequestOpen } from '../../stores/issuesPane.svelte';
+import type { TicketPullRequestOpen } from '../../stores/ticketPanes.svelte';
 
 const SITE = 'https://example.atlassian.net';
 

@@ -29,7 +29,17 @@ import {
   type TrackerBoardRef,
 } from './trackerBoard.svelte';
 import { attachTrackerTicket, trackerTicketKey, type TrackerTicketAttachment, type TrackerTicketRef } from './trackerTicket.svelte';
-import { closeTicketPane, sameTicketRef, setTicketPanePullRequest, setTicketPaneTicket, takeTicketPaneHandoff, ticketPaneRecord } from './ticketPanes.svelte';
+import {
+  closeTicketPane,
+  sameTicketRef,
+  setTicketPanePullRequest,
+  setTicketPaneTicket,
+  takeTicketPaneHandoff,
+  ticketPaneRecord,
+  type OpenTicket,
+  type TicketPullRequestOpen,
+  type TicketSeed,
+} from './ticketPanes.svelte';
 import { createOpenFocusRequest, type OpenFocusRequest } from '../utils/openFocusRequest.svelte';
 import { getFocusedPaneId } from './panes.svelte';
 import { holdTicketDrafts } from './trackerTicketWrites.svelte';
@@ -47,8 +57,7 @@ import {
 } from './trackerBoardChoices.svelte';
 import { pageGrantsKnownTracked, scopeGrant } from '../transport/scopes';
 import type { CapturedError } from './errorReports.svelte';
-import type { BoardChoice, CardView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
-import type { PRRef } from '../utils/prReference';
+import type { BoardChoice } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import { createStore } from '../utils/store.svelte';
 
 const store = createStore();
@@ -351,33 +360,6 @@ export function ticketCommentOrder(): CommentOrder {
 
 export function setTicketCommentOrder(order: CommentOrder): void {
   if (writeFrontendValue(COMMENT_ORDER_KEY, order)) commentOrder.current = order;
-}
-
-/** What the pane knew of a ticket when it opened, drawn until its view is
- * read: the card clicked on the board, or the parent a ticket named. */
-export interface TicketSeed {
-  readonly key: string;
-  readonly title: string;
-  readonly card: CardView | null;
-}
-
-/** A ticket open in a pane. */
-export interface OpenTicket {
-  readonly ref: TrackerTicketRef;
-  readonly seed: TicketSeed;
-  /** The project the opener named (a thread's, a pull request's); null
-   * for a ticket opened from the board, whose project is the board's. */
-  readonly project: string | null;
-}
-
-/** A pull request a ticket's Work row shows in the ticket's place: its
- * reference, the project of the ticket's computer whose checkout shows it
- * (`TicketPullRequest.reviewProjectId`), and its link and title for the
- * bar over the review. */
-export interface TicketPullRequestOpen {
-  readonly pr: PRRef;
-  readonly projectId: string;
-  readonly url: string;
 }
 
 /** A ticket a surface outside the pane asked it to open (a thread's
