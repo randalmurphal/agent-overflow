@@ -5,6 +5,11 @@ import { connectTestList } from '../lib/utils/scroll/testGeometry';
 import { createAnimationFrameBatcher } from '../lib/utils/animationFrameBatcher';
 import { standaloneScrollHost } from '../lib/utils/scroll/list';
 
+// This page exercises animated follow even when the host requests instant
+// placement. Leave every other media query (including resolution) native.
+const nativeMatchMedia = window.matchMedia.bind(window);
+window.matchMedia = query => nativeMatchMedia(query === '(prefers-reduced-motion: reduce)' ? 'not all' : query);
+
 const [reference, surface] = document.querySelectorAll('section');
 const content = surface.querySelector('div')!;
 let comparing = true;
@@ -32,9 +37,13 @@ stream.attach(surface, 'virtualizer');
 deliver(1000);
 stream.skipWarmup();
 let frame = 0;
+let sawIntermediateStep = false;
 function step() {
-  if (frame % 5 === 0) deliver(1070 + 20 * (frame / 5));
-  if (surface.scrollTop !== reference.scrollTop) throw new Error(`DOM mismatch at frame ${frame}`);
+  const target = 1070 + 20 * Math.floor(frame / 5);
+  if (frame % 5 === 0) deliver(target);
+  const top = surface.scrollTop;
+  if (frame % 5 !== 0 && top > 1000 && top < target) sawIntermediateStep = true;
+  if (top !== reference.scrollTop) throw new Error(`DOM mismatch at frame ${frame}`);
   if (++frame < 60) {
     requestAnimationFrame(step);
     return;
@@ -42,7 +51,7 @@ function step() {
   // Keep the production listeners installed across the comparison and
   // gesture. WebKit commits wheel event regions with the rendered page.
   stream.stopFollowing();
-  document.title = String(reference.scrollTop);
+  document.title = sawIntermediateStep ? String(reference.scrollTop) : 'error no intermediate spring step';
 }
 requestAnimationFrame(() => requestAnimationFrame(step));
 
