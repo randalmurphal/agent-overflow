@@ -58,6 +58,14 @@ type processBound struct {
 	// Admission decides a turn's mode for the session that runs it, and a
 	// replacement reuses turn indexes, so the mode goes with the process.
 	postsTurns map[int]*postsTurn
+	// postsShownAt is the completion time of the latest round that showed
+	// the person a post of this process (notePostsShownLocked), and
+	// postsShownTurn the earliest turn holding a post that round showed. A
+	// quiet end keeps the thread read only when it was read past it
+	// (keepThreadReadPast); a cut that deletes that turn clears it
+	// (ForgetCutHistory).
+	postsShownAt   int64
+	postsShownTurn int
 	// postsSession is true when the app admitted this process's session as
 	// a posts session at its registration (AdmitPostsSession): every turn
 	// it opens enters posts mode (enterPostsTurnLocked).

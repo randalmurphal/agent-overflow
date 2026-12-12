@@ -52,6 +52,10 @@ func (st *threadState) enterPostsTurnLocked(turnIndex int, providerTurn string) 
 		pt = &postsTurn{}
 		st.postsTurns[turnIndex] = pt
 	}
+	// A Stop held for the turn before it opened (holdWaitingStop).
+	if st.waitingStopSet && st.waitingStop.turn == turnIndex {
+		pt.stopped = true
+	}
 	if providerTurn = strings.TrimSpace(providerTurn); providerTurn != "" {
 		pt.providerTurn = providerTurn
 	}
@@ -95,6 +99,9 @@ type postsTurn struct {
 	// the turn's settlement claim waits for it to reach zero
 	// (waitPostsPublishedLocked).
 	committed, publishing int
+	// reported counts the posts a settlement of the turn wrote its end
+	// for, so the person was shown them (markPostsReported).
+	reported int
 	// quiet is true once the main agent ended the turn quietly
 	// (EndTurnQuiet).
 	quiet bool
@@ -277,4 +284,85 @@ func (r *Router) deferPostsSoftClose(threadID, sessionToken string, turnIndex in
 	}
 	pt := st.postsTurns[turnIndex]
 	return pt != nil && !pt.outputResolved()
+}
+
+// UnpostedTurnReason is the flag's reason when a posts turn ends without
+// a post or a quiet end.
+const UnpostedTurnReason = "Ended a turn without posting"
+
+// postsQuiet is what a posts turn's classification reads: whether
+// turnIndex is a posts turn, and if so whether it is quiet, with the
+// posts it counted. A posts turn is quiet when every post it wrote was
+// already reported and it ended quiet or reported posts before; one with
+// a post not yet reported is the person's to read.
+func (r *Router) postsQuiet(threadID string, turnIndex int) (posts, quiet bool, committed int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false, false, 0
+	}
+	pt := st.postsTurns[turnIndex]
+	if pt == nil {
+		return false, false, 0
+	}
+	return true, pt.committed == pt.reported && (pt.quiet || pt.reported > 0), pt.committed
+}
+
+// markPostsReported records that a settlement of turnIndex wrote its end,
+// the round's completion at at, with committed posts counted: those posts
+// were shown, and a later round of the turn that adds none is quiet. A
+// quiet end keeps the thread read only once the person read past at
+// (postsShownAt). A settled turn takes no posts, so its first settlement
+// counts all it wrote.
+func (r *Router) markPostsReported(threadID string, turnIndex, committed int, at int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		if pt := st.postsTurns[turnIndex]; pt != nil && committed > pt.reported {
+			pt.reported = committed
+			st.notePostsShownLocked(turnIndex, at)
+		}
+	}
+}
+
+// notePostsShownLocked records that the round completed at at showed the
+// person a post of turnIndex (postsShownAt). Caller holds r.mu.
+func (st *threadState) notePostsShownLocked(turnIndex int, at int64) {
+	switch {
+	case at > st.postsShownAt:
+		st.postsShownAt, st.postsShownTurn = at, turnIndex
+	case at == st.postsShownAt:
+		st.postsShownTurn = min(st.postsShownTurn, turnIndex)
+	}
+}
+
+// flagUnpostedTurn raises the thread's flag when evt, the first settlement
+// of turnIndex, ends a posts turn ordinarily (OrdinaryModelEnd) with
+// neither a post nor a quiet end, unless the person stopped it; a flag
+// already pending stands. It reports whether the flag changed.
+func (r *Router) flagUnpostedTurn(evt provider.ProviderEvent, turnIndex int, at int64) (bool, error) {
+	end, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta)
+	if !ok || !end.OrdinaryModelEnd || r.store == nil {
+		return false, nil
+	}
+	r.mu.Lock()
+	st := r.threadStateIfPresent(evt.ThreadID)
+	pt := (*postsTurn)(nil)
+	if st != nil && !r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
+		pt = st.postsTurns[turnIndex]
+	}
+	due := pt != nil && !pt.stopped && !pt.outputResolved()
+	r.mu.Unlock()
+	if !due {
+		return false, nil
+	}
+	_, changed, err := r.store.SetThreadAttentionIfNonePending(evt.ThreadID, store.AttentionProblem, UnpostedTurnReason, at)
+	if err != nil {
+		return false, fmt.Errorf("triage: flag %s/%d ended without posting: %w", evt.ThreadID, turnIndex, err)
+	}
+	if changed {
+		r.emitThreadRow(evt.ThreadID)
+	}
+	return changed, nil
 }

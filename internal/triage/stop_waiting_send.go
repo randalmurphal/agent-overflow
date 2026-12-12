@@ -66,6 +66,13 @@ func (r *Router) holdWaitingStop(threadID string, turnIndex int, summary string)
 		// ack wait: the provider retired it unrun.
 		return stopCutNothing
 	}
+	// The person stopped the turn: a posts turn it names lets its end
+	// through unreminded and unflagged, as a Stop of the open turn does
+	// (SetPostsTurnStopped); one that opens later reads the held stop
+	// (enterPostsTurnLocked).
+	if pt := st.postsTurns[turnIndex]; pt != nil {
+		pt.stopped = true
+	}
 	if st.waitingStopSet && st.waitingStop.turn == turnIndex {
 		return stopHeld
 	}

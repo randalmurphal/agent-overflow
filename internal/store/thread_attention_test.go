@@ -52,7 +52,9 @@ func TestKeepThreadReadPast(t *testing.T) {
 		// first leaves out the earlier turn, so the quiet turn is the
 		// thread's only one.
 		first bool
-		moved bool
+		// shownAt is when the caller last showed the person a post.
+		shownAt int64
+		moved   bool
 	}{
 		{name: "read thread", marker: int64Ptr(150), moved: true},
 		{name: "read exactly at the earlier turn", marker: int64Ptr(100), moved: true},
@@ -63,6 +65,8 @@ func TestKeepThreadReadPast(t *testing.T) {
 		{name: "never tracked", marker: nil},
 		{name: "first turn of a thread never tracked", marker: nil, first: true},
 		{name: "marker past the turn", marker: int64Ptr(500)},
+		{name: "a post shown after the marker", marker: int64Ptr(150), shownAt: 160},
+		{name: "a post read", marker: int64Ptr(150), shownAt: 150, moved: true},
 		{name: "flag pending", marker: int64Ptr(150), setup: func(t *testing.T, s *Store, id string) {
 			if _, _, err := s.SetThreadAttention(id, AttentionReview, "PR ready", 160); err != nil {
 				t.Fatal(err)
@@ -100,7 +104,7 @@ func TestKeepThreadReadPast(t *testing.T) {
 			// settles it before it keeps the thread read.
 			insertTurnAt(t, s, thr.ID, "turn-2", 2, 200, 300)
 
-			moved, err := s.KeepThreadReadPast(thr.ID, "turn-2", 300)
+			moved, err := s.KeepThreadReadPast(thr.ID, "turn-2", 300, tc.shownAt)
 			if err != nil {
 				t.Fatalf("KeepThreadReadPast: %v", err)
 			}
@@ -134,7 +138,7 @@ func TestKeepThreadReadPastLeavesAFailedTurnOwed(t *testing.T) {
 	if err := s.UpdateTurnCompleted("turn-2", 300, "error", "", "", "boom"); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.KeepThreadReadPast(thr.ID, "turn-2", 400); err != nil || moved {
+	if moved, err := s.KeepThreadReadPast(thr.ID, "turn-2", 400, 0); err != nil || moved {
 		t.Fatalf("KeepThreadReadPast = %v, %v; want unmoved: the turn failed", moved, err)
 	}
 	if got := readMarker(t, s, thr.ID); got != 150 {
@@ -154,7 +158,7 @@ func TestKeepThreadReadPastCountsEveryOtherTurn(t *testing.T) {
 	setReadMarker(t, s, thr.ID, int64Ptr(100))
 	insertTurnAt(t, s, thr.ID, "turn-2", 2, 200, 250)
 	insertTurnAt(t, s, thr.ID, "turn-3", 3, 260, 300)
-	if moved, err := s.KeepThreadReadPast(thr.ID, "turn-3", 300); err != nil || moved {
+	if moved, err := s.KeepThreadReadPast(thr.ID, "turn-3", 300, 0); err != nil || moved {
 		t.Fatalf("KeepThreadReadPast = %v, %v; want unmoved: turn-2 is unread", moved, err)
 	}
 	if got := readMarker(t, s, thr.ID); got != 100 {

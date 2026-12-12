@@ -57,6 +57,10 @@ type TurnCompletedEvent struct {
 	// read thread stays read past it. The thread row announced before this
 	// event carries the read marker it kept.
 	Quiet bool `json:"quiet,omitempty"`
+	// Flagged is a turn whose end raised the thread's flag because a posts
+	// turn ended without a post (Router.flagUnpostedTurn): the host says so.
+	// Host-only.
+	Flagged bool `json:"-"`
 	// HistoryRev / HistoryEpoch are the thread's history invalidation
 	// stamps (docs/architecture/thread-replica-sync.md §3) read at the moment
 	// this event was built, BEFORE the settlement writes that follow it

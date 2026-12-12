@@ -546,3 +546,40 @@ func execOnStorePath(t *testing.T, path, statement string) {
 		t.Fatal(execErr)
 	}
 }
+
+// A Stop of a posts session's waiting send stops the posts turn the send
+// opens, whether its turn opened before the interrupt's acknowledgement
+// or after it: the turn is not reminded, and a normal end of it is not
+// flagged for not posting.
+func TestAStopOfAWaitingSendStopsItsPostsTurn(t *testing.T) {
+	for _, openedDuringTheAck := range []bool{false, true} {
+		router, st, _ := newTestRouter(t)
+		createTestThread(t, st, "t1")
+		router.MarkThreadActive("t1", "posts")
+		router.AdmitPostsSession("t1", "posts")
+		router.RegisterPendingSendWithExpectation("t1", "user:1", 1, PendingSendExpectation{})
+		start := initEvent("t1")
+		start.SessionToken = "posts"
+
+		sample := router.SampleInterrupt("t1")
+		tok := router.MarkFlushSendsInterrupted("t1", sample.Turn)
+		if openedDuringTheAck {
+			handleStopEvent(t, router, start)
+		}
+		if errID, err := router.MarkInterrupt("t1", sample, tok, StoppedByUser); err != nil || errID != "" {
+			t.Fatalf("MarkInterrupt = %q, %v; want the stop held", errID, err)
+		}
+		if !openedDuringTheAck {
+			handleStopEvent(t, router, start)
+		}
+		if router.DecideTurnEnd("t1", "posts", nil) {
+			t.Fatalf("opened during the ack %v: the stopped turn was reminded", openedDuringTheAck)
+		}
+		end := provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "posts",
+			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn", OrdinaryModelEnd: true}, Timestamp: time.Now()}
+		handleStopEvent(t, router, end)
+		if thread, err := st.GetThread("t1"); err != nil || thread.Attention != nil {
+			t.Fatalf("opened during the ack %v: attention %+v (%v), want no flag", openedDuringTheAck, thread.Attention, err)
+		}
+	}
+}

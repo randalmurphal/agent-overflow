@@ -101,6 +101,13 @@ func (a *App) tapNotification(evt eventchan.Event) {
 			rest.Thread = a.notificationThreadRef(rest.Thread.ID)
 			return notify.MapTurnRest(rest)
 		})
+		// A posts turn that ended without a post raised the flag; the flag
+		// says so as an agent's raise does.
+		if event.Flagged {
+			a.queueNotification(func() (notify.Notification, bool) {
+				return notify.MapAttentionRaised(notify.AttentionRaised{Thread: a.notificationThreadRef(event.ThreadID)})
+			})
+		}
 
 	case eventchan.ProviderTurnStarted:
 		event, ok := data.(triage.TurnStartedEvent)
