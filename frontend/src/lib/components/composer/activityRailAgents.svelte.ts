@@ -35,10 +35,11 @@
 // until a read succeeds; the segment shows while it stands, with a Retry.
 //
 // It also lists the incoming messages: what other threads' agents, wakes
-// and workers queued for this thread and still held there, read from the
+// and workers queued for this thread and still waiting there, read from the
 // send queue's store: the items the backend marks an agent's
-// (QueueItem.agentMessage), named by their origin's kind. Each leaves when
-// it is dispatched.
+// (QueueItem.agentMessage) and not dispatching, named by their origin's
+// kind. One sent at once is never listed; one whose dispatch puts it back
+// is listed from then until it is dispatched again.
 //
 // Owned beside the background and wake controllers by the composer's rail
 // host, which counts it in the rail's visibility. One controller per
@@ -100,9 +101,14 @@ export interface IncomingAgentMessage {
   readonly kind: IncomingAgentKind;
 }
 
-/** The kind of an agent's queued message, from its origin; null for the person's. */
+/**
+ * The kind of an agent's queued message that is waiting, from its origin;
+ * null for the person's and for one the backend is dispatching. The one
+ * definition of a waiting agent message: the rows, the count and the
+ * segment's size all read it.
+ */
 export function incomingAgentKind(item: QueueItem): IncomingAgentKind | null {
-  if (!item.agentMessage) return null;
+  if (!item.agentMessage || item.dispatching) return null;
   const thread = userMessageOriginThread(item);
   // A reminder is this thread's own wake: it names no other thread.
   if (thread) return thread.kind === 'wake' ? 'reply' : 'request';

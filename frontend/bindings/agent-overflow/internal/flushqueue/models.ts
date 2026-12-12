@@ -51,6 +51,13 @@ export class QueuedItem {
     "originWake"?: agentmeta$0.OriginWake | null;
     "agentMessage"?: boolean;
 
+    /**
+     * Dispatching marks a message handed to the dispatch as it was queued,
+     * which never waited (triage.QueuedFlushItem.Waited). A message that
+     * waited, or that a dispatch put back, is unmarked until it is sent.
+     */
+    "dispatching"?: boolean;
+
     /** Creates a new QueuedItem instance. */
     constructor($$source: Partial<QueuedItem> = {}) {
         if (!("id" in $$source)) {

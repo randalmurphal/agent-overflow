@@ -218,6 +218,13 @@ type codexQueue struct {
 
 func newCodexQueue(t *testing.T) *codexQueue {
 	t.Helper()
+	return newCodexQueueSteering(t, "ok")
+}
+
+// newCodexQueueSteering is newCodexQueue whose first session answers a steer
+// as writeCodexSteerBinary's steerOutcome says.
+func newCodexQueueSteering(t *testing.T, steerOutcome string) *codexQueue {
+	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
 	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 	thread := testThread("withdrawal-codex-" + entityid.New())
@@ -230,14 +237,19 @@ func newCodexQueue(t *testing.T) *codexQueue {
 		t.Fatal(err)
 	}
 	q := &codexQueue{app: app, dbPath: dbPath, thread: thread}
-	q.live(t)
+	q.liveSteering(t, steerOutcome)
 	return q
 }
 
 // live gives the thread a new session.
 func (q *codexQueue) live(t *testing.T) {
 	t.Helper()
-	sess := installSteerTestSession(t, q.app, q.thread, "ok")
+	q.liveSteering(t, "ok")
+}
+
+func (q *codexQueue) liveSteering(t *testing.T, steerOutcome string) {
+	t.Helper()
+	sess := installSteerTestSession(t, q.app, q.thread, steerOutcome)
 	q.closeSession = sess.Close
 	q.app.sessionManager().put(q.thread.ID, session{
 		Provider: string(provider.Codex), Token: "tok-" + entityid.New(), Codex: sess, Liveness: newSessionLiveness(time.Now()),

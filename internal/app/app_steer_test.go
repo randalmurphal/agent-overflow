@@ -35,6 +35,8 @@ func writeCodexSteerBinary(t *testing.T, threadID, steerOutcome string) string {
 		steerBranch = `printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"NoActiveTurn"}}\n' "$id"`
 	case "refused":
 		steerBranch = `printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"steer refused"}}\n' "$id"`
+	case "not-steerable":
+		steerBranch = `printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32600,"message":"a review is running","data":{"codexErrorInfo":{"activeTurnNotSteerable":{"turnKind":"review"}}}}}\n' "$id"`
 	case "timeout":
 		steerBranch = silent
 	case "start-timeout":

@@ -419,6 +419,26 @@ describe('agents controller', () => {
     expect(controller.count).toBe(1);
   });
 
+  it('leaves out an agent\'s message the backend is dispatching, from the rows, the count and the size', async () => {
+    const { pane, controller } = await mountAgents([row('child')]);
+    const wire = {
+      id: 'q-reply', sendId: 'thread-wake:tok', threadId: pane.threadId!, message: 'reply', enqueuedAt: 1_000,
+      agentMessage: true,
+      originThread: { computerId: '', computerName: '', threadId: 'sender', title: 'Sender', token: 'tok', kind: 'wake' },
+    };
+    const frame = (item: object) => emitWailsEvent('provider:queue_state_changed', { threadId: pane.threadId, items: [item] });
+    frame({ ...wire, dispatching: true });
+    expect(controller.incoming).toEqual([]);
+    expect([controller.count, controller.shown]).toEqual([1, 1]);
+    // Put back to wait: its dispatch did not send it.
+    frame(wire);
+    expect(controller.incoming.map((m) => [m.item.sendId, m.kind])).toEqual([['thread-wake:tok', 'reply']]);
+    expect([controller.count, controller.shown]).toEqual([2, 2]);
+    frame({ ...wire, dispatching: true });
+    expect(controller.incoming).toEqual([]);
+    expect([controller.count, controller.shown]).toEqual([1, 1]);
+  });
+
   it('names each incoming message by its origin\'s kind, and lists only what the queue marks an agent\'s', async () => {
     const { pane, controller } = await mountAgents([]);
     const thread = (kind: string, threadId = 'sender') => ({ computerId: '', computerName: '', threadId, title: 'Sender', token: 'tok', kind });

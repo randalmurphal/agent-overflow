@@ -1028,6 +1028,8 @@ func (a *App) pendingFlushDispatchItems(threadID string) []triage.QueuedFlushIte
 // chain can publish a snapshot that omits a message the user is still
 // waiting on. The overlap between the App's batch and triage's claim (the
 // instant the dispatcher is invoked, when both hold it) dedupes by id.
+// A message that never waited in triage's queue is marked Dispatching
+// (triage.QueuedFlushItem.Waited).
 func (a *App) queueSnapshotForThread(threadID string) []QueuedItem {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
@@ -2539,18 +2541,6 @@ func (a *App) registerQueueItem(
 		return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
 	}
 
-	a.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
-		ID:         id,
-		Message:    message,
-		Payload:    payloadBytes,
-		EnqueuedAt: enqueuedAt,
-		// The durable row leaves with the dispatch that carries the message
-		// (settleFlushGroup) or the restore that takes it back
-		// (store.RestoreFlushQueueToDraft); the settlement is the injector's
-		// bookkeeping, once after either.
-		Settlement: triage.NewFlushSettlement(injected.onDurable),
-	})
-
 	wireItem := QueuedItem{
 		ID:                           id,
 		SendID:                       opts.SendID,
@@ -2569,17 +2559,40 @@ func (a *App) registerQueueItem(
 			log.Printf("register queue item: delete draft for thread %s: %v", threadID, draftErr)
 		}
 	}
-	a.emitQueueStateChanged(threadID)
+	queued := triage.QueuedFlushItem{
+		ID:         id,
+		Message:    message,
+		Payload:    payloadBytes,
+		EnqueuedAt: enqueuedAt,
+		// The durable row leaves with the dispatch that carries the message
+		// (settleFlushGroup) or the restore that takes it back
+		// (store.RestoreFlushQueueToDraft); the settlement is the injector's
+		// bookkeeping, once after either.
+		Settlement: triage.NewFlushSettlement(injected.onDurable),
+	}
 	// A message given back by a Stop or a session end (held) waits for the
 	// thread's next turn boundary or session start. A notice starts its own
 	// session (queueAgentNotice), which flushes the queue as it comes up, so
 	// the dispatcher does not start a second one for it. Any other message
 	// is sent now: with no session the dispatch starts one
 	// (ensureSessionForFlushLocked), as a direct send does, so the message
-	// never waits for a later send.
-	if _, live := a.sessionManager().get(threadID); !injected.held && (live || !injected.noticeStarts) {
-		a.triageRouter().FlushQueuedItems(threadID)
+	// never waits for a later send. One sent now is handed over as it is
+	// queued (DispatchQueueItem), so no snapshot lists it as waiting.
+	_, live := a.sessionManager().get(threadID)
+	if !injected.held && (live || !injected.noticeStarts) {
+		a.triageRouter().DispatchQueueItem(threadID, queued)
+	} else {
+		a.triageRouter().RegisterQueueItem(threadID, queued)
+		// A session that came up since the read above may have flushed the
+		// queue before this message was in it.
+		if _, nowLive := a.sessionManager().get(threadID); !injected.held && !live && nowLive {
+			a.triageRouter().FlushQueuedItems(threadID)
+		}
 	}
+	// The snapshot and the worker's queue_flushed are both published under
+	// the dispatch lock (publishFlushDispatch), so one that lists the
+	// message cannot follow the queue_flushed that removes it.
+	a.emitQueueStateChanged(threadID)
 	return wireItem, nil
 }
 

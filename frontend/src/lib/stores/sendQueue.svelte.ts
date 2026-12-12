@@ -87,6 +87,8 @@ export interface QueueItem {
   agentMessage?: boolean;
   originThread?: UserMessageOriginThread | null;
   originWake?: UserMessageOriginWake | null;
+  /** The backend's dispatch holds it: it is being sent, not waiting. */
+  dispatching?: boolean;
 }
 
 /** What the provider has told us about a flushed message's delivery.
@@ -753,6 +755,7 @@ export function queueItemFromWire(item: WireQueuedItem): QueueItem {
         originWake: userMessageOriginWake({ originWake: item.originWake }),
       }
       : {}),
+    ...(item.dispatching ? { dispatching: true } : {}),
   };
 }
 
