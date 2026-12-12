@@ -44,6 +44,11 @@ type QueuedItem struct {
 	OriginThread *agentmeta.OriginThread `json:"originThread,omitempty"`
 	OriginWake   *agentmeta.OriginWake   `json:"originWake,omitempty"`
 	AgentMessage bool                    `json:"agentMessage,omitempty"`
+	// Dispatching marks a message the dispatch holds: handed over to be
+	// sent, not waiting for a turn boundary, a session or a retry. A
+	// dispatch that does not send it puts it back to wait, and the next
+	// snapshot lists it without the mark.
+	Dispatching bool `json:"dispatching,omitempty"`
 }
 
 // Payload is the wire shape of triage.QueuedFlushItem.Payload — the

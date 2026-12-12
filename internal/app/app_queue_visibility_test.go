@@ -24,25 +24,27 @@ func TestLiveQueueSnapshotCoversDispatchHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(stage string) {
+	// Each stage past triage's queue marks the message dispatching.
+	check := func(stage string, dispatching bool) {
 		t.Helper()
 		live, err := app.GetThreadLiveState(thread.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(live.QueueItems) != 1 || live.QueueItems[0].ID != queued.ID {
-			t.Fatalf("%s: live queue = %+v, want %s", stage, live.QueueItems, queued.ID)
+		if len(live.QueueItems) != 1 || live.QueueItems[0].ID != queued.ID || live.QueueItems[0].Dispatching != dispatching {
+			t.Fatalf("%s: live queue = %+v, want %s with dispatching %v", stage, live.QueueItems, queued.ID, dispatching)
 		}
 	}
+	check("queued", false)
 	app.triageRouter().SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
-		check("claimed by triage")
+		check("claimed by triage", true)
 		app.beginFlushDispatchVisibility(id, items)
 	})
 	defer app.endFlushDispatchVisibility(thread.ID)
 	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("queue did not drain")
 	}
-	check("held by worker")
+	check("held by worker", true)
 }
 
 func TestLiveQueueSnapshotHasOneHomeAcrossPendingRegistration(t *testing.T) {

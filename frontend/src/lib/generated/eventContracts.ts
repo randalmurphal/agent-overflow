@@ -819,6 +819,7 @@ export interface QueuedItem {
   originThread?: OriginThread | null;
   originWake?: OriginWake | null;
   agentMessage?: boolean;
+  dispatching?: boolean;
 }
 
 export interface RepoReference {

@@ -6058,6 +6058,14 @@ export class RegisteredQueueItem {
     "originThread"?: agentmeta$0.OriginThread | null;
     "originWake"?: agentmeta$0.OriginWake | null;
     "agentMessage"?: boolean;
+
+    /**
+     * Dispatching marks a message the dispatch holds: handed over to be
+     * sent, not waiting for a turn boundary, a session or a retry. A
+     * dispatch that does not send it puts it back to wait, and the next
+     * snapshot lists it without the mark.
+     */
+    "dispatching"?: boolean;
     "sendsPending": SendsPendingAnswer;
 
     /** Creates a new RegisteredQueueItem instance. */
@@ -6093,7 +6101,7 @@ export class RegisteredQueueItem {
         const $$createField9_0 = $$createType8;
         const $$createField12_0 = $$createType98;
         const $$createField13_0 = $$createType100;
-        const $$createField15_0 = $$createType101;
+        const $$createField16_0 = $$createType101;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attachmentIds" in $$parsedSource) {
             $$parsedSource["attachmentIds"] = $$createField4_0($$parsedSource["attachmentIds"]);
@@ -6120,7 +6128,7 @@ export class RegisteredQueueItem {
             $$parsedSource["originWake"] = $$createField13_0($$parsedSource["originWake"]);
         }
         if ("sendsPending" in $$parsedSource) {
-            $$parsedSource["sendsPending"] = $$createField15_0($$parsedSource["sendsPending"]);
+            $$parsedSource["sendsPending"] = $$createField16_0($$parsedSource["sendsPending"]);
         }
         return new RegisteredQueueItem($$parsedSource as Partial<RegisteredQueueItem>);
     }

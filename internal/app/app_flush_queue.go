@@ -1028,6 +1028,7 @@ func (a *App) pendingFlushDispatchItems(threadID string) []triage.QueuedFlushIte
 // chain can publish a snapshot that omits a message the user is still
 // waiting on. The overlap between the App's batch and triage's claim (the
 // instant the dispatcher is invoked, when both hold it) dedupes by id.
+// Every message past triage's queue is marked Dispatching; the rest wait.
 func (a *App) queueSnapshotForThread(threadID string) []QueuedItem {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
@@ -1049,22 +1050,26 @@ func (a *App) flushQueueHolds(threadID string) bool {
 // always runs outside the router lock. Holding both stops a snapshot from
 // missing a message moving from triage into the worker.
 func (a *App) queueSnapshotForThreadLocked(threadID string) []QueuedItem {
-	pending := a.pendingFlushDispatchItemsLocked(threadID)
-	var queued []triage.QueuedFlushItem
+	dispatching := a.pendingFlushDispatchItemsLocked(threadID)
+	var waiting []triage.QueuedFlushItem
 	if a.triageRouter() != nil {
-		queued = a.triageRouter().QueuedFlushItems(threadID)
+		var claimed []triage.QueuedFlushItem
+		claimed, waiting = a.triageRouter().FlushQueueParts(threadID)
+		dispatching = append(dispatching, claimed...)
 	}
-	if len(pending)+len(queued) == 0 {
+	if len(dispatching)+len(waiting) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(pending)+len(queued))
-	out := make([]QueuedItem, 0, len(pending)+len(queued))
-	for _, item := range append(pending, queued...) {
+	seen := make(map[string]struct{}, len(dispatching)+len(waiting))
+	out := make([]QueuedItem, 0, len(dispatching)+len(waiting))
+	for i, item := range append(dispatching, waiting...) {
 		if _, duplicate := seen[item.ID]; duplicate {
 			continue
 		}
 		seen[item.ID] = struct{}{}
-		out = append(out, flushqueue.ItemFromTriage(threadID, item))
+		wire := flushqueue.ItemFromTriage(threadID, item)
+		wire.Dispatching = i < len(dispatching)
+		out = append(out, wire)
 	}
 	return out
 }
@@ -2569,7 +2574,6 @@ func (a *App) registerQueueItem(
 			log.Printf("register queue item: delete draft for thread %s: %v", threadID, draftErr)
 		}
 	}
-	a.emitQueueStateChanged(threadID)
 	// A message given back by a Stop or a session end (held) waits for the
 	// thread's next turn boundary or session start. A notice starts its own
 	// session (queueAgentNotice), which flushes the queue as it comes up, so
@@ -2580,6 +2584,12 @@ func (a *App) registerQueueItem(
 	if _, live := a.sessionManager().get(threadID); !injected.held && (live || !injected.noticeStarts) {
 		a.triageRouter().FlushQueuedItems(threadID)
 	}
+	// Published after the handoff, so a message sent now is first seen as
+	// dispatching, never as waiting. The snapshot and the worker's
+	// queue_flushed are both published under the dispatch lock
+	// (publishFlushDispatch), so one that lists the message cannot follow
+	// the queue_flushed that removes it.
+	a.emitQueueStateChanged(threadID)
 	return wireItem, nil
 }
 

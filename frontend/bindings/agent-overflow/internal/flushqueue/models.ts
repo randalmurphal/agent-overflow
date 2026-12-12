@@ -51,6 +51,14 @@ export class QueuedItem {
     "originWake"?: agentmeta$0.OriginWake | null;
     "agentMessage"?: boolean;
 
+    /**
+     * Dispatching marks a message the dispatch holds: handed over to be
+     * sent, not waiting for a turn boundary, a session or a retry. A
+     * dispatch that does not send it puts it back to wait, and the next
+     * snapshot lists it without the mark.
+     */
+    "dispatching"?: boolean;
+
     /** Creates a new QueuedItem instance. */
     constructor($$source: Partial<QueuedItem> = {}) {
         if (!("id" in $$source)) {

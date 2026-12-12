@@ -485,26 +485,29 @@ func (r *Router) maxPendingFlushSequence(threadID string, turnIndex int) int {
 // (a remote `--connect` client that attaches mid-session) and to
 // replay queue state to the active webview after a reload.
 func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
-	if threadID == "" {
+	claimed, waiting := r.FlushQueueParts(threadID)
+	if len(claimed)+len(waiting) == 0 {
 		return nil
+	}
+	return append(claimed, waiting...)
+}
+
+// FlushQueueParts is QueuedFlushItems split in one read: the items a
+// handoff has claimed for the dispatcher, and the items still waiting for
+// one. Both are fresh slices.
+func (r *Router) FlushQueueParts(threadID string) (claimed, waiting []QueuedFlushItem) {
+	if threadID == "" {
+		return nil, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var claimed []QueuedFlushItem
 	if id := r.identityIfPresent(threadID); id != nil {
-		claimed = id.claimedFlushItems
+		claimed = slices.Clone(id.claimedFlushItems)
 	}
-	var queued []QueuedFlushItem
 	if st := r.threadStateIfPresent(threadID); st != nil {
-		queued = st.queuedFlushItems
+		waiting = slices.Clone(st.queuedFlushItems)
 	}
-	if len(claimed)+len(queued) == 0 {
-		return nil
-	}
-	out := make([]QueuedFlushItem, 0, len(claimed)+len(queued))
-	out = append(out, claimed...)
-	out = append(out, queued...)
-	return out
+	return claimed, waiting
 }
 
 // tryFlushQueue drains the per-thread flush queue when it has items
