@@ -164,27 +164,17 @@ export function browserProject(name: string, include: string[], exclude: string[
     server: repoServer,
     resolve: happyDomResolve(),
     define: pageVersionDefine,
-    // Scan the browser test files (and their component imports) up front
-    // so Vite's dep optimizer pre-bundles everything they reach. Without
-    // this, deps discovered mid-run (@testing-library/svelte from the
-    // setup file; lucide icons / streamdown / idiomorph from mounting the
-    // real MessageTimeline) trigger a re-optimize + full reload that
-    // fails collection ("failed to find the current suite") on the first
-    // run after a cache wipe.
+    // Scan every component and the browser test files up front so Vite's dep
+    // optimizer pre-bundles everything a test can mount, lazy icons included.
+    // A dep discovered mid-run (a new lazy-imported lucide icon, streamdown,
+    // idiomorph) re-optimizes and reloads the page, which splits it across two
+    // optimizer hashes and fails every later file with "failed to find the
+    // current suite" on a cold cache. `include` lists only what no scanned
+    // file imports statically.
     optimizeDeps: {
-      include: [
-        '@testing-library/svelte',
-        'katex',
-        '@lucide/svelte/icons/circle',
-        '@lucide/svelte/icons/circle-check',
-        '@lucide/svelte/icons/text-wrap',
-        '@lucide/svelte/icons/arrow-up-down',
-        '@lucide/svelte/icons/folder-git-2',
-        '@lucide/svelte/icons/list-filter',
-        '@lucide/svelte/icons/link',
-        '@lucide/svelte/icons/smile-plus',
-      ],
+      include: ['@testing-library/svelte', 'katex'],
       entries: [
+        'src/**/*.svelte',
         'src/**/*.browser.{test,spec}.{ts,js}',
         'src/test/setup.browser.ts',
       ],
