@@ -39,6 +39,8 @@ type threadRestFence struct {
 	closed map[string]int
 	// admitting counts, by thread, the admissions under way.
 	admitting map[string]int
+	// ending counts, by thread, the stops ending its session (endSession).
+	ending map[string]int
 }
 
 func (f *threadRestFence) init() {
@@ -46,6 +48,7 @@ func (f *threadRestFence) init() {
 		f.threads = make(map[string]int)
 		f.closed = make(map[string]int)
 		f.admitting = make(map[string]int)
+		f.ending = make(map[string]int)
 		f.changed = sync.NewCond(&f.mu)
 	}
 }
@@ -160,6 +163,37 @@ func (a *App) admitWork(threadID, session string) (func(), error) {
 			"This thread is being stopped and cannot start new work now.", err)
 	}
 	return done, nil
+}
+
+// endSession marks threadID's session as ending until the returned release
+// runs. Only a stop that tears the session down after it interrupts the
+// turn sets it: a Stop of a worker and turning assistants off. It covers
+// the span from their first interrupt to that teardown, so an interrupt in
+// it does not send a steer again (eagerPersistFlushSendsOnInterrupt): the
+// teardown settles the send. Marks nest, and the release runs once.
+func (f *threadRestFence) endSession(threadID string) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	f.ending[threadID]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.ending[threadID]--; f.ending[threadID] <= 0 {
+				delete(f.ending, threadID)
+			}
+		})
+	}
+}
+
+// endsSession reports whether a stop is ending threadID's session
+// (endSession).
+func (f *threadRestFence) endsSession(threadID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ending[threadID] > 0
 }
 
 // holds reports whether threadID is being brought to rest.

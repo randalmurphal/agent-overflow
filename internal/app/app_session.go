@@ -1418,6 +1418,14 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 	if len(persisted) == 0 {
 		return
 	}
+	// A stop that ends the whole session (a Stop of a worker, turning
+	// assistants off) marks it before it interrupts. The session is about
+	// to close, so a resend would start a turn whose work is thrown away.
+	// The sends stay pending, and the teardown settles them with the rest
+	// of the queue.
+	if a.resting.endsSession(threadID) {
+		return
+	}
 
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
