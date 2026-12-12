@@ -114,6 +114,11 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		if evt.Kind == provider.EventTurnStart || (topLevelTurn && turnCompletedWithoutError(evt)) {
 			a.clearAutoReconnectAttempted(threadID)
 		}
+		// The end of the top-level turn settles a pending ExitWorktree call.
+		// Only a Claude session has one (observeClaudeWorktreeExit).
+		if topLevelTurn {
+			a.settlePendingWorktreeExit(threadID, sessionToken, false)
+		}
 		a.dispatchTurnObservers(threadID, evt)
 		a.noteProviderWorkerLiveness(threadID, evt)
 		if topLevelTurn && provider.CapabilitiesForProvider(providerType).MemoryHookLeavesNotes {

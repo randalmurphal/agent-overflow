@@ -256,13 +256,12 @@ func (p *pendingWorktreeExits) settle(threadID, token string) bool {
 // observeClaudeWorktreeExit tracks a Claude session's pending `ExitWorktree`
 // call on the thread's event worker, in wire order. The call is settled by
 // the workspace change that follows its result (followProviderWorkspaceChange),
-// by a refused or unreadable result, by the end of the top-level turn, or by
-// the session closing.
+// by a refused or unreadable result, by the end of the top-level turn (after
+// triage, with the thread's other turn-end work), or by the session closing.
 func (a *App) observeClaudeWorktreeExit(threadID, sessionToken string, evt provider.ProviderEvent) {
 	if evt.Kind != provider.EventToolStart &&
 		evt.Kind != provider.EventToolComplete &&
-		evt.Kind != provider.EventError &&
-		evt.Kind != provider.EventTurnComplete {
+		evt.Kind != provider.EventError {
 		return
 	}
 	if claude.WorktreeRemovalStarted(evt) {
@@ -274,8 +273,7 @@ func (a *App) observeClaudeWorktreeExit(threadID, sessionToken string, evt provi
 		return
 	}
 	if claude.ToolCallRefused(evt, toolUseID) ||
-		(evt.Kind == provider.EventError && evt.ItemID == toolUseID) ||
-		(evt.Kind == provider.EventTurnComplete && strings.TrimSpace(evt.ParentToolUseID) == "") {
+		(evt.Kind == provider.EventError && evt.ItemID == toolUseID) {
 		a.settlePendingWorktreeExit(threadID, sessionToken, false)
 	}
 }
