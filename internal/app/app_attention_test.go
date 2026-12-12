@@ -52,14 +52,14 @@ func postFlag(t *testing.T, a *App, threadID string, turn int, attention store.P
 
 // A raised flag is said when raised, under its own id, as the flag's kind
 // and never with the agent's reason; the turn that raised it ending cleanly,
-// a tick or not, says nothing beside it.
+// quiet or not, says nothing beside it.
 func TestARaisedFlagIsSaidAtTheRaise(t *testing.T) {
 	t.Parallel()
-	t.Run("a quiet tick with no flag", func(t *testing.T) {
+	t.Run("a quiet turn with no flag", func(t *testing.T) {
 		t.Parallel()
 		app, recorder := newNotificationMappingApp(t)
 		if sends := settled(t, app, recorder, quietTurnCompleted(app, true)); len(sends) != 0 {
-			t.Fatalf("a quiet tick notified: %#v", sends)
+			t.Fatalf("a quiet turn notified: %#v", sends)
 		}
 	})
 	for _, tc := range []struct {
@@ -68,7 +68,7 @@ func TestARaisedFlagIsSaidAtTheRaise(t *testing.T) {
 		quiet bool
 		body  string
 	}{
-		{"a tick that flagged a decision", store.AttentionDecision, true, "Needs your decision"},
+		{"a quiet turn that flagged a decision", store.AttentionDecision, true, "Needs your decision"},
 		{"a turn that flagged a review", store.AttentionReview, false, "Ready for your review"},
 		{"a turn that flagged a problem", store.AttentionProblem, false, "Hit a problem that needs you"},
 	} {
@@ -92,7 +92,7 @@ func TestARaisedFlagIsSaidAtTheRaise(t *testing.T) {
 // beside it, under the rest id, neither withdrawing nor replacing it.
 func TestLaterTurnsLeaveARaisedFlag(t *testing.T) {
 	t.Parallel()
-	h := newTickTurnHarness(t, "flag-later-turns")
+	h := newTurnHarness(t, "flag-later-turns")
 	attention, rest := "attention:"+h.thread, "thread:"+h.thread
 	n := h.expectSends(0, "retract "+rest) // turn 0's start
 	h.raise(store.AttentionReview)
@@ -113,7 +113,7 @@ func TestLaterTurnsLeaveARaisedFlag(t *testing.T) {
 // own.
 func TestAFlagRaisedInASplitTurnIsSaid(t *testing.T) {
 	t.Parallel()
-	h := newTickTurnHarness(t, "flag-split-turn")
+	h := newTurnHarness(t, "flag-split-turn")
 	attention, rest := "attention:"+h.thread, "thread:"+h.thread
 	completions := captureOrderedEmissions(h.app, string(eventchan.ProviderTurnCompleted))
 	n := h.expectSends(0, "retract "+rest)
@@ -138,18 +138,18 @@ func TestLoweringAFlagTakesBackOnlyItsNotification(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		rest func(h *tickTurnHarness) // leaves a notification under the rest id
+		rest func(h *turnHarness) // leaves a notification under the rest id
 		kind notify.Kind
 	}{
-		{"a completion", func(h *tickTurnHarness) { h.end() }, notify.KindTurnComplete},
-		{"a failure", func(h *tickTurnHarness) { h.fail() }, notify.KindError},
-		{"a provider exit", func(h *tickTurnHarness) {
+		{"a completion", func(h *turnHarness) { h.end() }, notify.KindTurnComplete},
+		{"a failure", func(h *turnHarness) { h.fail() }, notify.KindError},
+		{"a provider exit", func(h *turnHarness) {
 			h.handle(provider.ProviderEvent{Kind: provider.EventSessionStatus, Content: "error"})
 		}, notify.KindError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newTickTurnHarness(t, "flag-lower-"+strings.ReplaceAll(tc.name, " ", "-"))
+			h := newTurnHarness(t, "flag-lower-"+strings.ReplaceAll(tc.name, " ", "-"))
 			attention, rest := "attention:"+h.thread, "thread:"+h.thread
 			n := h.expectSends(0, "retract "+rest)
 			tc.rest(h)
@@ -177,17 +177,17 @@ func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		read func(h *tickTurnHarness) error
+		read func(h *turnHarness) error
 	}{
-		{"MarkThreadRead", func(h *tickTurnHarness) error { return h.app.MarkThreadRead(h.thread) }},
-		{"MarkThreadsRead", func(h *tickTurnHarness) error {
+		{"MarkThreadRead", func(h *turnHarness) error { return h.app.MarkThreadRead(h.thread) }},
+		{"MarkThreadsRead", func(h *turnHarness) error {
 			_, err := h.app.MarkThreadsRead([]string{h.thread})
 			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newTickTurnHarness(t, "flag-read-"+tc.name)
+			h := newTurnHarness(t, "flag-read-"+tc.name)
 			attention, rest := "attention:"+h.thread, "thread:"+h.thread
 			n := h.expectSends(0, "retract "+rest)
 			h.raise(store.AttentionReview)
@@ -212,7 +212,7 @@ func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
 // a read or a lower followed by a raise leaves the new raise's card.
 func TestAWithdrawalLeavesAPendingFlagsCard(t *testing.T) {
 	t.Parallel()
-	h := newTickTurnHarness(t, "flag-withdraw-pending")
+	h := newTurnHarness(t, "flag-withdraw-pending")
 	n := h.expectSends(0, "retract thread:"+h.thread)
 	if _, _, err := h.app.store.SetThreadAttentionIfNonePending(h.thread, store.AttentionReview, attentionReason, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
@@ -236,13 +236,13 @@ func TestAWithdrawalLeavesAPendingFlagsCard(t *testing.T) {
 // Reading one with no flag sends nothing.
 func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	t.Parallel()
-	open := func(h *tickTurnHarness) {
+	open := func(h *turnHarness) {
 		h.t.Helper()
 		if _, err := h.app.SwitchThread(h.thread); err != nil {
 			h.t.Fatal(err)
 		}
 	}
-	read := func(h *tickTurnHarness) {
+	read := func(h *turnHarness) {
 		h.t.Helper()
 		if err := h.app.MarkThreadRead(h.thread); err != nil {
 			h.t.Fatal(err)
@@ -250,7 +250,7 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	}
 	t.Run("a raised flag", func(t *testing.T) {
 		t.Parallel()
-		h := newTickTurnHarness(t, "flag-open-raised")
+		h := newTurnHarness(t, "flag-open-raised")
 		n := h.expectSends(0, "retract thread:"+h.thread)
 		h.raise(store.AttentionDecision)
 		n = h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread)
@@ -261,7 +261,7 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	})
 	t.Run("no flag", func(t *testing.T) {
 		t.Parallel()
-		h := newTickTurnHarness(t, "flag-open-none")
+		h := newTurnHarness(t, "flag-open-none")
 		h.end()
 		n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
 		open(h)
@@ -274,7 +274,7 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 // target keeps its notification, and a read that covers it takes it back.
 func TestAShownReadWithdrawsOnlyAFlagItShowed(t *testing.T) {
 	t.Parallel()
-	h := newTickTurnHarness(t, "flag-shown-read")
+	h := newTurnHarness(t, "flag-shown-read")
 	n := h.expectSends(0, "retract thread:"+h.thread)
 	h.raise(store.AttentionDecision)
 	n = h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread)
@@ -353,37 +353,37 @@ func TestAttentionKindsAgreeAcrossTheStorePostsAndNotification(t *testing.T) {
 	}
 }
 
-// tickTurnHarness drives a real router whose deliveries reach the app as in
+// turnHarness drives a real router whose deliveries reach the app as in
 // production (onSendDelivered), for a thread whose turn 0 is running.
 // Its notifications reach a recorder installed before turn 0 starts, so
 // every send the turns cause is in it.
-type tickTurnHarness struct {
+type turnHarness struct {
 	t        *testing.T
 	app      *App
 	thread   string
 	recorder *recordingNotificationSender
 }
 
-func newTickTurnHarness(t *testing.T, name string) *tickTurnHarness {
+func newTurnHarness(t *testing.T, name string) *turnHarness {
 	t.Helper()
 	app := newTestAppWithStore(t)
 	recorder := &recordingNotificationSender{}
 	app.osNotifications = recorder
 	app.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})
-	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit, SendDelivered: app.onSendDelivered, QuietTurn: app.agentTurnIsTick}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit, SendDelivered: app.onSendDelivered}))
 	thread := testThread(name)
 	thread.CreatedAt -= 1_000 // read before anything a test does
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}
-	h := &tickTurnHarness{t: t, app: app, thread: thread.ID, recorder: recorder}
+	h := &turnHarness{t: t, app: app, thread: thread.ID, recorder: recorder}
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnStart})
 	return h
 }
 
 // sends is every notification send so far, as "kind id" or "retract id",
 // once the notification queue has run what the harness caused.
-func (h *tickTurnHarness) sends() []string {
+func (h *turnHarness) sends() []string {
 	h.t.Helper()
 	h.app.notifications.queue.Wait()
 	var out []string
@@ -398,7 +398,7 @@ func (h *tickTurnHarness) sends() []string {
 }
 
 // expectSends checks the sends since from, and returns the count so far.
-func (h *tickTurnHarness) expectSends(from int, want ...string) int {
+func (h *turnHarness) expectSends(from int, want ...string) int {
 	h.t.Helper()
 	got := h.sends()
 	if !slices.Equal(got[from:], want) {
@@ -410,31 +410,31 @@ func (h *tickTurnHarness) expectSends(from int, want ...string) int {
 // raise raises the flag with a post in the open turn, as its agent does,
 // and waits for the raise to be said: it is mapped on the notification
 // queue, and a lower or a read that lands first leaves it nothing to say.
-func (h *tickTurnHarness) raise(kind string) {
+func (h *turnHarness) raise(kind string) {
 	h.t.Helper()
 	postFlag(h.t, h.app, h.thread, h.app.triageRouter().OpenTurnIndex(h.thread), store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
 	h.app.notifications.queue.Wait()
 }
 
 // lower lowers the flag with a post whose needs is none.
-func (h *tickTurnHarness) lower() {
+func (h *turnHarness) lower() {
 	h.t.Helper()
 	postFlag(h.t, h.app, h.thread, h.app.triageRouter().OpenTurnIndex(h.thread), store.PostAttention{Lower: true})
 }
 
-func (h *tickTurnHarness) start() {
+func (h *turnHarness) start() {
 	h.t.Helper()
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnStart})
 }
 
 // fail ends the running turn with the provider's error, as a failed turn
 // ends.
-func (h *tickTurnHarness) fail() {
+func (h *turnHarness) fail() {
 	h.t.Helper()
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "error", ErrorMessage: "the provider returned 529"}})
 }
 
-func (h *tickTurnHarness) handle(evt provider.ProviderEvent) {
+func (h *turnHarness) handle(evt provider.ProviderEvent) {
 	h.t.Helper()
 	evt.ThreadID, evt.Timestamp = h.thread, time.Now()
 	if err := h.app.triageRouter().Handle(evt); err != nil {
@@ -444,7 +444,7 @@ func (h *tickTurnHarness) handle(evt provider.ProviderEvent) {
 
 // send writes a message into the running turn: its row, persisted at the
 // next turn's index, and its pending send naming its members.
-func (h *tickTurnHarness) send(rowID, uuid, meta string) {
+func (h *turnHarness) send(rowID, uuid, meta string) {
 	h.t.Helper()
 	now := time.Now().UnixMilli()
 	if _, err := h.app.store.AppendItem(store.Item{
@@ -459,7 +459,7 @@ func (h *tickTurnHarness) send(rowID, uuid, meta string) {
 	h.lifecycle(uuid, provider.CommandQueued)
 }
 
-func (h *tickTurnHarness) lifecycle(uuid string, state provider.CommandLifecycleState) {
+func (h *turnHarness) lifecycle(uuid string, state provider.CommandLifecycleState) {
 	h.t.Helper()
 	meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: uuid, State: state})
 	if err != nil {
@@ -468,7 +468,7 @@ func (h *tickTurnHarness) lifecycle(uuid string, state provider.CommandLifecycle
 	h.handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ItemID: uuid, Meta: meta})
 }
 
-func (h *tickTurnHarness) echo(uuid string) {
+func (h *turnHarness) echo(uuid string) {
 	h.t.Helper()
 	meta, err := json.Marshal(map[string]any{"provider_item_id": uuid})
 	if err != nil {
@@ -477,7 +477,7 @@ func (h *tickTurnHarness) echo(uuid string) {
 	h.handle(provider.ProviderEvent{Kind: provider.EventUserText, ItemID: uuid, Content: "x", Meta: meta})
 }
 
-func (h *tickTurnHarness) init(opener provider.TurnOpener) {
+func (h *turnHarness) init(opener provider.TurnOpener) {
 	h.t.Helper()
 	meta, err := json.Marshal(provider.SessionInfo{TurnOpener: opener})
 	if err != nil {
@@ -490,124 +490,34 @@ func (h *tickTurnHarness) init(opener provider.TurnOpener) {
 // mapped: it is mapped on the notification queue against the flag pending
 // when its job runs, so a raise, lower or read that lands first changes
 // what it says.
-func (h *tickTurnHarness) end() {
+func (h *turnHarness) end() {
 	h.t.Helper()
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}})
 	h.app.notifications.queue.Wait()
 }
 
 const (
-	wakeMeta          = `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`
-	personMeta        = `{"sendId":"send-1"}`
-	idlessPersonJoin  = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1"],"origin":"agent-wake","joinedParts":[{"bytes":4},{"sendId":"agent-wake:w1:1","bytes":4,"origin":"agent-wake"}]}`
-	personWithWakeIDs = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`
-	reminderWakeMeta  = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
+	wakeMeta         = `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`
+	personMeta       = `{"sendId":"send-1"}`
+	reminderWakeMeta = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
 )
 
-// A turn is a tick by what it took in, whichever turn its rows show in and
-// in whichever order Claude writes `started`, init and echo: queued wakes
-// taken in make it their pickup, a turn that took nothing in is the
-// provider's own and never one, and a person's message in it makes it
-// theirs, an id-less one joined to a wake included. A reminder's wake is not
-// a loop's or a watch's, so the turn it wakes is no tick. The start's mark
-// follows what the turn took in before it opened.
-func TestATurnIsATickByWhatItTookIn(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		meta string
-		// pickup takes the message in after turn 0 ends.
-		pickup      func(h *tickTurnHarness, uuid string)
-		turn        int
-		tick        bool
-		tickStarted bool
-	}{
-		{name: "started, init, echo", meta: wakeMeta, turn: 1, tick: true, tickStarted: true, pickup: func(h *tickTurnHarness, uuid string) {
-			h.lifecycle(uuid, provider.CommandStarted)
-			h.init(provider.TurnOpenerCommand)
-			h.echo(uuid)
-		}},
-		{name: "init, echo, started", meta: wakeMeta, turn: 1, tick: true, pickup: func(h *tickTurnHarness, uuid string) {
-			h.init("")
-			h.echo(uuid)
-			h.lifecycle(uuid, provider.CommandStarted)
-		}},
-		{name: "a self-woken turn first", meta: wakeMeta, turn: 2, tick: true, tickStarted: true, pickup: func(h *tickTurnHarness, uuid string) {
-			h.init("")
-			if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != 1 {
-				h.t.Fatalf("the self-woken turn is %d, want 1", got)
-			}
-			if h.app.agentWakeTickStarted(h.thread) {
-				h.t.Fatal("the turn Claude woke itself for started as a tick")
-			}
-			h.end()
-			if h.app.agentTurnIsTick(h.thread, 1) {
-				h.t.Fatal("the turn Claude woke itself for, which took nothing in, is a tick")
-			}
-			h.lifecycle(uuid, provider.CommandStarted)
-			h.init(provider.TurnOpenerCommand)
-			h.echo(uuid)
-		}},
-		{name: "a person's message", meta: personMeta, turn: 1, pickup: func(h *tickTurnHarness, uuid string) {
-			h.lifecycle(uuid, provider.CommandStarted)
-			h.init(provider.TurnOpenerCommand)
-			h.echo(uuid)
-		}},
-		{name: "a person's message joined to a wake", meta: personWithWakeIDs, turn: 1, pickup: func(h *tickTurnHarness, uuid string) {
-			h.lifecycle(uuid, provider.CommandStarted)
-			h.init(provider.TurnOpenerCommand)
-			h.echo(uuid)
-		}},
-		{name: "an id-less person's message joined to a wake", meta: idlessPersonJoin, turn: 1, pickup: func(h *tickTurnHarness, uuid string) {
-			h.lifecycle(uuid, provider.CommandStarted)
-			h.init(provider.TurnOpenerCommand)
-			h.echo(uuid)
-		}},
-		{name: "a reminder's wake", meta: reminderWakeMeta, turn: 1, pickup: func(h *tickTurnHarness, uuid string) {
-			h.lifecycle(uuid, provider.CommandStarted)
-			h.init(provider.TurnOpenerCommand)
-			h.echo(uuid)
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := newTickTurnHarness(t, "tick-"+strings.ReplaceAll(tc.name, " ", "-"))
-			h.send("user:1", "uuid-1", tc.meta)
-			h.end()
-			if h.app.agentTurnIsTick(h.thread, 0) {
-				t.Fatal("the turn the message was written during took it in")
-			}
-			tc.pickup(h, "uuid-1")
-			if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != tc.turn {
-				t.Fatalf("the turn that took the message in is %d, want %d", got, tc.turn)
-			}
-			if got := h.app.agentWakeTickStarted(h.thread); got != tc.tickStarted {
-				t.Fatalf("the turn started as a tick = %v, want %v", got, tc.tickStarted)
-			}
-			h.end()
-			if got := h.app.agentTurnIsTick(h.thread, tc.turn); got != tc.tick {
-				t.Fatalf("turn %d tick = %v, want %v", tc.turn, got, tc.tick)
-			}
-		})
-	}
-}
-
-// A turn a loop's wake opens says nothing: its start withdraws no
-// notification and its clean end announces no completion. A turn a
-// reminder's wake opens is the agent's ordinary turn, and does both.
-func TestOnlyALoopsWakeTurnIsSilent(t *testing.T) {
+// A turn a loop's or a watch's wake opens is the agent's ordinary turn, as
+// one a reminder's wake opens is: its start withdraws the thread's rest
+// notification and its clean end says Completed.
+func TestAWakesTurnSaysItsCompletion(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		meta   string
 		silent bool
 	}{
-		{name: "a loop's wake", meta: wakeMeta, silent: true},
+		{name: "a loop's wake", meta: wakeMeta},
 		{name: "a reminder's wake", meta: reminderWakeMeta},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newTickTurnHarness(t, "silent-"+strings.ReplaceAll(tc.name, " ", "-"))
+			h := newTurnHarness(t, "silent-"+strings.ReplaceAll(tc.name, " ", "-"))
 			rest := "thread:" + h.thread
 			h.send("user:1", "uuid-1", tc.meta)
 			h.end()
@@ -622,41 +532,6 @@ func TestOnlyALoopsWakeTurnIsSilent(t *testing.T) {
 			}
 			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
 		})
-	}
-}
-
-// What a turn took in stays for a later round of it, and goes once a later
-// turn ends and with the session.
-func TestATurnsIntakeOutlivesItsRoundsAndNotTheNextTurn(t *testing.T) {
-	t.Parallel()
-	app := newTestAppWithStore(t)
-	const thread = "intake-rounds"
-	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:3", TurnIndex: 3, Members: []string{"agent-wake:w1:3"}})
-	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:9", AwaitingTurn: true, Members: []string{"send-1"}})
-	if !app.agentTurnIsTick(thread, 3) {
-		t.Fatal("the pickup turn is not a tick")
-	}
-	app.endAgentWakeTickTurn(thread, 3)
-	if !app.agentTurnIsTick(thread, 3) {
-		t.Fatal("a later round of the pickup turn is not a tick")
-	}
-	if app.agentTurnIsTick(thread, 4) {
-		t.Fatal("the turn after the pickup, which took nothing in, is a tick")
-	}
-	app.endAgentWakeTickTurn(thread, 4)
-	if app.agentTurnIsTick(thread, 3) {
-		t.Fatal("the pickup outlived the turn after it")
-	}
-	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:5", TurnIndex: 5, Members: []string{"agent-wake:w1:5"}})
-	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:6", TurnIndex: 6, Rebind: true, ReboundFrom: 5, Members: []string{"send-2"}})
-	if app.agentTurnIsTick(thread, 5) || app.agentTurnIsTick(thread, 6) {
-		t.Fatal("a merge's rebind left the emptied turn a tick or made the person's turn one")
-	}
-	app.forgetAgentWakeTurns(thread)
-	app.agentWakes.mu.Lock()
-	defer app.agentWakes.mu.Unlock()
-	if len(app.agentWakes.intake) != 0 {
-		t.Fatalf("intake after the session ended = %v", app.agentWakes.intake)
 	}
 }
 

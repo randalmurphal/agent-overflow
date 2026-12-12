@@ -113,7 +113,6 @@ func (a *App) triageRouterConfig(st *store.Store) triage.RouterConfig {
 		CodeSpans:            a.buildPersistedCodeSpans,
 		GeneratedImages:      a.importCodexGeneratedImage,
 		PromptRoute:          a.routeWorkerPrompt,
-		QuietTurn:            a.agentTurnIsTick,
 	})
 }
 
@@ -1732,8 +1731,6 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	responseTurnIndex := placement.responseTurn
 	persistTurnIndex := placement.displayTurn
 	eagerPersist := placement.persistence == messagePersistQuiet
-	allWakes := flushGroupIsAgentWakes(members)
-	a.noteAgentWakeDispatch(threadID, allWakes, !placement.joinsActiveTurn)
 
 	// Mint the queued message's wire id for Claude-family sessions, like
 	// app_send.go does for direct sends: Claude honors a client-supplied
@@ -2015,7 +2012,6 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				return nil, eagerPersist, requeue, "", unclaim(allocErr)
 			}
 			responseTurnIndex = fallback.responseTurn
-			a.noteAgentWakeDispatch(threadID, allWakes, true)
 			freshFlushItemID, allocErr := a.userMessageItemID(threadID, joined.sendID, responseTurnIndex, messageFlushFallback)
 			if allocErr != nil {
 				a.persistFlushDispatchError(threadID, responseTurnIndex, allocErr)

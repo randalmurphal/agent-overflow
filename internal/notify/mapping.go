@@ -214,10 +214,10 @@ type TurnRest struct {
 	// an abort carries no error and a failure is not something anyone asked
 	// for.
 	Aborted bool
-	// QuietTick is a turn only a loop or watch started that ended cleanly
-	// (triage.TurnCompletedEvent.Quiet). A routine tick finishing is not
+	// Quiet is a posts turn that its agent ended showing nothing, and that
+	// ended cleanly (triage.TurnCompletedEvent.Quiet). Nothing it did is
 	// news, and one that failed is never quiet.
-	QuietTick bool
+	Quiet bool
 }
 
 // ProviderExit is the provider process dying under a thread — the
@@ -234,10 +234,6 @@ type ProviderExit struct {
 // asks retraction to cover.
 type ThreadResumed struct {
 	ThreadID string
-	// Tick is a tick's turn starting: one only loop and watch wakes
-	// started. It retracts nothing: a routine tick neither raises a
-	// notification nor takes away one the user has not read.
-	Tick bool
 }
 
 // AttentionRaised is an agent raising its thread's attention flag. It says
@@ -433,7 +429,7 @@ func providerAuthNotificationID(providerName string) string {
 
 // MapTurnRest maps a settled turn. Reports false when the moment is not the
 // user's to hear about: a subagent's round, an owned worker's turn, an abort
-// they performed, or a turn that ended cleanly as a quiet tick or while a
+// they performed, or a turn that ended cleanly as a quiet turn or while a
 // flag is pending, whose notification already asks for the user. A failure
 // is said beside that one.
 func MapTurnRest(rest TurnRest) (Notification, bool) {
@@ -443,7 +439,7 @@ func MapTurnRest(rest TurnRest) (Notification, bool) {
 	switch {
 	case rest.Failed:
 		return threadNotification(KindError, rest.Thread, "Failed. Open the thread to see why."), true
-	case rest.Thread.Attention != "" || rest.QuietTick:
+	case rest.Thread.Attention != "" || rest.Quiet:
 		return Notification{}, false
 	}
 	return threadNotification(KindTurnComplete, rest.Thread, "Completed"), true
@@ -556,7 +552,7 @@ func MapWatchRecovered(recovered WatchRecovered) (Notification, bool) {
 // turn completions has no rest notification of this shape to withdraw, and a
 // user who silenced errors keeps the gate they asked for either way.
 func MapThreadResumed(resumed ThreadResumed) (Notification, bool) {
-	if resumed.ThreadID == "" || resumed.Tick {
+	if resumed.ThreadID == "" {
 		return Notification{}, false
 	}
 	return Notification{Send: Send{

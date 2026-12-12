@@ -533,8 +533,8 @@ export function applyTurnCompleted(evt: TurnCompletedEvent, sequence?: number): 
   // session_died) is a sidebar-bump boundary. The backend marks
   // nested/internal completions with countsAsActivity=false so subagent
   // turns update live turn state without changing read/sidebar state. A
-  // quiet tick keeps the thread where it was: its row, sent just before
-  // this event, already read past the completion.
+  // quiet posts turn keeps the thread where it was: its row, sent just
+  // before this event, already read past the completion.
   if (evt.countsAsActivity !== false && Number.isFinite(evt.completedAt) && !evt.quiet) {
     syncThreadActivity(evt.threadId, evt.completedAt);
   }

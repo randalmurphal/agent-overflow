@@ -380,14 +380,14 @@ func TestSampleInterrupt_UnconfirmedSteerIsNotAWaitingSend(t *testing.T) {
 	}
 }
 
-// A Stop that lands while a tick (a loop or watch wake) waits for its
-// turn is held for that turn as a person's send's is: the turn ending
-// interrupted gets one stop row. The interrupted tick is the user's to
-// read, not quiet, and its delivery is reported once, into its own turn.
-func TestMarkInterrupt_WaitingTickIsStoppedOnceAndNotQuiet(t *testing.T) {
-	const uuid = "uuid-tick-1"
+// A Stop that lands while a loop's or watch's wake waits for its turn is
+// held for that turn as a person's send's is: the turn ending interrupted
+// gets one stop row. The interrupted turn is the user's to read, not quiet,
+// and its delivery is reported once, into its own turn.
+func TestMarkInterrupt_WaitingWakeIsStoppedOnceAndNotQuiet(t *testing.T) {
+	const uuid = "uuid-wake-1"
 	var delivered []SendDelivery
-	router, st, emissions, _ := quietTurnRouter(t, true, RouterConfig{SendDelivered: func(_ string, d SendDelivery) {
+	router, st, emissions, _ := quietTurnRouter(t, false, RouterConfig{SendDelivered: func(_ string, d SendDelivery) {
 		if !d.AwaitingTurn {
 			delivered = append(delivered, d)
 		}
@@ -403,7 +403,7 @@ func TestMarkInterrupt_WaitingTickIsStoppedOnceAndNotQuiet(t *testing.T) {
 		ID: "user:1", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user",
 		Status: "completed", Summary: "sent", CreatedAt: now, UpdatedAt: now,
 	}, nil); err != nil {
-		t.Fatalf("persist tick row: %v", err)
+		t.Fatalf("persist wake row: %v", err)
 	}
 	router.RegisterPendingSendWithExpectation("t1", "user:1", 1, PendingSendExpectation{ProviderItemID: uuid, Members: []string{"agent-wake:w1:1"}})
 
@@ -431,7 +431,7 @@ func TestMarkInterrupt_WaitingTickIsStoppedOnceAndNotQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if thread.LastReadAt == nil || before.LastReadAt == nil || *thread.LastReadAt != *before.LastReadAt {
-		t.Fatalf("last_read_at = %v, want it left at %v: the stopped tick is the user's to read", thread.LastReadAt, before.LastReadAt)
+		t.Fatalf("last_read_at = %v, want it left at %v: the stopped turn is the user's to read", thread.LastReadAt, before.LastReadAt)
 	}
 }
 

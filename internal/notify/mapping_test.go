@@ -46,9 +46,9 @@ func TestEveryKindMapsFromItsMoment(t *testing.T) {
 			route: Target{Kind: "thread", ThreadID: threadID},
 		},
 		{
-			name: "a routine tick that failed still reports the failure",
+			name: "a quiet turn that failed still reports the failure",
 			got: func() (Notification, bool) {
-				return MapTurnRest(TurnRest{Thread: thread(), TopLevel: true, Failed: true, QuietTick: true})
+				return MapTurnRest(TurnRest{Thread: thread(), TopLevel: true, Failed: true, Quiet: true})
 			},
 			kind: KindError, id: "thread:" + threadID,
 			title: "Fix the parser", body: "Failed. Open the thread to see why.",
@@ -481,9 +481,9 @@ func TestMomentsThatMustNotNotify(t *testing.T) {
 			},
 		},
 		{
-			name: "a routine loop or watch tick finishing is not news",
+			name: "a posts turn its agent ended quiet is not news",
 			got: func() (Notification, bool) {
-				return MapTurnRest(TurnRest{Thread: thread(), TopLevel: true, QuietTick: true})
+				return MapTurnRest(TurnRest{Thread: thread(), TopLevel: true, Quiet: true})
 			},
 		},
 		{
@@ -503,12 +503,6 @@ func TestMomentsThatMustNotNotify(t *testing.T) {
 			},
 		},
 		{
-			name: "a routine tick starting takes away nothing the user has not read",
-			got: func() (Notification, bool) {
-				return MapThreadResumed(ThreadResumed{ThreadID: threadID, Tick: true})
-			},
-		},
-		{
 			name: "a turn ending cleanly under a pending flag says nothing beside it",
 			got: func() (Notification, bool) {
 				flagged := thread()
@@ -517,11 +511,11 @@ func TestMomentsThatMustNotNotify(t *testing.T) {
 			},
 		},
 		{
-			name: "a quiet tick ending under a pending flag says nothing",
+			name: "a quiet turn ending under a pending flag says nothing",
 			got: func() (Notification, bool) {
 				flagged := thread()
 				flagged.Attention = "review"
-				return MapTurnRest(TurnRest{Thread: flagged, TopLevel: true, QuietTick: true})
+				return MapTurnRest(TurnRest{Thread: flagged, TopLevel: true, Quiet: true})
 			},
 		},
 		{

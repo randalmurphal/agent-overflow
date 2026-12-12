@@ -10,12 +10,10 @@ import (
 
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
-	"agent-overflow/internal/usermessage"
 )
 
 // Loops (thread_remind with every_seconds) and thread_watch: a thread's own
@@ -57,14 +55,6 @@ type agentWakeState struct {
 	// slots bounds the interval runs that execute at once. Built on first
 	// use.
 	slots chan struct{}
-	// ticks marks the threads whose current turn only wakes started (see
-	// noteAgentWakeDispatch).
-	ticks map[string]bool
-	// intake is, per thread and turn, every message the provider delivered
-	// into that turn, by its row, and whether only wakes are in it
-	// (noteAgentTurnIntake). It holds the turns from the last one that
-	// ended on.
-	intake map[string]map[int]map[string]bool
 	// failures is each watch's failure episode (app_agent_watch_failure.go).
 	failures agentWatchFailures
 }
@@ -331,179 +321,8 @@ func (a *App) cancelAgentWakesForThread(threadID, outcome string) error {
 	return nil
 }
 
-// noteAgentWakeDispatch records whether the turn a flush dispatch starts is a
-// tick: one only loop and watch wakes started. It decides only whether that
-// turn's start retracts a notification when no delivery has named what the
-// turn took in yet (agentWakeTickStarted); whether its end is quiet is read
-// from its deliveries (agentTurnIsTick). A dispatch into a running turn
-// starts nothing, but a person's message joining a tick makes the turn
-// theirs.
-func (a *App) noteAgentWakeDispatch(threadID string, allWakes, newTurn bool) {
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	switch {
-	case newTurn && allWakes:
-		if a.agentWakes.ticks == nil {
-			a.agentWakes.ticks = make(map[string]bool)
-		}
-		a.agentWakes.ticks[threadID] = true
-	case newTurn || !allWakes:
-		delete(a.agentWakes.ticks, threadID)
-	}
-}
-
-// onSendDelivered is triage's send-delivered hook: the delivery is what a
-// turn took in (noteAgentTurnIntake) and binds the requests it carries
-// (bindDeliveredRequests).
+// onSendDelivered is triage's send-delivered hook: the delivery binds the
+// requests it carries (bindDeliveredRequests).
 func (a *App) onSendDelivered(threadID string, delivery triage.SendDelivery) {
-	a.noteAgentTurnIntake(threadID, delivery)
 	a.bindDeliveredRequests(threadID, delivery)
-}
-
-// noteAgentTurnIntake records a message the provider delivered into a turn:
-// a turn is a tick when it took messages in and only wakes are in them,
-// whichever turn their rows show in. A message taken in before its turn
-// opened is recorded when that turn opens and reports it again. A merge
-// that emptied a turn moves what it took in to the turn that ran the merged
-// message.
-func (a *App) noteAgentTurnIntake(threadID string, delivery triage.SendDelivery) {
-	if delivery.AwaitingTurn {
-		return
-	}
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	if a.agentWakes.intake == nil {
-		a.agentWakes.intake = make(map[string]map[int]map[string]bool)
-	}
-	turns := a.agentWakes.intake[threadID]
-	if turns == nil {
-		turns = make(map[int]map[string]bool)
-		a.agentWakes.intake[threadID] = turns
-	}
-	if delivery.Rebind {
-		delete(turns, delivery.ReboundFrom)
-	}
-	messages := turns[delivery.TurnIndex]
-	if messages == nil {
-		messages = make(map[string]bool)
-		turns[delivery.TurnIndex] = messages
-	}
-	tick := usermessage.AllTicks(delivery.Members)
-	if prior, ok := messages[delivery.UserItemID]; ok {
-		tick = tick && prior
-	}
-	messages[delivery.UserItemID] = tick
-}
-
-// turnTookOnlyWakesLocked reports what turnIndex took in: whether it took
-// anything, and whether only wakes are in it. Caller holds agentWakes.mu.
-func (a *App) turnTookOnlyWakesLocked(threadID string, turnIndex int) (took, tick bool) {
-	messages := a.agentWakes.intake[threadID][turnIndex]
-	if len(messages) == 0 {
-		return false, false
-	}
-	for _, wakes := range messages {
-		if !wakes {
-			return true, false
-		}
-	}
-	return true, true
-}
-
-// tapAgentWakeTurns keeps the marks that say which of a thread's turns are
-// ticks, from the turn starts and ends on the emit funnel. runEmitTaps runs
-// it before the notification tap, which reads a start's mark
-// (agentWakeTickStarted).
-func (a *App) tapAgentWakeTurns(evt eventchan.Event) {
-	switch evt.Name() {
-	case eventchan.ProviderTurnStarted:
-		if event, ok := evt.Data().(triage.TurnStartedEvent); ok {
-			a.noteAgentWakeTurnStart(event.ThreadID, event.TurnIndex)
-		}
-	case eventchan.ProviderTurnCompleted:
-		// CountsAsActivity is a top-level turn's end, not a subagent's.
-		if event, ok := evt.Data().(triage.TurnCompletedEvent); ok && event.CountsAsActivity {
-			a.endAgentWakeTickTurn(event.ThreadID, event.TurnIndex)
-		}
-	}
-}
-
-// agentWakeTickStarted reports whether the turn threadID started last is a
-// tick, by the mark its start left (noteAgentWakeTurnStart).
-func (a *App) agentWakeTickStarted(threadID string) bool {
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	return a.agentWakes.ticks[threadID]
-}
-
-// noteAgentWakeTurnStart marks a starting turn by what it took in, when its
-// deliveries came before its start (a message Claude `started` before the
-// turn's init): a tick when only wakes are in them. A turn that has taken
-// nothing in yet keeps the mark its dispatch left (noteAgentWakeDispatch).
-func (a *App) noteAgentWakeTurnStart(threadID string, turnIndex int) {
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	took, tick := a.turnTookOnlyWakesLocked(threadID, turnIndex)
-	switch {
-	case !took:
-	case tick:
-		if a.agentWakes.ticks == nil {
-			a.agentWakes.ticks = make(map[string]bool)
-		}
-		a.agentWakes.ticks[threadID] = true
-	default:
-		delete(a.agentWakes.ticks, threadID)
-	}
-}
-
-// endAgentWakeTickTurn runs when a top-level turn ends. It forgets the
-// thread's tick mark, so a turn the provider starts on its own is not one,
-// and what earlier turns took in. What this turn took in stays for a later
-// round of it (agentTurnIsTick), until a later turn ends.
-func (a *App) endAgentWakeTickTurn(threadID string, turnIndex int) {
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	delete(a.agentWakes.ticks, threadID)
-	turns := a.agentWakes.intake[threadID]
-	for turn := range turns {
-		if turn < turnIndex {
-			delete(turns, turn)
-		}
-	}
-	if len(turns) == 0 {
-		delete(a.agentWakes.intake, threadID)
-	}
-}
-
-// agentTurnIsTick reports whether a top-level turn is a tick, which nobody
-// needs to read when it ends cleanly (triage.RouterConfig.QuietTurn): it
-// took messages in and every one is a loop or watch wake. A turn that took
-// nothing in is the provider's own (a background task's notification, a
-// scheduled wakeup) and is never one; a person's message in it makes it
-// theirs.
-func (a *App) agentTurnIsTick(threadID string, turnIndex int) bool {
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	_, tick := a.turnTookOnlyWakesLocked(threadID, turnIndex)
-	return tick
-}
-
-// forgetAgentWakeTurns drops a thread's turn marks when its session ends:
-// the next session's turns are its own.
-func (a *App) forgetAgentWakeTurns(threadID string) {
-	a.agentWakes.mu.Lock()
-	defer a.agentWakes.mu.Unlock()
-	delete(a.agentWakes.ticks, threadID)
-	delete(a.agentWakes.intake, threadID)
-}
-
-// flushGroupIsAgentWakes reports whether every message of a dispatch is a
-// loop or watch wake.
-func flushGroupIsAgentWakes(members []flushMember) bool {
-	for _, member := range members {
-		if !usermessage.IsTickSendID(member.payload.SendID) {
-			return false
-		}
-	}
-	return len(members) > 0
 }

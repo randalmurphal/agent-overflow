@@ -10,45 +10,24 @@ import (
 	"agent-overflow/internal/triage"
 )
 
-// tickTurnStarted emits the start of turn 2 of the mapping fixture's thread
-// after recording that the turn took in only a loop's wake.
-func tickTurnStarted(a *App) func() {
-	return func() {
-		a.noteAgentTurnIntake(mappingThreadID, triage.SendDelivery{
-			UserItemID: "user:2", TurnIndex: 2, Members: []string{"agent-wake:w1:2"},
-		})
-		a.emit(triage.TurnStartedChannel.With(triage.TurnStartedEvent{
-			ThreadID: mappingThreadID, TurnID: "turn-2", TurnIndex: 2,
-		}))
-	}
-}
-
-// The tick mark a turn start leaves is written before the notification tap
-// reads it: a tick's start does not withdraw the rest notification the
-// thread's last turn presented, as a person's turn's start does.
-func TestATicksStartIsMarkedBeforeItsNotificationIsMapped(t *testing.T) {
-	t.Parallel()
-	app, recorder := newNotificationMappingApp(t)
-	sends := settled(t, app, recorder, turnCompleted(app, false), tickTurnStarted(app))
-	if len(sends) != 1 || sends[0].Retract {
-		t.Fatalf("sends = %#v, want only the rest notification: a tick's start withdraws nothing", sends)
-	}
-}
-
 // Every tap has run by the time the event is published: a reader of the
 // published frame finds what the taps recorded from it.
 func TestTheEmitTapsRunBeforeTheEventIsPublished(t *testing.T) {
 	t.Parallel()
 	app, _ := newNotificationMappingApp(t)
-	var tickAtPublish, published bool
+	c := &app.mergedPRs
+	c.waitingIdle.Store(true)
+	var actedAtPublish, published bool
 	app.setTestEmitHook(func(name string, _ any) {
-		if name == string(eventchan.ProviderTurnStarted) {
-			published, tickAtPublish = true, app.agentWakeTickStarted(mappingThreadID)
+		if name == string(eventchan.ProviderTurnCompleted) {
+			c.mu.Lock()
+			published, actedAtPublish = true, c.act
+			c.mu.Unlock()
 		}
 	})
-	tickTurnStarted(app)()
-	if !published || !tickAtPublish {
-		t.Fatalf("published = %v, tick marked at publish = %v; want the mark written first", published, tickAtPublish)
+	app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{ThreadID: mappingThreadID, TurnID: "turn-1", CountsAsActivity: true}))
+	if !published || !actedAtPublish {
+		t.Fatalf("published = %v, cleanup woken at publish = %v; want the tap run first", published, actedAtPublish)
 	}
 }
 

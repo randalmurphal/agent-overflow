@@ -52,8 +52,8 @@ type TurnCompletedEvent struct {
 	ErrorMessage       string          `json:"errorMessage,omitempty"`
 	Aborted            bool            `json:"aborted,omitempty"`
 	CountsAsActivity   bool            `json:"countsAsActivity"`
-	// Quiet is a top-level turn nobody needs to read, a tick that ended
-	// cleanly (Router.turnIsQuiet): it is not the thread's activity, and a
+	// Quiet is a top-level turn nobody needs to read, a posts turn that
+	// ended quiet and cleanly (Router.turnIsQuiet): it is not the thread's activity, and a
 	// read thread stays read past it. The thread row announced before this
 	// event carries the read marker it kept.
 	Quiet bool `json:"quiet,omitempty"`

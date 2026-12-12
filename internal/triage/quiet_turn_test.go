@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,14 +15,18 @@ import (
 	"agent-overflow/internal/usermessage"
 )
 
-// quietTurnRouter is a router with cfg's dependencies whose classifier
-// names every top-level turn of t1 quiet when quiet is set, and a thread
-// t1 read up to now.
+// quietTurnRouter is a router with cfg's dependencies and a thread t1 read
+// up to now, whose session "s" is a posts session when quiet is set: its
+// main agent then ends every turn runTurn runs with thread_quiet. Any other
+// session's turns are never quiet.
 func quietTurnRouter(t *testing.T, quiet bool, cfg RouterConfig) (*Router, *store.Store, *emissionLog, int64) {
 	t.Helper()
-	cfg.QuietTurn = func(threadID string, _ int) bool { return quiet && threadID == "t1" }
 	router, st, emissions := newTestRouterWith(t, storetest.Clone(t), cfg)
 	createTestThread(t, st, "t1")
+	router.MarkThreadActive("t1", "s")
+	if quiet {
+		router.AdmitPostsSession("t1", "s")
+	}
 	if _, _, _, err := st.MarkThreadReadNow(context.Background(), "t1"); err != nil {
 		t.Fatalf("mark t1 read: %v", err)
 	}
@@ -34,12 +39,20 @@ func quietTurnRouter(t *testing.T, quiet bool, cfg RouterConfig) (*Router, *stor
 
 func millis(at int64) time.Time { return time.UnixMilli(at) }
 
+// runTurn runs one turn of t1's session "s"; a posts session's main agent
+// ends it with thread_quiet before it completes.
 func runTurn(t *testing.T, router *Router, startAt, completeAt int64, meta provider.TurnCompleteMeta) {
 	t.Helper()
-	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0, Timestamp: millis(startAt)}); err != nil {
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", SessionToken: "s", TurnIndex: 0, Timestamp: millis(startAt)}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
-	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", TurnComplete: meta, Timestamp: millis(completeAt)}); err != nil {
+	router.mu.Lock()
+	posts := router.state("t1").postsSession
+	router.mu.Unlock()
+	if posts {
+		quietAs(t, router, "toolu_quiet_"+strconv.FormatInt(startAt, 10))
+	}
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s", TurnComplete: meta, Timestamp: millis(completeAt)}); err != nil {
 		t.Fatalf("turn complete: %v", err)
 	}
 }
@@ -52,9 +65,9 @@ func completedEvents(emissions *emissionLog) []TurnCompletedEvent {
 	return out
 }
 
-// A tick that ends cleanly leaves the thread where it was in the sidebar
-// and read past its completion, announces the row before the event, and
-// the event says it was quiet.
+// A posts turn that ends quiet and cleanly leaves the thread where it was
+// in the sidebar and read past its completion, announces the row before
+// the event, and the event says it was quiet.
 func TestQuietTurnKeepsAReadThreadReadAndInPlace(t *testing.T) {
 	router, st, emissions, updatedAt := quietTurnRouter(t, true, RouterConfig{})
 	completeAt := time.Now().UnixMilli() + 10_000
@@ -87,8 +100,9 @@ func TestQuietTurnKeepsAReadThreadReadAndInPlace(t *testing.T) {
 	}
 }
 
-// A turn the classifier does not name, and a tick that failed, are the
-// user's: the thread moves up and is owed a read.
+// A turn of a session that is not a posts session, whoever started it,
+// and a quiet posts turn that failed, are the user's: the thread moves up
+// and is owed a read.
 func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -96,10 +110,10 @@ func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 		meta     *provider.WireTurnCompleteMeta
 		quietOut bool
 	}{
-		{name: "not a tick", quiet: false, meta: normalTurnCompleteMeta()},
-		{name: "a tick that failed", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "error_during_execution", ErrorMessage: "boom"}},
-		{name: "a tick that was interrupted", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "end_turn", Aborted: true}},
-		{name: "a tick whose result carried an error", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "end_turn", ErrorMessage: "boom"}},
+		{name: "a turn of a session that is not a posts session", quiet: false, meta: normalTurnCompleteMeta()},
+		{name: "a quiet turn that failed", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "error_during_execution", ErrorMessage: "boom"}},
+		{name: "a quiet turn that was interrupted", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "end_turn", Aborted: true}},
+		{name: "a quiet turn whose result carried an error", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "end_turn", ErrorMessage: "boom"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, st, emissions, _ := quietTurnRouter(t, tc.quiet, RouterConfig{})
@@ -129,52 +143,17 @@ func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 	}
 }
 
-// A tick the model continues after a soft close (a ToolSearch or
-// ExitPlanMode resume) is one turn with a later round: the round advances
-// the turn's completion and keeps the thread read past it.
-func TestQuietTurnLaterRoundStaysRead(t *testing.T) {
-	router, st, emissions, updatedAt := quietTurnRouter(t, true, RouterConfig{})
-	first := time.Now().UnixMilli() + 10_000
-	runTurn(t, router, first-1_000, first, &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
-	second := first + 5_000
-	resume := parentContentBlockStart("t1", "text")
-	resume.Timestamp = millis(second - 1_000)
-	if err := router.Handle(resume); err != nil {
-		t.Fatalf("continuation: %v", err)
-	}
-	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", TurnComplete: normalTurnCompleteMeta(), Timestamp: millis(second)}); err != nil {
-		t.Fatalf("second complete: %v", err)
-	}
-
-	thread, err := st.GetThread("t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if thread.LatestTurnCompletedAt == nil || *thread.LatestTurnCompletedAt != second {
-		t.Fatalf("latest completion = %v, want the second round's %d", thread.LatestTurnCompletedAt, second)
-	}
-	if thread.LastReadAt == nil || *thread.LastReadAt != second {
-		t.Errorf("last_read_at = %v, want %d", thread.LastReadAt, second)
-	}
-	if thread.UpdatedAt != updatedAt {
-		t.Errorf("updated_at = %d, want %d", thread.UpdatedAt, updatedAt)
-	}
-	events := completedEvents(emissions)
-	if len(events) != 2 || !events[0].Quiet || !events[1].Quiet || events[1].TurnIndex != 0 {
-		t.Errorf("turn_completed = %+v, want both rounds of turn 0 quiet", events)
-	}
-}
-
-// A loop's or watch's wake row is not activity when it is persisted, and a
-// person's message joined to one, or a reminder's wake, is.
-func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
+// A top-level user row is the thread's activity when it is persisted,
+// whoever wrote it: a loop's or watch's wake, a person's message joined to
+// one, an outside send, or a reminder's wake.
+func TestAWakesUserTextBumpsThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		meta  string
 		bumps bool
 	}{
-		{name: "a wake", meta: `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`},
-		{name: "wakes joined", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","agent-wake:w2:1"],"origin":"agent-wake"}`},
+		{name: "a wake", meta: `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`, bumps: true},
+		{name: "wakes joined", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","agent-wake:w2:1"],"origin":"agent-wake"}`, bumps: true},
 		{name: "a person's message joined to a wake", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`, bumps: true},
 		{name: "an outside send", meta: `{"sendId":"agent-send:s1","origin":"agent-wake"}`, bumps: true},
 		{name: "a reminder's wake", meta: `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`, bumps: true},
@@ -201,19 +180,19 @@ func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
 	}
 }
 
-// A queued wake the provider confirms is stamped with the echo's provider id
-// without becoming the thread's activity; a person's queued message or a
-// reminder's wake confirmed the same way is activity, stamped at the echo's
-// time in the thread row and in its activity patch. The row is persisted in
+// A queued message the provider confirms is stamped with the echo's
+// provider id and is the thread's activity, stamped at the echo's time in
+// the thread row and in its activity patch: a loop's wake, a person's
+// message, and a reminder's wake alike. The row is persisted in
 // turn 3 with turn 4 reserved for the response; this checks the confirmation
 // stamp and the activity, not where the row is placed.
-func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
+func TestAWakeConfirmedFromTheQueueBumpsThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		sendID string
 		bumps  bool
 	}{
-		{name: "a loop's wake", sendID: "agent-wake:w1:1"},
+		{name: "a loop's wake", sendID: "agent-wake:w1:1", bumps: true},
 		{name: "a person's message", sendID: "send-1", bumps: true},
 		{name: "a reminder's wake", sendID: "thread-wake:tok-1", bumps: true},
 	} {
@@ -266,8 +245,8 @@ func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 	}
 }
 
-// A tick that failed is the user's to read even when a later round of it
-// ends cleanly: the later round does not read the failure for them.
+// A quiet turn that failed is the user's to read even when a later round
+// of it ends cleanly: the later round does not read the failure for them.
 func TestQuietLaterRoundLeavesAnEarlierFailureUnread(t *testing.T) {
 	router, st, emissions, _ := quietTurnRouter(t, true, RouterConfig{})
 	before, err := st.GetThread("t1")
@@ -303,7 +282,7 @@ func TestQuietLaterRoundLeavesAnEarlierFailureUnread(t *testing.T) {
 	}
 	for _, event := range events {
 		if event.Quiet {
-			t.Errorf("turn_completed = %+v, want no round of a failed tick quiet", event)
+			t.Errorf("turn_completed = %+v, want no round of a failed turn quiet", event)
 		}
 	}
 }
