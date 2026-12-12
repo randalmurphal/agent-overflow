@@ -1255,6 +1255,11 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			releaseSettle()
 			a.noteFlushDispatchGroupSettled(threadID, back)
 			a.emitQueueStateChanged(threadID)
+			if errors.Is(err, errFlushSessionMustMove) {
+				// The turn the batch was to join has ended, so no boundary
+				// will drain it: it goes out again now, after the move.
+				a.triageRouter().FlushQueuedItems(threadID)
+			}
 			return
 		}
 		if !flushedEmitted {
@@ -1531,6 +1536,11 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 	}
 	return strings.Join(ids, " ")
 }
+
+// errFlushSessionMustMove is a flush whose turn ended before the steer and
+// whose session runs on the other kind of agy process than the thread's
+// access asks for: the fresh prompt waits for the session to move.
+var errFlushSessionMustMove = errors.New("the running turn ended and the agy session must move for the thread's access before a fresh prompt")
 
 // dispatchFlushGroup dispatches one group as a single provider message. On
 // error the returned requeue value is the group to re-register in order:
@@ -1958,6 +1968,13 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			(sess.ACP != nil && errors.Is(dispatchErr, acp.ErrNoActiveTurn))
 		if isNoActiveTurn {
 			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
+			// A fresh prompt runs with the thread's access. An agy session
+			// kept on the other kind of process for the turn that just ended
+			// must move first, which the next dispatch does
+			// (moveAgySessionForAccessLocked); the batch goes back for it.
+			if sess.ACP != nil && agyReadOnlyCrossing(sess.Provider, sess.LaunchOptions.RuntimeMode, provider.NormalizeRuntimeMode(thread.RuntimeMode)) {
+				return nil, eagerPersist, requeue, "", unclaim(errFlushSessionMustMove)
+			}
 			fallback, allocErr := a.resolveUserMessagePlacement(thread, messageFlushFallback)
 			if allocErr != nil {
 				return nil, eagerPersist, requeue, "", unclaim(allocErr)
@@ -2124,6 +2141,9 @@ func (a *App) dispatchFlushToProvider(threadID string, sess session, content str
 	if sess.Codex != nil {
 		return sess.Codex.Steer(sendCtx, content, opts)
 	}
+	if hook := a.flushSteerForTest; hook != nil {
+		hook(threadID)
+	}
 	if sess.ACP != nil {
 		return sess.ACP.Steer(sendCtx, content, opts)
 	}
@@ -2165,9 +2185,16 @@ func (a *App) persistFlushDispatchError(threadID string, turnIndex int, dispatch
 // `--connect` peers, additional webviews) that may be observing the
 // same thread.
 //
+// A queued message runs in the thread's runtime mode, so an override is
+// refused rather than judged and dropped: a mode change is
+// UpdateThreadRuntimeMode, or a send that carries it.
+//
 //ao:scope threads:operate
 func (a *App) RegisterQueueItem(ctx context.Context, threadID string, message string, opts SendMessageOptions) (RegisteredQueueItem, error) {
-	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
+	if strings.TrimSpace(opts.RuntimeMode) != "" {
+		return RegisteredQueueItem{}, errors.New("register queue item: a queued message runs in the thread's runtime mode; change the mode before queueing")
+	}
+	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
 		return RegisteredQueueItem{}, err
 	}
 	if err := refusePRDraftSource(opts); err != nil {

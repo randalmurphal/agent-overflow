@@ -948,6 +948,9 @@ func (a *App) spawnProviderSession(
 			sessCfg.AccessGuard = acp.AccessGuard{
 				Refuses: func(name string) bool { return !agy.ReadOnlyVerdictFor(name).Allow },
 				Denied:  agy.ReadOnlyGateDenied,
+				// Bound to this process, not to the thread's registry entry,
+				// which a Stop or reconnect may already have taken.
+				Breached: func() { a.retireBreachedAgyProcess(threadID, conn) },
 			}
 		}
 		// The session's memory route goes once the session closes, after the

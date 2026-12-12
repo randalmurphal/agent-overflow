@@ -618,6 +618,19 @@ func (a *App) sendMessageLocked(
 		}
 	}()
 
+	// Before placement, so a queued message runs in the mode its caller was
+	// authorized for (requireAutonomyForThread judges the override): the
+	// queue dispatches under the thread's mode. A change into read-only that
+	// stops an agy turn leaves the thread idle, and the message goes direct.
+	if prepared.hasRuntimeMode {
+		if err := a.applyRuntimeModeLocked(threadID, prepared.runtimeMode); err != nil {
+			return store.Item{}, fmt.Errorf("send message: runtime mode: %w", err)
+		}
+		if thread, err = a.store.GetThread(threadID); err != nil {
+			return store.Item{}, fmt.Errorf("send message: load thread: %w", err)
+		}
+	}
+
 	intent := messageDirect
 	switch opts.Admission {
 	case admitQueueing:
@@ -655,12 +668,6 @@ func (a *App) sendMessageLocked(
 			onDurable:              opts.onDurable,
 		})
 		return store.Item{}, err
-	}
-
-	if prepared.hasRuntimeMode {
-		if err := a.applyRuntimeModeLocked(threadID, prepared.runtimeMode); err != nil {
-			return store.Item{}, fmt.Errorf("send message: runtime mode: %w", err)
-		}
 	}
 
 	thread, err = a.store.GetThread(threadID)

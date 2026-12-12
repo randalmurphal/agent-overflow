@@ -9,10 +9,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
@@ -39,9 +43,11 @@ type readOnlyAgyFixture struct {
 // is "fail" and a blank session id when it is "blank"; no answer to a prompt
 // that says "please hang", or "please steer" on a read-only process, until a
 // session/cancel ends it; an answer to "please wait" once release exists;
-// and, for a prompt that says "please breach",
+// for a prompt that says "please breach",
 // "please fail" or "please deny", a write_file call agy ends as completed,
-// as failed for another reason, or as failed with the gate's denial.
+// as failed for another reason, or as failed with the gate's denial; and,
+// for "please ask", a read_file permission request (id 9001) offering only
+// allow_always and reject_once, the turn ending once AO answers it.
 func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) string {
 	t.Helper()
 	payload, err := os.ReadFile(writeSharedPoolAgyBinary(t, wireLog) + ".payload")
@@ -98,6 +104,17 @@ func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) stri
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply from %s"}}}}\n' "$sid" "$sid"
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
     ) &
+  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please ask'; then
+    sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
+    printf '{"jsonrpc":"2.0","id":9001,"method":"session/request_permission","params":{"sessionId":"%s","toolCall":{"toolCallId":"call-ask","name":"read_file","title":"File x","kind":"read","status":"pending"},"options":[{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}\n' "$sid"
+    while IFS= read -r resp; do
+      printf '%s %s\n' "$$" "$resp" >> "$LOG_FILE"
+      if /bin/echo "$resp" | /usr/bin/grep -q '"id":9001'; then break; fi
+      rid=$(/bin/echo "$resp" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
+      if [ -n "$rid" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$rid"; fi
+    done
+    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply from %s"}}}}\n' "$sid" "$sid"
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
 ` + writeCall("please breach", "completed", "") +
 		writeCall("please fail", "failed", "open /w/x.txt: permission denied") +
 		writeCall("please deny", "failed", "tool call denied by pre-tool hook: "+agy.ReadOnlyVerdictFor("write_file").Reason)
@@ -453,8 +470,11 @@ func TestAgyChangeOutOfReadOnlyWaitsForTheRestart(t *testing.T) {
 }
 
 // A call agy reports completed although the read-only policy refuses it:
-// the thread says so, its session stops, the next message starts on a new
-// process, and another read-only session on the same process runs on.
+// the thread says so, and the process's guard is not trusted again. The pool
+// hands the process to no new session, and every session on it stops: the
+// reporting thread's and a sibling read-only thread's, which says why. A
+// read-only session on another process and an unrestricted session run on.
+// The next message starts on a new process.
 func TestAgyAccessBreachRetiresTheProcess(t *testing.T) {
 	t.Parallel()
 	f := newReadOnlyAgyFixture(t, "")
@@ -464,34 +484,75 @@ func TestAgyAccessBreachRetiresTheProcess(t *testing.T) {
 	if err := f.app.startSessionTakingLock(context.Background(), sibling); err != nil {
 		t.Fatal(err)
 	}
-	siblingToken := f.liveToken(sibling)
-	if sess, _ := f.app.sessionManager().get(sibling); sess.ACP.PID() == 0 || f.launches(t)[first] == "" {
-		t.Fatal("no shared read-only process")
+	breached, _ := f.app.sessionManager().get(threadID)
+	if sess, _ := f.app.sessionManager().get(sibling); sess.Conn != breached.Conn || !f.gated(t, first) {
+		t.Fatal("the sibling does not share the reporting thread's read-only process")
 	}
+	// A second read-only process: the first takes no new session once drained.
+	f.app.sessionRuntime.Connections().DrainConn(breached.Conn)
+	elsewhere := f.thread(t, provider.RuntimeReadOnly)
+	if err := f.app.startSessionTakingLock(context.Background(), elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	unrestricted := f.thread(t, provider.RuntimeFullAccess)
+	if err := f.app.startSessionTakingLock(context.Background(), unrestricted); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := f.app.sessionManager().get(elsewhere)
+	if other.Conn == breached.Conn || !f.gated(t, strconv.Itoa(other.ACP.PID())) {
+		t.Fatal("no second read-only process")
+	}
+	elsewhereToken, unrestrictedToken := f.liveToken(elsewhere), f.liveToken(unrestricted)
 
 	opts := pageSendOptions(uuid.NewString())
 	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please breach", opts); err != nil {
 		t.Fatal(err)
 	}
-	waitfor.Until(t, "the breach row", func() bool {
-		items, err := f.app.store.ListItems(threadID)
-		if err != nil {
-			return false
-		}
-		for _, item := range items {
-			if strings.Contains(item.Summary, "read-only guard did not stop it") && strings.Contains(item.Summary, "write_file on /w/x.txt") {
-				return true
-			}
-		}
-		return false
+	f.waitForRow(t, threadID, "the breach row", "read-only guard did not stop it", "write_file on /w/x.txt")
+	waitfor.Until(t, "both sessions on the breached process to stop", func() bool {
+		return f.liveToken(threadID) == "" && f.liveToken(sibling) == ""
 	})
-	waitfor.Until(t, "the breached session to stop", func() bool { return f.liveToken(threadID) == "" })
-	if f.liveToken(sibling) != siblingToken {
-		t.Fatal("the breach stopped another session on the process")
+	f.waitForRow(t, sibling, "the sibling's row", "Another read-only conversation on this conversation's agy process")
+	if f.liveToken(elsewhere) != elsewhereToken || f.liveToken(unrestricted) != unrestrictedToken {
+		t.Fatal("the breach stopped a session on another process")
 	}
 	next := f.send(t, threadID, "again", "")
 	if next == first || !f.gated(t, next) {
-		t.Fatalf("after the breach the reply came from %s at %q, want a new gated process", next, f.launches(t)[next])
+		t.Fatalf("after the breach the reply came from %s at %q, want another gated process", next, f.launches(t)[next])
+	}
+}
+
+// A breach the read loop saw is retired from the pool even when a Stop took
+// the session from the registry before the breach event was handled: the
+// next start runs on a new process, not on the one whose guard failed.
+func TestAgyBreachHandledAfterAStopStillRetiresTheProcess(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	breachSeen := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	f.app.providerEventHandleForTest = func(_ string, evt provider.ProviderEvent) {
+		if evt.Kind == provider.EventAccessBreach {
+			once.Do(func() { close(breachSeen) })
+			<-release
+		}
+	}
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	first := f.send(t, threadID, "hello", "")
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please breach", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	<-breachSeen
+	stopped := make(chan error, 1)
+	go func() { stopped <- f.app.StopSession(threadID) }()
+	waitfor.Until(t, "the Stop to take the session", func() bool { return f.liveToken(threadID) == "" })
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatalf("StopSession: %v", err)
+	}
+	next := f.send(t, threadID, "again", "")
+	if next == first || !f.gated(t, next) {
+		t.Fatalf("after the breach and the Stop the reply came from %s at %q, want a new gated process", next, f.launches(t)[next])
 	}
 }
 
@@ -882,5 +943,196 @@ func TestAgyAccessMoveLeavesAPromptAwaitingItsTurn(t *testing.T) {
 	}
 	if f.liveToken(threadID) != token {
 		t.Fatal("the session moved under a prompt waiting for its turn row")
+	}
+}
+
+// A model whose remembered profile is read-only moves an unrestricted agy
+// thread into read-only, as the access setter does: the session on the
+// unrestricted process stops before the selection returns, its turn with it,
+// so neither a steer nor a fresh prompt reaches that process again.
+func TestAgyModelSelectionIntoReadOnlyStopsTheUnrestrictedSession(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	if err := f.app.store.UpsertChatModelProfile(store.ChatModelProfile{
+		Provider: string(provider.Agy), Model: "gemini-3-flash", RuntimeMode: string(provider.RuntimeReadOnly),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	threadID := f.thread(t, provider.RuntimeFullAccess)
+	before := f.send(t, threadID, "hello", "")
+	if f.gated(t, before) {
+		t.Fatalf("full-access reply from the gated process %s", before)
+	}
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please hang", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the unrestricted turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	updated, err := f.app.UpdateThreadModelSelection(threadID, string(provider.Agy), "gemini-3-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.NormalizeRuntimeMode(updated.RuntimeMode) != provider.RuntimeReadOnly {
+		t.Fatalf("runtime mode after the selection = %q, want read-only", updated.RuntimeMode)
+	}
+	if f.liveToken(threadID) != "" {
+		t.Fatal("the session on the unrestricted process outlived a model selection into read-only")
+	}
+	waitfor.Until(t, "the unrestricted turn to end", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt != nil
+	})
+	after := f.send(t, threadID, "and now", "")
+	if after == before || !f.gated(t, after) {
+		t.Fatalf("the send after the selection ran on %s at %q, want a gated process", after, f.launches(t)[after])
+	}
+}
+
+// A send that carries read-only to a thread mid-turn on an unrestricted
+// process applies the change before it is placed: the turn stops with the
+// session, and the message runs on a gated process instead of being queued
+// behind the turn and dispatched in the thread's old mode.
+func TestAgySendCarryingReadOnlyIntoABusyThreadRunsGated(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	threadID := f.thread(t, provider.RuntimeFullAccess)
+	before := f.send(t, threadID, "hello", "")
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please wait", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the unrestricted turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	opts := pageSendOptions(uuid.NewString())
+	opts.RuntimeMode = string(provider.RuntimeReadOnly)
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "read only now", opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the message to reach agy", func() bool { return len(f.promptPIDs(t, "read only now")) > 0 })
+	if pids := f.promptPIDs(t, "read only now"); len(pids) != 1 || pids[0] == before || !f.gated(t, pids[0]) {
+		t.Fatalf("the message carrying read-only was read by %v (launches %v), want once by a gated process", pids, f.launches(t))
+	}
+	thread, err := f.app.store.GetThread(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.NormalizeRuntimeMode(thread.RuntimeMode) != provider.RuntimeReadOnly {
+		t.Fatalf("runtime mode = %q, want read-only", thread.RuntimeMode)
+	}
+}
+
+// A message steered into a read-only turn after the thread was widened,
+// when that turn ends between the placement and the steer (ErrNoActiveTurn),
+// is not sent as a fresh prompt on the gated session: it goes out once,
+// after the session moved, on an unrestricted process.
+func TestAgyFallbackAfterTheTurnEndsRunsUnrestricted(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	ctx := context.Background()
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	var armed atomic.Bool
+	f.app.flushSteerForTest = func(id string) {
+		if id != threadID || !armed.CompareAndSwap(true, false) {
+			return
+		}
+		if err := os.WriteFile(f.release, nil, 0o600); err != nil {
+			t.Error(err)
+			return
+		}
+		// On the dispatch worker, which may not stop the test.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			turns, err := f.app.store.ListRecentTurns(threadID, 1)
+			if err == nil && len(turns) == 1 && turns[0].CompletedAt != nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Error("the read-only turn did not end before the steer")
+				return
+			}
+		}
+	}
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	f.send(t, threadID, "hello", "")
+	if _, err := f.app.SendMessageWithOptions(ctx, threadID, "please wait", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the read-only turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	if _, err := f.app.UpdateThreadRuntimeMode(ctx, threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	if _, err := f.app.sendMessageWithOptions(ctx, threadID, "after the turn", sendMessageOptions{SendID: uuid.NewString(), Admission: admitQueueing}); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the message to reach agy", func() bool { return len(f.promptPIDs(t, "after the turn")) > 0 })
+	if armed.Load() {
+		t.Fatal("the dispatch never steered into the running turn")
+	}
+	waitfor.Until(t, "the message's row and the end of its turn", func() bool {
+		items, err := f.app.store.ListItems(threadID)
+		if err != nil {
+			return false
+		}
+		for _, item := range items {
+			if item.Kind != "user_text" || !strings.Contains(item.Summary, "after the turn") {
+				continue
+			}
+			turns, err := f.app.store.ListRecentTurns(threadID, 1)
+			return err == nil && len(turns) == 1 && turns[0].TurnIndex == item.TurnIndex && turns[0].CompletedAt != nil
+		}
+		return false
+	})
+	if pids := f.promptPIDs(t, "after the turn"); len(pids) != 1 || f.gated(t, pids[0]) {
+		t.Fatalf("the message was read by %v (launches %v), want once by an unrestricted process", pids, f.launches(t))
+	}
+	items, err := f.app.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, item := range items {
+		if item.Kind == "user_text" && strings.Contains(item.Summary, "after the turn") {
+			rows++
+		}
+		if strings.Contains(item.Summary, "back in the composer") || strings.Contains(item.Summary, "Failed to deliver") {
+			t.Fatalf("unexpected row: %q", item.Summary)
+		}
+	}
+	if rows != 1 {
+		t.Fatalf("%d rows hold the message, want 1", rows)
+	}
+}
+
+// A read-only session's permission requests get the gate's verdict
+// (agy.Flavor.ReadOnlyGate): a read agy offers only allow_always for is
+// refused, never granted for good, since agy could remember the grant past
+// the read-only policy.
+func TestAgyReadOnlySessionNeverGrantsAPersistentPermission(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	f.send(t, threadID, "please ask", "")
+	raw, err := os.ReadFile(f.wireLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.Contains(line, `"id":9001`) && strings.Contains(line, `"result"`) {
+			answer = line
+		}
+	}
+	if !strings.Contains(answer, `"optionId":"deny"`) {
+		t.Fatalf("answer to a read offered only allow_always = %q, want the refusal", answer)
 	}
 }

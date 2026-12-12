@@ -84,16 +84,56 @@ func (a *App) moveAgySessionForAccessLocked(thread store.Thread) error {
 	return nil
 }
 
-// handleAccessBreach answers a call agy ran although the session's read-only
-// policy refuses it: the process's guard failed. The process takes no new
-// session, the thread says what ran, and the thread's session stops, its
-// turn with it, so the next message starts on a new process. Other sessions
-// on the process run on. The breach event carries what the session noted at
-// the call's start.
-func (a *App) handleAccessBreach(threadID, sessionToken string, evt provider.ProviderEvent) {
-	if live, ok := a.sessionManager().get(threadID); ok && live.Token == sessionToken && live.Conn != nil {
-		a.sessionManager().runtime.Connections().DrainConn(live.Conn)
+// retireBreachedAgyProcess answers a call agy ran although a read-only
+// session's policy refuses it: the guard of the process conn failed. It runs
+// on the session's read loop when the breach is found
+// (acp.AccessGuard.Breached), bound to the process itself, so a Stop or a
+// reconnect that already took threadID's session from the registry still
+// retires the process. The pool hands the process to no new session, and
+// every session on it stops, threadID's and any other read-only thread's, so
+// no further turn runs behind the failed guard. Sessions on other processes
+// run on.
+func (a *App) retireBreachedAgyProcess(threadID string, conn provider.Connection) {
+	a.sessionManager().runtime.Connections().DrainConn(conn)
+	// A stop waits for its thread's provider events to drain, and this read
+	// loop is what feeds them.
+	if !a.agyProcesses.work.Go(func() { a.stopSessionsOnBreachedProcess(threadID, conn) }) {
+		log.Printf("thread %s: the sessions on an agy process whose read-only guard failed were not stopped: the app is shutting down", threadID)
 	}
+}
+
+// stopSessionsOnBreachedProcess stops every live session on conn. threadID's
+// thread says what ran (handleAccessBreach); every other thread says why its
+// session stopped.
+func (a *App) stopSessionsOnBreachedProcess(threadID string, conn provider.Connection) {
+	for sessionThreadID, live := range a.sessionManager().snapshot() {
+		if live.Conn == conn {
+			a.stopSessionOnBreachedProcess(sessionThreadID, conn, sessionThreadID != threadID)
+		}
+	}
+}
+
+func (a *App) stopSessionOnBreachedProcess(threadID string, conn provider.Connection, sibling bool) {
+	unlock := a.threadLocks().Lock(threadID)
+	defer unlock()
+	if live, ok := a.sessionManager().get(threadID); !ok || live.Conn != conn {
+		return
+	}
+	err := a.stopSessionForRestart(threadID)
+	if sibling {
+		a.emitErrorToThread(threadID, "Another read-only conversation on this conversation's agy process reported a call that Agent Overflow's read-only guard did not stop, so this session was stopped too. The next message starts a new agy process.")
+	}
+	if err != nil {
+		log.Printf("thread %s: stop the session on an agy process whose read-only guard failed: %v", threadID, err)
+		a.emitErrorToThread(threadID, "Agent Overflow could not stop this conversation's agy session after its process's read-only guard failed: "+err.Error())
+	}
+}
+
+// handleAccessBreach tells threadID's thread what agy ran although the
+// session's read-only policy refuses it. The process was already retired and
+// its sessions stopped when the breach was found (retireBreachedAgyProcess).
+// The breach event carries what the session noted at the call's start.
+func (a *App) handleAccessBreach(threadID string, evt provider.ProviderEvent) {
 	var meta provider.AccessBreachMeta
 	if err := json.Unmarshal(evt.Meta, &meta); err != nil {
 		log.Printf("thread %s: access breach meta: %v", threadID, err)
@@ -108,22 +148,4 @@ func (a *App) handleAccessBreach(threadID, sessionToken string, evt provider.Pro
 		ran = fmt.Sprintf("agy reported %s as %s although this conversation is read-only, and Agent Overflow's read-only guard did not refuse it, so it may have run before it ended.", what, meta.Status)
 	}
 	a.emitWireErrorToThread(threadID, ran+" The turn was stopped, and the next message starts a new agy process.")
-	// The stop waits for this handler's events to drain, so it runs off it.
-	if !a.agyProcesses.work.Go(func() { a.stopSessionAfterBreach(threadID, sessionToken) }) {
-		log.Printf("thread %s: the session after an access breach was not stopped: the app is shutting down", threadID)
-	}
-}
-
-// stopSessionAfterBreach stops threadID's session if it is still the one
-// whose guard failed.
-func (a *App) stopSessionAfterBreach(threadID, sessionToken string) {
-	unlock := a.threadLocks().Lock(threadID)
-	defer unlock()
-	if live, ok := a.sessionManager().get(threadID); !ok || live.Token != sessionToken {
-		return
-	}
-	if err := a.stopSessionForRestart(threadID); err != nil {
-		log.Printf("thread %s: stop the session after an access breach: %v", threadID, err)
-		a.emitErrorToThread(threadID, "Agent Overflow could not stop this conversation's agy session after its read-only guard failed: "+err.Error())
-	}
 }

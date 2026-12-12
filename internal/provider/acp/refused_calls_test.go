@@ -143,3 +143,42 @@ func TestSessionWithoutAccessGuardReportsNoBreach(t *testing.T) {
 		t.Fatalf("breach without a guard: %+v", got)
 	}
 }
+
+// Breached runs once for each breach, on the read loop before the breach's
+// event is emitted, and never for a call the guard denied or one the policy
+// allows.
+func TestBreachedRunsBeforeTheBreachIsEmitted(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := guardedUnitSession(t, &events, &mu)
+	var emittedBefore []int
+	s.accessGuard.Breached = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		emittedBefore = append(emittedBefore, len(breaches(t, events)))
+	}
+	start := func(id, name string) {
+		s.handleToolCallStart(&ToolCallUpdate{ToolCallID: id, Name: name, Status: "in_progress", RawInput: json.RawMessage(`{"Path":"/w/a.txt"}`)}, "")
+	}
+	end := func(id, status string, out json.RawMessage) {
+		s.handleToolCallComplete(&ToolCallUpdate{ToolCallID: id, Status: status, RawOutput: out}, "")
+	}
+	start("denied", "write_file")
+	end("denied", "failed", output(testGuardDenial+": file changes are refused."))
+	start("read", "read_file")
+	end("read", "completed", nil)
+	start("ran", "write_file")
+	end("ran", "completed", nil)
+	start("again", "edit_file")
+	end("again", "failed", output("exit status 1"))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(emittedBefore) != 2 || emittedBefore[0] != 0 || emittedBefore[1] != 1 {
+		t.Fatalf("Breached saw %v breaches already emitted at each run, want [0 1]", emittedBefore)
+	}
+	if got := breaches(t, events); len(got) != 2 {
+		t.Fatalf("breaches = %+v, want ran and again", got)
+	}
+}

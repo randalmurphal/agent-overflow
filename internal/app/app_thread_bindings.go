@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -558,16 +559,31 @@ func (a *App) UnpinThread(id string) (store.Thread, error) {
 // provider/effort pair such as codex + max. Reselecting after a fallback
 // reasserts the requested model on the live session.
 //
+// The profile carries a runtime mode, so a selection can change the thread's
+// access. It holds the thread action lock, which every send and steer takes,
+// from the write through the stop of an agy session the new access moves to
+// a read-only process (stopAgySessionForReadOnly): nothing reaches the
+// unrestricted session once the row says read-only.
+//
 //ao:scope threads:operate
 func (a *App) UpdateThreadModelSelection(threadID string, providerName string, model string) (store.Thread, error) {
+	unlockAction := a.threadLocks().Lock(threadID)
+	defer unlockAction()
 	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}
-	defer unlock()
 	update, err := a.threadApplication().UpdateModelSelection(threadID, providerName, model)
+	// The stop's teardown takes the mutation lock for the queue.
+	unlock()
 	if err != nil {
 		return store.Thread{}, err
+	}
+	if err := a.stopAgySessionForReadOnly(threadID, provider.NormalizeRuntimeMode(update.Thread.RuntimeMode)); err != nil {
+		// The session left the registry before its teardown failed, so no
+		// send reaches it; the failed cleanup is the thread's to show.
+		log.Printf("thread %s: model selection: %v", threadID, err)
+		a.emitErrorToThread(threadID, "The model changed and this conversation is now read-only, but its previous agy session did not stop cleanly: "+err.Error())
 	}
 	return a.finishThreadModelUpdate(update)
 }

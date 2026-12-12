@@ -447,10 +447,6 @@ func TestSelectingAnAutonomousModeStillNeedsAutonomy(t *testing.T) {
 			_, err := app.SendMessageWithOptions(ctx, gated.ID, "hi", SendMessageOptions{SendID: uuid.NewString(), RuntimeMode: auto})
 			return err
 		}},
-		{"RegisterQueueItem", func() error {
-			_, err := app.RegisterQueueItem(ctx, gated.ID, "hi", SendMessageOptions{RuntimeMode: auto})
-			return err
-		}},
 		{"UpdateThreadRuntimeMode", func() error {
 			_, err := app.UpdateThreadRuntimeMode(ctx, gated.ID, auto)
 			return err
@@ -466,6 +462,29 @@ func TestSelectingAnAutonomousModeStillNeedsAutonomy(t *testing.T) {
 			wantScopeRefusal(t, c.call(), transport.ScopeThreadsAutonomy)
 		})
 	}
+}
+
+// TestQueueRegistrationRefusesARuntimeModeOverride. A queued message runs in
+// the thread's mode, so RegisterQueueItem refuses an override it would
+// otherwise judge and then drop: a caller without threads:autonomy cannot
+// queue onto a full-access thread by naming read-only. Nothing is queued.
+func TestQueueRegistrationRefusesARuntimeModeOverride(t *testing.T) {
+	t.Parallel()
+	app, granted, ungranted := autonomyApp(t)
+	autonomous := threadInMode(t, app, provider.RuntimeFullAccess)
+	for _, caller := range []string{granted, ungranted} {
+		_, err := app.RegisterQueueItem(callFrom(caller, false), autonomous.ID, "hi", SendMessageOptions{
+			SendID: uuid.NewString(), RuntimeMode: string(provider.RuntimeReadOnly),
+		})
+		if err == nil || !strings.Contains(err.Error(), "runs in the thread's runtime mode") {
+			t.Fatalf("RegisterQueueItem with an override = %v, want the refusal", err)
+		}
+	}
+	if app.hasUndispatchedFlushItems(autonomous.ID) {
+		t.Fatal("a refused registration queued its message")
+	}
+	_, err := app.RegisterQueueItem(callFrom(ungranted, false), autonomous.ID, "hi", SendMessageOptions{SendID: uuid.NewString()})
+	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
 }
 
 // TestEffectiveModeLeavesSessionlessCallersAlone. Every path above, from a

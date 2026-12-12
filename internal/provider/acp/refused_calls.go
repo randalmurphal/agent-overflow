@@ -29,6 +29,10 @@ type AccessGuard struct {
 	// Denied reports whether the raw output of a failed call is the guard's
 	// own refusal.
 	Denied func(rawOutput string) bool
+	// Breached, when set, runs on the session's read loop for each breach
+	// before its event is emitted, so the owner of the process whose guard
+	// failed retires it however the event is later handled.
+	Breached func()
 }
 
 // guardedCall is a call the session cannot clear yet: one the policy
@@ -85,6 +89,9 @@ func (s *Session) settleGuardedCall(tc *ToolCallUpdate, parentToolUseID string) 
 	denied := tc.Status == "failed" && s.accessGuard.Denied != nil && s.accessGuard.Denied(rawOutputText(tc))
 	if !call.refused || denied {
 		return
+	}
+	if s.accessGuard.Breached != nil {
+		s.accessGuard.Breached()
 	}
 	meta, _ := json.Marshal(provider.AccessBreachMeta{
 		Tool:      call.tool,
