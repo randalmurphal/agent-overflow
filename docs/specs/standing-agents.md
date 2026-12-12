@@ -1809,10 +1809,12 @@ same way (slice 4) so a provider-side loop cannot be reaped either.
 
 Thread tools:
 
-- `thread_remind` is unchanged.
-- `thread_loop {label, note, every_seconds | stop}`: one loop per label
-  per thread; registering the same label replaces the interval; `stop`
-  cancels. Returns the next fire time.
+- `thread_remind {every_seconds, label, note}` starts a loop: one loop
+  per label per thread; registering the same label replaces it;
+  `thread_cancel` by label stops it. Returns the next fire time. Its
+  one-shot form (`after_seconds` or `at`) is unchanged
+  ([thread_remind](agent-thread-tools.md#thread_remind)). `thread_loop`
+  is retired; a call to it is an unknown tool.
 - `thread_watch {label, command, every_seconds | long_running, cwd?,
   timeout_seconds?, stop}`: standing agents only; an ordinary thread
   is refused with the reason. One watch per label.
@@ -2066,10 +2068,10 @@ call's own stamp, so the settled row reads the same on any later day.
   computer, so it also needs `threads:autonomy`.
 - **Cancel** (`CancelThreadWake`) takes `thread_cancel`'s path. A row
   already gone is not an error.
-- **Next fire in the timeline.** Triage stamps the `next_fire` of a
-  successful `thread_loop`, `thread_watch` or `thread_remind` answer on
-  its row's meta. History imported from a provider file has no stamp and
-  shows the summary without a time.
+- **Next fire in the timeline.** Triage, live and on a history import,
+  stamps the `next_fire` of a successful `thread_watch` or `thread_remind`
+  answer, or a retired `thread_loop` answer, on its row's meta. A row
+  without a readable `next_fire` shows the summary without a time.
 
 #### Agents segment
 
@@ -2568,7 +2570,8 @@ hit:
   tool name (`CronCreate`, `CronList`, `CronDelete`) with the key shape
   as a check; the spike capture is the fixture. A recurring job never
   holds a service update or a conversation transfer: both end the
-  session and the job with it, and the durable loop is `thread_loop`.
+  session and the job with it, and the durable loop is `thread_remind`
+  with `every_seconds`.
   The transfer dialog names the recurring jobs it ends. One-shot jobs
   and ScheduleWakeup hold both until their deadline plus the grace.
 - A cron fire reaches the wire as a `command_lifecycle` bracket with a
@@ -2607,7 +2610,7 @@ ticket keys.
 |---|---|---|---|---|
 | 1 | Remove discussions | none | No reference to discussions in Go, frontend, docs, keybindings or schema; the sidebar renders every existing thread flat; `make go-test`, `pnpm run check`, `make e2e` green | Sidebar e2e run; screenshot of the sidebar with the user's current database restored into a harness root; migration output |
 | 2 | Agent row | 1, 3a | One assistant row with its state line, no owned worker row, Remove from Sidebar, Previous Threads and the worker count and badge behave as specified (ruling 2026-11-14 replaced the fold and done footer) | `owned-workers-sidebar.spec.ts` and its compact twin, `owned-workers-need-you.spec.ts`; screenshots of the sections with counts, the row menu and Previous Threads |
-| 3a | Wake supervisor | none | `thread_loop`, `thread_watch` and `thread send` work for Claude and Codex mock providers; a wake starts a headless session; boot replays a missed fire once with the missed count in the wake; quit mid-tick reruns; long-running watch lines arrive as separate wakes; a non-zero exit is an outcome, not a wake; `thread_status` lists loops and watches; `thread_watch` on a non-agent is refused (the agent row lands in 2, so 3a carries the `standing_agents` table and the refusal, and 2 builds the UI on it) | Harness spec that registers each kind, restarts the backend, and asserts the delivered wakes, their badges and the untrusted framing, on the Claude mock (`standing-agent-wake-registration.spec.ts`; the supervisor branches on no provider); a wake's delivery into a Codex session, at boot included, in `standing-agent-wake-recovery.spec.ts`, `standing-agent-wake-give-back.spec.ts` and `standing-agent-wake-start-failures.spec.ts` on both mock providers |
+| 3a | Wake supervisor | none | `thread_remind` with `every_seconds`, `thread_watch` and `thread send` work for Claude and Codex mock providers; a wake starts a headless session; boot replays a missed fire once with the missed count in the wake; quit mid-tick reruns; long-running watch lines arrive as separate wakes; a non-zero exit is an outcome, not a wake; `thread_status` lists loops and watches; `thread_watch` on a non-agent is refused (the agent row lands in 2, so 3a carries the `standing_agents` table and the refusal, and 2 builds the UI on it) | Harness spec that registers each kind, restarts the backend, and asserts the delivered wakes, their badges and the untrusted framing, on the Claude mock (`standing-agent-wake-registration.spec.ts`; the supervisor branches on no provider); a wake's delivery into a Codex session, at boot included, in `standing-agent-wake-recovery.spec.ts`, `standing-agent-wake-give-back.spec.ts` and `standing-agent-wake-start-failures.spec.ts` on both mock providers |
 | 3b | Wake rows in the pane | 3a | Loops, watches and reminders render in the background tray with next fire, last outcome, wake now and cancel; expanding a watch shows command, cwd and stderr tail; the registering tool call renders in the timeline with the next fire time | Screenshots of the tray with each kind, expanded and collapsed, on desktop and compact; the wake-now and cancel paths in a Playwright spec |
 | 3c | Delete the workflow scheduler | 3a | `internal/workflow/scheduler`, the `automations` and `automation_cursors` tables, `WorkflowCreateAutomation`, the `schedule` CLI verb and the overlay's automation rows are gone; the workflow suites pass | Workflow e2e suite run; migration output on the user's database copy showing the tables dropped |
 | 4 | Claude wire gaps | none | An armed recurring cron keeps the session alive past the reap threshold and `CronDelete` releases it; a cron fire renders as a scheduled turn with its prompt, not as a peer turn; an E7 completion renders as a badged system row naming the task | Fixture replay through the harness with the reap threshold shortened; screenshots of a cron fire turn and of the E7 pane before and after |

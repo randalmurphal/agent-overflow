@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
+
+	"agent-overflow/internal/mcpargs"
 )
 
 // thread_reply, thread_status, thread_cancel and thread_remind: the four
@@ -375,66 +377,196 @@ func (c *session) cancel(ctx context.Context, raw json.RawMessage) (any, error) 
 	}, nil
 }
 
+// remindArgs holds the schedule fields raw: nil when the call left a field
+// out, `null` when it passed null. The one decode decides which fields the
+// call carried, so presence and value come from the same key matching.
 type remindArgs struct {
-	AfterSeconds int    `json:"after_seconds"`
-	At           string `json:"at"`
-	Note         string `json:"note"`
+	AfterSeconds json.RawMessage `json:"after_seconds"`
+	At           json.RawMessage `json:"at"`
+	EverySeconds json.RawMessage `json:"every_seconds"`
+	Label        json.RawMessage `json:"label"`
+	Note         string          `json:"note"`
 }
 
-// remindOnce is one thread_remind call as parseRemind reads it: a reminder
-// that fires once, at dueAt (Unix milliseconds), with now the server time
-// the call was resolved against.
+// scheduleArg is one schedule argument as the call carried it: named when
+// the field was in the call, null included, and held when it holds a
+// value (not 0, not blank once trimmed).
+type scheduleArg struct {
+	name  string
+	named bool
+	held  bool
+	// empty names what the field held instead: "0" or "empty".
+	empty string
+}
+
+// given is the one decision on an empty schedule argument: a field the
+// call left out is not given, and a field it named that holds nothing is
+// refused.
+func (a scheduleArg) given() (bool, error) {
+	if !a.named {
+		return false, nil
+	}
+	if !a.held {
+		return false, invalidf("%s cannot be %s or null; leave it out instead.", a.name, a.empty)
+	}
+	return true, nil
+}
+
+// intArg reads an integer schedule argument, refusing a value of the
+// wrong type with the field named.
+func intArg(name string, raw json.RawMessage) (int, scheduleArg, error) {
+	arg := scheduleArg{name: name, named: raw != nil, empty: "0"}
+	var value *int
+	if raw != nil {
+		if err := mcpargs.DecodeValue(name, raw, &value); err != nil {
+			return 0, arg, publicf(CodeInvalidRequest, "%s", err.Error())
+		}
+	}
+	if value == nil {
+		return 0, arg, nil
+	}
+	arg.held = *value != 0
+	return *value, arg, nil
+}
+
+// textArg reads a text schedule argument, trimmed, refusing a value of the
+// wrong type with the field named.
+func textArg(name string, raw json.RawMessage) (string, scheduleArg, error) {
+	arg := scheduleArg{name: name, named: raw != nil, empty: "empty"}
+	var value *string
+	if raw != nil {
+		if err := mcpargs.DecodeValue(name, raw, &value); err != nil {
+			return "", arg, publicf(CodeInvalidRequest, "%s", err.Error())
+		}
+	}
+	if value == nil {
+		return "", arg, nil
+	}
+	text := trim(*value)
+	arg.held = text != ""
+	return text, arg, nil
+}
+
+// remindSchedule is one thread_remind call as parseRemind reads it: a
+// reminder that fires once (remindOnce) or a loop (remindEvery). arm
+// registers it and returns the call's result.
+type remindSchedule interface {
+	arm(ctx context.Context, c *session) (any, error)
+}
+
+// remindOnce fires once, at dueAt (Unix milliseconds), with now the server
+// time the call was resolved against.
 type remindOnce struct {
 	note  string
 	dueAt int64
 	now   time.Time
 }
 
+// remindEvery is a loop: it fires every everySeconds, first one interval
+// after it is registered, until thread_cancel stops it by label.
+type remindEvery struct {
+	label        string
+	note         string
+	everySeconds int
+}
+
 // parseRemind is the one reading of thread_remind's arguments. It checks
-// the note before the schedule, and reads the clock once the schedule is
-// chosen, before that schedule is parsed.
-func parseRemind(raw json.RawMessage, clock func() time.Time) (remindOnce, error) {
+// each schedule field's type, then the note, then refuses a schedule field
+// that holds nothing, then picks the one schedule, then checks what goes
+// with it. The clock is read for a one-shot only, once its schedule is
+// chosen and before it is parsed.
+// floor is the shortest every_seconds the session accepts.
+func parseRemind(raw json.RawMessage, clock func() time.Time, floor int) (remindSchedule, error) {
 	var args remindArgs
 	if err := decode(raw, &args); err != nil {
-		return remindOnce{}, err
+		return nil, err
+	}
+	// Every field's type is checked before any value is.
+	afterSeconds, afterArg, err := intArg("after_seconds", args.AfterSeconds)
+	if err != nil {
+		return nil, err
+	}
+	at, atArg, err := textArg("at", args.At)
+	if err != nil {
+		return nil, err
+	}
+	everySeconds, everyArg, err := intArg("every_seconds", args.EverySeconds)
+	if err != nil {
+		return nil, err
+	}
+	label, labelArg, err := textArg("label", args.Label)
+	if err != nil {
+		return nil, err
 	}
 	note := trim(args.Note)
 	if note == "" {
-		return remindOnce{}, invalidf("note is required: it is what the reminder tells you when it fires.")
+		return nil, invalidf("note is required: it is what the reminder tells you when it fires.")
 	}
 	if utf8.RuneCountInString(note) > MaxNoteRunes {
-		return remindOnce{}, invalidf("note must be at most %d characters.", MaxNoteRunes)
+		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
 	}
-	at := trim(args.At)
-	if count := countSet(args.AfterSeconds != 0, at != ""); count != 1 {
-		return remindOnce{}, invalidf("Pass exactly one of after_seconds or at. This call passed %d.", count)
+	after, err := afterArg.given()
+	if err != nil {
+		return nil, err
+	}
+	atGiven, err := atArg.given()
+	if err != nil {
+		return nil, err
+	}
+	every, err := everyArg.given()
+	if err != nil {
+		return nil, err
+	}
+	if count := countSet(after, atGiven, every); count != 1 {
+		return nil, invalidf("Got %d schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label).", count)
+	}
+	if every {
+		return parseRemindEvery(label, note, everySeconds, floor)
+	}
+	if labelArg.named {
+		return nil, invalidf("Omit label for reminders. Loops need every_seconds and label.")
 	}
 	reminder := remindOnce{note: note, now: clock()}
-	if at != "" {
+	if atGiven {
 		due, err := parseTimestamp(at, "at")
 		if err != nil {
-			return remindOnce{}, err
+			return nil, err
 		}
 		reminder.dueAt = due
 		return reminder, nil
 	}
-	if args.AfterSeconds < 0 {
-		return remindOnce{}, invalidf("after_seconds must be a positive number of seconds from now.")
+	if afterSeconds < 0 {
+		return nil, invalidf("after_seconds must be a positive number of seconds from now.")
 	}
-	reminder.dueAt = reminder.now.Add(time.Duration(args.AfterSeconds) * time.Second).UnixMilli()
+	reminder.dueAt = reminder.now.Add(time.Duration(afterSeconds) * time.Second).UnixMilli()
 	return reminder, nil
 }
 
+// parseRemindEvery checks what goes with every_seconds: the label that
+// names the loop, then the interval.
+func parseRemindEvery(label, note string, everySeconds, floor int) (remindEvery, error) {
+	if label == "" {
+		return remindEvery{}, invalidf("every_seconds requires a label (the loop's name).")
+	}
+	if err := checkLabelLength(label); err != nil {
+		return remindEvery{}, err
+	}
+	if err := checkInterval(everySeconds, floor); err != nil {
+		return remindEvery{}, err
+	}
+	return remindEvery{label: label, note: note, everySeconds: everySeconds}, nil
+}
+
 func (c *session) remind(ctx context.Context, raw json.RawMessage) (any, error) {
-	reminder, err := parseRemind(raw, c.now)
+	reminder, err := parseRemind(raw, c.now, c.wakeFloor)
 	if err != nil {
 		return nil, err
 	}
-	return c.armReminder(ctx, reminder)
+	return reminder.arm(ctx, c)
 }
 
-// armReminder arms a one-shot reminder and says when it fires.
-func (c *session) armReminder(ctx context.Context, reminder remindOnce) (any, error) {
+// arm arms a one-shot reminder and says when it fires.
+func (reminder remindOnce) arm(ctx context.Context, c *session) (any, error) {
 	ack, err := c.app.Remind(ctx, c.caller, RemindCall{DueAtUnixMs: reminder.dueAt, Note: reminder.note})
 	if err != nil {
 		return nil, err

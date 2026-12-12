@@ -75,7 +75,7 @@ for (const provider of ['claude', 'codex'] as const) {
       turns: [
         { text: 'Hello.' },
         {
-          steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
+          steps: [{ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
           text: 'Watching.',
         },
         { text: 'Nothing new on the board.' },
@@ -89,7 +89,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await harness.send(ticker, 'hi');
     await awaitTurnCompleted(harness, ticker);
     await harness.send(ticker, 'watch the board');
-    const loop = await awaitToolAnswer(harness, { tool: 'thread_loop', cwd: tickerP.path, timeoutMs: 60_000 });
+    const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: tickerP.path, timeoutMs: 60_000 });
     expect(loop.isError, loop.text).toBe(false);
     await awaitTurnCompleted(harness, ticker);
     await harness.send(neighbor, 'hi');
@@ -170,7 +170,7 @@ test('a flagged assistant row stacks its lines without covering one another', as
     provider: 'claude',
     turns: [{
       steps: [
-        { call: { tool: 'thread_loop', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
+        { call: { tool: 'thread_remind', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
         { call: { tool: 'thread_attention', args: { kind: 'problem', reason: 'The board API keeps timing out' } } },
       ],
       text: 'Watching, and flagged.',

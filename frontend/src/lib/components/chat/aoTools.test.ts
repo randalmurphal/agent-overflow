@@ -13,7 +13,7 @@ import {
   remoteRunCommand,
   type AoToolNames,
 } from './aoTools';
-import { READONLY_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
+import { READONLY_TOOL_NAMES, RETIRED_THREAD_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
 
 function meta(server: string, tool: string, input: Record<string, unknown> = {}) {
   return { mcp: { server, tool }, input };
@@ -97,8 +97,8 @@ describe('AO tool presentation', () => {
   describe('thread tools', () => {
     const tid = '7f2c9a41-aaaa-bbbb-cccc-dddddddddddd';
 
-    it('presents every tool the thread tools server lists in its own words', () => {
-      for (const tool of THREAD_TOOL_NAMES) {
+    it('presents every tool the thread tools server lists, and every retired one in history, in its own words', () => {
+      for (const tool of [...THREAD_TOOL_NAMES, ...RETIRED_THREAD_TOOL_NAMES]) {
         // A tool the table does not know lists its inputs as key=value.
         const p = aoToolPresentation(meta(THREAD_TOOLS_SERVER, tool, { unlisted: 'x' }), names)!;
         expect(p.fullWhat, tool).not.toContain('unlisted=');
@@ -142,6 +142,7 @@ describe('AO tool presentation', () => {
       ['thread_group', { group: 'Bugs', pin: 'front' }, 'group', 'pin Bugs front'],
       ['thread_group', { group: 'Bugs', delete: true }, 'group', 'delete Bugs'],
       ['thread_remind', { note: 'check the queue' }, 'remind', 'check the queue'],
+      ['thread_remind', { label: 'board', note: 'check', every_seconds: 300 }, 'remind', 'board · every 5m'],
       ['thread_loop', { label: 'board', note: 'check', every_seconds: 300 }, 'loop', 'board · every 5m'],
       ['thread_loop', { label: 'board', stop: true }, 'loop', 'stop board'],
       ['thread_watch', { label: 'mrs', command: './poll', every_seconds: 90 }, 'watch', 'mrs · every 90s'],
@@ -168,6 +169,8 @@ describe('AO tool presentation', () => {
       });
       expect(aoToolPresentation(stamp('thread_loop', { label: 'board', every_seconds: 300 }, at, rowAt), names)!.what)
         .toBe(`board · every 5m · next ${time}`);
+      expect(aoToolPresentation(stamp('thread_remind', { label: 'board', note: 'check', every_seconds: 3600 }, at, rowAt), names)!.what)
+        .toBe(`board · every 1h · next ${time}`);
       expect(aoToolPresentation(stamp('thread_remind', { note: 'deploy' }, at, rowAt), names)!.what).toBe(`deploy · next ${time}`);
       const nextDay = new Date(2024, 2, 6, 0, 15, 0, 0);
       const day = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(nextDay);
@@ -431,6 +434,13 @@ describe('AO tool presentation', () => {
       }));
       expect(facts.find((f) => f.label === 'seeds')!.value).toBe('goal: Weekly summary\nbudget: 4');
       expect(facts.find((f) => f.label === 'tags')!.value).toBe('a, b');
+    });
+
+    it('lists the note of a loop thread_remind starts, which its header leaves out, and not a one-shot\'s, which its header shows', () => {
+      expect(aoToolFacts(meta(THREAD_TOOLS_SERVER, 'thread_remind', { label: 'board', note: 'check', every_seconds: 300 }), names)).toEqual([
+        { label: 'note', value: 'check' },
+      ]);
+      expect(aoToolFacts(meta(THREAD_TOOLS_SERVER, 'thread_remind', { note: 'check', after_seconds: 300 }), names)).toEqual([]);
     });
 
     it('lists what the header and the reply leave out: the threads of a list, the requests, never ids', () => {

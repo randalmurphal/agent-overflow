@@ -63,3 +63,23 @@ func TestDecodeBoundsAnUnknownFieldName(t *testing.T) {
 		t.Fatalf("the field name was not clipped: %s", err)
 	}
 }
+
+// TestDecodeValueRefusesAWrongTypeAsDecodeDoes: one argument read on its
+// own is refused in the same words, naming the field the caller gives and
+// echoing nothing it supplied.
+func TestDecodeValueRefusesAWrongTypeAsDecodeDoes(t *testing.T) {
+	var count *int
+	if err := DecodeValue("count", json.RawMessage(`7`), &count); err != nil || count == nil || *count != 7 {
+		t.Fatalf("a number: %v, %v", count, err)
+	}
+	if err := DecodeValue("count", json.RawMessage(`null`), &count); err != nil || count != nil {
+		t.Fatalf("null: %v, %v", count, err)
+	}
+	err := DecodeValue("count", json.RawMessage(`"secret-value"`), &count)
+	want := Decode(json.RawMessage(`{"count":"secret-value"}`), &struct {
+		Count int `json:"count"`
+	}{})
+	if err == nil || want == nil || err.Error() != want.Error() || strings.Contains(err.Error(), "secret-value") {
+		t.Fatalf("a string: %v, want %v", err, want)
+	}
+}

@@ -90,12 +90,11 @@ func wantFields(t *testing.T, what string, result, want map[string]any) {
 }
 
 // TestScheduleToolArgumentAcceptance is the acceptance table for
-// thread_remind and thread_loop: every input either reaches the app as
-// exactly one call with these values or is refused, and a refused input
-// reaches nothing. Explicit zero, empty, blank and null values sit beside
-// absent ones, because the schedule fields tell "not passed" from "passed"
-// only by their value. The interval floor and ceiling are
-// TestWakeIntervalsAreRefusedAtTheTool's.
+// thread_remind: every input either reaches the app as exactly one call
+// with these values, a one-shot reminder or a loop, or is
+// refused, and a refused input reaches nothing. A schedule field the call
+// names must hold a value: explicit zero, empty, blank and null are
+// refused beside the absent field they would otherwise pass for.
 func TestScheduleToolArgumentAcceptance(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
@@ -110,80 +109,136 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 	tooLongLabel := strings.Repeat("l", MaxWakeLabelRunes+1)
 
 	const (
-		exactlyOne0   = "Pass exactly one of after_seconds or at. This call passed 0."
-		exactlyOne2   = "Pass exactly one of after_seconds or at. This call passed 2."
+		exactlyOne0   = "Got 0 schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label)."
+		exactlyOne2   = "Got 2 schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label)."
+		exactlyOne3   = "Got 3 schedules. Choose one reminder (after_seconds or at) or one loop (every_seconds and label)."
+		afterEmpty    = "after_seconds cannot be 0 or null; leave it out instead."
+		atEmpty       = "at cannot be empty or null; leave it out instead."
+		everyEmpty    = "every_seconds cannot be 0 or null; leave it out instead."
 		remindNote    = "note is required: it is what the reminder tells you when it fires."
 		noteTooLong   = "note must be at most 16000 characters."
 		afterPositive = "after_seconds must be a positive number of seconds from now."
 		atFormat      = "at must be an RFC 3339 timestamp with an offset, for example 2026-09-19T14:30:00Z."
-		labelRequired = "label is required: it names the loop or watch in thread_status and thread_cancel."
+		labelRequired = "every_seconds requires a label (the loop's name)."
+		labelOneShot  = "Omit label for reminders. Loops need every_seconds and label."
 		labelTooLong  = "label must be at most 80 characters."
-		stopOnlyLabel = "stop takes only the label."
-		loopNote      = "note is required: it is what each fire tells you."
-		everyRequired = "every_seconds is required: it is how often the loop fires."
 		everyRange    = "every_seconds must be between 60 and 2592000 (30 days): each fire is a turn."
 	)
 
+	type outcome struct {
+		once  *RemindCall
+		every *LoopCall
+	}
+	once := func(dueAt int64, note string) outcome {
+		return outcome{once: &RemindCall{DueAtUnixMs: dueAt, Note: note}}
+	}
+	every := func(label, note string, seconds int) outcome {
+		return outcome{every: &LoopCall{Label: label, Note: note, EverySeconds: seconds}}
+	}
 	remind := []struct {
 		args    string
 		refusal *scheduleRefusal
-		want    RemindCall
+		want    outcome
 	}{
-		{args: `{"after_seconds":600,"note":"check"}`, want: RemindCall{DueAtUnixMs: now.Add(10 * time.Minute).UnixMilli(), Note: "check"}},
-		{args: `{"after_seconds":1,"note":"check"}`, want: RemindCall{DueAtUnixMs: now.Add(time.Second).UnixMilli(), Note: "check"}},
-		{args: `{"at":"2026-09-20T09:00:00Z","note":"check"}`, want: RemindCall{DueAtUnixMs: at, Note: "check"}},
-		{args: `{"at":"  2026-09-20T09:00:00Z  ","note":"check"}`, want: RemindCall{DueAtUnixMs: at, Note: "check"}},
-		{args: `{"at":"2026-09-20T11:00:00+02:00","note":"check"}`, want: RemindCall{DueAtUnixMs: at, Note: "check"}},
+		{args: `{"after_seconds":600,"note":"check"}`, want: once(now.Add(10*time.Minute).UnixMilli(), "check")},
+		{args: `{"after_seconds":1,"note":"check"}`, want: once(now.Add(time.Second).UnixMilli(), "check")},
+		{args: `{"at":"2026-09-20T09:00:00Z","note":"check"}`, want: once(at, "check")},
+		{args: `{"at":"  2026-09-20T09:00:00Z  ","note":"check"}`, want: once(at, "check")},
+		{args: `{"at":"2026-09-20T11:00:00+02:00","note":"check"}`, want: once(at, "check")},
 		// A fractional time keeps its milliseconds; the reply shows whole
 		// seconds.
-		{args: `{"at":"2026-09-19T12:00:00.5Z","note":"check"}`, want: RemindCall{DueAtUnixMs: now.UnixMilli() + 500, Note: "check"}},
+		{args: `{"at":"2026-09-19T12:00:00.5Z","note":"check"}`, want: once(now.UnixMilli()+500, "check")},
 		// A time already past and the epoch reach the app, which judges
 		// the due time; the tool only parses it.
-		{args: `{"at":"2020-01-01T00:00:00Z","note":"check"}`, want: RemindCall{DueAtUnixMs: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), Note: "check"}},
-		{args: `{"at":"1970-01-01T00:00:00Z","note":"check"}`, want: RemindCall{DueAtUnixMs: 0, Note: "check"}},
+		{args: `{"at":"2020-01-01T00:00:00Z","note":"check"}`, want: once(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), "check")},
+		{args: `{"at":"1970-01-01T00:00:00Z","note":"check"}`, want: once(0, "check")},
 		// A relative time past the duration range wraps into the past;
 		// the app judges it as it judges any due time.
-		{args: `{"after_seconds":9300000000,"note":"check"}`, want: RemindCall{DueAtUnixMs: -7356924873710, Note: "check"}},
-		// Zero and empty count as not passed, so the other field decides.
-		{args: `{"after_seconds":0,"at":"2026-09-20T09:00:00Z","note":"check"}`, want: RemindCall{DueAtUnixMs: at, Note: "check"}},
-		{args: `{"after_seconds":60,"at":"","note":"check"}`, want: RemindCall{DueAtUnixMs: now.Add(time.Minute).UnixMilli(), Note: "check"}},
-		{args: `{"after_seconds":60,"at":"   ","note":"check"}`, want: RemindCall{DueAtUnixMs: now.Add(time.Minute).UnixMilli(), Note: "check"}},
-		{args: `{"after_seconds":null,"at":"2026-09-20T09:00:00Z","note":"check"}`, want: RemindCall{DueAtUnixMs: at, Note: "check"}},
-		{args: `{"after_seconds":60,"note":"  padded  "}`, want: RemindCall{DueAtUnixMs: now.Add(time.Minute).UnixMilli(), Note: "padded"}},
-		{args: `{"after_seconds":60,"note":"` + longNote + `"}`, want: RemindCall{DueAtUnixMs: now.Add(time.Minute).UnixMilli(), Note: longNote}},
-		{args: `{"after_seconds":60,"note":"  ` + wideNote + `  "}`, want: RemindCall{DueAtUnixMs: now.Add(time.Minute).UnixMilli(), Note: wideNote}},
+		{args: `{"after_seconds":9300000000,"note":"check"}`, want: once(-7356924873710, "check")},
+		{args: `{"after_seconds":60,"note":"  padded  "}`, want: once(now.Add(time.Minute).UnixMilli(), "padded")},
+		{args: `{"after_seconds":60,"note":"` + longNote + `"}`, want: once(now.Add(time.Minute).UnixMilli(), longNote)},
+		{args: `{"after_seconds":60,"note":"  ` + wideNote + `  "}`, want: once(now.Add(time.Minute).UnixMilli(), wideNote)},
+
+		{args: `{"every_seconds":60,"label":"l","note":"n"}`, want: every("l", "n", 60)},
+		{args: `{"every_seconds":60,"label":"  l  ","note":"  n  "}`, want: every("l", "n", 60)},
+		{args: `{"every_seconds":2592000,"label":"l","note":"n"}`, want: every("l", "n", 2592000)},
+		{args: `{"every_seconds":60,"label":"  ` + wideLabel + `  ","note":"n"}`, want: every(wideLabel, "n", 60)},
+		{args: `{"every_seconds":60,"label":"l","note":"` + longNote + `"}`, want: every("l", longNote, 60)},
+		{args: `{"every_seconds":60,"label":"l","note":"  ` + wideNote + `  "}`, want: every("l", wideNote, 60)},
+
+		// A named schedule field that holds nothing is refused, even
+		// beside another field that would choose a schedule.
+		{args: `{"after_seconds":0,"note":"check"}`, refusal: refused(afterEmpty)},
+		{args: `{"after_seconds":null,"note":"check"}`, refusal: refused(afterEmpty)},
+		{args: `{"at":"","note":"check"}`, refusal: refused(atEmpty)},
+		{args: `{"at":"   ","note":"check"}`, refusal: refused(atEmpty)},
+		{args: `{"at":null,"note":"check"}`, refusal: refused(atEmpty)},
+		{args: `{"every_seconds":0,"label":"l","note":"n"}`, refusal: refused(everyEmpty)},
+		{args: `{"every_seconds":null,"label":"l","note":"n"}`, refusal: refused(everyEmpty)},
+		{args: `{"after_seconds":0,"at":"2026-09-20T09:00:00Z","note":"check"}`, refusal: refused(afterEmpty)},
+		{args: `{"after_seconds":null,"at":"2026-09-20T09:00:00Z","note":"check"}`, refusal: refused(afterEmpty)},
+		{args: `{"after_seconds":60,"at":"","note":"check"}`, refusal: refused(atEmpty)},
+		{args: `{"after_seconds":60,"at":"   ","note":"check"}`, refusal: refused(atEmpty)},
+		{args: `{"after_seconds":60,"every_seconds":0,"note":"check"}`, refusal: refused(everyEmpty)},
+		{args: `{"after_seconds":null,"at":null,"note":"check"}`, refusal: refused(afterEmpty)},
+		// The empty fields are checked before the count.
+		{args: `{"after_seconds":60,"at":"","every_seconds":60,"label":"l","note":"n"}`, refusal: refused(atEmpty)},
 
 		{args: `{"note":"check"}`, refusal: refused(exactlyOne0)},
-		{args: `{"after_seconds":0,"note":"check"}`, refusal: refused(exactlyOne0)},
-		{args: `{"at":"","note":"check"}`, refusal: refused(exactlyOne0)},
-		{args: `{"at":"   ","note":"check"}`, refusal: refused(exactlyOne0)},
-		{args: `{"after_seconds":0,"at":"","note":"check"}`, refusal: refused(exactlyOne0)},
-		{args: `{"after_seconds":null,"at":null,"note":"check"}`, refusal: refused(exactlyOne0)},
+		{args: `{"label":"l","note":"check"}`, refusal: refused(exactlyOne0)},
 		{args: `{"after_seconds":60,"at":"2026-09-20T09:00:00Z","note":"check"}`, refusal: refused(exactlyOne2)},
 		{args: `{"after_seconds":60,"at":"tomorrow","note":"check"}`, refusal: refused(exactlyOne2)},
-		{args: `{"after_seconds":-5,"note":"check"}`, refusal: refused(afterPositive)},
 		{args: `{"after_seconds":-5,"at":"2026-09-20T09:00:00Z","note":"check"}`, refusal: refused(exactlyOne2)},
+		{args: `{"after_seconds":60,"every_seconds":60,"label":"l","note":"n"}`, refusal: refused(exactlyOne2)},
+		{args: `{"at":"2026-09-20T09:00:00Z","every_seconds":60,"label":"l","note":"n"}`, refusal: refused(exactlyOne2)},
+		{args: `{"after_seconds":60,"at":"2026-09-20T09:00:00Z","every_seconds":60,"label":"l","note":"n"}`, refusal: refused(exactlyOne3)},
+		// The decoder matches a field's key without case, and presence comes
+		// from that one match.
+		{args: `{"note":"check","AT":"2027-01-01T00:00:00Z","every_seconds":60,"label":"board"}`, refusal: refused(exactlyOne2)},
+		{args: `{"note":"check","AFTER_SECONDS":60}`, want: once(now.Add(time.Minute).UnixMilli(), "check")},
+		{args: `{"note":"check","after_seconds":60,"LABEL":"board"}`, refusal: refused(labelOneShot)},
+		{args: `{"after_seconds":-5,"note":"check"}`, refusal: refused(afterPositive)},
 		{args: `{"at":"tomorrow","note":"check"}`, refusal: refused(atFormat)},
 		{args: `{"at":"2026-09-20T09:00:00","note":"check"}`, refusal: refused(atFormat)},
+
+		// The label goes with every_seconds and only with it.
+		{args: `{"every_seconds":60,"note":"n"}`, refusal: refused(labelRequired)},
+		{args: `{"every_seconds":60,"label":"","note":"n"}`, refusal: refused(labelRequired)},
+		{args: `{"every_seconds":60,"label":"   ","note":"n"}`, refusal: refused(labelRequired)},
+		{args: `{"every_seconds":60,"label":null,"note":"n"}`, refusal: refused(labelRequired)},
+		{args: `{"every_seconds":60,"label":"` + tooLongLabel + `","note":"n"}`, refusal: refused(labelTooLong)},
+		{args: `{"every_seconds":60,"label":"  ` + tooWideLabel + `  ","note":"n"}`, refusal: refused(labelTooLong)},
+		{args: `{"after_seconds":60,"label":"l","note":"check"}`, refusal: refused(labelOneShot)},
+		{args: `{"after_seconds":60,"label":"","note":"check"}`, refusal: refused(labelOneShot)},
+		{args: `{"at":"2026-09-20T09:00:00Z","label":null,"note":"check"}`, refusal: refused(labelOneShot)},
+		// The label is checked before the interval.
+		{args: `{"every_seconds":5,"note":"n"}`, refusal: refused(labelRequired)},
+		{args: `{"every_seconds":59,"label":"l","note":"n"}`, refusal: refused(everyRange)},
+		{args: `{"every_seconds":2592001,"label":"l","note":"n"}`, refusal: refused(everyRange)},
+		{args: `{"every_seconds":-60,"label":"l","note":"n"}`, refusal: refused(everyRange)},
+
 		{args: `{}`, refusal: refused(remindNote)},
 		{args: `{"after_seconds":60}`, refusal: refused(remindNote)},
 		{args: `{"after_seconds":60,"note":""}`, refusal: refused(remindNote)},
 		{args: `{"after_seconds":60,"note":"   "}`, refusal: refused(remindNote)},
 		{args: `{"after_seconds":60,"note":null}`, refusal: refused(remindNote)},
+		{args: `{"every_seconds":60,"label":"l"}`, refusal: refused(remindNote)},
 		// The note is checked before the schedule.
 		{args: `{"after_seconds":0,"note":""}`, refusal: refused(remindNote)},
 		{args: `{"after_seconds":60,"at":"tomorrow","note":""}`, refusal: refused(remindNote)},
+		{args: `{"every_seconds":0,"label":"","note":""}`, refusal: refused(remindNote)},
 		{args: `{"after_seconds":60,"note":"` + tooLongNote + `"}`, refusal: refused(noteTooLong)},
 		{args: `{"after_seconds":0,"note":"` + tooLongNote + `"}`, refusal: refused(noteTooLong)},
 		{args: `{"after_seconds":60,"note":"  ` + tooWideNote + `  "}`, refusal: refused(noteTooLong)},
+		{args: `{"every_seconds":0,"label":"l","note":"  ` + tooWideNote + `  "}`, refusal: refused(noteTooLong)},
 		// The decoder refuses before any field is checked.
 		{args: `{"after_seconds":"60","note":"check"}`, refusal: decodeRefused("after_seconds")},
 		{args: `{"after_seconds":1.5,"note":"check"}`, refusal: decodeRefused("after_seconds")},
 		{args: `{"at":20260920,"note":"check"}`, refusal: decodeRefused("at")},
 		{args: `{"after_seconds":"60","note":""}`, refusal: decodeRefused("after_seconds")},
-		{args: `{"every_seconds":60,"note":"check"}`, refusal: decodeRefused("every_seconds")},
-		{args: `{"label":"l","after_seconds":60,"note":"check"}`, refusal: decodeRefused("label")},
-		{args: `{"after_seconds":60,"note":"check","stop":true}`, refusal: decodeRefused("stop")},
+		{args: `{"every_seconds":"60","label":"l","note":"n"}`, refusal: decodeRefused("every_seconds")},
+		{args: `{"every_seconds":60,"label":5,"note":"n"}`, refusal: decodeRefused("label")},
+		{args: `{"every_seconds":60,"label":"l","note":"n","stop":true}`, refusal: decodeRefused("stop")},
 		{args: `["after_seconds",60]`, refusal: notAnObject},
 	}
 	for _, tc := range remind {
@@ -196,8 +251,8 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 			if problem := tc.refusal.check(err); problem != "" {
 				t.Errorf("thread_remind %s: %s", clip(tc.args), problem)
 			}
-			if len(app.rem) != 0 {
-				t.Errorf("thread_remind %s: a refused call reached the app: %s", clip(tc.args), clip(app.rem))
+			if len(app.rem) != 0 || len(app.loops) != 0 {
+				t.Errorf("thread_remind %s: a refused call reached the app: %s %s", clip(tc.args), clip(app.rem), clip(app.loops))
 			}
 			continue
 		}
@@ -205,33 +260,36 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 			t.Errorf("thread_remind %s: refused %v, want accepted", clip(tc.args), err)
 			continue
 		}
-		if len(app.rem) != 1 || app.rem[0] != tc.want {
-			t.Errorf("thread_remind %s: app got %s, want one call %s", clip(tc.args), clip(app.rem), clip(tc.want))
+		switch {
+		case tc.want.once != nil && (len(app.rem) != 1 || app.rem[0] != *tc.want.once || len(app.loops) != 0):
+			t.Errorf("thread_remind %s: app got %s and %s, want one reminder %s", clip(tc.args), clip(app.rem), clip(app.loops), clip(*tc.want.once))
+		case tc.want.every != nil && (len(app.loops) != 1 || app.loops[0] != *tc.want.every || len(app.rem) != 0):
+			t.Errorf("thread_remind %s: app got %s and %s, want one loop %s", clip(tc.args), clip(app.rem), clip(app.loops), clip(*tc.want.every))
 		}
 	}
 
 	// What an accepted call tells the model: the acknowledgement as the
 	// app gave it, the due time and how to stop it.
 	results := []struct {
-		tool, args string
-		want       map[string]any
+		args string
+		want map[string]any
 	}{
-		{"thread_remind", `{"after_seconds":600,"note":"check"}`, map[string]any{
+		{`{"after_seconds":600,"note":"check"}`, map[string]any{
 			"token": "tok-9", "kind": "remind", "state": "accepted", "outcome": "backgrounded", "notify": true, "revision": float64(7),
 			"next_fire": "2026-09-19T12:10:00Z",
 			"note":      "This thread will wake with that note at 2026-09-19T12:10:00Z (in 10m0s; server now 2026-09-19T12:00:00Z). End your turn: the reminder starts a new one. Stop it with thread_cancel token tok-9.",
 		}},
-		{"thread_remind", `{"at":"2020-01-01T00:00:00Z","note":"check"}`, map[string]any{
+		{`{"at":"2020-01-01T00:00:00Z","note":"check"}`, map[string]any{
 			"next_fire": "2020-01-01T00:00:00Z",
 			"note":      "This thread will wake with that note at 2020-01-01T00:00:00Z (server now 2026-09-19T12:00:00Z). End your turn: the reminder starts a new one. Stop it with thread_cancel token tok-9.",
 		}},
-		{"thread_remind", `{"at":"2026-09-19T12:00:00.5Z","note":"check"}`, map[string]any{
+		{`{"at":"2026-09-19T12:00:00.5Z","note":"check"}`, map[string]any{
 			"next_fire": "2026-09-19T12:00:00Z",
 			"note":      "This thread will wake with that note at 2026-09-19T12:00:00Z (server now 2026-09-19T12:00:00Z). End your turn: the reminder starts a new one. Stop it with thread_cancel token tok-9.",
 		}},
-		{"thread_loop", `{"label":"board","note":"check","every_seconds":3600}`, map[string]any{
+		{`{"every_seconds":3600,"label":"board","note":"check"}`, map[string]any{
 			"kind": "loop", "label": "board", "state": "armed", "next_fire": "2026-09-19T13:00:00Z", "every_seconds": float64(3600),
-			"note": `Loop "board" fires next at 2026-09-19T13:00:00Z and every 3600 seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label "board" or thread_loop stop.`,
+			"note": `End your turn: the loop wakes you. Stop it with thread_cancel label "board".`,
 		}},
 	}
 	for _, tc := range results {
@@ -241,145 +299,117 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		app.ack = RequestAck{RequestState: RequestState{Token: "tok-9", State: RequestAccepted, Notify: true, Revision: 7}, Outcome: OutcomeBackgrounded}
 		server := New(app)
 		server.now = func() time.Time { return now }
-		wantFields(t, tc.tool+" "+tc.args, call(t, server, localCaller(), tc.tool, tc.args), tc.want)
+		wantFields(t, "thread_remind "+tc.args, call(t, server, localCaller(), "thread_remind", tc.args), tc.want)
 	}
 
 	// A refusal from the app reaches the model as the app wrote it.
-	for _, tc := range []struct{ tool, args string }{
-		{"thread_remind", `{"after_seconds":60,"note":"check"}`},
-		{"thread_loop", `{"label":"l","note":"n","every_seconds":60}`},
+	for _, args := range []string{
+		`{"after_seconds":60,"note":"check"}`,
+		`{"every_seconds":60,"label":"l","note":"n"}`,
 	} {
 		app := newScheduleApp()
 		app.remindErr = publicf(CodeInvalidRequest, "This thread is paused.")
 		app.loopErr = app.remindErr
-		if message := callErr(t, New(app), localCaller(), tc.tool, tc.args, CodeInvalidRequest); message != "This thread is paused." {
-			t.Errorf("%s: the app's refusal reached the model as %q", tc.tool, message)
+		if message := callErr(t, New(app), localCaller(), "thread_remind", args, CodeInvalidRequest); message != "This thread is paused." {
+			t.Errorf("thread_remind %s: the app's refusal reached the model as %q", args, message)
 		}
 	}
 
-	type loopOutcome struct {
-		loop *LoopCall
-		// stop is the label and kind of the stop that reached the app.
-		stop string
-	}
-	loops := []struct {
-		args    string
-		refusal *scheduleRefusal
-		want    loopOutcome
-	}{
-		{args: `{"label":"l","note":"n","every_seconds":60}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: "n", EverySeconds: 60}}},
-		{args: `{"label":"  l  ","note":"  n  ","every_seconds":60}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: "n", EverySeconds: 60}}},
-		{args: `{"label":"l","note":"n","every_seconds":2592000}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: "n", EverySeconds: 2592000}}},
-		{args: `{"label":"l","note":"n","every_seconds":60,"stop":false}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: "n", EverySeconds: 60}}},
-		{args: `{"label":"l","note":"n","every_seconds":60,"stop":null}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: "n", EverySeconds: 60}}},
-		{args: `{"label":"  ` + wideLabel + `  ","note":"n","every_seconds":60}`, want: loopOutcome{loop: &LoopCall{Label: wideLabel, Note: "n", EverySeconds: 60}}},
-		{args: `{"label":"l","note":"` + longNote + `","every_seconds":60}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: longNote, EverySeconds: 60}}},
-		{args: `{"label":"l","note":"  ` + wideNote + `  ","every_seconds":60}`, want: loopOutcome{loop: &LoopCall{Label: "l", Note: wideNote, EverySeconds: 60}}},
-		{args: `{"label":"l","stop":true}`, want: loopOutcome{stop: "l/loop"}},
-		{args: `{"label":"  l  ","stop":true}`, want: loopOutcome{stop: "l/loop"}},
-		{args: `{"label":"l","stop":true,"note":"","every_seconds":0}`, want: loopOutcome{stop: "l/loop"}},
-		{args: `{"label":"l","stop":true,"note":null,"every_seconds":null}`, want: loopOutcome{stop: "l/loop"}},
-
-		{args: `{"note":"n","every_seconds":60}`, refusal: refused(labelRequired)},
-		{args: `{"label":"","note":"n","every_seconds":60}`, refusal: refused(labelRequired)},
-		{args: `{"label":"   ","note":"n","every_seconds":60}`, refusal: refused(labelRequired)},
-		{args: `{"label":"","stop":true}`, refusal: refused(labelRequired)},
-		{args: `{"label":"` + tooLongLabel + `","note":"n","every_seconds":60}`, refusal: refused(labelTooLong)},
-		{args: `{"label":"  ` + tooWideLabel + `  ","note":"n","every_seconds":60}`, refusal: refused(labelTooLong)},
-		// The label is checked before anything else, stop included.
-		{args: `{"label":"","note":"","every_seconds":0}`, refusal: refused(labelRequired)},
-		{args: `{"label":"` + tooLongLabel + `","stop":true,"note":"n"}`, refusal: refused(labelTooLong)},
-		{args: `{"label":"l","stop":true,"note":"n"}`, refusal: refused(stopOnlyLabel)},
-		{args: `{"label":"l","stop":true,"note":"   "}`, refusal: refused(stopOnlyLabel)},
-		{args: `{"label":"l","stop":true,"every_seconds":60}`, refusal: refused(stopOnlyLabel)},
-		{args: `{"label":"l","stop":true,"every_seconds":-1}`, refusal: refused(stopOnlyLabel)},
-		{args: `{"label":"l","every_seconds":60}`, refusal: refused(loopNote)},
-		{args: `{"label":"l","note":"","every_seconds":60}`, refusal: refused(loopNote)},
-		{args: `{"label":"l","note":"   ","every_seconds":60}`, refusal: refused(loopNote)},
-		{args: `{"label":"l","note":null,"every_seconds":60}`, refusal: refused(loopNote)},
-		// The note is checked before the interval.
-		{args: `{"label":"l","note":"","every_seconds":0}`, refusal: refused(loopNote)},
-		{args: `{"label":"l","note":"` + tooLongNote + `","every_seconds":0}`, refusal: refused(noteTooLong)},
-		{args: `{"label":"l","note":"  ` + tooWideNote + `  ","every_seconds":60}`, refusal: refused(noteTooLong)},
-		{args: `{"label":"l","note":"n"}`, refusal: refused(everyRequired)},
-		{args: `{"label":"l","note":"n","every_seconds":0}`, refusal: refused(everyRequired)},
-		{args: `{"label":"l","note":"n","every_seconds":null}`, refusal: refused(everyRequired)},
-		{args: `{"label":"l","note":"n","every_seconds":-60}`, refusal: refused(everyRange)},
-		{args: `{"label":"l","note":"n","every_seconds":"60"}`, refusal: decodeRefused("every_seconds")},
-		{args: `{"label":"l","note":"n","every_seconds":60,"stop":"yes"}`, refusal: decodeRefused("stop")},
-		{args: `{"label":"l","note":"n","after_seconds":60}`, refusal: decodeRefused("after_seconds")},
-		{args: `{"label":"l","note":"n","every_seconds":60,"at":"2026-09-20T09:00:00Z"}`, refusal: decodeRefused("at")},
-		{args: `"l"`, refusal: notAnObject},
-	}
-	for _, tc := range loops {
-		app := newScheduleApp()
-		app.wakes = []WakeState{{Kind: KindWatch, Label: "l", State: "armed"}, {Kind: KindLoop, Label: "l", State: "armed"}}
-		_, err := New(app).Call(context.Background(), localCaller(), "thread_loop", json.RawMessage(tc.args))
-		stops := strings.Join(app.stops, ",")
-		if tc.refusal != nil {
-			if problem := tc.refusal.check(err); problem != "" {
-				t.Errorf("thread_loop %s: %s", clip(tc.args), problem)
-			}
-			if len(app.loops) != 0 || stops != "" {
-				t.Errorf("thread_loop %s: a refused call reached the app: loops %s, stops %q", clip(tc.args), clip(app.loops), stops)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("thread_loop %s: refused %v, want accepted", clip(tc.args), err)
-			continue
-		}
-		if stops != tc.want.stop {
-			t.Errorf("thread_loop %s: stops %q, want %q", clip(tc.args), stops, tc.want.stop)
-		}
-		switch {
-		case tc.want.loop == nil && len(app.loops) != 0:
-			t.Errorf("thread_loop %s: registered %s, want none", clip(tc.args), clip(app.loops))
-		case tc.want.loop != nil && (len(app.loops) != 1 || app.loops[0] != *tc.want.loop):
-			t.Errorf("thread_loop %s: app got %s, want one call %s", clip(tc.args), clip(app.loops), clip(*tc.want.loop))
-		}
-	}
-
-	// A stop cancels the loop under the label, never a watch under the
-	// same label, and says when there was nothing to stop.
-	for _, tc := range []struct {
-		name  string
-		wakes []WakeState
-		want  map[string]any
-	}{
-		{"a loop beside a watch", []WakeState{{Kind: KindWatch, Label: "l", State: "armed"}, {Kind: KindLoop, Label: "l", State: "armed"}}, map[string]any{
-			"label": "l", "kind": "loop", "state": "cancelled", "effect": EffectWakeCancelled,
-			"note": "It will not fire or run again. A wake it already queued still arrives.",
-		}},
-		{"only a watch", []WakeState{{Kind: KindWatch, Label: "l", State: "armed"}}, map[string]any{
-			"label": "l", "kind": "loop", "state": "none", "effect": EffectNothing,
-			"note": `This thread has no live loop named "l"; nothing was stopped. thread_status lists what it has.`,
-		}},
-	} {
-		app := newScheduleApp()
-		app.wakes = tc.wakes
-		wantFields(t, "stop with "+tc.name, call(t, New(app), localCaller(), "thread_loop", `{"label":"l","stop":true}`), tc.want)
-		if app.wakes[0].State != "armed" {
-			t.Errorf("stop with %s: the watch was cancelled", tc.name)
-		}
-	}
-
-	// A forwarded thread_loop is refused before its arguments are read: a
-	// label of the wrong type would be the decoder's refusal.
+	// A forwarded loop is refused before it reaches the app:
+	// it schedules the calling thread on its own computer.
 	app := newScheduleApp()
-	_, err := New(app).CallForwarded(context.Background(), localCaller(), "thread_loop", json.RawMessage(`{"label":5}`))
-	if problem := refused("thread_loop schedules the calling thread on its own computer and is not forwarded.").check(err); problem != "" {
-		t.Errorf("forwarded thread_loop: %s", problem)
+	_, err := New(app).CallForwarded(context.Background(), localCaller(), "thread_remind", json.RawMessage(`{"every_seconds":60,"label":"l","note":"n"}`))
+	if problem := refused("A loop schedules the calling thread on its own computer and is not forwarded.").check(err); problem != "" {
+		t.Errorf("forwarded loop: %s", problem)
+	}
+	if len(app.loops) != 0 {
+		t.Errorf("a forwarded loop reached the app: %s", clip(app.loops))
+	}
+
+	// thread_loop is retired: a call to it is an unknown tool's refusal
+	// and reaches nothing.
+	app = newScheduleApp()
+	_, err = New(app).Call(context.Background(), localCaller(), "thread_loop", json.RawMessage(`{"label":"l","note":"n","every_seconds":60}`))
+	if problem := (&scheduleRefusal{fragment: `There is no tool named "thread_loop".`}).check(err); problem != "" {
+		t.Errorf("thread_loop: %s", problem)
 	}
 	if len(app.loops) != 0 || len(app.stops) != 0 {
-		t.Errorf("a forwarded thread_loop reached the app: %s %v", clip(app.loops), app.stops)
+		t.Errorf("a thread_loop call reached the app: %s %v", clip(app.loops), app.stops)
 	}
+}
+
+// TestALoopFromThreadRemindIsListedAndStoppedAsALoop: a loop that
+// thread_remind registered is a loop wherever an agent reads it: the
+// listing, the registration's result and thread_cancel's result. A watch
+// keeps its kind, and thread_watch stop never stops a loop.
+func TestALoopFromThreadRemindIsListedAndStoppedAsALoop(t *testing.T) {
+	t.Parallel()
+	app := newScheduleApp()
+	app.wakes = []WakeState{{Kind: KindLoop, Label: "board", State: "armed"}, {Kind: KindWatch, Label: "feed", State: "armed"}}
+	server := New(app)
+
+	listing := call(t, server, localCaller(), "thread_status", `{}`)
+	wakes, _ := listing["wakes"].([]any)
+	var kinds []string
+	for _, wake := range wakes {
+		row, _ := wake.(map[string]any)
+		kinds = append(kinds, fmt.Sprint(row["label"], "/", row["kind"]))
+	}
+	if got := strings.Join(kinds, ","); got != "board/loop,feed/watch" {
+		t.Errorf("thread_status lists %q, want board/loop,feed/watch", got)
+	}
+
+	wantFields(t, "register", call(t, server, localCaller(), "thread_remind", `{"every_seconds":60,"label":"next","note":"n"}`),
+		map[string]any{"kind": "loop", "label": "next"})
+
+	for _, tc := range []struct {
+		tool, args string
+		want       map[string]any
+	}{
+		{"thread_cancel", `{"label":"board"}`, map[string]any{
+			"label": "board", "kind": "loop", "state": "cancelled", "effect": EffectWakeCancelled,
+			"note": "It will not fire or run again. A wake it already queued still arrives.",
+		}},
+		{"thread_cancel", `{"label":"feed"}`, map[string]any{"label": "feed", "kind": "watch", "state": "cancelled"}},
+		{"thread_cancel", `{"label":"gone"}`, map[string]any{
+			"label": "gone", "kind": nil, "state": "none", "effect": EffectNothing,
+			"note": `No live loop or watch named "gone" here. thread_status lists labels.`,
+		}},
+	} {
+		wantFields(t, tc.tool+" "+tc.args, call(t, server, localCaller(), tc.tool, tc.args), tc.want)
+	}
+	if got := strings.Join(app.stops, ","); got != "board/,feed/,gone/" {
+		t.Errorf("stops %q, want each by label alone", got)
+	}
+
+	// thread_watch stop names only a watch: a loop under the label is not
+	// stopped.
+	app = newScheduleApp()
+	app.wakes = []WakeState{{Kind: KindLoop, Label: "board", State: "armed"}}
+	wantFields(t, "thread_watch stop", call(t, New(app), localCaller(), "thread_watch", `{"label":"board","stop":true}`), map[string]any{
+		"label": "board", "kind": "watch", "state": "none",
+		"note": `No live watch named "board" here. thread_status lists labels.`,
+	})
+	if app.wakes[0].State != "armed" {
+		t.Error("thread_watch stop cancelled a loop")
+	}
+	if problem := refused("label is required: it names the loop or watch in thread_status and thread_cancel.").check(
+		callErrRaw(New(app), "thread_watch", `{"label":"  ","stop":true}`)); problem != "" {
+		t.Errorf("thread_watch with a blank label: %s", problem)
+	}
+}
+
+// callErrRaw is the error one call returns, nil when it was accepted.
+func callErrRaw(server *Server, tool, args string) error {
+	_, err := server.Call(context.Background(), localCaller(), tool, json.RawMessage(args))
+	return err
 }
 
 // TestRemindReadsTheClockOnceAScheduleIsChosen pins when thread_remind
 // reads the server clock: never for a call refused before its schedule is
-// chosen, and once after, whether or not that schedule then parses. The due
-// time and the reply both come from that one reading.
+// chosen or for a loop, and once after a one-shot is chosen, whether or
+// not that schedule then parses. The due time and the reply both come from
+// that one reading.
 func TestRemindReadsTheClockOnceAScheduleIsChosen(t *testing.T) {
 	t.Parallel()
 	first := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
@@ -394,6 +424,10 @@ func TestRemindReadsTheClockOnceAScheduleIsChosen(t *testing.T) {
 		{args: `{"after_seconds":60,"note":"` + strings.Repeat("n", MaxNoteRunes+1) + `"}`},
 		{args: `{"note":"check"}`},
 		{args: `{"after_seconds":60,"at":"2026-09-20T09:00:00Z","note":"check"}`},
+		{args: `{"at":"","note":"check"}`},
+		{args: `{"after_seconds":60,"label":"l","note":"check"}`},
+		// A loop has no due time to resolve.
+		{args: `{"every_seconds":60,"label":"l","note":"check"}`, accepted: true},
 		{args: `{"at":"tomorrow","note":"check"}`, reads: 1},
 		{args: `{"after_seconds":-5,"note":"check"}`, reads: 1},
 		{args: `{"at":"2026-09-20T09:00:00Z","note":"check"}`, reads: 1, accepted: true},

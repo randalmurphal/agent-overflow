@@ -88,6 +88,7 @@ describe('scroll grid measurement', () => {
     } finally {
       document.documentElement.style.zoom = '';
       if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollTop;
       if (origScrollByDesc) Object.defineProperty(HTMLElement.prototype, 'scrollBy', origScrollByDesc);
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollBy;
       if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
@@ -141,6 +142,7 @@ describe('scroll grid measurement', () => {
     } finally {
       computed.mockRestore();
       if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollTop;
       if (origScrollByDesc) Object.defineProperty(HTMLElement.prototype, 'scrollBy', origScrollByDesc);
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollBy;
     }

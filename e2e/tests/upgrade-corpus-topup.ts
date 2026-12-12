@@ -232,15 +232,15 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
         turns: [{
           steps: [
             { call: { tool: 'thread_spawn', args: { prompt: 'Collect the inbox notes.', title: `Top-up v${version}: helper`, provider: 'codex', instructions: 'Keep each note to one line.', wait_seconds: 0 } } },
-            { call: { tool: 'thread_loop', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
+            { call: { tool: 'thread_remind', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
             // A run prints nothing on stdout, so it wakes nobody, and the
             // line on stderr is kept on the row (last_stderr).
             { call: { tool: 'thread_watch', args: { label: 'inbox', command: 'echo "inbox: nothing new" >&2', cwd: home, every_seconds: 3600, timeout_seconds: 30 } } },
             // Its directory does not exist, so its run cannot start and the
             // watch raises its failure notice (failure_noticed_at).
             { call: { tool: 'thread_watch', args: { label: 'mailbox', command: 'true', cwd: path.join(home, 'mailbox'), every_seconds: 3600 } } },
-            { call: { tool: 'thread_loop', args: { label: 'retired', note: 'an old check', every_seconds: 3600 } } },
-            { call: { tool: 'thread_loop', args: { label: 'retired', stop: true } } },
+            { call: { tool: 'thread_remind', args: { label: 'retired', note: 'an old check', every_seconds: 3600 } } },
+            { call: { tool: 'thread_cancel', args: { label: 'retired' } } },
             {
               call: {
                 tool: 'thread_watch',
@@ -283,10 +283,17 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
       if (answer.isError) throw new Error(`top-up thread_watch ${label} was refused: ${answer.text}`);
     }
     await scheduled;
-    // The short watch's one fire is waited for by its effect: the turn its
+    // The two cancels in order: the retired loop in the first turn, then the
+    // short watch, whose one fire is waited for by its effect: the turn its
     // wake starts cancels the watch.
-    const cancelled = await awaitToolAnswer(harness, { tool: 'thread_cancel', timeoutMs: TURN_TIMEOUT_MS });
-    if (cancelled.isError) throw new Error(`top-up thread_cancel was refused: ${cancelled.text}`);
+    for (const [label, kind] of [['retired', 'loop'], ['once', 'watch']] as const) {
+      const cancelled = await awaitToolAnswer<{ label?: string; kind?: string; state?: string }>(
+        harness, { tool: 'thread_cancel', timeoutMs: TURN_TIMEOUT_MS });
+      const value = cancelled.value;
+      if (cancelled.isError || value?.label !== label || value.kind !== kind || value.state !== 'cancelled') {
+        throw new Error(`top-up thread_cancel of the ${kind} ${label} did not cancel it: ${cancelled.text}`);
+      }
+    }
     const flagged = await awaitToolAnswer(harness, { tool: 'thread_attention', timeoutMs: TURN_TIMEOUT_MS });
     if (flagged.isError) throw new Error(`top-up thread_attention was refused: ${flagged.text}`);
     await awaitTurnCompleted(harness, agent.id, TURN_TIMEOUT_MS);

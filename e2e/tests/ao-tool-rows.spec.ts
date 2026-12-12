@@ -112,8 +112,8 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect(show.getByTestId('tool-call-card-ao-link')).toHaveText(TARGET_TITLE);
     await shot('show-expanded', show);
 
-    // Loop: its label, cadence and next fire.
-    const loop = toolRow(page, 'loop', /^board · every 10m · next /);
+    // A loop thread_remind started: its label, cadence and next fire.
+    const loop = toolRow(page, 'remind', /^board · every 10m · next /);
     await expect(loop).toHaveCount(1);
     await shotClosed('loop-collapsed', loop);
     // Left with its toggle's center less than a pixel above the "Jump to

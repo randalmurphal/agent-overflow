@@ -49,13 +49,19 @@ func schemaProperties(t *testing.T, tool map[string]any) map[string]any {
 	return properties
 }
 
-// TestToolsAreTheSeventeenInBothShapes: no tool is pairing-only, so the set
-// never changes with the pairing set. Only the computer parameters do.
-func TestToolsAreTheSeventeenInBothShapes(t *testing.T) {
+// TestToolsAreTheSixteenInBothShapes: no tool is pairing-only, so the set
+// never changes with the pairing set. Only the computer parameters do. A
+// retired tool is neither listed nor known.
+func TestToolsAreTheSixteenInBothShapes(t *testing.T) {
 	for _, shape := range []Shape{soloShape(), pairedShape()} {
 		byName := toolsByName(t, shape)
-		if len(byName) != 17 {
-			t.Fatalf("paired=%v: %d tools, want 17", shape.Paired(), len(byName))
+		if len(byName) != 16 {
+			t.Fatalf("paired=%v: %d tools, want 16", shape.Paired(), len(byName))
+		}
+		for _, name := range RetiredToolNames {
+			if _, ok := byName[name]; ok || IsKnownTool(name) || slices.Contains(ToolNames, name) {
+				t.Errorf("paired=%v: retired %s is still served", shape.Paired(), name)
+			}
 		}
 		for _, name := range ToolNames {
 			if _, ok := byName[name]; !ok {

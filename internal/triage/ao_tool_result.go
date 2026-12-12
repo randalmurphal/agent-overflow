@@ -37,8 +37,8 @@ func (r aoToolResult) empty() bool { return r == aoToolResult{} }
 
 // StampAoToolResult records on a thread or workflow tool row what its reply
 // says, for the row's header: `ao_result` (aoToolResult) for every such
-// call, and for a thread_loop, thread_watch or thread_remind the next fire
-// time (stampScheduledNextFire). Both providers stamp `meta.mcp` on an MCP
+// call, and for a thread_watch, a thread_remind or a retired thread_loop
+// in history the next fire time (stampScheduledNextFire). Both providers stamp `meta.mcp` on an MCP
 // tool row, so this reads no provider's wire, and the live completion and
 // the history import call it alike. Any other row, and a failed call, is
 // returned unchanged.

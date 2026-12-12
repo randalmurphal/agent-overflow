@@ -41,7 +41,7 @@ func Decode(raw json.RawMessage, target any) error {
 	if err := decoder.Decode(target); err != nil {
 		var mismatch *json.UnmarshalTypeError
 		if errors.As(err, &mismatch) {
-			return fmt.Errorf("Argument %q must be %s. Check the tool schema.", mismatch.Field, expectedKind(mismatch.Type.Kind())) //nolint:staticcheck // ST1005: the user sees this sentence as written.
+			return wrongType(mismatch.Field, mismatch)
 		}
 		if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			if len(field) > maxFieldNameBytes {
@@ -56,6 +56,26 @@ func Decode(raw json.RawMessage, target any) error {
 		return fmt.Errorf("Tool arguments contain extra JSON. Supply exactly one object.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return nil
+}
+
+// DecodeValue parses raw, the JSON value of the argument named field, into
+// target, refusing a value of the wrong type with the sentence Decode
+// writes for it. A tool that takes an argument as json.RawMessage, to tell
+// an absent field (nil) from an explicit null, reads it with this.
+func DecodeValue(field string, raw json.RawMessage, target any) error {
+	if err := json.Unmarshal(raw, target); err != nil {
+		var mismatch *json.UnmarshalTypeError
+		if errors.As(err, &mismatch) {
+			return wrongType(field, mismatch)
+		}
+		return fmt.Errorf("Invalid argument JSON. Supply one object matching the tool schema.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
+	}
+	return nil
+}
+
+// wrongType is the refusal of a value of the wrong type for field.
+func wrongType(field string, mismatch *json.UnmarshalTypeError) error {
+	return fmt.Errorf("Argument %q must be %s. Check the tool schema.", field, expectedKind(mismatch.Type.Kind())) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 }
 
 // expectedKind names a JSON type the way a schema does, so a refusal
