@@ -321,7 +321,7 @@
 
 {#if omittedFiles > 0}
   <div
-    class="mx-auto mt-1 flex w-full max-w-[62rem] items-center justify-between gap-3 rounded-[var(--radius-control)] border border-border-subtle bg-surface-0/35 px-3 py-2 text-[0.75rem] text-text-secondary"
+    class="mt-1 flex w-full items-center justify-between gap-3 rounded-[var(--radius-control)] border border-border-subtle bg-surface-0/35 px-3 py-2 text-[0.75rem] text-text-secondary"
     data-testid="diff-file-overflow"
   >
     <span class="min-w-0 truncate">

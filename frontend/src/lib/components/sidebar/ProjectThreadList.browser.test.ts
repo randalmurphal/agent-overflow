@@ -1,5 +1,5 @@
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { page } from 'vitest/browser';
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -140,14 +140,25 @@ it.each([false, true])('keeps the focused member painted while collapsing and ch
   expect([...getCollapsedGroups()]).toEqual(['group']);
 });
 
-it('aligns the group chevron with top-level pins and member pins with the folder glyph', async () => {
+// At 100% and at 200% Interface scale (a 32px root): the pins, the glyphs
+// and the gutters that hold them all scale together.
+it.each([16, 32])('aligns the group chevron with top-level pins and member pins with the folder glyph (%ipx root)', async (rootPx) => {
+  document.documentElement.style.fontSize = `${rootPx}px`;
+  onTestFinished(() => {
+    document.documentElement.style.fontSize = '';
+  });
   const threads = [
     thread('member', { groupId: group.id, pinnedAt: 1 }),
     thread('plain-member', { groupId: group.id }),
     thread('loose', { pinnedAt: 1 }),
+    // Running: a status dot between the pin and the title.
+    thread('busy-member', { groupId: group.id, pinnedAt: 1 }),
+    thread('busy', { pinnedAt: 1 }),
   ];
   const view = render(ProjectThreadList, { projectId: 'project', listKey: 'project', threads, groups: [group], pane: createThreadPane() });
-  view.container.style.width = '360px';
+  view.container.style.width = `${360 * (rootPx / 16)}px`;
+  projectTurnStarted('busy', 'turn', 0, 0);
+  projectTurnStarted('busy-member', 'turn', 0, 0);
   await settled(view.container);
 
   const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
@@ -167,6 +178,14 @@ it('aligns the group chevron with top-level pins and member pins with the folder
   const groupName = view.getByTestId('thread-group-row-name').getBoundingClientRect();
   expect(Math.abs(titleLeft('plain-member') - groupName.left)).toBeLessThanOrEqual(1);
   expect(Math.abs(titleLeft('member') - groupName.left)).toBeLessThanOrEqual(1);
+  // A pin never reaches the status dot or the title beside it.
+  for (const id of ['loose', 'member']) {
+    expect(pinOf(id).getBoundingClientRect().right, `${id} pin against its title`).toBeLessThanOrEqual(titleLeft(id));
+  }
+  for (const id of ['busy', 'busy-member']) {
+    const dot = row(view.container, id).querySelector('[data-testid="thread-row-status-dot"]')!;
+    expect(pinOf(id).getBoundingClientRect().right, `${id} pin against its status dot`).toBeLessThanOrEqual(dot.getBoundingClientRect().left);
+  }
 });
 
 // An assistant is one row (docs/specs/standing-agents.md, "Sidebar"): its

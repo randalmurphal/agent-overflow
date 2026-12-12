@@ -5,6 +5,7 @@ import { DisconnectedError, TransportError, type TransportHello } from '../trans
 // its presentation preferences, overlaid on every computer's projection.
 import { installLowPowerModeReader } from '../utils/reducedMotion';
 import { errString } from '../utils/errors';
+import { chatContentWidthPx } from '../utils/chatWidth';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { DEVICE_SETTINGS_KEYS } from '../generated/settingsDefaults';
 import type { Settings } from '../types/settings';
@@ -217,6 +218,10 @@ export function getSavedSettings(backend: BackendKey = HOME_BACKEND): Settings {
  *   - `diffWordWrap` wraps vs horizontally scrolls tool-result and diff
  *                    text (ToolResultCard), which changes line count at a
  *                    fixed width.
+ *   - `chatWidth`, `chatWidthCustomPx`
+ *                    the chat column's content width at a fixed pane
+ *                    width; keyed on the effective width, so editing the
+ *                    custom value while a preset is chosen moves nothing.
  *
  * Add a new height-affecting display setting HERE, not at a call site: a
  * partial list silently replays wrong heights for whatever it omits.
@@ -234,7 +239,17 @@ export function typographySignature(): string {
     `m${settings.monoFont}`,
     `c${settings.collapseDiffPreviews ? 1 : 0}`,
     `w${settings.diffWordWrap ? 1 : 0}`,
+    `cw${getChatContentWidthPx() ?? 'full'}`,
   ].join('/');
+}
+
+/**
+ * The chat column's content width in px at 100% Interface scale, or null
+ * for Full. Rendered by `components/chat/chatColumn.ts`.
+ */
+export function getChatContentWidthPx(): number | null {
+  const settings = getSettings();
+  return chatContentWidthPx(settings.chatWidth, settings.chatWidthCustomPx);
 }
 
 // Serial within a computer, independent across computers. Failed operations

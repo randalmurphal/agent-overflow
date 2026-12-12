@@ -565,6 +565,12 @@
       if (stick !== null) return;
       armReaderScroll();
     };
+    // Ctrl + wheel zooms the interface (stores/zoom.ts); it is not the
+    // reader scrolling, and the reflow it causes must not read as theirs.
+    const onWheelGesture = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      onScrollGesture();
+    };
     const onKeyGesture = (e: KeyboardEvent) => {
       if (stick !== null) return;
       if (navigationKeyScrollDelta(e, el) !== 0) armReaderScroll();
@@ -574,7 +580,7 @@
       armReaderPress();
     };
     const life = createLifetime();
-    life.listen(el, 'wheel', onScrollGesture, opts);
+    life.listen(el, 'wheel', onWheelGesture, opts);
     life.listen(el, 'touchmove', onScrollGesture, opts);
     life.listen(el, 'keydown', onKeyGesture, opts);
     life.listen(el, 'pointerdown', onPressGesture, opts);

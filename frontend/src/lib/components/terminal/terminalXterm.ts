@@ -396,6 +396,11 @@ export function buildTerminal(
   attachMount(initialMount);
   terminal.open(host);
 
+  // A wheel something already claimed (Ctrl+wheel stepping Interface
+  // scale, stores/zoom.ts) is not the terminal's: no scrollback scroll and
+  // no wheel report to a program that tracks the mouse.
+  terminal.attachCustomWheelEventHandler((event) => !event.defaultPrevented);
+
   // Runs on every keydown in a focused xterm. It first fully consumes the
   // in-widget special cases handled below — Shift+Enter (newline) and the
   // clipboard chords — so they never reach the shell. The font-zoom chords are

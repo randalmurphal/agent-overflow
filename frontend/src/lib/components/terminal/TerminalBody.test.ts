@@ -77,6 +77,7 @@ const mocks = vi.hoisted(() => {
     dataHandler: ((data: string) => void) | null = null;
     // Captured so a test can invoke the registered handler directly.
     keyEventHandler: ((event: KeyboardEvent) => boolean) | null = null;
+    wheelEventHandler: ((event: WheelEvent) => boolean) | null = null;
     // Clipboard surface: a test sets `selection`, and `pastes` records every
     // term.paste(...) the handler issues. `clears` counts term.clear() calls
     // (the terminal.clear command reaching this xterm through the handle).
@@ -132,6 +133,9 @@ const mocks = vi.hoisted(() => {
     }
     attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
       this.keyEventHandler = handler;
+    }
+    attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void {
+      this.wheelEventHandler = handler;
     }
     // Real xterm parses writes on a later task and calls `parsed` after
     // every earlier write; the fake keeps that order. An empty write only
@@ -561,6 +565,16 @@ describe('TerminalBody pane-nav key handler', () => {
     mocks.GetTerminalReplay.mockReset();
     vi.mocked(eventEscapesTerminalToCommand).mockReset();
     vi.mocked(eventEscapesTerminalToCommand).mockReturnValue(false);
+  });
+
+  it('leaves a wheel something already claimed to it (Ctrl+wheel zoom) and keeps the rest', async () => {
+    const { resolveReplay } = await mountWithPendingReplay('t-wheel');
+    resolveReplay({ data: '', fromSequence: 0, throughSequence: 0 });
+    await tick();
+    const handler = mocks.getLastTerminal()?.wheelEventHandler;
+    expect(handler).toBeTypeOf('function');
+    expect(handler!({ defaultPrevented: true } as WheelEvent)).toBe(false);
+    expect(handler!({ defaultPrevented: false } as WheelEvent)).toBe(true);
   });
 
   it('bubbles an escaping chord (false) and keeps every other key for the PTY (true)', async () => {

@@ -185,7 +185,7 @@ overrides:
   katex: 0.19.0
 
 patchedDependencies:
-  '@lucide/svelte@1.28.0': 553f4d76974a6067b8bcefcacf71728ffa6481244c151b0c47e60f50d65041e1
+  '@lucide/svelte@1.28.0': c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9
   svelte@5.60.2: 762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e
   tailwindcss@4.3.3: 1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff
 
@@ -213,7 +213,7 @@ importers:
         version: 5.3.0
       '@lucide/svelte':
         specifier: 1.28.0
-        version: 1.28.0(patch_hash=553f4d76974a6067b8bcefcacf71728ffa6481244c151b0c47e60f50d65041e1)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))
+        version: 1.28.0(patch_hash=c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.1
         version: 7.3.1(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
@@ -2289,7 +2289,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lucide/svelte@1.28.0(patch_hash=553f4d76974a6067b8bcefcacf71728ffa6481244c151b0c47e60f50d65041e1)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))':
+  '@lucide/svelte@1.28.0(patch_hash=c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))':
     dependencies:
       svelte: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
 

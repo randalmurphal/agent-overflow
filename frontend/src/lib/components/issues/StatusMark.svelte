@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { iconBoxStyle } from '../primitives/iconBox';
+
   // A status group's mark, in the convention most trackers share: an empty
   // ring to do, a half-filled ring in progress, a check done, a dashed ring
   // in the backlog, a struck ring canceled.
@@ -7,17 +9,20 @@
      * project puts the status in (`stores/statusMarkGroup.ts#markGroup`),
      * never a status's own group read directly. */
     group: string | undefined;
+    /** Box in px at the default 16px root; rendered in rem so it follows
+     * Interface scale with the text beside it. */
     size?: number;
   }
 
   let { group, size = 13 }: Props = $props();
 
+  const boxStyle = $derived(iconBoxStyle(size));
   const tone = $derived(
     group === 'in_progress' ? 'text-warning' : group === 'done' ? 'text-success' : 'text-fg-muted',
   );
 </script>
 
-<svg class="shrink-0 {tone}" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" data-status-group={group}>
+<svg class="shrink-0 {tone}" style={boxStyle} viewBox="0 0 16 16" aria-hidden="true" data-status-group={group}>
   {#if group === 'done'}
     <circle cx="8" cy="8" r="7" fill="currentColor" />
     <path d="m5 8.2 2 2 4-4.2" fill="none" class="stroke-surface-0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />

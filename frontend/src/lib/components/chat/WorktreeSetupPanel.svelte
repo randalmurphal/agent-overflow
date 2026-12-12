@@ -26,6 +26,9 @@
   } from '../../stores/worktreeSetup.svelte';
   import { userFacingError } from '../../utils/userFacingError';
   import { createSharedNowClock } from './useRunningElapsed.svelte';
+  import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { getChatContentWidthPx } from '../../stores/settings.svelte';
+  import { chatColumnStyle } from './chatColumn';
 
   // Setup state is owned by the persisted thread that owns the worktree.
   let { setupKey }: { setupKey: string } = $props();
@@ -33,6 +36,7 @@
   const view = $derived(getWorktreeSetup(setupKey));
   const running = $derived(view?.state === 'running');
   const failed = $derived(view?.state === 'failed');
+  const columnStyle = $derived(chatColumnStyle('overlay', getChatContentWidthPx(), isCompactLayout()));
 
   let retrying = $state(false);
   // Shared 1Hz clock for the elapsed readout. Only ticks while a run is
@@ -82,7 +86,8 @@
 
 {#if view && !view.dismissed}
   <div
-    class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-2"
+    class="pointer-events-auto mx-auto w-full pb-2"
+    style={columnStyle}
     data-testid="worktree-setup-panel"
     data-state={view?.state}
   >

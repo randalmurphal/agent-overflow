@@ -127,6 +127,8 @@
   // browser's does. Not passive: the page under the pane must not scroll.
   function wheelScrollsSideways(el: HTMLDivElement): () => void {
     const onWheel = (event: WheelEvent): void => {
+      // Ctrl+wheel is Interface scale (stores/zoom.ts), never a tab scroll.
+      if (event.ctrlKey) return;
       if (el.scrollWidth <= el.clientWidth || event.deltaX !== 0 || event.deltaY === 0) return;
       event.preventDefault();
       el.scrollLeft += event.deltaY;

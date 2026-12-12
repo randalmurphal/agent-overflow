@@ -9,7 +9,8 @@
   interface Props {
     login: string;
     name?: string;
-    /** Diameter in CSS px. */
+    /** Diameter in px at the default 16px root; rendered in rem so it
+     * follows Interface scale with the text beside it. */
     size?: number;
     /** Replaces the initials drawn from the name (the reader's own "You"). */
     initials?: string;
@@ -31,14 +32,15 @@
   ];
 
   const author = $derived({ authorLogin: login, authorName: name });
+  const boxStyle = $derived(
+    `width:${size / 16}rem;height:${size / 16}rem;font-size:${Math.max(8, Math.round(size * 0.38)) / 16}rem`,
+  );
   const label = $derived(title ?? (name ? `${authorDisplayName(author)} (@${login})` : `@${login}`));
 </script>
 
 <span
   class="inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none tracking-wide {TONES[authorTone(login)]}"
-  style:width="{size}px"
-  style:height="{size}px"
-  style:font-size="{Math.max(8, Math.round(size * 0.38))}px"
+  style={boxStyle}
   title={label}
   data-testid="review-avatar"
 >{initials ?? authorInitials(author)}</span>

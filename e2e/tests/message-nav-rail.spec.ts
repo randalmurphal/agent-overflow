@@ -1,5 +1,6 @@
 // Whole-thread message rail navigation across unloaded history, with real
-// composer clearance, tick hit targets, and matching overflow chevrons.
+// composer clearance, tick hit targets, matching overflow chevrons, and a
+// hit strip clear of the text at every chat width and Interface scale.
 import { test, expect, type SeedResult } from './fixtures.js';
 
 test('overflow chevrons make repeated trips between first and latest user messages', async ({ harness, page }) => {
@@ -64,4 +65,48 @@ test('jump to first lands when the first turn alone overflows the page byte budg
   await rail.getByRole('button', { name: 'Jump to first message', exact: true }).click();
   await expect(scroller.getByText('Rail question 0', { exact: true })).toBeInViewport();
   await expect(page.getByText('Message is no longer in this thread')).toHaveCount(0);
+});
+
+// The rail sits in the row's px gutter, so its hit strip never reaches the
+// text at any chat width or Interface scale: Full puts the column against
+// the rail, and a scaled interface widens the text but not the gutter.
+test('the hit strip stays clear of the text at every chat width and scale', async ({ harness, page }) => {
+  const turns = Array.from({ length: 12 }, (_, i) => ({
+    userText: `Rail clearance ${i}`,
+    items: [{ kind: 'assistant_text', summary: `Answer ${i}. ${'A line of prose that wraps. '.repeat(40)}` }],
+  }));
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: 'message-rail-width', repo: {}, threads: [{ title: 'Rail clearance', turns }] }],
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await harness.open(page);
+  await page.getByText('Rail clearance', { exact: true }).click();
+  const strip = page.getByTestId('nav-rail-strip');
+  await expect(strip).toBeVisible();
+
+  const overlap = () => page.evaluate(() => {
+    const stripRight = document.querySelector('[data-testid="nav-rail-strip"]')!.getBoundingClientRect().right;
+    const rows = [...document.querySelectorAll('[data-testid="message-timeline-node"]')];
+    return Math.max(...rows.map((row) => stripRight - row.getBoundingClientRect().left));
+  });
+  const settings = async (tab: string) => {
+    await page.getByTestId('sidebar-settings-button').click();
+    await page.locator(`#settings-tab-${tab}`).click();
+  };
+
+  for (const fontPx of [13, 20]) {
+    if (fontPx !== 13) {
+      await settings('typography');
+      await page.getByTestId('settings-font-size').selectOption(String(fontPx));
+      await page.keyboard.press('Escape');
+    }
+    for (const preset of ['Narrow', 'Standard', 'Wide', 'Full']) {
+      await settings('chat');
+      await page.getByTestId('settings-chat-width').getByRole('radio', { name: preset, exact: true }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('settings-chat-width')).toHaveCount(0);
+      await expect(strip).toBeVisible();
+      expect(await overlap(), `${preset} at ${fontPx}px`).toBeLessThanOrEqual(0);
+    }
+  }
 });

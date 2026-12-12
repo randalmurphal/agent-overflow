@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { maskIconStyle, resolveLucideMask, type LucideIconComponent } from './lucideIconMask';
+  import { iconBoxStyle } from './iconBox';
+  import { resolveLucideMask, type LucideIconComponent } from './lucideIconMask';
 
   /*
    * Thin wrapper around @lucide/svelte icons. One place to set default
@@ -36,7 +37,7 @@
 {#if resolved}
   <span
     aria-hidden="true"
-    style={maskIconStyle(size)}
+    style={iconBoxStyle(size)}
     class="lucide-icon lucide {resolved?.maskClass ?? ''} {resolved?.nameClass ?? ''} inline-block shrink-0 opacity-80 {className}"
   ></span>
 {:else}

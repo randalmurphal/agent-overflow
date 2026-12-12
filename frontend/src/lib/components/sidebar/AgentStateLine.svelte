@@ -9,11 +9,11 @@
 
   interface Props {
     threadId: string;
-    /** Left edge of the line, in px. */
-    indentPx: number;
+    /** CSS length the line's text starts at (sidebarRowMetrics). */
+    indent: string;
   }
 
-  let { threadId, indentPx }: Props = $props();
+  let { threadId, indent }: Props = $props();
 
   // A thread promoted after the boot read keeps the loops it registered
   // before; the store reads them once for a row it does not know.
@@ -28,7 +28,7 @@
 {#if line}
   <div
     class="thread-row-line relative flex h-3.5 items-center pr-1 text-[0.625rem] leading-none text-fg-subtle"
-    style="padding-left: {indentPx}px"
+    style="padding-left: {indent}"
     title={line.title}
     data-testid="thread-row-agent-state"
   >

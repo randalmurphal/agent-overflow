@@ -1,7 +1,9 @@
 // Sidebar, collapsed rail, scrollable sidebar sections, and pane strip fit
 // across window widths and the full 8px-26px zoom range, non-destructive
-// window shrink/restore + collapse/expand + zoomed pointer drag, and custom
-// pane min-width persistence across reload.
+// window shrink/restore + collapse/expand + zoomed pointer drag, custom
+// pane min-width persistence across reload, and the narrow-window
+// auto-collapse: exactly where one pane would start to scroll, per pane
+// density, never persisted, pinned open by the toggle.
 import type { Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 
@@ -124,10 +126,15 @@ test('expanded sidebar and collapsed rail fit across widths and the full zoom ra
 
   // Narrow window at high zoom (800px -> 240px sidebar at 20px text): forces
   // SidebarDeviceFilter ("Projects"), SystemStatsFooter ("RAM") and
-  // SettingsFooter to truncate/compact inside sidebar-sections with zero overflow.
+  // SettingsFooter to truncate/compact inside sidebar-sections with zero
+  // overflow. The window is below the zoomed floor plus one pane, so the
+  // sidebar shows its rail until the toggle pins it open.
   await page.setViewportSize({ width: 800, height: 900 });
   await zoomTo(page, 20);
-  const tight = await fit(page);
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(page.getByTestId('sidebar')).toBeVisible();
+  const tight = await fit(page, { checkPaneStrip: false });
   expect(tight.sidebarWidth).toBe(240);
   expect(tight.faults, 'tight 800px at 20px text').toEqual([]);
   const headerTruncation = await page.evaluate(() => {
@@ -262,4 +269,73 @@ test('custom pane min-width in Settings fits three panes on 1920px and survives 
       .map((pane) => `${pane.dataset.paneId}: ${pane.scrollWidth}px in ${pane.clientWidth}px`),
   );
   expect(paneOverflow).toEqual([]);
+});
+
+async function setPaneDensity(page: Page, density: 'compact' | 'comfortable' | 'spacious'): Promise<void> {
+  await page.getByTestId('sidebar-settings-button').click();
+  await page.locator('#settings-tab-chat').click();
+  await page.getByTestId(`pane-density-option-${density}`).locator('input[type="radio"]').check();
+  await page.keyboard.press('Escape');
+}
+
+test('the sidebar collapses exactly where one pane would start to scroll, per pane density', async ({ harness, page }) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: 'auto-collapse', repo: {}, threads: [thread('Only')] }],
+  });
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await harness.open(page);
+  await page.locator(`[data-sidebar-thread-id="${seed.projects[0].threadIds[0]}"]`).click();
+  await expect(page.locator('section[data-pane-kind="thread"]')).toHaveCount(1);
+
+  // The sidebar's floor (200px at 100%) beside one pane at the minimum width.
+  for (const [density, minPane] of [['comfortable', 880], ['spacious', 1400], ['compact', 560]] as const) {
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await setPaneDensity(page, density);
+    const threshold = 200 + minPane;
+    await page.setViewportSize({ width: threshold, height: 900 });
+    await expect(page.getByTestId('sidebar')).toBeVisible();
+    await expect.poll(async () => (await fit(page)).sidebarWidth, `${density} at ${threshold}px`).toBe(200);
+    expect((await fit(page)).faults, `${density} at ${threshold}px`).toEqual([]);
+    await page.setViewportSize({ width: threshold - 1, height: 900 });
+    await expect(page.getByTestId('sidebar-rail'), `${density} at ${threshold - 1}px`).toBeVisible();
+    expect((await fit(page, { checkPaneStrip: false })).faults).toEqual([]);
+  }
+
+  // Auto-collapse is not a choice: a reload in the narrow window shows the
+  // rail, and widening restores the sidebar.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.reload();
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(page.getByTestId('sidebar')).toBeVisible();
+
+  // Pinned open while narrow, then collapsed while narrow: widening restores it.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(page.getByTestId('sidebar')).toBeVisible();
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(page.getByTestId('sidebar')).toBeVisible();
+
+  // A pin lasts only while narrow: after widening, narrowing collapses again.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(page.getByTestId('sidebar')).toBeVisible();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  // The shell has seen the wide window: the pinned 200px floor gave way to
+  // the preferred width, so the pin is spent before narrowing again.
+  await expect.poll(async () => (await fit(page)).sidebarWidth).toBeGreaterThan(200);
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+
+  // A collapse made while wide is a choice and survives a reload.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await page.reload();
+  await expect(page.getByTestId('sidebar')).toBeVisible();
 });

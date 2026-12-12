@@ -25,11 +25,11 @@
 
   interface Props {
     thread: Thread;
-    /** Left edge of the line, in px: the row's padding plus a small offset. */
-    indentPx: number;
+    /** CSS length the line's text starts at (sidebarRowMetrics). */
+    indent: string;
   }
 
-  let { thread, indentPx }: Props = $props();
+  let { thread, indent }: Props = $props();
 
   let worktreeName = $derived(pathBasename(thread.worktreePath));
   // Remote-only projects need the same host label as merged projects.
@@ -58,13 +58,14 @@
   let ticketShown = $derived(link !== null && !(worktreeName && worktreeName.toLowerCase().includes(link.key.toLowerCase())));
   let ticketTitle = $derived(link ? [`${link.key} · ${link.title}`, linkedTicketStateNote(link)].filter(Boolean).join('\n') : '');
   let show = $derived(Boolean(thread.worktreePath && worktreeName) || machineName !== '' || ticketShown);
-  const rightPaddingPx = 52;
+  // Clears the row's hover actions, which scale with the interface (52px at 100%).
+  const rightPadding = `${52 / 16}rem`;
 </script>
 
 {#if show}
   <div
     class="thread-row-line relative flex h-3.5 items-center text-[0.625rem] leading-none text-fg-hint"
-    style="padding-left: {indentPx}px; padding-right: {rightPaddingPx}px"
+    style="padding-left: {indent}; padding-right: {rightPadding}"
     title={worktreeName ? `Worktree: ${thread.worktreePath}` : machineName ? machineTitle : ticketTitle}
     aria-label={worktreeName ? `Worktree ${worktreeName}` : machineName ? `Computer ${machineName}` : `Ticket ${link?.key ?? ''}`}
     data-testid="thread-row-worktree"

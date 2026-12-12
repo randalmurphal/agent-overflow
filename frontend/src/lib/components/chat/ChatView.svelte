@@ -35,6 +35,8 @@
   import { createEditResendFlow } from './editResendFlow.svelte';
   import UserMessageEditor from './UserMessageEditor.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { getChatContentWidthPx } from '../../stores/settings.svelte';
+  import { chatColumnStyle } from './chatColumn';
   import { isFocusedPaneAttended } from '../../stores/screenPresence';
   import { providerSupports } from '../../providers/catalog';
   import {
@@ -123,6 +125,10 @@
   // already fits: the timeline row would sit behind it. The composer stays
   // mounted underneath, hidden, so its draft and prompts survive the edit.
   const editSheetSession = $derived(isCompactLayout() ? editResend.editSession : null);
+  // The overlays above the composer share the transcript's column box;
+  // the edit sheet takes the composer's (chatColumn.ts).
+  const overlayColumnStyle = $derived(chatColumnStyle('overlay', getChatContentWidthPx(), isCompactLayout()));
+  const composerColumnStyle = $derived(chatColumnStyle('composer', getChatContentWidthPx(), isCompactLayout()));
   const userMessageActions = $derived<UserMessageActions>({
     onForkMessage: supportsMessageAnchorActions ? forkFromUserMessage : undefined,
     forkingItemId: forkingMessageItemId,
@@ -455,7 +461,7 @@
         data-testid="composer-overlay"
         {@attach publishComposerHeight}
       >
-        <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6">
+        <div class="pointer-events-auto mx-auto w-full" style={overlayColumnStyle}>
           <SendQueuePreview {pane} />
           <ShellRunCard {pane} />
         </div>
@@ -463,14 +469,14 @@
           {#await loadWorktreeSetupPanel() then { default: WorktreeSetupPanel }}
             <WorktreeSetupPanel {setupKey} />
           {:catch err}
-            <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-2 text-xs text-error">
+            <div class="pointer-events-auto mx-auto w-full pb-2 text-xs text-error" style={overlayColumnStyle}>
               Failed to load worktree setup panel: {errString(err)}
             </div>
           {/await}
         {/if}
         {#if editSheetSession}
           <div class="relative px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div class="pointer-events-auto mx-auto w-full max-w-[68rem]" data-testid="composer-edit-sheet">
+            <div class="pointer-events-auto mx-auto w-full" style={composerColumnStyle} data-testid="composer-edit-sheet">
               <UserMessageEditor
                 {pane}
                 session={editSheetSession}
@@ -481,7 +487,7 @@
           </div>
         {/if}
         {#if assistantsOff}
-          <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div class="pointer-events-auto mx-auto w-full pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]" style={overlayColumnStyle}>
             <p class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-3 py-2 text-xs text-fg-muted" data-testid="assistants-off-note">
               {assistantsOffNote(threadComputer(pane.thread?.id ?? ''))}
             </p>

@@ -9,11 +9,6 @@ export interface ResolvedLucideMask {
   readonly maskId: string;
 }
 
-/** Build the inline box size style for a square icon span. */
-export function maskIconStyle(size: number): string {
-  return `width:${size}px;height:${size}px`;
-}
-
 // Per-(IconComponent, strokeWidth) cache of resolved same-document mask sprite
 // metadata. Probing each distinct lucide icon component once extracts the
 // `ao-lucide-N` mask class and `lucide-<name>` class registered by the

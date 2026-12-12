@@ -83,6 +83,9 @@
     onJumpToItem(id: string): void;
   } = $props();
 
+  // The rail's geometry is px (it pairs with the rows' px gutter), so the
+  // arrow box stays 24px at every Interface scale; its rem icon is capped
+  // to the box (`max-h-full max-w-full`) instead of overflowing it.
   const ARROW_SIZE_PX = 24;
   const ARROW_GAP_PX = 4;
   // Vertical px the rail column reserves for the two arrow slots and
@@ -563,7 +566,7 @@
           data-testid="nav-rail-jump-first"
           onclick={() => onJumpToItem(ticks[0].id)}
         >
-          <Icon icon={ChevronsUp} size={13} strokeWidth={2.5} />
+          <Icon icon={ChevronsUp} size={13} strokeWidth={2.5} class="max-h-full max-w-full" />
         </button>
         <button
           bind:this={latestArrowEl}
@@ -575,7 +578,7 @@
           data-testid="nav-rail-jump-latest"
           onclick={() => onJumpToItem(ticks[ticks.length - 1].id)}
         >
-          <Icon icon={ChevronsDown} size={13} strokeWidth={2.5} />
+          <Icon icon={ChevronsDown} size={13} strokeWidth={2.5} class="max-h-full max-w-full" />
         </button>
       </div>
     {/if}

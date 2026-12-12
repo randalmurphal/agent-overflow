@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  hasOpenSurfaceOwnedBy,
+  portalToBodyAnchored,
   popoverCloseRestoresFocus,
   resolvePopoverClipBoundary,
   type PopoverFloatingEl,
@@ -100,5 +102,52 @@ describe('popoverCloseRestoresFocus', () => {
     expect(popoverCloseRestoresFocus('tab')).toBe(true);
     expect(popoverCloseRestoresFocus('outside-click')).toBe(false);
     expect(popoverCloseRestoresFocus('anchor-gone')).toBe(false);
+  });
+});
+
+describe('hasOpenSurfaceOwnedBy', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function surface(attr: string, renderedIn: HTMLElement): HTMLElement {
+    const el = document.createElement('div');
+    el.setAttribute(attr, '');
+    renderedIn.appendChild(el);
+    portalToBodyAnchored(el);
+    return el;
+  }
+
+  it.each(['data-context-menu', 'data-modal-host'])('finds a %s rendered inside the container after it is portaled', (attr) => {
+    const container = document.createElement('aside');
+    const row = document.createElement('div');
+    container.appendChild(row);
+    document.body.appendChild(container);
+    const el = surface(attr, row);
+    expect(el.parentElement).toBe(document.body);
+    expect(hasOpenSurfaceOwnedBy(container)).toBe(true);
+    el.remove();
+    expect(hasOpenSurfaceOwnedBy(container)).toBe(false);
+  });
+
+  it('follows a popover opened from inside a context menu back to the menu\'s opener', () => {
+    const container = document.createElement('aside');
+    document.body.appendChild(container);
+    const menu = surface('data-context-menu', container);
+    const item = document.createElement('button');
+    menu.appendChild(item);
+    const sub = document.createElement('div') as unknown as PopoverFloatingEl;
+    sub.setAttribute('data-popover', '');
+    sub.__popoverAnchor = item;
+    document.body.appendChild(sub);
+    expect(hasOpenSurfaceOwnedBy(container)).toBe(true);
+  });
+
+  it('ignores a surface rendered elsewhere', () => {
+    const container = document.createElement('aside');
+    const elsewhere = document.createElement('section');
+    document.body.append(container, elsewhere);
+    surface('data-context-menu', elsewhere);
+    expect(hasOpenSurfaceOwnedBy(container)).toBe(false);
   });
 });

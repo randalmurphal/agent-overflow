@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Settings → Chat: how a thread renders — message chrome, diffs, pane
-  // width, and how consecutive tool calls are grouped.
+  // Settings → Chat: how a thread renders — message chrome, diffs, chat
+  // and pane width, and how consecutive tool calls are grouped.
 
   import { settingsComputer } from './settingsComputer';
   const { getSettings, updateSetting } = settingsComputer();
@@ -8,6 +8,7 @@
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import PaneDensitySection from './PaneDensitySection.svelte';
+  import ChatWidthSection from './ChatWidthSection.svelte';
   import ActivityRunSection from './ActivityRunSection.svelte';
   import ComposerMetersSection from './ComposerMetersSection.svelte';
   import { SELECT_CLASS } from './styles';
@@ -66,6 +67,8 @@
       </SettingsField>
     </div>
   </section>
+
+  <ChatWidthSection />
 
   <PaneDensitySection />
 

@@ -56,7 +56,7 @@
     type SidebarTreeVisibleRow,
   } from '../../utils/sidebarTreeView';
   import { THREAD_REVEAL_INCREMENT } from '../../utils/sidebarThreadLimits';
-  import { GROUP_RAIL_LEFT_PX } from '../../stores/sidebarRowMetrics';
+  import { GROUP_RAIL_LEFT } from '../../stores/sidebarRowMetrics';
   import ThreadGroupRow from './ThreadGroupRow.svelte';
   import ThreadListMoreFooter from './ThreadListMoreFooter.svelte';
   import ThreadRow from './ThreadRow.svelte';
@@ -309,7 +309,7 @@
       <div
         role="listitem"
         class="border-l border-border-subtle/60 pb-px -mb-px"
-        style={`margin-left:${GROUP_RAIL_LEFT_PX}px`}
+        style={`margin-left:${GROUP_RAIL_LEFT}`}
         ondragover={(e) => dragOver(e, node.groupId)}
         ondragleave={(e) => dragLeave(e, node.groupId)}
         ondrop={(e) => drop(e, node.groupId)}
@@ -338,7 +338,7 @@
     {:else}
       <!--
         A group member sits behind its own rail, dropped from the centre
-        of the group row's chevron (GROUP_RAIL_LEFT_PX), so "inside the
+        of the group row's chevron (GROUP_RAIL_LEFT), so "inside the
         group" is a line and not an
         indent the eye has to measure. Rows are siblings in one animated list (no
         wrapper per group), so each member draws its own segment; the
@@ -349,7 +349,7 @@
       <div
         role="listitem"
         class={node.ownerGroupId ? 'border-l border-border-subtle/60 pb-px -mb-px' : ''}
-        style={node.ownerGroupId ? `margin-left:${GROUP_RAIL_LEFT_PX}px` : undefined}
+        style={node.ownerGroupId ? `margin-left:${GROUP_RAIL_LEFT}` : undefined}
         data-group-member={node.ownerGroupId ? '' : null}
         ondragover={(e) => dragOver(e, node.ownerGroupId)}
         ondragleave={(e) => dragLeave(e, node.ownerGroupId)}

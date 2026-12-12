@@ -5,18 +5,16 @@
     PANE_DENSITY_MIN_WIDTHS,
     getCustomMinPaneWidth,
     getPaneDensityMode,
-    isCustomMinPaneWidthActive,
     setCustomMinPaneWidth,
-    setCustomMinPaneWidthActive,
     setPaneDensityMode,
-    type PaneDensityMode,
   } from '../../stores/paneDensity.svelte';
+  import type { PaneDensityPreset } from '../../types/settings';
   import { clampToRange } from '../../utils/settingRange';
   import SettingsHeader from './SettingsHeader.svelte';
   import { INPUT_CLASS } from './styles';
 
   const OPTIONS: Array<{
-    mode: PaneDensityMode;
+    mode: PaneDensityPreset;
     label: string;
     description: string;
   }> = [
@@ -38,7 +36,7 @@
   ];
 
   let currentMode = $derived(getPaneDensityMode());
-  let customActive = $derived(isCustomMinPaneWidthActive());
+  let customActive = $derived(currentMode === 'custom');
   let customWidth = $derived(getCustomMinPaneWidth());
 
   function handleCustomWidthChange(e: Event): void {
@@ -50,7 +48,7 @@
     // An out-of-range entry that clamps to the stored value writes nothing,
     // so reset the field to the accepted value explicitly.
     el.value = String(next);
-    setCustomMinPaneWidth(next);
+    void setCustomMinPaneWidth(next);
   }
 </script>
 
@@ -70,7 +68,7 @@
     data-testid="pane-density-radiogroup"
   >
     {#each OPTIONS as option (option.mode)}
-      {@const checked = !customActive && currentMode === option.mode}
+      {@const checked = currentMode === option.mode}
       <label
         class={[
           'flex cursor-pointer items-start gap-3 rounded-[var(--radius-field)] border px-3 py-2 transition-colors',
@@ -117,7 +115,7 @@
           name="pane-density"
           value="custom"
           checked={customActive}
-          onchange={() => setCustomMinPaneWidthActive(true)}
+          onchange={() => void setPaneDensityMode('custom')}
           class="mt-1 h-3.5 w-3.5 accent-accent"
         />
         <span class="min-w-0">

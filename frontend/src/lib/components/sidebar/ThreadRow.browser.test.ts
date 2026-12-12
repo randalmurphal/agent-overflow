@@ -56,8 +56,9 @@ it.each([
     await tick();
     const icon = view.getByTestId('thread-row-provider').getBoundingClientRect();
     const time = view.getByTestId('thread-row-time').getBoundingClientRect();
-    expect(icon.height).toBe(12);
-    expect(icon.width).toBe(12);
+    // A 12px icon at the default 16px root, in rem.
+    expect(icon.height).toBe((12 * fontSize) / 16);
+    expect(icon.width).toBe((12 * fontSize) / 16);
     expect(icon.top).toBeGreaterThanOrEqual(row.getBoundingClientRect().top);
     expect(icon.bottom).toBeLessThanOrEqual(row.getBoundingClientRect().bottom);
     expect(icon.left - title.getBoundingClientRect().right).toBeCloseTo(fontSize / 4);
@@ -210,4 +211,32 @@ it('fits the Sidebar settings controls within a compact page', async () => {
     expect(rect.width).toBeGreaterThan(0);
     expect(rect.right).toBeLessThanOrEqual(320);
   }
+});
+
+// Chromium blurs a focused field the DOM removes, so the editor's own blur
+// save runs as Escape closes it: a cancelled rename must not save there.
+it('Escape cancels a thread or group rename without saving what was typed', async () => {
+  setBindingMock('SwitchThread', async () => thread);
+  const renameThread = setBindingMock('RenameThread', async () => thread);
+  const renameGroup = setBindingMock('RenameThreadGroup', async () => undefined);
+  const row = render(ThreadRow, { thread, pane: null });
+  await userEvent.dblClick(row.getByTestId('thread-row-title'));
+  const threadField = await waitFor(() => row.getByRole('textbox', { name: 'Rename Thread' }));
+  await userEvent.fill(threadField, 'Typed then cancelled');
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(row.queryByRole('textbox', { name: 'Rename Thread' })).toBeNull());
+  row.unmount();
+
+  const groupRow = render(ThreadGroupRow, {
+    group: { id: 'group', projectId: 'project', name: 'Work', createdAt: 0, updatedAt: 0 },
+    pane: null, expanded: false, memberCount: 1,
+  });
+  await userEvent.dblClick(groupRow.getByTestId('thread-group-row-name'));
+  const groupField = await waitFor(() => groupRow.container.querySelector('input')!);
+  await userEvent.fill(groupField, 'Typed then cancelled');
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(groupRow.container.querySelector('input')).toBeNull());
+  await tick();
+  expect(renameThread).not.toHaveBeenCalled();
+  expect(renameGroup).not.toHaveBeenCalled();
 });

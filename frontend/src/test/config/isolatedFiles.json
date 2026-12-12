@@ -132,7 +132,6 @@
     "src/lib/utils/reviewFindScanFilter.test.ts",
     "src/lib/utils/scroll/grid.test.ts",
     "src/lib/stores/trackerAttachments.test.ts",
-    "src/lib/stores/zoom.test.ts",
     "src/test/integration/remote-machinery.test.ts",
     "src/test/resetRegistryPosture.test.ts",
     "src/test/resetRegistryRelease.test.ts",

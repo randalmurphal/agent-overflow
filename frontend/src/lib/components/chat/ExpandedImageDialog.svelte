@@ -276,6 +276,7 @@
       'absolute inset-0 overflow-hidden select-none touch-none',
       view.panning ? 'cursor-grabbing' : 'cursor-grab',
     ].join(' ')}
+    data-owns-wheel-zoom
     onwheel={(e) => view.onWheel(e)}
     onpointerdown={handlePointerDown}
     onpointermove={(e) => view.onPointerMove(e)}

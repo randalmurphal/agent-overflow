@@ -10,6 +10,13 @@ import { DEFAULT_METHOD_BUDGET_MS, METHOD_ANSWER_MARGIN_MS } from './transport/m
 export const TOAST_MS = 5_000;
 
 /**
+ * The desktop sidebar peek (components/sidebar/sidebarPeek.ts): the dwell on
+ * the rail before it opens, and the grace after whatever held it open lets go.
+ */
+export const PEEK_OPEN_DWELL_MS = 180;
+export const PEEK_LEAVE_GRACE_MS = 150;
+
+/**
  * The startup read budget of a computer's catalog rows (stores/computerRows.ts)
  * and of its UI state (stores/appStorage.ts): past it, the answer commits
  * late and the boot proceeds without it.
@@ -65,3 +72,10 @@ export const STALE_CHECK_INTERVAL_MS = 10_000;
 export const REPLAY_TIMEOUT_MS = RPC_TIMEOUT_MS;
 /** What the staleness check logs when it retires a replay past REPLAY_TIMEOUT_MS. */
 export const REPLAY_RETIRED_WARNING = 'wsClient: replay did not complete; forcing reconnect';
+
+/**
+ * The shortest time between two Ctrl+wheel Interface scale steps
+ * (stores/zoom.ts), so a momentum flick or a free-spinning wheel walks the
+ * range instead of jumping to its edge.
+ */
+export const WHEEL_ZOOM_MIN_INTERVAL_MS = 70;

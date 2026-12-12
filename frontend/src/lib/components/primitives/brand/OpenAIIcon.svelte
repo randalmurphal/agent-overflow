@@ -25,6 +25,7 @@
 </script>
 
 <script lang="ts">
+  import { iconBoxStyle } from '../iconBox';
   interface Props {
     size?: number;
     class?: string;
@@ -42,5 +43,5 @@
 <span
   aria-hidden="true"
   class="mask-icon {openaiMaskClass()} lucide-openai shrink-0 {className}"
-  style="width:{size}px;height:{size}px"
+  style={iconBoxStyle(size)}
 ></span>
