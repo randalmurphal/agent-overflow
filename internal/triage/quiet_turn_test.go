@@ -143,17 +143,16 @@ func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 	}
 }
 
-// A top-level user row is the thread's activity when it is persisted,
-// whoever wrote it: a loop's or watch's wake, a person's message joined to
-// one, an outside send, or a reminder's wake.
-func TestAWakesUserTextBumpsThreadActivity(t *testing.T) {
+// A loop's or watch's wake row is not activity when it is persisted, and a
+// person's message joined to one, an outside send, or a reminder's wake is.
+func TestAWakesUserTextDoesNotBumpThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		meta  string
 		bumps bool
 	}{
-		{name: "a wake", meta: `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`, bumps: true},
-		{name: "wakes joined", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","agent-wake:w2:1"],"origin":"agent-wake"}`, bumps: true},
+		{name: "a wake", meta: `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`},
+		{name: "wakes joined", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","agent-wake:w2:1"],"origin":"agent-wake"}`},
 		{name: "a person's message joined to a wake", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`, bumps: true},
 		{name: "an outside send", meta: `{"sendId":"agent-send:s1","origin":"agent-wake"}`, bumps: true},
 		{name: "a reminder's wake", meta: `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`, bumps: true},
@@ -180,19 +179,61 @@ func TestAWakesUserTextBumpsThreadActivity(t *testing.T) {
 	}
 }
 
-// A queued message the provider confirms is stamped with the echo's
-// provider id and is the thread's activity, stamped at the echo's time in
-// the thread row and in its activity patch: a loop's wake, a person's
-// message, and a reminder's wake alike. The row is persisted in
+// A turn a loop's or watch's wake starts leaves the thread where it was in
+// the sidebar until it ends: its end moves the thread, unless it is a
+// posts turn that ended quiet, which leaves it where it was.
+func TestAWakesTurnMovesTheThreadOnlyAtItsEnd(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		t.Run(map[bool]string{false: "an ordinary turn", true: "a posts turn that ends quiet"}[quiet], func(t *testing.T) {
+			router, st, _, updatedAt := quietTurnRouter(t, quiet, RouterConfig{})
+			startAt := time.Now().UnixMilli() + 10_000
+			if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", SessionToken: "s", Timestamp: millis(startAt)}); err != nil {
+				t.Fatalf("turn start: %v", err)
+			}
+			turn, ok := router.openTurnIndex("t1")
+			if !ok {
+				t.Fatal("no open turn")
+			}
+			if err := router.PersistItem(store.Item{
+				ID: "user:wake", ThreadID: "t1", TurnIndex: turn, Kind: "user_text", Role: "user", Status: "completed",
+				Summary: "Loop fired.", Meta: `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`, CreatedAt: startAt, UpdatedAt: startAt,
+			}, nil); err != nil {
+				t.Fatalf("persist the wake: %v", err)
+			}
+			if got := readThreadUpdatedAt(t, st, "t1"); got != updatedAt {
+				t.Fatalf("updated_at after the wake = %d, want it left at %d", got, updatedAt)
+			}
+			if quiet {
+				quietAs(t, router, "toolu_quiet")
+			}
+			completeAt := startAt + 1_000
+			if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s", TurnComplete: normalTurnCompleteMeta(), Timestamp: millis(completeAt)}); err != nil {
+				t.Fatalf("turn complete: %v", err)
+			}
+			want := completeAt
+			if quiet {
+				want = updatedAt
+			}
+			if got := readThreadUpdatedAt(t, st, "t1"); got != want {
+				t.Fatalf("updated_at after the end = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// A queued wake the provider confirms is stamped with the echo's provider
+// id without becoming the thread's activity; a person's queued message or
+// a reminder's wake confirmed the same way is activity, stamped at the
+// echo's time in the thread row and in its activity patch. The row is persisted in
 // turn 3 with turn 4 reserved for the response; this checks the confirmation
 // stamp and the activity, not where the row is placed.
-func TestAWakeConfirmedFromTheQueueBumpsThreadActivity(t *testing.T) {
+func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		sendID string
 		bumps  bool
 	}{
-		{name: "a loop's wake", sendID: "agent-wake:w1:1", bumps: true},
+		{name: "a loop's wake", sendID: "agent-wake:w1:1"},
 		{name: "a person's message", sendID: "send-1", bumps: true},
 		{name: "a reminder's wake", sendID: "thread-wake:tok-1", bumps: true},
 	} {
