@@ -1215,12 +1215,6 @@ type App struct {
 	// point the credential surface at the developer's real ~/.claude /
 	// ~/.codex. Set once before Start; never mutated afterwards.
 	credentialHomeOverride string
-	// postsSessionsOn lets postsAdmission admit a session as a posts
-	// session, and an agy process run the turn-end check. Only tests set
-	// it: until the assistant post tool ships, no running app admits one.
-	// postsOn is its only reader, and the field goes when the feature is
-	// turned on.
-	postsSessionsOn bool
 	// postsHooks is the live turn-end grants (app_posts_hooks.go).
 	postsHooks postsHooks
 	// backgroundFetchDisabled suppresses the background `git fetch`

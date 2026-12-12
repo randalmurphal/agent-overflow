@@ -112,6 +112,7 @@ var modules = []module{
 			stringConst("TRACKER_TOOLS_SERVER", "The tracker tools server's MCP name.", "internal/trackertools", "MCPServerName"),
 			stringConst("READONLY_TOOLS_SERVER", "The read-only tools server's MCP name.", "internal/readonlytools", "MCPServerName"),
 			stringTuple("THREAD_TOOL_NAMES", "Every tool the thread tools server lists, in its order.", "internal/threadtools", "ToolNames"),
+			stringTuple("POSTS_THREAD_TOOL_NAMES", "The tools a posts session lists beside THREAD_TOOL_NAMES, in its order.", "internal/threadtools", "PostsToolNames"),
 			stringTuple("RETIRED_THREAD_TOOL_NAMES", "Thread tools no longer served whose calls stay in history.", "internal/threadtools", "RetiredToolNames"),
 			{
 				name: "READONLY_TOOL_NAMES",

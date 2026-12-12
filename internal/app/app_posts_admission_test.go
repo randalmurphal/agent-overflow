@@ -3,11 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,7 +50,6 @@ func postsMarks(t *testing.T, a *App, threadID string) map[string]bool {
 func TestAColdSendFromAnotherThreadOpensAPostsTurn(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	f.mockClaude(t, "on it")
 	target, _ := f.assistantTarget(t, "Reviewer.")
 
@@ -73,26 +68,23 @@ func TestAColdSendFromAnotherThreadOpensAPostsTurn(t *testing.T) {
 // Admission is one answer at the session's registration: an assistant's
 // current thread given the thread tools, with the tools switched on. Each
 // input that is missing leaves the session ordinary, and no row of its
-// turn is marked; so does an app that does not admit posts sessions,
-// which is every running app until the feature ships.
+// turn is marked.
 func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name      string
-		feature   bool
 		assistant bool
 		setup     func(*testing.T, *App, store.Thread)
 		want      bool
 	}{
-		{name: "admitted", feature: true, assistant: true, want: true},
-		{name: "feature off", feature: false, assistant: true},
-		{name: "not an assistant's thread", feature: true, assistant: false},
-		{name: "thread tools switched off", feature: true, assistant: true, setup: func(t *testing.T, a *App, _ store.Thread) {
+		{name: "admitted", assistant: true, want: true},
+		{name: "not an assistant's thread", assistant: false},
+		{name: "thread tools switched off", assistant: true, setup: func(t *testing.T, a *App, _ store.Thread) {
 			if _, err := a.settings.Update(map[string]any{"threadToolsEnabled": false}); err != nil {
 				t.Fatalf("switch thread tools off: %v", err)
 			}
 		}},
-		{name: "thread tools off for the thread", feature: true, assistant: true, setup: func(_ *testing.T, a *App, thread store.Thread) {
+		{name: "thread tools off for the thread", assistant: true, setup: func(_ *testing.T, a *App, thread store.Thread) {
 			a.threadMCPServer().SetThreadEnabled(thread.ID, false)
 		}},
 	}
@@ -100,7 +92,6 @@ func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.postsSessionsOn = tc.feature
 			f.mockClaude(t, "on it")
 			thread := f.caller
 			if tc.assistant {
@@ -129,7 +120,6 @@ func TestOnlyAPostsSessionsBlockCarriesThePostsBullet(t *testing.T) {
 		t.Run(map[bool]string{true: "posts session", false: "thread tools switched off"}[posts], func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.postsSessionsOn = true
 			target, _ := f.assistantTarget(t, "Helper.")
 			record := filepath.Join(t.TempDir(), "argv.txt")
 			if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": writeArgvRecordingClaude(t, record), "threadToolsEnabled": posts}); err != nil {
@@ -146,68 +136,6 @@ func TestOnlyAPostsSessionsBlockCarriesThePostsBullet(t *testing.T) {
 				t.Fatalf("the block names the retired flag tool:\n%s", started.block)
 			}
 		})
-	}
-}
-
-// No running app admits a posts session or runs a turn-end check:
-// postsSessionsOn, the one place "off" lives, is assigned nowhere in the
-// package's production code, so it keeps its zero value outside tests;
-// postsOn is its only reader, and postsAdmission and the agy process hooks
-// are postsOn's only callers.
-func TestPostsSessionsAreOffOutsideTests(t *testing.T) {
-	t.Parallel()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	readers := map[string]bool{"postsOn": true}
-	callers := map[string]bool{"postsAdmission": true, "agyProcessHooks": true}
-	fset := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		file, err := parser.ParseFile(fset, name, src, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		for _, decl := range file.Decls {
-			fn, _ := decl.(*ast.FuncDecl)
-			within := ""
-			if fn != nil {
-				within = fn.Name.Name
-			}
-			ast.Inspect(decl, func(node ast.Node) bool {
-				switch n := node.(type) {
-				case *ast.AssignStmt:
-					for _, lhs := range n.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "postsSessionsOn" {
-							t.Errorf("%s assigns postsSessionsOn: only tests may turn posts sessions on", fset.Position(n.Pos()))
-						}
-					}
-				case *ast.KeyValueExpr:
-					if key, ok := n.Key.(*ast.Ident); ok && key.Name == "postsSessionsOn" {
-						t.Errorf("%s sets postsSessionsOn in a literal: only tests may turn posts sessions on", fset.Position(n.Pos()))
-					}
-				case *ast.UnaryExpr:
-					if sel, ok := n.X.(*ast.SelectorExpr); ok && n.Op == token.AND && sel.Sel.Name == "postsSessionsOn" {
-						t.Errorf("%s takes postsSessionsOn's address: only tests may turn posts sessions on", fset.Position(n.Pos()))
-					}
-				case *ast.SelectorExpr:
-					if n.Sel.Name == "postsSessionsOn" && !readers[within] {
-						t.Errorf("%s reads postsSessionsOn outside postsOn", fset.Position(n.Pos()))
-					}
-					if n.Sel.Name == "postsOn" && !callers[within] {
-						t.Errorf("%s calls postsOn outside postsAdmission and agyProcessHooks", fset.Position(n.Pos()))
-					}
-				}
-				return true
-			})
-		}
 	}
 }
 
@@ -246,5 +174,39 @@ func TestOnlyAPostsRegistrationsHandshakeSaysLoopTurnsRunUnattended(t *testing.T
 	}
 	if got := instructions(false); strings.Contains(got, unattendedSentence) {
 		t.Fatalf("an ordinary registration's handshake says its loop turns run unattended:\n%s", got)
+	}
+}
+
+// Codex hides a server's instructions, so the app composes the thread
+// tools' guide into the session's developer instructions: an assistant's
+// posts session reads that its loop and watch turns run unattended, and an
+// ordinary session does not.
+func TestOnlyAPostsSessionsComposedGuideSaysLoopTurnsRunUnattended(t *testing.T) {
+	t.Parallel()
+	for _, posts := range []bool{true, false} {
+		t.Run(map[bool]string{true: "posts session", false: "ordinary session"}[posts], func(t *testing.T) {
+			t.Parallel()
+			app, _ := setupE2EApp(t)
+			t.Cleanup(func() { _ = app.threadMCPServer().Close(); _ = app.workflowMCPServer().Close() })
+			thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5.4", "chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(t.TempDir(), "record.txt")
+			if _, err := app.settings.Update(map[string]any{"codexBinaryPath": writeRecordingCodex(t, record)}); err != nil {
+				t.Fatal(err)
+			}
+			codexWritesTheWorkspace(t, app, thread)
+			if posts {
+				testAssistant(t, app, thread.ID)
+			}
+			started := codexStarted(app, thread.ID, record)(t)
+			if !strings.Contains(started.block, "Scheduling.") {
+				t.Fatalf("the developer instructions carry no thread tools guide:\n%s", started.block)
+			}
+			if got := strings.Contains(started.block, unattendedSentence); got != posts {
+				t.Fatalf("the guide says loop turns run unattended = %v, want %v:\n%s", got, posts, started.block)
+			}
+		})
 	}
 }

@@ -270,6 +270,51 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	})
 }
 
+// A flag the retired thread_attention tool raised before the upgrade is the
+// threads row a post's needs writes: later turns, on either side of the
+// switch, leave it standing, and only a read that covers it or a post with
+// needs none takes it down.
+func TestAFlagRaisedBeforeTheUpgradeStandsUntilReadOrLowered(t *testing.T) {
+	t.Parallel()
+	thread := func(h *turnHarness) store.Thread {
+		h.t.Helper()
+		thread, err := h.app.store.GetThread(h.thread)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		return thread
+	}
+	for _, tc := range []struct {
+		name string
+		take func(*turnHarness)
+	}{
+		{"read", func(h *turnHarness) {
+			if err := h.app.MarkThreadRead(h.thread); err != nil {
+				h.t.Fatal(err)
+			}
+		}},
+		{"lowered by a post", (*turnHarness).lower},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTurnHarness(t, "flag-before-upgrade-"+strings.ReplaceAll(tc.name, " ", "-"))
+			if _, _, err := h.app.store.SetThreadAttentionIfNonePending(h.thread, store.AttentionReview, attentionReason, time.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			h.end()
+			h.start()
+			h.end()
+			if got := thread(h); !got.AttentionPending() || got.Attention.Kind != store.AttentionReview || got.Attention.Reason != attentionReason {
+				t.Fatalf("after later turns the flag is %+v, want the review flag pending", got.Attention)
+			}
+			tc.take(h)
+			if got := thread(h); got.AttentionPending() {
+				t.Fatalf("the flag is still pending: %+v", got.Attention)
+			}
+		})
+	}
+}
+
 // A screen's read carries the target it showed: a flag raised after that
 // target keeps its notification, and a read that covers it takes it back.
 func TestAShownReadWithdrawsOnlyAFlagItShowed(t *testing.T) {

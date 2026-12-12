@@ -36,13 +36,6 @@ import (
 const postsReminder = "[Agent Overflow] Call thread_post with what the user needs, or thread_quiet if they need nothing. " +
 	"Ending without either will flag the thread."
 
-// postsOn reports whether this app admits posts sessions. Only tests turn
-// it on (postsSessionsOn); postsAdmission and the agy process hooks
-// (agyProcessHooks) are its only readers.
-func (a *App) postsOn() bool {
-	return a.postsSessionsOn
-}
-
 // postsHooks is the live turn-end grants. Its lock is a leaf, and no file
 // is read or written under it.
 type postsHooks struct {

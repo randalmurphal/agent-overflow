@@ -72,6 +72,13 @@ export const THREAD_TOOL_NAMES = [
 ] as const;
 
 /**
+ * The tools a posts session lists beside THREAD_TOOL_NAMES, in its order.
+ *
+ * From `internal/threadtools.PostsToolNames`.
+ */
+export const POSTS_THREAD_TOOL_NAMES = ['thread_post', 'thread_quiet'] as const;
+
+/**
  * Thread tools no longer served whose calls stay in history.
  *
  * From `internal/threadtools.RetiredToolNames`.

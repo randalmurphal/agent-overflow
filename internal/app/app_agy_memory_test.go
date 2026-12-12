@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/memory"
+	"agent-overflow/internal/postshook"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/agy"
@@ -239,8 +240,9 @@ func TestAgyMemoryArrivesThroughTheHook(t *testing.T) {
 	}
 }
 
-// A read-only thread's process runs both hooks: its memory arrives through
-// the memory hook, and the gate still denies a write.
+// A read-only thread's process runs its hooks: its memory arrives through
+// the memory hook, the gate still denies a write, and the turn-end check
+// every agy process runs is beside them.
 func TestAgyReadOnlyProcessRunsTheMemoryHookAndTheGate(t *testing.T) {
 	t.Parallel()
 	f := newAgyMemoryFixture(t)
@@ -264,8 +266,15 @@ func TestAgyReadOnlyProcessRunsTheMemoryHookAndTheGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gate string
-	var memoryHook bool
+	var memoryHook, turnEnd bool
 	for _, events := range hooks {
+		for _, handlers := range events {
+			for _, handler := range handlers {
+				if command, _ := handler["command"].(string); strings.Contains(command, postshook.Subcommand) {
+					turnEnd = true
+				}
+			}
+		}
 		if groups := events["PreToolUse"]; len(groups) == 1 {
 			if inner, ok := groups[0]["hooks"].([]any); ok && len(inner) == 1 {
 				gate, _ = inner[0].(map[string]any)["command"].(string)
@@ -275,8 +284,8 @@ func TestAgyReadOnlyProcessRunsTheMemoryHookAndTheGate(t *testing.T) {
 			memoryHook = true
 		}
 	}
-	if len(hooks) != 2 || !memoryHook || !strings.Contains(gate, agy.ReadOnlyGateSubcommand) {
-		t.Fatalf("the read-only process's hooks.json = %s, want the memory hook and the gate", raw)
+	if len(hooks) != 3 || !memoryHook || !turnEnd || !strings.Contains(gate, agy.ReadOnlyGateSubcommand) {
+		t.Fatalf("the read-only process's hooks.json = %s, want the memory hook, the gate and the turn-end check", raw)
 	}
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", gate)
 	cmd.Stdin = strings.NewReader(`{"conversationId":"c","hookEventName":"PreToolUse","toolCall":{"id":"t","name":"write_file","args":{"Path":"/tmp/x"}}}`)
