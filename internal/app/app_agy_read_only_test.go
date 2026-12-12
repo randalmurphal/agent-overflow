@@ -1082,7 +1082,18 @@ func TestAgyFallbackAfterTheTurnEndsRunsUnrestricted(t *testing.T) {
 	f := newReadOnlyAgyFixture(t, "")
 	ctx := context.Background()
 	threadID := f.thread(t, provider.RuntimeReadOnly)
-	var armed atomic.Bool
+	var armed, released atomic.Bool
+	// The read-only turn ends only once released. acp closes a turn before
+	// it emits the turn's completion, so a steer after this event finds no
+	// turn to join.
+	turnEnded := make(chan struct{})
+	var endOnce sync.Once
+	f.app.providerEventHandleForTest = func(id string, evt provider.ProviderEvent) {
+		if id == threadID && released.Load() && evt.Kind == provider.EventTurnComplete && evt.ParentToolUseID == "" {
+			endOnce.Do(func() { close(turnEnded) })
+		}
+	}
+	stepBudget := waitfor.StepBudget(t)
 	f.app.flushSteerForTest = func(id string) {
 		if id != threadID || !armed.CompareAndSwap(true, false) {
 			return
@@ -1092,20 +1103,21 @@ func TestAgyFallbackAfterTheTurnEndsRunsUnrestricted(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		released.Store(true)
 		if err := os.WriteFile(f.release, nil, 0o600); err != nil {
 			t.Error(err)
 			return
 		}
 		// On the dispatch worker, which may not stop the test.
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			turns, err := f.app.store.ListRecentTurns(threadID, 1)
-			if err == nil && len(turns) == 1 && turns[0].CompletedAt != nil {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Error("the read-only turn did not end before the steer")
-				return
-			}
+		budget, err := stepBudget()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		select {
+		case <-turnEnded:
+		case <-time.After(budget):
+			t.Error("the read-only turn did not end before the steer")
 		}
 	}
 	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
