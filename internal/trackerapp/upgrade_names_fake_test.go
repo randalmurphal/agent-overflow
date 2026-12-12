@@ -80,6 +80,16 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v187 adds items.posts and reinstalls the two item triggers that
+		// name it; stand-ins of the same names keep its drops valid on
+		// the reopen.
+		s.sqlOnStore(t, `DROP TRIGGER trg_items_rev_update`)
+		s.sqlOnStore(t, `DROP TRIGGER trg_items_shown_update`)
+		s.sqlOnStore(t, `ALTER TABLE items DROP COLUMN posts`)
+		for _, trigger := range []string{"trg_items_rev_update", "trg_items_shown_update"} {
+			s.sqlOnStore(t, `CREATE TRIGGER `+trigger+` AFTER UPDATE ON items BEGIN SELECT 1; END`)
+		}
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 187`)
 		s.sqlOnStore(t, `ALTER TABLE work_items DROP COLUMN model_overrides`)
 		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 186`)
 		// v185 widens the effort CHECKs in place; the lists it expects

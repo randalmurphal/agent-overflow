@@ -83,43 +83,41 @@ func (s *Store) ListUnsettledTurnItems(threadID string, turnIndex int) ([]Item, 
 	return items, nil
 }
 
-// LastTopLevelTurnItem returns turnIndex's last visible top-level row of
-// kind. The main-timeline predicate puts every arm on the covering
-// top-level indexes (v136), so the read passes over no subagent child row.
-func (s *Store) LastTopLevelTurnItem(threadID string, turnIndex int, kind string) (Item, bool, error) {
-	selection, err := timelineIDSelection(s.reader(), threadID, timelineSelection{
-		Turn: boundInt, TurnArgs: []any{turnIndex},
-		Where:     mainTimelineFilterFor("items.") + ` AND items.kind = ` + boundText,
-		WhereArgs: []any{kind},
-		OrderBy:   "turn_index DESC, item_index DESC",
-		Limit:     1,
-	})
-	if err != nil {
-		return Item{}, false, err
-	}
-	item, found, err := queryOneHydratedTimelineItem(s.reader(), threadID, selection)
-	if err != nil {
-		return Item{}, false, fmt.Errorf("store: last top-level %s of thread %s turn %d: %w", kind, threadID, turnIndex, err)
-	}
-	return item, found, nil
+// LastTurnOutputItem returns turnIndex's last output row (outputRowSQL):
+// the answer the turn gave, which in a posts turn is its last post. The
+// main-timeline predicate puts every arm on the covering top-level indexes
+// (v136), so the read passes over no subagent child row.
+func (s *Store) LastTurnOutputItem(threadID string, turnIndex int) (Item, bool, error) {
+	return s.lastOutputItem(threadID, &turnIndex)
 }
 
-// LastTopLevelItem is LastTopLevelTurnItem over the whole thread: its newest
-// visible top-level row of kind, in whichever turn that is. The arms walk
-// the top-level indexes newest first and stop at the first row of kind.
-func (s *Store) LastTopLevelItem(threadID, kind string) (Item, bool, error) {
-	selection, err := timelineIDSelection(s.reader(), threadID, timelineSelection{
-		Where:     mainTimelineFilterFor("items.") + ` AND items.kind = ` + boundText,
-		WhereArgs: []any{kind},
-		OrderBy:   "turn_index DESC, item_index DESC",
-		Limit:     1,
-	})
+// LastOutputItem is LastTurnOutputItem over the whole thread: its newest
+// output row, in whichever turn that is. The arms walk the top-level
+// indexes newest first and stop at the first output row.
+func (s *Store) LastOutputItem(threadID string) (Item, bool, error) {
+	return s.lastOutputItem(threadID, nil)
+}
+
+// lastOutputItem returns the newest output row, in turnIndex when it is
+// non-nil.
+func (s *Store) lastOutputItem(threadID string, turnIndex *int) (Item, bool, error) {
+	sel := timelineSelection{
+		Where:   mainTimelineFilterFor("items.") + ` AND ` + outputRowSQL(armPostsByRowID),
+		OrderBy: "turn_index DESC, item_index DESC",
+		Limit:   1,
+	}
+	scope := "thread " + threadID
+	if turnIndex != nil {
+		sel.Turn, sel.TurnArgs = boundInt, []any{*turnIndex}
+		scope += " turn " + strconv.Itoa(*turnIndex)
+	}
+	selection, err := timelineIDSelection(s.reader(), threadID, sel)
 	if err != nil {
 		return Item{}, false, err
 	}
 	item, found, err := queryOneHydratedTimelineItem(s.reader(), threadID, selection)
 	if err != nil {
-		return Item{}, false, fmt.Errorf("store: last top-level %s of thread %s: %w", kind, threadID, err)
+		return Item{}, false, fmt.Errorf("store: last output of %s: %w", scope, err)
 	}
 	return item, found, nil
 }
@@ -930,6 +928,23 @@ func (s *Store) ThreadTitleContextItems(threadID string, limit int) ([]Item, boo
 	return value.items, value.dropped, err
 }
 
+// threadTitleContextWindow selects the newest limit+1 asks and answers
+// (outputRowSQL) by kind and position alone, so every arm walks a covering
+// top-level index.
+func threadTitleContextWindow(limit int) timelineSelection {
+	return timelineSelection{
+		Columns: func(threadIDExpr, _ string) string {
+			return `items.id AS id, ` + threadIDExpr + ` AS thread_id, items.kind AS kind,
+			        items.turn_index AS turn_index, items.item_index AS item_index`
+		},
+		RowIDs: true,
+		Where: mainTimelineFilterFor("items.") + `
+		   AND (items.kind = 'user_text' OR (` + outputRowSQL(armPostsByRowID) + `))`,
+		OrderBy: "turn_index DESC, item_index DESC",
+		Limit:   limit + 1,
+	}
+}
+
 func threadTitleContextItems(q sqlQueryer, threadID string, limit int) ([]Item, bool, error) {
 	// The window walks the covering top-level indexes by kind and position
 	// and reads the rest of each row it keeps by rowid. The select lists
@@ -939,17 +954,7 @@ func threadTitleContextItems(q sqlQueryer, threadID string, limit int) ([]Item, 
 	//
 	// One row past the window: its arrival is what proves rows were
 	// dropped, and it is discarded immediately after.
-	windowSQL, windowArgs, err := timelineArms(q, threadID, timelineSelection{
-		Columns: func(threadIDExpr, _ string) string {
-			return `items.id AS id, ` + threadIDExpr + ` AS thread_id, items.kind AS kind,
-			        items.turn_index AS turn_index, items.item_index AS item_index`
-		},
-		RowIDs: true,
-		Where: mainTimelineFilterFor("items.") + `
-		   AND items.kind IN ('user_text', 'assistant_text')`,
-		OrderBy: "turn_index DESC, item_index DESC",
-		Limit:   limit + 1,
-	})
+	windowSQL, windowArgs, err := timelineArms(q, threadID, threadTitleContextWindow(limit))
 	if err != nil {
 		return nil, false, err
 	}
@@ -960,6 +965,7 @@ func threadTitleContextItems(q sqlQueryer, threadID string, limit int) ([]Item, 
 		       `+locatedColumn("parent_id")+`, `+locatedColumn("is_background")+`, `+locatedColumn("completion_of")+`,
 		       `+locatedColumn("tool_name")+`, `+locatedColumn("decision")+`,
 		       CASE WHEN w.kind = 'user_text' THEN `+locatedColumn("meta")+` ELSE '' END,
+		       COALESCE(local.posts, 0),
 		       `+locatedColumn("created_at")+`, `+locatedColumn("updated_at")+`,
 		       `+locatedRevSQL, windowSQL, "DESC"), windowArgs...)
 	if err != nil {
@@ -990,7 +996,7 @@ func threadTitleContextItems(q sqlQueryer, threadID string, limit int) ([]Item, 
 			        substr(items.summary, 1, ` + strconv.Itoa(threadTitleContextSummaryHead) + `),
 			        COALESCE(items.payload_id, ''),
 			        items.parent_id, items.is_background, items.completion_of,
-			        items.tool_name, items.decision, items.meta,
+			        items.tool_name, items.decision, items.meta, ` + armPosts + `,
 			        items.created_at, items.updated_at,
 			        ` + revExpr
 		},

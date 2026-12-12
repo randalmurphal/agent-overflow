@@ -45,6 +45,7 @@ func (r *Router) handleAsyncQuestions(evt provider.ProviderEvent) (bool, error) 
 		Kind: itemKindAssistantText, Role: "assistant", Status: statusCompleted, Summary: userquestion.Summary(meta.Questions),
 		ParentID: eventParentID(evt), Meta: string(raw), CreatedAt: now, UpdatedAt: now,
 	}
+	r.markPostsRow(&row)
 	var item store.Item
 	err = r.withSubagentCard(row.ThreadID, row.ParentID, func(card *store.SubagentCard) error {
 		row.SubagentCard = card

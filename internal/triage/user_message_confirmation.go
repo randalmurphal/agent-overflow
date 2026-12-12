@@ -110,6 +110,11 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 	if plan.CaptureError != nil {
 		return store.Item{}, fmt.Errorf("triage: first-echo boundary unavailable: %w", plan.CaptureError)
 	}
+	// The confirmed rows land in plan.Row's turn. A row persisted before
+	// that turn's mode was known (a queued wake or message) takes the
+	// turn's posts value here, so an agent message in a posts turn joins a
+	// posts run.
+	posts := r.postsValue(threadID, plan.Row.TurnIndex)
 	transform := func(meta string, boundary int) (string, error) {
 		merged, err := usermessage.MergeProviderIDs(meta, pending.EchoProviderItemID, pending.EchoParentUUID)
 		if err != nil {
@@ -150,12 +155,12 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 				}
 			}
 		}
-		rows, err = r.store.PlaceUserItemsAfterBoundary(threadID, plan.Row.TurnIndex, plan.BoundaryID, group, transform, now)
+		rows, err = r.store.PlaceUserItemsAfterBoundary(threadID, plan.Row.TurnIndex, plan.BoundaryID, group, transform, posts, now)
 		if err != nil {
 			return store.Item{}, err
 		}
 	} else {
-		row, err := r.store.UpdateItemMetaAtBoundary(threadID, pending.AOItemID, plan.BoundaryID, transform, now)
+		row, err := r.store.UpdateItemMetaAtBoundary(threadID, pending.AOItemID, plan.BoundaryID, transform, posts, now)
 		if err != nil {
 			return store.Item{}, err
 		}

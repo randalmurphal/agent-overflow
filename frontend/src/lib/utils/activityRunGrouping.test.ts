@@ -141,6 +141,7 @@ function project(
     getItem: (id) => live.get(id),
     withheld: options.withheld ?? [],
     windowReachesTail: options.windowReachesTail ?? true,
+    promptedItemIds: new Set(),
   });
 }
 

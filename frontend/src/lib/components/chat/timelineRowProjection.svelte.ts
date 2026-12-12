@@ -176,12 +176,16 @@ export function createTimelineRowProjection(
     // tail's open hold would wait for an unrelated structural change.
     const windowReachesTail = !pane.hasMoreNewer;
     void pane.loading;
+    // A pending prompt opens the posts run whose member it names, and a
+    // prompt arriving or being answered changes nothing else this pass reads.
+    const promptedItemIds = pane.promptedItemIds;
     return untrack(() => {
       const runs = groupActivityRuns(nodes, {
         identity: pane.activityRuns,
         getItem: (id) => pane.getItemById(id),
         withheld,
         windowReachesTail,
+        promptedItemIds,
       });
       // Last thing before Svelte sees the projection. Every keyed block
       // downstream (the virtualizer's root list, a run's `{#each}`, a

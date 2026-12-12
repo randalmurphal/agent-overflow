@@ -16,6 +16,7 @@ import type { Item } from '../../types/models';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import { isReaderAuthoredUserText, stripAttachmentImages } from '../../utils/userMessageMeta';
 import { truncateEnd } from '../../utils/truncate';
+import { isOutputRow } from '../../utils/postsRows';
 
 /**
  * One rail tick: a reader-authored user message. The rail covers the
@@ -428,9 +429,9 @@ function compactPreview(text: string): string {
 
 /**
  * Resolve the hover card's content from the loaded item window. The
- * assistant half is the LAST top-level assistant_text before the next
- * user message — how the turn ended, matching what the reader would find
- * by jumping there. Runs on hover only; the walk is bounded by the
+ * assistant half is the LAST top-level output row (`isOutputRow`: in a
+ * posts turn, a post) before the next user message — how the turn ended,
+ * matching what the reader would find by jumping there. Runs on hover only; the walk is bounded by the
  * window and stops at the next user message.
  *
  * `items` answers STRUCTURE (which rows, in what order, of what kind);
@@ -456,7 +457,7 @@ export function turnPreview(
       if (isReaderAuthoredUserText(it)) break;
       continue;
     }
-    if (it.kind === 'assistant_text') replies.push(it);
+    if (isOutputRow(it)) replies.push(it);
   }
   // The newest reply with text wins, read through the resolver: the array
   // copy a reactive scope holds can trail a streamed delta, and a reply row

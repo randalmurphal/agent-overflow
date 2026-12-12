@@ -67,6 +67,11 @@ type Host interface {
 	// columns (IsDraft) and lists the thread, and no store write announces
 	// either.
 	BroadcastThreadRow(threadID string)
+	// ImportSeedAttachment stores data as an image attachment of the
+	// thread, as an upload does, for a seeded row's meta to name. The
+	// image's type is read from its bytes; bytes that are not an image
+	// are refused.
+	ImportSeedAttachment(threadID, filename string, data []byte, createdAt int64) (store.Attachment, error)
 	// StartSession brings the thread's provider session up without a
 	// message, under the thread's action lock, as the workflow runner's
 	// start does. A send starts one by itself.

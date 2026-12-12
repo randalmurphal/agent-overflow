@@ -172,6 +172,12 @@ export interface TimelineSource {
    * reads it for the turn-boundary decorations and the response pill.
    */
   readonly timelineTurns: TimelineTurnFacet;
+  /**
+   * The item ids the thread's pending prompts name
+   * (`ThreadPendingInteractiveState.promptedItemIds`). A posts run opens
+   * while one names a member (`GroupActivityRunsOptions.promptedItemIds`).
+   */
+  readonly promptedItemIds: ReadonlySet<string>;
 }
 
 /**

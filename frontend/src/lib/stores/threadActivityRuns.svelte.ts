@@ -25,7 +25,8 @@
 //
 // Session-only: the archive is per pane and dies with it. Historical runs
 // default to collapsed; `activityRunLiveDefault` controls whether live runs
-// open automatically.
+// open automatically. A posts run is collapsed wherever it sits and opens
+// while a pending prompt names one of its members.
 
 import { compareItemsByTimelinePosition } from './threadItems';
 import { createActivityRunLookup } from './activityRunLookup';
@@ -38,6 +39,7 @@ import type { Item } from '../types/models';
 import type { PageShape } from '../../../bindings/agent-overflow/internal/app/models';
 import type { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
 import type {
+  ActivityRunCollapseFacts,
   ActivityRunIdentity,
   ActivityRunResolution,
 } from '../utils/activityRunGrouping';
@@ -59,6 +61,7 @@ import {
   invalidateActivityRun,
   shedOlderMembers,
   stubFacts,
+  unheldPosts,
   type ActivityRunStubFacts,
   type ActivityRunRecord,
   type ActivityRunRecords,
@@ -1548,9 +1551,9 @@ export function createThreadActivityRuns(
     pendingLiveMembers.delete(itemId);
   }
 
-  function collapsedFor(runId: string, atTail: boolean): boolean {
+  function collapsedFor(runId: string, atTail: boolean, run: ActivityRunCollapseFacts): boolean {
     const entry = entries.get(runId);
-    const collapsed = resolveCollapsed(entry, atTail);
+    const collapsed = resolveCollapsed(entry, atTail, run);
     // The resolved answer IS clip presence — the row renders its clip from
     // exactly this — and only this resolution sees all inputs, so it
     // records its own answer rather than having the row report back what it
@@ -1559,22 +1562,39 @@ export function createThreadActivityRuns(
     return collapsed;
   }
 
-  function resolveCollapsed(entry: RunEntry | undefined, atTail: boolean): boolean {
-    // An answer about THIS run beats everything, including tail-ness and the
-    // setting. A reader who collapses the run they are watching means now,
-    // and one who expands a run in always-collapsed mode sees it open at once.
+  /** A member of the run, held or not, is marked as a posts turn's. */
+  function isPostsRun(entry: RunEntry | undefined, run: ActivityRunCollapseFacts): boolean {
+    if (run.marked) return true;
+    const record = entry?.runFirstItemId ? records.get(entry.runFirstItemId) : undefined;
+    return record !== undefined && unheldPosts(record);
+  }
+
+  function resolveCollapsed(
+    entry: RunEntry | undefined,
+    atTail: boolean,
+    run: ActivityRunCollapseFacts,
+  ): boolean {
+    // An answer about THIS run beats everything, including tail-ness, the
+    // setting and a pending prompt. A reader who collapses the run they are
+    // watching means now, and one who expands a run in always-collapsed
+    // mode sees it open at once.
     const override = entry?.collapsed;
     if (override !== null && override !== undefined) return override;
-    // Always-collapsed mode (`activityRunLiveDefault === 'collapsed'`): live/tail
-    // runs stay closed and never record an `openedLive` hold. Clear any hold
-    // recorded before switching into this mode so it cannot linger in
-    // `openedLiveRunIds()` or pop the run back open when toggled back.
-    if (!options.openLive()) {
+    // A posts run holds what the turn did not post, so it takes neither
+    // default: collapsed wherever it sits, open only while a pending prompt
+    // names one of its members, because the prompt asks about that member.
+    // Always-collapsed mode (`activityRunLiveDefault === 'collapsed'`):
+    // live/tail runs stay closed. Neither records an `openedLive` hold, and
+    // both clear one recorded before (switching into this mode, or the run
+    // gaining a posts member) so it cannot linger in `openedLiveRunIds()` or
+    // pop the run back open later.
+    const posts = isPostsRun(entry, run);
+    if (posts || !options.openLive()) {
       if (entry?.openedLive) {
         entry.openedLive = false;
         forgetInnerPosition(entry);
       }
-      return true;
+      return !(posts && run.prompted);
     }
     // Nobody has answered for it, and this is the timeline's newest revealed
     // run — it shows its work, recorded, because rendering open is a

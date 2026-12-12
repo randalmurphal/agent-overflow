@@ -10,7 +10,7 @@ beforeEach(installThreadPaneTestEnv);
 function runs(pane: ThreadPane) {
   return groupActivityRuns(pane.items.map(item => ({ kind: 'leaf' as const, item })), {
     identity: pane.activityRuns, getItem: id => pane.getItemById(id),
-    windowReachesTail: true, withheld: [],
+    windowReachesTail: true, withheld: [], promptedItemIds: new Set(),
   }).filter(node => node.kind === 'activity_run');
 }
 

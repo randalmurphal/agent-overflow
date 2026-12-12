@@ -282,8 +282,8 @@ func keyedLookups(th string) []keyedLookup {
 		{name: "ListUnsettledTurnItems", turn: true, run: func(t *testing.T, s *Store) {
 			must[[]Item](t, "unsettled")(s.ListUnsettledTurnItems(th, 1))
 		}},
-		{name: "LastTopLevelTurnItem", turn: true, run: func(t *testing.T, s *Store) {
-			mustFind[Item](t, "last answer")(s.LastTopLevelTurnItem(th, 1, "assistant_text"))
+		{name: "LastTurnOutputItem", turn: true, run: func(t *testing.T, s *Store) {
+			mustFind[Item](t, "last answer")(s.LastTurnOutputItem(th, 1))
 		}},
 		{name: "ListThreadLastMessages", turn: true, run: func(t *testing.T, s *Store) {
 			got, err := s.ListThreadLastMessages([]string{th}, "")
@@ -479,7 +479,7 @@ func keyedLookups(th string) []keyedLookup {
 		{name: "PlaceUserItemsAfterBoundary", turn: true, run: func(t *testing.T, s *Store) {
 			keep := func(meta string, _ int) (string, error) { return meta, nil }
 			placed := Item{ID: "placed-2", ThreadID: th, TurnIndex: 2, Kind: "user_text", Role: "user", Status: "completed", Summary: "placed", Meta: "{}", CreatedAt: 1}
-			must[[]Item](t, "place")(s.PlaceUserItemsAfterBoundary(th, 2, "launch-2", []Item{placed}, keep, time.Now().UnixMilli()))
+			must[[]Item](t, "place")(s.PlaceUserItemsAfterBoundary(th, 2, "launch-2", []Item{placed}, keep, PostsNone, time.Now().UnixMilli()))
 		}},
 		{name: "UpdateItemFields imported", run: func(t *testing.T, s *Store) {
 			summary := "localized"

@@ -1646,6 +1646,8 @@ func (r *Router) persistItemWithEmit(item store.Item, payload *store.Payload, in
 		}
 	}
 
+	r.markPostsRow(&item)
+
 	// Codex spawn events and completed executions cannot acquire later data,
 	// including when duplicate completions arrive through the deferred queue.
 	write := r.store.UpsertItemWithInputPayload
@@ -1753,6 +1755,7 @@ func (r *Router) persistItemWithPayloadAppend(item store.Item, payloadID string,
 			item.ParentID = ""
 		}
 	}
+	r.markPostsRow(&item)
 
 	var persisted store.Item
 	err := r.withSubagentCard(item.ThreadID, item.ParentID, func(card *store.SubagentCard) error {

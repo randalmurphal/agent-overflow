@@ -2,11 +2,13 @@ package harnessrpc
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -605,5 +607,78 @@ func TestHarnessResetForgetsTheRemoteJobsThisComputerRan(t *testing.T) {
 	}
 	if _, err := host.store.GetRemoteJob(request.ID); !errors.Is(err, store.ErrRemoteJobNotFound) {
 		t.Fatalf("the remote job's receipt survived the reset: %v", err)
+	}
+}
+
+// A seeded row's images are stored as attachments of the seeded thread and
+// listed in its meta beside the keys the spec wrote, in the shape a
+// generated image's row carries. A spec that also lists attachments, or
+// whose image is not one, is refused before anything is written.
+func TestHarnessSeedStoresARowsImagesAsAttachments(t *testing.T) {
+	receiver, host := newHarnessTestHost(t)
+	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nrest"))
+	seedRow := func(name string, item HarnessSeedItem) (HarnessSeedResult, error) {
+		return Seed(receiver, HarnessSeedSpec{Projects: []HarnessSeedProject{{
+			Name: name, Repo: &harness.RepoSpec{},
+			Threads: []HarnessSeedThread{{Turns: []HarnessSeedTurn{{UserText: "draw", Items: []HarnessSeedItem{item}}}}},
+		}}})
+	}
+	result, err := seedRow("seed-images", HarnessSeedItem{
+		Kind: "assistant_text", Summary: "", Posts: store.PostsTurn,
+		Meta:   json.RawMessage(`{"generatedImage":{"sourceItemId":"t1"}}`),
+		Images: []HarnessSeedImage{{Filename: "card.png", Data: png}},
+	})
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	threadID := result.Projects[0].ThreadIDs[0]
+	if len(host.seededAttachments) != 1 || host.seededAttachments[0].ThreadID != threadID {
+		t.Fatalf("stored attachments = %+v, want one in thread %s", host.seededAttachments, threadID)
+	}
+	stored := host.seededAttachments[0]
+	items, err := host.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		GeneratedImage json.RawMessage `json:"generatedImage"`
+		Attachments    []map[string]any
+	}
+	if err := json.Unmarshal([]byte(items[1].Meta), &meta); err != nil {
+		t.Fatalf("meta %q: %v", items[1].Meta, err)
+	}
+	want := map[string]any{
+		"id": stored.ID, "threadId": threadID, "filename": "card.png",
+		"mimeType": "image/png", "size": float64(stored.Size), "kind": "image",
+	}
+	if items[1].Posts != store.PostsTurn || string(meta.GeneratedImage) != `{"sourceItemId":"t1"}` ||
+		len(meta.Attachments) != 1 || !maps.Equal(meta.Attachments[0], want) {
+		t.Fatalf("posts %d, meta = %s, want posts %d, the spec's keys and attachment %v", items[1].Posts, items[1].Meta, store.PostsTurn, want)
+	}
+
+	// A request's explicit `"meta": null`, as the wire decodes it.
+	var nullMeta HarnessSeedItem
+	if err := json.Unmarshal([]byte(`{"kind":"assistant_text","meta":null,"images":[{"filename":"a.png","data":"`+png+`"}]}`), &nullMeta); err != nil {
+		t.Fatal(err)
+	}
+	for name, item := range map[string]HarnessSeedItem{
+		"listed-twice": {Kind: "assistant_text", Meta: json.RawMessage(`{"attachments":[]}`),
+			Images: []HarnessSeedImage{{Filename: "a.png", Data: png}}},
+		"not-an-image": {Kind: "assistant_text",
+			Images: []HarnessSeedImage{{Filename: "a.txt", Data: base64.StdEncoding.EncodeToString([]byte("text"))}}},
+		"not-base64": {Kind: "assistant_text", Images: []HarnessSeedImage{{Filename: "a.png", Data: "%%"}}},
+		"null-meta":  nullMeta,
+	} {
+		before := len(host.seededAttachments)
+		_, err := seedRow(name, item)
+		if err == nil {
+			t.Fatalf("%s: seeded, want a refusal", name)
+		}
+		if name == "null-meta" && !strings.Contains(err.Error(), "meta is null") {
+			t.Fatalf("%s: err = %v, want the null meta refusal", name, err)
+		}
+		if name != "not-an-image" && len(host.seededAttachments) != before {
+			t.Fatalf("%s: stored an attachment before refusing", name)
+		}
 	}
 }

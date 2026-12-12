@@ -231,6 +231,13 @@ export class ActivityRunStub {
     "runningBefore": ActivityRunGroupKey | null;
     "runningAfter": ActivityRunGroupKey | null;
 
+    /**
+     * UnshippedPosts reports an unshipped member of a posts turn. A run is
+     * a posts run when any member is, so a client holding part of the run
+     * reads its mode from its shipped members and this.
+     */
+    "unshippedPosts"?: boolean;
+
     /** Creates a new ActivityRunStub instance. */
     constructor($$source: Partial<ActivityRunStub> = {}) {
         if (!("firstItemId" in $$source)) {
@@ -1012,6 +1019,14 @@ export class Item {
     "toolName"?: string;
     "decision"?: string;
     "meta"?: string;
+
+    /**
+     * Posts is the row's place in a posts turn (posts_rows.go): 0 for an
+     * ordinary row, 1 for a top-level row of a posts turn, 2 for a post.
+     * A write never lowers a top-level row's value, and a child row is 0
+     * (itemUpdateSQL).
+     */
+    "posts"?: number;
     "createdAt": number;
     "updatedAt": number;
 

@@ -34,6 +34,7 @@ import { fileChangeDisplayRowCount } from '../utils/fileChangeRows';
 import { parseJsonObject } from '../utils/parseJsonObject';
 import { completionEndsLaunch } from '../utils/parkedStop';
 import { isSettledBackgroundLaunch } from '../utils/chatRowState';
+import { inPostsTurn } from '../utils/postsRows';
 import { windowDigestRowHash } from './threadWindowDigest';
 import type { ActivityRunSpan } from '../utils/activityRunSpans';
 
@@ -59,6 +60,8 @@ export interface ShedRow {
   fileRows: number;
   /** True when a backgrounded tool_call has live_background_active === false. */
   settledBackground?: boolean;
+  /** True when the row belongs to a posts turn (`inPostsTurn`). */
+  posts?: boolean;
 }
 
 /** Narrow a loaded member into the copy a shed row keeps. */
@@ -74,6 +77,7 @@ export function shedRowOf(item: Item): ShedRow {
     fileRows: fileChangeDisplayRowCount(item),
   };
   if (isSettledBackgroundLaunch(item)) row.settledBackground = true;
+  if (inPostsTurn(item)) row.posts = true;
   return row;
 }
 
@@ -484,6 +488,15 @@ export function stubFacts(record: ActivityRunRecord): ActivityRunStubFacts {
 }
 
 /**
+ * Whether a member the pane does not hold as an `Item` is marked as a
+ * posts turn's: the stub's unshipped members or a shed row. With the held
+ * members' markers, this gives the run's mode.
+ */
+export function unheldPosts(record: ActivityRunRecord): boolean {
+  return record.stub.unshippedPosts === true || record.shed.some((row) => row.posts === true);
+}
+
+/**
  * Restate a record as ONE stub that also accounts for its shed rows.
  *
  * The live pane keeps shed rows separate because it can classify them
@@ -598,6 +611,8 @@ export function foldedStub(
     shippedSupersededLaunchIds: superseded,
     unshippedFailed,
     runningBefore,
+    // As the server writes it (`omitempty`): absent unless true.
+    ...(unheldPosts(record) ? { unshippedPosts: true } : {}),
   };
 }
 

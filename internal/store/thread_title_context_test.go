@@ -295,7 +295,8 @@ func TestThreadTitleContextItemsEmptyAndNonPositiveLimit(t *testing.T) {
 // The title context holds the rows and columns the timeline_items view
 // holds, on a thread with imported, overridden and local rows and on its
 // pointer forks: the window reads each row it keeps by its locator, and
-// the earliest ask from its arm.
+// the earliest ask from its arm. The view has no posts column, and no
+// seeded row is in a posts turn.
 func TestThreadTitleContextItemsMatchTheView(t *testing.T) {
 	s := newTestStore(t)
 	seedTimelineParityThread(t, s)
@@ -303,7 +304,7 @@ func TestThreadTitleContextItemsMatchTheView(t *testing.T) {
 		t.Helper()
 		rows, err := s.db.Query(`SELECT id, thread_id, turn_index, item_index, kind, role, status, `+summary+`,
 		        COALESCE(payload_id, ''), parent_id, is_background, completion_of, tool_name, decision,
-		        CASE WHEN kind = 'user_text' THEN meta ELSE '' END, created_at, updated_at, rev
+		        CASE WHEN kind = 'user_text' THEN meta ELSE '' END, 0, created_at, updated_at, rev
 		   FROM timeline_items
 		  WHERE thread_id = ? AND `+topLevelItemsFilter+` AND `+where+`
 		  ORDER BY turn_index `+order+`, item_index `+order+`

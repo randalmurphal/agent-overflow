@@ -154,7 +154,7 @@ func (r *Router) persistCodexGeneratedImage(evt provider.ProviderEvent) error {
 		return nil
 	}
 
-	launchTurnIndex, err := r.generatedImageTurnIndex(evt, toolItemID)
+	launchTurnIndex, launchPosts, err := r.generatedImageLaunch(evt, toolItemID)
 	if err != nil {
 		return err
 	}
@@ -184,6 +184,9 @@ func (r *Router) persistCodexGeneratedImage(evt provider.ProviderEvent) error {
 	} else {
 		item.Meta = generatedImageMetaForProvider(providerName, evt.ThreadID, toolItemID, fields.Prompt, &imported, "")
 	}
+	// The picture belongs to its launch's turn, posts mode included: its
+	// first write may come after the process that ran the turn is gone.
+	item.Posts = launchPosts
 
 	// The picture is a new top-level row arriving while the turn may still be
 	// streaming text. Settle the boundary's own scope first so it lands after
@@ -193,18 +196,20 @@ func (r *Router) persistCodexGeneratedImage(evt provider.ProviderEvent) error {
 	return r.persistItem(item, nil)
 }
 
-// generatedImageTurnIndex puts the picture in the turn its tool row belongs
-// to, so a completion arriving after the next turn opened does not file the
-// image under the wrong turn.
-func (r *Router) generatedImageTurnIndex(evt provider.ProviderEvent, toolItemID string) (int, error) {
+// generatedImageLaunch reads the picture's tool row: its turn, so a
+// completion arriving after the next turn opened does not file the image
+// under the wrong turn, and its posts value, which the picture takes.
+// With no tool row it is the event's turn and store.PostsNone.
+func (r *Router) generatedImageLaunch(evt provider.ProviderEvent, toolItemID string) (int, int, error) {
 	launch, found, err := r.store.GetThreadItem(evt.ThreadID, toolItemID)
 	if err != nil {
-		return 0, fmt.Errorf("generated image turn index %s: %w", toolItemID, err)
+		return 0, store.PostsNone, fmt.Errorf("generated image turn index %s: %w", toolItemID, err)
 	}
 	if found {
-		return launch.TurnIndex, nil
+		return launch.TurnIndex, launch.Posts, nil
 	}
-	return r.turnIndexForEvent(evt)
+	turnIndex, err := r.turnIndexForEvent(evt)
+	return turnIndex, store.PostsNone, err
 }
 
 func generatedImageSummary(prompt string) string {

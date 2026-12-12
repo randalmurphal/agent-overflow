@@ -115,7 +115,7 @@ func turnPreviewWalk(filter string, filterArgs []any, anchor TimelineCursor) tim
 	}
 	sel.RowIDs = true
 	sel.Where = filter + `
-		   AND items.kind IN ('user_text', 'assistant_text')
+		   AND (items.kind = 'user_text' OR (` + outputRowSQL(armPostsByRowID) + `))
 		   AND ` + sel.Where
 	sel.WhereArgs = append(filterArgs, sel.WhereArgs...)
 	sel.OrderBy, sel.Limit = "turn_index ASC, item_index ASC", turnPreviewScanLimit

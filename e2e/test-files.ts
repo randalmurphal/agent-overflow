@@ -34,6 +34,7 @@ export const PROJECT_FILES = {
     testMatch: [
       /[\\/]compact-browser-lock\.spec\.ts$/,
       /[\\/]compact-paired-restart-recovery\.spec\.ts$/,
+      /[\\/]compact-posts-run\.spec\.ts$/,
       /[\\/]compact-pan-x-fade\.spec\.ts$/,
       /[\\/]compact-protocol-mismatch\.spec\.ts$/,
       /[\\/]compact-reader-stop-scroll\.spec\.ts$/,

@@ -211,7 +211,7 @@ var threadLastMessageSQL = func() string {
 		},
 		Thread:  "page.id",
 		Turn:    "page.turn",
-		Where:   mainTimelineFilterFor("items.") + ` AND (items.kind = 'assistant_text' OR (` + userMessageTickFilterFor("items.") + `))`,
+		Where:   mainTimelineFilterFor("items.") + ` AND ((` + outputRowSQL(armPosts) + `) OR (` + userMessageTickFilterFor("items.") + `))`,
 		OrderBy: "turn_index DESC, item_index DESC",
 		Limit:   1,
 	})

@@ -53,12 +53,14 @@ func (r activityScanRow) isRail() bool {
 }
 
 // isMember reports a row that is a run member on sight, wherever it lands:
-// a rail row, an agent message, or a notification. Both agent messages and
-// notifications are activity the reader did not write and the model did not
-// say, so they group exactly as a tool row does. The client's twin is
-// isActivityRunMemberRow (frontend/src/lib/utils/activityRunSpans.ts).
+// a rail row, an agent message, a notification, or a posts turn's folded
+// model output. Agent messages and notifications are activity the reader
+// did not write and the model did not say, and a posts turn's prose and
+// images are not what it posted, so they group exactly as a tool row does.
+// The client's twin is isActivityRunMemberRow
+// (frontend/src/lib/utils/activityRunSpans.ts).
 func (r activityScanRow) isMember() bool {
-	return r.isRail() || r.AgentMessage || r.Kind == notificationKind
+	return r.isRail() || r.AgentMessage || r.Kind == notificationKind || r.PostsFolded
 }
 
 // isFailedStatus and isRunningStatus are §4's status rules.
@@ -174,6 +176,10 @@ type ActivityRunStub struct {
 	// each side of the shipped span, or nil.
 	RunningBefore *ActivityRunGroupKey `json:"runningBefore"`
 	RunningAfter  *ActivityRunGroupKey `json:"runningAfter"`
+	// UnshippedPosts reports an unshipped member of a posts turn. A run is
+	// a posts run when any member is, so a client holding part of the run
+	// reads its mode from its shipped members and this.
+	UnshippedPosts bool `json:"unshippedPosts,omitempty"`
 
 	// unshippedDigestBits is UnshippedDigest before rendering. Both are
 	// written by setUnshippedDigest and only there, so the fold does not
@@ -212,6 +218,7 @@ type activityFoldRow struct {
 	// member rather than parking it.
 	completionOfMember string
 	endsMember         bool
+	postsMarked        bool
 }
 
 // buildActivityRunStub aggregates one run against the members the page
@@ -281,6 +288,7 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 			displayRows: row.DisplayRows,
 			failed:      row.isFailedStatus(),
 			running:     row.isRunningStatus(),
+			postsMarked: row.PostsMarked,
 		}
 		fold.supersededByMember = completedMembers[row.ID]
 		if launch := row.completionOf(); launch != "" {
@@ -298,6 +306,7 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 		if fold.displayRows > 0 {
 			groups[fold.key] += fold.displayRows
 		}
+		stub.UnshippedPosts = stub.UnshippedPosts || fold.postsMarked
 		beforeSpan := emptySpan || i < shippedFrom
 		if !fold.supersededByMember {
 			if fold.failed {
@@ -383,6 +392,7 @@ func (p *ActivityRunStub) foldShippedMember(fold activityFoldRow, older bool) {
 		groups[fold.key] += fold.displayRows
 		p.UnshippedGroups = sortedActivityRunGroups(groups)
 	}
+	p.UnshippedPosts = p.UnshippedPosts || fold.postsMarked
 	if !fold.supersededByMember {
 		if fold.failed {
 			p.UnshippedFailed = true

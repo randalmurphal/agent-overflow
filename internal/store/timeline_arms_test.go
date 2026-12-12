@@ -593,13 +593,7 @@ func TestTimelineArmSelectionsWalkIndexes(t *testing.T) {
 		},
 		{
 			name: "title context window (ThreadTitleContextItems)",
-			sel: timelineSelection{
-				RowIDs: true,
-				Where: mainFilter + `
-		   AND items.kind IN ('user_text', 'assistant_text')`,
-				OrderBy: "turn_index DESC, item_index DESC",
-				Limit:   201,
-			},
+			sel:  threadTitleContextWindow(200),
 		},
 		{
 			// windowDigestRowsTx. A held window is verified on a cold

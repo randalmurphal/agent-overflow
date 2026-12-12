@@ -1,6 +1,7 @@
 package harnessrpc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,8 @@ type testHost struct {
 	onUpdateRecheck     func()
 	droppedRetained     int
 	droppedImages       int
+	// seededAttachments are the images ImportSeedAttachment stored, in order.
+	seededAttachments []store.Attachment
 	// remoteJobs, when set, is the destination runner ResetRemoteJobs resets.
 	remoteJobs     *remotejobs.Manager
 	broadcastRows  []string
@@ -219,6 +222,17 @@ func (h *testHost) MakeAssistant(threadID string) (store.StandingAgent, error) {
 }
 func (h *testHost) BroadcastThreadRow(threadID string) {
 	h.broadcastRows = append(h.broadcastRows, threadID)
+}
+func (h *testHost) ImportSeedAttachment(threadID, filename string, data []byte, createdAt int64) (store.Attachment, error) {
+	if !bytes.HasPrefix(data, []byte("\x89PNG")) {
+		return store.Attachment{}, errors.New("attachment: payload is not an image a browser displays")
+	}
+	stored := store.Attachment{
+		ID: uuid.NewString(), ThreadID: threadID, Filename: filename, MimeType: "image/png",
+		Size: int64(len(data)), CreatedAt: createdAt, Kind: "image",
+	}
+	h.seededAttachments = append(h.seededAttachments, stored)
+	return stored, nil
 }
 func (h *testHost) StartSession(string) error { return nil }
 func (h *testHost) StopSession(threadID string) error {

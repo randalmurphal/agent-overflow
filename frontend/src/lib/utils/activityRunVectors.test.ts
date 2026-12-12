@@ -17,9 +17,22 @@
 //
 // The two status facts, failed and running, agree the same way: the
 // stub's two launch lists cover every pair the shipped span splits.
-import { describe, expect, it } from 'vitest';
+//
+// And the run's mode: a run is a posts run when any member is in a posts
+// turn, and a stub's `unshippedPosts` says so of the members it does not
+// ship, so the shipped members and the stub together give the whole run's
+// answer. Both fields read false when absent. The mode is read where the pane decides
+// it: the projection (`groupActivityRuns`) over the pane's run registry,
+// whose collapse rule opens a posts run, and only a posts run, while a
+// prompt names a member (`projectedModes`).
+import { afterEach, describe, expect, it } from 'vitest';
 import vectors from '../../test/fixtures/activityRunVectors.json';
 import { groupActivityRunSpans } from './activityRunSpans';
+import { groupActivityRuns } from './activityRunGrouping';
+import type { ActivityRunNode } from './subagentGrouping';
+import { windowDigest } from '../stores/threadWindowDigest';
+import type { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
+import { registry, type ActivityRunRegistry } from '../../test/helpers/activityRuns';
 import {
   activityRunSummary,
   type ActivityRunSummary,
@@ -37,6 +50,7 @@ interface VectorItem {
   payloadKind: string;
   isBackground: boolean;
   meta: string;
+  posts?: number;
   payloadMeta: string;
 }
 
@@ -53,12 +67,14 @@ interface VectorStub {
   unshippedFailed: boolean;
   runningBefore: { kind: string; toolName: string; mcp: string } | null;
   runningAfter: { kind: string; toolName: string; mcp: string } | null;
+  unshippedPosts?: boolean;
 }
 
 interface VectorRun {
   firstItemId: string;
   lastItemId: string;
   memberIds: string[];
+  posts?: boolean;
   stubs: VectorStub[];
 }
 
@@ -86,6 +102,7 @@ function itemOf(row: VectorItem, index: number): Item {
     completionOf: row.completionOf,
     isBackground: row.isBackground,
     meta: row.meta,
+    posts: row.posts,
     payloadKind: row.payloadKind,
     payloadMeta: row.payloadMeta,
     createdAt: index + 1,
@@ -108,6 +125,63 @@ function factsOf(stub: VectorStub): ActivityRunStubFacts {
     loadedFirstItemId: stub.loadedFirstItemId,
     loadedLastItemId: stub.loadedLastItemId,
   };
+}
+
+/** The server's stub for `stub`, placed at the run's coordinates in `items`. */
+function pageStubOf(run: VectorRun, stub: VectorStub, items: readonly Item[]): ActivityRunStub {
+  const at = (id: string) => items.find((item) => item.id === id)!;
+  const unshipped = run.memberIds
+    .filter((id) => !stub.shippedIds.includes(id))
+    .map((id) => ({ id, rev: at(id).rev }));
+  return {
+    firstItemId: run.firstItemId,
+    lastItemId: run.lastItemId,
+    firstTurnIndex: at(run.firstItemId).turnIndex,
+    firstItemIndex: at(run.firstItemId).itemIndex,
+    lastTurnIndex: at(run.lastItemId).turnIndex,
+    lastItemIndex: at(run.lastItemId).itemIndex,
+    memberCount: stub.memberCount,
+    loadedFirstItemId: stub.loadedFirstItemId,
+    loadedLastItemId: stub.loadedLastItemId,
+    unshippedBefore: stub.unshippedBefore,
+    unshippedAfter: stub.unshippedAfter,
+    unshippedDigest: windowDigest(unshipped),
+    unshippedGroups: stub.unshippedGroups,
+    unshippedPairedLaunchIds: stub.unshippedPairedLaunchIds,
+    shippedSupersededLaunchIds: stub.shippedSupersededLaunchIds,
+    unshippedFailed: stub.unshippedFailed,
+    runningBefore: stub.runningBefore,
+    runningAfter: stub.runningAfter,
+    ...(stub.unshippedPosts === undefined ? {} : { unshippedPosts: stub.unshippedPosts }),
+  } as ActivityRunStub;
+}
+
+const registries: ActivityRunRegistry[] = [];
+afterEach(() => {
+  for (const runs of registries.splice(0)) runs.clear();
+});
+
+/**
+ * Whether each run the pane projects from `held` (and the server's `stubs`
+ * for runs it holds part of) is a posts run, in timeline order. Every held
+ * row is named by a pending prompt and live runs default to collapsed, so
+ * a run renders open exactly when its mode is posts.
+ */
+function projectedModes(held: readonly Item[], stubs: readonly ActivityRunStub[]): boolean[] {
+  const runs = registry({ openLive: false, items: () => held });
+  registries.push(runs);
+  if (stubs.length > 0) runs.syncRunSpans(held, stubs);
+  const byId = new Map(held.map((item) => [item.id, item]));
+  const nodes = groupActivityRuns(held.map((item) => ({ kind: 'leaf' as const, item })), {
+    identity: runs,
+    getItem: (id) => byId.get(id),
+    withheld: [],
+    windowReachesTail: true,
+    promptedItemIds: new Set(byId.keys()),
+  });
+  return nodes
+    .filter((node): node is ActivityRunNode => node.kind === 'activity_run')
+    .map((node) => !node.collapsed);
 }
 
 /** Counts as a comparable object, independent of entry ordering. */
@@ -140,9 +214,14 @@ describe('activity-run shared vectors', () => {
         );
       });
 
+      it('reads each run as a posts run exactly when the server does', () => {
+        expect(projectedModes(items, [])).toEqual(vector.runs.map((run) => run.posts === true));
+      });
+
       for (const run of vector.runs) {
         const runItems = run.memberIds.map((id) => itemById.get(id)!);
         const whole = activityRunSummary(runItems, null);
+        const posts = run.posts === true;
 
         for (const stub of run.stubs) {
           const shipped = stub.shippedIds.join(',') || '(none)';
@@ -151,6 +230,20 @@ describe('activity-run shared vectors', () => {
 
           it(`run ${run.firstItemId} shipping [${shipped}] counts what the whole run counts`, () => {
             expect(countsOf(partial)).toEqual(countsOf(whole));
+          });
+
+          it(`run ${run.firstItemId} shipping [${shipped}] reads the same mode`, () => {
+            // The stub's bit is the mode of the members it does not ship,
+            // which are contiguous: held alone, they are one run (or none).
+            const unshipped = runItems.filter((item) => !stub.shippedIds.includes(item.id));
+            expect(projectedModes(unshipped, []).some(Boolean)).toBe(stub.unshippedPosts === true);
+            // The pane holding the shipped members and the stub reads the
+            // whole run's mode. A stub that ships nothing has no row to read.
+            if (loaded.length === 0) return;
+            const held = items.filter((item) => !unshipped.includes(item));
+            const runNodeIndex = groupActivityRunSpans(held)
+              .findIndex((span) => span.items.some((item) => item.id === loaded[0].id));
+            expect(projectedModes(held, [pageStubOf(run, stub, items)])[runNodeIndex]).toBe(posts);
           });
 
           it(`run ${run.firstItemId} shipping [${shipped}] reports the same status facts`, () => {

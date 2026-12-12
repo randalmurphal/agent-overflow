@@ -349,24 +349,15 @@ func TestListNewestItemsInRangeTakesTheNewestRowsOldestFirst(t *testing.T) {
 	}
 }
 
-// TestLastTopLevelItemFindsTheNewestRowOfKindInAnyTurn: the newest row of a
-// kind may sit turns back, and a subagent child of that kind never counts.
-func TestLastTopLevelItemFindsTheNewestRowOfKindInAnyTurn(t *testing.T) {
+// TestLastOutputItemFindsTheNewestAnswerInAnyTurn: the newest answer may
+// sit turns back, and a subagent child's text never counts.
+func TestLastOutputItemFindsTheNewestAnswerInAnyTurn(t *testing.T) {
 	s := newTestStore(t)
 	seedTimelineParityThread(t, s)
 
-	answer, found, err := s.LastTopLevelItem(timelineParityThreadID, "assistant_text")
+	answer, found, err := s.LastOutputItem(timelineParityThreadID)
 	if err != nil || !found || answer.ID != "loc-answer-3" {
-		t.Fatalf("last assistant text = %q found=%t err=%v", answer.ID, found, err)
-	}
-	// Turn 3 has no tool call; turn 2's top-level launch is the newest, not
-	// its child.
-	tool, found, err := s.LastTopLevelItem(timelineParityThreadID, "tool_call")
-	if err != nil || !found || tool.ID != "loc-launch-2" {
-		t.Fatalf("last tool call = %q found=%t err=%v", tool.ID, found, err)
-	}
-	if _, found, err := s.LastTopLevelItem(timelineParityThreadID, "thinking"); err != nil || found {
-		t.Fatalf("a kind the thread never stored: found=%t err=%v", found, err)
+		t.Fatalf("last answer = %q found=%t err=%v", answer.ID, found, err)
 	}
 }
 

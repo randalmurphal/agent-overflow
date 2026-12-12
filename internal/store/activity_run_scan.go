@@ -81,6 +81,12 @@ type activityScanRow struct {
 	// completion landed (possibly in a later activity run after prose or
 	// a steered user message).
 	BackgroundSettled bool
+	// PostsMarked is true for a row of a posts turn (Item.Posts is not
+	// PostsNone). A run with such a member is a posts run.
+	PostsMarked bool
+	// PostsFolded is true for model prose or a generated image of a posts
+	// turn that is not a post (postsScanSQL): it joins its run.
+	PostsFolded bool
 }
 
 func (r activityScanRow) cursor() TimelineCursor {
@@ -97,16 +103,17 @@ func jsonFieldExpr(column, path string) string {
 }
 
 // activityScanColumns is the narrow projection, with caller-supplied
-// expressions for the two things an arm cannot write against the `items`
+// expressions for the three things an arm cannot write against the `items`
 // alias: the payload fields (local payload, or imported payload under a
-// local overlay) and the row revision.
+// local overlay), the row revision and the row's posts value (imported
+// history has none).
 //
 // The three file-change expressions are read separately rather than
 // COALESCEd in SQL because the client's precedence falls THROUGH a
 // present-but-empty source: `inlineDiff.totalFiles` of 0 does not stop
 // `inlineDiff.files` from counting. Folding them in SQL would answer 1
 // where the client answers 4.
-func activityScanColumns(payloadKind, payloadMeta, rev string) string {
+func activityScanColumns(payloadKind, payloadMeta, posts, rev string) string {
 	fileChange := func(expr string) string {
 		return "CASE WHEN " + fileChangeToolPredicate + " THEN " + expr + " END"
 	}
@@ -118,7 +125,8 @@ func activityScanColumns(payloadKind, payloadMeta, rev string) string {
     ` + fileChange(inlineDiffFilesLengthExpr(payloadMeta)) + `,
     ` + fileChange(inputFilePathCountExpr("items.meta")) + `,
     ` + agentMessageRowExpr("items.meta") + `,
-    ` + backgroundSettledRowExpr("items.meta")
+    ` + backgroundSettledRowExpr("items.meta") + `,
+    ` + postsScanSQL(posts)
 }
 
 func backgroundSettledRowExpr(itemMeta string) string {
@@ -177,13 +185,14 @@ func inputFilePathCountExpr(itemMeta string) string {
 }
 
 func localActivityScanColumns(_, rev string) string {
-	return activityScanColumns("COALESCE(payloads.kind, '')", "payloads.meta", rev)
+	return activityScanColumns("COALESCE(payloads.kind, '')", "payloads.meta", armPostsLocal, rev)
 }
 
 func importedActivityScanColumns(_, rev string) string {
 	return activityScanColumns(
 		"COALESCE(local_payloads.kind, imported_payloads.kind, '')",
 		"COALESCE(local_payloads.meta, imported_payloads.meta)",
+		"0",
 		rev,
 	)
 }
@@ -223,12 +232,14 @@ func queryActivityScanRows(q sqlQueryer, threadID string, capacity int, sel idSe
 	var row activityScanRow
 	var totalFiles sql.NullFloat64
 	var diffFiles, inputFiles sql.NullInt64
+	var posts int
 	targets := []any{
 		&row.ID, &row.TurnIndex, &row.ItemIndex,
 		&row.Kind, &row.ToolName, &row.Status, &row.CompletionOf,
 		&row.Rev, &row.PayloadKind, &row.MCP,
 		&totalFiles, &diffFiles, &inputFiles,
 		&row.AgentMessage, &row.BackgroundSettled,
+		&posts,
 	}
 	for rows.Next() {
 		row = activityScanRow{}
@@ -236,6 +247,7 @@ func queryActivityScanRows(q sqlQueryer, threadID string, capacity int, sel idSe
 			return nil, fmt.Errorf("store: scan activity scan row for %s: %w", threadID, err)
 		}
 		row.DisplayRows = displayRowCount(row.ToolName, totalFiles, diffFiles, inputFiles)
+		row.PostsMarked, row.PostsFolded = posts != 0, posts == 2
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {

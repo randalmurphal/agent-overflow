@@ -14,12 +14,14 @@
 // runs and the node is where collapse state lives.
 //
 // Membership is rail participation (`timelineRail.ts`), agent messages,
-// and notifications (`isActivityRunMemberRow`), read against the CURRENT
-// item so a late-arriving payloadKind is honored. Prose, the person's
+// notifications, and a posts turn's folded prose and images
+// (`isActivityRunMemberRow`), read against the CURRENT item so a
+// late-arriving payloadKind is honored. Other prose, the person's
 // messages, errors, and every other kind break runs.
 //
-// That read needs no reactivity gate of its own: rail participation and
-// whether a user row is an agent's are part of `itemTimelineStructureKey`, so
+// That read needs no reactivity gate of its own: rail participation,
+// whether a user row is an agent's and a row's posts reading are part of
+// `itemTimelineStructureChanged`, so
 // a row changing either bumps `timelineRevision` like any other structure
 // change and the projection rebuilds through the same path an appended row
 // takes.
@@ -38,6 +40,7 @@ import { completionEndsLaunch } from './parkedStop';
 import { isPotentialSubagentLaunch } from './subagentLaunch';
 import { timelineNodeHasRail } from './timelineRail';
 import { isActivityRunMemberRow } from './activityRunSpans';
+import { inPostsTurn } from './postsRows';
 
 /** What the registry resolves for one run, per projection pass. */
 export interface ActivityRunResolution {
@@ -156,9 +159,29 @@ export interface ActivityRunIdentity {
    * the pane has verified (`ThreadActivityRunsOptions.windowVerified`): an
    * unverified cached paint still renders its tail run open, but a hold
    * recorded from it would outlive the sync that replaces the paint.
+   *
+   * A posts run (`run.marked`, or a member the pane does not hold is
+   * marked) takes neither default: it renders collapsed, open only while
+   * a pending prompt names a member (`run.prompted`), unless the reader
+   * has answered for it.
    */
-  collapsedFor(runId: string, atTail: boolean): boolean;
+  collapsedFor(runId: string, atTail: boolean, run: ActivityRunCollapseFacts): boolean;
   endPass(): void;
+}
+
+/**
+ * What a projection pass knows about one run's loaded members that the
+ * registry's collapse rule needs and cannot read itself: it holds member
+ * ids, not items, and not the pane's prompts.
+ */
+export interface ActivityRunCollapseFacts {
+  /** A loaded member belongs to a posts turn (`inPostsTurn`). */
+  marked: boolean;
+  /**
+   * A pending prompt, an approval or a question, names a loaded member
+   * (`GroupActivityRunsOptions.promptedItemIds`).
+   */
+  prompted: boolean;
 }
 
 export interface GroupActivityRunsOptions {
@@ -193,6 +216,13 @@ export interface GroupActivityRunsOptions {
    * live nor the one the reader is watching, so no run in it is stamped.
    */
   windowReachesTail: boolean;
+  /**
+   * The item ids the pane's pending prompts (approvals and questions) name:
+   * each prompt's tool use, and the launch of the subagent that asked
+   * (`ThreadPendingInteractiveState.promptedItemIds`). A posts run opens
+   * while a prompt names one of its members.
+   */
+  promptedItemIds: ReadonlySet<string>;
 }
 
 function currentLeafItem(node: TimelineNode, getItem: (id: string) => Item | undefined): Item | null {
@@ -341,29 +371,45 @@ interface CachedRunBuild {
    */
   pendingCompletionIds: readonly string[];
   threadId: string;
+  /** A member row belongs to a posts turn (`RunRowFacts.marked`). */
+  marked: boolean;
 }
 
 const runBuildByFirstChild = new WeakMap<TimelineNode, CachedRunBuild>();
 
-/**
- * One run row's positional identity ids, cached per NODE object. Leaf and
- * read_group nodes are reference-stable across passes (cached per Item),
- * and the card caches in `subagentGrouping.ts` make group/wait nodes
- * reference-stable too, so an unchanged row never re-walks the member
- * generator — which minted IteratorResult objects per item per pass, twice
- * per rebuild, on the streaming path.
- */
-const rowIdsByNode = new WeakMap<TimelineNode, readonly string[]>();
+/** What a run reads of one of its rows: identity ids and its posts turn. */
+interface RunRowFacts {
+  ids: readonly string[];
+  /** One of the row's identity items belongs to a posts turn. */
+  marked: boolean;
+}
 
-function rowIdsOf(node: TimelineNode): readonly string[] {
-  let ids = rowIdsByNode.get(node);
-  if (ids === undefined) {
-    const row: string[] = [];
-    for (const item of activityRunMemberItems(node)) row.push(item.id);
-    rowIdsByNode.set(node, row);
-    ids = row;
+/**
+ * One run row's positional identity ids and posts turn, cached per NODE
+ * object. Leaf and read_group nodes are reference-stable across passes
+ * (cached per Item), and the card caches in `subagentGrouping.ts` make
+ * group/wait nodes reference-stable too, so an unchanged row never re-walks
+ * the member generator — which minted IteratorResult objects per item per
+ * pass, twice per rebuild, on the streaming path. The posts value is read
+ * from the same items: it is part of timeline structure
+ * (`itemTimelineStructureChanged`), so a row whose value changes is a new
+ * node.
+ */
+const rowFactsByNode = new WeakMap<TimelineNode, RunRowFacts>();
+
+function rowFactsOf(node: TimelineNode): RunRowFacts {
+  let facts = rowFactsByNode.get(node);
+  if (facts === undefined) {
+    const ids: string[] = [];
+    let marked = false;
+    for (const item of activityRunMemberItems(node)) {
+      ids.push(item.id);
+      if (!marked && inPostsTurn(item)) marked = true;
+    }
+    facts = { ids, marked };
+    rowFactsByNode.set(node, facts);
   }
-  return ids;
+  return facts;
 }
 
 /**
@@ -452,19 +498,17 @@ function mintRunNode(
 
 function buildRun(
   members: TimelineNode[],
-  options: GroupActivityRunsOptions,
   getCompletionIndex: () => ReadonlyMap<string, Item>,
-): ActivityRunNode {
+): CachedRunBuild {
   // The projected member ids are enough for identity, the mount window, and
   // threadId — all immutable per item — so this pass never resolves current
   // items. That is what keeps it off the streaming path: everything the run
   // displays that CAN change is derived from these ids at render time.
   let outOfBand = false;
+  let marked = false;
   for (const node of members) {
-    if (nodeMayHaveOutOfBandCompletion(node)) {
-      outOfBand = true;
-      break;
-    }
+    if (!outOfBand && nodeMayHaveOutOfBandCompletion(node)) outOfBand = true;
+    if (!marked && rowFactsOf(node).marked) marked = true;
   }
   const rowMemberIds: (readonly string[])[] = [];
   const memberItemIds: string[] = [];
@@ -477,7 +521,7 @@ function buildRun(
     // pending. This is every plain tool/thinking/read run, i.e. the run
     // that rebuilds per streaming beat while a turn works.
     for (const node of members) {
-      const row = rowIdsOf(node);
+      const row = rowFactsOf(node).ids;
       rowMemberIds.push(row);
       for (let k = 0; k < row.length; k += 1) memberItemIds.push(row[k]);
     }
@@ -496,7 +540,7 @@ function buildRun(
     const pending: string[] = [];
     const seenSummaryIds = new Set<string>();
     for (const node of members) {
-      const row = rowIdsOf(node);
+      const row = rowFactsOf(node).ids;
       rowMemberIds.push(row);
       for (let k = 0; k < row.length; k += 1) {
         const id = row[k];
@@ -524,9 +568,19 @@ function buildRun(
     summaryItemIds,
     pendingCompletionIds,
     threadId,
+    marked,
   };
   runBuildByFirstChild.set(members[0], build);
-  return mintRunNode(build, options);
+  return build;
+}
+
+/** Whether any of `ids` is in `named`; free while nothing is named. */
+function namesAny(ids: readonly string[], named: ReadonlySet<string>): boolean {
+  if (named.size === 0) return false;
+  for (let k = 0; k < ids.length; k += 1) {
+    if (named.has(ids[k])) return true;
+  }
+  return false;
 }
 
 export function groupActivityRuns(
@@ -564,6 +618,8 @@ export function groupActivityRuns(
     }
     return completionIndex;
   };
+  // The build behind each run node, in order, for the collapse pass.
+  const builds: CachedRunBuild[] = [];
   let i = 0;
   while (i < nodes.length) {
     if (!isRunMember(nodes[i], options)) {
@@ -576,11 +632,11 @@ export function groupActivityRuns(
     // Checked against the slice bounds BEFORE slicing, so a hit allocates
     // only the fresh run node.
     const cached = runBuildByFirstChild.get(nodes[i]);
-    if (cached !== undefined && runBuildStillValid(cached, nodes, i, j, getCompletionIndex)) {
-      out.push(mintRunNode(cached, options));
-    } else {
-      out.push(buildRun(nodes.slice(i, j), options, getCompletionIndex));
-    }
+    const build = cached !== undefined && runBuildStillValid(cached, nodes, i, j, getCompletionIndex)
+      ? cached
+      : buildRun(nodes.slice(i, j), getCompletionIndex);
+    out.push(mintRunNode(build, options));
+    builds.push(build);
     i = j;
   }
 
@@ -624,9 +680,15 @@ export function groupActivityRuns(
   // flapped (see `withheld`). Every run is resolved rather than only the
   // tail: the rule is one rule, and a second path for the runs that are not
   // the tail would be a copy of it that could disagree.
+  let run = 0;
   for (const node of out) {
     if (node.kind !== 'activity_run') continue;
-    node.collapsed = options.identity.collapsedFor(node.runId, node.atTail);
+    const build = builds[run];
+    run += 1;
+    node.collapsed = options.identity.collapsedFor(node.runId, node.atTail, {
+      marked: build.marked,
+      prompted: namesAny(build.memberItemIds, options.promptedItemIds),
+    });
   }
 
   options.identity.endPass();

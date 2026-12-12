@@ -151,7 +151,7 @@ func (a *App) heldThreadAtRest(threadID string) (*restDecision, error) {
 // with the thread's last top-level message from the request's turn on.
 func (a *App) restAnswer(threadID string, turn int) (store.ThreadRequestSettlement, error) {
 	text := ""
-	row, found, err := a.store.LastTopLevelItem(threadID, "assistant_text")
+	row, found, err := a.store.LastOutputItem(threadID)
 	if err != nil {
 		return store.ThreadRequestSettlement{}, err
 	}
@@ -330,7 +330,7 @@ func (a *App) heldSessionEndSettlement(threadID string, turn int) (store.ThreadR
 		}
 	}
 	written := ""
-	row, found, err := a.store.LastTopLevelItem(threadID, "assistant_text")
+	row, found, err := a.store.LastOutputItem(threadID)
 	if err != nil {
 		return store.ThreadRequestSettlement{}, err
 	}

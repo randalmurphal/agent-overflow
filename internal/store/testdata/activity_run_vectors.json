@@ -1,5 +1,5 @@
 {
-  "note": "Shared activity-run vectors. Each case is a sequence of visible top-level rows in timeline order. `runs` is the maximal-run classification of docs/architecture/timeline-window-pages.md §1: a row is a member when it is a rail row (kind tool_call, tool_completion, terminal_interaction or thinking, payload kind not proposed_plan), an agent message (a user_text row an agent wrote, not the person: its meta `origin` is agent-thread, agent-wake or peer-session without `expandComposerCommands`, or it carries `agent_message.sender`), or a notification. Each run's `stubs` state §4's aggregate for one shipped span: `shippedIds` are the members a page shipped, in order, and the remaining fields are what the server's ActivityRunStub and the client's own classification of the same rows must both produce. `unshippedGroups` is sorted by (kind, toolName, mcp) and `unshippedPairedLaunchIds` by id. Shared by internal/store/activity_runs.go and frontend/src/lib/utils/activityRunGrouping.ts with components/chat/activityRunSummary.ts; the two copies of this file must stay byte-identical.",
+  "note": "Shared activity-run vectors. Each case is a sequence of visible top-level rows in timeline order. `runs` is the maximal-run classification of docs/architecture/timeline-window-pages.md §1: a row is a member when it is a rail row (kind tool_call, tool_completion, terminal_interaction or thinking, payload kind not proposed_plan), an agent message (a user_text row an agent wrote, not the person: its meta `origin` is agent-thread, agent-wake or peer-session without `expandComposerCommands`, or it carries `agent_message.sender`), a notification, or the model's prose or generated image in a posts turn (an assistant_text row whose `posts` is 1, whose meta has no `questions` array and no non-empty `generatedImage.error`). An item's `posts` is items.posts: 0 (absent) for an ordinary row, 1 for a row of a posts turn, 2 for a post. A run's `posts` is true when any member's `posts` is not 0; a stub's `unshippedPosts` says the same of the members it does not ship. Both default to false when absent. Each run's `stubs` state §4's aggregate for one shipped span: `shippedIds` are the members a page shipped, in order, and the remaining fields are what the server's ActivityRunStub and the client's own classification of the same rows must both produce. `unshippedGroups` is sorted by (kind, toolName, mcp) and `unshippedPairedLaunchIds` by id. Shared by internal/store/activity_runs.go and frontend/src/lib/utils/activityRunGrouping.ts with components/chat/activityRunSummary.ts; the two copies of this file must stay byte-identical.",
   "cases": [
     {
       "name": "a proposed plan breaks the run",
@@ -2667,6 +2667,471 @@
               "runningAfter": null
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "a posts turn's prose and images fold into its run",
+      "why": "A row of a posts turn has posts 1. Its model prose and generated images are assistant_text rows that are not posts, so they join the run as members; a post (posts 2) and a person's message are not members and end it. A run is a posts run when any member is marked.",
+      "items": [
+        {
+          "id": "u1",
+          "kind": "user_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "t1",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "a1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "g1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"generatedImage\":{\"sourceItemId\":\"t1\",\"provider\":\"codex\"},\"attachments\":[{\"id\":\"img-1\",\"threadId\":\"vector\",\"filename\":\"image.png\",\"mimeType\":\"image/png\",\"size\":4,\"kind\":\"image\"}]}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "h1",
+          "kind": "thinking",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "p1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 2,
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "t1",
+          "lastItemId": "h1",
+          "memberIds": [
+            "t1",
+            "a1",
+            "g1",
+            "h1"
+          ],
+          "posts": true,
+          "stubs": [
+            {
+              "shippedIds": [
+                "h1"
+              ],
+              "memberCount": 4,
+              "loadedFirstItemId": "h1",
+              "loadedLastItemId": "h1",
+              "unshippedBefore": 3,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "assistant_text",
+                  "toolName": "",
+                  "mcp": "",
+                  "rows": 2
+                },
+                {
+                  "kind": "tool_call",
+                  "toolName": "Bash",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedPosts": true
+            },
+            {
+              "shippedIds": [
+                "t1",
+                "a1",
+                "g1",
+                "h1"
+              ],
+              "memberCount": 4,
+              "loadedFirstItemId": "t1",
+              "loadedLastItemId": "h1",
+              "unshippedBefore": 0,
+              "unshippedAfter": 0,
+              "unshippedGroups": [],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedPosts": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a posts turn's questions, errors and plan cards stay outside its run",
+      "why": "An async question card (assistant_text with meta questions), an error row and a proposed plan are not model prose: in a posts turn they keep breaking the run as they do in any turn, and the prose after them starts a run of its own.",
+      "items": [
+        {
+          "id": "t1",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "q1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"questions\":[{\"id\":\"q\",\"question\":\"Which one?\"}]}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "t2",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "e1",
+          "kind": "error",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "t3",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "pl1",
+          "kind": "tool_call",
+          "toolName": "ExitPlanMode",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "proposed_plan",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "a1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "t1",
+          "lastItemId": "t1",
+          "memberIds": [
+            "t1"
+          ],
+          "posts": true,
+          "stubs": []
+        },
+        {
+          "firstItemId": "t2",
+          "lastItemId": "t2",
+          "memberIds": [
+            "t2"
+          ],
+          "posts": true,
+          "stubs": []
+        },
+        {
+          "firstItemId": "t3",
+          "lastItemId": "t3",
+          "memberIds": [
+            "t3"
+          ],
+          "posts": true,
+          "stubs": []
+        },
+        {
+          "firstItemId": "a1",
+          "lastItemId": "a1",
+          "memberIds": [
+            "a1"
+          ],
+          "posts": true,
+          "stubs": [
+            {
+              "shippedIds": [
+                "a1"
+              ],
+              "memberCount": 1,
+              "loadedFirstItemId": "a1",
+              "loadedLastItemId": "a1",
+              "unshippedBefore": 0,
+              "unshippedAfter": 0,
+              "unshippedGroups": [],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedPosts": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a run is a posts run when any member is marked",
+      "why": "Turn boundaries do not end a run, so an ordinary turn's tool rows and a posts turn's can share one. The run is a posts run, and a stub reports whether a member it does not ship is marked so a client holding part of the run can tell.",
+      "items": [
+        {
+          "id": "t1",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "t2",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "a1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "t1",
+          "lastItemId": "t2",
+          "memberIds": [
+            "t1",
+            "t2"
+          ],
+          "posts": true,
+          "stubs": [
+            {
+              "shippedIds": [
+                "t1"
+              ],
+              "memberCount": 2,
+              "loadedFirstItemId": "t1",
+              "loadedLastItemId": "t1",
+              "unshippedBefore": 0,
+              "unshippedAfter": 1,
+              "unshippedGroups": [
+                {
+                  "kind": "tool_call",
+                  "toolName": "Read",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedPosts": true
+            },
+            {
+              "shippedIds": [
+                "t2"
+              ],
+              "memberCount": 2,
+              "loadedFirstItemId": "t2",
+              "loadedLastItemId": "t2",
+              "unshippedBefore": 1,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "tool_call",
+                  "toolName": "Bash",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedPosts": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a posts turn's failed image import stays outside its run",
+      "why": "A generated image the app could not import is an assistant_text row whose generatedImage carries a non-empty error and no attachments. It is not folded: it stays visible between the runs, and the retried import of the same row, which replaces the error with attachments, folds as any image does.",
+      "items": [
+        {
+          "id": "t1",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "g1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"generatedImage\":{\"sourceItemId\":\"t1\",\"provider\":\"codex\",\"error\":\"the image file is missing\"}}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "t2",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "posts": 1,
+          "payloadMeta": ""
+        },
+        {
+          "id": "g2",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"generatedImage\":{\"sourceItemId\":\"t2\",\"provider\":\"codex\",\"error\":\"\"},\"attachments\":[{\"id\":\"img-2\",\"threadId\":\"vector\",\"filename\":\"image.png\",\"mimeType\":\"image/png\",\"size\":4,\"kind\":\"image\"}]}",
+          "posts": 1,
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "t1",
+          "lastItemId": "t1",
+          "memberIds": [
+            "t1"
+          ],
+          "posts": true,
+          "stubs": []
+        },
+        {
+          "firstItemId": "t2",
+          "lastItemId": "g2",
+          "memberIds": [
+            "t2",
+            "g2"
+          ],
+          "posts": true,
+          "stubs": []
         }
       ]
     }

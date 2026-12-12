@@ -147,6 +147,8 @@ type timelineSelection struct {
 	// EXCLUDING the thread-id term each arm supplies itself. The alias is
 	// mandatory: the imported arm also has `refs` in scope and a lineage
 	// arm `l`, and an unqualified column would be free to bind to them.
+	// armPosts and armPostsByRowID in Where or Columns render as the arm
+	// row's posts value (posts_rows.go).
 	Where string
 
 	// WhereArgs are Where's bind values. They are emitted once per arm.
@@ -295,7 +297,10 @@ type armRenderer struct {
 	sel                   timelineSelection
 	thread                string
 	threadArgs            []any
-	where                 string
+	localWhere            string
+	importedWhere         string
+	localColumns          func(thread, rev string) string
+	importedColumns       func(thread, rev string) string
 	source                string
 	importedSource        string
 	lineageImportedSource string
@@ -320,8 +325,11 @@ func newArmRenderer(threadID string, sel timelineSelection) *armRenderer {
 		r.threadArgs = []any{threadID}
 	}
 	if sel.Where != "" {
-		r.where = "\n		   AND " + sel.Where
+		r.localWhere = "\n		   AND " + renderArmPosts(localArmPosts, sel.Where)
+		r.importedWhere = "\n		   AND " + renderArmPosts(importedArmPosts, sel.Where)
 	}
+	r.localColumns = func(thread, rev string) string { return renderArmPosts(localArmPosts, sel.Columns(thread, rev)) }
+	r.importedColumns = func(thread, rev string) string { return renderArmPosts(importedArmPosts, sel.Columns(thread, rev)) }
 	if sel.Source != "" {
 		r.source = sel.Source + "\n		  CROSS JOIN "
 	}
@@ -364,13 +372,13 @@ func newArmRenderer(threadID string, sel timelineSelection) *armRenderer {
 // ownArms renders the thread's own local and imported arms.
 func (r *armRenderer) ownArms() {
 	sel := r.sel
-	r.b.arm(`SELECT `+sel.Columns("items.thread_id", "items.rev")+r.rowIDs(ownRowIDs)+`
+	r.b.arm(`SELECT `+r.localColumns("items.thread_id", "items.rev")+r.rowIDs(ownRowIDs)+`
 		  FROM `+r.source+`items
-		 WHERE items.thread_id = `+r.thread+r.localTurn+r.where,
+		 WHERE items.thread_id = `+r.thread+r.localTurn+r.localWhere,
 		r.threadArgs, repeatArgs(r.localTurnRenders, r.turnArgs), sel.WhereArgs)
-	r.b.arm(`SELECT `+sel.Columns("refs.thread_id", importedItemRevExpr)+r.rowIDs(importedRowIDs)+`
+	r.b.arm(`SELECT `+r.importedColumns("refs.thread_id", importedItemRevExpr)+r.rowIDs(importedRowIDs)+`
 		  FROM `+r.importedSource+`
-		 WHERE refs.thread_id = `+r.thread+r.importedTurn+r.where+`
+		 WHERE refs.thread_id = `+r.thread+r.importedTurn+r.importedWhere+`
 		   AND `+importedNotOverridden,
 		r.threadArgs, repeatArgs(r.importedTurnRenders, r.turnArgs), sel.WhereArgs)
 }
@@ -385,18 +393,36 @@ func (r *armRenderer) lineageArms(level string) {
 	if sel.KeyFirst || sel.Source != "" || sel.FilterCut {
 		visible = inheritedKeyedItemVisibleSQL
 	}
-	r.b.arm(`SELECT `+sel.Columns("l.thread_id", importedItemRevExpr)+r.rowIDs(inheritedRowIDs)+`
+	r.b.arm(`SELECT `+r.localColumns("l.thread_id", importedItemRevExpr)+r.rowIDs(inheritedRowIDs)+`
 		  FROM `+r.source+`thread_fork_lineage l
 		  CROSS JOIN items ON items.thread_id = l.ancestor_id
-		 WHERE l.thread_id = `+r.thread+level+r.lineageCut+r.localTurn+r.where+`
+		 WHERE l.thread_id = `+r.thread+level+r.lineageCut+r.localTurn+r.localWhere+`
 		   AND `+visible,
 		r.threadArgs, repeatArgs(1+r.localTurnRenders, r.turnArgs), sel.WhereArgs)
-	r.b.arm(`SELECT `+sel.Columns("l.thread_id", importedItemRevExpr)+r.rowIDs(importedRowIDs)+`
+	r.b.arm(`SELECT `+r.importedColumns("l.thread_id", importedItemRevExpr)+r.rowIDs(importedRowIDs)+`
 		  FROM `+r.lineageImportedSource+`
-		 WHERE l.thread_id = `+r.thread+level+r.lineageCut+r.importedTurn+r.where+`
+		 WHERE l.thread_id = `+r.thread+level+r.lineageCut+r.importedTurn+r.importedWhere+`
 		   AND `+importedNotOverridden+`
 		   AND `+visible,
 		r.threadArgs, repeatArgs(1+r.importedTurnRenders, r.turnArgs), sel.WhereArgs)
+}
+
+// localArmPosts and importedArmPosts render the posts placeholders of a
+// local and an imported arm.
+var (
+	localArmPosts    = strings.NewReplacer(armPosts, armPostsLocal, armPostsByRowID, armPostsByRowIDLocal)
+	importedArmPosts = strings.NewReplacer(armPosts, "0", armPostsByRowID, "0")
+)
+
+// renderArmPosts renders the posts placeholders in text with arm. Few
+// selections hold one, and a Replacer pass over every arm's columns and
+// predicate costs about a microsecond per timeline read, so text without
+// one is returned as it is.
+func renderArmPosts(arm *strings.Replacer, text string) string {
+	if !strings.Contains(text, armPostsPrefix) {
+		return text
+	}
+	return arm.Replace(text)
 }
 
 // The row locators of each kind of arm (RowIDs).

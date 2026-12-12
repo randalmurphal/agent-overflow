@@ -85,7 +85,7 @@ func TestAHeldSpawnSettlesInterruptedWhenItsSessionEndsInALaterTurn(t *testing.T
 		t.Fatalf("SendMessage: %v", err)
 	}
 	waitUntil(t, 20*time.Second, func() bool {
-		row, found, err := f.app.store.LastTopLevelItem(ack.ThreadID, "assistant_text")
+		row, found, err := f.app.store.LastOutputItem(ack.ThreadID)
 		return err == nil && found && row.Summary == "Halfway through the check."
 	})
 	if err := archiveThread(f.app, ack.ThreadID); err != nil {
@@ -184,7 +184,7 @@ func TestNoHeldSpawnSettlesBeforeTheBootRecoveredItsWorkers(t *testing.T) {
 	f.awaitRestHold(t, ack)
 	// The worker read its helper's reply in its second turn and waits on it.
 	waitUntil(t, 20*time.Second, func() bool {
-		row, found, err := f.app.store.LastTopLevelItem(ack.ThreadID, "assistant_text")
+		row, found, err := f.app.store.LastOutputItem(ack.ThreadID)
 		due, dueErr := f.app.store.ThreadAnswerDue(ack.ThreadID)
 		return err == nil && found && row.Summary == "Noted the helper's reply." && dueErr == nil && !due &&
 			f.app.workerHeldUnrest(ack.ThreadID) == ""

@@ -33,6 +33,7 @@ type activityRunVectorItem struct {
 	PayloadKind  string `json:"payloadKind"`
 	IsBackground bool   `json:"isBackground"`
 	Meta         string `json:"meta"`
+	Posts        int    `json:"posts"`
 	PayloadMeta  string `json:"payloadMeta"`
 }
 
@@ -40,6 +41,7 @@ type activityRunVectorRun struct {
 	FirstItemID string                  `json:"firstItemId"`
 	LastItemID  string                  `json:"lastItemId"`
 	MemberIDs   []string                `json:"memberIds"`
+	Posts       bool                    `json:"posts"`
 	Stubs       []activityRunVectorStub `json:"stubs"`
 }
 
@@ -56,6 +58,7 @@ type activityRunVectorStub struct {
 	UnshippedFailed            bool                 `json:"unshippedFailed"`
 	RunningBefore              *ActivityRunGroupKey `json:"runningBefore"`
 	RunningAfter               *ActivityRunGroupKey `json:"runningAfter"`
+	UnshippedPosts             bool                 `json:"unshippedPosts"`
 }
 
 // TestActivityRunVectors is one half of a cross-language contract: the
@@ -133,6 +136,7 @@ func seedActivityRunVector(t *testing.T, s *Store, threadID string, vector activ
 			CompletionOf: row.CompletionOf,
 			IsBackground: row.IsBackground,
 			Meta:         row.Meta,
+			Posts:        row.Posts,
 			CreatedAt:    int64(i + 1),
 		}
 		if row.PayloadKind == "" && row.PayloadMeta == "" {
@@ -232,6 +236,11 @@ func assertVectorStubs(t *testing.T, vector activityRunVector, units []pageUnit)
 		if !ok {
 			continue // assertVectorRuns already reported it
 		}
+		// A stub that ships nothing counts every member, so its
+		// unshippedPosts is the run's mode.
+		if got := buildActivityRunStub(unit.rows, 0, 0).UnshippedPosts; got != wantRun.Posts {
+			t.Errorf("run %s posts = %v, want %v", wantRun.FirstItemID, got, wantRun.Posts)
+		}
 		for _, want := range wantRun.Stubs {
 			from, to := vectorShippedSpan(t, unit.rows, want.ShippedIDs)
 			got := buildActivityRunStub(unit.rows, from, to)
@@ -322,6 +331,9 @@ func assertVectorStub(
 	}
 	if !reflect.DeepEqual(got.RunningAfter, want.RunningAfter) {
 		t.Errorf("%s = %+v, want %+v", label("runningAfter"), got.RunningAfter, want.RunningAfter)
+	}
+	if got.UnshippedPosts != want.UnshippedPosts {
+		t.Errorf("%s = %v, want %v", label("unshippedPosts"), got.UnshippedPosts, want.UnshippedPosts)
 	}
 
 	// The digest is not in the fixture — it folds a per-row revision the
