@@ -363,7 +363,7 @@ func TestMarkThreadReadThroughLeavesAPendingFlag(t *testing.T) {
 	if _, _, err := s.SetThreadAttention(thr.ID, AttentionDecision, "Pick the API shape", 250); err != nil {
 		t.Fatal(err)
 	}
-	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 300); err != nil || changed {
+	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 2, 300); err != nil || changed {
 		t.Fatalf("MarkThreadReadThrough = %v, %v; want no change while the flag is pending", changed, err)
 	}
 	row, err := s.GetThread(thr.ID)
@@ -382,7 +382,90 @@ func TestMarkThreadReadThroughLeavesAPendingFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, *third.LatestTurnCompletedAt); err != nil || !changed {
+	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 3, *third.LatestTurnCompletedAt); err != nil || !changed {
 		t.Fatalf("MarkThreadReadThrough after the flag was read = %v, %v; want changed", changed, err)
+	}
+}
+
+// TestMarkThreadReadThroughLeavesAnotherTurnsUnreadPost: an answer's read
+// mark does not pass a post of another turn that completed after the
+// marker, which only the person reading settles; the answering turn's own
+// post, a post already read and a turn's text that is not a post do not
+// hold it.
+func TestMarkThreadReadThroughLeavesAnotherTurnsUnreadPost(t *testing.T) {
+	cases := []struct {
+		name     string
+		postTurn int
+		posts    int
+		marker   int64
+		// completed is when turn 1 completed; 200 when zero.
+		completed int64
+		want      bool
+	}{
+		{name: "an earlier turn's unread post", postTurn: 1, posts: PostsPost, marker: 100, want: false},
+		{name: "an earlier turn's post completed in the answer's millisecond", postTurn: 1, posts: PostsPost, marker: 100, completed: 300, want: false},
+		{name: "the answering turn's own post", postTurn: 2, posts: PostsPost, marker: 100, want: true},
+		{name: "an earlier turn's post already read", postTurn: 1, posts: PostsPost, marker: 200, want: true},
+		{name: "an earlier turn's text that is not a post", postTurn: 1, posts: PostsTurn, marker: 100, want: true},
+		{name: "an ordinary turn's answer", postTurn: 1, posts: PostsNone, marker: 100, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			thr := makeThread("posts-read-through", "claude")
+			if err := s.CreateThread(thr); err != nil {
+				t.Fatal(err)
+			}
+			completed := tc.completed
+			if completed == 0 {
+				completed = 200
+			}
+			insertTurnAt(t, s, thr.ID, "turn-1", 1, 50, completed)
+			insertTurnAt(t, s, thr.ID, "turn-2", 2, 200, 300)
+			if err := s.InsertItem(Item{ID: "row", ThreadID: thr.ID, TurnIndex: tc.postTurn, Kind: "assistant_text", Role: "assistant",
+				Summary: "Done: PR ready.", Status: "completed", Meta: "{}", Posts: tc.posts, CreatedAt: 150, UpdatedAt: 150}); err != nil {
+				t.Fatal(err)
+			}
+			setReadMarker(t, s, thr.ID, int64Ptr(tc.marker))
+			if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 2, 300); err != nil || changed != tc.want {
+				t.Fatalf("MarkThreadReadThrough = changed %v, %v; want %v", changed, err, tc.want)
+			}
+		})
+	}
+}
+
+// An answer's read mark reads the thread's posts first, through
+// idx_items_posts_post, and the completed turns only for a post it found:
+// on a thread with no post its guard reads one empty index range, however
+// many turns completed after the marker.
+func TestMarkThreadReadThroughReadsThePostsFirst(t *testing.T) {
+	s := newTestStore(t)
+	thr := makeThread("read-through-plan", "claude")
+	if err := s.CreateThread(thr); err != nil {
+		t.Fatal(err)
+	}
+	insertTurnAt(t, s, thr.ID, "turn-1", 1, 50, 200)
+	setReadMarker(t, s, thr.ID, int64Ptr(0))
+	rec := recordStatements(t, s)
+	var markErr error
+	stmts := rec.capture(func() { _, _, markErr = s.MarkThreadReadThrough(context.Background(), thr.ID, 1, 300) })
+	if markErr != nil {
+		t.Fatal(markErr)
+	}
+	var plan []planRow
+	for _, stmt := range stmts {
+		if strings.HasPrefix(strings.TrimSpace(stmt.query), "UPDATE threads SET last_read_at") {
+			plan = explainPlan(t, s, stmt.query, stmt.args...)
+		}
+	}
+	var guard []string
+	for _, row := range plan {
+		if strings.HasPrefix(row.detail, "SEARCH items") || strings.HasPrefix(row.detail, "SCAN items") ||
+			strings.HasPrefix(row.detail, "SEARCH turns") || strings.HasPrefix(row.detail, "SCAN turns") {
+			guard = append(guard, row.detail)
+		}
+	}
+	if len(guard) != 2 || !strings.HasPrefix(guard[0], "SEARCH items USING COVERING INDEX idx_items_posts_post ") || !strings.HasPrefix(guard[1], "SEARCH turns") {
+		t.Fatalf("the guard reads %q, want the posts index first and then the turn of each post\n%s", guard, planText(plan))
 	}
 }

@@ -1802,6 +1802,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: persistentEffortMigrationVersion, Name: "persistent_reasoning_effort", Fix: widenReasoningEffortChecks},
 	{Version: workflowModelOverridesMigrationVersion, Name: "workflow_model_overrides", SQL: workflowModelOverridesV186SQL},
 	{Version: itemsPostsMigrationVersion, Name: "items_posts", SQL: itemsPostsV187SQL},
+	{Version: itemsPostsPostIndexMigrationVersion, Name: "items_posts_post_index", SQL: itemsPostsPostIndexV188SQL},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

@@ -3,6 +3,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -243,4 +245,66 @@ func TestRaiseTurnPostsRaisesTheTurnsLowerTopLevelRows(t *testing.T) {
 	if again, err := s.RaiseTurnPosts("t", 1, 43); err != nil || len(again) != 0 {
 		t.Fatalf("second raise = %+v, %v; want nothing", again, err)
 	}
+}
+
+// postsIndexRows reads the posts through idx_items_posts_post and through
+// a scan of items, as thread/id pairs in order: the two lists must match.
+func postsIndexRows(t *testing.T, s *Store) (indexed, scanned []string) {
+	t.Helper()
+	read := func(from string) []string {
+		return queryStrings(t, s.db, `SELECT thread_id || '/' || id FROM items `+from+` WHERE posts = `+strconv.Itoa(PostsPost)+` ORDER BY thread_id, id`)
+	}
+	return read("INDEXED BY idx_items_posts_post"), read("NOT INDEXED")
+}
+
+// idx_items_posts_post holds exactly the posts through every write that
+// changes one: the insert, a whole-row rewrite that keeps it, the copy the
+// fork's holder keeps when the source rewrites a row the fork shows, the
+// rewrite that makes a post a child (a child is no post), and the delete.
+func TestThePostsIndexHoldsExactlyThePosts(t *testing.T) {
+	s := newTestStore(t)
+	check := func(step string, want ...string) {
+		t.Helper()
+		indexed, scanned := postsIndexRows(t, s)
+		if !slices.Equal(indexed, scanned) {
+			t.Fatalf("%s: the index holds %q, the posts are %q", step, indexed, scanned)
+		}
+		if !slices.Equal(indexed, want) {
+			t.Fatalf("%s: the posts are %q, want %q", step, indexed, want)
+		}
+	}
+	seedLocalPostsTurn(t, s, "source", true)
+	check("the insert", "source/post")
+
+	mustPointerFork(t, s, "source", "fork", throughTurn(0))
+	post, found, err := s.GetThreadItemForWrite("source", "post")
+	if err != nil || !found {
+		t.Fatalf("read the post: %v, %v", found, err)
+	}
+	post.Summary = "the post, rewritten"
+	if _, err := s.UpsertItem(post, nil); err != nil {
+		t.Fatal(err)
+	}
+	indexed, _ := postsIndexRows(t, s)
+	held := slices.DeleteFunc(slices.Clone(indexed), func(row string) bool { return row == "source/post" })
+	if len(held) != 1 || !strings.HasSuffix(held[0], "/post") {
+		t.Fatalf("after the source's rewrite the posts are %q, want the source's and its holder's copy", indexed)
+	}
+	check("a rewrite the fork's copy keeps", slices.Sorted(slices.Values([]string{held[0], "source/post"}))...)
+
+	post.ParentID = "tool"
+	if err := withParentCardForTest(s, post, func(item Item) error { _, err := s.UpsertItem(item, nil); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedPosts(t, s, "source", "post"); got != PostsNone {
+		t.Fatalf("the post made a child stored posts %d, want %d", got, PostsNone)
+	}
+	check("the post made a child", held[0])
+
+	seedLocalPostsTurn(t, s, "solo", true)
+	check("a second thread's post", slices.Sorted(slices.Values([]string{held[0], "solo/post"}))...)
+	if err := s.DeleteThreadItem("solo", "post"); err != nil {
+		t.Fatal(err)
+	}
+	check("the delete", held[0])
 }

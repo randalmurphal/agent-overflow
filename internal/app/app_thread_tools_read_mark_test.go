@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -382,5 +383,59 @@ func TestAnAnswerMarksAPlacedSpawnRead(t *testing.T) {
 				t.Errorf("the worker is owned; the spawn asked for %+v", call)
 			}
 		})
+	}
+}
+
+// TestAnAnswersReadMarkLeavesAnotherTurnsUnreadPost: the read mark of an
+// answer reaches past the answering turn's own post but not past an unread
+// post of an earlier turn, which a queued message split off and the
+// person has not read; stamped at once or held for the turn's end.
+func TestAnAnswersReadMarkLeavesAnotherTurnsUnreadPost(t *testing.T) {
+	t.Parallel()
+	for name, earlier := range map[string]int{"an earlier turn's unread post": store.PostsPost, "an earlier turn's folded text": store.PostsTurn} {
+		for _, held := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/held %v", name, held), func(t *testing.T) {
+				t.Parallel()
+				a := newTestAppWithStore(t)
+				read := int64(100)
+				if err := a.store.CreateThread(store.Thread{ID: "worker", Provider: "claude", Title: "Worker", LastReadAt: &read, CreatedAt: 50, UpdatedAt: 50}); err != nil {
+					t.Fatal(err)
+				}
+				complete := func(index int) {
+					t.Helper()
+					if err := a.store.UpdateTurnCompleted(fmt.Sprintf("worker-turn-%d", index), int64(200+100*index), "end_turn", "", "", ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for index, rowPosts := range []int{earlier, store.PostsPost} {
+					if err := a.store.InsertTurn(store.Turn{TurnID: fmt.Sprintf("worker-turn-%d", index), ThreadID: "worker", TurnIndex: index, StartedAt: int64(150 + 100*index)}); err != nil {
+						t.Fatal(err)
+					}
+					if err := a.store.InsertItem(store.Item{ID: fmt.Sprintf("row-%d", index), ThreadID: "worker", TurnIndex: index, Kind: "assistant_text",
+						Role: "assistant", Summary: "Done.", Status: "completed", Meta: "{}", Posts: rowPosts, CreatedAt: 160, UpdatedAt: 160}); err != nil {
+						t.Fatal(err)
+					}
+					if index == 0 || !held {
+						complete(index)
+					}
+				}
+				a.markAnsweredRead(store.ThreadRequestReceipt{State: store.ThreadReceiptFinished, TargetThreadID: "worker", SourceThreadID: "assistant", TurnID: "worker#1"})
+				if held {
+					complete(1)
+					a.finishAnsweredReads("worker", false)
+				}
+				row, err := a.store.GetThread("worker")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := int64(300)
+				if earlier == store.PostsPost {
+					want = read
+				}
+				if *row.LastReadAt != want {
+					t.Fatalf("LastReadAt = %d, want %d", *row.LastReadAt, want)
+				}
+			})
+		}
 	}
 }

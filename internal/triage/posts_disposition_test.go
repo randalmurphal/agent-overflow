@@ -191,7 +191,7 @@ func TestAQuietLaterRoundLeavesAnUnreadPostUnread(t *testing.T) {
 			r, st, emissions := postsDeferralThread(t, "s", true)
 			ctx := t.Context()
 			start := time.Now().UnixMilli()
-			if _, _, err := st.MarkThreadReadThrough(ctx, "t1", start); err != nil {
+			if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, start); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Handle(outputToolStart("t1", "s", "toolu_main", "thread_post", "")); err != nil {
@@ -208,7 +208,7 @@ func TestAQuietLaterRoundLeavesAnUnreadPostUnread(t *testing.T) {
 				t.Fatal("the round that showed the post was quiet")
 			}
 			if readBetween {
-				if _, _, err := st.MarkThreadReadThrough(ctx, "t1", first.UnixMilli()); err != nil {
+				if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, first.UnixMilli()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -410,7 +410,7 @@ func TestAQuietLaterRoundLeavesAReplacedTurnsUnreadPostUnread(t *testing.T) {
 	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
 	// The person reads the thread after the replaced turn's row ended and
 	// before the round reports its post.
-	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+5_000); err != nil {
+	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", 0, start+5_000); err != nil {
 		t.Fatal(err)
 	}
 	quietAs(t, r, "toolu_after")
@@ -461,7 +461,7 @@ func TestASplitThatShowsNothingKeepsAReadThreadRead(t *testing.T) {
 				start := time.Now().UnixMilli()
 				readThrough := func(at int64) {
 					t.Helper()
-					if _, _, err := st.MarkThreadReadThrough(ctx, "t1", at); err != nil {
+					if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, at); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -517,7 +517,7 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 	r, st, emissions := postsDeferralThread(t, "s", true)
 	ctx := t.Context()
 	start := time.Now().UnixMilli()
-	if _, _, err := st.MarkThreadReadThrough(ctx, "t1", start); err != nil {
+	if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, start); err != nil {
 		t.Fatal(err)
 	}
 	endTurn := func(at int64) {
@@ -571,7 +571,7 @@ func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
 	start := time.Now().UnixMilli()
 	postAs(t, r, "toolu_0", "Done: PR ready.")
 	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
-	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+2_000); err != nil {
+	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", 0, start+2_000); err != nil {
 		t.Fatal(err)
 	}
 	postAs(t, r, "toolu_1", "And the docs.")
