@@ -58,6 +58,10 @@ type processBound struct {
 	// session that runs it, and a replacement reuses turn indexes, so the
 	// mode goes with the process.
 	postsTurns map[int]struct{}
+	// postsSession is true when the app admitted this process's session as
+	// a posts session at its registration (AdmitPostsSession): every turn
+	// it opens enters posts mode (enterPostsTurnLocked).
+	postsSession bool
 
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains

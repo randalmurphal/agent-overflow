@@ -353,6 +353,11 @@ func (a *App) startSessionNow(threadID string) error {
 	if err != nil {
 		return fmt.Errorf("start session: register thread tools: %w", err)
 	}
+	// The process below has not started, so this precedes every frame of
+	// the session.
+	if a.postsAdmission(t, threadServers) && a.triageRouter() != nil {
+		a.triageRouter().AdmitPostsSession(threadID, sessionToken)
+	}
 	scope := a.sessionScopeOf(t)
 	workflowServers, err := a.workflowMCPConfigForThread(t, sessionToken, scope)
 	if err != nil {

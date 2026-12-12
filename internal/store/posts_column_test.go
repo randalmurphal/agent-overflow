@@ -199,3 +199,48 @@ func TestTransferKeepsPosts(t *testing.T) {
 		}
 	}
 }
+
+// A turn raised to PostsTurn raises its own top-level rows that stand
+// lower and returns them: a child row, a post, a row already in the turn
+// and a row of another turn keep their values, and a second raise changes
+// nothing.
+func TestRaiseTurnPostsRaisesTheTurnsLowerTopLevelRows(t *testing.T) {
+	s := newTestStore(t)
+	seedContractThread(t, s, "t")
+	index := 0
+	write := func(id string, turn int, parent string, posts int) {
+		item := contractItem("t", id, index)
+		index++
+		item.TurnIndex, item.ParentID, item.Posts = turn, parent, posts
+		if parent != "" {
+			if err := insertCarded(s, item); err != nil {
+				t.Fatalf("write %s: %v", id, err)
+			}
+			return
+		}
+		if _, err := s.UpsertItem(item, nil); err != nil {
+			t.Fatalf("write %s: %v", id, err)
+		}
+	}
+	write("user", 1, "", PostsNone)
+	write("child", 1, "user", PostsNone)
+	write("post", 1, "", PostsPost)
+	write("stood", 1, "", PostsTurn)
+	write("other-turn", 0, "", PostsNone)
+
+	raised, err := s.RaiseTurnPosts("t", 1, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raised) != 1 || raised[0].ID != "user" || raised[0].Posts != PostsTurn || raised[0].UpdatedAt != 42 {
+		t.Fatalf("raised %+v, want only user at PostsTurn", raised)
+	}
+	for id, want := range map[string]int{"user": PostsTurn, "child": PostsNone, "post": PostsPost, "stood": PostsTurn, "other-turn": PostsNone} {
+		if got := storedPosts(t, s, "t", id); got != want {
+			t.Errorf("%s posts = %d, want %d", id, got, want)
+		}
+	}
+	if again, err := s.RaiseTurnPosts("t", 1, 43); err != nil || len(again) != 0 {
+		t.Fatalf("second raise = %+v, %v; want nothing", again, err)
+	}
+}

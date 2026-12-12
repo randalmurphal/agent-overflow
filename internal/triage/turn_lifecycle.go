@@ -1422,9 +1422,13 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	// has no turn start between them, so the marker survives there and
 	// the second complete takes the late-fold path.
 	delete(st.settledTurns, turnIndex)
+	stampPosts := st.enterPostsTurnLocked(turnIndex)
 	r.mu.Unlock()
 	if scheduleNotify != nil {
 		scheduleNotify(threadID)
+	}
+	if stampPosts {
+		return true, errors.Join(scopeErr, r.stampPostsTurnRows(threadID, turnIndex))
 	}
 	return true, scopeErr
 }
@@ -1515,6 +1519,7 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
 	st.seedStreamIndexes(turnIndex)
 	delete(st.settledTurns, turnIndex)
+	stampPosts := st.enterPostsTurnLocked(turnIndex)
 	// Its predecessor's round is settled below before this turn's is
 	// published.
 	opening := r.markTurnOpeningLocked(threadID, st)
@@ -1564,6 +1569,11 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	if placedIndex != turnIndex {
 		log.Printf("triage: queued echo turn %s/%d was placed at %d — open-turn state still names %d",
 			threadID, turnIndex, placedIndex, turnIndex)
+	}
+	if stampPosts {
+		if err := r.stampPostsTurnRows(threadID, turnIndex); err != nil {
+			log.Printf("triage: queued echo turn %s/%d: %v", threadID, turnIndex, err)
+		}
 	}
 	// A `started` that arrived with no logical turn open (a mid-loop drain
 	// after a re-round) is waiting for this turn: no init will open it.

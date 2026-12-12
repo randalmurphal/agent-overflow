@@ -1215,6 +1215,11 @@ type App struct {
 	// point the credential surface at the developer's real ~/.claude /
 	// ~/.codex. Set once before Start; never mutated afterwards.
 	credentialHomeOverride string
+	// postsSessionsOn lets postsAdmission admit a session as a posts
+	// session. Only tests set it: until the assistant post tool ships, no
+	// running app admits one. postsAdmission is its only reader, and the
+	// field goes when the feature is turned on.
+	postsSessionsOn bool
 	// backgroundFetchDisabled suppresses the background `git fetch`
 	// cadence entirely. Harness mode sets it: e2e runs must be
 	// deterministic and offline, and the harness's fixture repositories

@@ -1,0 +1,211 @@
+package triage
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+)
+
+// persistUserRowAt writes a user row into turn as a send does before the
+// turn it opens starts.
+func persistUserRowAt(t *testing.T, r *Router, threadID, id string, turn int) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	if err := r.PersistItem(store.Item{
+		ID: id, ThreadID: threadID, TurnIndex: turn, Kind: "user_text", Role: "user",
+		Status: "completed", Summary: "hello", CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("persist user row %s: %v", id, err)
+	}
+}
+
+func storedRow(t *testing.T, st *store.Store, threadID, id string) store.Item {
+	t.Helper()
+	for _, row := range mustListItems(t, st, threadID) {
+		if row.ID == id {
+			return row
+		}
+	}
+	t.Fatalf("row %s not stored", id)
+	return store.Item{}
+}
+
+// lastUpsertOf is the last item upsert the client was sent for id.
+func lastUpsertOf(emissions *emissionLog, id string) (store.Item, bool) {
+	var last store.Item
+	found := false
+	for _, event := range filterItemStreamEvents(emissions.snapshot()) {
+		if event.Action == itemStreamActionUpsert && event.Item != nil && event.Item.ID == id {
+			last, found = *event.Item, true
+		}
+	}
+	return last, found
+}
+
+func startTurnOf(t *testing.T, r *Router, threadID, token string, turn int) {
+	t.Helper()
+	if err := r.Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnStart, ThreadID: threadID, SessionToken: token,
+		TurnIndex: turn, Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("turn start %d: %v", turn, err)
+	}
+}
+
+// A turn a posts session opens enters posts mode at its start, and the row
+// a send persisted into it before it started is marked in the same step,
+// in the store and in an upsert the client receives. A turn of a session
+// that was not admitted marks nothing, its user row included.
+func TestAPostsTurnMarksTheRowsItHeldWhenItStarted(t *testing.T) {
+	r, st, emissions := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	r.MarkThreadActive("t1", "plain")
+	persistUserRowAt(t, r, "t1", "user-plain", 1)
+	startTurnOf(t, r, "t1", "plain", 1)
+	if storedRow(t, st, "t1", "user-plain").Posts == store.PostsTurn {
+		t.Fatal("a session that was not admitted marked its turn's user row")
+	}
+	if r.isPostsTurn("t1", 1) {
+		t.Fatal("a session that was not admitted put its turn in posts mode")
+	}
+
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	persistUserRowAt(t, r, "t1", "user-posts", 2)
+	if storedRow(t, st, "t1", "user-posts").Posts == store.PostsTurn {
+		t.Fatal("the row was marked before its turn started")
+	}
+	startTurnOf(t, r, "t1", "posts", 2)
+	if !r.isPostsTurn("t1", 2) {
+		t.Fatal("the posts session's turn is not in posts mode")
+	}
+	if storedRow(t, st, "t1", "user-posts").Posts != store.PostsTurn {
+		t.Fatal("the row the turn held when it started is not marked")
+	}
+	if upsert, ok := lastUpsertOf(emissions, "user-posts"); !ok || upsert.Posts != store.PostsTurn {
+		t.Fatalf("the client's last copy of the row is not marked: %+v (sent %v)", upsert, ok)
+	}
+	if storedRow(t, st, "t1", "user-plain").Posts == store.PostsTurn {
+		t.Fatal("the posts session marked a row of the earlier session's turn")
+	}
+
+	// The admission goes with the process: a replacement starts unadmitted.
+	r.MarkThreadActive("t1", "next")
+	persistUserRowAt(t, r, "t1", "user-next", 3)
+	startTurnOf(t, r, "t1", "next", 3)
+	if r.isPostsTurn("t1", 3) || storedRow(t, st, "t1", "user-next").Posts == store.PostsTurn {
+		t.Fatal("a replacement session inherited the posts admission")
+	}
+}
+
+// A retired session's admission records nothing: the thread's current
+// session stays unadmitted.
+func TestARetiredSessionIsNotAdmitted(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "old")
+	r.MarkThreadActive("t1", "current")
+	r.AdmitPostsSession("t1", "old")
+	persistUserRowAt(t, r, "t1", "user", 1)
+	startTurnOf(t, r, "t1", "current", 1)
+	if r.isPostsTurn("t1", 1) || storedRow(t, st, "t1", "user").Posts == store.PostsTurn {
+		t.Fatal("a retired session's admission put the current session's turn in posts mode")
+	}
+}
+
+// A queued message's echo opens its turn when no turn start did. The row
+// confirmation placed into that turn before it opened is marked by the
+// opening, and the turn's mode is known to every write after it.
+func TestAQueuedEchoTurnOfAPostsSessionMarksItsPlacedRow(t *testing.T) {
+	r, st, emissions := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	persistUserRowAt(t, r, "t1", "queued", 1)
+
+	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "posts")
+
+	if !r.isPostsTurn("t1", 1) {
+		t.Fatal("the queued echo's turn is not in posts mode")
+	}
+	if storedRow(t, st, "t1", "queued").Posts != store.PostsTurn {
+		t.Fatal("the row placed before the queued echo's turn opened is not marked")
+	}
+	if upsert, ok := lastUpsertOf(emissions, "queued"); !ok || upsert.Posts != store.PostsTurn {
+		t.Fatalf("the client's last copy of the placed row is not marked: %+v (sent %v)", upsert, ok)
+	}
+}
+
+// A queued message whose row is deferred to its echo is committed into its
+// own fresh turn before that turn opens (persistDeferredUserText), so its
+// confirmation write takes the turn's value from before the turn had a
+// mode. The opening raises it, in the store and on the client.
+func TestAQueuedEchoCommittedBeforeItsPostsTurnOpensStandsInIt(t *testing.T) {
+	router, st, emissions := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	router.MarkThreadActive("t1", "posts")
+	router.AdmitPostsSession("t1", "posts")
+	startTurnOf(t, router, "t1", "posts", 0)
+	now := time.Now().UnixMilli()
+	queued := store.Item{
+		ID: "user:1:flush:0", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user",
+		Status: "completed", Summary: "queued", CreatedAt: now, UpdatedAt: now,
+	}
+	router.RegisterPendingFlushSendWithExpectation("t1", "queue:1", queued, now, PendingSendExpectation{})
+
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", SessionToken: "posts", Content: "queued",
+		Meta: json.RawMessage(`{"provider_item_id":"echo-queued"}`), Timestamp: time.Now()}); err != nil {
+		t.Fatalf("echo: %v", err)
+	}
+	if open, ok := router.openTurnIndex("t1"); !ok || open != 1 {
+		t.Fatalf("open turn = %d/%v, want the queued message's turn 1", open, ok)
+	}
+	if got := storedRow(t, st, "t1", queued.ID).Posts; got != store.PostsTurn {
+		t.Fatalf("the queued row's posts = %d, want %d", got, store.PostsTurn)
+	}
+	if upsert, ok := lastUpsertOf(emissions, queued.ID); !ok || upsert.Posts != store.PostsTurn {
+		t.Fatalf("the client's last copy of the queued row: %+v (sent %v)", upsert, ok)
+	}
+}
+
+// A direct send drained into a running turn opens its own turn at its
+// consumption. When its row already carries the echo's ids, the
+// consumption writes nothing, so the opening alone raises the row the
+// sender wrote before it.
+func TestADirectSendDrainedIntoAPostsTurnStandsInItsOwnTurn(t *testing.T) {
+	router, st, emissions := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	router.MarkThreadActive("t1", "posts")
+	router.AdmitPostsSession("t1", "posts")
+	startTurnOf(t, router, "t1", "posts", 0)
+	now := time.Now().UnixMilli()
+	if err := router.PersistItem(store.Item{
+		ID: "user:1", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user", Status: "completed",
+		Summary: "sent", Meta: `{"sendId":"send-direct","provider_item_id":"echo-direct"}`, CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("persist send row: %v", err)
+	}
+	router.RegisterPendingSendWithExpectation("t1", "user:1", 1, PendingSendExpectation{ProviderItemID: "echo-direct"})
+	router.noteSendStarted("t1", "posts", "echo-direct")
+	if storedRow(t, st, "t1", "user:1").Posts != store.PostsNone {
+		t.Fatal("the direct send's row stood in a turn that had not opened")
+	}
+
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", SessionToken: "posts", Content: "sent",
+		Meta: json.RawMessage(`{"provider_item_id":"echo-direct"}`), Timestamp: time.Now()}); err != nil {
+		t.Fatalf("echo: %v", err)
+	}
+	if open, ok := router.openTurnIndex("t1"); !ok || open != 1 {
+		t.Fatalf("open turn = %d/%v, want the send's own turn 1", open, ok)
+	}
+	if got := storedRow(t, st, "t1", "user:1").Posts; got != store.PostsTurn {
+		t.Fatalf("the direct send's row posts = %d, want %d", got, store.PostsTurn)
+	}
+	if upsert, ok := lastUpsertOf(emissions, "user:1"); !ok || upsert.Posts != store.PostsTurn {
+		t.Fatalf("the client's last copy of the row: %+v (sent %v)", upsert, ok)
+	}
+}
