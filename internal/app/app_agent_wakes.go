@@ -57,6 +57,8 @@ type agentWakeState struct {
 	slots chan struct{}
 	// failures is each watch's failure episode (app_agent_watch_failure.go).
 	failures agentWatchFailures
+	// starts marks the turns only wakes started (app_agent_wake_starts.go).
+	starts agentWakeStarts
 }
 
 // agentWakeRun is one run in flight.
@@ -321,8 +323,10 @@ func (a *App) cancelAgentWakesForThread(threadID, outcome string) error {
 	return nil
 }
 
-// onSendDelivered is triage's send-delivered hook: the delivery binds the
-// requests it carries (bindDeliveredRequests).
+// onSendDelivered is triage's send-delivered hook: the delivery is what a
+// turn took in (noteAgentTurnIntake) and binds the requests it carries
+// (bindDeliveredRequests).
 func (a *App) onSendDelivered(threadID string, delivery triage.SendDelivery) {
+	a.noteAgentTurnIntake(threadID, delivery)
 	a.bindDeliveredRequests(threadID, delivery)
 }

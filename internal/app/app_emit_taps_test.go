@@ -10,6 +10,32 @@ import (
 	"agent-overflow/internal/triage"
 )
 
+// wakeTurnStarted emits the start of turn 2 of the mapping fixture's thread
+// after recording that the turn took in only a loop's wake.
+func wakeTurnStarted(a *App) func() {
+	return func() {
+		a.noteAgentTurnIntake(mappingThreadID, triage.SendDelivery{
+			UserItemID: "user:2", TurnIndex: 2, Members: []string{"agent-wake:w1:2"},
+		})
+		a.emit(triage.TurnStartedChannel.With(triage.TurnStartedEvent{
+			ThreadID: mappingThreadID, TurnID: "turn-2", TurnIndex: 2,
+		}))
+	}
+}
+
+// The mark a turn start leaves is written before the notification tap
+// reads it: the start of a turn only wakes started does not withdraw the
+// rest notification the thread's last turn presented, as a person's turn's
+// start does.
+func TestAWakesTurnStartIsMarkedBeforeItsNotificationIsMapped(t *testing.T) {
+	t.Parallel()
+	app, recorder := newNotificationMappingApp(t)
+	sends := settled(t, app, recorder, turnCompleted(app, false), wakeTurnStarted(app))
+	if len(sends) != 1 || sends[0].Retract {
+		t.Fatalf("sends = %#v, want only the rest notification: a wake's turn's start withdraws nothing", sends)
+	}
+}
+
 // Every tap has run by the time the event is published: a reader of the
 // published frame finds what the taps recorded from it.
 func TestTheEmitTapsRunBeforeTheEventIsPublished(t *testing.T) {

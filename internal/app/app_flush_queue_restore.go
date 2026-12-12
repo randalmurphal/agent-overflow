@@ -98,6 +98,7 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 // (restoreFlushItemsToDraftOwing) and releases it before it settles: settling
 // requeues other threads' requests, a queue write that takes that lock.
 func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
+	a.forgetAgentWakeTurns(threadID)
 	if a.triageRouter() == nil {
 		return flushRestore{}
 	}

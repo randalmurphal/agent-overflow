@@ -234,6 +234,10 @@ type ProviderExit struct {
 // asks retraction to cover.
 type ThreadResumed struct {
 	ThreadID string
+	// Wake is a turn only loop and watch wakes started. It retracts
+	// nothing: a routine wake does not take away a notification the user
+	// has not read.
+	Wake bool
 }
 
 // AttentionRaised is an agent raising its thread's attention flag. It says
@@ -552,7 +556,7 @@ func MapWatchRecovered(recovered WatchRecovered) (Notification, bool) {
 // turn completions has no rest notification of this shape to withdraw, and a
 // user who silenced errors keeps the gate they asked for either way.
 func MapThreadResumed(resumed ThreadResumed) (Notification, bool) {
-	if resumed.ThreadID == "" {
+	if resumed.ThreadID == "" || resumed.Wake {
 		return Notification{}, false
 	}
 	return Notification{Send: Send{

@@ -115,9 +115,9 @@ func (a *App) tapNotification(evt eventchan.Event) {
 			return
 		}
 		// The thread going back to work is the "handled elsewhere" that
-		// retracts its rest notification. No title read: a retraction says
-		// nothing.
-		resumed := notify.ThreadResumed{ThreadID: event.ThreadID}
+		// retracts its rest notification, unless only wakes started the
+		// turn. No title read: a retraction says nothing.
+		resumed := notify.ThreadResumed{ThreadID: event.ThreadID, Wake: a.agentWakeTurnStarted(event.ThreadID)}
 		a.queueNotification(func() (notify.Notification, bool) {
 			return notify.MapThreadResumed(resumed)
 		})

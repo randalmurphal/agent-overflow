@@ -503,6 +503,12 @@ func TestMomentsThatMustNotNotify(t *testing.T) {
 			},
 		},
 		{
+			name: "a turn only wakes started takes away nothing the user has not read",
+			got: func() (Notification, bool) {
+				return MapThreadResumed(ThreadResumed{ThreadID: threadID, Wake: true})
+			},
+		},
+		{
 			name: "a turn ending cleanly under a pending flag says nothing beside it",
 			got: func() (Notification, bool) {
 				flagged := thread()

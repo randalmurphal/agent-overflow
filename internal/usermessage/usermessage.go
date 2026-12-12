@@ -130,6 +130,20 @@ func (m Meta) Agent() agentmeta.Meta {
 // TickSendIDRoot opens the send id of every loop or watch wake.
 const TickSendIDRoot = "agent-wake:"
 
+// IsWakeSendID reports whether id is a loop's or a watch's wake.
+func IsWakeSendID(id string) bool { return strings.HasPrefix(id, TickSendIDRoot) }
+
+// AllWakes reports whether members, one send id per message, "" for one
+// without, are all loop or watch wakes, and there is at least one.
+func AllWakes(members []string) bool {
+	for _, id := range members {
+		if !IsWakeSendID(id) {
+			return false
+		}
+	}
+	return len(members) > 0
+}
+
 // MemberSendIDs is the send id of every message a user row holds, in order,
 // "" for one without: a joined row's recorded parts, which name a member a
 // person sent with no id, else its joined ids, else its own.

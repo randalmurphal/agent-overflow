@@ -497,23 +497,103 @@ func (h *turnHarness) end() {
 }
 
 const (
-	wakeMeta         = `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`
-	personMeta       = `{"sendId":"send-1"}`
-	reminderWakeMeta = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
+	wakeMeta          = `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`
+	personMeta        = `{"sendId":"send-1"}`
+	reminderWakeMeta  = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
+	idlessPersonJoin  = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1"],"origin":"agent-wake","joinedParts":[{"bytes":4},{"sendId":"agent-wake:w1:1","bytes":4,"origin":"agent-wake"}]}`
+	personWithWakeIDs = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`
 )
 
-// A turn a loop's or a watch's wake opens is the agent's ordinary turn, as
-// one a reminder's wake opens is: its start withdraws the thread's rest
-// notification and its clean end says Completed.
+// A turn starts as one only wakes started by what it took in, whichever
+// turn its rows show in and in whichever order Claude writes `started`,
+// init and echo: queued wakes taken in make it their pickup, a turn that
+// took nothing in is the provider's own and never one, and a person's
+// message in it makes it theirs, an id-less one joined to a wake included.
+// A reminder's wake is not a loop's or a watch's, so the turn it wakes is
+// not one.
+func TestATurnStartsAsAWakesTurnByWhatItTookIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		meta string
+		// pickup takes the message in after turn 0 ends.
+		pickup      func(h *turnHarness, uuid string)
+		turn        int
+		wakeStarted bool
+	}{
+		{name: "started, init, echo", meta: wakeMeta, turn: 1, wakeStarted: true, pickup: func(h *turnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+		{name: "init, echo, started", meta: wakeMeta, turn: 1, pickup: func(h *turnHarness, uuid string) {
+			h.init("")
+			h.echo(uuid)
+			h.lifecycle(uuid, provider.CommandStarted)
+		}},
+		{name: "a self-woken turn first", meta: wakeMeta, turn: 2, wakeStarted: true, pickup: func(h *turnHarness, uuid string) {
+			h.init("")
+			if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != 1 {
+				h.t.Fatalf("the self-woken turn is %d, want 1", got)
+			}
+			if h.app.agentWakeTurnStarted(h.thread) {
+				h.t.Fatal("the turn Claude woke itself for started as a wake's")
+			}
+			h.end()
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+		{name: "a person's message", meta: personMeta, turn: 1, pickup: func(h *turnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+		{name: "a person's message joined to a wake", meta: personWithWakeIDs, turn: 1, pickup: func(h *turnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+		{name: "an id-less person's message joined to a wake", meta: idlessPersonJoin, turn: 1, pickup: func(h *turnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+		{name: "a reminder's wake", meta: reminderWakeMeta, turn: 1, pickup: func(h *turnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTurnHarness(t, "wake-start-"+strings.ReplaceAll(tc.name, " ", "-"))
+			h.send("user:1", "uuid-1", tc.meta)
+			h.end()
+			tc.pickup(h, "uuid-1")
+			if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != tc.turn {
+				t.Fatalf("the turn that took the message in is %d, want %d", got, tc.turn)
+			}
+			if got := h.app.agentWakeTurnStarted(h.thread); got != tc.wakeStarted {
+				t.Fatalf("the turn started as a wake's = %v, want %v", got, tc.wakeStarted)
+			}
+		})
+	}
+}
+
+// A turn a loop's or a watch's wake opens ends as the agent's ordinary
+// turn does, as one a reminder's wake opens: its clean end says Completed.
+// Its start withdraws nothing the user has not read; a reminder's turn's
+// start withdraws the thread's rest notification.
 func TestAWakesTurnSaysItsCompletion(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		meta   string
-		silent bool
+		name     string
+		meta     string
+		withdraw bool
 	}{
 		{name: "a loop's wake", meta: wakeMeta},
-		{name: "a reminder's wake", meta: reminderWakeMeta},
+		{name: "a reminder's wake", meta: reminderWakeMeta, withdraw: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -526,12 +606,58 @@ func TestAWakesTurnSaysItsCompletion(t *testing.T) {
 			h.init(provider.TurnOpenerCommand)
 			h.echo("uuid-1")
 			h.end()
-			if tc.silent {
-				h.expectSends(n)
+			if !tc.withdraw {
+				h.expectSends(n, string(notify.KindTurnComplete)+" "+rest)
 				return
 			}
 			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
 		})
+	}
+}
+
+// What a turn took in stays for a later round of it, and goes once a later
+// turn ends, and with the session; a merge's rebind moves it.
+func TestAWakesTurnsIntakeOutlivesItsRoundsAndNotTheNextTurn(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	const thread = "intake-rounds"
+	startsAsWakes := func(turn int) bool {
+		t.Helper()
+		app.noteAgentWakeTurnStart(thread, turn)
+		return app.agentWakeTurnStarted(thread)
+	}
+	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:3", TurnIndex: 3, Members: []string{"agent-wake:w1:3"}})
+	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:9", AwaitingTurn: true, Members: []string{"send-1"}})
+	if !startsAsWakes(3) {
+		t.Fatal("the pickup turn did not start as a wake's")
+	}
+	app.endAgentWakeTurn(thread, 3)
+	if app.agentWakeTurnStarted(thread) {
+		t.Fatal("the mark outlived its turn's end")
+	}
+	if !startsAsWakes(3) {
+		t.Fatal("a later round of the pickup turn did not start as a wake's")
+	}
+	app.endAgentWakeTurn(thread, 3)
+	if startsAsWakes(4) {
+		t.Fatal("the turn after the pickup, which took nothing in, started as a wake's")
+	}
+	app.endAgentWakeTurn(thread, 4)
+	if startsAsWakes(3) {
+		t.Fatal("the pickup outlived the turn after it")
+	}
+	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:5", TurnIndex: 5, Members: []string{"agent-wake:w1:5"}})
+	app.noteAgentTurnIntake(thread, triage.SendDelivery{UserItemID: "user:6", TurnIndex: 6, Rebind: true, ReboundFrom: 5, Members: []string{"send-2"}})
+	if startsAsWakes(5) || startsAsWakes(6) {
+		t.Fatal("a merge's rebind left the emptied turn a wake's or made the person's turn one")
+	}
+	app.noteAgentWakeDispatch(thread, true, true)
+	app.forgetAgentWakeTurns(thread)
+	s := &app.agentWakes.starts
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.intake) != 0 || len(s.started) != 0 {
+		t.Fatalf("intake %v, marks %v after the session ended", s.intake, s.started)
 	}
 }
 
