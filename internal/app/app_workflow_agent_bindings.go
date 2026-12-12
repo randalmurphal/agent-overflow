@@ -949,6 +949,12 @@ type WorkflowAgentStartInput struct {
 	Seeds      json.RawMessage `json:"seeds,omitempty"`
 	BaseBranch string          `json:"baseBranch,omitempty"`
 	StepMode   bool            `json:"stepMode,omitempty"`
+	// Computer places the run on a paired computer, by ID or unique name;
+	// empty or "local" runs it here (resolveWorkflowStartComputer).
+	Computer string `json:"computer,omitempty"`
+	// Profiles runs individual agent turns with roster profiles, keyed by
+	// override target (def.OverrideTarget) (resolveWorkflowProfiles).
+	Profiles map[string]string `json:"profiles,omitempty"`
 	// beforeBind runs once the run exists and before it is bound to the
 	// caller's thread, so a waiting call's wake hold stands before any rest
 	// of the run could wake that thread.
@@ -1068,10 +1074,14 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 		goal = strings.TrimSpace(resolved.Workflow.Name)
 	}
 	baseBranch := strings.TrimSpace(input.BaseBranch)
-	hash, err := effectPayloadHash(map[string]any{
-		"workflow": resolved.Workflow.ID, "scope": string(resolved.Scope), "goal": goal,
-		"seeds": seedValues, "baseBranch": baseBranch, "stepMode": input.StepMode,
-	})
+	var choices workflowStartChoices
+	if choices.Computer, err = a.resolveWorkflowStartComputer(ctx, input.Computer); err != nil {
+		return WorkflowAgentStartResult{}, err
+	}
+	if choices.ModelOverrides, err = a.resolveWorkflowProfiles(ctx, scope.ThreadID, resolved.Workflow, choices.Computer, input.Profiles); err != nil {
+		return WorkflowAgentStartResult{}, err
+	}
+	hash, err := effectPayloadHash(workflowStartEffectArgs(resolved, goal, seedValues, baseBranch, input.StepMode, choices))
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
 	}
@@ -1100,7 +1110,7 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 	item, err := a.startWorkflowRun(
 		scope.ProjectID, resolved.Workflow.ID, string(resolved.Scope), goal, seeds,
 		(*profile.Budget)(nil), baseBranch, input.StepMode || resolved.Workflow.DefaultStepMode,
-		workflowSourceAgent, sourceRef,
+		workflowSourceAgent, sourceRef, choices,
 	)
 	if err != nil {
 		return WorkflowAgentStartResult{}, err
@@ -1129,6 +1139,26 @@ func (a *App) workflowAgentStartRun(ctx context.Context, input WorkflowAgentStar
 			"the run started, but its effect record could not be written; check the app log")
 	}
 	return result, nil
+}
+
+// workflowStartEffectArgs is what a run start's effect hash covers. The
+// resolved choices, not the references that named them, are part of the
+// start's identity: a computer named by its name and by its ID is one start,
+// and so is a profile that resolves to the same model. Each choice key is
+// present only when set, so a start without them hashes as it always has and
+// a phase re-entered across an upgrade still finds the run it started.
+func workflowStartEffectArgs(resolved def.ResolvedWorkflow, goal string, seeds map[string]any, baseBranch string, stepMode bool, choices workflowStartChoices) map[string]any {
+	args := map[string]any{
+		"workflow": resolved.Workflow.ID, "scope": string(resolved.Scope), "goal": goal,
+		"seeds": seeds, "baseBranch": baseBranch, "stepMode": stepMode,
+	}
+	if choices.Computer != "" {
+		args["computer"] = choices.Computer
+	}
+	if len(choices.ModelOverrides) > 0 {
+		args["modelOverrides"] = choices.ModelOverrides
+	}
+	return args
 }
 
 // priorStartedRun answers the surface-and-skip question for a run start. It asks

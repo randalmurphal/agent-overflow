@@ -64,7 +64,12 @@ type StartInput struct {
 	Seeds      json.RawMessage
 	BaseBranch string
 	StepMode   bool
-	HoldWake   bool
+	// Computer is a paired computer's ID or unique name; empty or "local"
+	// runs the run on this computer.
+	Computer string
+	// Profiles maps override targets to roster profile names.
+	Profiles map[string]string
+	HoldWake bool
 }
 
 // Started is a run start: the run's id, the app's start document, and the

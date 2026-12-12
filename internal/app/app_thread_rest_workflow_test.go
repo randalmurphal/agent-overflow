@@ -75,7 +75,7 @@ func newRestRunFixture(t *testing.T) *restRunFixture {
 // interactive thread: agent-sourced and bound to it.
 func (f *restRunFixture) startRun(t *testing.T, goal string) (store.WorkItem, string) {
 	t.Helper()
-	item, err := f.app.startWorkflowRun(f.project.ID, "reliability-flow", "shared", goal, json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "")
+	item, err := f.app.startWorkflowRun(f.project.ID, "reliability-flow", "shared", goal, json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "", workflowStartChoices{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestAnAgentsCancelPausesTheRunsOfEveryThreadBelow(t *testing.T) {
 		t.Fatal(err)
 	}
 	own, _ := f.startRun(t, "the worker's")
-	below, err := f.app.startWorkflowRun(f.project.ID, "reliability-flow", "shared", "the grandchild's", json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "")
+	below, err := f.app.startWorkflowRun(f.project.ID, "reliability-flow", "shared", "the grandchild's", json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "", workflowStartChoices{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestAStopPausesTheRunsThatReportToTheThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Two runs hold the provider's capacity; this one waits for it, running.
-	unbound, err := f.app.startWorkflowRun(f.project.ID, "reliability-flow", "shared", "the worker's, unbound", json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "")
+	unbound, err := f.app.startWorkflowRun(f.project.ID, "reliability-flow", "shared", "the worker's, unbound", json.RawMessage(`{}`), nil, "", false, workflowSourceAgent, "", workflowStartChoices{})
 	if err != nil {
 		t.Fatal(err)
 	}

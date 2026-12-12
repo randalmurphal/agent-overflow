@@ -91,18 +91,70 @@ func phaseRunsRemotely(phase Phase, inherited string) bool {
 }
 
 // inheritedPlacementFindings refuses a call edge whose placement would put a
-// granted element of the called workflow on another computer. The child's own
-// validation cannot see it: the default exists only at the edge.
-func inheritedPlacementFindings(child Workflow, computer, element string) []Finding {
+// granted element of the called workflow, or of any workflow it calls on
+// with the same default, on another computer. The child's own validation
+// cannot see it: the default exists only at the edge.
+func inheritedPlacementFindings(child Workflow, computer, element string, calls CallResolver) []Finding {
 	if computer == "" {
 		return nil
 	}
+	return placedGrantFindings(child, computer, element,
+		"remove computer: from the call or the grants from the phase", calls, map[string]bool{})
+}
+
+// RunPlacementFindings refuses starting workflow with computer as its run's
+// placement default when that would put a granted element of the workflow,
+// or of a workflow its call edges pass the default on to, on another
+// computer. An empty computer is the run's own and has nothing to refuse.
+func RunPlacementFindings(workflow Workflow, computer string, calls CallResolver) []Finding {
+	if computer == "" {
+		return nil
+	}
+	return placedGrantFindings(workflow, computer, fmt.Sprintf("run placed on computer %s", computer),
+		"start the run on this computer or remove the grants from the phase", calls, map[string]bool{})
+}
+
+// placedGrantFindings walks workflow under the inherited placement default
+// computer, and follows each call edge that declares no computer of its own,
+// since that edge passes the same default on. An edge that declares one is
+// checked by the validation of the workflow holding it. A target that does
+// not resolve is skipped here: the edge's own validation reports it. seen
+// holds the workflows already walked, which ends a call cycle.
+func placedGrantFindings(workflow Workflow, computer, element, remedy string, calls CallResolver, seen map[string]bool) []Finding {
+	if seen[workflow.ID] {
+		return nil
+	}
+	seen[workflow.ID] = true
 	var findings []Finding
-	for _, phase := range child.Phases {
+	follow := func(target string) {
+		if calls == nil || target == "" {
+			return
+		}
+		resolved, err := calls.ResolveCall(target)
+		if err != nil {
+			return
+		}
+		findings = append(findings, placedGrantFindings(resolved.Workflow, computer, element, remedy, calls, seen)...)
+	}
+	for _, phase := range workflow.Phases {
 		if len(phase.Grants) > 0 && phaseRunsRemotely(phase, computer) {
 			findings = append(findings, finding("placement.grants", element, fmt.Sprintf(
-				"computer: places workflow %q on another computer, and its phase %q declares grants scoped to this computer's run; remove computer: from the call or the grants from the phase",
-				child.ID, phase.ID)))
+				"the placement puts workflow %q on another computer, and its phase %q declares grants scoped to this computer's run; %s",
+				workflow.ID, phase.ID, remedy)))
+		}
+		if phase.IsCall() {
+			if strings.TrimSpace(phase.Computer) == "" {
+				follow(phase.CallTarget())
+			}
+			continue
+		}
+		if phase.EffectiveShape() != ShapeFanOut {
+			continue
+		}
+		for _, unit := range phase.UnitDefinitions() {
+			if unit.IsCall() && EffectiveComputer(phase, &unit, "") == "" {
+				follow(unit.CallTarget())
+			}
 		}
 	}
 	return findings

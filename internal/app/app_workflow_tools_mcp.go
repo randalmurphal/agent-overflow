@@ -219,6 +219,7 @@ func (w workflowToolsAdapter) StartRun(ctx context.Context, input workflowtools.
 	start := WorkflowAgentStartInput{
 		WorkflowID: input.WorkflowID, Scope: input.Scope, Goal: input.Goal, Seeds: input.Seeds,
 		BaseBranch: input.BaseBranch, StepMode: input.StepMode,
+		Computer: input.Computer, Profiles: input.Profiles,
 	}
 	var hold workflowtools.WakeHold
 	if input.HoldWake {

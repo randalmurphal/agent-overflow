@@ -69,9 +69,12 @@ scheduling, transport, and profile loading outside it.
 - `accounts_for_units` is an envelope completeness assertion for a join, not a
   merge implementation.
 - `computer:` accepts a computer ID only and resolves through
-  `EffectiveComputer` (unit, then fan-out, then the call edge's default).
-  Validation refuses grants on a placed element; availability is a run-time
-  question (`placement.go`).
+  `EffectiveComputer` (unit, then fan-out, then the call edge's or the run
+  start's default). Validation refuses grants on a placed element, following
+  call edges that pass a default on; availability is a run-time question
+  (`placement.go`).
+- A run start's model overrides (`model_override.go`) change an agent turn's
+  provider, model and effort only, and are applied before validation.
 
 See `docs/specs/workflows-system.md` for the authoring model and
 `docs/specs/workflows-system-decisions.md` for settled behavior.

@@ -3306,10 +3306,18 @@ export class WorkItem {
 
     /**
      * Computer is the placement default this run inherited from the call
-     * edge that created it (`def.EffectiveComputer`). It is frozen at the edge
-     * and empty for a run started directly.
+     * edge that created it, or the computer its starter placed it on
+     * (`def.EffectiveComputer`). It is frozen when the run is created; empty is
+     * the run's own computer.
      */
     "computer"?: string;
+
+    /**
+     * ModelOverrides is the provider, model and effort the run's starter
+     * chose for individual agent turns, keyed by override target
+     * (`def.ModelOverride` values). Empty for a run that overrides nothing.
+     */
+    "modelOverrides"?: json$0.RawMessage;
     "currentPhaseId"?: string;
     "currentPhaseOrdinal"?: number;
     "phaseCount"?: number;
