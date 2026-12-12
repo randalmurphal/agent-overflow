@@ -6,7 +6,6 @@ import (
 	"log"
 
 	"agent-overflow/internal/provider"
-	"agent-overflow/internal/store"
 )
 
 // Read-only agy sessions (docs/references/agy-wire.md, "Read-only
@@ -43,42 +42,6 @@ func (a *App) stopAgySessionForReadOnly(threadID string, mode provider.RuntimeMo
 	}
 	if err := a.stopSessionForRestart(threadID); err != nil {
 		return fmt.Errorf("stop the session before it becomes read-only: %w", err)
-	}
-	return nil
-}
-
-// moveAgySessionForAccessLocked moves thread's live agy session to the kind
-// of agy process the thread's mode asks for, before a fresh prompt is sent
-// from a direct send, a queue flush, or a Stop's resend of a steered message,
-// when the two disagree and the thread
-// is quiet: no turn or round open and no prompt written and waiting for its
-// turn row. A change out of read-only waits for that moment. The session is
-// replaced without touching the queue, so a batch being dispatched stays
-// claimed and nothing queued returns to the composer. A message that joins a
-// running turn keeps that turn's access. Caller holds the thread action lock.
-func (a *App) moveAgySessionForAccessLocked(thread store.Thread) error {
-	mode := provider.NormalizeRuntimeMode(thread.RuntimeMode)
-	live, ok := a.sessionManager().get(thread.ID)
-	if !ok || !agyReadOnlyCrossing(live.Provider, live.LaunchOptions.RuntimeMode, mode) {
-		return nil
-	}
-	if err := a.providerEvents.drain(thread.ID); err != nil {
-		return fmt.Errorf("move the agy session for its access mode: its provider events are still being handled: %w", err)
-	}
-	if (live.Liveness != nil && live.Liveness.ActiveTurns.Load() > 0) ||
-		(a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(thread.ID)) {
-		return nil
-	}
-	if awaiting, err := a.userMessageAwaitingStart(thread.ID); err != nil {
-		return fmt.Errorf("move the agy session for its access mode: %w", err)
-	} else if awaiting {
-		return nil
-	}
-	if err := a.reconnectSessionPreservingQueueLocked(a.lifeCtx(), thread.ID); err != nil {
-		return fmt.Errorf("move the agy session for its access mode: %w", err)
-	}
-	if moved, ok := a.sessionManager().get(thread.ID); ok && agyReadOnlyCrossing(moved.Provider, moved.LaunchOptions.RuntimeMode, mode) {
-		return errors.New("the agy session did not move for its access mode; retry after its reconnect finishes")
 	}
 	return nil
 }

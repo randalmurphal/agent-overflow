@@ -1547,9 +1547,9 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 }
 
 // errFlushSessionMustMove is a flush whose turn ended before the steer and
-// whose session runs on the other kind of agy process than the thread's
-// access asks for: the fresh prompt waits for the session to move.
-var errFlushSessionMustMove = errors.New("the running turn ended and the agy session must move for the thread's access before a fresh prompt")
+// whose session must move for the thread's access
+// (sessionMustMoveForAccess): the fresh prompt waits for the move.
+var errFlushSessionMustMove = errors.New("the running turn ended and the session must move for the thread's access before a fresh prompt")
 
 // dispatchFlushGroup dispatches one group as a single provider message. On
 // error the returned requeue value is the group to re-register in order:
@@ -1674,7 +1674,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if err != nil {
 		return nil, false, requeue, "", fmt.Errorf("load thread: %w", err)
 	}
-	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		return nil, false, requeue, "", err
 	}
 	var demandModels []string
@@ -1977,11 +1977,11 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			(sess.ACP != nil && errors.Is(dispatchErr, acp.ErrNoActiveTurn))
 		if isNoActiveTurn {
 			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
-			// A fresh prompt runs with the thread's access. An agy session
-			// kept on the other kind of process for the turn that just ended
-			// must move first, which the group's next attempt does
-			// (moveAgySessionForAccessLocked, dispatchFlushWithGeneration).
-			if sess.ACP != nil && agyReadOnlyCrossing(sess.Provider, sess.LaunchOptions.RuntimeMode, provider.NormalizeRuntimeMode(thread.RuntimeMode)) {
+			// A fresh prompt runs with the thread's access. A session kept
+			// for the turn that just ended in a mode the thread left must
+			// move first, which the group's next attempt does
+			// (moveSessionForAccessLocked, dispatchFlushWithGeneration).
+			if sessionMustMoveForAccess(sess.Provider, sess.LaunchOptions.RuntimeMode, provider.NormalizeRuntimeMode(thread.RuntimeMode)) {
 				return nil, eagerPersist, requeue, "", unclaim(errFlushSessionMustMove)
 			}
 			fallback, allocErr := a.resolveUserMessagePlacement(thread, messageFlushFallback)

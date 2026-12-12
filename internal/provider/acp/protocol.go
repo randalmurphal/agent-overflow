@@ -29,6 +29,11 @@ const (
 // on the session, signalling the caller to start a fresh turn instead.
 var ErrNoActiveTurn = errors.New("acp: no active turn to steer")
 
+// ErrProcessGuardFailed refuses a prompt to a session whose process ran a
+// call its access guard refuses (Session.ProcessGuardFailed): nothing more is
+// sent to that process.
+var ErrProcessGuardFailed = errors.New("acp: the process's access guard failed; no prompt is sent to it")
+
 // ErrSessionClosed refuses a prompt on a session whose close has begun. A
 // prompt refused with it alone was never written.
 var ErrSessionClosed = errors.New("acp: session is closed")

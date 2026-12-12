@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/threadmode"
 )
 
 // ThreadRuntimeModeChangedEvent is the payload emitted after the runtime
@@ -80,4 +84,57 @@ func (a *App) waitForStartingSessionCtx(ctx context.Context, threadID string) (b
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
+}
+
+// sessionMustMoveForAccess reports whether a fresh prompt may not run on a
+// live session in mode running for a thread in mode want: an agy session on
+// the other kind of agy process, or any session whose access is wider than
+// the thread's, which a narrowing it could not apply live left behind (a
+// Claude session into read-only needs a restart, deferred until the thread
+// is quiet).
+func sessionMustMoveForAccess(providerName string, running, want provider.RuntimeMode) bool {
+	running, want = provider.NormalizeRuntimeMode(string(running)), provider.NormalizeRuntimeMode(string(want))
+	if agyReadOnlyCrossing(providerName, running, want) {
+		return true
+	}
+	if running == want {
+		return false
+	}
+	return want == provider.RuntimeReadOnly ||
+		(threadmode.RuntimeNeedsAutonomy(running) && !threadmode.RuntimeNeedsAutonomy(want))
+}
+
+// moveSessionForAccessLocked restarts thread's live session in the thread's
+// mode before a fresh prompt is sent, from a direct send, a queue flush, or a
+// Stop's resend of a steered message, when the session must move for it
+// (sessionMustMoveForAccess) and the thread is quiet: no turn or round open
+// and no prompt written and waiting for its turn row. The session is
+// replaced without touching the queue, so a batch being dispatched stays
+// claimed and nothing queued returns to the composer. A message that joins a
+// running turn keeps that turn's access. Caller holds the thread action lock.
+func (a *App) moveSessionForAccessLocked(thread store.Thread) error {
+	mode := provider.NormalizeRuntimeMode(thread.RuntimeMode)
+	live, ok := a.sessionManager().get(thread.ID)
+	if !ok || !sessionMustMoveForAccess(live.Provider, live.LaunchOptions.RuntimeMode, mode) {
+		return nil
+	}
+	if err := a.providerEvents.drain(thread.ID); err != nil {
+		return fmt.Errorf("move the session for its access mode: its provider events are still being handled: %w", err)
+	}
+	if (live.Liveness != nil && live.Liveness.ActiveTurns.Load() > 0) ||
+		(a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(thread.ID)) {
+		return nil
+	}
+	if awaiting, err := a.userMessageAwaitingStart(thread.ID); err != nil {
+		return fmt.Errorf("move the session for its access mode: %w", err)
+	} else if awaiting {
+		return nil
+	}
+	if err := a.reconnectSessionPreservingQueueLocked(a.lifeCtx(), thread.ID); err != nil {
+		return fmt.Errorf("move the session for its access mode: %w", err)
+	}
+	if moved, ok := a.sessionManager().get(thread.ID); ok && sessionMustMoveForAccess(moved.Provider, moved.LaunchOptions.RuntimeMode, mode) {
+		return errors.New("the session did not move for its access mode; retry after its reconnect finishes")
+	}
+	return nil
 }

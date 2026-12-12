@@ -533,6 +533,24 @@ func TestModelSelectionCannotWidenWithoutAutonomy(t *testing.T) {
 	}
 }
 
+// TestSendRechecksTheThreadsModeUnderTheLock. A send authorized while the
+// thread asked for no autonomy is judged again under the thread action lock,
+// so a thread widened while the send waited for that lock refuses it.
+func TestSendRechecksTheThreadsModeUnderTheLock(t *testing.T) {
+	t.Parallel()
+	app, _, ungranted := autonomyApp(t)
+	widened := threadInMode(t, app, provider.RuntimeFullAccess)
+	unlock := app.threadLocks().Lock(widened.ID)
+	_, err := app.sendMessageLocked(callFrom(ungranted, false), widened.ID, "hi", sendMessageOptions{
+		SendID: uuid.NewString(), Admission: admitQueueing,
+	}, sendMessagePrepared{})
+	unlock()
+	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
+	if _, live := app.sessionManager().get(widened.ID); live {
+		t.Fatal("a refused send started a session")
+	}
+}
+
 // TestEffectiveModeLeavesSessionlessCallersAlone. Every path above, from a
 // caller with no session: the workflow engine drives full-access threads
 // constantly and must keep doing so.

@@ -1506,7 +1506,7 @@ func (a *App) codexResendAfterInterrupt(
 	merged := attachments.promptText(contents, "\n\n")
 	// The steer kept the cut turn's access; this resend is a fresh prompt,
 	// so it runs at the thread's access now, through the session that has it.
-	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		log.Printf("app: interrupt re-send for thread %s: %v", threadID, err)
 		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
 		return

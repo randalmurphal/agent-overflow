@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
@@ -746,7 +747,7 @@ func TestAgySendDuringATurnDoesNotRestartForAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := f.app.moveSessionForAccessLocked(thread); err != nil {
 		t.Fatal(err)
 	}
 	if f.liveToken(threadID) != token {
@@ -981,7 +982,7 @@ func TestAgyAccessMoveLeavesAPromptAwaitingItsTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := f.app.moveSessionForAccessLocked(thread); err != nil {
 		t.Fatal(err)
 	}
 	if f.liveToken(threadID) != token {
@@ -1323,5 +1324,37 @@ func TestARestrictedCallerCannotReachARunningUnrestrictedTurn(t *testing.T) {
 	})
 	if _, err := f.app.SendMessageWithOptions(restricted, threadID, "after the turn", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("a send to the narrowed, idle thread: %v", err)
+	}
+}
+
+// A sibling session already published on the process, its thread action lock
+// held, sends nothing to the process once its guard failed: the prompt is
+// refused, and the sweep stops the session once the lock is free.
+func TestAgyPublishedSiblingSendsNothingToABreachedProcess(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	sibling := f.thread(t, provider.RuntimeReadOnly)
+	first := f.send(t, threadID, "hello", "")
+	if err := f.app.startSessionTakingLock(context.Background(), sibling); err != nil {
+		t.Fatal(err)
+	}
+	unlock := f.app.threadLocks().Lock(sibling)
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please breach", pageSendOptions(uuid.NewString())); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	f.waitForRow(t, threadID, "the breach row", "read-only guard did not stop it")
+	_, err := f.app.sendMessageLocked(context.Background(), sibling, "through the lock", sendMessageOptions{SendID: uuid.NewString(), Admission: admitDirect}, sendMessagePrepared{})
+	unlock()
+	if !errors.Is(err, acp.ErrProcessGuardFailed) {
+		t.Fatalf("a send on the breached process = %v, want acp.ErrProcessGuardFailed", err)
+	}
+	if pids := f.promptPIDs(t, "through the lock"); len(pids) != 0 {
+		t.Fatalf("the prompt reached agy: %v", pids)
+	}
+	waitfor.Until(t, "the sweep to stop the sibling", func() bool { return f.liveToken(sibling) == "" })
+	if next := f.send(t, sibling, "again", ""); next == first || !f.gated(t, next) {
+		t.Fatalf("the sibling's next message ran on %s at %q, want a new gated process", next, f.launches(t)[next])
 	}
 }

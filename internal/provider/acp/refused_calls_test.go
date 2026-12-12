@@ -2,6 +2,8 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -192,5 +194,40 @@ func TestBreachedRunsBeforeTheBreachIsEmitted(t *testing.T) {
 	}
 	if len(seen) != 2 || seen[0] != got["ran"] || seen[1] != got["again"] {
 		t.Fatalf("Breached got %+v, want the breaches' meta %+v and %+v", seen, got["ran"], got["again"])
+	}
+}
+
+// A session whose process's guard failed writes no prompt: neither a fresh
+// turn's nor a steer's reaches the wire.
+func TestNoPromptReachesAGuardFailedProcess(t *testing.T) {
+	t.Parallel()
+	proc, out := spawnStdinRecorder(t)
+	c := newTestConn(t, proc)
+	s := c.newSession("t-guard", DefaultFlavor{Kind: provider.Agy}, func(provider.ProviderEvent) {}, nil)
+	s.sessionID = "11111111-1111-4111-8111-111111111111"
+	t.Cleanup(func() {
+		s.stopOnConnLost()
+		s.waitWorkers()
+	})
+	c.guardFailed.Store(true)
+	if err := s.Send(t.Context(), "fresh", provider.SendOptions{}); !errors.Is(err, ErrProcessGuardFailed) {
+		t.Fatalf("Send = %v, want ErrProcessGuardFailed", err)
+	}
+	s.mu.Lock()
+	s.turnOpen = true
+	s.activeTurnID = "turn-1"
+	s.mu.Unlock()
+	if err := s.Steer(t.Context(), "steer", provider.SendOptions{}); !errors.Is(err, ErrProcessGuardFailed) {
+		t.Fatalf("Steer = %v, want ErrProcessGuardFailed", err)
+	}
+	if err := proc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), "session/prompt") {
+		t.Fatalf("a prompt reached the guard-failed process: %s", written)
 	}
 }

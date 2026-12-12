@@ -618,9 +618,10 @@ func (a *App) sendMessageLocked(
 		}
 	}()
 
-	// Again under the action lock: a turn that started after the caller was
-	// authorized keeps its own access whatever the override sets.
-	if err := a.requireAutonomyForRunningTurn(ctx, thread); err != nil {
+	// Again under the action lock, which every mode change and turn start
+	// takes: the thread may have been widened, or a turn started, since the
+	// caller was authorized.
+	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
 		return store.Item{}, err
 	}
 	// Before placement, so a queued message runs in the mode its caller was
@@ -681,7 +682,7 @@ func (a *App) sendMessageLocked(
 	}
 	// Before this send's own row is written, which would count as a prompt
 	// waiting for its turn.
-	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		return store.Item{}, fmt.Errorf("send message: %w", err)
 	}
 	if len(opts.OutputSchema) == 0 && thread.Mode == threadmode.ModeWorkflow {

@@ -710,7 +710,10 @@ that mode. A message that could join a running turn is also judged on
 that turn's access: a turn keeps the mode it started with when the
 thread's mode narrows under it (`app_turn_access.go`), so narrowing a
 thread, in the same send or before it, never lets a caller without
-`threads:autonomy` reach a turn running with more. `RegisterQueueItem`
+`threads:autonomy` reach a turn running with more. A send is judged again
+under the thread action lock, which every mode change takes, and a fresh
+prompt never runs on a session still running wider than the thread's mode
+(`moveSessionForAccessLocked`). `RegisterQueueItem`
 refuses a runtime-mode argument, since a queued message runs in the
 thread's mode.
 
