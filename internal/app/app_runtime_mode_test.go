@@ -3,14 +3,20 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/identity"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -306,4 +312,78 @@ func TestUpdateThreadRuntimeModeSeedsNextNewThreadForSameModel(t *testing.T) {
 	if next.RuntimeMode != string(provider.RuntimeApprovalRequired) {
 		t.Fatalf("new thread runtime_mode = %q, want %q", next.RuntimeMode, provider.RuntimeApprovalRequired)
 	}
+}
+
+// A send that narrows an idle thread whose live Claude session runs with full
+// access does not run on that session: Claude cannot drop its tools live, so
+// the session restarts in read-only before the prompt is written.
+func TestSendNarrowingAnIdleClaudeSessionRunsOnARestartedSession(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	if err := app.initIdentity("backend-under-test"); err != nil {
+		t.Fatal(err)
+	}
+	restricted := callFrom(pairSessionWithScopes(t, app, "thumb-limited", []identity.Scope{
+		identity.ScopeThreadsRead, identity.ScopeThreadsOperate,
+	}).ID, false)
+	dir := t.TempDir()
+	launches, input := filepath.Join(dir, "launches.log"), filepath.Join(dir, "input.log")
+	mock := testutil.WriteMockClaudeScript(t, dir, [][]string{{
+		`{"type":"system","subtype":"init","session_id":"sess-narrow","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
+		`{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"text","text":"done"}]}}`,
+		`{"type":"result","subtype":"success","is_error":false}`,
+	}})
+	// Each process records its argv, and each line it reads, under its pid.
+	wrapper := filepath.Join(dir, "claude-recorded.sh")
+	mockexec.Write(t, wrapper, `#!/bin/bash
+pid=$$
+printf '%s %s\n' "$pid" "$*" >> '`+launches+`'
+while IFS= read -r line; do printf '%s %s\n' "$pid" "$line" >> '`+input+`'; printf '%s\n' "$line"; done | '`+mock+`' "$@"
+`)
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": wrapper}); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.UpdateRuntimeMode(thread.ID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	opts := pageSendOptions(uuid.NewString())
+	opts.RuntimeMode = string(provider.RuntimeReadOnly)
+	if _, err := app.SendMessageWithOptions(restricted, thread.ID, "narrowed now", opts); err != nil {
+		t.Fatal(err)
+	}
+	var reader string
+	waitfor.Until(t, "the message to reach a claude process", func() bool {
+		raw, err := os.ReadFile(input)
+		if err != nil {
+			return false
+		}
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if strings.Contains(line, "narrowed now") {
+				reader, _, _ = strings.Cut(line, " ")
+				return true
+			}
+		}
+		return false
+	})
+	raw, err := os.ReadFile(launches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		pid, args, _ := strings.Cut(line, " ")
+		if pid == reader {
+			if !strings.Contains(args, "--permission-mode dontAsk") {
+				t.Fatalf("the read-only message was read by a process launched with %q", args)
+			}
+			return
+		}
+	}
+	t.Fatalf("no launch recorded for process %s in %s", reader, raw)
 }

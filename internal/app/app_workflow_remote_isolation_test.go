@@ -922,6 +922,16 @@ func TestRemoteWorkflowStopRacingItsDispatchStopsIt(t *testing.T) {
 	dispatched := make(chan error, 1)
 	held.tombstone = func() {
 		_, err := app.WorkflowRemoteDispatch(context.Background(), request)
+		// The stop goes on only once the start holds at setup. A stop that
+		// went on earlier could mark the receipt before the start records
+		// it, and that start would run nothing and leave no start to wait on.
+		if err == nil {
+			select {
+			case <-held.reached:
+			case <-time.After(10 * time.Second):
+				err = errors.New("the dispatched start never reached its held setup")
+			}
+		}
 		dispatched <- err
 	}
 	answer := awaitStopAnswer(t, held.stopWhileHeld(t, app, request.DispatchID, 1))

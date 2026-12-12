@@ -316,7 +316,7 @@ func TestModelSelectionClearsProviderStateAndHonorsProviderLock(t *testing.T) {
 	if err := database.UpdateThread(thread); err != nil {
 		t.Fatalf("UpdateThread: %v", err)
 	}
-	update, err := service.UpdateModelSelection(thread.ID, "codex", "gpt-5.4")
+	update, err := service.UpdateModelSelection(thread.ID, "codex", "gpt-5.4", nil)
 	if err != nil {
 		t.Fatalf("UpdateModelSelection: %v", err)
 	}
@@ -327,8 +327,53 @@ func TestModelSelectionClearsProviderStateAndHonorsProviderLock(t *testing.T) {
 	if err := database.InsertItem(store.Item{ID: "user", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user", Summary: "hello", CreatedAt: 1}); err != nil {
 		t.Fatalf("InsertItem: %v", err)
 	}
-	if _, err := service.UpdateModelSelection(thread.ID, "claude", "claude-sonnet-4-6"); err == nil || err.Error() != "update provider: thread is locked to codex (start a new thread to use claude)" {
+	if _, err := service.UpdateModelSelection(thread.ID, "claude", "claude-sonnet-4-6", nil); err == nil || err.Error() != "update provider: thread is locked to codex (start a new thread to use claude)" {
 		t.Fatalf("UpdateModelSelection locked error = %v", err)
+	}
+}
+
+// A selection that changes the thread's runtime mode asks accessChange first,
+// with the modes it moves between; a refusal saves nothing. A selection that
+// keeps the mode does not ask.
+func TestModelSelectionAsksBeforeChangingAccess(t *testing.T) {
+	service, database, _ := newServiceFixture(t)
+	thread, err := service.Create(CreateOptions{ProjectID: "project", Provider: "claude", Model: "claude-sonnet-4-6"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := database.UpdateRuntimeMode(thread.ID, string(provider.RuntimeReadOnly)); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertChatModelProfile(store.ChatModelProfile{Provider: "claude", Model: "claude-opus-4-7", RuntimeMode: string(provider.RuntimeFullAccess)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertChatModelProfile(store.ChatModelProfile{Provider: "claude", Model: "claude-haiku-4-5", RuntimeMode: string(provider.RuntimeReadOnly)}); err != nil {
+		t.Fatal(err)
+	}
+	refusal := errors.New("refused")
+	var asked [][2]provider.RuntimeMode
+	ask := func(from, to provider.RuntimeMode) error {
+		asked = append(asked, [2]provider.RuntimeMode{from, to})
+		return refusal
+	}
+	if _, err := service.UpdateModelSelection(thread.ID, "claude", "claude-opus-4-7", ask); !errors.Is(err, refusal) {
+		t.Fatalf("UpdateModelSelection = %v, want the refusal", err)
+	}
+	if len(asked) != 1 || asked[0] != [2]provider.RuntimeMode{provider.RuntimeReadOnly, provider.RuntimeFullAccess} {
+		t.Fatalf("asked %v, want read-only to full-access once", asked)
+	}
+	stored, err := database.GetThread(thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Model != "claude-sonnet-4-6" || stored.RuntimeMode != string(provider.RuntimeReadOnly) {
+		t.Fatalf("a refused selection saved model %q mode %q", stored.Model, stored.RuntimeMode)
+	}
+	if _, err := service.UpdateModelSelection(thread.ID, "claude", "claude-haiku-4-5", ask); err != nil {
+		t.Fatalf("a selection that keeps the mode: %v", err)
+	}
+	if len(asked) != 1 {
+		t.Fatalf("a selection that keeps the mode asked: %v", asked)
 	}
 }
 

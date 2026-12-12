@@ -30,7 +30,15 @@ func (u ModelUpdate) SelectionChanged() bool {
 		u.Previous.RuntimeMode != u.Thread.RuntimeMode
 }
 
-func (s *Service) UpdateModelSelection(threadID, providerName, model string) (ModelUpdate, error) {
+// AccessChange runs once a selection is resolved and before it is saved,
+// when the selection changes the thread's runtime mode from from to to. An
+// error refuses the selection and saves nothing.
+type AccessChange func(from, to provider.RuntimeMode) error
+
+// UpdateModelSelection applies the chosen model's remembered profile to the
+// thread. The profile carries a runtime mode, so a selection can change the
+// thread's access; accessChange (nil for none) is asked first.
+func (s *Service) UpdateModelSelection(threadID, providerName, model string, accessChange AccessChange) (ModelUpdate, error) {
 	database, err := s.database("update model selection")
 	if err != nil {
 		return ModelUpdate{}, err
@@ -58,7 +66,7 @@ func (s *Service) UpdateModelSelection(threadID, providerName, model string) (Mo
 	if err != nil {
 		return ModelUpdate{}, err
 	}
-	return s.applyModelProfile(thread, profile)
+	return s.applyModelProfile(thread, profile, accessChange)
 }
 
 func ValidProvider(providerName string) bool {
@@ -101,8 +109,14 @@ func modelSettingsFromProfile(profile store.ChatModelProfile) store.ThreadModelS
 	}
 }
 
-func (s *Service) applyModelProfile(previous store.Thread, profile store.ChatModelProfile) (ModelUpdate, error) {
+func (s *Service) applyModelProfile(previous store.Thread, profile store.ChatModelProfile, accessChange AccessChange) (ModelUpdate, error) {
 	settings := modelSettingsFromProfile(profile)
+	from, to := provider.NormalizeRuntimeMode(previous.RuntimeMode), provider.RuntimeMode(settings.RuntimeMode)
+	if accessChange != nil && from != to {
+		if err := accessChange(from, to); err != nil {
+			return ModelUpdate{}, err
+		}
+	}
 	if err := s.deps.Store.UpdateThreadModelSettings(previous.ID, previous.Provider, settings); err != nil {
 		if errors.Is(err, store.ErrThreadProviderLocked) {
 			return ModelUpdate{}, fmt.Errorf("update provider: thread is locked to %s (start a new thread to use %s)", previous.Provider, settings.Provider)

@@ -98,7 +98,7 @@ func TestConcurrent_SameThreadUpdates(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			defer wg.Done()
-			if _, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, models[i%len(models)]); err != nil {
+			if _, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, models[i%len(models)]); err != nil {
 				t.Errorf("UpdateThreadModelSelection[%d]: %v", i, err)
 				return
 			}

@@ -263,6 +263,9 @@ type App struct {
 	memoryReports appMemoryReportsState
 	// agyProcesses joins the work agy processes start off the session path.
 	agyProcesses appAgyProcessState
+	// turnAccess records the access a running turn kept when its thread's
+	// mode lost autonomy under it (app_turn_access.go).
+	turnAccess appTurnAccessState
 	// assistantHandOffs holds each assistant's running handoff and the
 	// messages it carries (StartNextAssistantThread,
 	// recoverAssistantSessionLoss).
@@ -848,6 +851,14 @@ type App struct {
 	// false) and right after it (committed true), so a test can withdraw a
 	// message on either side of it.
 	flushGroupCommitForTest func(threadID string, committed bool)
+	// flushSteerForTest, when set, runs in a flush dispatch that joins a
+	// running turn, under the thread action lock, just before the steer is
+	// written, so a test can end the turn first.
+	flushSteerForTest func(threadID string)
+	// providerEventHandleForTest, when set, runs on a thread's provider
+	// event worker as each event's handling begins, so a test can hold an
+	// event the read loop has already seen.
+	providerEventHandleForTest func(threadID string, evt provider.ProviderEvent)
 	// agentWatchRefusedForTest, when set, runs in a long-running watch's
 	// supervisor after the pause refused its process start and before the
 	// supervisor returns (superviseAgentWatch).

@@ -352,7 +352,7 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := app.UpdateThreadModelSelection(thread.ID, string(provider.Agy), "gemini-3.1-pro-high")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, string(provider.Agy), "gemini-3.1-pro-high")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection(agy): %v", err)
 	}

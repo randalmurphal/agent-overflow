@@ -65,10 +65,13 @@ func TestRunThreadShellCommandNeedsThreadsOperate(t *testing.T) {
 	terminalOnly := pairSessionWithScopes(t, app, "thumb-shell-terminal", []identity.Scope{
 		identity.ScopeThreadsRead, identity.ScopeTerminalOperate,
 	})
-	thread, capturePath := newMixedTurnThread(t, app, "thread-shell-operate")
+	thread := newClaudeThreadForProviderCommandTest(t, app, "thread-shell-operate")
 	if err := app.store.UpdateRuntimeMode(thread.ID, string(provider.RuntimeApprovalRequired)); err != nil {
 		t.Fatal(err)
 	}
+	thread.RuntimeMode = string(provider.RuntimeApprovalRequired)
+	capturePath := filepath.Join(t.TempDir(), "stdin.ndjson")
+	installCapturingClaudeSession(t, app, thread, capturePath)
 
 	wantScopeRefusal(t, refusedShellCommand(t, app, callFrom(terminalOnly.ID, false), thread.ID),
 		transport.ScopeThreadsOperate)

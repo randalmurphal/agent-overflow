@@ -447,10 +447,6 @@ func TestSelectingAnAutonomousModeStillNeedsAutonomy(t *testing.T) {
 			_, err := app.SendMessageWithOptions(ctx, gated.ID, "hi", SendMessageOptions{SendID: uuid.NewString(), RuntimeMode: auto})
 			return err
 		}},
-		{"RegisterQueueItem", func() error {
-			_, err := app.RegisterQueueItem(ctx, gated.ID, "hi", SendMessageOptions{RuntimeMode: auto})
-			return err
-		}},
 		{"UpdateThreadRuntimeMode", func() error {
 			_, err := app.UpdateThreadRuntimeMode(ctx, gated.ID, auto)
 			return err
@@ -465,6 +461,93 @@ func TestSelectingAnAutonomousModeStillNeedsAutonomy(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			wantScopeRefusal(t, c.call(), transport.ScopeThreadsAutonomy)
 		})
+	}
+}
+
+// TestQueueRegistrationRefusesARuntimeModeOverride. A queued message runs in
+// the thread's mode, so RegisterQueueItem refuses an override it would
+// otherwise judge and then drop: a caller without threads:autonomy cannot
+// queue onto a full-access thread by naming read-only. Nothing is queued.
+func TestQueueRegistrationRefusesARuntimeModeOverride(t *testing.T) {
+	t.Parallel()
+	app, granted, ungranted := autonomyApp(t)
+	autonomous := threadInMode(t, app, provider.RuntimeFullAccess)
+	for _, caller := range []string{granted, ungranted} {
+		_, err := app.RegisterQueueItem(callFrom(caller, false), autonomous.ID, "hi", SendMessageOptions{
+			SendID: uuid.NewString(), RuntimeMode: string(provider.RuntimeReadOnly),
+		})
+		if err == nil || !strings.Contains(err.Error(), "runs in the thread's runtime mode") {
+			t.Fatalf("RegisterQueueItem with an override = %v, want the refusal", err)
+		}
+	}
+	if app.hasUndispatchedFlushItems(autonomous.ID) {
+		t.Fatal("a refused registration queued its message")
+	}
+	_, err := app.RegisterQueueItem(callFrom(ungranted, false), autonomous.ID, "hi", SendMessageOptions{SendID: uuid.NewString()})
+	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
+}
+
+// TestModelSelectionCannotWidenWithoutAutonomy. A model's remembered profile
+// carries a runtime mode, so a selection that changes the thread's access is
+// judged as choosing that access: a caller without threads:autonomy cannot
+// widen a read-only thread by picking a model, and the refused selection
+// saves nothing. A selection that keeps the access, or narrows it, is not an
+// autonomy act; a caller holding the scope widens freely.
+func TestModelSelectionCannotWidenWithoutAutonomy(t *testing.T) {
+	t.Parallel()
+	app, granted, ungranted := autonomyApp(t)
+	if err := app.store.UpsertChatModelProfile(store.ChatModelProfile{
+		Provider: "claude", Model: "claude-opus-4-7", RuntimeMode: string(provider.RuntimeFullAccess),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.UpsertChatModelProfile(store.ChatModelProfile{
+		Provider: "claude", Model: "claude-haiku-4-5", RuntimeMode: string(provider.RuntimeReadOnly),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := threadInMode(t, app, provider.RuntimeReadOnly)
+
+	_, err := app.UpdateThreadModelSelection(callFrom(ungranted, false), readOnly.ID, "claude", "claude-opus-4-7")
+	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
+	after, err := app.store.GetThread(readOnly.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Model != readOnly.Model || provider.NormalizeRuntimeMode(after.RuntimeMode) != provider.RuntimeReadOnly {
+		t.Fatalf("a refused selection saved model %q mode %q", after.Model, after.RuntimeMode)
+	}
+
+	if _, err := app.UpdateThreadModelSelection(callFrom(ungranted, false), readOnly.ID, "claude", "claude-haiku-4-5"); err != nil {
+		t.Fatalf("a selection that keeps read-only: %v", err)
+	}
+	widened, err := app.UpdateThreadModelSelection(callFrom(granted, false), readOnly.ID, "claude", "claude-opus-4-7")
+	if err != nil {
+		t.Fatalf("a caller holding threads:autonomy widening: %v", err)
+	}
+	if provider.NormalizeRuntimeMode(widened.RuntimeMode) != provider.RuntimeFullAccess {
+		t.Fatalf("widened mode = %q, want full-access", widened.RuntimeMode)
+	}
+	if _, err := app.UpdateThreadModelSelection(callFrom(ungranted, false), readOnly.ID, "claude", "claude-haiku-4-5"); err != nil {
+		t.Fatalf("a selection that narrows: %v", err)
+	}
+}
+
+// TestSendRechecksTheThreadsModeUnderTheLock. A send authorized while the
+// thread asked for no autonomy is judged again under the thread action lock,
+// so a thread widened while the send waited for that lock refuses it.
+func TestSendRechecksTheThreadsModeUnderTheLock(t *testing.T) {
+	t.Parallel()
+	app, _, ungranted := autonomyApp(t)
+	widened := threadInMode(t, app, provider.RuntimeFullAccess)
+	unlock := app.threadLocks().Lock(widened.ID)
+	_, err := app.sendMessageLocked(callFrom(ungranted, false), widened.ID, "hi", sendMessageOptions{
+		SendID: uuid.NewString(), Admission: admitQueueing,
+	}, sendMessagePrepared{})
+	unlock()
+	wantScopeRefusal(t, err, transport.ScopeThreadsAutonomy)
+	if _, live := app.sessionManager().get(widened.ID); live {
+		t.Fatal("a refused send started a session")
 	}
 }
 

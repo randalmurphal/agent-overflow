@@ -857,6 +857,11 @@ func (s *Session) startPromptRequest(ctx context.Context, sessionID string, bloc
 	if sessionID == "" {
 		return nil, errors.New("acp: session not initialized")
 	}
+	// Every session/prompt, a fresh turn's, a steer's or an answer's
+	// follow-up, is written here.
+	if s.ProcessGuardFailed() {
+		return nil, ErrProcessGuardFailed
+	}
 
 	// No timeout on session/prompt: turns can run for minutes or hours.
 	wait, err := s.conn.startRequestWithOnResponse(ctx, "session/prompt", SessionPromptParams{

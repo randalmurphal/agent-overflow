@@ -1138,7 +1138,7 @@ func (f *Flavor) ResolvePromptStepAnchor(_ context.Context, sessionID, content s
 		sinceIdx = last
 	}
 	if miss, hasMiss := f.promptStepMissCache[sessionID]; hasMiss &&
-		miss.sig == sig &&
+		sig.answers(miss.sig) &&
 		miss.sinceIdx <= sinceIdx &&
 		miss.content == content {
 		f.stepAnchorMu.Unlock()

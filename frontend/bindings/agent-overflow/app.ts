@@ -5349,6 +5349,10 @@ export function RegisterPushToken(platform: string, token: string): $Cancellable
  * `provider:queue_state_changed` for any other client (remote
  * `--connect` peers, additional webviews) that may be observing the
  * same thread.
+ * 
+ * A queued message runs in the thread's runtime mode, so an override is
+ * refused rather than judged and dropped: a mode change is
+ * UpdateThreadRuntimeMode, or a send that carries it.
  */
 export function RegisterQueueItem(threadID: string, message: string, opts: app$0.SendMessageOptions): $CancellablePromise<app$0.RegisteredQueueItem> {
     return $Call.ByID(1034543696, threadID, message, opts).then(($result: any) => {
@@ -8060,6 +8064,14 @@ export function UpdateThreadMode(threadID: string, mode: string): $CancellablePr
  * the thread row is persisted, so SQLite never sees an invalid intermediate
  * provider/effort pair such as codex + max. Reselecting after a fallback
  * reasserts the requested model on the live session.
+ * 
+ * The profile carries a runtime mode, so a selection can change the thread's
+ * access, and one that does is judged as choosing that access through
+ * UpdateThreadRuntimeMode: a mode that needs threads:autonomy needs it here.
+ * It holds the thread action lock, which every send and steer takes, from
+ * the write through the stop of an agy session the new access moves to a
+ * read-only process (stopAgySessionForReadOnly): nothing reaches the
+ * unrestricted session once the row says read-only.
  */
 export function UpdateThreadModelSelection(threadID: string, providerName: string, model: string): $CancellablePromise<store$0.Thread> {
     return $Call.ByID(3140398729, threadID, providerName, model).then(($result: any) => {

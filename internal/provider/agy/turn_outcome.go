@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
@@ -271,12 +273,33 @@ func isProtobufMetadataToken(s string) bool {
 	return strings.Contains(s, ".") && (strings.Contains(s, "/") || strings.Count(s, ".") >= 2)
 }
 
+// dbFileSignature is the stat of a conversation DB and its WAL. A lookup
+// cached under one signature answers again only for an equal signature that
+// is settled: every mtime in it predates the stat by more than
+// dbSignatureSettle. Two same-size commits inside one mtime tick (coarse
+// timestamps, such as Linux tmpfs and ext4 use) leave equal signatures, so a
+// signature with a recent mtime is never reused. Once every mtime is older
+// than the coarsest tick, any later commit moves one. The files are only
+// stat'ed: closing a descriptor of our own on the DB or its "-shm" would drop
+// the POSIX locks SQLite holds on them for this process's other connections.
 type dbFileSignature struct {
 	dbSize     int64
 	dbModNano  int64
 	walExists  bool
 	walSize    int64
 	walModNano int64
+	settled    bool
+}
+
+// dbSignatureSettle exceeds the coarsest mtime granularity of the file
+// systems agy's data directory lives on (one second on HFS+ and on ext4
+// without nanosecond inodes).
+const dbSignatureSettle = 2 * time.Second
+
+// answers reports whether a lookup cached under old still answers for the DB
+// whose signature is sig.
+func (sig dbFileSignature) answers(old dbFileSignature) bool {
+	return sig.settled && sig == old
 }
 
 type bgLookupSnapshot struct {
@@ -284,20 +307,34 @@ type bgLookupSnapshot struct {
 	checkedIDs map[string]struct{}
 }
 
+// statConversationDB returns the DB's signature, or false when the DB does
+// not exist. A stat that fails otherwise returns an unsettled signature, so
+// the caller queries SQLite, which reports the failure, instead of reusing a
+// cached lookup.
 func statConversationDB(dbPath string) (dbFileSignature, bool) {
+	now := time.Now()
 	dbInfo, err := os.Stat(dbPath)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return dbFileSignature{}, false
+	}
+	if err != nil {
+		return dbFileSignature{}, true
 	}
 	sig := dbFileSignature{
 		dbSize:    dbInfo.Size(),
 		dbModNano: dbInfo.ModTime().UnixNano(),
 	}
-	if walInfo, err := os.Stat(dbPath + "-wal"); err == nil {
+	walInfo, err := os.Stat(dbPath + "-wal")
+	switch {
+	case err == nil:
 		sig.walExists = true
 		sig.walSize = walInfo.Size()
 		sig.walModNano = walInfo.ModTime().UnixNano()
+	case !errors.Is(err, fs.ErrNotExist):
+		return sig, true
 	}
+	settledBefore := now.Add(-dbSignatureSettle).UnixNano()
+	sig.settled = sig.dbModNano < settledBefore && (!sig.walExists || sig.walModNano < settledBefore)
 	return sig, true
 }
 
@@ -305,7 +342,7 @@ func (f *Flavor) bgLookupCacheHit(sessionID string, sig dbFileSignature, toolCal
 	f.bgLookupMu.Lock()
 	defer f.bgLookupMu.Unlock()
 	snap, ok := f.bgLookupCache[sessionID]
-	if !ok || snap.sig != sig {
+	if !ok || !sig.answers(snap.sig) {
 		return false
 	}
 	for _, id := range toolCallIDs {
@@ -355,7 +392,7 @@ func (f *Flavor) compactionCheckCacheHit(sessionID string, sig dbFileSignature, 
 	f.compactionMu.Lock()
 	defer f.compactionMu.Unlock()
 	snap, ok := f.compactionCache[sessionID]
-	return ok && snap.sig == sig && snap.afterIdx >= afterIdx
+	return ok && sig.answers(snap.sig) && snap.afterIdx >= afterIdx
 }
 
 func (f *Flavor) recordCompactionCheckMiss(sessionID string, sig dbFileSignature, afterIdx int) {
