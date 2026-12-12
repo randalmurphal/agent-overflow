@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { stageBackend } from '../../test/helpers/backends';
 import { buildPane, makeThread } from '../../test/helpers/chat';
 import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
 import { resetRegistry } from '../../test/resetRegistry';
+import { detachBackend } from '../transport/backends';
+import { noteThread } from '../transport/entityIndex';
 import { applyUserMessageReverted, consumeResendRevertMarker } from './eventsMessageRevert';
 import { isThreadOpen } from './panes.svelte';
 import { dropThreadsForDetachedBackend, removeDeletedThread, removeThread } from './threads.svelte';
@@ -57,7 +60,7 @@ describe('wireAppStores', () => {
   it('releases and reinstalls deletion cleanup for panes and resend markers', async () => {
     const id = 'deleted';
     const pane = await buildPane(makeThread({ id }));
-    const cut = { threadId: id, userItemId: 'anchor', turnIndex: 0, draftPendingResend: true };
+    const cut = { threadId: id, userItemId: 'anchor', turnIndex: 0, draftPendingResend: true, historyEpoch: 1, historyRev: 1 };
     applyUserMessageReverted(cut);
     wireAppStores()();
     removeDeletedThread(id);
@@ -66,10 +69,27 @@ describe('wireAppStores', () => {
 
     wireAppStores();
     applyUserMessageReverted(cut);
+    expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(false);
+    const next = { ...cut, historyRev: 2 };
+    applyUserMessageReverted(next);
     await restartSidebarStores('threads');
     removeDeletedThread(id);
     expect(pane.isShowingThread(id)).toBe(false);
     expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(false);
+    applyUserMessageReverted(next);
+    expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(true);
+  });
+
+  it('invalidates resend markers and applied revisions when their computer detaches', () => {
+    stageBackend({ id: 'laptop' });
+    const id = 'remote';
+    noteThread(id, 'laptop');
+    const cut = { threadId: id, userItemId: 'anchor', turnIndex: 0, draftPendingResend: true, historyEpoch: 1, historyRev: 1 };
+    applyUserMessageReverted(cut);
+    detachBackend('laptop');
+    expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(false);
+    applyUserMessageReverted(cut);
+    expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(true);
   });
 
   it('installs nothing more when called again and returns the same release', () => {

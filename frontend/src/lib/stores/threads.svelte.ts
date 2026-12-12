@@ -73,11 +73,9 @@ function storeThreads(rows: readonly Thread[]): void {
 function setThreads(rows: readonly Thread[]): void {
   const before = threads.current;
   storeThreads(oneCurrentThreadPerAssistant(before, rows));
-  let currentThreadOf: Map<string, string> | null = null;
   for (const row of before) {
     if (!row.agentId) continue;
-    currentThreadOf ??= new Map(threads.current.flatMap((t) => (t.agentId ? [[t.agentId, t.id] as const] : [])));
-    if (currentThreadOf.get(row.agentId) === row.id) continue;
+    if (assistantCurrentThread(row.agentId)?.id === row.id) continue;
     // The wakes store reads this one, so it listens rather than being called.
     notifyStandingAgentEnded(row.id);
   }
@@ -108,9 +106,14 @@ function oneCurrentThreadPerAssistant(before: readonly Thread[], rows: readonly 
   }
   if (!duplicated) return rows;
   return rows.map((row) => (row.agentId && current!.get(row.agentId) !== row
-    ? { ...row, agentId: undefined, pastAgentId: row.agentId }
+    ? pastAssistantThread(row)
     : row));
 }
+
+function pastAssistantThread(row: Thread): Thread {
+  return { ...row, agentId: undefined, pastAgentId: row.agentId };
+}
+
 // Ownership changes before the destination's row is applied. Fence the
 // former owner's offline snapshot and rewrite it without the moved row;
 // otherwise removing the destination could expose the old offline snapshot.
@@ -206,19 +209,35 @@ export function replaceAllThreads(rows: Thread[]): void {
   liveActivityAt.reset();
 }
 
-export function prependThread(thread: Thread): void {
-  catalogWriter.mutate(threadBackend(thread.id), (rows) => [thread, ...rows.filter((t) => t.id !== thread.id)]);
+// Listing an assistant's successor also makes the previous thread past.
+// Journal both changes together. A stale read can land before the old
+// thread leaves, when the live list already names the successor.
+function writeListedThread(thread: Thread, position: 'first' | 'keep'): void {
+  catalogWriter.mutate(threadBackend(thread.id), (rows) => {
+    const next: Thread[] = [];
+    let replaced = false;
+    for (const row of rows) {
+      if (row.id === thread.id) {
+        if (position === 'keep') {
+          next.push(thread);
+          replaced = true;
+        }
+        continue;
+      }
+      next.push(thread.agentId && row.agentId === thread.agentId ? pastAssistantThread(row) : row);
+    }
+    if (!replaced) next.unshift(thread);
+    return next;
+  });
 }
 
-/**
- * The row belongs in the sidebar (a `listed` frame): replaced where it is,
- * prepended when absent. One transform for both, because a catalog read in
- * flight replays it over an answer that may lack the row.
- */
+export function prependThread(thread: Thread): void {
+  writeListedThread(thread, 'first');
+}
+
+/** A listed frame replaces the row in place, prepending it when absent. */
 export function listThread(thread: Thread): void {
-  catalogWriter.mutate(threadBackend(thread.id), (rows) => rows.some((t) => t.id === thread.id)
-    ? rows.map((t) => t.id === thread.id ? thread : t)
-    : [thread, ...rows]);
+  writeListedThread(thread, 'keep');
 }
 
 /**
@@ -252,36 +271,29 @@ export function prependThreadReply(reply: Thread, mark: number): Thread {
   return row;
 }
 
-// Other modules' stores subscribe here and remove their observer at their
-// own reset; a restart of this store alone keeps the list, as they live on.
-const threadRemovedObservers = store.registryCell<readonly ((id: string) => void)[]>(() => []);
-
-/**
- * Run `observer` after every `removeThread`: the thread was deleted or
- * archived, so per-thread state kept outside this store must go with it.
- */
-export function addThreadRemovedObserver(observer: (id: string) => void): () => void {
-  threadRemovedObservers.current = [...threadRemovedObservers.current, observer];
-  return () => {
-    threadRemovedObservers.current = threadRemovedObservers.current.filter((existing) => existing !== observer);
-  };
-}
-
 type ThreadDropReason = 'archived' | 'deleted' | 'detached';
-type ThreadLiveStateObserver = (id: string, reason: ThreadDropReason) => void;
-const threadLiveStateObservers = store.registry(new Set<ThreadLiveStateObserver>());
+type ThreadDropObserver = (id: string, reason: ThreadDropReason) => void;
 
-/** Unlike removal, dropping live state includes a computer detaching. */
-export function onThreadLiveStateDropped(observer: ThreadLiveStateObserver): () => void {
-  threadLiveStateObservers.add(observer);
-  return () => { threadLiveStateObservers.delete(observer); };
+// The subscribing stores own their registrations across a threads restart.
+// Each observer runs at one point: live signals go before cache eviction,
+// removal observers after it. Detaching only drops live state.
+type ThreadDropPhase = 'live' | 'removed';
+const dropObservers = store.registryCell<Record<ThreadDropPhase, readonly ThreadDropObserver[]>>(() => ({
+  live: [],
+  removed: [],
+}));
+
+export function onThreadDrop(phase: ThreadDropPhase, observer: ThreadDropObserver): () => void {
+  const observers = dropObservers.current;
+  observers[phase] = [...observers[phase], observer];
+  return () => { observers[phase] = observers[phase].filter((existing) => existing !== observer); };
 }
 
 function dropLiveThreadState(id: string, reason: ThreadDropReason): void {
   liveActivityAt.drop(id);
   clearThreadStatus(id);
   forgetQueueForThread(id);
-  for (const observer of threadLiveStateObservers) observer(id, reason);
+  for (const observer of dropObservers.current.live) observer(id, reason);
   dropLiveTodoUiPrefs(id);
   dropActivityRailUiPrefs(id);
 }
@@ -315,7 +327,7 @@ function removeThreadInternal(id: string, reason: 'archived' | 'deleted'): void 
   clearActiveDiffReviewSourceForThread(id);
   forgetLiveUsageSnapshot(id);
   releaseThreadTerminalState(id);
-  for (const observer of threadRemovedObservers.current) observer(id);
+  for (const observer of dropObservers.current.removed) observer(id, reason);
 }
 
 /**

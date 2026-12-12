@@ -13,7 +13,7 @@ import {
   projectSendStarted,
 } from './threadStatuses.svelte';
 import { markItemsFlushed, getFlushedForThread, registerQueueItem } from './sendQueue.svelte';
-import { addThreadRemovedObserver, getThreads, getThreadLiveActivityAt } from './threads.svelte';
+import { onThreadDrop, getThreads, getThreadLiveActivityAt } from './threads.svelte';
 import { loadSidebarCatalogs } from './sidebarCatalogs';
 import { hasUnread } from '../utils/threadStatusPill';
 import { sidebarListsThread } from '../components/sidebar/sidebarBuckets';
@@ -2204,7 +2204,7 @@ describe('setupEventListeners', () => {
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
       const removed: string[] = [];
-      const stopObserving = addThreadRemovedObserver((id) => removed.push(id));
+      const stopObserving = onThreadDrop('removed', (id) => removed.push(id));
 
       emitWailsEvent('thread:updated', { action: 'emptied', thread: { ...thread, title: 'Renamed' } });
 
@@ -2225,7 +2225,7 @@ describe('setupEventListeners', () => {
       await loadSidebarCatalogs();
       const pane = await buildPane(worker);
       const removed: string[] = [];
-      const stopObserving = addThreadRemovedObserver((id) => removed.push(id));
+      const stopObserving = onThreadDrop('removed', (id) => removed.push(id));
       const sidebar = () => getThreads().filter(sidebarListsThread).map((t) => t.id);
       expect(sidebar()).toEqual(['worker', 'thread-2']);
 

@@ -1,5 +1,5 @@
 // The layout and the hidden companion stash read the same saved agent scope.
-import type { AgentPaneBreadcrumbEntry, AgentPaneScopeSnapshot, PaneLayoutPersistedTicket } from '../types/settings';
+import type { AgentPaneBreadcrumbEntry, AgentPaneScopeSnapshot } from '../types/settings';
 
 const MAX_ITEM_ID_LENGTH = 256;
 const MAX_BREADCRUMB_ENTRIES = 32;
@@ -37,25 +37,4 @@ export function parsePersistedAgentScope(value: unknown): AgentPaneScopeSnapshot
   // ancestry the pane is not actually showing.
   if (breadcrumb[breadcrumb.length - 1].itemId !== scopeItemId) return null;
   return { scopeItemId, breadcrumb };
-}
-
-function boundedString(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length <= max;
-}
-
-/**
- * Validate a ticket pane's saved ticket: its computer, connection and
- * issue. Anything else answers null: the pane comes back with no ticket
- * and says so (components/panes/TicketPane.svelte). A layout saved with
- * the ticket's key, title, board and tracker (before they stopped being
- * saved) reads the same; those are not kept.
- */
-export function parsePersistedTicket(value: unknown): PaneLayoutPersistedTicket | null {
-  if (!value || typeof value !== 'object') return null;
-  const { backend, connection, issue } = value as Record<string, unknown>;
-  // The home computer's key is the empty string.
-  if (!boundedString(backend, MAX_ITEM_ID_LENGTH)) return null;
-  if (!boundedString(connection, MAX_ITEM_ID_LENGTH) || connection.length === 0) return null;
-  if (!boundedString(issue, MAX_ITEM_ID_LENGTH) || issue.length === 0) return null;
-  return { backend, connection, issue };
 }

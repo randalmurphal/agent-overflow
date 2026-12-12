@@ -2,6 +2,7 @@ import type { Thread } from '../types/models';
 import type {
   PaneLayoutPersistedPane,
   PaneLayoutPersistedSettings,
+  PaneLayoutPersistedTicket,
 } from '../types/settings';
 import { debounce } from '../utils/debounce';
 import { createStore } from '../utils/store.svelte';
@@ -26,7 +27,7 @@ import { getMinPaneWidth } from './paneDensity.svelte';
 import { FALLBACK_PANE_WIDTH_PX, normalizePaneWidthPx } from '../utils/paneWidths';
 import { restoreCompanion, type PersistedCompanionKind } from './companionPanes.svelte';
 import { agentScopeForPane, seedAgentStateForPane } from './agentPane.svelte';
-import { parsePersistedAgentScope, parsePersistedTicket } from './persistedPaneSubjects';
+import { parsePersistedAgentScope } from '../utils/persistedAgentScope';
 import { restoreTicketPane, ticketPaneCarrier } from './ticketPanes.svelte';
 import {
   focusPane,
@@ -58,6 +59,7 @@ const PANE_RESIZE_PERSIST_DELAY_MS = 200;
 const MAX_RESTORED_PANES = 24;
 const MAX_PANE_ID_LENGTH = 64;
 const MAX_THREAD_ID_LENGTH = 256;
+const MAX_TICKET_ID_LENGTH = 256;
 // Cap for pre-v3 persisted flex ratios during migration.
 const MAX_LEGACY_PANE_RATIO = 100;
 const SAFE_PANE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -127,6 +129,27 @@ function companionPaneIdFor(sourcePaneId: string, kind: PersistedCompanionKind):
 function emptyLayout(): void {
   setPaneLayoutItems([]);
   resetPaneRegistry(null);
+}
+
+function boundedString(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length <= max;
+}
+
+/**
+ * Validate a ticket pane's saved ticket: its computer, connection and
+ * issue. Anything else answers null: the pane comes back with no ticket
+ * and says so (components/panes/TicketPane.svelte). A layout saved with
+ * the ticket's key, title, board and tracker (before they stopped being
+ * saved) reads the same; those are not kept.
+ */
+function parsePersistedTicket(value: unknown): PaneLayoutPersistedTicket | null {
+  if (!value || typeof value !== 'object') return null;
+  const { backend, connection, issue } = value as Record<string, unknown>;
+  // The home computer's key is the empty string.
+  if (!boundedString(backend, MAX_TICKET_ID_LENGTH)) return null;
+  if (!boundedString(connection, MAX_TICKET_ID_LENGTH) || connection.length === 0) return null;
+  if (!boundedString(issue, MAX_TICKET_ID_LENGTH) || issue.length === 0) return null;
+  return { backend, connection, issue };
 }
 
 function parsePersistedLayout(raw: unknown): PersistedPaneLayout | null {

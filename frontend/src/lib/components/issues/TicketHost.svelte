@@ -55,10 +55,10 @@
   import { openPullOnForge } from './ticketPullOnForge';
   import type TicketScreen from './TicketScreen.svelte';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
-  import type { OpenTicket, TicketPlacement, TicketPullRequestOpen, TicketSeed, TicketTrail } from '../../stores/issuesPane.svelte';
+  import type { TicketPlacement, TicketTrail } from '../../stores/issuesPane.svelte';
   import { stepPaneBack } from '../../stores/paneBackSteps';
   import { hasPaneFindProvider, paneFindRegionKey } from '../../stores/paneFind.svelte';
-  import { openTicketPane } from '../../stores/ticketPanes.svelte';
+  import { openTicketPane, type OpenTicket, type TicketPullRequestOpen, type TicketSeed } from '../../stores/ticketPanes.svelte';
   import { getTransportStatusFor } from '../../stores/transportStatus.svelte';
   import { isTransportOutage } from '../../transport/wsClient';
   import { forgeLabels } from '../../utils/forgeLabels';

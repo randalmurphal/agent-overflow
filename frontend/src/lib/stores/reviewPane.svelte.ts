@@ -45,7 +45,7 @@ import {
   type ReviewScope,
   type ReviewSubject,
 } from './reviewOpenIntent';
-import { addThreadRemovedObserver } from './threads.svelte';
+import { onThreadDrop } from './threads.svelte';
 import { peekGitStatus, peekGitStatusError } from './gitStatusStore.svelte';
 import { getTransportHelloFor, isTransportClassError } from './transportStatus.svelte';
 import { workspaceKeyForThread } from '../utils/workspaceKey';
@@ -198,7 +198,6 @@ import { buildPRLineIndex, type PRLineIndex } from '../utils/prLineIndex';
 import { lineCommentReason, lineCommentTarget, rangePROrphans, rangeSaveAnchor, rangeShownDrafts, type LineCommentTarget } from './reviewRangeComments';
 
 export type {
-  ConversationFeedItem,
   OpenReviewCompanionOpts,
   PinnedReviewPR,
   ReadIntent,
@@ -707,7 +706,7 @@ function installHeldPRObservers(): void {
   }));
   // A deleted or archived thread takes its hidden companions with it
   // (companionStash), with no live companion left to close.
-  store.lifetime.add(addThreadRemovedObserver((threadId) => {
+  store.lifetime.add(onThreadDrop('removed', (threadId) => {
     heldPRByRow.delete(threadId);
   }));
 }

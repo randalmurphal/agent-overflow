@@ -116,8 +116,7 @@ describe('threadGroups store', () => {
     });
 
     it('a delete frame clears the members it left behind', () => {
-      // The backend nulls group_id in SQLite and emits no thread rows, so a
-      // client that only saw the event must drop the membership itself.
+      // This client missed the full member rows sent before the delete.
       replaceAllThreads([
         { id: 't1', projectId: 'project-1', groupId: 'g1' } as Thread,
         { id: 't2', projectId: 'project-1', groupId: 'g2' } as Thread,

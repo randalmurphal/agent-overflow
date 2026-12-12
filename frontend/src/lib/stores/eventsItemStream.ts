@@ -4,7 +4,7 @@ import { noteCacheActivity } from '../utils/cacheActivity';
 import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadBackend, HOME_BACKEND } from '../transport/entityIndex';
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
-import { addThreadRemovedObserver } from './threads.svelte';
+import { onThreadDrop } from './threads.svelte';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 // Item-stream event batching: the provider:item_event ordered mutation
 // queue (upsert/delta/meta/patch actions sharing one wire channel), its
@@ -86,7 +86,7 @@ const cutRemovalObserverInstalled = store.value(() => false);
 function ensureCutRemovalObserver(): void {
   if (cutRemovalObserverInstalled.current) return;
   cutRemovalObserverInstalled.current = true;
-  store.lifetime.add(addThreadRemovedObserver((id) => {
+  store.lifetime.add(onThreadDrop('removed', (id) => {
     cuts.delete(id);
   }));
 }

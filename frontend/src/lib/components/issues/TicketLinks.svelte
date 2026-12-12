@@ -35,8 +35,7 @@
   import { markGroup, type Regroups } from '../../stores/statusMarkGroup';
   import TicketRefMenu from './TicketRefMenu.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
-  import type { TicketSeed } from '../../stores/issuesPane.svelte';
-  import { opensTicketPane } from '../../stores/ticketPanes.svelte';
+  import { opensTicketPane, type TicketSeed } from '../../stores/ticketPanes.svelte';
   import { linkGroups, webLinkRows } from '../../stores/trackerTicketModel';
   import { linkTarget, ticketWrite, unlinkTicket, type TicketWriteContext } from '../../stores/trackerTicketWrites.svelte';
   import { errString } from '../../utils/errors';

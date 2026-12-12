@@ -179,6 +179,17 @@ describe('the agent thread companion in the stash', () => {
     await vi.waitFor(() => expect(getPane('agent-thread-main')?.threadId).toBe(current.id));
   });
 
+  it('keeps a pane opened on a past thread on its normalized catalog row', async () => {
+    const past = makeThread({ id: 'past', pastAgentId: 'agent-ops', createdAt: 1 });
+    const current = makeThread({ id: 'current', agentId: 'agent-ops', createdAt: 2 });
+    replaceAllThreads([past]);
+    await openThreadInPane(past, 'main');
+
+    reconcileThreadRows([{ ...past, agentId: 'agent-ops', pastAgentId: undefined }, current]);
+    expect(getPane('main')?.thread).toMatchObject({ id: past.id, pastAgentId: 'agent-ops' });
+    expect(getPane('main')?.thread?.agentId).toBeUndefined();
+  });
+
   it('follows a handoff whose frames were lost, from the catalog naming the current thread', async () => {
     const past = makeThread({ id: 'assistant-1', title: 'Ops', agentId: 'agent-ops' });
     replaceAllThreads([SOURCE, OTHER, past]);

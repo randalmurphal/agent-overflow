@@ -3,7 +3,7 @@ import type { Thread } from '../types/models';
 import { followAssistantHandOffsInStash } from './companionStash';
 import { ingestPanes, moveAssistantPanes } from './panes.svelte';
 import { pendingLocalReadMarker } from './threadReadWrites';
-import { getThreadById, getThreadLiveActivityAt, getThreads, replaceAllThreads } from './threads.svelte';
+import { assistantCurrentThread, getThreadById, getThreadLiveActivityAt, replaceAllThreads } from './threads.svelte';
 
 /**
  * Merge a backend/wire thread row with newer local state. Read markers,
@@ -13,12 +13,8 @@ import { getThreadById, getThreadLiveActivityAt, getThreads, replaceAllThreads }
  * persist landed must not drag them backward. Explicit unread (0) still
  * wins. See mergeReadMarker.
  */
-export function mergeThreadRowWithLocal(
-  updated: Thread,
-  // Batch callers (reconcileThreadRows) pass a prebuilt id → Thread index
-  // so an n-row resync is O(n) instead of n linear getThreadById scans.
-  cachedThread: Thread | undefined = getThreadById(updated.id),
-): Thread {
+export function mergeThreadRowWithLocal(updated: Thread): Thread {
+  const cachedThread = getThreadById(updated.id);
   // The wire value is kept apart from the local ones: `lastReadAt` is the
   // one field where the two are not interchangeable, because explicit
   // unread is the SMALLEST value it takes. See mergeReadMarker.
@@ -58,28 +54,10 @@ export function mergeThreadRowWithLocal(
 }
 
 /**
- * Reconcile a thread row's read marker: the value the backend just sent
- * against the copies this page load is holding.
- *
- * Three rules, in order, and each one is a different question.
- *
- * 1. A read marker THIS page load is currently writing wins outright,
- *    value and all (`threadReadWrites.ts`). It is the newest thing that
- *    happened to the field and the backend has not answered for it yet,
- *    so no wire row can be later. This is the only rule that can return
- *    an explicit unread, and holding the claim is what earns it.
- * 2. Otherwise a wire 0 wins, because it IS the backend's answer and
- *    every local write has been settled by rule 1. Without this the
- *    field is forward-only and no client but the one that pressed the
- *    button ever sees a thread go unread.
- * 3. Otherwise the newest of everything defined. Local copies can lead
- *    the wire by a debounce interval, and a row snapshotted before the
- *    persist landed must not drag a read thread back to unread.
- *
- * Rule 3 used to be the whole function with "any 0 wins" bolted in front
- * of it, which made a cached 0 permanent: it was folded back into every
- * later merge and absorbed the timestamp another device's read
- * broadcast, for the life of the page.
+ * An in-flight local write wins, including an explicit unread (0).
+ * Once it settles, a wire 0 marks the thread unread on every client.
+ * Otherwise take the newest timestamp. A local read can lead its debounce
+ * write, but a cached 0 must never mask a later read from another client.
  */
 function mergeReadMarker(
   threadId: string,
@@ -131,10 +109,7 @@ function mergeLatestActivityAt(activityMarkers: Array<number | undefined>): numb
  * "Completed" pill stuck on a thread the user is viewing.
  */
 export function reconcileThreadRows(rows: Thread[]): void {
-  const cachedById = new Map(getThreads().map((thread) => [thread.id, thread]));
-  const merged = rows.map((row) => mergeThreadRowWithLocal(row, cachedById.get(row.id)));
-  replaceAllThreads(merged);
-  const mergedById = new Map(merged.map((thread) => [thread.id, thread]));
+  replaceAllThreads(rows.map(mergeThreadRowWithLocal));
   // A pane or hidden companion that recorded a thread as an assistant's
   // current thread, while the list as stored (one current thread per
   // assistant) names another, missed the handoff frame that would have
@@ -142,9 +117,8 @@ export function reconcileThreadRows(rows: Thread[]): void {
   // frame would have. Its own record decides, not the list's row, which the
   // successor's listed frame already marks past. One opened on a past
   // thread recorded it as past and stays.
-  const currentByAgent = new Map(getThreads().flatMap((thread) => (thread.agentId ? [[thread.agentId, thread] as const] : [])));
   const successorOf = (shown: Thread): Thread | undefined => {
-    const current = shown.agentId ? currentByAgent.get(shown.agentId) : undefined;
+    const current = shown.agentId ? assistantCurrentThread(shown.agentId) : undefined;
     return current && current.id !== shown.id ? current : undefined;
   };
   const handedOff = new Map<string, Thread>();
@@ -152,7 +126,7 @@ export function reconcileThreadRows(rows: Thread[]): void {
     if (!pane.threadId || !pane.thread) continue;
     const successor = successorOf(pane.thread);
     if (successor) handedOff.set(pane.threadId, successor);
-    const row = mergedById.get(pane.threadId);
+    const row = getThreadById(pane.threadId);
     if (row) pane.replaceThread(row);
   }
   followAssistantHandOffsInStash(successorOf);

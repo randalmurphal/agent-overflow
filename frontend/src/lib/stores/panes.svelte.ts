@@ -19,7 +19,7 @@ import {
   type PaneLayoutItem,
 } from './paneLayout.svelte';
 import { isToolKind, type ToolPaneKind } from '../types/toolPane';
-import { getThreadById, onThreadLiveStateDropped, replaceThread as replaceThreadInRegistry } from './threads.svelte';
+import { getThreadById, onThreadDrop, replaceThread as replaceThreadInRegistry } from './threads.svelte';
 import { carryUnsavedDraftOffDeletedThread } from './deletedDraftThread';
 import { threadReplyRow } from './threadRowFrames';
 import { setGitStatusPaneBridge } from './gitStatusStore.svelte';
@@ -1136,7 +1136,7 @@ onBackendDetached(({ threadIds, projectIds }) => {
 });
 
 const wiring = store.wiring((life) => {
-  life.add(onThreadLiveStateDropped(dropOpenThreadSignal));
+  life.add(onThreadDrop('live', dropOpenThreadSignal));
   life.add(onWatchedThreadsComposed(() => syncOpenThreads()));
   // Every open pane's thread is watched, foreground and background alike:
   // the registry is the whole membership question and nothing about where a

@@ -56,7 +56,7 @@
   import PullsProjectError from '../pulls/PullsProjectError.svelte';
   import { forgeFailureFrom, forgeReadFailureCause, rateLimitRetryMessage, type ForgeFailure } from '../../utils/forgeFailure';
   import { prRefFromWire } from '../../utils/prReference';
-  import type { TicketPullRequestOpen } from '../../stores/issuesPane.svelte';
+  import type { TicketPullRequestOpen } from '../../stores/ticketPanes.svelte';
   import { openPullOnForge } from './ticketPullOnForge';
 
   interface Props {

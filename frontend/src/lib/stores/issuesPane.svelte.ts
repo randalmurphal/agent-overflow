@@ -60,8 +60,6 @@ import type { CapturedError } from './errorReports.svelte';
 import type { BoardChoice } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import { createStore } from '../utils/store.svelte';
 
-export type { OpenTicket, TicketPullRequestOpen, TicketSeed };
-
 const store = createStore();
 
 /** A card field the Display menu turns on and off. Title always shows. */

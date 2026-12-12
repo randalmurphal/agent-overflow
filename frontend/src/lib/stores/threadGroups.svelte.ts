@@ -141,11 +141,10 @@ export function upsertThreadGroup(group: ThreadGroup): void {
 }
 
 /**
- * The group was deleted: drop its row and its members' membership from its
- * computer's catalogs, then forget which computer owned it. The delete
- * emits no thread rows (SQLite nulls group_id itself), so the membership
- * is cleared here for the caller and for a client that only saw the frame.
- * Forgetting comes last so both reach the owner's catalogs.
+ * The backend unpins members and makes them standalone in the delete
+ * transaction, then broadcasts each full row before the group deletion.
+ * Apply the same change locally for the caller, missed rows and draft
+ * placeholders. Forget the owner last so both catalogs reach it.
  */
 export function deleteThreadGroupLocal(id: string): void {
   if (!id) return;

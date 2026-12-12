@@ -1343,8 +1343,8 @@ function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[]
   return cycles;
 }
 
-// The remaining store cycle runs through the pane registry, the thread
-// facade and its draft and companion surfaces. Count every import form.
+// Check store cycles over every import form. The remaining cycle runs
+// through the pane registry, the thread facade and its draft and companions.
 // A module that joins a cycle fails, and so does a listed module that left.
 const STORE_CYCLE_MEMBERS: readonly string[] = [
   'lib/stores/agentPane.svelte.ts',

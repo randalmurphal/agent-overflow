@@ -22,7 +22,9 @@ import {
   updateProjectLocal,
 } from './projects.svelte';
 import {
+  assistantCurrentThread,
   clearThreadGroupMembership,
+  getThreadById,
   getThreads,
   prependThread,
   removeThread,
@@ -72,6 +74,35 @@ afterEach(() => {
 });
 
 describe('a thread catalog read', () => {
+  it('keeps the listed assistant current when a stale read lands before the predecessor leaves', async () => {
+    const previous = makeThread({ id: 'previous', agentId: 'agent' });
+    const successor = makeThread({ id: 'successor', agentId: 'agent' });
+    noteThread(previous.id, HOME_BACKEND);
+    noteThread(successor.id, HOME_BACKEND);
+    prependThread(previous);
+    const list = deferred<Thread[]>();
+    setBindingMock('ListThreads', () => list.promise);
+    const boot = loadSidebarCatalogs();
+    expect(openCatalogReadsForTest(HOME_BACKEND, 'threads')).toBe(1);
+
+    applyThreadUpdated({ action: 'listed', thread: successor });
+    expect(assistantCurrentThread('agent')?.id).toBe(successor.id);
+    expect(getThreadById(previous.id)?.pastAgentId).toBe('agent');
+
+    list.resolve([previous]);
+    await boot;
+    expect(assistantCurrentThread('agent')?.id).toBe(successor.id);
+    expect(getThreadById(previous.id)?.pastAgentId).toBe('agent');
+
+    applyThreadUpdated({
+      action: 'unlisted',
+      thread: { ...previous, agentId: undefined, pastAgentId: 'agent', archived: true },
+      handOffTo: successor.id,
+    });
+    expect(getThreadById(previous.id)).toBeUndefined();
+    expect(assistantCurrentThread('agent')?.id).toBe(successor.id);
+  });
+
   it('loads with a pushed row that landed while it was out', async () => {
     const list = deferred<Thread[]>();
     setBindingMock('ListThreads', () => list.promise);
