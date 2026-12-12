@@ -60,7 +60,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	}
 	var home provider.Home
 	if providerHasThreadHome(thread.Provider) {
-		if home, err = a.threadHome(thread.ID, thread.Provider); err != nil {
+		if home, err = a.threadHome(thread); err != nil {
 			return completed, err
 		}
 	}

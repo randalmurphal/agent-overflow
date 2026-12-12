@@ -307,7 +307,12 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 
 	for name, launch := range map[string]func(workDir string) int{
 		"interactive TUI": tuiDays,
-		"MCP sign-in":     func(workDir string) int { return resolve(mcpSignIn, workDir) },
+		"MCP sign-in": func(workDir string) int {
+			if mcpSignIn == nil {
+				return 0
+			}
+			return mcpSignIn(testHome(t, app), workDir).CleanupPeriodDays()
+		},
 		"text generation": func(workDir string) int {
 			return resolve(textgenPreferred.ClaudeRetention, workDir)
 		},

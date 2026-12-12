@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,35 +25,37 @@ func (a *App) importCodexGeneratedImage(threadID, savedPath string) (triage.Gene
 		return triage.GeneratedImage{}, errors.New("attachment store is not available")
 	}
 	now := time.Now().UnixMilli()
-	if a.store != nil {
-		if providerName, workspacePath, err := a.store.GetThreadProviderWorkspace(threadID); err == nil && providerName == string(provider.Agy) {
-			var allowedDirs []string
-			if appDataDir := strings.TrimSpace(a.agyAppDataDir()); appDataDir != "" {
-				allowedDirs = append(allowedDirs, filepath.Join(appDataDir, "brain"))
-			}
-			if ws := strings.TrimSpace(workspacePath); ws != "" {
-				allowedDirs = append(allowedDirs, ws)
-			}
-			if len(allowedDirs) == 0 {
-				return triage.GeneratedImage{}, errors.New("antigravity generated-image root is not available")
-			}
-			var lastErr error
-			for _, dir := range allowedDirs {
-				record, importErr := a.attachments.ImportImageFromDir(threadID, dir, savedPath, now)
-				if importErr == nil {
-					return triage.GeneratedImage{
-						AttachmentID: record.ID,
-						Filename:     record.Filename,
-						MimeType:     record.MimeType,
-						Size:         record.Size,
-					}, nil
-				}
-				lastErr = importErr
-			}
-			return triage.GeneratedImage{}, lastErr
-		}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return triage.GeneratedImage{}, fmt.Errorf("read thread %s for its generated image: %w", threadID, err)
 	}
-	home, err := a.threadHome(threadID, string(provider.Codex))
+	if thread.Provider == string(provider.Agy) {
+		var allowedDirs []string
+		if appDataDir := strings.TrimSpace(a.agyAppDataDir()); appDataDir != "" {
+			allowedDirs = append(allowedDirs, filepath.Join(appDataDir, "brain"))
+		}
+		if ws := strings.TrimSpace(thread.WorkspacePath); ws != "" {
+			allowedDirs = append(allowedDirs, ws)
+		}
+		if len(allowedDirs) == 0 {
+			return triage.GeneratedImage{}, errors.New("antigravity generated-image root is not available")
+		}
+		var lastErr error
+		for _, dir := range allowedDirs {
+			record, importErr := a.attachments.ImportImageFromDir(threadID, dir, savedPath, now)
+			if importErr == nil {
+				return triage.GeneratedImage{
+					AttachmentID: record.ID,
+					Filename:     record.Filename,
+					MimeType:     record.MimeType,
+					Size:         record.Size,
+				}, nil
+			}
+			lastErr = importErr
+		}
+		return triage.GeneratedImage{}, lastErr
+	}
+	home, err := a.threadHome(thread)
 	if err != nil {
 		return triage.GeneratedImage{}, err
 	}

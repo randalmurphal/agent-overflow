@@ -46,7 +46,7 @@ func TestClaudeWorkspaceAuthCarriesTheMainHome(t *testing.T) {
 		Reaper:          procutiltest.Reaper(),
 		MainHome:        func() (provider.Home, error) { return home, nil },
 		ProviderBinary:  func(string) string { return filepath.Join(t.TempDir(), "must-not-spawn") },
-		ClaudeRetention: func(string) claude.Retention { return claude.UserHomeRetention(0) },
+		ClaudeRetention: func(provider.Home, string) claude.Retention { return claude.UserHomeRetention(0) },
 	})
 	_, err = service.startWorkspaceMCPAuth(t.Context(), string(provider.Claude), t.TempDir(), "server")
 	if !errors.Is(err, fs.ErrNotExist) {

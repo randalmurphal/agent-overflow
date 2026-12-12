@@ -239,7 +239,7 @@ func (a *App) startSessionNow(threadID string) error {
 	// gets none.
 	var home provider.Home
 	if providerHasThreadHome(t.Provider) {
-		if home, err = a.threadHome(t.ID, t.Provider); err != nil {
+		if home, err = a.threadHome(t); err != nil {
 			return fmt.Errorf("start session: %w", err)
 		}
 	}
@@ -718,7 +718,7 @@ func (a *App) spawnProviderSession(
 		}
 		cfg.AccessDirs = mem.Dirs
 		applyClaudeSessionAxes(&cfg, appSettings.ClaudeSessionAxesForProvider(t.Provider))
-		cfg.Retention = a.claudeRetentionIn(home, cfg.WorkDir)
+		cfg.Retention = a.claudeRetention(home, cfg.WorkDir)
 		// The peer-visible name rides the Config rather than the options
 		// bundle on purpose: it is live-changeable through `/rename`, so
 		// letting the reconciler see it would queue a restart every time a
@@ -1042,7 +1042,7 @@ func (a *App) claudeTUISessionConfig(
 	}
 	cfg.AccessDirs = mem.Dirs
 	cfg.MCPServers, cfg.AllowedTools = claudeTUIMCPServers(mcpServers)
-	cfg.Retention = a.claudeRetentionIn(home, cfg.WorkDir)
+	cfg.Retention = a.claudeRetention(home, cfg.WorkDir)
 	cfg.Upstream = a.claudetuiUpstream()
 	cfg.EventLogger = a.logger
 	cfg.Reaper = a.groupReaper("claude terminal session")

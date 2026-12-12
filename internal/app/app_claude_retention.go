@@ -59,21 +59,24 @@ func claudeTranscriptRetention(home provider.Home, retention settings.RetentionS
 	return state
 }
 
-// claudeRetention is the answer a Claude launch against the main home gives
-// the transcript sweep, for a process started now in workDir.
-func (a *App) claudeRetention(workDir string) claude.Retention {
-	home, err := a.canonicalHome()
-	if err != nil {
-		a.noteClaudeRetentionProblem(workDir, err.Error())
-		return claude.UserHomeRetention(0)
-	}
-	return a.claudeRetentionIn(home, workDir)
+// claudeRetention is the answer a Claude launch against home gives the
+// transcript sweep, for a process started now in workDir.
+func (a *App) claudeRetention(home provider.Home, workDir string) claude.Retention {
+	return claude.UserHomeRetention(a.claudeCleanupPeriodDays(home, workDir))
 }
 
-// claudeRetentionIn is the answer a Claude launch against home gives the
-// transcript sweep, for a process started now in workDir.
-func (a *App) claudeRetentionIn(home provider.Home, workDir string) claude.Retention {
-	return claude.UserHomeRetention(a.claudeCleanupPeriodDays(home, workDir))
+// claudeRetentionUnder is claudeRetention for launches that are not a
+// thread's session, under the home resolve returns at each launch. A launch
+// whose home does not resolve carries no cleanup override.
+func (a *App) claudeRetentionUnder(resolve func() (provider.Home, error)) func(workDir string) claude.Retention {
+	return func(workDir string) claude.Retention {
+		home, err := resolve()
+		if err != nil {
+			a.noteClaudeRetentionProblem(workDir, err.Error())
+			return claude.UserHomeRetention(0)
+		}
+		return a.claudeRetention(home, workDir)
+	}
 }
 
 // claudeCleanupPeriodDays is the `cleanupPeriodDays` a Claude process started

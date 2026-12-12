@@ -42,6 +42,9 @@ const (
 	// homeKindCanonicalHome is a reference to App.canonicalHome, the main
 	// provider home, in internal/app.
 	homeKindCanonicalHome = "App.canonicalHome"
+	// homeKindUserHome is a reference to App.userHome, the user's home as
+	// the boot spells it, in internal/app.
+	homeKindUserHome = "App.userHome"
 	// homeKindNewHome is a reference to provider.CanonicalHome, the one
 	// constructor of a provider.Home, in production code.
 	homeKindNewHome = "provider.CanonicalHome"
@@ -50,17 +53,23 @@ const (
 // homeEnvKinds maps each environment variable that names a home to the
 // kind a read of it counts as, in a scan root. A read names the variable by
 // a string literal or by its provider.ReservedEnv's Name().
+//
+// HomeIsNotReadFromTheEnvironment (raw_file_writes_test.go) owns a read of
+// HOME by its literal name, everywhere; this check owns HOME read through
+// provider.HomeEnv and the other variables below, in the scan roots, so the
+// two never count one read twice.
 var homeEnvKinds = map[string]string{
-	"HOME":              "env HOME",
 	"USERPROFILE":       "env USERPROFILE",
 	"CLAUDE_CONFIG_DIR": "env CLAUDE_CONFIG_DIR",
 	"CODEX_HOME":        "env CODEX_HOME",
+	// The literal HOME is HomeIsNotReadFromTheEnvironment's.
+	"HOME by reserved name": "env HOME",
 }
 
 // homeReservedEnvs maps each provider.ReservedEnv that names a home to its
 // variable.
 var homeReservedEnvs = map[string]string{
-	"HomeEnv":            "HOME",
+	"HomeEnv":            "HOME by reserved name",
 	"ClaudeConfigDirEnv": "CLAUDE_CONFIG_DIR",
 	"CodexHomeEnv":       "CODEX_HOME",
 }
@@ -83,9 +92,10 @@ var providerHomeSites = map[providerHomeSite]struct {
 	count  int
 	reason string
 }{
-	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHomeDir}: {1, "the seam: the main home is the OS home unless the boot pins one"},
-	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:     {1, "the seam: the one place a production provider.Home is built"},
-	{"internal/app/app_provider_home.go", "App.threadHome", homeKindCanonicalHome}:  {1, "the seam: every thread's home is the main home"},
+	{"internal/app/app_provider_home.go", "App.userHome", homeKindUserHomeDir}:     {1, "the seam: the user's home is the OS home unless the boot pins one"},
+	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHome}:   {1, "the seam: the main home is the user's home, made absolute"},
+	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:    {1, "the seam: the one place a production provider.Home is built"},
+	{"internal/app/app_provider_home.go", "App.threadHome", homeKindCanonicalHome}: {1, "the seam: every thread's home is the main home"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
 	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +
@@ -98,13 +108,19 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/app/app_session_import.go", "App.sessionImportDeps", homeKindCanonicalHome}:      {1, "the external session import scan lists the main home's transcripts"},
 	{"internal/app/app_mcp_bindings.go", "App.mcpDeps", homeKindCanonicalHome}:                  {1, "MCP servers are global provider settings, read and written in the main home"},
 	{"internal/app/app_memory_settings.go", "App.GetNativeMemoryStatus", homeKindCanonicalHome}: {1, "native memory status reads the global provider settings files"},
-	{"internal/app/app_claude_retention.go", "App.claudeRetention", homeKindCanonicalHome}: {1, "launches that are not a thread's session (probes, updates, text generation, " +
-		"MCP sign-in) keep their transcripts under the main home"},
+	{"internal/app/app_provider_account_adapters.go", "newProviderAccountManager", homeKindCanonicalHome}: {1, "the account manager's probes " +
+		"keep their Claude transcripts under the main home"},
+	{"internal/app/app_provider_update.go", "App.providerUpdateService", homeKindCanonicalHome}: {1, "a provider CLI update keeps its Claude transcripts " +
+		"under the main home"},
+	{"internal/app/app_text_generation.go", "App.resolveTextGenerationConfig", homeKindCanonicalHome}: {1, "a text generation run is not a thread's " +
+		"session and keeps its Claude transcripts under the main home"},
+	{"internal/app/app_text_generation.go", "App.resolveTextGenerationConfigFor", homeKindCanonicalHome}: {1, "a text generation run is not a thread's " +
+		"session and keeps its Claude transcripts under the main home"},
 	{"internal/app/app_claude_retention.go", "App.GetClaudeTranscriptRetention", homeKindCanonicalHome}: {1, "the storage settings page reports the main home's settings file"},
 	{"internal/app/app_provider_services.go", "App.providerLifecycleService", homeKindCanonicalHome}:    {1, "the Claude rate-limit probe reads the account pool's credential in the main home"},
 	{"internal/app/app_agy_pool.go", "App.agyAppDataDir", homeKindCanonicalHome}:                        {1, "Antigravity is single-account and keeps its data in the main home"},
-	{"internal/app/app_memory.go", "App.memoryPlan", homeKindCanonicalHome}: {1, "Agent Overflow's own memory keys a project by its path from the user's home, " +
-		"not a provider path"},
+	{"internal/app/app_memory.go", "App.projectMemoryDir", homeKindUserHome}: {1, "Agent Overflow's own memory keys a project by its path from the user's home " +
+		"as the boot spells it, not a provider path"},
 	{"internal/app/app_thread_transfer_install.go", "App.transferInstallRoots", homeKindCanonicalHome}: {1, "the roots of the providers other than the thread's fence the " +
 		"main home's data directories"},
 }
@@ -114,7 +130,10 @@ var providerHomeSites = map[providerHomeSite]struct {
 //   - in production code, each reference in providerHomeSites is counted
 //     by file, enclosing function and kind, and held to its entry;
 //   - no production file imports internal/provider/providertest, whose
-//     Home is the home tests hand to provider launches.
+//     Home is the home tests hand to provider launches; the test-support
+//     packages that may are listed in providerHomeTestSupport;
+//   - no file in a scan root dot-imports os, internal/provider or
+//     providertest, which would hide its references from the count.
 //
 // An isolated boot with AO_HARNESS_KEEP_HOME keeps the real HOME for
 // provider child processes while the backend resolves its provider homes
@@ -136,9 +155,10 @@ func providerHomeSeamCheck() goFileCheck {
 
 // providerHomeSeam is what providerHomeSeamCheck has seen of the tree.
 type providerHomeSeam struct {
-	found     map[providerHomeSite][]int
-	sources   map[string]int
-	offenders []string
+	found      map[providerHomeSite][]int
+	sources    map[string]int
+	offenders  []string
+	dotImports []string
 }
 
 func newProviderHomeSeam() *providerHomeSeam {
@@ -156,6 +176,11 @@ func (s *providerHomeSeam) visit(fset *token.FileSet, rel string, file *ast.File
 	}
 	for _, use := range providerTestImports(fset, file) {
 		s.offenders = append(s.offenders, rel+": "+use)
+	}
+	if slices.ContainsFunc(providerHomeSeamScanRoots, func(root string) bool { return strings.HasPrefix(rel, root) }) {
+		for _, use := range restrictedDotImports(fset, file) {
+			s.dotImports = append(s.dotImports, rel+": "+use)
+		}
 	}
 	for key, sites := range providerHomeRefs(rel, file) {
 		key.file = rel
@@ -178,6 +203,11 @@ func (s *providerHomeSeam) problems() []string {
 			strings.Join(s.offenders, "\n  ")+"\n"+
 			"providertest.Home is the home tests hand to provider launches; production code takes "+
 			"the operation's home (App.threadHome) or the home its caller hands it")
+	}
+	if len(s.dotImports) > 0 {
+		out = append(out, "files that build provider paths dot-import a package whose home "+
+			"resolution this check counts:\n  "+strings.Join(s.dotImports, "\n  ")+"\n"+
+			"import os and internal/provider by name, so each reference is seen")
 	}
 	for site, lines := range s.found {
 		allowed, ok := providerHomeSites[site]
@@ -206,16 +236,36 @@ func (s *providerHomeSeam) problems() []string {
 	return out
 }
 
+// providerHomeTestSupport are the test-support packages that may use the
+// provider test helper and build a provider.Home of their own: the helper
+// itself, the session-capable fixtures, and the shared test utilities.
+var providerHomeTestSupport = []string{
+	"internal/provider/providertest/",
+	"internal/kerneltest/",
+	"internal/testutil/",
+}
+
 // isProductionGoFile reports whether rel is compiled into a production
-// binary's packages: not a test file, not test data, and not a test-support
-// package (internal/testutil, or a package named for the tests it serves,
-// such as providertest or kerneltest).
+// binary's packages: not a test file, not test data, and not in a package
+// of providerHomeTestSupport.
 func isProductionGoFile(rel string) bool {
-	if strings.HasSuffix(rel, "_test.go") || strings.Contains(rel, "/testdata/") ||
-		strings.HasPrefix(rel, "internal/testutil/") {
+	if strings.HasSuffix(rel, "_test.go") || strings.Contains(rel, "/testdata/") {
 		return false
 	}
-	return !strings.HasSuffix(path.Base(path.Dir(rel)), "test")
+	return !slices.ContainsFunc(providerHomeTestSupport, func(owner string) bool { return strings.HasPrefix(rel, owner) })
+}
+
+// restrictedDotImports describes each dot import of a package whose
+// references providerHomeRefs counts, which would hide them.
+func restrictedDotImports(fset *token.FileSet, file *ast.File) []string {
+	var found []string
+	for _, spec := range file.Imports {
+		p, local := importName(spec)
+		if local == "." && (p == "os" || p == providerPkgPath || p == providerTestPkgPath) {
+			found = append(found, "dot-imports "+p+" at line "+strconv.Itoa(fset.Position(spec.Pos()).Line))
+		}
+	}
+	return found
 }
 
 // providerTestImports describes each import of the provider test helper.
@@ -309,6 +359,8 @@ func providerHomeRefs(rel string, file *ast.File) map[providerHomeSite][]token.P
 					add(homeKindNewHome, n.Pos())
 				case inApp && n.Sel.Name == "canonicalHome":
 					add(homeKindCanonicalHome, n.Pos())
+				case inApp && n.Sel.Name == "userHome":
+					add(homeKindUserHome, n.Pos())
 				}
 			case *ast.Ident:
 				if inProvider && n.Name == "CanonicalHome" {
@@ -376,6 +428,12 @@ func TestProviderHomeRefs(t *testing.T) {
 		{"user profile", "internal/app/a.go",
 			`package app; import "os"; func f() string { return os.Getenv("USERPROFILE") }`,
 			[]string{"f|env USERPROFILE"}},
+		{"HOME by its literal name, which the environment check owns", "internal/app/a.go",
+			`package app; import "os"; func f() string { return os.Getenv("HOME") }`,
+			nil},
+		{"user home spelling", "internal/app/a.go",
+			`package app; type App struct{}; func (a *App) userHome() {}; func (a *App) f() { a.userHome() }`,
+			[]string{"App.f|App.userHome"}},
 		{"another variable", "internal/app/a.go",
 			`package app; import "os"; func f() string { return os.Getenv("PATH") }`,
 			nil},
@@ -455,6 +513,15 @@ func TestProviderHomeSeamCheckFailsOnGrowth(t *testing.T) {
 		{"the provider test helper in production",
 			map[string]string{"internal/app/b.go": "package app\nimport \"agent-overflow/internal/provider/providertest\"\nvar h = providertest.Home()\n"},
 			"production files import the provider test helper"},
+		{"the provider test helper in a package named for tests but not listed",
+			map[string]string{"internal/sometest/b.go": "package sometest\nimport \"agent-overflow/internal/provider/providertest\"\nvar h = providertest.Home()\n"},
+			"internal/sometest/b.go: imports"},
+		{"a dot import of os where provider paths are built",
+			map[string]string{"internal/mcpapp/b.go": "package mcpapp\nimport . \"os\"\nvar h, _ = UserHomeDir()\n"},
+			"internal/mcpapp/b.go: dot-imports os"},
+		{"a dot import of the provider package where provider paths are built",
+			map[string]string{"internal/app/b.go": "package app\nimport . \"agent-overflow/internal/provider\"\nvar h, _ = CanonicalHome(\"/x\")\n"},
+			"internal/app/b.go: dot-imports agent-overflow/internal/provider"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

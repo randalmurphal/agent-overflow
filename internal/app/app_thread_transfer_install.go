@@ -265,29 +265,43 @@ func (a *App) transferInstallRoots(thread store.Thread) (map[string]string, erro
 	if err != nil {
 		return nil, err
 	}
-	claudeHome, codexHome := mainHome, mainHome
-	switch provider.CapabilitiesForProvider(thread.Provider).ThreadHome {
-	case provider.NoThreadHome:
-	case provider.ClaudeThreadHome:
-		claudeHome, err = a.threadHome(thread.ID, thread.Provider)
-	case provider.CodexThreadHome:
-		codexHome, err = a.threadHome(thread.ID, thread.Provider)
+	var ownHome provider.Home
+	if providerHasThreadHome(thread.Provider) {
+		if ownHome, err = a.threadHome(thread); err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	roots := map[string]string{
-		"claude":      claudeProjectsDir(claudeHome),
-		"codex":       codexHomeDir(codexHome),
-		"agy":         a.agyAppDataDir(),
-		"attachments": a.attachments.Root(),
-	}
+	roots := transferProviderRoots(mainHome, ownHome, thread.Provider)
+	roots["agy"] = a.agyAppDataDir()
+	roots["attachments"] = a.attachments.Root()
 	for _, root := range roots {
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			return nil, err
 		}
 	}
 	return roots, nil
+}
+
+// transferProviderRoots are the Claude and Codex install roots of a thread
+// of providerName: its own provider's root under ownHome, the other one
+// under mainHome. A thread whose provider has no thread homes passes a zero
+// ownHome and takes both from mainHome. The thread's own root follows where
+// its provider keeps transcripts: the Claude projects directory, or else the
+// Codex home.
+func transferProviderRoots(mainHome, ownHome provider.Home, providerName string) map[string]string {
+	claudeHome, codexHome := mainHome, mainHome
+	if !ownHome.IsZero() {
+		switch provider.CapabilitiesForProvider(providerName).ResumeTranscript {
+		case provider.ClaudeProjectsTranscript:
+			claudeHome = ownHome
+		case provider.NoResumeTranscript:
+			codexHome = ownHome
+		}
+	}
+	return map[string]string{
+		"claude": claudeProjectsDir(claudeHome),
+		"codex":  codexHomeDir(codexHome),
+	}
 }
 
 func transferInstallTargets(manifest transferManifest, target store.Thread, files []transferfiles.File, roots map[string]string) ([]transferfiles.InstallTarget, error) {
