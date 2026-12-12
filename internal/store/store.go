@@ -681,13 +681,13 @@ type Thread struct {
 	// and is treated as read by the UI so pre-migration rows don't all show
 	// as unread on first launch. Set by MarkThreadRead and MarkThreadsRead
 	// (the client marks a thread read once the person can see it), by a
-	// delivered spawn answer (MarkThreadReadThrough) and a quiet tick turn
+	// delivered spawn answer (MarkThreadReadThrough) and a quiet posts turn
 	// (KeepThreadReadPast), and stamped to zero by MarkThreadUnread.
 	LastReadAt *int64 `json:"lastReadAt,omitempty"`
-	// Attention is the flag the thread's agent raised for the user
-	// (SetThreadAttention), nil when it raised none. It is pending while
-	// LastReadAt is before its At, as an unread completion is, so a read
-	// of the thread clears it.
+	// Attention is the flag raised for the user (a post's needs, InsertPost,
+	// or SetThreadAttentionIfNonePending), nil when none is raised. It is
+	// pending while LastReadAt is before its At, as an unread completion is,
+	// so a read of the thread clears it.
 	Attention *ThreadAttention `json:"attention,omitempty"`
 	// PinnedAt is the Unix-ms timestamp of when the user pinned the
 	// thread. NULL (nil) = unpinned. Pinned threads sort into two manual
@@ -1034,8 +1034,8 @@ const (
 	AttentionProblem  = "problem"
 )
 
-// AttentionKinds are the kinds an agent can flag, in the order the
-// thread_attention tool lists them.
+// AttentionKinds are the kinds an agent can flag, in the order a post's
+// needs lists them.
 func AttentionKinds() []string {
 	return []string{AttentionDecision, AttentionReview, AttentionProblem}
 }

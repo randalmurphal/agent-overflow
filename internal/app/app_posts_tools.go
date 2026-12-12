@@ -63,17 +63,24 @@ func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, cal
 	if err := postRefusal(result.Refusal, postNothing); err != nil {
 		return err
 	}
-	t.app.announceThreadIfChanged(triage.ThreadActionFull, caller.ThreadID, result.FlagChanged)
+	t.app.sayPostFlag(caller.ThreadID, result)
+	return nil
+}
+
+// sayPostFlag announces what a written post did to threadID's flag and
+// says it: a raise moves the thread up the sidebar and notifies at once,
+// and a lower takes back what the raise said.
+func (a *App) sayPostFlag(threadID string, result triage.PostResult) {
+	a.announceThreadIfChanged(triage.ThreadActionFull, threadID, result.FlagChanged)
 	switch {
 	case !result.FlagChanged:
 	case result.Thread.Attention != nil:
-		t.app.queueNotification(func() (notify.Notification, bool) {
-			return notify.MapAttentionRaised(notify.AttentionRaised{Thread: t.app.notificationThreadRef(caller.ThreadID)})
+		a.queueNotification(func() (notify.Notification, bool) {
+			return notify.MapAttentionRaised(notify.AttentionRaised{Thread: a.notificationThreadRef(threadID)})
 		})
 	default:
-		t.app.withdrawAttention(caller.ThreadID)
+		a.withdrawAttention(threadID)
 	}
-	return nil
 }
 
 // EndTurnQuiet ends the caller's open posts turn showing nothing.

@@ -574,13 +574,13 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
     },
   },
   thread_remind: { label: 'remind', what: (input) => remindWhat(input) },
+  // Retired (RETIRED_THREAD_TOOL_NAMES): their calls stay in history.
   thread_attention: {
     label: 'flag',
     what: (input) => (str(input, 'kind') === 'none'
       ? 'lowered'
       : [str(input, 'kind'), firstLine(input, 'reason')].filter(Boolean).join(' · ')),
   },
-  // Retired (RETIRED_THREAD_TOOL_NAMES): its calls stay in history.
   thread_loop: { label: 'loop', what: (input) => wakeWhat(input) },
   thread_watch: { label: 'watch', what: (input) => wakeWhat(input) },
   thread_new_assistant: { label: 'create', what: (input) => str(input, 'name') },

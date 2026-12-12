@@ -15,6 +15,8 @@ import (
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
+
+	"github.com/google/uuid"
 )
 
 const attentionReason = "Pick the release date before Friday"
@@ -25,13 +27,27 @@ func quietTurnCompleted(a *App, quiet bool) func() {
 	}
 }
 
-// raiseFlag raises the mapping thread's flag through the tool, as its agent
+// raiseFlag raises the mapping thread's flag with a post, as its agent
 // does.
 func raiseFlag(t *testing.T, a *App, kind string) {
 	t.Helper()
-	if _, err := a.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: mappingThreadID}, threadtools.AttentionCall{Kind: kind, Reason: attentionReason}); err != nil {
-		t.Fatalf("raise: %v", err)
+	postFlag(t, a, mappingThreadID, 0, store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
+}
+
+// postFlag writes a post with attention into threadID's turn turn, as a
+// posts session's thread_post writes one (triage.Router.PublishPost), and
+// says what it did to the flag as Post does.
+func postFlag(t *testing.T, a *App, threadID string, turn int, attention store.PostAttention) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	_, thread, changed, err := a.store.InsertPost(store.Item{
+		ID: "post:" + uuid.NewString(), ThreadID: threadID, TurnIndex: turn, Kind: "assistant_text", Role: "assistant",
+		Status: "completed", Summary: attentionReason, Posts: store.PostsPost, CreatedAt: now, UpdatedAt: now,
+	}, attention)
+	if err != nil {
+		t.Fatalf("post: %v", err)
 	}
+	a.sayPostFlag(threadID, triage.PostResult{Thread: thread, FlagChanged: changed})
 }
 
 // A raised flag is said when raised, under its own id, as the flag's kind
@@ -198,12 +214,16 @@ func TestAWithdrawalLeavesAPendingFlagsCard(t *testing.T) {
 	t.Parallel()
 	h := newTickTurnHarness(t, "flag-withdraw-pending")
 	n := h.expectSends(0, "retract thread:"+h.thread)
-	if _, _, err := h.app.store.SetThreadAttention(h.thread, store.AttentionReview, attentionReason, time.Now().UnixMilli()); err != nil {
+	if _, _, err := h.app.store.SetThreadAttentionIfNonePending(h.thread, store.AttentionReview, attentionReason, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	h.app.withdrawAttention(h.thread)
 	n = h.expectSends(n)
-	if _, _, err := h.app.store.ClearThreadAttention(h.thread); err != nil {
+	now := time.Now().UnixMilli()
+	if _, _, _, err := h.app.store.InsertPost(store.Item{
+		ID: "post:lower", ThreadID: h.thread, Kind: "assistant_text", Role: "assistant",
+		Status: "completed", Summary: "Done.", Posts: store.PostsPost, CreatedAt: now, UpdatedAt: now,
+	}, store.PostAttention{Lower: true}); err != nil {
 		t.Fatal(err)
 	}
 	h.app.withdrawAttention(h.thread)
@@ -272,9 +292,9 @@ func TestAShownReadWithdrawsOnlyAFlagItShowed(t *testing.T) {
 	h.expectSends(n, "retract attention:"+h.thread)
 }
 
-// thread_attention raises the caller's flag and moves the thread up the
-// sidebar in one write.
-func TestFlagAttentionRaisesTheCallersFlag(t *testing.T) {
+// A post whose needs flags the thread raises the flag and moves the thread
+// up the sidebar in one write, and says so on thread:updated.
+func TestAFlaggedPostRaisesTheFlagAndMovesTheThreadUp(t *testing.T) {
 	t.Parallel()
 	app, _ := newNotificationMappingApp(t)
 	before, err := app.store.GetThread(mappingThreadID)
@@ -283,10 +303,7 @@ func TestFlagAttentionRaisesTheCallersFlag(t *testing.T) {
 	}
 	frames := captureOrderedEmissions(app, string(eventchan.ThreadUpdated))
 
-	ack, err := app.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: mappingThreadID}, threadtools.AttentionCall{Kind: threadtools.AttentionReview, Reason: attentionReason})
-	if err != nil || ack.Kind != threadtools.AttentionReview || ack.Reason != attentionReason {
-		t.Fatalf("raise = %+v, %v", ack, err)
-	}
+	raiseFlag(t, app, store.AttentionReview)
 	row, err := app.store.GetThread(mappingThreadID)
 	if err != nil {
 		t.Fatal(err)
@@ -306,19 +323,16 @@ func TestFlagAttentionRaisesTheCallersFlag(t *testing.T) {
 	if !announced {
 		t.Error("no thread:updated frame carried the flag")
 	}
-	if _, err := app.threadTools().FlagAttention(threadtools.WithForwarded(context.Background()), threadtools.Caller{ThreadID: mappingThreadID}, threadtools.AttentionCall{Kind: threadtools.AttentionReview, Reason: "r"}); err == nil {
-		t.Error("a forwarded flag was accepted")
-	}
 }
 
-// The attention kinds are one set in the store, the tool and the
-// notification: each tool kind is one the store accepts, and each has a
+// The attention kinds are one set in the store, a post's needs and the
+// notification: each needs kind is one the store accepts, and each has a
 // phrase of its own when raised.
-func TestAttentionKindsAgreeAcrossTheStoreToolAndNotification(t *testing.T) {
+func TestAttentionKindsAgreeAcrossTheStorePostsAndNotification(t *testing.T) {
 	t.Parallel()
-	tool := []string{threadtools.AttentionDecision, threadtools.AttentionReview, threadtools.AttentionProblem}
-	if !slices.Equal(tool, store.AttentionKinds()) {
-		t.Errorf("tool kinds %v, store kinds %v: want one set", tool, store.AttentionKinds())
+	needs := []string{threadtools.AttentionDecision, threadtools.AttentionReview, threadtools.AttentionProblem}
+	if !slices.Equal(needs, store.AttentionKinds()) {
+		t.Errorf("needs kinds %v, store kinds %v: want one set", needs, store.AttentionKinds())
 	}
 	phrases := map[string]string{}
 	for _, kind := range store.AttentionKinds() {
@@ -393,22 +407,19 @@ func (h *tickTurnHarness) expectSends(from int, want ...string) int {
 	return len(got)
 }
 
-// raise raises the flag as its agent does and waits for the raise to be
-// said: it is mapped on the notification queue, and a lower or a read that
-// lands first leaves it nothing to say.
+// raise raises the flag with a post in the open turn, as its agent does,
+// and waits for the raise to be said: it is mapped on the notification
+// queue, and a lower or a read that lands first leaves it nothing to say.
 func (h *tickTurnHarness) raise(kind string) {
 	h.t.Helper()
-	if _, err := h.app.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: h.thread}, threadtools.AttentionCall{Kind: kind, Reason: attentionReason}); err != nil {
-		h.t.Fatalf("raise: %v", err)
-	}
+	postFlag(h.t, h.app, h.thread, h.app.triageRouter().OpenTurnIndex(h.thread), store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
 	h.app.notifications.queue.Wait()
 }
 
+// lower lowers the flag with a post whose needs is none.
 func (h *tickTurnHarness) lower() {
 	h.t.Helper()
-	if _, err := h.app.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: h.thread}, threadtools.AttentionCall{Kind: threadtools.AttentionNone}); err != nil {
-		h.t.Fatalf("lower: %v", err)
-	}
+	postFlag(h.t, h.app, h.thread, h.app.triageRouter().OpenTurnIndex(h.thread), store.PostAttention{Lower: true})
 }
 
 func (h *tickTurnHarness) start() {
@@ -655,7 +666,7 @@ func TestATurnsIntakeOutlivesItsRoundsAndNotTheNextTurn(t *testing.T) {
 func TestAFlaggedTurnEndSaysTheFlag(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
-	if _, _, err := app.store.SetThreadAttention(mappingThreadID, store.AttentionProblem, triage.UnpostedTurnReason, time.Now().UnixMilli()); err != nil {
+	if _, _, err := app.store.SetThreadAttentionIfNonePending(mappingThreadID, store.AttentionProblem, triage.UnpostedTurnReason, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	sends := settled(t, app, recorder, func() {

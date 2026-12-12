@@ -35,7 +35,7 @@ func TestMarkThreadReadShownStopsAtWhatTheScreenShowed(t *testing.T) {
 		s := newTestStore(t)
 		newThread(t, s, "shown-flag-later")
 		insertCompletedTurn(t, s, "shown-flag-later", "turn-1", base-1000, base)
-		if _, _, err := s.SetThreadAttention("shown-flag-later", AttentionReview, "PR ready", base+500); err != nil {
+		if _, _, err := s.setThreadAttention("shown-flag-later", AttentionReview, "PR ready", base+500); err != nil {
 			t.Fatal(err)
 		}
 		row, changed, flagRead, err := s.MarkThreadReadShown(ctx, "shown-flag-later", base)
@@ -53,7 +53,7 @@ func TestMarkThreadReadShownStopsAtWhatTheScreenShowed(t *testing.T) {
 	t.Run("a flag the screen showed is read", func(t *testing.T) {
 		s := newTestStore(t)
 		newThread(t, s, "shown-flag")
-		if _, _, err := s.SetThreadAttention("shown-flag", AttentionReview, "PR ready", base); err != nil {
+		if _, _, err := s.setThreadAttention("shown-flag", AttentionReview, "PR ready", base); err != nil {
 			t.Fatal(err)
 		}
 		_, changed, flagRead, err := s.MarkThreadReadShown(ctx, "shown-flag", base)

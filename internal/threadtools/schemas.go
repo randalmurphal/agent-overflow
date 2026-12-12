@@ -18,7 +18,7 @@ import (
 // limit (SpawnShape.CanSpawn), and thread_watch and thread_new_assistant,
 // the assistants' own tools, while assistants are turned off.
 
-// ToolNames is the sixteen tools in the order Tools returns them; a
+// ToolNames is the fifteen tools in the order Tools returns them; a
 // session at the sub-thread limit is listed all but thread_spawn, and one
 // with assistants off all but the last two.
 //
@@ -42,7 +42,6 @@ var ToolNames = []string{
 	"thread_update",
 	"thread_group",
 	"thread_remind",
-	"thread_attention",
 	"thread_watch",
 	"thread_new_assistant",
 }
@@ -53,6 +52,7 @@ var ToolNames = []string{
 // report one.
 var RetiredToolNames = []string{
 	"thread_loop",
+	"thread_attention",
 }
 
 // IsKnownTool reports whether name is one of the thread tools, a posts
@@ -63,7 +63,7 @@ func IsKnownTool(name string) bool {
 
 // Tools returns the schemas for one shape. A session at the sub-thread
 // limit has no thread_spawn at all; a posts session also has the posts
-// tools, after thread_attention.
+// tools, after thread_remind.
 func (s *Server) Tools(shape Shape) []map[string]any {
 	tools := []map[string]any{
 		searchSchema(shape),
@@ -83,7 +83,6 @@ func (s *Server) Tools(shape Shape) []map[string]any {
 		updateSchema(shape),
 		groupSchema(shape),
 		remindSchema(s.wakeFloor),
-		attentionSchema(),
 	)
 	if shape.Posts {
 		tools = append(tools, PostsTools()...)

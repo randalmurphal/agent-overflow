@@ -12,6 +12,16 @@ import (
 // computer, so a forwarded call is refused. Who may call them, and into
 // which turn, is the App's to decide (App.Post, App.EndTurnQuiet).
 
+// The attention kinds a post's needs raises the thread's flag with, and
+// AttentionNone, which lowers it. The store keeps the same three
+// (store.AttentionDecision and the rest).
+const (
+	AttentionDecision = "decision"
+	AttentionReview   = "review"
+	AttentionProblem  = "problem"
+	AttentionNone     = "none"
+)
+
 // PostsToolNames are the tools a posts session has beside ToolNames, in
 // the order Tools lists them.
 var PostsToolNames = []string{ToolPost, ToolQuiet}

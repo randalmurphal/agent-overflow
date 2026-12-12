@@ -125,8 +125,8 @@ const (
 	// MaxReplyAnswers bounds thread_reply's answers, one per question of a
 	// worker's prompt.
 	MaxReplyAnswers = 16
-	// MaxAttentionReasonRunes bounds thread_attention's reason, which the
-	// sidebar shows on the thread's row.
+	// MaxAttentionReasonRunes bounds the reason a post's needs flags the
+	// thread with, its first line, which the sidebar shows on the row.
 	MaxAttentionReasonRunes = 120
 )
 

@@ -15,7 +15,7 @@ func postsCaller() Caller {
 }
 
 // A posts session alone has the posts tools: listed after
-// thread_attention, known for approval, and dispatched only for a posts
+// thread_remind, known for approval, and dispatched only for a posts
 // caller. Any other caller is told there is no such tool.
 func TestOnlyAPostsSessionHasThePostsTools(t *testing.T) {
 	server := New(newFakeApp("Laptop"))
@@ -26,7 +26,7 @@ func TestOnlyAPostsSessionHasThePostsTools(t *testing.T) {
 		for _, tool := range server.Tools(shape) {
 			names = append(names, tool["name"].(string))
 		}
-		at := slices.Index(names, "thread_attention")
+		at := slices.Index(names, "thread_remind")
 		listed := at >= 0 && len(names) > at+2 && names[at+1] == ToolPost && names[at+2] == ToolQuiet
 		if listed != posts || slices.Contains(names, ToolPost) != posts {
 			t.Fatalf("posts=%v: tools %v", posts, names)

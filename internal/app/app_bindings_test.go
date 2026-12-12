@@ -474,8 +474,8 @@ func TestSwitchThreadLeavesReadStateAlone(t *testing.T) {
 	if _, _, err := app.store.MarkThreadUnread(thread.ID); err != nil {
 		t.Fatalf("MarkThreadUnread: %v", err)
 	}
-	if _, _, err := app.store.SetThreadAttention(thread.ID, "decision", "Pick one", completedAt+1); err != nil {
-		t.Fatalf("SetThreadAttention: %v", err)
+	if _, _, err := app.store.SetThreadAttentionIfNonePending(thread.ID, "decision", "Pick one", completedAt+1); err != nil {
+		t.Fatalf("raise the flag: %v", err)
 	}
 
 	frames := captureOrderedEmissions(app, string(eventchan.ThreadUpdated))

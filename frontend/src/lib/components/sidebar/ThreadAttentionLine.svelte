@@ -11,7 +11,7 @@
 
 <script lang="ts">
   // The line under a thread row naming the attention flag its agent raised
-  // (thread_attention): the kind and the agent's reason, until the user
+  // (a post's needs): the kind and the agent's reason, until the user
   // reads the thread. The dot above takes the kind's colour; this line says
   // why. The row renders it only while the flag is pending.
   import type { ThreadAttention } from '../../types/models';

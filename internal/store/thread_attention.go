@@ -8,10 +8,12 @@ import (
 )
 
 // A thread asks for the user in two ways that read the same: a completion
-// newer than its read marker, and the attention flag its agent raised
-// (migration v154). A read clears both (threadReadTargetColumns). A turn
-// nobody asked for and that found nothing worth the user's time asks for
-// neither: KeepThreadReadPast keeps a thread that was read, read past it.
+// newer than its read marker, and the attention flag (migration v154),
+// which a post's needs raises or lowers (InsertPost) and a posts turn that
+// ended without posting raises (SetThreadAttentionIfNonePending). A read
+// clears both (threadReadTargetColumns). A posts turn that ended with
+// thread_quiet asks for neither: KeepThreadReadPast keeps a thread that was
+// read, read past it.
 
 // MaxAttentionReasonRunes bounds the reason of an attention flag: one short
 // line on the thread's sidebar row.
@@ -39,23 +41,12 @@ func CheckAttentionReason(reason string) error {
 	return nil
 }
 
-// SetThreadAttention raises the attention flag of threadID: kind, one of
-// AttentionKinds, the reason the agent gave (CheckAttentionReason), and at,
-// when it raised it. A flag the thread held is replaced. Raising a flag is
-// activity: the thread's updated_at moves to at, as MarkThreadActivity
-// moves it, in the same write.
-func (s *Store) SetThreadAttention(threadID, kind, reason string, at int64) (Thread, bool, error) {
-	write, err := raiseAttentionWrite(threadID, kind, reason, at)
-	if err != nil {
-		return Thread{}, false, err
-	}
-	return s.applyThreadRowWrite(write)
-}
-
-// SetThreadAttentionIfNonePending is SetThreadAttention for a flag the app
-// raises on its own: it changes nothing while the thread has a pending flag
-// (Thread.AttentionPending), so the flag an agent raised, and its reason,
-// stand.
+// SetThreadAttentionIfNonePending raises the attention flag of threadID for
+// the app, as a post's needs raises it (InsertPost): kind, one of
+// AttentionKinds, reason (CheckAttentionReason), and at, which also moves
+// the thread's updated_at. It changes nothing while the thread has a
+// pending flag (Thread.AttentionPending), so a flag the agent raised, and
+// its reason, stand.
 func (s *Store) SetThreadAttentionIfNonePending(threadID, kind, reason string, at int64) (Thread, bool, error) {
 	write, err := raiseAttentionWrite(threadID, kind, reason, at)
 	if err != nil {
@@ -67,12 +58,6 @@ func (s *Store) SetThreadAttentionIfNonePending(threadID, kind, reason string, a
 
 // attentionPendingSQL is attentionPending over a threads row.
 const attentionPendingSQL = "attention_at IS NOT NULL AND (last_read_at IS NULL OR attention_at > last_read_at)"
-
-// ClearThreadAttention lowers the attention flag of threadID. A thread with
-// no flag changes nothing.
-func (s *Store) ClearThreadAttention(threadID string) (Thread, bool, error) {
-	return s.applyThreadRowWrite(lowerAttentionWrite(threadID))
-}
 
 // raiseAttentionWrite is the write that raises threadID's flag, after
 // checking kind and reason.

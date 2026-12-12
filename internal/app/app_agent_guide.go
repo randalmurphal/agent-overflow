@@ -133,7 +133,7 @@ type sessionPrompts struct {
 // says. Memory rides a SessionStart hook instead (app_memory.go), so an
 // edit to it leaves the prompt, and the provider's prompt cache, as they
 // were.
-func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agentBlock string, place subThreadPlace) (sessionPrompts, error) {
+func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agentBlock string, place subThreadPlace, posts bool) (sessionPrompts, error) {
 	guide, err := a.agentGuideFor(t, registered)
 	if err != nil {
 		return sessionPrompts{}, err
@@ -141,7 +141,7 @@ func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agent
 	guide = joinPromptParts(guide, agentBlock)
 	prompts := sessionPrompts{claudeAppend: joinPromptParts(guide, t.SpawnInstructions)}
 	if provider.CapabilitiesForProvider(t.Provider).HidesMCPInstructions {
-		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place), t.SpawnInstructions)
+		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place, posts), t.SpawnInstructions)
 	}
 	return prompts, nil
 }
@@ -152,7 +152,7 @@ func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agent
 // writes them to a file in its app data directory), so this is the only
 // way those guides reach it. Empty when nothing applies, and Codex then
 // omits the field so the cwd's configured instructions stand unchanged.
-func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[string]any, place subThreadPlace) string {
+func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[string]any, place subThreadPlace, posts bool) string {
 	on := a.agentGuideServersOn(threadID, registered)
 	parts := make([]string, 0, 3)
 	if appGuide != "" {
@@ -162,7 +162,7 @@ func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[strin
 		parts = append(parts, appbrowser.Instructions())
 	}
 	if on[threadMCPName] {
-		parts = append(parts, a.threadToolsServer().Instructions(a.threadToolsShape(threadID, place)))
+		parts = append(parts, a.threadToolsServer().Instructions(a.threadToolsShape(threadID, place, posts)))
 	}
 	if on[workflowMCPName] {
 		parts = append(parts, a.workflowToolsInstructions(threadID))

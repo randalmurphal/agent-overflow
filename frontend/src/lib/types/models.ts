@@ -165,7 +165,7 @@ export interface Thread {
    */
   lastReadAt?: number;
   /**
-   * The attention flag the thread's agent raised (thread_attention), or
+   * The attention flag the thread's agent raised (a post's needs), or
    * absent. Pending while lastReadAt is before its `at`, as an unread
    * completion is, so a read of the thread clears it.
    */

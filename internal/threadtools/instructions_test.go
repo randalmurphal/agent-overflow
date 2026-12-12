@@ -64,7 +64,10 @@ func enumValues(raw any) []string {
 func TestInstructionsOnlyNameThingsThatExist(t *testing.T) {
 	atLimit := soloShape()
 	atLimit.Spawn = SpawnShape{Level: 1, Limit: 1}
-	for _, shape := range []Shape{soloShape(), pairedShape(), atLimit} {
+	posts, postsLoops := soloShape(), soloShape()
+	posts.Posts = true
+	postsLoops.Posts, postsLoops.AssistantsOff = true, true
+	for _, shape := range []Shape{soloShape(), pairedShape(), atLimit, posts, postsLoops} {
 		names, properties, enums := schemaVocabulary(t, shape)
 		text := instructionsFor(shape)
 		for _, match := range backticked.FindAllStringSubmatch(text, -1) {
@@ -79,6 +82,26 @@ func TestInstructionsOnlyNameThingsThatExist(t *testing.T) {
 				t.Errorf("paired=%v: the instructions name tool %s, which is not in the tool list", shape.Paired(), word)
 			default:
 				t.Errorf("paired=%v: the instructions name %q, which is neither a parameter, an enum value nor result vocabulary", shape.Paired(), word)
+			}
+		}
+	}
+}
+
+// A posts session's Scheduling paragraph ends with what an unattended turn
+// does when nothing needs the user; any other session's names no way to
+// reach the user from one, since it has none.
+func TestOnlyAPostsSessionIsToldToEndAnUnattendedTurnQuiet(t *testing.T) {
+	for _, assistantsOff := range []bool{false, true} {
+		want := instructionsUnattendedPosts
+		if assistantsOff {
+			want = instructionsUnattendedPostsLoops
+		}
+		for _, posts := range []bool{false, true} {
+			shape := soloShape()
+			shape.Posts, shape.AssistantsOff = posts, assistantsOff
+			text := instructionsFor(shape)
+			if strings.Contains(text, want) != posts || strings.Contains(text, "unattended") != posts {
+				t.Errorf("posts=%v assistantsOff=%v: the guide says %q", posts, assistantsOff, text)
 			}
 		}
 	}

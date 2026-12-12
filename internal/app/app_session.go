@@ -694,7 +694,7 @@ func (a *App) spawnProviderSession(
 	// spawn-only on every provider: it rides the Config, not the options
 	// bundle, so the reconciler never queues a restart for it and a change
 	// lands at the next start or resume.
-	prompts, err := a.sessionPromptsFor(t, mcpServers, agent.Block, place)
+	prompts, err := a.sessionPromptsFor(t, mcpServers, agent.Block, place, posts)
 	if err != nil {
 		return session{}, err
 	}

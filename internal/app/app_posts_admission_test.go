@@ -2,14 +2,17 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
@@ -175,5 +178,43 @@ func TestPostsSessionsAreOffOutsideTests(t *testing.T) {
 				return true
 			})
 		}
+	}
+}
+
+// unattendedSentence is in the last sentence of a posts session's
+// Scheduling paragraph: "Loop and watch turns run unattended.", or "Loop
+// turns run unattended." with assistants off.
+const unattendedSentence = "turns run unattended"
+
+// Claude reads the thread tools' guide from the MCP handshake: a posts
+// registration's initialize answer tells it that loop and watch turns run
+// unattended, and an ordinary registration's does not.
+func TestOnlyAPostsRegistrationsHandshakeSaysLoopTurnsRunUnattended(t *testing.T) {
+	t.Parallel()
+	app, _, _ := newMCPTestApp(t)
+	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
+	instructions := func(posts bool) string {
+		thread, token := remoteMCPThread(t, app, string(provider.Claude))
+		servers, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token, Posts: posts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := servers[threadMCPName].(map[string]any)["url"].(string)
+		status, reply := remoteMCPRequest(t, endpoint, "initialize", map[string]any{
+			"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-code", "version": "test"},
+		})
+		var result struct {
+			Instructions string `json:"instructions"`
+		}
+		if status != http.StatusOK || json.Unmarshal(reply["result"], &result) != nil || !strings.Contains(result.Instructions, "Scheduling.") {
+			t.Fatalf("initialize: %d %s", status, reply)
+		}
+		return result.Instructions
+	}
+	if got := instructions(true); !strings.Contains(got, unattendedSentence) {
+		t.Fatalf("a posts registration's handshake does not say its loop turns run unattended:\n%s", got)
+	}
+	if got := instructions(false); strings.Contains(got, unattendedSentence) {
+		t.Fatalf("an ordinary registration's handshake says its loop turns run unattended:\n%s", got)
 	}
 }

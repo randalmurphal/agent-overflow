@@ -52,7 +52,7 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 		"not an ordinary end": {posts: true, end: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}},
 		"a plain session":     {end: ordinaryEnd()},
 		"a pending flag": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, _ *Router, st *store.Store) {
-			if _, _, err := st.SetThreadAttention("t1", store.AttentionReview, "Agent's flag", time.Now().UnixMilli()); err != nil {
+			if _, _, err := st.SetThreadAttentionIfNonePending("t1", store.AttentionReview, "Agent's flag", time.Now().UnixMilli()); err != nil {
 				t.Fatal(err)
 			}
 		}},

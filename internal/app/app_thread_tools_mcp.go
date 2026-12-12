@@ -93,7 +93,7 @@ func (a *App) threadMCPServer() *threadmcp.Server[threadMCPAccess] {
 		// recomputed per handshake: pairing a computer changes what a
 		// running session sees without adding or removing a tool.
 		server.SetInstructionsFunc(func(access threadMCPAccess) string {
-			return a.threadMCP.tools.Instructions(a.threadToolsShape(access.ThreadID, access.Place))
+			return a.threadMCP.tools.Instructions(a.threadToolsShape(access.ThreadID, access.Place, access.Posts))
 		})
 		server.SetKeptTools(postsKeptTools)
 		server.SetDisabledError(errorsx.Public(threadToolsDisabledCode,
@@ -110,11 +110,11 @@ func (a *App) threadToolsServer() *threadtools.Server {
 
 // threadToolsShape is what the schemas and the guide are computed from:
 // the computers this one is paired with, the calling thread's own live
-// provider settings, which a spawn inherits, and what it may spawn: its
-// place when its session started, and the providers and profiles this
-// computer offers.
-func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtools.Shape {
-	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled}
+// provider settings, which a spawn inherits, what it may spawn (its place
+// when its session started, and the providers and profiles this computer
+// offers), and whether its registration is a posts session's.
+func (a *App) threadToolsShape(threadID string, place subThreadPlace, posts bool) threadtools.Shape {
+	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled, Posts: posts}
 	adapter := a.threadToolsAdapter()
 	shape.Computers = a.threadToolsShapeComputers(adapter)
 	thread, err := adapter.Thread(a.lifeCtx(), threadID)
@@ -157,9 +157,7 @@ func (a *App) threadMCPTools(access threadMCPAccess) []map[string]any {
 	if !a.threadToolsEnabledFor(access.ThreadID) {
 		return postsKeptTools(access)
 	}
-	shape := a.threadToolsShape(access.ThreadID, access.Place)
-	shape.Posts = access.Posts
-	return a.threadToolsServer().Tools(shape)
+	return a.threadToolsServer().Tools(a.threadToolsShape(access.ThreadID, access.Place, access.Posts))
 }
 
 // threadToolsEnabledFor is the effective per-thread answer. The settings

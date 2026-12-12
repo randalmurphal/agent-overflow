@@ -76,7 +76,7 @@ const (
 	// KindWorkflowAttention.
 	KindAppUpdate Kind = "app-update"
 	// KindThreadAttention is a thread whose agent flagged it as needing
-	// the user (thread_attention): a decision to make, work to review or a
+	// the user (a post's needs): a decision to make, work to review or a
 	// problem it cannot fix. It is said when the agent raises the flag,
 	// under an identifier of its own (attentionNotificationID), and only
 	// lowering the flag or a read that covers it withdraws it.

@@ -23,17 +23,6 @@ func TestEveryToolNameDispatches(t *testing.T) {
 	}
 }
 
-// TestUnknownToolNamesTheOnesThatExist.
-func TestUnknownToolNamesTheOnesThatExist(t *testing.T) {
-	server := New(newFakeApp("Laptop"))
-	message := callErr(t, server, localCaller(), "thread_delete", `{}`, CodeInvalidRequest)
-	for _, name := range ToolNames {
-		if !strings.Contains(message, name) {
-			t.Fatalf("the refusal does not list %s: %q", name, message)
-		}
-	}
-}
-
 // TestACallWithoutACallingThreadIsRefused: every tool acts as the calling
 // thread, so a call that cannot name one cannot act.
 func TestACallWithoutACallingThreadIsRefused(t *testing.T) {

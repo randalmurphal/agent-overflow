@@ -291,7 +291,7 @@ func TestStartSession_CodexCarriesTheThreadToolsEntryAndGuide(t *testing.T) {
 	// The app guide leads, naming the thread and workflow tools as on, and
 	// each server's own guide follows it: Codex reads none from the handshake.
 	want := agentGuideText(map[string]bool{threadMCPName: true, workflowMCPName: true}) + "\n\n" +
-		app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{})) + "\n\n" +
+		app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}, false)) + "\n\n" +
 		app.workflowToolsInstructions(thread.ID)
 	if guide != want {
 		t.Errorf("developerInstructions:\n%s\nwant:\n%s", guide, want)
@@ -325,7 +325,7 @@ func TestStartSession_CodexDeveloperInstructionsFollowTheSwitches(t *testing.T) 
 	if workflowGuide == "" {
 		t.Fatal("a project session has no workflow tools guide")
 	}
-	if got := params["developerInstructions"]; got != app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}))+"\n\n"+workflowGuide {
+	if got := params["developerInstructions"]; got != app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}, false))+"\n\n"+workflowGuide {
 		t.Errorf("guide off: developerInstructions = %v, want the thread and workflow tools guides", got)
 	}
 

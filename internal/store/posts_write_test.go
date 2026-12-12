@@ -54,7 +54,7 @@ func TestInsertPostWritesThePostAndItsFlag(t *testing.T) {
 func TestAPlainPostLeavesTheFlag(t *testing.T) {
 	s := newTestStore(t)
 	seedContractThread(t, s, "t")
-	if _, _, err := s.SetThreadAttention("t", AttentionReview, "Look", 100); err != nil {
+	if _, _, err := s.setThreadAttention("t", AttentionReview, "Look", 100); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, changed, err := s.InsertPost(postRow("t", "p1"), PostAttention{}); err != nil || changed {
@@ -164,7 +164,7 @@ func TestSetThreadAttentionIfNonePending(t *testing.T) {
 			s := newTestStore(t)
 			mustCreateThread(t, s, "t")
 			if tc.flagAt != 0 {
-				if _, _, err := s.SetThreadAttention("t", AttentionReview, "Agent's flag", tc.flagAt); err != nil {
+				if _, _, err := s.setThreadAttention("t", AttentionReview, "Agent's flag", tc.flagAt); err != nil {
 					t.Fatal(err)
 				}
 			}

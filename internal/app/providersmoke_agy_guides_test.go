@@ -59,7 +59,7 @@ func TestProviderSmokeAgyToolGuides(t *testing.T) {
 		}
 	})
 
-	shape := app.threadToolsShape(thread.ID, subThreadPlace{})
+	shape := app.threadToolsShape(thread.ID, subThreadPlace{}, false)
 	sentence := providerSmokeAgyGuideSentence.FindString(app.threadToolsServer().Instructions(shape))
 	if sentence == "" {
 		t.Fatal("the thread tools guide has no sentence beginning \"Answer once via\"")
