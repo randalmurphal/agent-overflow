@@ -10,17 +10,23 @@ import (
 )
 
 // scheduleRefusal is how one input is refused: exactly message, or, for a
-// refusal the shared argument decoder writes, a message naming field.
+// refusal the shared argument decoder writes, a message containing
+// fragment.
 type scheduleRefusal struct {
-	message string
-	field   string
+	message  string
+	fragment string
 }
 
 func refused(message string) *scheduleRefusal { return &scheduleRefusal{message: message} }
 
-// decodeRefused is a refusal by the shared argument decoder naming field;
-// "" names none, as for arguments that are not one JSON object.
-func decodeRefused(field string) *scheduleRefusal { return &scheduleRefusal{field: field} }
+// decodeRefused is the shared argument decoder's refusal of field.
+func decodeRefused(field string) *scheduleRefusal {
+	return &scheduleRefusal{fragment: `"` + field + `"`}
+}
+
+// notAnObject is the shared argument decoder's refusal of arguments that
+// are not one JSON object.
+var notAnObject = &scheduleRefusal{fragment: "must be a JSON object"}
 
 // check reports how err differs from the refusal, "" when it matches.
 func (want *scheduleRefusal) check(err error) string {
@@ -33,8 +39,8 @@ func (want *scheduleRefusal) check(err error) string {
 		return fmt.Sprintf("refusal code %s (%q)", code, message)
 	case want.message != "" && message != want.message:
 		return fmt.Sprintf("refusal %q, want %q", message, want.message)
-	case want.message == "" && want.field != "" && !strings.Contains(message, `"`+want.field+`"`):
-		return fmt.Sprintf("refusal %q does not name %q", message, want.field)
+	case want.message == "" && !strings.Contains(message, want.fragment):
+		return fmt.Sprintf("refusal %q does not contain %q", message, want.fragment)
 	}
 	return ""
 }
@@ -178,7 +184,7 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		{args: `{"every_seconds":60,"note":"check"}`, refusal: decodeRefused("every_seconds")},
 		{args: `{"label":"l","after_seconds":60,"note":"check"}`, refusal: decodeRefused("label")},
 		{args: `{"after_seconds":60,"note":"check","stop":true}`, refusal: decodeRefused("stop")},
-		{args: `["after_seconds",60]`, refusal: decodeRefused("")},
+		{args: `["after_seconds",60]`, refusal: notAnObject},
 	}
 	for _, tc := range remind {
 		app := newScheduleApp()
@@ -303,7 +309,7 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		{args: `{"label":"l","note":"n","every_seconds":60,"stop":"yes"}`, refusal: decodeRefused("stop")},
 		{args: `{"label":"l","note":"n","after_seconds":60}`, refusal: decodeRefused("after_seconds")},
 		{args: `{"label":"l","note":"n","every_seconds":60,"at":"2026-09-20T09:00:00Z"}`, refusal: decodeRefused("at")},
-		{args: `"l"`, refusal: decodeRefused("")},
+		{args: `"l"`, refusal: notAnObject},
 	}
 	for _, tc := range loops {
 		app := newScheduleApp()
@@ -358,9 +364,10 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		}
 	}
 
-	// A forwarded thread_loop is refused before its arguments are read.
+	// A forwarded thread_loop is refused before its arguments are read: a
+	// label of the wrong type would be the decoder's refusal.
 	app := newScheduleApp()
-	_, err := New(app).CallForwarded(context.Background(), localCaller(), "thread_loop", json.RawMessage(`{"label":""}`))
+	_, err := New(app).CallForwarded(context.Background(), localCaller(), "thread_loop", json.RawMessage(`{"label":5}`))
 	if problem := refused("thread_loop schedules the calling thread on its own computer and is not forwarded.").check(err); problem != "" {
 		t.Errorf("forwarded thread_loop: %s", problem)
 	}
@@ -378,18 +385,19 @@ func TestRemindReadsTheClockOnceAScheduleIsChosen(t *testing.T) {
 	first := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
 	const accepted = `{"after_seconds":600,"note":"check"}`
 	for _, tc := range []struct {
-		args  string
-		reads int
+		args     string
+		reads    int
+		accepted bool
 	}{
-		{`{"after_seconds":"60","note":"check"}`, 0},
-		{`{"after_seconds":60}`, 0},
-		{`{"after_seconds":60,"note":"` + strings.Repeat("n", MaxNoteRunes+1) + `"}`, 0},
-		{`{"note":"check"}`, 0},
-		{`{"after_seconds":60,"at":"2026-09-20T09:00:00Z","note":"check"}`, 0},
-		{`{"at":"tomorrow","note":"check"}`, 1},
-		{`{"after_seconds":-5,"note":"check"}`, 1},
-		{`{"at":"2026-09-20T09:00:00Z","note":"check"}`, 1},
-		{accepted, 1},
+		{args: `{"after_seconds":"60","note":"check"}`},
+		{args: `{"after_seconds":60}`},
+		{args: `{"after_seconds":60,"note":"` + strings.Repeat("n", MaxNoteRunes+1) + `"}`},
+		{args: `{"note":"check"}`},
+		{args: `{"after_seconds":60,"at":"2026-09-20T09:00:00Z","note":"check"}`},
+		{args: `{"at":"tomorrow","note":"check"}`, reads: 1},
+		{args: `{"after_seconds":-5,"note":"check"}`, reads: 1},
+		{args: `{"at":"2026-09-20T09:00:00Z","note":"check"}`, reads: 1, accepted: true},
+		{args: accepted, reads: 1, accepted: true},
 	} {
 		app := newScheduleApp()
 		app.ack = RequestAck{RequestState: RequestState{Token: "tok-c", Kind: "remind", State: RequestAccepted}, Outcome: OutcomeBackgrounded}
@@ -401,14 +409,20 @@ func TestRemindReadsTheClockOnceAScheduleIsChosen(t *testing.T) {
 			reads++
 			return first.Add(time.Duration(reads-1) * time.Hour)
 		}
-		result, _ := server.Call(context.Background(), localCaller(), "thread_remind", json.RawMessage(tc.args))
+		result, err := server.Call(context.Background(), localCaller(), "thread_remind", json.RawMessage(tc.args))
+		if (err == nil) != tc.accepted {
+			t.Errorf("thread_remind %s: error %v, want accepted %v", clip(tc.args), err, tc.accepted)
+		}
 		if reads != tc.reads {
 			t.Errorf("thread_remind %s: the clock was read %d times, want %d", clip(tc.args), reads, tc.reads)
 		}
-		if tc.args != accepted {
+		if tc.args != accepted || err != nil {
 			continue
 		}
-		reply, _ := result.(ackResult)
+		reply, ok := result.(ackResult)
+		if !ok {
+			t.Fatalf("thread_remind %s: reply %T, want ackResult", clip(tc.args), result)
+		}
 		if len(app.rem) != 1 || app.rem[0].DueAtUnixMs != first.Add(10*time.Minute).UnixMilli() ||
 			!strings.Contains(reply.Note, "(in 10m0s; server now 2026-09-19T12:00:00Z)") {
 			t.Errorf("thread_remind %s: due %s, reply %q; want both from the one reading", clip(tc.args), clip(app.rem), reply.Note)
