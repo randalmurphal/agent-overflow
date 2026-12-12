@@ -92,21 +92,26 @@ describe('needsEphemeralRefresh', () => {
 });
 
 describe('mcpTargetFor — entity keys', () => {
-  it('keys Claude by WORKSPACE — membership is walked from the cwd out', () => {
+  it('keys a thread by its thread — its rows carry its own toggles and session', () => {
+    expect(mcpTargetFor('claude', 't1', '/repo', '')?.key).toBe(' claude:/repo#t1');
+    expect(mcpTargetFor('claude', 't2', '/repo', '')?.key).toBe(' claude:/repo#t2');
+    expect(mcpTargetFor('codex', 't1', '/a', '')?.key).toBe(' codex#t1');
+    expect(mcpTargetFor('agy', 't1', '/a', '')?.key).toBe(' agy#t1');
+  });
+
+  it('keys a Claude draft by WORKSPACE — membership is walked from the cwd out', () => {
     // Two worktrees of one project can legitimately carry different
     // `.mcp.json` files, so neither listing is a stale view of the other.
-    const rootThread = mcpTargetFor('claude', 't1', '/repo', '');
-    const worktreeThread = mcpTargetFor('claude', 't2', '/repo/.wt/a', '');
-    expect(rootThread?.key).toBe(' claude:/repo');
-    expect(worktreeThread?.key).toBe(' claude:/repo/.wt/a');
+    expect(mcpTargetFor('claude', '', '/repo', '')?.key).toBe(' claude:/repo');
+    expect(mcpTargetFor('claude', '', '/repo/.wt/a', '')?.key).toBe(' claude:/repo/.wt/a');
   });
 
   it.each([
     ['Codex', 'its enabled flag is global', 'codex', MCP_CODEX_KEY],
     ['Antigravity', 'its mcp_config.json is user-global', 'agy', ' agy'],
-  ])('keys %s app-globally — %s', (_name, _why, provider, key) => {
-    expect(mcpTargetFor(provider, 't1', '/a', '')?.key).toBe(key);
-    expect(mcpTargetFor(provider, 't2', '/b', '')?.key).toBe(key);
+  ])('keys a %s draft app-globally — %s', (_name, _why, provider, key) => {
+    expect(mcpTargetFor(provider, '', '/a', '')?.key).toBe(key);
+    expect(mcpTargetFor(provider, '', '/b', '')?.key).toBe(key);
   });
 
   it('has no Claude target without a workspace to walk from', () => {
@@ -126,16 +131,36 @@ describe('mcpTargetFor — entity keys', () => {
 });
 
 describe('mcpServers store — one listing per entity', () => {
-  it('shares ONE listing between two panes on the same workspace', async () => {
+  it('shares ONE listing between two panes on the same thread', async () => {
     const list = setBindingMock('ListThreadMcpServers', async () => [row({ name: 'a' })]);
     const first = attach(target('claude', 't1', '/repo'));
-    const second = attach(target('claude', 't2', '/repo'));
+    const second = attach(target('claude', 't1', '/repo'));
     await flush();
 
     expect(list).toHaveBeenCalledTimes(1);
-    expect(mcpServersKeys()).toEqual([' claude:/repo']);
+    expect(mcpServersKeys()).toEqual([' claude:/repo#t1']);
     expect(first.current).toBe(second.current);
   });
+
+  // Two panes on one backend whose threads share a workspace (Claude) or a
+  // provider (Codex, agy): each menu shows its own thread's rows, whichever
+  // pane attached first. A thread's rows carry its own toggle.
+  for (const provider of ['claude', 'codex'] as const) {
+    for (const order of ['the thread with its tools on first', 'the thread with its tools off first'] as const) {
+      it(`${provider}: two panes each show their own thread's rows, ${order}`, async () => {
+        const list = setBindingMock('ListThreadMcpServers', async (threadId: string) => [
+          row({ provider, name: 'ao-thread-tools', disabled: threadId === 'off' }),
+        ]);
+        const ids = order === 'the thread with its tools on first' ? ['on', 'off'] : ['off', 'on'];
+        const panes = Object.fromEntries(ids.map((id) => [id, attach(target(provider, id, '/repo'))]));
+        await flush();
+
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(panes.on.current?.[0]?.disabled).toBe(false);
+        expect(panes.off.current?.[0]?.disabled).toBe(true);
+      });
+    }
+  }
 
   it('lists two worktrees of one project INDEPENDENTLY', async () => {
     const list = setBindingMock('ListThreadMcpServers', async () => [row({ name: 'a' })]);
@@ -144,29 +169,26 @@ describe('mcpServers store — one listing per entity', () => {
     await flush();
 
     expect(list).toHaveBeenCalledTimes(2);
-    expect(mcpServersKeys().sort()).toEqual([' claude:/repo', ' claude:/repo/.wt/a']);
+    expect(mcpServersKeys().sort()).toEqual([' claude:/repo#t1', ' claude:/repo/.wt/a#t2']);
   });
 
-  it('shares ONE listing between Codex threads in different workspaces', async () => {
-    const list = setBindingMock('ListThreadMcpServers', async () => [row({ provider: 'codex' })]);
-    attach(target('codex', 't1', '/a'));
-    attach(target('codex', 't2', '/b'));
+  it('shares ONE listing between Codex drafts in different workspaces', async () => {
+    const list = setBindingMock('ListWorkspaceMcpServers', async () => [row({ provider: 'codex' })]);
+    attach(target('codex', '', '/a'));
+    attach(target('codex', '', '/b'));
     await flush();
 
     expect(list).toHaveBeenCalledTimes(1);
     expect(mcpServersKeys()).toEqual([MCP_CODEX_KEY]);
   });
 
-  it('reports which thread produced the rows, so a shared key cannot lend a session', async () => {
+  it('reports which thread produced the rows', async () => {
     setBindingMock('ListThreadMcpServers', async () => [row({ name: 'a', source: 'session' })]);
     const holder = attach(target('claude', 't1', '/repo'));
     await flush();
 
     expect(holder.current?.[0]?.source).toBe('session');
-    expect(mcpRowsSourceThreadId(' claude:/repo')).toBe('t1');
-    // A pane on the same workspace whose own thread is t2 must not read this
-    // as "my session answered".
-    expect(mcpRowsSourceThreadId(' claude:/repo')).not.toBe('t2');
+    expect(mcpRowsSourceThreadId(' claude:/repo#t1')).toBe('t1');
   });
 
   it('lists a draft placeholder from its workspace, not from a thread', async () => {
@@ -190,10 +212,10 @@ describe('mcpServers store — one listing per entity', () => {
 
     first.release();
     expect(mcpServersKeys()).toEqual([]);
-    expect(peekMcpServers(' claude:/repo')).toEqual([]);
+    expect(peekMcpServers(' claude:/repo#t1')).toEqual([]);
     // The source-thread record leaves with the entry, or the next holder
     // would inherit a claim on a session that is no longer listed.
-    expect(mcpRowsSourceThreadId(' claude:/repo')).toBe('');
+    expect(mcpRowsSourceThreadId(' claude:/repo#t1')).toBe('');
 
     attach(target('claude', 't1', '/repo'));
     await flush();
@@ -208,11 +230,11 @@ describe('mcpServers store — one listing per entity', () => {
     );
     attach(target('claude', 't1', '/repo'));
     await flush();
-    expect(isMcpServersLoading(' claude:/repo')).toBe(true);
+    expect(isMcpServersLoading(' claude:/repo#t1')).toBe(true);
 
     settle([row({ name: 'a' })]);
     await flush();
-    expect(isMcpServersLoading(' claude:/repo')).toBe(false);
+    expect(isMcpServersLoading(' claude:/repo#t1')).toBe(false);
   });
 });
 
@@ -348,7 +370,7 @@ describe('mcpServers store — mcp:status routing', () => {
     await flush();
 
     expect(calls).toBe(2);
-    expect(peekMcpServers(' claude:/repo')[0]?.status).toBe('connected');
+    expect(peekMcpServers(' claude:/repo#t1')[0]?.status).toBe('connected');
   });
 
   it('ignores an invalidation for a server no held entity carries', async () => {
@@ -385,8 +407,8 @@ describe('mcpServers store — mcp:status routing', () => {
     await flush();
 
     expect(calls).toBe(2);
-    expect(peekMcpServers(' claude:/repo')[0]?.status).toBe('connected');
-    expect(peekMcpServers(' claude:/other')[0]?.status).toBe('connected');
+    expect(peekMcpServers(' claude:/repo#t1')[0]?.status).toBe('connected');
+    expect(peekMcpServers(' claude:/other#t2')[0]?.status).toBe('connected');
   });
 
   it('does not fold an ephemeral probe onto a session row', async () => {
@@ -413,7 +435,7 @@ describe('mcpServers store — mcp:status routing', () => {
     });
     await flush();
 
-    const patched = peekMcpServers(MCP_CODEX_KEY)[0];
+    const patched = peekMcpServers(' codex#t1')[0];
     expect(patched?.status).toBe('failed');
     expect(patched?.error).toContain('invalid_grant');
 
@@ -425,7 +447,7 @@ describe('mcpServers store — mcp:status routing', () => {
       source: 'notification',
     });
     await flush();
-    expect(peekMcpServers(MCP_CODEX_KEY)[0]?.status).toBe('connected');
+    expect(peekMcpServers(' codex#t1')[0]?.status).toBe('connected');
   });
 
   it('re-lists the entities carrying a server whose OAuth just completed', async () => {
@@ -515,14 +537,14 @@ describe('mcpServers store — failures', () => {
     await flush();
 
     expect(handle.error).toContain('boom');
-    expect(peekMcpServersError(' claude:/repo')).toContain('boom');
+    expect(peekMcpServersError(' claude:/repo#t1')).toContain('boom');
 
     broken = false;
-    refreshMcpServers(' claude:/repo');
+    refreshMcpServers(' claude:/repo#t1');
     await flush();
 
     expect(handle.error).toBeNull();
-    expect(peekMcpServers(' claude:/repo')).toHaveLength(1);
+    expect(peekMcpServers(' claude:/repo#t1')).toHaveLength(1);
   });
 });
 
@@ -540,7 +562,7 @@ describe('mcpServers store — transport gap', () => {
     const second = attach(target('claude', 't2', '/other'));
     await flush();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(mcpServersKeys().sort()).toEqual([' claude:/other', ' claude:/repo']);
+    expect(mcpServersKeys().sort()).toEqual([' claude:/other#t2', ' claude:/repo#t1']);
 
     // Gate the re-list so the assertions below run while the fresh rows are
     // in flight — the window a blanking recovery would render as an empty
