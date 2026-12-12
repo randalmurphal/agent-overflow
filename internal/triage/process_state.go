@@ -83,6 +83,9 @@ type processBound struct {
 	// without its turn-end check (claimTurnEndCheckWarning): one warning
 	// per session registration.
 	turnEndCheckWarned bool
+	// postCallerWarned is true once this session was warned that its
+	// output calls do not say who made them (WarnPostCaller).
+	postCallerWarned bool
 
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains

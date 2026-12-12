@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -154,4 +155,35 @@ func (r *Router) waitPostsPublishedLocked(threadID string, turnIndex int) {
 		}
 		r.postsPublished.Wait()
 	}
+}
+
+// PostCallerWarningText is the warning a posts session gets when its
+// output calls do not say who made them, so none can be accepted.
+const PostCallerWarningText = "Agent Overflow cannot accept the assistant's posts in this session: its calls do not say who made them. " +
+	"Turns that end without a post are flagged."
+
+// WarnPostCaller warns, once per registration, that sessionToken's posts
+// session of threadID made an output call that does not say who made it
+// (provider.ErrNoToolCaller), which is refused. The warning is a standing
+// one (store.PostCallerNotificationKind).
+func (r *Router) WarnPostCaller(threadID, sessionToken string) error {
+	r.mu.Lock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		r.mu.Unlock()
+		return nil
+	}
+	st := r.state(threadID)
+	if !st.postsSession || st.postCallerWarned {
+		r.mu.Unlock()
+		return nil
+	}
+	st.postCallerWarned = true
+	r.mu.Unlock()
+	return r.HandleSynthetic(provider.ProviderEvent{
+		Kind:      provider.EventNotification,
+		ThreadID:  threadID,
+		Content:   PostCallerWarningText,
+		Meta:      json.RawMessage(`{"kind":"` + store.PostCallerNotificationKind + `"}`),
+		Timestamp: time.Now(),
+	})
 }

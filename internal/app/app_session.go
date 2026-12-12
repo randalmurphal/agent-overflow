@@ -356,8 +356,13 @@ func (a *App) startSessionNow(threadID string) error {
 	// The process below has not started, so this precedes every frame of
 	// the session.
 	posts := a.postsAdmission(t, threadServers)
-	if posts && a.triageRouter() != nil {
-		a.triageRouter().AdmitPostsSession(threadID, sessionToken)
+	if posts {
+		if err := a.registerPostsTools(t, sessionToken, place); err != nil {
+			return fmt.Errorf("start session: register posts tools: %w", err)
+		}
+		if a.triageRouter() != nil {
+			a.triageRouter().AdmitPostsSession(threadID, sessionToken)
+		}
 	}
 	scope := a.sessionScopeOf(t)
 	workflowServers, err := a.workflowMCPConfigForThread(t, sessionToken, scope)
@@ -765,6 +770,7 @@ func (a *App) spawnProviderSession(
 			LaunchOptions:        opts,
 			Liveness:             liveness,
 			TurnEndUnavailable:   turnEndErr,
+			ToolCaller:           claude.MCPToolCaller,
 		}, nil
 
 	case string(provider.Codex):
@@ -925,6 +931,7 @@ func (a *App) spawnProviderSession(
 			LaunchOptions:        opts,
 			Liveness:             liveness,
 			TurnEndUnavailable:   turnEndErr,
+			ToolCaller:           codex.MCPToolCaller,
 		}, nil
 
 	case string(provider.ClaudeTUI):
@@ -1006,6 +1013,7 @@ func (a *App) spawnProviderSession(
 		return session{
 			MemoryUndelivered:    route.publish(conn, threadID, sess.SessionID(), mem),
 			TurnEndUnavailable:   turnEndErr,
+			ToolCaller:           agy.MCPToolCaller,
 			Provider:             string(provider.Agy),
 			Token:                sessionToken,
 			CredentialGeneration: accountSelection.Generation,

@@ -897,3 +897,93 @@ func TestHooksAreServedOnceMounted(t *testing.T) {
 		t.Fatal("a second mount was accepted")
 	}
 }
+
+// A registration keeps its kept tools while the server or its thread is
+// off: they are listed, and a call to one is served; every other call is
+// refused, and an access that keeps none lists nothing.
+func TestKeptToolsSurviveTheSwitches(t *testing.T) {
+	served := 0
+	server := New("test-tools", "", func(string) []map[string]any {
+		return []map[string]any{{"name": "kept"}, {"name": "other"}}
+	}, func(w http.ResponseWriter, _ context.Context, req Request, _ string) {
+		served++
+		WriteResult(w, req.ID, map[string]any{"content": []map[string]any{}})
+	})
+	server.OmitAlwaysLoad()
+	server.SetKeptTools(func(access string) []map[string]any {
+		if access != "keeps" {
+			return nil
+		}
+		return []map[string]any{{"name": "kept"}}
+	})
+	t.Cleanup(func() { _ = server.Close() })
+	keeps, err := server.RegisterThread("thread", "session", "keeps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := server.RegisterThread("plain", "session", "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepsURL := keeps["test-tools"].(map[string]any)["url"].(string)
+	plainURL := plain["test-tools"].(map[string]any)["url"].(string)
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`
+	call := func(name string) string {
+		return `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + name + `","arguments":{}}}`
+	}
+	for _, off := range []func(){
+		func() { server.SetThreadEnabled("thread", false); server.SetThreadEnabled("plain", false) },
+		func() {
+			server.SetThreadEnabled("thread", true)
+			server.SetThreadEnabled("plain", true)
+			server.SetEnabled(false)
+		},
+	} {
+		off()
+		served = 0
+		if got := string(postRequest(t, keepsURL, list)["result"]); got != `{"tools":[{"name":"kept"}]}` {
+			t.Fatalf("kept list = %s", got)
+		}
+		if got := string(postRequest(t, plainURL, list)["result"]); got != `{"tools":[]}` {
+			t.Fatalf("plain list = %s", got)
+		}
+		postRequest(t, keepsURL, call("kept"))
+		if served != 1 {
+			t.Fatalf("the kept tool was not served: %d", served)
+		}
+		for url, name := range map[string]string{keepsURL: "other", plainURL: "kept"} {
+			if body := string(postRequest(t, url, call(name))["result"]); !strings.Contains(body, "disabled") {
+				t.Fatalf("%s was served while off: %s", name, body)
+			}
+		}
+		if served != 1 {
+			t.Fatalf("a refused call was served: %d", served)
+		}
+	}
+}
+
+// A server that is on lists its tools without building the kept ones.
+func TestAServerThatIsOnBuildsNoKeptTools(t *testing.T) {
+	built := 0
+	server := New("test-tools", "", func(string) []map[string]any {
+		return []map[string]any{{"name": "kept"}}
+	}, func(w http.ResponseWriter, _ context.Context, req Request, _ string) {
+		WriteResult(w, req.ID, map[string]any{"content": []map[string]any{}})
+	})
+	server.OmitAlwaysLoad()
+	server.SetKeptTools(func(string) []map[string]any {
+		built++
+		return []map[string]any{{"name": "kept"}}
+	})
+	t.Cleanup(func() { _ = server.Close() })
+	servers, err := server.RegisterThread("thread", "session", "keeps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := servers["test-tools"].(map[string]any)["url"].(string)
+	postRequest(t, url, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
+	postRequest(t, url, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kept","arguments":{}}}`)
+	if built != 0 {
+		t.Fatalf("kept tools built %d times while on", built)
+	}
+}

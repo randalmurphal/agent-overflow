@@ -117,6 +117,15 @@ type App interface {
 	// returns the flag as it stands.
 	FlagAttention(ctx context.Context, caller Caller, call AttentionCall) (AttentionAck, error)
 
+	// Post writes call into the caller's open posts turn, with its flag
+	// change. It refuses a caller that is not the session's main agent, or
+	// one with no posts turn open.
+	Post(ctx context.Context, caller Caller, call PostCall) error
+
+	// EndTurnQuiet ends the caller's open posts turn showing nothing, with
+	// the refusals Post has.
+	EndTurnQuiet(ctx context.Context, caller Caller) error
+
 	// Loop registers or replaces one loop of the caller's own thread and
 	// returns it as thread_status lists it, next fire included.
 	Loop(ctx context.Context, caller Caller, call LoopCall) (WakeState, error)

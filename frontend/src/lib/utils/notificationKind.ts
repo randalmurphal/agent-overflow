@@ -21,6 +21,9 @@ export const STANDING_WARNING_KINDS: ReadonlySet<string> = new Set([
   // A posts session's turn-end check did not reach the app, so its turns
   // end without the reminder to post (internal/app/app_posts_hooks.go).
   'turn_end_check',
+  // A posts session's thread_post and thread_quiet calls do not say who
+  // made them, so they are refused (internal/app/app_posts_tools.go).
+  'post_caller_unknown',
 ]);
 
 /**

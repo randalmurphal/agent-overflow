@@ -1,6 +1,9 @@
 package threadtools
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // Computer names one computer. Ids address, names are read by people, and
 // every result row that names a thread carries both in the paired shape.
@@ -35,6 +38,8 @@ type Shape struct {
 	// when the calling session's provider enforces a shorter MCP call timeout
 	// than MaxWaitSeconds. Zero uses MaxWaitSeconds.
 	MaxWaitSeconds int
+	// Posts is a posts session: it has the posts tools (PostsToolNames).
+	Posts bool
 }
 
 func (s Shape) maxWaitSeconds() int {
@@ -93,6 +98,12 @@ type Caller struct {
 	// MaxWaitSeconds caps wait_seconds accepted from this caller when its
 	// provider enforces a shorter MCP call timeout. Zero uses MaxWaitSeconds.
 	MaxWaitSeconds int `json:"-"`
+	// Posts is true when the call came from a posts session, which alone
+	// has the posts tools (PostsToolNames).
+	Posts bool `json:"-"`
+	// Meta is the call's MCP params._meta, as the provider sent it: what
+	// it says about who made the call.
+	Meta json.RawMessage `json:"-"`
 }
 
 func (c Caller) maxWaitSeconds() int {

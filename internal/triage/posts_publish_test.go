@@ -295,3 +295,48 @@ func TestAPostIsStampedAsAnAssistantMessage(t *testing.T) {
 		t.Fatalf("path refs %+v in %s", meta.PathRefs, rows[0].Meta)
 	}
 }
+
+func postCallerWarnings(t *testing.T, st *store.Store) []store.Item {
+	t.Helper()
+	var warnings []store.Item
+	for _, row := range mustListItems(t, st, "t1") {
+		if row.Kind == "notification" && row.ToolName == store.PostCallerNotificationKind {
+			warnings = append(warnings, row)
+		}
+	}
+	return warnings
+}
+
+// A posts session whose output call does not say who made it is warned
+// once per registration; a retired session or one that is not a posts
+// session is not.
+func TestAnUnnamedCallerWarnsOncePerRegistration(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "plain")
+	if err := r.WarnPostCaller("t1", "plain"); err != nil {
+		t.Fatal(err)
+	}
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	for range 2 {
+		if err := r.WarnPostCaller("t1", "posts"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.WarnPostCaller("t1", "plain"); err != nil {
+		t.Fatal(err)
+	}
+	warnings := postCallerWarnings(t, st)
+	if len(warnings) != 1 || warnings[0].Summary != PostCallerWarningText || warnings[0].ParentID != "" {
+		t.Fatalf("warnings %+v", warnings)
+	}
+	r.MarkThreadActive("t1", "next")
+	r.AdmitPostsSession("t1", "next")
+	if err := r.WarnPostCaller("t1", "next"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(postCallerWarnings(t, st)); n != 2 {
+		t.Fatalf("warnings after the next registration = %d, want 2", n)
+	}
+}
