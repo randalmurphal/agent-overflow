@@ -1539,10 +1539,16 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 // wire result from correcting the reason later, so it must be right
 // here.
 func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken string) {
-	r.openQueuedEchoTurnWithReopen(threadID, turnIndex, startedAt, interruptedTurnIndex, sessionToken, false)
+	r.openQueuedEchoTurnWithReopen(threadID, turnIndex, startedAt, interruptedTurnIndex, sessionToken, "", false)
 }
 
-func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken string, reopen bool) {
+// openQueuedEchoTurnWithReopen is openQueuedEchoTurn for the echo's own
+// frame: providerTurn is the provider turn the echo names, if any. A Codex
+// queued message is steered into the running provider turn, which sends no
+// turn/started of its own, so the echo is the frame that names the turn
+// this opens; a posts turn records it, as a turn start does
+// (enterPostsTurnLocked), and a call naming that turn is placed by it.
+func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken, providerTurn string, reopen bool) {
 	r.mu.Lock()
 	if r.frameRefusalLocked(provider.ProviderEvent{ThreadID: threadID, SessionToken: sessionToken}) != "" {
 		r.mu.Unlock()
@@ -1573,7 +1579,7 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
 	st.seedStreamIndexes(turnIndex)
 	delete(st.settledTurns, turnIndex)
-	stampPosts := st.enterPostsTurnLocked(turnIndex, "")
+	stampPosts := st.enterPostsTurnLocked(turnIndex, providerTurn)
 	// Its predecessor's round is settled below before this turn's is
 	// published.
 	opening := r.markTurnOpeningLocked(threadID, st)

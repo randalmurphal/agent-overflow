@@ -37,7 +37,9 @@ func (r *Router) AdmitPostsSession(threadID, sessionToken string) {
 
 // enterPostsTurnLocked puts turnIndex in posts mode when the thread's
 // process is a posts session, recording providerTurn, the provider's id of
-// the turn as its start names it (Codex), when there is one. True when it
+// the turn as the frame that opened it names it (Codex: its turn/started,
+// or the echo of a queued message steered into it), when there is one.
+// True when it
 // did: the caller then stamps the rows the turn already holds
 // (stampPostsTurnRows) once it has released r.mu.
 func (st *threadState) enterPostsTurnLocked(turnIndex int, providerTurn string) bool {
@@ -91,8 +93,9 @@ type postsTurn struct {
 	// stopped is the person's Stop of the turn, which ends it without a
 	// reminder (SetPostsTurnStopped).
 	stopped bool
-	// providerTurn is the provider's id of the turn as its start named it
-	// (Codex); empty when the provider names none (enterPostsTurnLocked).
+	// providerTurn is the provider's id of the turn as the frame that
+	// opened it named it (Codex); empty when the provider names none
+	// (enterPostsTurnLocked).
 	providerTurn string
 	// committed counts the posts written into the turn (PublishPost), and
 	// publishing the posts admitted into it whose write has not ended:

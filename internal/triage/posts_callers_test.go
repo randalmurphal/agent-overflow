@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
 )
 
 // initWithRoot is a session's top-level init naming root as its own
@@ -324,4 +325,133 @@ func TestARefusedCheckIsWhatTheWarningSays(t *testing.T) {
 	if len(warnings) != 2 || warnings[1].Summary == want {
 		t.Fatalf("a refusal in an earlier turn named the next turn's missing check: %+v", warnings)
 	}
+}
+
+// providerTurnOf is the provider turn posts turn turnIndex recorded.
+func providerTurnOf(r *Router, threadID string, turnIndex int) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if pt := r.state(threadID).postsTurns[turnIndex]; pt != nil {
+		return pt.providerTurn
+	}
+	return ""
+}
+
+// codexWireTurnStart is Codex's turn/started: the turn's id, no index.
+func codexWireTurnStart(t *testing.T, r *Router, providerTurn string) {
+	t.Helper()
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", SessionToken: "s", TurnID: providerTurn, Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// codexEcho is a userMessage echo of the AO row rowID, naming the provider
+// turn it landed in (empty for a provider whose echo names none).
+func codexEcho(t *testing.T, r *Router, rowID, providerTurn string) {
+	t.Helper()
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", SessionToken: "s", TurnID: providerTurn, Content: "queued",
+		Meta: json.RawMessage(`{"provider_item_id":"echo-` + rowID + `","client_id":"` + rowID + `"}`), Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A Codex queued message is steered into the running provider turn: no
+// turn/started follows, and the message's echo opens the logical turn it
+// was queued for. The echo names the provider turn, and the posts turn it
+// opens records it, so the main agent's post, quiet end and turn-end check
+// in it are placed. A provider whose echo names no turn leaves the turn
+// with no id, and a call naming a turn stays unconfirmed, as before.
+func TestACodexTurnASteeredEchoOpenedTakesItsProviderTurn(t *testing.T) {
+	main := provider.ToolCaller{Conversation: "root", Turn: "turn-0"}
+	for name, echoTurn := range map[string]string{"the echo names its turn": "turn-0", "the echo names none": ""} {
+		outputs := map[string]func(t *testing.T, r *Router) bool{
+			"post": func(t *testing.T, r *Router) bool {
+				result, err := r.PublishPost("t1", "s", Post{Caller: main, Text: "Done."})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Refusal == PostTaken && result.Row.TurnIndex != 1 {
+					t.Fatalf("the post was written into turn %d, want the echo's turn 1", result.Row.TurnIndex)
+				}
+				return result.Refusal == PostTaken
+			},
+			"quiet": func(_ *testing.T, r *Router) bool { return r.EndTurnQuiet("t1", "s", main) == PostTaken },
+			"turn-end check": func(_ *testing.T, r *Router) bool {
+				reminded := r.DecideTurnEnd("t1", "s", &main)
+				r.mu.Lock()
+				refused := r.state("t1").turnEndRefused
+				r.mu.Unlock()
+				return reminded && !refused
+			},
+		}
+		for output, placed := range outputs {
+			t.Run(name+"/"+output, func(t *testing.T) {
+				r, st, _ := newTestRouter(t)
+				createTestThread(t, st, "t1")
+				r.MarkThreadActive("t1", "s")
+				r.AdmitPostsSession("t1", "s")
+				initWithRoot(t, r, "t1", "s", "root")
+				codexWireTurnStart(t, r, "turn-0")
+				now := time.Now().UnixMilli()
+				queued := store.Item{ID: "user:1:flush:0", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user", Status: "completed", Summary: "queued", CreatedAt: now, UpdatedAt: now}
+				r.RegisterPendingFlushSendWithExpectation("t1", "queue:1", queued, now, PendingSendExpectation{ByClientID: true})
+				codexEcho(t, r, queued.ID, echoTurn)
+				if open, ok := r.openTurnIndex("t1"); !ok || open != 1 {
+					t.Fatalf("open turn %d/%v, want the echo's turn 1", open, ok)
+				}
+				if got := providerTurnOf(r, "t1", 1); got != echoTurn {
+					t.Fatalf("the echo's turn recorded provider turn %q, want %q", got, echoTurn)
+				}
+				if got, want := placed(t, r), echoTurn != ""; got != want {
+					t.Fatalf("the main agent's %s naming turn-0 placed %v, want %v", output, got, want)
+				}
+			})
+		}
+	}
+}
+
+// Every other way a Codex posts turn opens keeps or gets its provider
+// turn: a steer the open turn takes keeps the turn's id, and a turn the
+// session's init opened for a send waiting for one takes it from the
+// turn/started that follows, before any item of the turn.
+func TestACodexPostsTurnKeepsItsProviderTurnOnEveryOpening(t *testing.T) {
+	main := provider.ToolCaller{Conversation: "root", Turn: "turn-0"}
+	t.Run("a steer the open turn takes", func(t *testing.T) {
+		r, st, _ := newTestRouter(t)
+		createTestThread(t, st, "t1")
+		r.MarkThreadActive("t1", "s")
+		r.AdmitPostsSession("t1", "s")
+		initWithRoot(t, r, "t1", "s", "root")
+		codexWireTurnStart(t, r, "turn-0")
+		steer := store.Item{ID: "user:0:steer:0", ThreadID: "t1", TurnIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "steer", CreatedAt: 1, UpdatedAt: 1}
+		r.RegisterPendingDeferredSteerSendWithExpectation("t1", steer, PendingSendExpectation{ByClientID: true})
+		codexEcho(t, r, steer.ID, "turn-0")
+		if open, ok := r.openTurnIndex("t1"); !ok || open != 0 {
+			t.Fatalf("open turn %d/%v, want turn 0 still", open, ok)
+		}
+		if got := providerTurnOf(r, "t1", 0); got != "turn-0" {
+			t.Fatalf("the steered turn's provider turn = %q, want turn-0", got)
+		}
+		if result, err := r.PublishPost("t1", "s", Post{Caller: main, Text: "Done."}); err != nil || result.Refusal != PostTaken {
+			t.Fatalf("post %+v, %v; want it taken", result, err)
+		}
+	})
+	t.Run("the init opened it for a waiting send", func(t *testing.T) {
+		r, st, _ := newTestRouter(t)
+		createTestThread(t, st, "t1")
+		r.MarkThreadActive("t1", "s")
+		r.AdmitPostsSession("t1", "s")
+		r.RegisterPendingSendWithExpectation("t1", "user:0:send", 0, PendingSendExpectation{ByClientID: true})
+		initWithRoot(t, r, "t1", "s", "root")
+		if open, ok := r.openTurnIndex("t1"); !ok || open != 0 || providerTurnOf(r, "t1", 0) != "" {
+			t.Fatalf("after the init: open turn %d/%v, provider turn %q; want turn 0 with none yet", open, ok, providerTurnOf(r, "t1", 0))
+		}
+		codexWireTurnStart(t, r, "turn-0")
+		if got := providerTurnOf(r, "t1", 0); got != "turn-0" {
+			t.Fatalf("after turn/started the provider turn = %q, want turn-0", got)
+		}
+		if result, err := r.PublishPost("t1", "s", Post{Caller: main, Text: "Done."}); err != nil || result.Refusal != PostTaken {
+			t.Fatalf("post %+v, %v; want it taken", result, err)
+		}
+	})
 }
