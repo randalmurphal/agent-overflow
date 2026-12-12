@@ -94,6 +94,26 @@ control channel aligned with verified provider behavior.
   frames of its outcome (`hook_response`, `hook/completed`), and run none
   under the scenario's `sessionStartHooksOff`. A scenario writes the turn
   start and the compaction and never scripts the hook frames.
+- Run the Stop hooks of Claude's `--settings` and Codex's trusted
+  `config.hooks` at the end of a turn the model ended
+  (`claude_stop_hook.go`, `codex_stop_hook.go`): Claude after a main-agent
+  `message_delta` with stop_reason `end_turn` or `stop_sequence`, before
+  the `result` that follows it, so a command's result runs none; Codex
+  before a `turn/completed` with status `completed` and no error, for the
+  turn that frame names. A block writes the CLI's block frames, then the
+  turn's `continuation` steps once (the model's next message, without the
+  terminal frame), and the hooks run again with `stop_hook_active` true
+  until every one allows; with no continuation left the model writes
+  nothing. Report each run as `stop_hook` before its frames.
+  `sessionStartHooksOff` does not turn them off. A Claude prompt that
+  arrives after the running turn's model ended is held, hold option or
+  not, as the CLI runs one with no tool iteration left as the next turn
+  after the `result`; the app settles the turn at the model's end and may
+  send then. A block's continuation that runs tools can drain it inside
+  the invocation, scripted with `drainQueuedInput` under `holdQueuedInput`.
+- An adapter acts around a scenario frame through the action
+  `scenarioFrameActor` returns; a coalesced emit is split where it acts,
+  so a turn start written with its completion lands before the hooks.
 - Unknown JSON-RPC methods return `-32601`. Implement real minimal responses for
   methods used during ordinary startup; optional unsupported methods stay
   unsupported so fallback paths remain exercised.
@@ -106,7 +126,10 @@ control channel aligned with verified provider behavior.
   and reported as `mcp_result`, never as a scenario failure. `mcpList`
   runs the same session's `tools/list` and reports `mcp_tools`, writing
   no wire frame: a CLI reads a tool list at handshake, off the
-  transcript. A call without `toolUseId` is numbered per process
+  transcript. A call carries the `_meta` its provider's client sends
+  (`claudecode/toolUseId`, Codex's `threadId` and turn metadata, agy's
+  conversation id), which is how the app tells the main agent's call
+  from a subagent's. A call without `toolUseId` is numbered per process
   (`mcp-<turn>-<seq>`), so a test that calls tools from two processes of
   one thread gives the later calls their own `toolUseId`; otherwise a
   repeated id overwrites the earlier call's timeline row.

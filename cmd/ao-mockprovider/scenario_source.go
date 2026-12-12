@@ -101,22 +101,26 @@ func builtinScenario(protocol string) *scenario.Scenario {
 
 // builtinClaudeScenario carries no system/init line — the claude
 // adapter emits init + the user-envelope echo per turn (see
-// claudeAdapter's doc). The message_start frame is load-bearing: the
-// app's parser records its message id so the coalesced assistant
-// envelope is deduped instead of recovered as a second text row.
+// claudeAdapter's doc). It is a turn the model ended, in the CLI's order:
+// the message streams, its `message_delta` names stop_reason `end_turn`
+// (where the Stop hooks run), and the `result` names it too. The
+// message_start frame is load-bearing: the app's parser records its
+// message id so the assistant envelope is deduped instead of recovered as
+// a second text row.
 func builtinClaudeScenario() *scenario.Scenario {
 	return &scenario.Scenario{
 		Version:  scenario.CurrentVersion,
 		Name:     "builtin-claude-fallback",
 		Provider: scenario.ProviderClaude,
 		Turns: []scenario.Turn{{Label: "fallback", Steps: []scenario.Step{{Emit: &scenario.EmitStep{Lines: []string{
-			`{"type":"stream_event","event":"message_start","data":{"type":"message_start","message":{"id":"msg-mock-${TURN}","role":"assistant"}}}`,
-			`{"type":"stream_event","event":"content_block_start","data":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}`,
-			`{"type":"stream_event","event":"content_block_delta","data":{"type":"content_block_delta","delta":{"type":"text_delta","text":"` + fallbackResponseText + `"}}}`,
-			`{"type":"stream_event","event":"content_block_stop","data":{"type":"content_block_stop","index":0}}`,
-			`{"type":"stream_event","event":"message_stop","data":{"type":"message_stop"}}`,
-			`{"type":"assistant","message":{"id":"msg-mock-${TURN}","role":"assistant","content":[{"type":"text","text":"` + fallbackResponseText + `"}]}}`,
-			`{"type":"result","subtype":"success","is_error":false}`,
+			`{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg-mock-${TURN}","role":"assistant"}},"parent_tool_use_id":null}`,
+			`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null}`,
+			`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + fallbackResponseText + `"}},"parent_tool_use_id":null}`,
+			`{"type":"assistant","message":{"id":"msg-mock-${TURN}","role":"assistant","content":[{"type":"text","text":"` + fallbackResponseText + `"}]},"parent_tool_use_id":null}`,
+			`{"type":"stream_event","event":{"type":"content_block_stop","index":0},"parent_tool_use_id":null}`,
+			`{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null}},"parent_tool_use_id":null}`,
+			`{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}`,
+			`{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn"}`,
 		}}}}}},
 		AfterTurns: "repeatLast",
 	}

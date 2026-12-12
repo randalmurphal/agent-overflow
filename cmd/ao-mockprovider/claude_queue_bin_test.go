@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,51 @@ func TestClaudeQueuedInputIsPickedUpMidTurnByDefault(t *testing.T) {
 		t.Fatalf("line after the hold = %q, want turn-1 result", got)
 	}
 	p.expectLineContaining(`"text_delta","text":"hello turn 2"`, testTimeout)
+	p.expectLineContaining(`"type":"result"`, testTimeout)
+
+	p.closeStdinAndExpectExit(0, testTimeout)
+	validateClaudeFrames(t, p.all)
+}
+
+// Once the running turn's model ended (its message_delta named end_turn)
+// with no tool iteration left, a prompt that arrives runs as the next turn
+// after the result, without the hold option too: the app may send then
+// because it settles the turn at the model's end.
+func TestClaudeInputAfterTheModelEndedWaitsForTheResult(t *testing.T) {
+	sc := claudeHeldTurnScenario(false)
+	ended := []string{
+		`{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null}},"parent_tool_use_id":null}`,
+		`{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}`,
+	}
+	sc.Turns[0].Steps[0] = scenario.Step{Emit: &scenario.EmitStep{Lines: append(slices.Clone(claudeTurnTextLines), ended...)}}
+	// Turn 2 holds before its model ends.
+	sc.Turns[1].Steps = []scenario.Step{
+		{Emit: &scenario.EmitStep{Lines: claudeTurnTextLines}},
+		{WaitSignal: &scenario.WaitSignalStep{Name: "hold-2"}},
+		{Emit: &scenario.EmitStep{Lines: []string{claudeResultLine}}},
+	}
+	args := append(append([]string(nil), claudeSessionArgs...), "--resume", "sess-q")
+	p, advance := startControlledMock(t, sc, args)
+	startHeldTurn(t, p)
+	p.expectLineContaining(`"message_stop"`, testTimeout)
+
+	p.send(queuedUserLine("u2", "second"))
+	expectLifecycle(t, p.expectLine(testTimeout), "u2", "queued")
+	p.expectNoLine(300 * time.Millisecond)
+
+	advance("hold")
+	if got := p.expectLine(testTimeout); got != claudeResultLine {
+		t.Fatalf("line after the hold = %q, want turn-1 result", got)
+	}
+	expectTurnTwoPickup(t, p)
+	p.expectLineContaining(`"type":"assistant"`, testTimeout)
+
+	// The ended turn's hold went with it: turn 2's model has not ended, so
+	// a prompt now is picked up at once, the default.
+	p.send(queuedUserLine("u3", "third"))
+	expectLifecycle(t, p.expectLine(testTimeout), "u3", "queued")
+	expectLifecycle(t, p.expectLine(testTimeout), "u3", "started")
+	advance("hold-2")
 	p.expectLineContaining(`"type":"result"`, testTimeout)
 
 	p.closeStdinAndExpectExit(0, testTimeout)

@@ -14,6 +14,7 @@ import (
 
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -205,11 +206,14 @@ type claudeAdapter struct {
 	tasks *claudeTaskLedger
 
 	// heldMu guards held: user envelopes that arrived while a turn was
-	// running under scenario.ClaudeOptions.HoldQueuedInput, drained into
-	// that turn or picked up when it ends (holdQueuedInput /
-	// drainHeldInput / releaseHeldInput).
-	heldMu sync.Mutex
-	held   [][]byte
+	// running under scenario.ClaudeOptions.HoldQueuedInput, or after its
+	// model ended, drained into that turn or picked up when it ends
+	// (holdQueuedInput / drainHeldInput / releaseHeldInput). It guards
+	// turnEnded too: the running turn's model ended (a main-agent message
+	// the model ended).
+	heldMu    sync.Mutex
+	held      [][]byte
+	turnEnded bool
 
 	// permission follows the permission mode and model the process runs
 	// (claude_permission_mode.go).
@@ -225,6 +229,15 @@ type claudeAdapter struct {
 	// promptHooks are the UserPromptSubmit hooks of the same --settings,
 	// run for each prompt the process takes.
 	promptHooks []sessionStartHook
+	// stopHooks are the Stop hooks of the same --settings, run at each end
+	// of a turn the model ended (claude_stop_hook.go). Read-only after
+	// construction.
+	stopHooks []sessionStartHook
+	// modelEnded is set by a main-agent message the model ended and taken
+	// by the `result` that follows it, before which the Stop hooks run
+	// (beforeScenarioFrame), or dropped when the turn ends without one
+	// (releaseHeldInput).
+	modelEnded atomic.Bool
 }
 
 func newClaudeAdapter(e *engine, w *lineWriter, args []string) *claudeAdapter {
@@ -238,9 +251,11 @@ func newClaudeAdapter(e *engine, w *lineWriter, args []string) *claudeAdapter {
 		permission:    newClaudePermissionMode(args),
 		startSource:   claudeStartSource(args),
 	}
+	sessionStart, promptHooks, stopHooks := claudeSettingsHooks(args)
 	if !e.sc.SessionStartHooksOff {
-		a.sessionStart, a.promptHooks = claudeSessionStartHooks(args)
+		a.sessionStart, a.promptHooks = sessionStart, promptHooks
 	}
+	a.stopHooks = stopHooks
 	w.onLine(a.noteEnvelope)
 	return a
 }
@@ -374,6 +389,12 @@ func (a *claudeAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 // writeMcpToolResult emits the user envelope carrying the tool_result.
 // `is_error` is present only on a failure, matching the CLI: the parser
 // reads its absence as success.
+// mcpCallMeta names the tool_use the call answers, as Claude Code does
+// (wirecaptures/claude/mcp_tool_call_meta_20261211.ndjson).
+func (a *claudeAdapter) mcpCallMeta(_ scenario.Vars, call mcpCall) map[string]any {
+	return map[string]any{"claudecode/toolUseId": call.toolUseID}
+}
+
 func (a *claudeAdapter) writeMcpToolResult(vars scenario.Vars, call mcpCall) {
 	block := map[string]any{
 		"type":        "tool_result",
@@ -527,7 +548,13 @@ func (a *claudeAdapter) handleLine(line []byte) {
 
 // holdQueuedInput keeps a mid-turn user envelope for a drain or the running
 // turn's end when the scenario asks for it (scenario.ClaudeOptions
-// HoldQueuedInput).
+// HoldQueuedInput), and once the running turn's model ended, which the app
+// may send into because it settles the turn at the model's end. A message
+// that arrives with no tool iteration left runs as the next turn after the
+// `result` (claude-wire.md §Reading the delivery flavour); a Stop hook
+// block's continuation that runs tools can drain it inside the invocation
+// instead, which a scenario holding input scripts with a drainQueuedInput
+// step in the continuation.
 // The decision and the append share heldMu with releaseHeldInput, and the
 // engine clears its active turn before calling that release, so an envelope
 // racing the turn's end is either held and drained by the release or picked
@@ -535,12 +562,9 @@ func (a *claudeAdapter) handleLine(line []byte) {
 // frame is written under the same lock, so a reader that has seen it can
 // count on the envelope being held: a drain or cancel that follows finds it.
 func (a *claudeAdapter) holdQueuedInput(line []byte) bool {
-	if a.e.sc.Claude == nil || !a.e.sc.Claude.HoldQueuedInput {
-		return false
-	}
 	a.heldMu.Lock()
 	defer a.heldMu.Unlock()
-	if !a.e.turnActive() {
+	if (!a.turnEnded && (a.e.sc.Claude == nil || !a.e.sc.Claude.HoldQueuedInput)) || !a.e.turnActive() {
 		return false
 	}
 	a.writeCommandLifecycle(claudeEnvelopeUUID(line), "queued")
@@ -550,11 +574,15 @@ func (a *claudeAdapter) holdQueuedInput(line []byte) bool {
 
 // releaseHeldInput picks up every envelope held for the turn that just
 // ended, in arrival order. The engine calls it once that turn is no longer
-// active, so each pickup begins a turn of its own.
+// active, so each pickup begins a turn of its own. The turn's model end
+// ends with it: one an interrupt cut off before its `result` runs no Stop
+// hook at a later result.
 func (a *claudeAdapter) releaseHeldInput() {
 	a.heldMu.Lock()
 	held := a.held
 	a.held = nil
+	a.turnEnded = false
+	a.modelEnded.Store(false)
 	a.heldMu.Unlock()
 	for _, line := range held {
 		a.pickUpUserEnvelope(line)

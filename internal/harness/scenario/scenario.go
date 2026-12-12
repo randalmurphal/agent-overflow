@@ -155,6 +155,14 @@ type Turn struct {
 	// tests can await "turn N step K" boundaries by name.
 	Label string `json:"label,omitempty"`
 	Steps []Step `json:"steps"`
+	// Continuation is what the model does after a Stop hook blocks the
+	// turn's end: the steps of its next message, through that message's
+	// own end and without the turn's terminal frame (Claude's `result`,
+	// Codex's `turn/completed`), which the turn's steps write after the
+	// hooks allow. It runs once, after the first block; a later block
+	// continues with nothing of the model's. Agy runs no Stop hook, so an
+	// agy turn's continuation never runs.
+	Continuation []Step `json:"continuation,omitempty"`
 }
 
 // Step is a tagged union: exactly one field may be set. A JSON object
@@ -538,6 +546,11 @@ func (s *Scenario) Validate() error {
 				return fmt.Errorf("scenario %q: turn %d step %d: %w", s.Name, ti+1, si+1, err)
 			}
 		}
+		for si, step := range turn.Continuation {
+			if err := step.validate(rules); err != nil {
+				return fmt.Errorf("scenario %q: turn %d continuation step %d: %w", s.Name, ti+1, si+1, err)
+			}
+		}
 	}
 	return nil
 }
@@ -734,15 +747,16 @@ func stepsPace(steps []Step) bool {
 }
 
 // FixturePaths collects every fixture path the scenario references —
-// onStart, every turn, and approval branches (recursively). Callers use
-// it to fail a scenario install when a fixture file is missing, per the
-// package invariant that scripts fail at set time, not inside a spawned
-// mock.
+// onStart, every turn and its continuation, and approval branches
+// (recursively). Callers use it to fail a scenario install when a fixture
+// file is missing, per the package invariant that scripts fail at set
+// time, not inside a spawned mock.
 func (s *Scenario) FixturePaths() []string {
 	var out []string
 	out = appendFixturePaths(out, s.OnStart)
 	for _, turn := range s.Turns {
 		out = appendFixturePaths(out, turn.Steps)
+		out = appendFixturePaths(out, turn.Continuation)
 	}
 	return out
 }

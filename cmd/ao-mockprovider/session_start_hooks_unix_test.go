@@ -66,7 +66,7 @@ func TestAHookRunEndsWhatItStarted(t *testing.T) {
 			runs := newHookRuns(t.Context())
 			dir := t.TempDir()
 			started := time.Now()
-			run := runs.run(sessionStartHook{command: test.script, timeout: test.timeout}, dir, map[string]string{"source": "startup"})
+			run := runs.run(sessionStartHook{command: test.script, timeout: test.timeout}, dir, map[string]any{"source": "startup"})
 			if took := time.Since(started); took > test.bound {
 				t.Errorf("the run took %s, want under %s", took, test.bound)
 			}

@@ -502,8 +502,9 @@ Auth/credential UX is testable only against real CLIs
 ### Scenarios (`internal/harness/scenario`)
 
 A scenario is a JSON document: `onStart` steps, `turns` (each a step
-list consumed per user message), and `afterTurns`
-(`repeatLast` | `silent` | `exit`). Steps:
+list consumed per user message, with an optional `continuation`: the
+steps the model takes after a Stop hook blocks the turn's end, Claude and
+Codex only), and `afterTurns` (`repeatLast` | `silent` | `exit`). Steps:
 
 - `emit`: write wire lines (`delayBetweenMs`, or `chunkBytes` +
   `chunkIntervalMs` for partial-line stress, or `coalesce` for the
@@ -811,7 +812,10 @@ run of the SessionStart hooks the session was launched with, where its CLI
 runs them (`report.sessionStartRun`, `{source, contexts}`, the contexts of
 the hooks that delivered), posted before the frames of the run's outcome;
 `HarnessListMocks` latches the first 32 on the mock's row as
-`sessionStartRuns`. `scenario_done` is per TURN: every turn that
+`sessionStartRuns`. `stop_hook` reports one run of a Stop hook the
+session was launched with, at the end of a turn the model ended
+(`detail` `block` or `allow`, and `input` the reason a block gives the
+model), posted before the frames of its outcome. `scenario_done` is per TURN: every turn that
 runs its step list to completion reports it for its own 1-based turn
 number, repeated (`repeatLast`) turns included. Await it with the turn
 you drove, not just its first occurrence. `user_input` additionally carries `report.input` and

@@ -279,6 +279,14 @@ const (
 	// sees what a standing agent's home hooks gave the model, which no
 	// turn input or launch argument carries.
 	ReportSessionStartContext = "session_start_context"
+	// ReportStopHook carries one run of a Stop hook a Claude mock's
+	// session configuration declares, at the end of a turn the model
+	// ended: SessionRef is the session, Detail "block" when the run kept
+	// the turn going and "allow" when it let the turn end, and Input the
+	// reason a block gives the model as its next input. Posted before the
+	// frames of its outcome. It is how a spec sees a posts session's
+	// turn-end reminder, which the CLI writes no visible frame for.
+	ReportStopHook = "stop_hook"
 )
 
 // SessionStartRun is one run of a session's SessionStart hooks, or of its

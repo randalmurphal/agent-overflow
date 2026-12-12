@@ -12,10 +12,10 @@ import (
 	"agent-overflow/internal/harness/scenario"
 )
 
-// claudeSessionStartHooks reads the SessionStart and the UserPromptSubmit
-// hooks of every --settings value, inline JSON or the path of a JSON file, in
-// argv order. A value that does not read is logged and adds none.
-func claudeSessionStartHooks(args []string) (hooks, prompt []sessionStartHook) {
+// claudeSettingsHooks reads the SessionStart, the UserPromptSubmit and the
+// Stop hooks of every --settings value, inline JSON or the path of a JSON
+// file, in argv order. A value that does not read is logged and adds none.
+func claudeSettingsHooks(args []string) (hooks, prompt, stop []sessionStartHook) {
 	for _, value := range flagValues(args, "--settings") {
 		data := []byte(value)
 		if !strings.HasPrefix(strings.TrimSpace(value), "{") {
@@ -30,6 +30,7 @@ func claudeSessionStartHooks(args []string) (hooks, prompt []sessionStartHook) {
 			Hooks struct {
 				SessionStart     sessionStartHookGroups `json:"SessionStart"`
 				UserPromptSubmit sessionStartHookGroups `json:"UserPromptSubmit"`
+				Stop             sessionStartHookGroups `json:"Stop"`
 			} `json:"hooks"`
 		}
 		if err := json.Unmarshal(data, &settings); err != nil {
@@ -38,8 +39,9 @@ func claudeSessionStartHooks(args []string) (hooks, prompt []sessionStartHook) {
 		}
 		hooks = append(hooks, commandHooks(settings.Hooks.SessionStart, "SessionStart")...)
 		prompt = append(prompt, commandHooks(settings.Hooks.UserPromptSubmit, "UserPromptSubmit")...)
+		stop = append(stop, commandHooks(settings.Hooks.Stop, "Stop")...)
 	}
-	return hooks, prompt
+	return hooks, prompt, stop
 }
 
 // claudeStartSource is the SessionStart source of a process's start:
@@ -135,19 +137,65 @@ func (a *claudeAdapter) writeHookRuns(event, name, sessionID string, runs []sess
 
 // beforeScenarioFrame runs a compaction's SessionStart hooks before the
 // `system/compact_boundary` a scenario writes for it: Claude Code runs them
-// inside the compaction, ahead of the boundary.
-func (a *claudeAdapter) beforeScenarioFrame(vars scenario.Vars, line string) {
-	if !strings.Contains(line, `"compact_boundary"`) {
-		return
+// inside the compaction, ahead of the boundary. It notes a main-agent
+// message the model ended and runs the Stop hooks before the `result` that
+// follows it (runStopHooks): Claude Code runs them after the model's
+// `message_delta` with stop_reason `end_turn` and before `result`
+// (claude-wire.md, Stop hook). A result no model end precedes, such as a
+// command's, runs none.
+func (a *claudeAdapter) beforeScenarioFrame(vars scenario.Vars, line string) func() {
+	if !strings.Contains(line, `"compact_boundary"`) && !strings.Contains(line, `"result"`) && !strings.Contains(line, `"message_delta"`) {
+		return nil
 	}
 	var frame struct {
-		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
+		Type            string          `json:"type"`
+		Subtype         string          `json:"subtype"`
+		ParentToolUseID *string         `json:"parent_tool_use_id"`
+		Event           json.RawMessage `json:"event"`
 	}
-	if json.Unmarshal([]byte(line), &frame) != nil || frame.Type != "system" || frame.Subtype != "compact_boundary" {
-		return
+	if json.Unmarshal([]byte(line), &frame) != nil {
+		return nil
 	}
-	a.runSessionStartHooks(vars, "compact")
+	switch {
+	case frame.Type == "system" && frame.Subtype == "compact_boundary":
+		return func() { a.runSessionStartHooks(vars, "compact") }
+	case frame.Type == "stream_event" && (frame.ParentToolUseID == nil || *frame.ParentToolUseID == ""):
+		if modelEndStopReason(frame.Event) {
+			a.modelEnded.Store(true)
+			a.noteTurnEnded()
+		}
+	case frame.Type == "result" && a.modelEnded.Swap(false):
+		return func() { a.runStopHooks(vars) }
+	}
+	return nil
 }
 
-func (a *claudeAdapter) afterScenarioFrame(scenario.Vars, string) {}
+// noteTurnEnded records that the running turn's model ended, so a prompt
+// that arrives before the turn ends is held (holdQueuedInput). A model end
+// written outside a turn ends none.
+func (a *claudeAdapter) noteTurnEnded() {
+	a.heldMu.Lock()
+	defer a.heldMu.Unlock()
+	if a.e.turnActive() {
+		a.turnEnded = true
+	}
+}
+
+// modelEndStopReason reports whether a stream_event's event is the
+// `message_delta` of a message the model ended: stop_reason `end_turn` or
+// `stop_sequence`. A tool_use, max_tokens or pause_turn stop continues the
+// turn.
+func modelEndStopReason(event json.RawMessage) bool {
+	var delta struct {
+		Type  string `json:"type"`
+		Delta struct {
+			StopReason string `json:"stop_reason"`
+		} `json:"delta"`
+	}
+	if json.Unmarshal(event, &delta) != nil || delta.Type != "message_delta" {
+		return false
+	}
+	return delta.Delta.StopReason == "end_turn" || delta.Delta.StopReason == "stop_sequence"
+}
+
+func (a *claudeAdapter) afterScenarioFrame(scenario.Vars, string) func() { return nil }
