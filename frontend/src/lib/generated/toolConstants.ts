@@ -68,10 +68,16 @@ export const THREAD_TOOL_NAMES = [
   'thread_group',
   'thread_remind',
   'thread_attention',
-  'thread_loop',
   'thread_watch',
   'thread_new_assistant',
 ] as const;
+
+/**
+ * Thread tools no longer served whose calls stay in history.
+ *
+ * From `internal/threadtools.RetiredToolNames`.
+ */
+export const RETIRED_THREAD_TOOL_NAMES = ['thread_loop'] as const;
 
 /**
  * Every tool the read-only tools server lists, in its table's order.

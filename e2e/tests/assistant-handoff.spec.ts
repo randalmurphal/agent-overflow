@@ -79,11 +79,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       name: `assistant-handoff-loop-${provider}`,
       provider,
       echoUserMessage: true,
-      turns: [{ steps: [{ call: { tool: 'thread_loop', args: { label: 'board check', note: 'look at the board', every_seconds: 3600 } } }], text: 'Scheduled.' }],
+      turns: [{ steps: [{ call: { tool: 'thread_remind', args: { label: 'board check', note: 'look at the board', every_seconds: 3600 } } }], text: 'Scheduled.' }],
       afterTurns: 'silent',
     }));
     await harness.send(first, 'Look at the board every hour.');
-    const loop = await awaitToolAnswer(harness, { tool: 'thread_loop', cwd });
+    const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd });
     expect(loop.isError, loop.text).toBe(false);
     await awaitTurnCompleted(harness, first);
     await setScenario(harness, cwd, plainScenario({ name: `assistant-handoff-${provider}`, provider, texts: ['Picked up the board check.'], afterTurns: 'repeatLast', echoUserMessage: true }));

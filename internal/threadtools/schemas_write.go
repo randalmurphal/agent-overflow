@@ -223,13 +223,15 @@ func groupSchema(shape Shape) map[string]any {
 	return tool("thread_group", description, properties)
 }
 
-func remindSchema() map[string]any {
+func remindSchema(floor int) map[string]any {
 	properties := map[string]any{
 		"after_seconds": map[string]any{"type": "integer", "minimum": 1},
 		"at":            map[string]any{"type": "string", "description": "RFC 3339 wake time."},
+		"every_seconds": map[string]any{"type": "integer", "minimum": floor, "maximum": MaxWakeIntervalSeconds},
+		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes},
 		"note":          map[string]any{"type": "string", "minLength": 1, "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
 	}
-	description := "Schedule a one-shot wake (pass after_seconds or at). Use instead of sleeping."
+	description := "Wake this thread with note: once (after_seconds or at) or as a loop (every_seconds and label; reusing a label replaces the loop)."
 	return tool("thread_remind", description, properties, "note")
 }
 

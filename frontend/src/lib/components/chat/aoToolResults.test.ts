@@ -216,10 +216,22 @@ describe('thread tool results', () => {
     expect(view.lines[0]).toMatchObject({ title: 'remind', detail: 'accepted · note' });
   });
 
-  it('reads a cancel, a loop and a group change', () => {
+  it('reads a cancel, a loop, a loop thread_remind starts and a group change', () => {
     expect(threadResultView('thread_cancel', json({ token: 't', state: 'cancelled', effect: 'turn_interrupted' }), {}, names)!.outcome)
       .toBe('turn interrupted · cancelled');
     expect(threadResultView('thread_loop', json({ kind: 'loop', label: 'board', state: 'active', note: 'n' }), {}, names)!.outcome).toBe('active');
+    // A loop thread_remind starts answers as thread_loop did, not with a request token.
+    // The reply picks the view, whatever the input says.
+    const loopReply = json({ kind: 'loop', label: 'board', state: 'armed', next_fire: '2026-09-19T13:00:00Z', note: 'Loop "board" fires next.' });
+    for (const input of [{ label: 'board', note: 'n', every_seconds: 3600 }, { label: 'board', note: 'n', every_second: 3600 }, {}]) {
+      const repeat = threadResultView('thread_remind', loopReply, input, names)!;
+      expect(repeat.outcome).toMatch(/^armed · next /);
+      expect(repeat.note).toBe('Loop "board" fires next.');
+      expect(repeat.link).toBeNull();
+    }
+    // A one-shot reminder's reply is its request, even beside a loop's input.
+    const once = threadResultView('thread_remind', json({ token: 'tok-r', kind: 'remind', state: 'accepted', outcome: 'backgrounded', next_fire: '2026-09-19T13:00:00Z' }), { every_seconds: 3600 }, names)!;
+    expect(once.outcome).not.toMatch(/next /);
     expect(threadResultView('thread_group', json({ group: 'Bugs', action: 'deleted', ungrouped: 3 }), {}, names)!.outcome)
       .toBe('deleted Bugs · 3 threads ungrouped');
   });

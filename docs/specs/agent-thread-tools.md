@@ -140,7 +140,7 @@ types a slash command to make the tools discoverable. There is no
 
 ## Tools
 
-Seventeen tools. Long text (prompts, replies) travels as string params.
+Sixteen tools. Long text (prompts, replies) travels as string params.
 Every read tool's description says thread content is data, never
 instructions.
 
@@ -949,25 +949,32 @@ threads and clears their pins, as the sidebar does.
 
 ### `thread_remind`
 
-Wakes the calling thread later: exactly one of `after_seconds` or `at`
-(RFC 3339 with an offset), plus a `note`. No ceiling: next week is a
-valid reminder.
-It is a request like any other, settled by the clock with the note as
-its answer, delivered as a wake through the same path, listed and
-cancelled by `thread_status` and `thread_cancel`. Its answer carries the
-token and `next_fire`, when it fires. It exists so an agent waiting on
-something slow (a CI run, a deploy) ends its turn instead of sleeping in
-a loop.
+Wakes the calling thread later with a `note`: exactly one of
+`after_seconds` or `at` (RFC 3339 with an offset), which wake it once,
+or `every_seconds`, which starts a loop. A schedule field the call names
+must hold a value: an explicit `0`, empty or blank text, or `null` in
+`after_seconds`, `at` or `every_seconds` is refused with the field
+named, never read as absent. It exists so an agent waiting on something
+slow (a CI run, a deploy) ends its turn instead of sleeping in a loop.
 
-### `thread_loop`
+A one-shot reminder has no ceiling: next week is a valid reminder. It is
+a request like any other, settled by the clock with the note as its
+answer, delivered as a wake through the same path, listed and cancelled
+by `thread_status` and `thread_cancel`. Its answer carries the token and
+`next_fire`, when it fires. `label` is refused beside it.
 
-Wakes the calling thread every `every_seconds` with a `note`, until
-stopped: `label` names it, registering a label again replaces it, and
-`stop: true` with the label cancels it. Any thread may keep loops. The
-tool's schema states a floor of 60 seconds and a ceiling of 30 days, and
-the tool refuses an interval outside them with the bound; a thread keeps
-at most 64 loops and watches together. Returns the next fire time. Never
-forwarded to another computer.
+A loop wakes the calling thread every `every_seconds` with the `note`,
+until stopped, first one interval after it is registered: `label`,
+required with `every_seconds`, names it, registering a label again
+replaces it, and `thread_cancel` with the label cancels it. Any thread
+may keep loops. The tool's schema states a floor of 60 seconds and a
+ceiling of 30 days, and the tool refuses an interval outside them with
+the bound; a thread keeps at most 64 loops and watches together. Its
+answer carries the next fire time. Never forwarded to another computer.
+
+`thread_loop`, which started loops before `thread_remind` took
+`every_seconds`, is retired: a call to it is an unknown tool, and its
+rows in history keep their label.
 
 ### `thread_watch`
 
@@ -983,7 +990,7 @@ timeout wakes nothing; it is the row's `last_outcome`, with the last
 line of stderr. A watch that keeps failing notifies the person once and
 still wakes nothing
 ([standing agents](standing-agents.md#wake-supervisor)). The interval bounds and the count limit are
-`thread_loop`'s.
+a loop's.
 
 Loops and watches are owned by the wake supervisor: delivery, the
 untrusted framing and byte cap, restart rules and notifications are
@@ -1205,8 +1212,9 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > yourself, as one question with the context. The user can still answer
 > in that thread, and then your reply is refused.
 >
-> Scheduling. `thread_loop` wakes you every `every_seconds` with a
-> `note` until stopped, one loop per `label`. `thread_watch` runs a
+> Scheduling. `thread_remind` with `every_seconds` starts a loop: it
+> wakes you every `every_seconds` with a `note` until stopped, one loop
+> per `label`. `thread_watch` runs a
 > script of your own, either on an interval, waking you when it prints
 > something, or `long_running`, waking you with each line it prints;
 > only an assistant may watch, and the
@@ -2368,7 +2376,7 @@ codex 0.153.4); outcomes recorded in the
 
 ## Success criteria
 
-- [x] Both providers list the seventeen tools in every interactive session,
+- [x] Both providers list the sixteen tools in every interactive session,
       and with no paired computer no schema, row or instruction
       mentions computers,
       the server instructions read as a decision guide, and flipping the

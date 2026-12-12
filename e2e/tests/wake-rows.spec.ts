@@ -2,11 +2,12 @@
 // background tray (docs/specs/standing-agents.md, "Activity rail"), end to
 // end on both mock providers.
 //
-// Coverage: rows registered through real thread_loop, thread_watch and
-// thread_remind calls, each with its kind, label, next fire or running, and
-// the tray toggle counting them; the registering calls' timeline rows naming
-// the next fire; Wake now firing a watch, a loop and a reminder through the
-// sweep's own path, the loop and the watch keeping their schedule, and the
+// Coverage: rows registered through real thread_remind (a loop and
+// one-shot reminders) and thread_watch calls, each with its kind, label,
+// next fire or running, and the tray toggle counting them; the registering
+// calls' timeline rows naming the next fire; Wake now firing a watch, a
+// loop and a reminder through the sweep's own path, the loop and the
+// watch keeping their schedule, and the
 // watch's expanded row showing its command, directory and last stderr;
 // Wake now refused, with the reason, for a run in flight, a long-running
 // watch, a cancelled row and an archived thread; Cancel removing each kind;
@@ -58,7 +59,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     test.setTimeout(240_000);
     const agent = await seedWakeAgent(harness, provider, 'wake-tray', 'Release agent');
     const answers = await registerThrough(harness, provider, agent, `wake-tray-${provider}`, [
-      { tool: 'thread_loop', args: { label: 'standup', note: 'post the standup summary', every_seconds: 3600 } },
+      { tool: 'thread_remind', args: { label: 'standup', note: 'post the standup summary', every_seconds: 3600 } },
       { tool: 'thread_watch', args: { label: 'ci', command: run('ci.sh'), every_seconds: 3600 } },
       { tool: 'thread_watch', args: { label: 'held', command: run('hold.sh'), every_seconds: 3600 } },
       { tool: 'thread_watch', args: { label: 'events', command: 'exec sleep 3600', long_running: true } },
@@ -106,7 +107,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     // card says the time alone for a fire on the row's day and the date as
     // well for a later one, whenever it is read.
     const stamped = dbScheduleRows(agent.dataDir, agent.thread);
-    expect(stamped.map((row) => row.tool).sort()).toEqual(['thread_loop', 'thread_remind', 'thread_remind', 'thread_watch', 'thread_watch']);
+    expect(stamped.map((row) => row.tool).sort()).toEqual(['thread_remind', 'thread_remind', 'thread_remind', 'thread_watch', 'thread_watch']);
     for (const row of stamped) {
       expect(row.next_fire_from, `${row.tool} row time`).toBeGreaterThan(0);
       await expect(page.locator(`[data-item-id="${row.id}"]`).getByTestId('tool-call-card')).toContainText(`· ${await expectedNextFire(page, row)}`);
@@ -199,7 +200,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     test.setTimeout(120_000);
     const agent = await seedWakeAgent(harness, provider, 'wake-live', 'Heartbeat agent');
     await registerThrough(harness, provider, agent, `wake-live-${provider}`, [
-      { tool: 'thread_loop', args: { label: 'beat', note: 'check in', every_seconds: 3 } },
+      { tool: 'thread_remind', args: { label: 'beat', note: 'check in', every_seconds: 3 } },
     ]);
     await harness.open(page);
     await openTray(page, 'Heartbeat agent');
@@ -243,7 +244,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       provider,
       agent,
       `wake-lost-${provider}`,
-      [{ tool: 'thread_loop', args: { label: 'standup', note: 'post the standup summary', every_seconds: 3600 } }],
+      [{ tool: 'thread_remind', args: { label: 'standup', note: 'post the standup summary', every_seconds: 3600 } }],
       provider === 'codex' ? [{ steps: [{ gate: 'hold' }], text: 'unreached', echo: false }] : [],
     );
     // Claude's mock echoes whatever reaches a running session, so the wake

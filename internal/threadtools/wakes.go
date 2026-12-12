@@ -7,10 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-// thread_loop and thread_watch: the calling thread's own schedule
-// (docs/specs/standing-agents.md, "Wake supervisor"). Both act on the caller
-// alone, so they never forward to another computer, and both are listed by
-// thread_status and stopped by thread_cancel by label.
+// Loops (thread_remind with every_seconds) and thread_watch: the calling
+// thread's own schedule (docs/specs/standing-agents.md, "Wake supervisor").
+// Both act on the caller alone, so they never forward to another computer,
+// and both are listed by thread_status and stopped by thread_cancel by
+// label.
 
 // Wake kinds, as thread_status lists them and as a wake's badge names them.
 const (
@@ -72,13 +73,6 @@ func (w WakeState) stamped() WakeState {
 	return w
 }
 
-type loopArgs struct {
-	Label        string `json:"label"`
-	Note         string `json:"note"`
-	EverySeconds int    `json:"every_seconds"`
-	Stop         bool   `json:"stop"`
-}
-
 type watchArgs struct {
 	Label          string `json:"label"`
 	Command        string `json:"command"`
@@ -94,53 +88,18 @@ type wakeResult struct {
 	Note string `json:"note,omitempty"`
 }
 
-func (c *session) loop(ctx context.Context, raw json.RawMessage) (any, error) {
+// arm registers the loop with the app; the reply's next_fire and every_seconds say when it fires. parseRemind has checked the label, the note and the interval.
+func (reminder remindEvery) arm(ctx context.Context, c *session) (any, error) {
 	if Forwarded(ctx) {
-		return nil, invalidf("thread_loop schedules the calling thread on its own computer and is not forwarded.")
+		return nil, invalidf("A loop schedules the calling thread on its own computer and is not forwarded.")
 	}
-	var args loopArgs
-	if err := decode(raw, &args); err != nil {
-		return nil, err
-	}
-	if args.Stop {
-		label, err := wakeLabel(args.Label)
-		if err != nil {
-			return nil, err
-		}
-		if args.Note != "" || args.EverySeconds != 0 {
-			return nil, invalidf("stop takes only the label.")
-		}
-		return c.stopWake(ctx, label, KindLoop)
-	}
-	return c.registerLoop(ctx, args.Label, args.Note, args.EverySeconds)
-}
-
-// registerLoop is the one registration of a repeating wake: it checks the
-// label, the note and the interval, in that order, registers the loop with
-// the app and says when it fires.
-func (c *session) registerLoop(ctx context.Context, rawLabel, rawNote string, everySeconds int) (any, error) {
-	label, err := wakeLabel(rawLabel)
-	if err != nil {
-		return nil, err
-	}
-	note := trim(rawNote)
-	if note == "" {
-		return nil, invalidf("note is required: it is what each fire tells you.")
-	}
-	if utf8.RuneCountInString(note) > MaxNoteRunes {
-		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
-	}
-	if err := checkInterval(everySeconds, c.wakeFloor, true); err != nil {
-		return nil, err
-	}
-	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: label, Note: note, EverySeconds: everySeconds})
+	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: reminder.label, Note: reminder.note, EverySeconds: reminder.everySeconds})
 	if err != nil {
 		return nil, err
 	}
 	state = state.stamped()
 	return wakeResult{WakeState: state, Note: fmt.Sprintf(
-		"Loop %q fires next at %s and every %d seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label %q or thread_loop stop.",
-		label, state.NextFire, everySeconds, label)}, nil
+		"End your turn: the loop wakes you. Stop it with thread_cancel label %q.", reminder.label)}, nil
 }
 
 func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -176,7 +135,7 @@ func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
 			return nil, invalidf("timeout_seconds bounds one run of an interval watch; a long_running watch is restarted when it exits instead.")
 		}
 	} else {
-		if err := checkInterval(args.EverySeconds, c.wakeFloor, false); err != nil {
+		if err := checkInterval(args.EverySeconds, c.wakeFloor); err != nil {
 			return nil, err
 		}
 		if args.TimeoutSeconds != 0 && (args.TimeoutSeconds < 1 || args.TimeoutSeconds > MaxWakeTimeoutSeconds) {
@@ -199,49 +158,48 @@ func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
 	return wakeResult{WakeState: state, Note: note}, nil
 }
 
+// stopWake stops the caller's live wake named label: a watch with kind
+// KindWatch (thread_watch stop), either kind with kind empty
+// (thread_cancel label).
 func (c *session) stopWake(ctx context.Context, label, kind string) (any, error) {
 	state, cancelled, err := c.app.CancelWake(ctx, c.caller, label, kind)
 	if err != nil {
 		return nil, err
 	}
 	if !cancelled {
+		what := "loop or watch"
+		if kind != "" {
+			what = kind
+		}
 		return cancelResult{Label: label, Kind: kind, State: "none", Effect: EffectNothing,
-			Note: fmt.Sprintf("This thread has no live %s named %q; nothing was stopped. thread_status lists what it has.", kind, label)}, nil
+			Note: fmt.Sprintf("No live %s named %q here. thread_status lists labels.", what, label)}, nil
 	}
 	return cancelResult{Label: label, Kind: state.Kind, State: "cancelled", Effect: EffectWakeCancelled,
 		Note: cancelNote(EffectWakeCancelled, false)}, nil
 }
 
+// wakeLabel is a watch's label, trimmed and checked.
 func wakeLabel(raw string) (string, error) {
 	label := trim(raw)
 	if label == "" {
 		return "", invalidf("label is required: it names the loop or watch in thread_status and thread_cancel.")
 	}
-	if utf8.RuneCountInString(label) > MaxWakeLabelRunes {
-		return "", invalidf("label must be at most %d characters.", MaxWakeLabelRunes)
-	}
-	return label, nil
+	return label, checkLabelLength(label)
 }
 
-func checkInterval(seconds, floor int, required bool) error {
-	if seconds == 0 && required {
-		return invalidf("every_seconds is required: it is how often the loop fires.")
-	}
-	if seconds < floor || seconds > MaxWakeIntervalSeconds {
-		return invalidf("every_seconds must be between %d and %d (30 days): each fire is a turn.", floor, MaxWakeIntervalSeconds)
+// checkLabelLength bounds a trimmed, non-empty wake label.
+func checkLabelLength(label string) error {
+	if utf8.RuneCountInString(label) > MaxWakeLabelRunes {
+		return invalidf("label must be at most %d characters.", MaxWakeLabelRunes)
 	}
 	return nil
 }
 
-func loopSchema(floor int) map[string]any {
-	properties := map[string]any{
-		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes},
-		"note":          map[string]any{"type": "string", "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
-		"every_seconds": map[string]any{"type": "integer", "minimum": floor, "maximum": MaxWakeIntervalSeconds},
-		"stop":          map[string]any{"type": "boolean"},
+func checkInterval(seconds, floor int) error {
+	if seconds < floor || seconds > MaxWakeIntervalSeconds {
+		return invalidf("every_seconds must be between %d and %d (30 days): each fire is a turn.", floor, MaxWakeIntervalSeconds)
 	}
-	description := "Repeat a wake note every every_seconds until stopped (arrives as data; stop=true with label cancels). Use thread_remind for one-shot."
-	return tool("thread_loop", description, properties, "label")
+	return nil
 }
 
 func watchSchema(floor int) map[string]any {

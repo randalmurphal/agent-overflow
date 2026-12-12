@@ -81,13 +81,13 @@ export async function runWorkerWaiting(harness: HarnessApp, page: Page, provider
   await setScenario(harness, loopP.path, threadToolsScenario({
     name: `${tag}-loop`, provider, echoUserMessage: true,
     turns: [
-      { steps: [{ call: { tool: 'thread_loop', args: { label: LOOP_LABEL, note: 'Look at the board.', every_seconds: 3600 } } }], text: 'Looping on the board.' },
+      { steps: [{ call: { tool: 'thread_remind', args: { label: LOOP_LABEL, note: 'Look at the board.', every_seconds: 3600 } } }], text: 'Looping on the board.' },
       { text: 'Noted.' },
     ],
     afterTurns: 'repeatLast',
   }));
   await harness.send(lead, 'watch the build and the board');
-  const loop = await awaitToolAnswer(harness, { tool: 'thread_loop', cwd: loopP.path, timeoutMs: 60_000 });
+  const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: loopP.path, timeoutMs: 60_000 });
   expect(loop.isError, loop.text).toBe(false);
   let spawns: ReturnType<typeof ledgerRequests> = [];
   await expect.poll(() => (spawns = ledgerRequests(harness, lead).filter((r) => r.kind === 'spawn')).length, { timeout: 30_000 }).toBe(2);
@@ -147,13 +147,13 @@ export async function runAncestorWaiting(harness: HarnessApp, page: Page, provid
   await setScenario(harness, grandP.path, threadToolsScenario({
     name: `${tag}-grand`, provider, echoUserMessage: true,
     turns: [
-      { steps: [{ call: { tool: 'thread_loop', args: { label: LOOP_LABEL, note: 'Look at the board.', every_seconds: 3600 } } }], text: 'Looping on the board.' },
+      { steps: [{ call: { tool: 'thread_remind', args: { label: LOOP_LABEL, note: 'Look at the board.', every_seconds: 3600 } } }], text: 'Looping on the board.' },
       { text: 'Noted.' },
     ],
     afterTurns: 'repeatLast',
   }));
   await harness.send(lead, 'run the board');
-  const loop = await awaitToolAnswer(harness, { tool: 'thread_loop', cwd: grandP.path, timeoutMs: 60_000 });
+  const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: grandP.path, timeoutMs: 60_000 });
   expect(loop.isError, loop.text).toBe(false);
   let spawn: ReturnType<typeof ledgerRequests>[number] | undefined;
   await expect.poll(() => (spawn = ledgerRequests(harness, lead).find((r) => r.kind === 'spawn'))?.targetThreadId ?? '', { timeout: 30_000 }).not.toBe('');
@@ -543,7 +543,7 @@ export async function runHeldThenError(harness: HarnessApp, page: Page, provider
   await setScenario(harness, workerP.path, threadToolsScenario({
     name: `${tag}-worker`, provider, echoUserMessage: true,
     turns: [
-      { steps: [{ call: { tool: 'thread_loop', args: { label: LOOP_LABEL, note: 'Look at the board.', every_seconds: 3600 } } }], text: 'Looping on the board.' },
+      { steps: [{ call: { tool: 'thread_remind', args: { label: LOOP_LABEL, note: 'Look at the board.', every_seconds: 3600 } } }], text: 'Looping on the board.' },
       { fail: HELD_FAILURE },
       { text: 'Noted.' },
     ],
@@ -553,7 +553,7 @@ export async function runHeldThenError(harness: HarnessApp, page: Page, provider
   const spawn = await awaitToolAnswer<{ token: string; thread_id: string }>(harness, { tool: 'thread_spawn', cwd: leadP.path, timeoutMs: 60_000 });
   expect(spawn.isError, spawn.text).toBe(false);
   const { token, thread_id: worker } = spawn.value!;
-  const loop = await awaitToolAnswer(harness, { tool: 'thread_loop', cwd: workerP.path, timeoutMs: 60_000 });
+  const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: workerP.path, timeoutMs: 60_000 });
   expect(loop.isError, loop.text).toBe(false);
   await expect.poll(async () => !(await harness.rpc<{ activeTurn?: unknown }>('GetThreadLiveState', worker)).activeTurn, { timeout: 30_000 }).toBe(true);
 

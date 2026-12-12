@@ -46,7 +46,7 @@ import {
 } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
-  // List all 17 thread tools including the assistants-only tools.
+  // List all 16 thread tools including the assistants-only tools.
   await harness.rpc('UpdateSettings', { assistantsEnabled: true });
 });
 
@@ -65,7 +65,6 @@ const TOOL_NAMES = [
   'thread_group',
   'thread_remind',
   'thread_attention',
-  'thread_loop',
   'thread_watch',
   'thread_new_assistant',
 ];
@@ -78,7 +77,7 @@ interface McpRow {
   disabled: boolean;
 }
 
-test('both providers get the seventeen tools and the guide, in every runtime mode', async ({
+test('both providers get the sixteen tools and the guide, in every runtime mode', async ({
   harness,
 }) => {
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {

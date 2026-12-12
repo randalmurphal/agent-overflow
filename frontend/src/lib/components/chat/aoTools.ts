@@ -573,17 +573,28 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
       return name;
     },
   },
-  thread_remind: { label: 'remind', what: (input) => firstLine(input, 'note') },
+  thread_remind: { label: 'remind', what: (input) => remindWhat(input) },
   thread_attention: {
     label: 'flag',
     what: (input) => (str(input, 'kind') === 'none'
       ? 'lowered'
       : [str(input, 'kind'), firstLine(input, 'reason')].filter(Boolean).join(' · ')),
   },
+  // Retired (RETIRED_THREAD_TOOL_NAMES): its calls stay in history.
   thread_loop: { label: 'loop', what: (input) => wakeWhat(input) },
   thread_watch: { label: 'watch', what: (input) => wakeWhat(input) },
   thread_new_assistant: { label: 'create', what: (input) => str(input, 'name') },
 };
+
+/** A loop thread_remind starts: its label and cadence; a one-shot: its note. */
+function remindWhat(input: Input): string {
+  return startsLoop(input) ? wakeWhat(input) : firstLine(input, 'note');
+}
+
+/** A thread_remind call that starts a loop, not a one-shot reminder. */
+export function startsLoop(input: Input): boolean {
+  return input.every_seconds !== undefined;
+}
 
 /** A loop or watch registration: its label and cadence, or the label it stops. */
 function wakeWhat(input: Input): string {
@@ -860,7 +871,7 @@ function clip(text: string, max = WHAT_MAX): string {
 }
 
 /**
- * A thread_loop, thread_watch or thread_remind call's summary with the next
+ * A thread_watch, thread_remind or retired thread_loop call's summary with the next
  * fire time its reply named, which triage stamps on the row as
  * `next_fire_at` (internal/triage/thread_tools_schedule.go). The time is the
  * call's answer, so the line keeps it after the schedule moves on: a fire on
@@ -957,6 +968,8 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   thread_status: new Set(['wait_seconds']),
   thread_loop: new Set(['label', 'every_seconds', 'stop']),
   thread_watch: new Set(['label', 'every_seconds', 'long_running', 'stop']),
+  // A loop's header shows its label and cadence instead
+  // (REMIND_LOOP_SHOWN), so its note stays in the list.
   thread_remind: new Set(['note', 'after_seconds', 'at']),
   thread_attention: new Set(['kind', 'reason']),
   thread_new_assistant: new Set(['name']),
@@ -972,6 +985,8 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   find_files: new Set(['pattern', 'path']),
   git_read: new Set(['args']),
 };
+
+const REMIND_LOOP_SHOWN: ReadonlySet<string> = new Set(['label', 'every_seconds']);
 
 const FACT_LABELS: Record<string, string> = {
   workspace_path: 'workspace',
@@ -1013,7 +1028,7 @@ export function aoToolFacts(
   if (homeFiles.length) facts.push({ label: 'files', value: `${homeFiles.length} file${homeFiles.length === 1 ? '' : 's'} attached` });
   const tokens = [str(input, 'token'), ...strings(input, 'tokens')].filter(Boolean);
   if (tokens.length) facts.push({ label: tokens.length === 1 ? 'request' : 'requests', value: tokens.map(shortId).join(', ') });
-  const shown = ALREADY_SHOWN[mcp.tool];
+  const shown = mcp.tool === 'thread_remind' && startsLoop(input) ? REMIND_LOOP_SHOWN : ALREADY_SHOWN[mcp.tool];
   for (const [key, value] of Object.entries(input)) {
     if (HIDDEN_FACTS.has(key) || value === undefined || value === null || value === '') continue;
     if (shown?.has(key)) continue;

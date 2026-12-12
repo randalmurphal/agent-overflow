@@ -521,10 +521,13 @@ export function threadResultView(tool: string, data: string, input: Input, names
   const reply = obj(parsed);
   if (!reply) return null;
   switch (tool) {
+    case 'thread_remind':
+      // The reply says what was registered: a loop answers with its row,
+      // a one-shot reminder with its request.
+      return str(reply, 'kind') === 'loop' ? threadWakeView(reply) : threadAckView(tool, reply, input, names);
     case 'thread_spawn':
     case 'thread_send':
     case 'thread_ask':
-    case 'thread_remind':
       return threadAckView(tool, reply, input, names);
     case 'thread_reply':
       return threadReplyView(reply, names);
