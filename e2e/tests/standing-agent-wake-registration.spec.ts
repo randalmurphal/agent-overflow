@@ -13,20 +13,22 @@
 // and never delivered; the refusal of a watch on a thread that is not a
 // standing agent; thread_status listing loops and
 // watches; thread_cancel by label; `agent-overflow thread send` from outside
-// the app; a loop tick raising no notification while a person's turn does;
+// the app; an assistant's loop turn that ends with thread_quiet raising no
+// notification while a person's turn does;
 // a graceful restart replaying a missed loop fire once with its count,
-// starting the session headless; a backend killed mid-tick recording
+// starting the session headless; a backend killed mid-run recording
 // `cancelled-by-quit` and rerunning the watch on the next boot; archive,
 // delete and a move stopping loops and watches with the watch's processes
 // gone, New Thread, Same Assistant moving them, and a long-running watch
 // started again at boot; an assistant's conversation offered only a copy,
 // its move refused; a wake capped at 64 KiB and a watch run stopped at its
-// timeout; a failed tick notifying, and a tick that flags attention
-// notifying by its kind at the flag, once, with no later turn withdrawing
-// or repeating it and a read withdrawing it; a skipped watch wake still reported by the next
+// timeout; a failed loop turn notifying, a loop turn's start taking back no
+// notification, and a loop turn's post with needs notifying by its kind at
+// the post, once, with no later turn withdrawing or repeating it and a read
+// withdrawing it; a skipped watch wake still reported by the next
 // wake after quiet runs; a Codex wake steered into a person's turn keeping
-// its notification; and a Claude wake flushed mid-turn counted as a tick
-// only when it runs as its own turn.
+// its notification; and a Claude wake flushed mid-turn either joining the
+// person's turn or running as its own, whose start withdraws nothing.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -212,12 +214,13 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
                   args: { label: 'board', note: 'check the board for new cards', every_seconds: 4 },
                 },
               },
+              { call: { tool: 'thread_post', args: { text: 'Watching the board.' } } },
             ],
-            text: 'Watching the board.',
           },
           {
-            // The tick: stretch the loop to an hour so the restart below
-            // has a schedule to miss, then list it as the agent reads it.
+            // The loop's turn: stretch the loop to an hour so the restart
+            // below has a schedule to miss, then list it as the agent reads
+            // it, and end quiet.
             steps: [
               {
                 call: {
@@ -226,6 +229,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
                 },
               },
               { call: { tool: 'thread_status', args: {} } },
+              { call: { tool: 'thread_quiet' } },
             ],
             text: 'No new cards.',
           },
@@ -234,8 +238,8 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
             // restart below can make it due.
             steps: [
               { call: { tool: 'thread_watch', args: { label: 'digest', command: run('digest.sh'), every_seconds: 3600 } } },
+              { call: { tool: 'thread_post', args: { text: 'Nothing new since the last check.' } } },
             ],
-            text: 'Nothing new since the last check.',
           },
         ],
         afterTurns: 'silent',
@@ -308,7 +312,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     expect(refused.text).toContain("thread_watch needs an assistant's current thread.");
     await awaitTurnCompleted(harness, plainThread);
 
-    // ---- Loop: a person's turn notifies, the loop's tick does not.
+    // ---- Loop: a person's turn notifies, the loop's quiet turn does not.
     const turnComplete = (data: NotificationSend) =>
       !data.retract && data.kind === 'turn-complete' && data.target.threadId === loopThread;
     const retraction = (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${loopThread}`;
@@ -345,8 +349,8 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     await awaitTurnCompleted(harness, loopThread);
 
     // The barrier: notifications go out in one order, so another thread's
-    // rest, raised after the tick ended, comes after anything the tick
-    // raised.
+    // rest, raised after the loop's turn ended, comes after anything that
+    // turn raised.
     const plainRest = harness.waitForEvent<NotificationSend>(
       'notification:send',
       (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === plainThread,
@@ -1008,14 +1012,14 @@ while [ $i -lt 1000 ]; do printf 'line %064d\\n' $i; i=$((i+1)); done
   await shootText(page, `${provider}-capped-wake.png`, bubble, dropped);
 });
 
-// A tick stays quiet unless something needs the person. A tick that fails
-// notifies as an error. A tick that raises its thread's attention flag says
-// it once, when raised, as the flag's kind and never with the agent's
-// reason, and its start takes back nothing. A tick that does neither
-// notifies nothing. While the flag is pending, no later turn's start, tick
-// or not, takes its notification back and no later clean end says
-// anything; reading the thread takes it back.
-test(`claude: a failed tick notifies, and a tick that flags attention notifies by its kind`, async ({ harness }) => {
+// An assistant's loop turn notifies as any posts turn does, and its start
+// takes back nothing. A loop turn that fails notifies as an error. One that
+// ends with thread_quiet notifies nothing. One whose post has needs says the
+// flag once, when posted, as its kind and never with the post's text. While
+// the flag is pending, no later turn's start, loop or not, takes its
+// notification back and no later clean end says anything; reading the
+// thread takes it back.
+test(`claude: a failed loop turn notifies, a quiet one does not, and a post's needs notifies by its kind`, async ({ harness }) => {
   const provider = 'claude';
   test.setTimeout(120_000);
   await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -1031,8 +1035,8 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
   const reason = 'A card on the board needs moving';
-  // Each tick is fired with Wake now on an hourly loop, so no second
-  // fire can land before the tick's turn ends.
+  // The "tick" loop is fired with Wake now and runs hourly, so no second
+  // fire can land before a fire's turn ends.
   await setScenario(
     harness,
     home,
@@ -1042,15 +1046,22 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
       echoUserMessage: true,
       turns: [
         {
-          steps: [{ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
-          text: 'Ticking.',
+          steps: [
+            { call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } },
+            { call: { tool: 'thread_post', args: { text: 'Ticking.' } } },
+          ],
         },
         { fail: 'the board API is down' },
-        { text: 'Ticking again.' },
-        { text: 'Nothing new on the board.' },
-        { steps: [{ call: { tool: 'thread_attention', args: { kind: 'decision', reason } } }, { gate: 'flagged' }], text: 'Flagged.' },
-        { text: 'Still nothing new.' },
-        { text: 'Noted the deploy.' },
+        { steps: [{ call: { tool: 'thread_post', args: { text: 'Ticking again.' } } }] },
+        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Nothing new on the board.' },
+        {
+          steps: [
+            { call: { tool: 'thread_post', args: { text: `${reason}\nIt is blocking Review.`, needs: 'decision' } } },
+            { gate: 'flagged' },
+          ],
+        },
+        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Still nothing new.' },
+        { steps: [{ call: { tool: 'thread_post', args: { text: 'Noted the deploy.' } } }] },
       ],
       afterTurns: 'silent',
     }),
@@ -1076,7 +1087,7 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   await harness.startSession(barrier);
   await harness.startSession(ticker);
 
-  // ---- The failed tick raises an error and nothing else.
+  // ---- The failed loop turn raises an error and takes back nothing.
   const personRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
   await harness.send(ticker, 'watch the board');
   await personRest;
@@ -1091,7 +1102,7 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   expect(count(sends('error'))).toBe(1);
   expect(count(retractions)).toBe(retractionsBefore);
 
-  // ---- A tick that finds nothing raises and takes back nothing.
+  // ---- A loop turn that ends quiet raises and takes back nothing.
   const againRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
   await harness.send(ticker, 'and again');
   await againRest;
@@ -1107,15 +1118,18 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   expect(count(sends('thread-attention'))).toBe(0);
   expect(count(retractions)).toBe(retractionsBeforeTicks);
 
-  // ---- A tick that flags a decision says it at the flag, while the tick
-  // is still held, as a decision under its own id.
+  // ---- A loop turn whose post needs a decision says it at the post,
+  // while the turn is still held, as a decision under its own id; the
+  // turn's end says nothing more.
   const flagged = harness.waitForEvent<NotificationSend>('notification:send', sends('thread-attention'), 60_000);
   await tick();
   await expect.poll(ticks, { timeout: 30_000 }).toBe(3);
   const { mockId } = await awaitGate(harness, 'flagged', home);
   const flag = await flagged;
+  const posted = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet !== true;
+  const postedBefore = harness.countEvents('provider:turn_completed', posted);
   await advanceGate(harness, mockId, 'flagged');
-  await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
+  await expect.poll(() => harness.countEvents('provider:turn_completed', posted), { timeout: 60_000 }).toBe(postedBefore + 1);
   await settle();
   expect(flag.id).toBe(`attention:${ticker}`);
   expect(flag.body).toBe('Needs your decision');
@@ -1125,7 +1139,7 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   expect(count(sends('error'))).toBe(1);
   expect(count(retractions)).toBe(retractionsBeforeTicks);
 
-  // ---- A later quiet tick does not say again the flag still pending.
+  // ---- A later quiet loop turn does not say again the flag still pending.
   await tick();
   await expect.poll(ticks, { timeout: 30_000 }).toBe(4);
   await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
@@ -1134,8 +1148,8 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   expect(count(sends('turn-complete'))).toBe(restsBefore);
   expect(count(retractions)).toBe(retractionsBeforeTicks);
 
-  // ---- Nor does a turn an outside message starts, which is no tick: its
-  // start leaves the flag's notification and its end says nothing.
+  // ---- Nor does a turn an outside message starts: its start leaves the
+  // flag's notification, and its post, which has no needs, says nothing.
   const dataDir = harness.bootstrap.dataDir;
   const outsideEnd = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet !== true;
   const endsBefore = harness.countEvents('provider:turn_completed', outsideEnd);
@@ -1160,11 +1174,12 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   await withdrawn;
 });
 
-// Codex opens a turn before it echoes what the turn took in, so at a tick's
-// start nothing has named the turn's intake yet and only the dispatch's mark
-// says it is a tick (noteAgentWakeDispatch). Claude's `started` comes before
-// its turn opens, so the Claude test above never reaches this order.
-test('codex: a tick whose turn opens before its wake is echoed takes back no notification', async ({ harness }) => {
+// Codex opens a turn before it echoes what the turn took in, so at a loop
+// turn's start nothing has named the turn's intake yet and only the
+// dispatch's mark says only wakes started it (noteAgentWakeDispatch).
+// Claude's `started` comes before its turn opens, so the Claude test above
+// never reaches this order.
+test('codex: a loop turn that opens before its wake is echoed takes back no notification', async ({ harness }) => {
   test.setTimeout(120_000);
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
@@ -1186,10 +1201,12 @@ test('codex: a tick whose turn opens before its wake is echoed takes back no not
       echoUserMessage: true,
       turns: [
         {
-          steps: [{ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
-          text: 'Ticking.',
+          steps: [
+            { call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } },
+            { call: { tool: 'thread_post', args: { text: 'Ticking.' } } },
+          ],
         },
-        { text: 'Nothing new on the board.' },
+        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Nothing new on the board.' },
       ],
       afterTurns: 'silent',
     }),
@@ -1401,8 +1418,8 @@ echo "arrived mid-turn"
           steps: [
             { call: { tool: 'thread_watch', args: { label: 'mid', command: run('mid.sh'), every_seconds: 1 } } },
             { gate: 'hold' },
+            { call: { tool: 'thread_post', args: { text: 'Finished the work.' } } },
           ],
-          text: 'Finished the work.',
         },
       ],
       afterTurns: 'silent',
@@ -1423,9 +1440,9 @@ echo "arrived mid-turn"
 // A Claude wake that comes due during a person's turn is flushed into the
 // running session at once. The CLI either takes it in at its next model call,
 // and the turn stays the person's, or picks it up as a turn of its own once
-// the person's turn ends. That turn is a tick: it raises no notification and
-// its start withdraws none.
-test('claude: a wake flushed mid-turn is a tick only when it runs as its own turn', async ({ harness }) => {
+// the person's turn ends. That turn's start withdraws nothing, and it ends
+// quiet here, so it raises nothing either.
+test('claude: a wake flushed mid-turn joins the person turn or runs as its own, whose start withdraws nothing', async ({ harness }) => {
   test.setTimeout(180_000);
   await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
@@ -1444,13 +1461,14 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
   const drainHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', drain)).home;
   const loop = (every: number) => ({ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look again', every_seconds: every } } });
   const stop = { call: { tool: 'thread_cancel', args: { label: 'tick' } } };
+  const post = (text: string) => ({ call: { tool: 'thread_post', args: { text } } });
   await setScenario(harness, pickupHome, {
     ...threadToolsScenario({
       name: 'tick-pickup',
       provider: 'claude',
       turns: [
-        { steps: [loop(3), { gate: 'hold' }], text: 'Finished the work.' },
-        { steps: [stop], text: 'Tick handled.' },
+        { steps: [loop(3), { gate: 'hold' }, post('Finished the work.')] },
+        { steps: [stop, { call: { tool: 'thread_quiet' } }], text: 'Loop handled.' },
       ],
       afterTurns: 'silent',
     }),
@@ -1461,8 +1479,8 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
       name: 'tick-drain',
       provider: 'claude',
       turns: [
-        { steps: [loop(3), { gate: 'hold' }, { drainQueuedInput: true }, stop], text: 'Finished, the tick folded in.' },
-        { text: 'Done again.' },
+        { steps: [loop(3), { gate: 'hold' }, { drainQueuedInput: true }, stop, post('Finished, the wake folded in.')] },
+        { steps: [post('Done again.')] },
       ],
       afterTurns: 'silent',
     }),
@@ -1503,8 +1521,8 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
     expect(stopped.isError, stopped.text).toBe(false);
     expect(stopped.value).toMatchObject({ kind: 'loop', label: 'tick', state: 'cancelled' });
     await settleNotifications();
-    // The person's turn notifies once; the tick neither notifies nor
-    // withdraws it.
+    // The person's turn notifies once; the wake's turn neither notifies
+    // nor withdraws it.
     expect(harness.countEvents<NotificationSend>('notification:send', rests(thread)), thread).toBe(1);
     expect(harness.countEvents<NotificationSend>('notification:send', retractions(thread)), thread).toBe(retractionsBefore);
   }

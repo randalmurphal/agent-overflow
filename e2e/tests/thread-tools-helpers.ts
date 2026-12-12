@@ -64,6 +64,13 @@ export interface ScriptedTurn {
   echo?: boolean;
   /** Ends the turn failed with this provider error instead of with `text`. */
   fail?: string;
+  /**
+   * What the model does after a Stop hook blocks the turn's end (the
+   * scenario turn's `continuation`): these steps, then a message with
+   * `text`, in the same turn. Without it the model answers a block with
+   * nothing.
+   */
+  continuation?: { steps?: TurnStep[]; text?: string };
 }
 
 /**
@@ -82,33 +89,57 @@ function jsonString(value: string): string {
   return JSON.stringify(value);
 }
 
-function claudeTurnLines(text: string): string[] {
-  const id = 'msg-${TURN}';
-  if (text === '') return ['{"type":"result","subtype":"success","is_error":false}'];
+/**
+ * A Claude main-agent message the model ended, in the CLI's order: its
+ * `message_delta` names `stop_reason` `end_turn`, after which the CLI runs
+ * its Stop hooks. An empty text is a message with no content.
+ */
+function claudeMessageLines(text: string, id: string): string[] {
+  const stream = (event: string) => `{"type":"stream_event","event":${event},"parent_tool_use_id":null}`;
+  const content =
+    text === ''
+      ? []
+      : [
+          stream('{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}'),
+          stream(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":${jsonString(text)}}}`),
+          `{"type":"assistant","message":{"id":"${id}","role":"assistant","content":[{"type":"text","text":${jsonString(text)}}]},"parent_tool_use_id":null}`,
+          stream('{"type":"content_block_stop","index":0}'),
+        ];
   return [
-    `{"type":"stream_event","event":"message_start","data":{"type":"message_start","message":{"id":"${id}","role":"assistant"}}}`,
-    '{"type":"stream_event","event":"content_block_start","data":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}',
-    `{"type":"stream_event","event":"content_block_delta","data":{"type":"content_block_delta","delta":{"type":"text_delta","text":${jsonString(text)}}}}`,
-    '{"type":"stream_event","event":"content_block_stop","data":{"type":"content_block_stop","index":0}}',
-    '{"type":"stream_event","event":"message_stop","data":{"type":"message_stop"}}',
-    `{"type":"assistant","message":{"id":"${id}","role":"assistant","content":[{"type":"text","text":${jsonString(text)}}]}}`,
-    '{"type":"result","subtype":"success","is_error":false}',
+    stream(`{"type":"message_start","message":{"id":"${id}","role":"assistant"}}`),
+    ...content,
+    stream('{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null}}'),
+    stream('{"type":"message_stop"}'),
+  ];
+}
+
+/**
+ * A Claude turn the model ended: its message, then the result, which names
+ * `stop_reason` `end_turn` as the CLI's ordinary end does (codexTurnLines'
+ * completed status says the same).
+ */
+function claudeTurnLines(text: string): string[] {
+  return [
+    ...claudeMessageLines(text, 'msg-${TURN}'),
+    '{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn"}',
+  ];
+}
+
+/** A Codex agent message item; none for an empty text. */
+function codexMessageLines(text: string, id: string): string[] {
+  if (text === '') return [];
+  return [
+    `{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"\${THREAD_ID}","turnId":"\${TURN_ID}","item":{"type":"agentMessage","id":"${id}","status":"inProgress","text":""}}}`,
+    `{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"threadId":"\${THREAD_ID}","turnId":"\${TURN_ID}","itemId":"${id}","delta":${jsonString(text)}}}`,
+    `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"\${THREAD_ID}","turnId":"\${TURN_ID}","item":{"type":"agentMessage","id":"${id}","status":"completed","text":${jsonString(text)}}}}`,
   ];
 }
 
 function codexTurnLines(text: string): string[] {
-  const lines: string[] = [];
-  if (text !== '') {
-    lines.push(
-      `{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"\${THREAD_ID}","turnId":"\${TURN_ID}","item":{"type":"agentMessage","id":"msg-\${TURN}","status":"inProgress","text":""}}}`,
-      `{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"threadId":"\${THREAD_ID}","turnId":"\${TURN_ID}","itemId":"msg-\${TURN}","delta":${jsonString(text)}}}`,
-      `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"\${THREAD_ID}","turnId":"\${TURN_ID}","item":{"type":"agentMessage","id":"msg-\${TURN}","status":"completed","text":${jsonString(text)}}}}`,
-    );
-  }
-  lines.push(
+  return [
+    ...codexMessageLines(text, 'msg-${TURN}'),
     '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"${THREAD_ID}","turn":{"id":"${TURN_ID}","status":"completed"}}}',
-  );
-  return lines;
+  ];
 }
 
 /** The provider's frames for a turn that ends failed. */
@@ -217,7 +248,16 @@ export function threadToolsScenario(opts: {
           ? claudeTurnLines(text)
           : codexTurnLines(text);
     steps.push({ emit: { lines } });
-    return { label: `${opts.name}-${index + 1}`, steps };
+    if (!turn.continuation) return { label: `${opts.name}-${index + 1}`, steps };
+    // The model's next message after a block: its own id, and no terminal
+    // frame, which the turn's steps write once the hooks allow.
+    const next = turn.continuation;
+    const id = 'msg-${TURN}-continued';
+    const nextLines =
+      opts.provider === 'claude' ? claudeMessageLines(next.text ?? '', id) : codexMessageLines(next.text ?? '', id);
+    const continuation = (next.steps ?? []).map(stepJSON);
+    if (nextLines.length > 0) continuation.push({ emit: { lines: nextLines } });
+    return { label: `${opts.name}-${index + 1}`, steps, continuation };
   });
   return {
     version: 1,
@@ -256,6 +296,31 @@ export function plainScenario(opts: {
     provider: opts.provider,
     echoUserMessage: opts.echoUserMessage,
     turns: opts.texts.map((text) => ({ text })),
+    afterTurns: opts.afterTurns,
+  });
+}
+
+/**
+ * A turn of an assistant's posts session that answers by posting `text`
+ * (thread_post) after `steps`.
+ */
+export function postTurn(text: string, steps: TurnStep[] = []): ScriptedTurn {
+  return { steps: [...steps, { call: { tool: 'thread_post', args: { text } } }] };
+}
+
+/** plainScenario for an assistant's posts session: each text is a turn's post. */
+export function postsScenario(opts: {
+  name: string;
+  provider: ProviderName;
+  posts: string[];
+  afterTurns?: 'repeatLast' | 'silent' | 'exit';
+  echoUserMessage?: boolean;
+}): Record<string, unknown> {
+  return threadToolsScenario({
+    name: opts.name,
+    provider: opts.provider,
+    echoUserMessage: opts.echoUserMessage,
+    turns: opts.posts.map((text) => postTurn(text)),
     afterTurns: opts.afterTurns,
   });
 }
@@ -318,6 +383,24 @@ export async function awaitToolAnswer<T = Record<string, unknown>>(
     }
   }
   return answer;
+}
+
+/**
+ * What a posts turn that ends with neither a post nor a quiet end is told,
+ * once, through its provider's Stop hook (postsReminder in
+ * internal/app/app_posts_hooks.go).
+ */
+export const POSTS_REMINDER =
+  '[Agent Overflow] Call thread_post with what the user needs, or thread_quiet if they need nothing. ' +
+  'Ending without either will flag the thread.';
+
+/**
+ * Whether a `harness:mock` event is a run of a Stop hook of a mock in cwd
+ * (`stop_hook`) that ended as decision: `block`, which carries the
+ * reason the model reads next as `report.input`, or `allow`.
+ */
+export function isStopHookRun(cwd: string, decision: 'block' | 'allow'): (event: HarnessMockEventData) => boolean {
+  return (event) => event.report.kind === 'stop_hook' && event.cwd === cwd && event.report.detail === decision;
 }
 
 /**

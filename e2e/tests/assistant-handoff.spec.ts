@@ -28,7 +28,8 @@ import {
   awaitMockInput,
   awaitToolAnswer,
   awaitTurnCompleted,
-  plainScenario,
+  postTurn,
+  postsScenario,
   setScenario,
   threadRows,
   threadToolsScenario,
@@ -79,14 +80,14 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       name: `assistant-handoff-loop-${provider}`,
       provider,
       echoUserMessage: true,
-      turns: [{ steps: [{ call: { tool: 'thread_remind', args: { label: 'board check', note: 'look at the board', every_seconds: 3600 } } }], text: 'Scheduled.' }],
+      turns: [postTurn('Scheduled.', [{ call: { tool: 'thread_remind', args: { label: 'board check', note: 'look at the board', every_seconds: 3600 } } }])],
       afterTurns: 'silent',
     }));
     await harness.send(first, 'Look at the board every hour.');
     const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd });
     expect(loop.isError, loop.text).toBe(false);
     await awaitTurnCompleted(harness, first);
-    await setScenario(harness, cwd, plainScenario({ name: `assistant-handoff-${provider}`, provider, texts: ['Picked up the board check.'], afterTurns: 'repeatLast', echoUserMessage: true }));
+    await setScenario(harness, cwd, postsScenario({ name: `assistant-handoff-${provider}`, provider, posts: ['Picked up the board check.'], afterTurns: 'repeatLast', echoUserMessage: true }));
     const wakes = async (id: string) => (await harness.rpc<{ rows: { label: string }[] }>('ListThreadWakes', id)).rows.map((r) => r.label);
 
     await harness.open(page);
@@ -181,7 +182,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     });
     const [first] = seed.projects[0].threadIds;
     const cwd = await assistantHome(harness, first);
-    await setScenario(harness, cwd, plainScenario({ name: `assistant-handoff-twice-${provider}`, provider, texts: ['Picked up.'], afterTurns: 'repeatLast', echoUserMessage: true }));
+    await setScenario(harness, cwd, postsScenario({ name: `assistant-handoff-twice-${provider}`, provider, posts: ['Picked up.'], afterTurns: 'repeatLast', echoUserMessage: true }));
     const turn = awaitTurnCompleted(harness, first);
     await harness.send(first, 'hello');
     await turn;

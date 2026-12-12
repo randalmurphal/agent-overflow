@@ -112,7 +112,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await harness.open(page);
     await openThread(page, 'assistants', 'Hookless lead');
     await expect(page.getByText('Back.', { exact: true })).toBeVisible();
-    await expect(page.getByText(undeliveredWarning('start'), { exact: true })).toHaveCount(1);
     await expect(page.getByText(undeliveredWarning('compaction'), { exact: true })).toHaveCount(2);
+    // The start's warning is in the first turn, mounted once the reader
+    // scrolls up to it.
+    const startWarning = page.getByText(undeliveredWarning('start'), { exact: true });
+    await scrollTimelineToTop(page, startWarning);
+    await expect(startWarning).toHaveCount(1);
   });
 }

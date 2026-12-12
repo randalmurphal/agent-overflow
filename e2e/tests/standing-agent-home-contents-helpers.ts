@@ -37,10 +37,11 @@ import {
   awaitToolAnswer,
   awaitTurnCompleted,
   plainScenario,
+  postTurn,
   setScenario,
   threadToolsScenario,
   type ProviderName,
-  type ScriptedTurn,
+  type TurnStep,
 } from './thread-tools-helpers.js';
 import type { MockInfo, MockSessionConfig, MockSessionStartRun } from './workflows-helpers.js';
 
@@ -205,8 +206,13 @@ async function sessionIn(harness: HarnessApp, cwd: string, index: number): Promi
   return { config: mock.sessionConfig as MockSessionConfig, runs: mock.sessionStartRuns ?? [] };
 }
 
-function agentScenario(provider: ProviderName, name: string, turns: ScriptedTurn[]) {
-  return threadToolsScenario({ name, provider, echoUserMessage: true, turns, afterTurns: 'repeatLast' });
+/** One turn of the assistant: its steps, then the post it ends with. */
+type AgentTurn = { steps?: TurnStep[]; text: string };
+
+/** The assistant's posts session: each turn runs its steps, then posts its text. */
+function agentScenario(provider: ProviderName, name: string, turns: AgentTurn[]) {
+  const posting = turns.map((turn) => postTurn(turn.text, turn.steps));
+  return threadToolsScenario({ name, provider, echoUserMessage: true, turns: posting, afterTurns: 'repeatLast' });
 }
 
 /**
@@ -574,14 +580,14 @@ export async function runHomeHooksOff(harness: HarnessApp, provider: ProviderNam
   const record = await harness.rpc<{ home: string }>('HarnessMakeAssistant', agent);
   const instructionsHeading = `### Your standing instructions (${join(record.home, 'instructions.md')})`;
   writeFileSync(join(record.home, 'instructions.md'), INSTRUCTIONS);
-  const session = async (name: string, hooksOff: boolean, turns: ScriptedTurn[], messages: string[]) => {
+  const session = async (name: string, hooksOff: boolean, turns: AgentTurn[], messages: string[]) => {
     await setScenario(harness, record.home, { ...agentScenario(provider, `${tag}-${name}-${provider}`, turns), sessionStartHooksOff: hooksOff });
     for (const message of messages) {
       await harness.send(agent, message);
       await awaitTurnCompleted(harness, agent);
     }
   };
-  const compacting: ScriptedTurn[] = [{ steps: [{ emitLines: compactionLines(provider) }], text: 'Compacted.' }, { text: 'Still here.' }];
+  const compacting: AgentTurn[] = [{ steps: [{ emitLines: compactionLines(provider) }], text: 'Compacted.' }, { text: 'Still here.' }];
   const errors = async () =>
     (await harness.items<{ kind: string; summary: string }>(agent, true))
       .filter((item) => item.kind === 'error')

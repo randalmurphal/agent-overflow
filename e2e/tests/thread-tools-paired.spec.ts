@@ -79,6 +79,7 @@ import {
   expectEffortsPerModel,
   parkedOn,
   plainScenario,
+  postTurn,
   releaseAfterBackgrounded,
   setScenario,
   threadRows,
@@ -425,8 +426,8 @@ test('a standing agent on the other computer is named on its wake as a local one
     // Two heading markers: the remote role is bounded on both computers.
     writeFileSync(join(promoted.home, 'instructions.md'), `# #\t${role}\n\nGrants: none.\n`);
   }
-  // Each reviewer answers once its send has returned.
-  const reviewer = (name: string, text: string) => threadToolsScenario({ name, provider: 'claude', turns: [{ steps: [{ gate: 'review-answer' }], text }] });
+  // Each reviewer answers, with a post, once its send has returned.
+  const reviewer = (name: string, text: string) => threadToolsScenario({ name, provider: 'claude', turns: [postTurn(text, [{ gate: 'review-answer' }])] });
   await setScenario(home, homes[0], reviewer('wake-role-local', 'Local review: the parser is fine.'));
   await setScenario(remote, homes[1], reviewer('wake-role-remote', 'Remote review: the parser is fine.'));
   const send = (threadID: string, computerID?: string) => ({

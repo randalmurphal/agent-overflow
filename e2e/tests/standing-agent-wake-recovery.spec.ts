@@ -2,10 +2,11 @@
 // supervisor"), end to end on both mock providers.
 //
 // Coverage: a wake whose session died before taking it in recorded on its
-// row and kept out of the composer, and the provider exit notified; a wake
-// and a send joined to a person's message leaving it at session end; and
-// wakes and outside sends queued at quit recorded at boot, not put in the
-// composer.
+// row and kept out of the composer, and the provider exit notified; an
+// outside send it never took in leaves a notice, on Codex a member of the
+// collapsed posts run of the turn the death ended; a wake and a send
+// joined to a person's message leaving it at session end; and wakes and
+// outside sends queued at quit recorded at boot, not put in the composer.
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -14,12 +15,14 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { expandRunHolding } from './activity-run-helpers.js';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import {
   aoMessageOpening,
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
+  postTurn,
   setScenario,
   threadToolsScenario,
   type ProviderName,
@@ -85,7 +88,7 @@ echo "the only report"
         provider,
         echoUserMessage: true,
         turns: [
-          { steps: [watch], text: 'Watching once.' },
+          postTurn('Watching once.', [watch]),
           { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },
         ],
         afterTurns: 'silent',
@@ -176,8 +179,8 @@ echo "the only report"
         provider,
         echoUserMessage: true,
         turns: [
-          { steps: [{ call: { tool: 'thread_status', args: {} } }], text: 'Found the missed report.' },
-          { text: 'Got the second report.' },
+          postTurn('Found the missed report.', [{ call: { tool: 'thread_status', args: {} } }]),
+          postTurn('Got the second report.'),
           { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },
         ],
         afterTurns: 'silent',
@@ -246,11 +249,14 @@ echo "the only report"
 
     await harness.open(page);
     await page.getByTestId('thread-row').getByText('Doomed watcher', { exact: true }).click();
-    await shoot(
-      page,
-      `${provider}-thread-send-not-delivered.png`,
-      page.getByTestId('notification-row').filter({ hasText: notice }),
-    );
+    const noticeRow = page.getByTestId('notification-row').filter({ hasText: notice });
+    // Codex's death ended the posts turn the outside message started, so
+    // the notice and the provider exit are members of that turn's posts
+    // run: counted in its collapsed header, and shown once it is open.
+    // Claude's session died still starting, before any turn, so its notice
+    // is in an ordinary run.
+    if (provider === 'codex') await expandRunHolding(page, noticeRow, '2 notifications');
+    await shoot(page, `${provider}-thread-send-not-delivered.png`, noticeRow);
   });
 }
 

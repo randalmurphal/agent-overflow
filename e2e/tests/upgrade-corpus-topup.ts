@@ -18,7 +18,7 @@ import { writePeerSpawns, writeReviewDrafts, writeThreadRequests } from './upgra
 import { dbQuery, timed } from './upgrade-corpus-tools.js';
 import { compactBoundaryLine } from './agent-visibility-helpers.js';
 import { BOARD_ID, JIRA_ACCOUNT, JIRA_SITE, JIRA_TOKEN, SPRINT_ID, seedFakeJira, type TrackerConnection } from './tracker-helpers.js';
-import { awaitToolAnswer, awaitTurnCompleted, handOffAssistant, plainScenario, threadToolsScenario } from './thread-tools-helpers.js';
+import { awaitToolAnswer, awaitTurnCompleted, handOffAssistant, plainScenario, postTurn, threadToolsScenario } from './thread-tools-helpers.js';
 import {
   doneResult,
   humanGateWorkflow,
@@ -160,9 +160,9 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     await harness.rpc('RenameThread', scenarioThreads['usage-limit-claude'], `Top-up v${version}: renamed after its usage limit`);
     // Two assistants made by New Assistant, one serving every project and
     // one moved to a new thread by New Thread, Same Assistant, which leaves
-    // a past thread. Each opening and handoff message takes a turn. A new
-    // assistant takes the provider of the thread created last, so a Claude
-    // thread goes first.
+    // a past thread. Each opening and handoff message takes a turn, which
+    // posts its answer, as an assistant does. A new assistant takes the
+    // provider of the thread created last, so a Claude thread goes first.
     const remembered = await harness.rpc<{ id: string }>('CreateThread', {
       projectId,
       title: `Top-up v${version}: the profile New Assistant takes`,
@@ -172,7 +172,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     });
     threadIds.push(remembered.id);
     await harness.rpc('HarnessSetScenario', {
-      scenario: threadToolsScenario({ name: 'topup-assistants', provider: 'claude', turns: [{ text: 'Noted.' }], afterTurns: 'repeatLast' }),
+      scenario: threadToolsScenario({ name: 'topup-assistants', provider: 'claude', turns: [postTurn('Noted.')], afterTurns: 'repeatLast' }),
     });
     await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const assistant = async (name: string, allProjects = false): Promise<string> => {
@@ -255,16 +255,16 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
             },
             { call: { tool: 'thread_watch', args: { label: 'tail', command: 'sleep 600', cwd: home, long_running: true } } },
             { call: { tool: 'thread_watch', args: { label: 'tail', stop: true } } },
+            { call: { tool: 'thread_post', args: { text: 'Scheduled.' } } },
           ],
-          text: 'Scheduled.',
         }, {
           // The turn compacts first, so the corpus holds a compaction row.
-          // It then flags the thread for the user (attention_kind and the
-          // rest).
+          // It then posts with needs review, which flags the thread for
+          // the user (attention_kind and the rest).
           steps: [
             { emitLines: [compactBoundaryLine('topup-compaction-${TURN}')] },
             { call: { tool: 'thread_cancel', args: { label: 'once' } } },
-            { call: { tool: 'thread_attention', args: { kind: 'review', reason: 'The inbox has a note for you' } } },
+            { call: { tool: 'thread_post', args: { text: 'The inbox has a note for you', needs: 'review' } } },
           ],
           text: 'Stopped the one-off watch.',
         }],
@@ -294,8 +294,14 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
         throw new Error(`top-up thread_cancel of the ${kind} ${label} did not cancel it: ${cancelled.text}`);
       }
     }
-    const flagged = await awaitToolAnswer(harness, { tool: 'thread_attention', timeoutMs: TURN_TIMEOUT_MS });
-    if (flagged.isError) throw new Error(`top-up thread_attention was refused: ${flagged.text}`);
+    // The assistant's posts in its home, in order: its opening turn's, the
+    // scheduling turn's, then the one with needs review.
+    for (const turn of ['opening', 'scheduling']) {
+      const posted = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: TURN_TIMEOUT_MS });
+      if (posted.isError) throw new Error(`top-up thread_post of the ${turn} turn was refused: ${posted.text}`);
+    }
+    const flagged = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: TURN_TIMEOUT_MS });
+    if (flagged.isError) throw new Error(`top-up thread_post with needs review was refused: ${flagged.text}`);
     await awaitTurnCompleted(harness, agent.id, TURN_TIMEOUT_MS);
     // The person's message to the helper, which has no sidebar row, is a
     // nudge: its work is a run of the assistant's (thread_requests.nudge).

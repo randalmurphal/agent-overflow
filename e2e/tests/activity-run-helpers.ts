@@ -55,3 +55,34 @@ export async function expandActivityRunsFor(
     options,
   );
 }
+
+/**
+ * The activity run inside `scope` that holds `member`, once its header
+ * counts read `counts` while it is collapsed. Expands it, then returns it.
+ * A posts turn's run renders collapsed, so its members are counted in the
+ * header and mounted only once the run is open.
+ */
+export async function expandRunHolding(
+  scope: Page | Locator,
+  member: Locator,
+  counts: string,
+  options?: { compact?: boolean },
+): Promise<Locator> {
+  // A filter's inner locator is matched from the row it filters, so it is
+  // built off the page, never off a scoped locator.
+  const page = 'goto' in scope ? scope : scope.page();
+  const header = scope
+    .locator('[data-testid="activity-run"][data-collapsed="true"]')
+    .getByTestId('activity-run-header')
+    .filter({ has: page.getByTestId('activity-run-header-counts').filter({ hasText: counts }) });
+  await expect(header).toHaveCount(1);
+  await expect(header.getByTestId('activity-run-header-counts')).toHaveText(counts);
+  const controls = await header.getAttribute('aria-controls');
+  expect(controls).not.toBeNull();
+  if (options?.compact) await header.tap();
+  else await header.click();
+  const run = scope.locator('[data-testid="activity-run"]').filter({ has: page.locator(`[data-testid="activity-run-header"][aria-controls="${controls}"]`) });
+  await expect(run.getByTestId('activity-run-header')).toHaveAttribute('aria-expanded', 'true');
+  await expect(run.locator(member)).toHaveCount(1);
+  return run;
+}

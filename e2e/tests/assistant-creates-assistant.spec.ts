@@ -5,15 +5,16 @@
 // naming its creator, its own home, the creator's projects and a row of
 // its own in the Assistants section, none in the creator's project; its
 // opening block, delivered in its home, names the creator and quotes
-// the role text; its answer reaches the creator; a name in use is refused
-// naming the holder; a thread that is not an assistant is refused.
+// the role text; its answer, the post its first turn ends with, reaches
+// the creator; a name in use is refused naming the holder; a thread that
+// is not an assistant is refused.
 import { join } from 'node:path';
 
 import { test, expect, type SeedResult } from './fixtures.js';
 import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { assistantRow, assistantShell } from './sidebar-sections-helpers.js';
-import { assistantHome, awaitMockInput, awaitToolAnswer, awaitTurnCompleted, releaseAfterBackgrounded, setScenario, threadRows, threadToolsScenario, type ProviderName } from './thread-tools-helpers.js';
+import { assistantHome, awaitMockInput, awaitToolAnswer, awaitTurnCompleted, postTurn, releaseAfterBackgrounded, setScenario, threadRows, threadToolsScenario, type ProviderName } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
   await harness.rpc('UpdateSettings', { assistantsEnabled: true });
@@ -44,17 +45,17 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await setScenario(harness, cwd, threadToolsScenario({
       name: `assistant-creates-lead-${provider}`, provider, echoUserMessage: true,
       turns: [
-        { steps: [
+        postTurn('Created Scout.', [
           { call: { tool: 'thread_new_assistant', args: { name: 'Scout', role: ROLE } } },
           { call: { tool: 'thread_new_assistant', args: { name: 'scout', role: ROLE } } },
-        ], text: 'Created Scout.' },
-        { text: 'Noted.' },
+        ]),
+        postTurn('Noted.'),
       ],
       afterTurns: 'repeatLast',
     }));
     await setScenario(harness, '', threadToolsScenario({
       name: `assistant-creates-scout-${provider}`, provider, echoUserMessage: true,
-      turns: [{ steps: [{ gate: 'scout-report' }], text: 'I am Scout. I propose: watch the nightly build.' }],
+      turns: [postTurn('I am Scout. I propose: watch the nightly build.', [{ gate: 'scout-report' }])],
       afterTurns: 'repeatLast',
     }));
 
