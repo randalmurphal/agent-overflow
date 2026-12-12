@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 // centered-column classes the run renders inside. Delete the scrollbar rules
 // and the width guard below fails — that is the point of importing it.
 import '../../../app.css';
+import { chatColumnStyle } from './chatColumn';
+import { CHAT_WIDTH_PRESET_PX } from '../../utils/chatWidth';
 import {
   ACTIVITY_RUN_CAP_REM_PX,
   activityRunClipLiftPx,
@@ -62,7 +64,7 @@ function afterMutationObservers(): Promise<void> {
 
 /**
  * A faithful slice of the column a run renders inside: the timeline's
- * `mx-auto max-w-[62rem] px-6` wrapper, holding a prose row and a run whose
+ * row shell (`chatColumnStyle('row', …)`), holding a prose row and a run whose
  * rail indents the clip. The prose row is the reference the run's content must
  * stay aligned with — the whole reason the clip cannot use a scrollbar gutter.
  */
@@ -70,7 +72,8 @@ function mountColumn(): { prose: HTMLElement; clip: HTMLElement; content: HTMLEl
   const host = document.createElement('div');
   host.style.cssText = `position: fixed; inset: 0; height: ${HOST_H_PX}px; width: 900px;`;
   const column = document.createElement('div');
-  column.className = 'mx-auto w-full max-w-[62rem] px-6';
+  column.className = 'mx-auto w-full';
+  column.setAttribute('style', chatColumnStyle('row', CHAT_WIDTH_PRESET_PX.standard, false));
   const prose = document.createElement('div');
   const run = document.createElement('div');
   // Matches ActivityRun's rail geometry.

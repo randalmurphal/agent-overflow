@@ -13,11 +13,11 @@
   import IconButton from '../primitives/IconButton.svelte';
   import { chordHintSuffix } from '../../stores/keybindings.svelte';
   import {
-    isSidebarCollapsed,
+    sidebarPresentation,
     toggleSidebarCollapsed,
   } from '../../stores/sidebarLayout.svelte';
 
-  let collapsed = $derived(isSidebarCollapsed());
+  let collapsed = $derived(sidebarPresentation() !== 'docked');
   let label = $derived(
     `${collapsed ? 'Expand' : 'Collapse'} Sidebar${chordHintSuffix('sidebar.toggle')}`,
   );

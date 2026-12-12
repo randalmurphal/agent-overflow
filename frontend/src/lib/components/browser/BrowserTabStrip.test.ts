@@ -41,6 +41,24 @@ describe('<BrowserTabStrip>', () => {
     expect(onNewTab).toHaveBeenCalledTimes(1);
   });
 
+  it('scrolls an overflowing strip sideways on a plain wheel and leaves Ctrl+wheel to Interface scale', () => {
+    const { view } = mount([page('a'), page('b')]);
+    const scroller = view.getByTestId('browser-tab-scroller');
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 800 });
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 200 });
+    const wheel = (ctrlKey: boolean): WheelEvent => {
+      const ev = new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true });
+      // happy-dom's WheelEvent drops the modifier flags of its init.
+      Object.defineProperty(ev, 'ctrlKey', { value: ctrlKey });
+      scroller.dispatchEvent(ev);
+      return ev;
+    };
+    expect(wheel(false).defaultPrevented).toBe(true);
+    expect(scroller.scrollLeft).toBe(40);
+    expect(wheel(true).defaultPrevented).toBe(false);
+    expect(scroller.scrollLeft).toBe(40);
+  });
+
   it('bounds every tab between the minimum and maximum width', () => {
     const { view } = mount([page('a'), page('b'), page('c')]);
     for (const id of ['a', 'b', 'c']) {

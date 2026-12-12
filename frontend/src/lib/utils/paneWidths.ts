@@ -5,12 +5,12 @@ import { clamp } from './math';
 // horizontal-scrolls when it is narrower. All drag semantics resolve
 // here so they can be tested without DOM.
 
-import type { PaneDensityMode } from '../types/settings';
+import type { PaneDensityPreset } from '../types/settings';
 
 // Minimum pane width per density mode. Lives here (pure data) so this
 // module stays store-free; stores/paneDensity.svelte.ts re-exports it
 // as the settings-facing API.
-export const PANE_DENSITY_MIN_WIDTHS: Record<PaneDensityMode, number> = {
+export const PANE_DENSITY_MIN_WIDTHS: Record<PaneDensityPreset, number> = {
   compact: 560,
   comfortable: 880,
   spacious: 1400,

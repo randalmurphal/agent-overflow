@@ -743,7 +743,8 @@ describe('<ThreadRow> worktree metadata', () => {
 
     expect(queryByText('WT')).toBeNull();
     expect(container.textContent).not.toContain('WT');
-    expect(getByTestId('thread-row-worktree').style.paddingLeft).toBe('38px');
+    // The row's 24px gutter plus the 14px set-in, both in rem (16px = 1rem at 100%).
+    expect(getByTestId('thread-row-worktree').style.paddingLeft).toBe('calc(1.5rem + 0.875rem)');
     expect(getByTestId('thread-row-worktree-name').textContent?.trim()).toBe('feature-demo');
   });
 
@@ -1478,9 +1479,10 @@ describe('<ThreadRow> row chrome', () => {
       props: { thread: makeFixtureThread(), pane, indent: 2 },
     });
     const outer = container.querySelector('[role="button"]') as HTMLElement;
-    // Compact layout: every row reserves a 24px leading pin gutter, then
-    // depth 2+ steps 8px per nesting level. indent=2 -> 24 + 8 = 32px.
-    expect(outer.style.paddingLeft).toBe('32px');
+    // Every row reserves a 24px leading pin gutter, then depth 2+ steps 8px
+    // per nesting level, in rem so it scales with the interface:
+    // indent=2 -> 24 + 8 = 32px at 100%.
+    expect(outer.style.paddingLeft).toBe('2rem');
   });
 
   it('renders the pin inside a group, where members pin', () => {

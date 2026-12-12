@@ -101,8 +101,9 @@ it('fits Settings, View only badge, and sound toggle at 100% and max zoom', asyn
   expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBeGreaterThan(30);
   expectRowFits(settings.parentElement!);
 
+  // Above 100% the sidebar's floor is 12.5rem (getSidebarMinWidth).
   applyFontScale(MAX_FONT_SIZE);
-  host.style.width = `${SIDEBAR_MIN_WIDTH}px`;
+  host.style.width = `${(SIDEBAR_MIN_WIDTH * MAX_FONT_SIZE) / BODY_TEXT_PX}px`;
   expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBe(0);
   expectRowFits(settings.parentElement!);
 });

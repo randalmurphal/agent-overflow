@@ -2,7 +2,7 @@ diff --git a/dist/Icon.svelte b/dist/Icon.svelte
 index 1f65faa12e726bc6a6e8f834986131a02177b7d5..66938d339c5ef70b2a0efe2392057b94682de956 100644
 --- a/dist/Icon.svelte
 +++ b/dist/Icon.svelte
-@@ -1,26 +1,128 @@
+@@ -1,26 +1,129 @@
 -<script lang="ts">import defaultAttributes from './defaultAttributes.js';
 +<script lang="ts" module>
 +// AGENT OVERFLOW PATCH (mask-icons): render every lucide icon as a CSS-mask
@@ -25,8 +25,9 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..66938d339c5ef70b2a0efe2392057b94
 +// and retains an un-evicted Style::CachedImage / MatchedDeclarationsCache
 +// entry on every icon mount; moving the declaration to a shared stylesheet
 +// class keeps WebKit flat across mount/unmount cycles while keeping inline
-+// `width`/`height` on `inlineStyleCache`. The app stylesheet owns the rest
-+// via `.lucide-icon` (display, background-color: currentColor,
++// `width`/`height` on `inlineStyleCache`. The box is `size / 16` rem, exact
++// `size` px at the default 16px root, so icons follow Interface scale.
++// The app stylesheet owns the rest via `.lucide-icon` (display, background-color: currentColor,
 +// mask-size/position/repeat), including the `forced-colors: active` fallback
 +// to CanvasText, without which masks render invisible in Windows High
 +// Contrast.
@@ -145,6 +146,6 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..66938d339c5ef70b2a0efe2392057b94
 -  {/each}
 -  {@render children?.()}
 -</svg>
-+  style={props.style ? `width:${size}px;height:${size}px;${props.style}` : `width:${size}px;height:${size}px`}
++  style={props.style ? `width:${size / 16}rem;height:${size / 16}rem;${props.style}` : `width:${size / 16}rem;height:${size / 16}rem`}
 +  class={['lucide-icon lucide', maskClass, globalProps.class, name && `lucide-${name}`, props.class]}
 +></span>

@@ -11,7 +11,8 @@
   // it neither opens the thread nor starts a rename.
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
-  import { maskIconStyle, resolveLucideMask } from '../primitives/lucideIconMask';
+  import { iconBoxStyle } from '../primitives/iconBox';
+  import { resolveLucideMask } from '../primitives/lucideIconMask';
 
   interface Props {
     label: string;
@@ -40,7 +41,7 @@
     {#if mask}
       <span
         aria-hidden="true"
-        style={maskIconStyle(14)}
+        style={iconBoxStyle(14)}
         class="lucide-icon lucide {mask?.maskClass ?? ''} {mask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
       ></span>
     {:else}

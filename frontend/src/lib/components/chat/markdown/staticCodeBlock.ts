@@ -5,6 +5,7 @@ import { addToast } from '../../../stores/toast.svelte';
 import { copyToClipboard, reportCopyFailure } from '../../../utils/clipboard';
 import { reportFrontendDiagnostic } from '../../../utils/frontendErrorCapture';
 import { maskSpriteClass } from '../../../utils/maskSprite';
+import { iconBoxStyle } from '../../primitives/iconBox';
 import { spanSegments, type EncodedLine } from '../../../stores/syntaxSpans';
 import { contentKey } from '../../../utils/fnv1a';
 import { getCachedBlockSpansByContentKey } from '../../../stores/codeSpanCache';
@@ -174,7 +175,7 @@ function runButtonHtml(): string {
     attribute('class', `${CODE_RUN_CLASS} ${COPY_BUTTON_CLASS}`) +
     ' data-icon-button data-static-code-run>' +
     '<span aria-hidden="true"' +
-      attribute('style', 'width:13px;height:13px') +
+      attribute('style', iconBoxStyle(13)) +
       attribute('class', `lucide-icon lucide ${cls} lucide-play inline-block shrink-0 opacity-80`) +
       '></span>' +
     '</button>');
@@ -185,7 +186,7 @@ function copyIconHtml(): string {
   if (cachedCopyIconHtml !== undefined) return cachedCopyIconHtml;
   const cls = copyIconClass();
   return (cachedCopyIconHtml = '<span aria-hidden="true" data-static-code-copy-icon' +
-    attribute('style', 'width:13px;height:13px') +
+    attribute('style', iconBoxStyle(13)) +
     attribute('class', `lucide-icon lucide ${cls} lucide-copy inline-block shrink-0 opacity-80`) +
     '></span>');
 }
@@ -195,7 +196,7 @@ function wrapIconHtml(): string {
   if (cachedWrapIconHtml !== undefined) return cachedWrapIconHtml;
   const cls = wrapIconClass();
   return (cachedWrapIconHtml = '<span aria-hidden="true"' +
-    attribute('style', 'width:13px;height:13px') +
+    attribute('style', iconBoxStyle(13)) +
     attribute('class', `lucide-icon lucide ${cls} lucide-text-wrap inline-block shrink-0 opacity-80`) +
     '></span>');
 }

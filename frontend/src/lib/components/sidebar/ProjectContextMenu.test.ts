@@ -148,6 +148,31 @@ describe('<ProjectContextMenu> delete flow', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('stays open, checking, while the preview is out, and closes onto its dialog', async () => {
+    let answer!: (preview: ProjectDeletionPreview) => void;
+    setBindingMock('ProjectDeletionPreview', () => new Promise<ProjectDeletionPreview>((resolve) => {
+      answer = resolve;
+    }));
+    const anchor = document.createElement('div');
+    document.body.appendChild(anchor);
+    const onClose = vi.fn();
+    const { baseElement } = render(ProjectContextMenu, {
+      props: { target: makeTarget(), actions: createProjectActions(), anchor, open: true, onClose, onRename: () => {} },
+    });
+
+    await selectDelete(baseElement);
+    await tick();
+    // The open menu is what keeps a sidebar peek it was opened from.
+    expect(onClose).not.toHaveBeenCalled();
+    const checking = Array.from(baseElement.querySelectorAll('[role="menuitem"]'))
+      .find((el) => el.textContent?.trim() === 'Checking Project…');
+    expect(checking?.getAttribute('aria-disabled')).toBe('true');
+
+    answer(workPreview());
+    await waitFor(() => expect(baseElement.querySelector('[data-testid="project-delete-dialog"]')).not.toBeNull());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('takes the plain confirm when the project owns no workflow work', async () => {
     setBindingMock('ProjectDeletionPreview', async () => emptyPreview());
     const { baseElement } = renderMenu();

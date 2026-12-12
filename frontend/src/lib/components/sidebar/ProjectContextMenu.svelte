@@ -89,6 +89,17 @@
   let archiveRun = $derived(currentRunOf(actions, 'archive'));
   let deleteRun = $derived(currentRunOf(actions, 'delete'));
   let deletePreview = $derived(deleteRun?.preview ?? null);
+  // The preview reads the project's runs and worktrees, which on a remote
+  // computer is not instant: the menu stays open with the item in a
+  // disabled checking state until there is something to say, as
+  // ThreadContextMenu's provider check does. A menu reopened on another
+  // project (the entry changed hands) offers Delete for that one.
+  let checkingDelete = $derived(
+    deleteRun !== null
+      && deleteRun.target.id === target.id
+      && !deleteRun.confirming
+      && deleteRun.preview === null,
+  );
 
   async function doNewGroup(): Promise<void> {
     const project = target;
@@ -126,6 +137,16 @@
   // confirm: that dialog would describe a project with runs as if it had none.
   async function startDelete(): Promise<void> {
     const run = actions.start('delete', target);
+    try {
+      await previewDelete(run);
+    } finally {
+      // Unless a later Delete took the row over and is checking in turn.
+      const current = currentRunOf(actions, 'delete');
+      if (current === null || current === run) onClose();
+    }
+  }
+
+  async function previewDelete(run: ProjectActionRun): Promise<void> {
     try {
       const preview = await fetchDeletionPreview(run.target.id);
       // Only this run's own answer, and only while it is still the run:
@@ -258,14 +279,11 @@
         />
         <MenuDivider />
         <MenuItem
-          label="Delete Project"
+          label={checkingDelete ? 'Checking Project…' : 'Delete Project'}
           variant="danger"
-          disabled={deleteGrant !== 'granted'}
+          disabled={checkingDelete || deleteGrant !== 'granted'}
           title={grantBlockedTitle(deleteGrant)}
-          onSelect={() => {
-            onClose();
-            void startDelete();
-          }}
+          onSelect={() => void startDelete()}
         />
       {/snippet}
     </Menu>

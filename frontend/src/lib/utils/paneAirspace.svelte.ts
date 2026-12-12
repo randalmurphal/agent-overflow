@@ -117,10 +117,10 @@ export function registerAirspaceSurface(el: HTMLElement, options?: AirspaceSurfa
 /**
  * Svelte action form: `use:airspaceSurface` on an overlay primitive's painted
  * root, or `use:airspaceSurface={{ overlay: false }}` on a layer's. The
- * overlay primitives, the toast stack and the pane strip's drag shield own
- * the call sites; feature components never register themselves. Options that
- * change while mounted (a popover that starts or stops taking the keyboard)
- * register the surface again under them.
+ * overlay primitives, the toast stack, the pane strip's drag shield and the
+ * sidebar peek own the call sites; feature components never register
+ * themselves. Options that change while mounted (a popover that starts or
+ * stops taking the keyboard) register the surface again under them.
  */
 export function airspaceSurface(
   el: HTMLElement,

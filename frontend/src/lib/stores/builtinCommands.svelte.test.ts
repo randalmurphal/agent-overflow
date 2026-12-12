@@ -1,6 +1,10 @@
 // Focused tests for makeCommandContext — keeps palette / keybindings gates
 // honest about the live pane / terminal-focus state.
 
+import { isSidebarRail, setSidebarRail } from '../../test/helpers/sidebarLayout';
+import { isSidebarNarrow, openSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
+import { setAppShellWidth } from './layoutMetrics.svelte';
+import { appStorageGet } from './appStorage';
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { refreshWatchedThreads } from './watchedThreads';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
@@ -8,10 +12,6 @@ import { tick } from 'svelte';
 import { render } from '@testing-library/svelte';
 import PaneFindBar from '../components/panes/PaneFindBar.svelte';
 import { createThreadPane } from './thread.svelte';
-import {
-  isSidebarCollapsed,
-  setSidebarCollapsed,
-} from './sidebarLayout.svelte';
 import { resetSidebarCursorStore, setSidebarCursorForTest } from './sidebarCursor.svelte';
 import { getCompactScreen, noteCompactPaneShown, setCompactLayoutForTest, showCompactList, showCompactThread } from './layoutMode.svelte';
 import { companionForSource, installCompanionPanes, isCompanionOpen, openCompanion } from './companionPanes.svelte';import { stepBack } from './stepBack';
@@ -2473,11 +2473,11 @@ describe('sidebar.toggle command', () => {
     expect(getCommand('sidebar.toggle')).toBeDefined();
     const ctx = makeCommandContext(null, {}) as CommandContext;
 
-    expect(isSidebarCollapsed()).toBe(false);
+    expect(isSidebarRail()).toBe(false);
     runCommand('sidebar.toggle', ctx);
-    expect(isSidebarCollapsed()).toBe(true);
+    expect(isSidebarRail()).toBe(true);
     runCommand('sidebar.toggle', ctx);
-    expect(isSidebarCollapsed()).toBe(false);
+    expect(isSidebarRail()).toBe(false);
   });
 
   it('is enabled with no thread open — the sidebar is app chrome', () => {
@@ -2486,23 +2486,51 @@ describe('sidebar.toggle command', () => {
       .toBe(true);
   });
 
-  it('sidebar.focus-search expands before focusing so the input exists', async () => {
+  it.each(['sidebar.focus-search', 'search.threads'])('%s on the rail opens the peek before focusing, and leaves the rail choice alone', async (id) => {
     let focusCount = 0;
-    let collapsedAtFocus: boolean | null = null;
+    let presentationAtFocus: string | null = null;
     register({
       focusThreadSearch: () => {
         focusCount += 1;
-        collapsedAtFocus = isSidebarCollapsed();
+        presentationAtFocus = sidebarPresentation();
       },
     });
-    setSidebarCollapsed(true);
+    setSidebarRail(true);
 
-    runCommand('sidebar.focus-search', makeCommandContext(null, {}) as CommandContext);
-    expect(focusCount).toBe(0); // deferred until the expand has flushed
+    runCommand(id, makeCommandContext(null, {}) as CommandContext);
+    expect(focusCount).toBe(0); // deferred until the peek has mounted
     await tick();
     expect(focusCount).toBe(1);
-    expect(collapsedAtFocus).toBe(false);
-    expect(isSidebarCollapsed()).toBe(false);
+    expect(presentationAtFocus).toBe('peek');
+    expect(appStorageGet('sidebar:collapsed')).toBe('1');
+  });
+
+  it('stepping the sidebar cursor from the rail docks the sidebar', async () => {
+    register();
+    setSidebarRail(true);
+    runCommand('sidebar.cursor.down', makeCommandContext(null, {}) as CommandContext);
+    expect(sidebarPresentation()).toBe('docked');
+  });
+
+  it.each(['wide', 'narrow'] as const)('stepping the sidebar cursor from an open peek docks the sidebar (%s window)', (width) => {
+    register();
+    setAppShellWidth(width === 'wide' ? 1600 : 600);
+    if (width === 'wide') setSidebarRail(true);
+    expect(isSidebarNarrow()).toBe(width === 'narrow');
+    openSidebarPeek();
+    expect(sidebarPresentation()).toBe('peek');
+    runCommand('sidebar.cursor.down', makeCommandContext(null, {}) as CommandContext);
+    expect(sidebarPresentation()).toBe('docked');
+  });
+
+  it('sidebar.focus-search from an open peek focuses at once and keeps the peek', () => {
+    let focusCount = 0;
+    register({ focusThreadSearch: () => { focusCount += 1; } });
+    setSidebarRail(true);
+    openSidebarPeek();
+    runCommand('sidebar.focus-search', makeCommandContext(null, {}) as CommandContext);
+    expect(focusCount).toBe(1);
+    expect(sidebarPresentation()).toBe('peek');
   });
 
   it('sidebar.focus-search stays synchronous when already expanded', () => {
@@ -2515,13 +2543,13 @@ describe('sidebar.toggle command', () => {
   it('thread.jump.N asks for the Nth pin and leaves a collapsed sidebar collapsed', async () => {
     const jumps: number[] = [];
     register({ requestThreadJump: (index) => jumps.push(index) });
-    setSidebarCollapsed(true);
+    setSidebarRail(true);
 
     runCommand('thread.jump.3', makeCommandContext(null, {}) as CommandContext);
     expect(jumps).toEqual([3]);
     await tick();
     expect(jumps).toEqual([3]);
-    expect(isSidebarCollapsed()).toBe(true);
+    expect(isSidebarRail()).toBe(true);
   });
 
   it('sidebar cursor activate chords go inert while the sidebar is hidden', () => {
@@ -2531,13 +2559,13 @@ describe('sidebar.toggle command', () => {
       (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
     ).toBe(true);
 
-    setSidebarCollapsed(true);
+    setSidebarRail(true);
     expect(
       (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
     ).toBe(false);
 
     // Expanding hands the cursor back rather than discarding it.
-    setSidebarCollapsed(false);
+    setSidebarRail(false);
     expect(
       (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
     ).toBe(true);

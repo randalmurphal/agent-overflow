@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { isSidebarRail } from '../../../test/helpers/sidebarLayout';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import KeybindingsSettings from './KeybindingsSettings.svelte';
 import { dispatchKey, resetKeybindingsStore } from '../../stores/keybindings.svelte';
@@ -8,7 +9,6 @@ import {
   type CommandContext,
 } from '../../stores/commandRegistry.svelte';
 import {
-  isSidebarCollapsed,
   toggleSidebarCollapsed,
 } from '../../stores/sidebarLayout.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
@@ -411,7 +411,7 @@ describe('<KeybindingsSettings> chord capture vs. global dispatch', () => {
         detach();
       }
 
-      expect(isSidebarCollapsed()).toBe(false);
+      expect(isSidebarRail()).toBe(false);
       expect(update).toHaveBeenCalledTimes(1);
       expect(update.mock.calls[0]?.[0]).toMatchObject([
         { key: 'mod+b', command: 'palette.open', defaultId: 'palette.open' },
@@ -433,6 +433,6 @@ describe('<KeybindingsSettings> chord capture vs. global dispatch', () => {
       detach();
     }
 
-    expect(isSidebarCollapsed()).toBe(true);
+    expect(isSidebarRail()).toBe(true);
   });
 });

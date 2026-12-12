@@ -207,6 +207,12 @@ test('every import list column lines up across rows, wide and narrow', async ({ 
   ]) {
     await page.setViewportSize(viewport);
     await harness.open(page);
+    if (viewport.width < 1000) {
+      // Too narrow for the sidebar beside a pane: it shows its rail, and
+      // Expand brings back the Import Sessions button.
+      await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+      await page.getByTestId('sidebar-collapse-toggle').click();
+    }
     await openImportModal(page);
     // The branched Claude row carries the subagent chip; the long title
     // fills its track.

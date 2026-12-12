@@ -11,7 +11,8 @@
   // This component owns the affordance, never the entity.
 
   import Pin from '@lucide/svelte/icons/pin';
-  import { maskIconStyle, resolveLucideMask } from '../primitives/lucideIconMask';
+  import { iconBoxStyle } from '../primitives/iconBox';
+  import { resolveLucideMask } from '../primitives/lucideIconMask';
   import { PIN_GROUP_BACK } from '../../stores/threadRowActions';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { EntityScopeGrant } from '../../transport/scopes';
@@ -89,7 +90,7 @@
   {#if pinMask}
     <span
       aria-hidden="true"
-      style={maskIconStyle(12)}
+      style={iconBoxStyle(12)}
       class="lucide-icon lucide {pinMask?.maskClass ?? ''} {pinMask?.nameClass ?? 'lucide-pin'} inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}"
     ></span>
   {:else}

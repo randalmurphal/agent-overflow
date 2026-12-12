@@ -31,8 +31,8 @@ describe('<AgentStateLine>', () => {
       await new Promise<void>((resolve) => answers.set(id, resolve));
       return { rows: [], moreReminders: false };
     });
-    render(AgentStateLine, { props: { threadId: 'agent-0', indentPx: 0 } });
-    render(AgentStateLine, { props: { threadId: 'agent-1', indentPx: 0 } });
+    render(AgentStateLine, { props: { threadId: 'agent-0', indent: '0' } });
+    render(AgentStateLine, { props: { threadId: 'agent-1', indent: '0' } });
     await vi.waitFor(() => expect([...calls].sort()).toEqual(['agent-0', 'agent-1']));
     // Each answer lands while the other read is out; the unfixed store read
     // again on every answer.
@@ -48,7 +48,7 @@ describe('<AgentStateLine>', () => {
       id: 'l1', kind: 'loop', label: 'board check', state: 'armed', nextAt: Date.now() + 12 * 60_000,
     } as ThreadWakeRow;
     setBindingMock('ListThreadWakes', async () => ({ rows: [row], moreReminders: false }));
-    const { findByTestId } = render(AgentStateLine, { props: { threadId: 'agent-0', indentPx: 0 } });
+    const { findByTestId } = render(AgentStateLine, { props: { threadId: 'agent-0', indent: '0' } });
     const line = await findByTestId('thread-row-agent-state');
     expect(line.textContent).toContain('board check');
   });

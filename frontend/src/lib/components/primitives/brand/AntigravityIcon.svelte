@@ -4,6 +4,7 @@
   faithfully without monochrome tinting or inline SVG document overhead.
 -->
 <script lang="ts">
+  import { iconBoxStyle } from '../iconBox';
   import antigravityIconUrl from './antigravity.png';
 
   interface Props {
@@ -28,5 +29,5 @@
   height={size}
   draggable="false"
   class="lucide-antigravity inline-block shrink-0 select-none object-contain {className}"
-  style="width:{size}px;height:{size}px"
+  style={iconBoxStyle(size)}
 />

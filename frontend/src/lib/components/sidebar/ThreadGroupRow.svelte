@@ -19,7 +19,7 @@
     renameThreadGroupAction,
   } from './threadGroupActions';
   import { isImeComposingEvent } from '../../utils/imeComposition';
-  import { GROUP_ROW_PADDING_LEFT_PX } from '../../stores/sidebarRowMetrics';
+  import { GROUP_ROW_PADDING_LEFT } from '../../stores/sidebarRowMetrics';
   import {
     canDropThreadInGroup,
     endThreadRowDrag,
@@ -71,7 +71,7 @@
   let ctxMounted = $state(false);
 
   // A group row is always top-level; its chevron centres on the pin column.
-  const rowPaddingLeftPx = GROUP_ROW_PADDING_LEFT_PX;
+  const rowPaddingLeft = GROUP_ROW_PADDING_LEFT;
   // Rename, new-thread and the menu's rows all write on the project's
   // computer under `threads:operate`. The controls stay and go inert.
   let operateGrant = $derived(projectScopeGrant('threads:operate', group.projectId));
@@ -110,7 +110,9 @@
   }
 
   async function saveRename(): Promise<void> {
-    if (saving) return;
+    // The blur of a field Escape just closed (Chromium blurs a removed
+    // focused element) is not a save.
+    if (saving || !editing) return;
     // A blank name is not a rename the backend will take, and round-tripping
     // to be told so would cost a toast the user did not earn. Treat it the
     // way Escape is treated.
@@ -272,7 +274,7 @@
     draggable={false}
     aria-expanded={expanded}
     class="group/thread-row relative flex items-center gap-1.5 h-6 pr-1 compact:h-9 compact:select-none rounded-[var(--radius-field)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-    style="padding-left: {rowPaddingLeftPx}px"
+    style="padding-left: {rowPaddingLeft}"
     data-testid="thread-group-row"
     data-sidebar-group-id={group.id}
     data-expanded={expanded}

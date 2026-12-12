@@ -487,6 +487,21 @@ Mechanism in
   pruning when clicked: a forced fetch replaces a local tag of the same name,
   and an unforced one stores no tags at all once any tag has moved upstream.
 - Workflows take branches only: a run merges its work back into its base.
+- The desktop sidebar shows its rail when the window cannot hold the
+  sidebar's floor at the current Interface scale beside one pane at the
+  minimum pane width, exactly where the pane strip would start to scroll
+  (owner ruling 2026-12-11). This auto-collapse is never saved. Expanding
+  while narrow pins the sidebar open and saves it expanded; collapsing while
+  narrow only drops the pin, so widening the window restores the sidebar.
+  The rule is `isSidebarNarrow` in `frontend/src/lib/stores/sidebarLayout.svelte.ts`.
+- While the rail shows, resting the mouse on it (not on its Expand button)
+  lays the whole sidebar over the panes without moving them, and focusing
+  sidebar search from the rail opens that peek with the search focused
+  instead of expanding the sidebar for good; neither saves anything (owner
+  ruling 2026-12-11). Stepping the sidebar row cursor still expands it,
+  from an open peek as well. The docked sidebar and the peek are one body,
+  so a dialog the sidebar opened survives the window crossing the
+  collapse width either way: narrowing under it shows it as a peek.
 
 ## Subagents and background work
 
@@ -1331,6 +1346,16 @@ and anti-changes that live only here:
 - Markdown tables take their content width: one that fits does not stretch
   across the pane. In a cell, inline code of 32 characters or fewer stays on
   one line and longer code wraps; a table whose short code cannot fit pans.
+- Chat width is a client preference stored in px at 100% Interface scale
+  and rendered in rem, so the column scales with the text: Narrow 740,
+  Standard 920 (default), Wide 1200, Full, or Custom 480 to 2400 (owner
+  ruling 2026-12-11). Timeline rows, the cards above the composer and the
+  composer share that column. Full removes the cap and keeps the message
+  rail's px gutter (40px left, 32px right).
+- Ctrl+wheel steps Interface scale like Ctrl+= and Ctrl+-, at most one step
+  per 70ms, everywhere but the diagram viewer and image lightbox, which zoom
+  their own picture. A trackpad pinch (a Ctrl wheel with no Ctrl key down)
+  stays with the platform.
 - Rejected from the t3-code survey, do not re-propose: hard steer, codex
   shadow homes, workspace file browser, changed-files card, global word
   wrap (per-block opt-in only), top-edge fade, favicon fetching, settled

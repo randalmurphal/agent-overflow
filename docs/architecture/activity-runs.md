@@ -692,8 +692,8 @@ idle either way), so a non-shifting native bar needs `both-edges`, 20px,
 whose left 10px pushes the run's rows off the rail the run itself draws. The
 outer scroller could afford a gutter as the centered column's *parent* (and
 used one until 2026-08-25, when it adopted the clip's overlay-bar approach);
-the clip sits inside `mx-auto max-w-[62rem]`, so a gutter there insets the
-run's rows relative to the prose above and below. That reads as a card, and
+the clip sits inside the centered chat column (`chatColumn.ts`), so a gutter
+there insets the run's rows relative to the prose above and below. That reads as a card, and
 the run is a window onto activity, not a card.
 
 The shift is self-inflicted, and worth knowing when this comes up again: with

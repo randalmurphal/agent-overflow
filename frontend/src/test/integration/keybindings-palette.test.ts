@@ -1,6 +1,7 @@
 // Integration tests covering the command palette + keybindings + sidebar
 // thread navigation working together through the full App mount.
 
+import { isSidebarRail, setSidebarRail } from '../helpers/sidebarLayout';
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
@@ -21,7 +22,6 @@ import { answerBackPress } from '../../lib/native/lifecycle';
 import { offeredCommands, registerCommand } from '../../lib/stores/commandRegistry.svelte';
 import { getCompactScreen, noteCompactPaneShown, setCompactLayoutForTest, showCompactList, showCompactThread } from '../../lib/stores/layoutMode.svelte';
 import { setThreadFilterQuery } from '../../lib/stores/threadFilter.svelte';
-import { isSidebarCollapsed, setSidebarCollapsed } from '../../lib/stores/sidebarLayout.svelte';
 import { getSidebarJumpThreadIds } from '../../lib/stores/sidebarThreadOrder';
 import { sidebarJumpThreadIds } from '../../lib/components/sidebar/sidebarListing';
 import { setEntryExpanded } from '../../lib/stores/sidebarEntryContinuity.svelte';
@@ -242,15 +242,15 @@ describe('App integration — keybindings + palette', () => {
     const paneMod = await import('../../lib/stores/panes.svelte');
     const pane = paneMod.ensureMainPane();
     // A jump from the collapsed sidebar opens the thread and keeps the rail.
-    setSidebarCollapsed(true);
+    setSidebarRail(true);
     await flush();
     await jump('4');
     await waitFor(() => expect(pane.thread?.id).toBe('t-4'));
     await jump('9');
     expect(pane.thread?.id).toBe('t-4');
-    expect(isSidebarCollapsed()).toBe(true);
+    expect(isSidebarRail()).toBe(true);
     expect(document.querySelector('[data-testid="sidebar-rail"]')).not.toBeNull();
-    setSidebarCollapsed(false);
+    setSidebarRail(false);
 
     setEntryExpanded('proj-int', false);
     await waitFor(() => expect(getSidebarJumpThreadIds()).toEqual(['t-4', 't-5']));
@@ -295,9 +295,9 @@ describe('App integration — keybindings + palette', () => {
     const pane = paneMod.ensureMainPane();
 
     async function expectCollapsedMatches(expected: string[]) {
-      setSidebarCollapsed(false);
+      setSidebarRail(false);
       await waitFor(() => expect(getSidebarJumpThreadIds()).toEqual(expected));
-      setSidebarCollapsed(true);
+      setSidebarRail(true);
       await flush();
       expect(getSidebarJumpThreadIds()).toEqual([]);
       expect(sidebarJumpThreadIds(pane)).toEqual(expected);
@@ -308,7 +308,7 @@ describe('App integration — keybindings + palette', () => {
     await fireEvent.keyDown(window, { key: '2', ctrlKey: true });
     await flush(15);
     await waitFor(() => expect(pane.thread?.id).toBe('t-2'));
-    expect(isSidebarCollapsed()).toBe(true);
+    expect(isSidebarRail()).toBe(true);
 
     // A folded project still shows its focused front-burner pin.
     setEntryExpanded('proj-int', false);
@@ -637,7 +637,7 @@ describe('App integration — keybindings + palette', () => {
 
     // 3. Stale group deleted mid-hold while sidebar is collapsed falls back
     // cleanly to top-level pin jump on Mod+1 instead of leaving digits dead.
-    setSidebarCollapsed(true);
+    setSidebarRail(true);
     await flush(5);
     await fireEvent.keyDown(window, { key: 'Control' });
     await pressMod('g');
@@ -649,7 +649,7 @@ describe('App integration — keybindings + palette', () => {
     await waitFor(() => expect(pane.thread?.id).toBe('pin-1'));
     expect(getJumpMode()).toEqual({ kind: 'pins' });
     await releaseMod();
-    setSidebarCollapsed(false);
+    setSidebarRail(false);
 
     // 4. Compact layout: on the thread screen (list hidden), Mod+G shows the
     // overlay; on the list screen, covered pane does not hijack group selection.

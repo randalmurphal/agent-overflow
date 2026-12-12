@@ -1,6 +1,6 @@
 <script lang="ts">
   import antigravityIconUrl from '../primitives/brand/antigravity.png';
-  import { maskIconStyle } from '../primitives/lucideIconMask';
+  import { iconBoxStyle } from '../primitives/iconBox';
   import { claudeMaskClass } from '../primitives/brand/ClaudeIcon.svelte';
   import { openaiMaskClass } from '../primitives/brand/OpenAIIcon.svelte';
   import { asProviderID } from '../../types/providers';
@@ -38,7 +38,7 @@
   <span
     aria-hidden="true"
     class="mask-icon {maskIcon?.maskClass ?? ''} {maskIcon?.brandClass ?? ''} shrink-0 opacity-95 {className}"
-    style={maskIconStyle(size)}
+    style={iconBoxStyle(size)}
   ></span>
 {:else if providerID === 'agy'}
   <img
@@ -49,12 +49,12 @@
     height={size}
     draggable="false"
     class="lucide-antigravity inline-block shrink-0 select-none object-contain opacity-95 {className}"
-    style="width:{size}px;height:{size}px"
+    style={iconBoxStyle(size)}
   />
 {:else}
   <span
     class="inline-flex items-center justify-center rounded-sm bg-surface-2 text-[0.625rem] font-semibold uppercase text-fg-muted {className}"
-    style="width: {size}px; height: {size}px;"
+    style={iconBoxStyle(size)}
     aria-hidden="true"
   >{(provider ?? '?').slice(0, 1)}</span>
 {/if}

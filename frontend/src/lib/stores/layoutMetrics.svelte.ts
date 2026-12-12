@@ -18,6 +18,15 @@ export function getAppShellWidth(): number {
   return appShellMeasured.current ? appShellWidth.current : initialViewportWidth();
 }
 
+/**
+ * True once the shell's ResizeObserver has reported a width. Before that
+ * `getAppShellWidth()` is the boot viewport, which can be zero or stale,
+ * so nothing that changes layout on a threshold acts on it.
+ */
+export function isAppShellWidthMeasured(): boolean {
+  return appShellMeasured.current;
+}
+
 export function setAppShellWidth(width: number): void {
   if (!Number.isFinite(width) || width <= 0) return;
   appShellWidth.current = Math.round(width);

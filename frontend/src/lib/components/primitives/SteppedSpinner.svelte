@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { iconBoxStyle } from './iconBox';
   // Spinner for STANDING in-progress indicators (visible for minutes,
   // not a transient loading flash). Continuous rotation (animate-spin)
   // keeps compositor frame production pinned to panel refresh for as
@@ -39,6 +40,7 @@
   stroke="currentColor"
   stroke-width="2.4"
   stroke-linecap="round"
+  style={iconBoxStyle(size)}
   class="inline-block shrink-0 opacity-80 {className}"
   class:stepped-spin={animate}
   aria-hidden="true"

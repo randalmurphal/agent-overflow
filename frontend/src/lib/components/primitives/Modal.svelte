@@ -12,7 +12,7 @@
   import { fade, scale } from 'svelte/transition';
   import { focusTrap, isTopFocusTrap } from '../../utils/focusTrap';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
-  import { hasOpenPopoverOwnedBy } from '../../utils/popoverOwnership';
+  import { hasOpenPopoverOwnedBy, portalToBodyAnchored } from '../../utils/popoverOwnership';
   import { randomId } from '../../utils/randomId';
   import { createLifetime } from '../../utils/lifetime';
 
@@ -100,7 +100,9 @@
   // full-viewport `backdrop-blur-md` layer from repaints, typing and scrolling
   // inside the dialog panel, while preserving document-body stacking, pointer
   // pass-through and backdrop clicks. Removed explicitly because Svelte only
-  // knows their original parent.
+  // knows their original parent. The panel host keeps where it was rendered
+  // as its anchor (`portalToBodyAnchored`), so the surface that opened the
+  // dialog can tell it owns an open dialog.
   function portalToBody(node: HTMLDivElement): () => void {
     document.body.appendChild(node);
     return () => {
@@ -176,7 +178,8 @@
     transition:fade={{ duration: 140 }}
   ></div>
   <div
-    {@attach portalToBody}
+    {@attach portalToBodyAnchored}
+    data-modal-host
     class={[
       'pointer-events-none fixed inset-0 z-[60] flex justify-center',
       align === 'top' ? 'items-start pt-[10vh]' : 'items-center',

@@ -7,11 +7,10 @@ import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { threadGroupBackend } from '../../transport/entityIndex';
 import { hiddenAssistantThread } from '../../stores/assistants.svelte';
 import { threadMachine, unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
-import { isCompactLayout } from '../../stores/layoutMode.svelte';
 import { getProjectSortMode, isSidebarSectionShown, type ProjectSortMode } from '../../stores/sidebar.svelte';
 import { catalogTreeListed } from '../../stores/sidebarCatalogs';
 import { sidebarBackendVisible, sidebarDeviceFilterActive, sidebarThreadVisible } from '../../stores/sidebarDevices.svelte';
-import { isSidebarCollapsed } from '../../stores/sidebarLayout.svelte';
+import { sidebarPresentation } from '../../stores/sidebarLayout.svelte';
 import { getSidebarJumpThreadIds, SIDEBAR_JUMP_LIMIT } from '../../stores/sidebarThreadOrder';
 import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { getThreadGroups } from '../../stores/threadGroups.svelte';
@@ -148,7 +147,7 @@ function listedJumpThreadIds(pane: ThreadPane | null): string[] {
  * so the order comes from the stores and the sidebar stays collapsed.
  */
 export function sidebarJumpThreadIds(pane: ThreadPane | null): string[] {
-  if (isSidebarCollapsed() && !isCompactLayout()) return listedJumpThreadIds(pane);
+  if (sidebarPresentation() === 'rail') return listedJumpThreadIds(pane);
   return getSidebarJumpThreadIds();
 }
 
