@@ -255,6 +255,261 @@ func mustThread(t *testing.T, st *store.Store) store.Thread {
 	return thread
 }
 
+func postAs(t *testing.T, r *Router, toolUse, text string) {
+	t.Helper()
+	if err := r.Handle(outputToolStart("t1", "s", toolUse, "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := r.PublishPost("t1", "s", Post{Caller: provider.ToolCaller{ToolUse: toolUse}, Text: text}); err != nil || result.Refusal != PostTaken {
+		t.Fatalf("post %+v %v", result, err)
+	}
+}
+
+func quietAs(t *testing.T, r *Router, toolUse string) {
+	t.Helper()
+	if err := r.Handle(outputToolStart("t1", "s", toolUse, "thread_quiet", "")); err != nil {
+		t.Fatal(err)
+	}
+	r.EndTurnQuiet("t1", "s", provider.ToolCaller{ToolUse: toolUse})
+}
+
+// roundPostsOf is turnIndex's reported posts and the round's held
+// predecessors.
+func roundPostsOf(r *Router, turnIndex int) (reported, held int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.state("t1")
+	if pt := st.postsTurns[turnIndex]; pt != nil {
+		reported = pt.reported
+	}
+	return reported, len(st.roundPredecessors)
+}
+
+// A turn a later turn replaced in its round (a queued message's echo, a
+// turn start) gets no completion of its own: the round's one completion
+// reports its posts. The completion is the person's to read when the
+// replaced turn wrote a post, and quiet only when neither turn showed
+// anything new. The replaced turn is never flagged; the turn that ends the
+// round is, by its own posts.
+func TestARoundReportsThePostsOfTheTurnsItRanOnFrom(t *testing.T) {
+	splits := map[string]func(t *testing.T, r *Router){
+		"queued echo": func(_ *testing.T, r *Router) { r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s") },
+		"turn start":  func(t *testing.T, r *Router) { startTurnOf(t, r, "t1", "s", 1) },
+	}
+	for splitName, split := range splits {
+		for name, tc := range map[string]struct {
+			before, after string
+			quiet, flag   bool
+		}{
+			"posted, then quiet":        {before: "post", after: "quiet"},
+			"quiet, then quiet":         {before: "quiet", after: "quiet", quiet: true},
+			"nothing, then quiet":       {after: "quiet", quiet: true},
+			"posted, then nothing":      {before: "post", flag: true},
+			"nothing, then posted":      {after: "post"},
+			"posted, then posted again": {before: "post", after: "post"},
+		} {
+			t.Run(splitName+"/"+name, func(t *testing.T) {
+				r, st, emissions := postsDeferralThread(t, "s", true)
+				act := func(what, toolUse string) {
+					switch what {
+					case "post":
+						postAs(t, r, toolUse, "Done: PR ready.")
+					case "quiet":
+						quietAs(t, r, toolUse)
+					}
+				}
+				act(tc.before, "toolu_before")
+				split(t, r)
+				if completions := filterEmissions(emissions.snapshot(), "provider:turn_completed"); len(completions) != 0 {
+					t.Fatalf("the replaced turn announced a completion: %+v", completions)
+				}
+				act(tc.after, "toolu_after")
+				endAt := time.Now().Add(10 * time.Second)
+				if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
+					TurnComplete: ordinaryEnd(), Timestamp: endAt}); err != nil {
+					t.Fatal(err)
+				}
+
+				completion := lastCompletion(t, emissions)
+				if completion.Quiet != tc.quiet || completion.Flagged != tc.flag {
+					t.Fatalf("completion quiet %v flagged %v; want quiet %v flagged %v", completion.Quiet, completion.Flagged, tc.quiet, tc.flag)
+				}
+				if bumped := readThreadUpdatedAt(t, st, "t1") == endAt.UnixMilli(); bumped == tc.quiet {
+					t.Fatalf("the thread's activity moved to the completion: %v; want %v", bumped, !tc.quiet)
+				}
+				reported, held := roundPostsOf(r, 0)
+				wantReported := 0
+				if tc.before == "post" {
+					wantReported = 1
+				}
+				if reported != wantReported || held != 0 {
+					t.Fatalf("the replaced turn's reported posts %d, held predecessors %d; want %d, 0", reported, held, wantReported)
+				}
+			})
+		}
+	}
+}
+
+// A round that ends cut short, by the session's death, still reports the
+// posts of the turn it ran on from, and the turns it held go with it: the
+// next round reports only its own.
+func TestATruncatedRoundReportsTheTurnsItRanOnFrom(t *testing.T) {
+	r, _, emissions := postsDeferralThread(t, "s", true)
+	postAs(t, r, "toolu_before", "Done: PR ready.")
+	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+	if err := r.synthesizeTruncatedTurnComplete("t1", time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if lastCompletion(t, emissions).Quiet {
+		t.Fatal("a truncated round was quiet")
+	}
+	if reported, held := roundPostsOf(r, 0); reported != 1 || held != 0 {
+		t.Fatalf("the replaced turn's reported posts %d, held predecessors %d; want 1, 0", reported, held)
+	}
+
+	startTurnOf(t, r, "t1", "s", 2)
+	quietAs(t, r, "toolu_next")
+	endTurnOf(t, r, "t1", "s", ordinaryEnd())
+	if !lastCompletion(t, emissions).Quiet {
+		t.Fatal("the next round reported the earlier round's posts again")
+	}
+}
+
+// The turns a round holds go with the session's process: a replacement
+// does not report the replaced session's posts.
+func TestAReplacementDropsTheTurnsTheRoundHeld(t *testing.T) {
+	r, _, _ := postsDeferralThread(t, "s", true)
+	postAs(t, r, "toolu_before", "Done: PR ready.")
+	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+	if _, held := roundPostsOf(r, 0); held != 1 {
+		t.Fatalf("held predecessors %d, want 1", held)
+	}
+	r.MarkThreadActive("t1", "s2")
+	if _, held := roundPostsOf(r, 0); held != 0 {
+		t.Fatalf("held predecessors after a replacement %d, want 0", held)
+	}
+}
+
+// A plain session's replaced turn holds nothing: its round's completion is
+// decided as before.
+func TestAPlainSessionsReplacedTurnHoldsNothing(t *testing.T) {
+	r, _, _ := postsDeferralThread(t, "s", false)
+	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+	if _, held := roundPostsOf(r, 0); held != 0 {
+		t.Fatalf("held predecessors %d, want 0", held)
+	}
+}
+
+// The round that reported a replaced turn's post showed it: a later quiet
+// round of the turn that replaced it leaves the thread unread when the
+// person did not read past that round.
+func TestAQuietLaterRoundLeavesAReplacedTurnsUnreadPostUnread(t *testing.T) {
+	r, st, emissions := postsDeferralThread(t, "s", true)
+	start := time.Now().UnixMilli()
+	postAs(t, r, "toolu_before", "Done: PR ready.")
+	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
+	// The person reads the thread after the replaced turn's row ended and
+	// before the round reports its post.
+	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+5_000); err != nil {
+		t.Fatal(err)
+	}
+	quietAs(t, r, "toolu_after")
+	first := time.UnixMilli(start + 10_000)
+	soft := softCloseOf("s", "msg_1")
+	soft.Timestamp = first
+	frame(t, r, soft)
+	if lastCompletion(t, emissions).Quiet {
+		t.Fatal("the round that showed the replaced turn's post was quiet")
+	}
+	before := readAt(mustThread(t, st))
+
+	if err := r.Handle(outputBlockStart("t1", "s", "toolu_more", "thread_quiet")); err != nil {
+		t.Fatal(err)
+	}
+	soft = softCloseOf("s", "msg_2")
+	soft.Timestamp = time.UnixMilli(start + 20_000)
+	frame(t, r, soft)
+	if !lastCompletion(t, emissions).Quiet {
+		t.Fatal("the later round with nothing new was not quiet")
+	}
+	if after := readAt(mustThread(t, st)); after != before || after >= first.UnixMilli() {
+		t.Fatalf("read marker %d (was %d), want it left before the round that showed the post %d", after, before, first.UnixMilli())
+	}
+}
+
+// A split that shows the person nothing keeps a read thread read past it,
+// so the quiet end of the round it ran into keeps it read: a turn that
+// ended nothing new, and a reopened turn whose post was read before the
+// split. A turn split with a post still unread leaves the thread unread,
+// at the split and at the round's end.
+func TestASplitThatShowsNothingKeepsAReadThreadRead(t *testing.T) {
+	splits := map[string]func(t *testing.T, r *Router, at time.Time){
+		"queued echo": func(_ *testing.T, r *Router, at time.Time) {
+			r.openQueuedEchoTurn("t1", 1, at.UnixMilli(), -1, "s")
+		},
+		"turn start": func(t *testing.T, r *Router, at time.Time) {
+			if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", SessionToken: "s", TurnIndex: 1, Timestamp: at}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for splitName, split := range splits {
+		for _, tc := range []string{"nothing new", "read before the split", "unread post"} {
+			t.Run(splitName+"/"+tc, func(t *testing.T) {
+				r, st, emissions := postsDeferralThread(t, "s", true)
+				ctx := t.Context()
+				start := time.Now().UnixMilli()
+				readThrough := func(at int64) {
+					t.Helper()
+					if _, _, err := st.MarkThreadReadThrough(ctx, "t1", at); err != nil {
+						t.Fatal(err)
+					}
+				}
+				readThrough(start)
+				t1, t2, t3 := time.UnixMilli(start+10_000), time.UnixMilli(start+20_000), time.UnixMilli(start+30_000)
+				switch tc {
+				case "read before the split":
+					postAs(t, r, "toolu_before", "Done: PR ready.")
+					soft := softCloseOf("s", "msg_1")
+					soft.Timestamp = t1
+					frame(t, r, soft)
+					readThrough(t1.UnixMilli())
+					if err := r.Handle(outputBlockStart("t1", "s", "toolu_more", "thread_quiet")); err != nil {
+						t.Fatal(err)
+					}
+				case "unread post":
+					postAs(t, r, "toolu_before", "Done: PR ready.")
+				}
+				before := readAt(mustThread(t, st))
+				split(t, r, t2)
+				if tc == "unread post" {
+					if got := readAt(mustThread(t, st)); got != before {
+						t.Fatalf("read marker %d after the split, want it left at %d", got, before)
+					}
+				} else if got := readAt(mustThread(t, st)); got != t2.UnixMilli() {
+					t.Fatalf("read marker %d after the split, want it kept read past the split %d", got, t2.UnixMilli())
+				}
+				quietAs(t, r, "toolu_after")
+				if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
+					TurnComplete: ordinaryEnd(), Timestamp: t3}); err != nil {
+					t.Fatal(err)
+				}
+				completion := lastCompletion(t, emissions)
+				got := readAt(mustThread(t, st))
+				if tc == "unread post" {
+					if completion.Quiet || got != before {
+						t.Fatalf("quiet %v, read marker %d; want the round announced and the marker left at %d", completion.Quiet, got, before)
+					}
+					return
+				}
+				if !completion.Quiet || got != t3.UnixMilli() {
+					t.Fatalf("quiet %v, read marker %d; want the quiet round to keep the thread read past %d", completion.Quiet, got, t3.UnixMilli())
+				}
+			})
+		}
+	}
+}
+
 // A conversation cut that deletes the turn whose post was last shown takes
 // that post's claim on the read marker with it: a later quiet end keeps the
 // thread read.
@@ -305,5 +560,38 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 	}
 	if got := readAt(mustThread(t, st)); got != start+20_000 {
 		t.Fatalf("read marker %d, want it kept read past the quiet end %d: the unread post was cut", got, start+20_000)
+	}
+}
+
+// A cut that keeps a turn whose unread post the same round showed keeps
+// the post's claim: the round reported a replaced turn's post with its
+// own, and a cut of only the later turn leaves the thread unread.
+func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
+	r, st, _ := postsDeferralThread(t, "s", true)
+	start := time.Now().UnixMilli()
+	postAs(t, r, "toolu_0", "Done: PR ready.")
+	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
+	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+2_000); err != nil {
+		t.Fatal(err)
+	}
+	postAs(t, r, "toolu_1", "And the docs.")
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
+		TurnComplete: ordinaryEnd(), Timestamp: time.UnixMilli(start + 10_000)}); err != nil {
+		t.Fatal(err)
+	}
+	before := readAt(mustThread(t, st))
+
+	if _, _, err := st.DeleteConversationFromTurn("t1", 1); err != nil {
+		t.Fatal(err)
+	}
+	r.ForgetCutHistory("t1", 1)
+	startTurnOf(t, r, "t1", "s", 1)
+	quietAs(t, r, "toolu_again")
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
+		TurnComplete: ordinaryEnd(), Timestamp: time.UnixMilli(start + 20_000)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAt(mustThread(t, st)); got != before {
+		t.Fatalf("read marker %d, want it left at %d: turn 0's post is still unread", got, before)
 	}
 }

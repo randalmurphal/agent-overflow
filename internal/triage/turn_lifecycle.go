@@ -725,13 +725,23 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			stopErr = fmt.Errorf("write held stop of %s/%d: %w", evt.ThreadID, turnIndex, err)
 		}
 	}
-	quiet = err == nil && persistErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta)
+	// The round's completion reports the posts turns it ran on from
+	// (holdRoundPredecessor) with this turn's: it is quiet only when they
+	// wrote nothing unreported. Every completion of an open turn settles
+	// here (a result, a soft close, a truncation); a completion that does
+	// not leaves them to the next.
+	var preds []roundPredecessor
+	if hasRound {
+		preds = r.takeRoundPredecessors(evt.ThreadID)
+	}
+	quiet = err == nil && persistErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta) && !r.postsUnreported(preds)
 	_, _, committed := r.postsQuiet(evt.ThreadID, turnIndex)
 	// The turn's posts were shown, and its end can be flagged, once its
 	// row's end is written; the usage ledger has no say in either.
 	ended, settleErr := r.settleTurnRow(evt, turnIndex, now, meta, persistErr, quiet)
 	if ended && persistErr == nil && err == nil {
 		r.markPostsReported(evt.ThreadID, turnIndex, committed, now)
+		r.markPredecessorsReported(evt.ThreadID, preds, now)
 		// A turn its main agent ended ordinarily without posting is the
 		// person's problem to look at; a cut or stopped turn is not.
 		if !truncated && !cut {
@@ -1666,7 +1676,9 @@ func (r *Router) predecessorStopReason(threadID string, open, interruptedTurnInd
 // response to that message ended naturally as the CLI drained the next
 // queued message, "interrupted" when a user interrupt provably cut the
 // predecessor short (the caller decides; see openQueuedEchoTurn). No frontend emission (the successor's
-// provider:turn_started replaces the round snapshot in place), no usage
+// provider:turn_started replaces the round snapshot in place, and the
+// round's completion reports a posts predecessor's posts:
+// holdRoundPredecessor), no usage
 // fold (the CLI turn's single `result` carries cumulative usage that
 // lands on the final turn), and no orphan
 // tool-call force-close (the CLI drains its queue between API
@@ -1681,6 +1693,7 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 	if claim != settlementClaimed {
 		return
 	}
+	r.holdRoundPredecessor(threadID, turnIndex, sessionToken)
 	var persistErr error
 	if stopReason == "interrupted" {
 		// A user interrupt provably cut this turn: its in-flight rows are
@@ -1715,6 +1728,10 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 	turnID := r.persistedTurnID(provider.ProviderEvent{ThreadID: threadID}, turnIndex)
 	if err := r.writeTurnEnd(threadID, turnID, completedAt, stopReason, "", "", "", "settle queued-echo predecessor turn "+turnID); err != nil {
 		persistErr = errors.Join(persistErr, err)
+	} else if persistErr == nil && stopReason != "interrupted" && r.postsTurnShowsNothingNew(threadID, turnIndex) {
+		// A posts turn's split shows the person nothing: a read thread
+		// stays read past it, as past a quiet end.
+		r.keepThreadReadPast(threadID, turnID, completedAt)
 	}
 	r.finishTurnSpan(threadID, completedTurnOutcome(turnCompleteMeta{
 		StopReason: stopReason,

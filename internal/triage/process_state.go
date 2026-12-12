@@ -58,6 +58,11 @@ type processBound struct {
 	// Admission decides a turn's mode for the session that runs it, and a
 	// replacement reuses turn indexes, so the mode goes with the process.
 	postsTurns map[int]*postsTurn
+	// roundPredecessors are the posts turns settled since the open round
+	// began because a later turn replaced them (settleQueuedEchoPredecessor).
+	// The round runs on into the turn that replaced them, so its completion
+	// reports their posts (takeRoundPredecessors).
+	roundPredecessors []roundPredecessor
 	// postsShownAt is the completion time of the latest round that showed
 	// the person a post of this process (notePostsShownLocked), and
 	// postsShownTurn the earliest turn holding a post that round showed. A

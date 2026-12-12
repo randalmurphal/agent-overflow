@@ -337,6 +337,84 @@ func (st *threadState) notePostsShownLocked(turnIndex int, at int64) {
 	}
 }
 
+// roundPredecessor is a posts turn the open round ran on from, with its
+// index.
+type roundPredecessor struct {
+	turn int
+	pt   *postsTurn
+}
+
+// holdRoundPredecessor records that turnIndex, a posts turn, settled as
+// the predecessor of the turn replacing it in the open round, whose
+// completion then reports its posts.
+func (r *Router) holdRoundPredecessor(threadID string, turnIndex int, sessionToken string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return
+	}
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		if pt := st.postsTurns[turnIndex]; pt != nil {
+			st.roundPredecessors = append(st.roundPredecessors, roundPredecessor{turn: turnIndex, pt: pt})
+		}
+	}
+}
+
+// postsTurnShowsNothingNew reports whether turnIndex is a posts turn with
+// no post the person was not shown.
+func (r *Router) postsTurnShowsNothingNew(threadID string, turnIndex int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	pt := st.postsTurns[turnIndex]
+	return pt != nil && pt.committed == pt.reported
+}
+
+// takeRoundPredecessors takes the posts turns the round ending now ran
+// on from (holdRoundPredecessor). The caller settles the turn the round
+// ended in.
+func (r *Router) takeRoundPredecessors(threadID string) []roundPredecessor {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return nil
+	}
+	preds := st.roundPredecessors
+	st.roundPredecessors = nil
+	return preds
+}
+
+// postsUnreported reports whether a turn of preds wrote a post the person
+// was not shown.
+func (r *Router) postsUnreported(preds []roundPredecessor) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, pred := range preds {
+		if pred.pt.committed > pred.pt.reported {
+			return true
+		}
+	}
+	return false
+}
+
+// markPredecessorsReported records that the completion of the round preds
+// ran into was written at at, so their posts were shown (markPostsReported).
+func (r *Router) markPredecessorsReported(threadID string, preds []roundPredecessor, at int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	for _, pred := range preds {
+		if pred.pt.committed > pred.pt.reported && st != nil {
+			st.notePostsShownLocked(pred.turn, at)
+		}
+		pred.pt.reported = pred.pt.committed
+	}
+}
+
 // flagUnpostedTurn raises the thread's flag when evt, the first settlement
 // of turnIndex, ends a posts turn ordinarily (OrdinaryModelEnd) with
 // neither a post nor a quiet end, unless the person stopped it; a flag
