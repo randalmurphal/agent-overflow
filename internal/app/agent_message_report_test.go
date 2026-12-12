@@ -27,10 +27,10 @@ func TestEveryReportKindReadsTheSameEverywhere(t *testing.T) {
 	}{
 		{agentmeta.ReportLoop, usermessage.Reporter{Label: "nightly"}, want{agentmeta.ReportDescriptor{
 			Category: "loop", Label: "Loop", Title: "Loop wake", Sender: "nightly", Badge: "Loop · nightly", Body: data,
-		}, `nightly: "data <line>"`, `repeating reminder "nightly"`}},
+		}, `nightly: "data <line>"`, `loop "nightly"`}},
 		{agentmeta.ReportLoop, usermessage.Reporter{}, want{agentmeta.ReportDescriptor{
 			Category: "loop", Label: "Loop", Title: "Loop wake", Sender: "Loop wake", Badge: "Loop", Body: data,
-		}, `Loop wake: "data <line>"`, `repeating reminder ""`}},
+		}, `Loop wake: "data <line>"`, `loop ""`}},
 		{agentmeta.ReportWatch, usermessage.Reporter{Label: "ci"}, want{agentmeta.ReportDescriptor{
 			Category: "watch", Label: "Watch", Title: "Watch wake", Sender: "ci", Badge: "Watch · ci", Body: data,
 		}, `ci: "data <line>"`, `watch "ci"`}},

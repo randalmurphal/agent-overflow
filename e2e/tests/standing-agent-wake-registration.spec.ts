@@ -6,12 +6,12 @@
 // included, is the standing-agent-wake-recovery, -give-back and
 // -start-failures specs', on both.
 //
-// Coverage: an assistant's home and README; a loop (thread_remind's
-// repeating reminder), an interval watch and a long-running watch
+// Coverage: an assistant's home and README; a loop (thread_remind with
+// every_seconds), an interval watch and a long-running watch
 // registered through real MCP calls, each fire arriving in its thread as a
 // badged message that quotes its data; a non-zero exit recorded on the row
 // and never delivered; the refusal of a watch on a thread that is not a
-// standing agent; thread_status listing loops, as repeating reminders, and
+// standing agent; thread_status listing loops and
 // watches; thread_cancel by label; `agent-overflow thread send` from outside
 // the app; a loop tick raising no notification while a person's turn does;
 // a graceful restart replaying a missed loop fire once with its count,
@@ -317,11 +317,11 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     await harness.send(loopThread, 'keep an eye on the board');
     const loopAck = await awaitToolAnswer<WakeRow & { note?: string }>(harness, { tool: 'thread_remind', cwd: homes[loopThread], timeoutMs: 60_000 });
     expect(loopAck.isError, loopAck.text).toBe(false);
-    expect(loopAck.value!.kind).toBe('remind');
+    expect(loopAck.value!.kind).toBe('loop');
     expect(loopAck.value!.label).toBe('board');
     expect(loopAck.value!.every_seconds).toBe(4);
     expect(loopAck.value!.note).toBe(
-      `Repeating reminder "board" fires next at ${loopAck.value!.next_fire} and every 4 seconds after, each fire a message in this thread. ` +
+      `Loop "board" fires next at ${loopAck.value!.next_fire} and every 4 seconds after, each fire a message in this thread. ` +
         'End your turn: the fire starts a new one. Stop it with thread_cancel label "board".',
     );
     await awaitTurnCompleted(harness, loopThread);
@@ -330,7 +330,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retraction);
 
     const loopWake = await wakeInput(harness, homes[loopThread], 'Loop "board" fired.');
-    expect(loopWake.report.input?.startsWith(`${aoMessageOpening('your repeating reminder "board"')}Loop "board" fired.`), loopWake.report.input).toBe(true);
+    expect(loopWake.report.input?.startsWith(`${aoMessageOpening('your loop "board"')}Loop "board" fired.`), loopWake.report.input).toBe(true);
     expect(loopWake.report.input?.endsWith(AO_MESSAGE_CLOSING), loopWake.report.input).toBe(true);
     expect(loopWake.report.input).toContain(DATA_NOTICE);
     expect(loopWake.report.input).toContain('note: "check the board for new cards"');
@@ -338,12 +338,11 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     const stretched = await awaitToolAnswer<WakeRow>(harness, { tool: 'thread_remind', cwd: homes[loopThread], timeoutMs: 60_000 });
     expect(stretched.isError, stretched.text).toBe(false);
     expect(stretched.value!.every_seconds).toBe(3600);
-    // thread_status lists the stored loop as the repeating reminder the
-    // agent registered.
+    // thread_status lists the loop thread_remind registered as a loop.
     const loopStatus = await awaitToolAnswer<StatusAnswer>(harness, { tool: 'thread_status', cwd: homes[loopThread], timeoutMs: 60_000 });
     expect(loopStatus.isError, loopStatus.text).toBe(false);
     expect(loopStatus.value!.wakes).toEqual([
-      expect.objectContaining({ kind: 'remind', label: 'board', state: 'armed', every_seconds: 3600 }),
+      expect.objectContaining({ kind: 'loop', label: 'board', state: 'armed', every_seconds: 3600 }),
     ]);
     await awaitTurnCompleted(harness, loopThread);
 
@@ -1501,10 +1500,10 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
     await advanceGate(harness, mockId, 'hold');
     await expect.poll(() => turnsOf(thread), { timeout: 60_000 }).toBe(turns);
     expect(countInputs(harness, cwd, 'Loop "tick" fired.')).toBe(1);
-    // thread_cancel stops the repeating reminder by its label.
+    // thread_cancel stops the loop by its label.
     const stopped = await awaitToolAnswer(harness, { tool: 'thread_cancel', cwd, timeoutMs: 60_000 });
     expect(stopped.isError, stopped.text).toBe(false);
-    expect(stopped.value).toMatchObject({ kind: 'remind', label: 'tick', state: 'cancelled' });
+    expect(stopped.value).toMatchObject({ kind: 'loop', label: 'tick', state: 'cancelled' });
     await settleNotifications();
     // The person's turn notifies once; the tick neither notifies nor
     // withdraws it.

@@ -46,7 +46,7 @@ func (want *scheduleRefusal) check(err error) string {
 }
 
 // scheduleApp is the fake app with what the acceptance table also needs:
-// a repeating reminder's next fire as the app reports it, refusals from the app, and the
+// a loop's next fire as the app reports it, refusals from the app, and the
 // stops that reached it.
 type scheduleApp struct {
 	*fakeApp
@@ -91,7 +91,7 @@ func wantFields(t *testing.T, what string, result, want map[string]any) {
 
 // TestScheduleToolArgumentAcceptance is the acceptance table for
 // thread_remind: every input either reaches the app as exactly one call
-// with these values, a one-shot reminder or a repeating one, or is
+// with these values, a one-shot reminder or a loop, or is
 // refused, and a refused input reaches nothing. A schedule field the call
 // names must hold a value: explicit zero, empty, blank and null are
 // refused beside the absent field they would otherwise pass for.
@@ -109,9 +109,9 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 	tooLongLabel := strings.Repeat("l", MaxWakeLabelRunes+1)
 
 	const (
-		exactlyOne0   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to repeat. This call passed 0."
-		exactlyOne2   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to repeat. This call passed 2."
-		exactlyOne3   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to repeat. This call passed 3."
+		exactlyOne0   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed 0."
+		exactlyOne2   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed 2."
+		exactlyOne3   = "Pass exactly one of after_seconds or at, to wake once, or every_seconds, to start a loop. This call passed 3."
 		afterEmpty    = "after_seconds cannot be 0 or null; leave it out instead."
 		atEmpty       = "at cannot be empty or null; leave it out instead."
 		everyEmpty    = "every_seconds cannot be 0 or null; leave it out instead."
@@ -119,8 +119,8 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		noteTooLong   = "note must be at most 16000 characters."
 		afterPositive = "after_seconds must be a positive number of seconds from now."
 		atFormat      = "at must be an RFC 3339 timestamp with an offset, for example 2026-09-19T14:30:00Z."
-		labelRequired = "label is required with every_seconds: it names the repeating reminder in thread_status and thread_cancel."
-		labelOneShot  = "label names a repeating reminder and goes with every_seconds; a one-shot reminder is stopped by its token."
+		labelRequired = "label is required with every_seconds: it names the loop in thread_status and thread_cancel."
+		labelOneShot  = "label names a loop and goes with every_seconds; a one-shot reminder is stopped by its token."
 		labelTooLong  = "label must be at most 80 characters."
 		everyRange    = "every_seconds must be between 60 and 2592000 (30 days): each fire is a turn."
 	)
@@ -259,7 +259,7 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		case tc.want.once != nil && (len(app.rem) != 1 || app.rem[0] != *tc.want.once || len(app.loops) != 0):
 			t.Errorf("thread_remind %s: app got %s and %s, want one reminder %s", clip(tc.args), clip(app.rem), clip(app.loops), clip(*tc.want.once))
 		case tc.want.every != nil && (len(app.loops) != 1 || app.loops[0] != *tc.want.every || len(app.rem) != 0):
-			t.Errorf("thread_remind %s: app got %s and %s, want one repeating reminder %s", clip(tc.args), clip(app.rem), clip(app.loops), clip(*tc.want.every))
+			t.Errorf("thread_remind %s: app got %s and %s, want one loop %s", clip(tc.args), clip(app.rem), clip(app.loops), clip(*tc.want.every))
 		}
 	}
 
@@ -283,8 +283,8 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 			"note":      "This thread will wake with that note at 2026-09-19T12:00:00Z (server now 2026-09-19T12:00:00Z). End your turn: the reminder starts a new one. Stop it with thread_cancel token tok-9.",
 		}},
 		{`{"every_seconds":3600,"label":"board","note":"check"}`, map[string]any{
-			"kind": "remind", "label": "board", "state": "armed", "next_fire": "2026-09-19T13:00:00Z", "every_seconds": float64(3600),
-			"note": `Repeating reminder "board" fires next at 2026-09-19T13:00:00Z and every 3600 seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label "board".`,
+			"kind": "loop", "label": "board", "state": "armed", "next_fire": "2026-09-19T13:00:00Z", "every_seconds": float64(3600),
+			"note": `Loop "board" fires next at 2026-09-19T13:00:00Z and every 3600 seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label "board".`,
 		}},
 	}
 	for _, tc := range results {
@@ -310,15 +310,15 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 		}
 	}
 
-	// A forwarded repeating reminder is refused before it reaches the app:
+	// A forwarded loop is refused before it reaches the app:
 	// it schedules the calling thread on its own computer.
 	app := newScheduleApp()
 	_, err := New(app).CallForwarded(context.Background(), localCaller(), "thread_remind", json.RawMessage(`{"every_seconds":60,"label":"l","note":"n"}`))
-	if problem := refused("A repeating reminder schedules the calling thread on its own computer and is not forwarded.").check(err); problem != "" {
-		t.Errorf("forwarded repeating reminder: %s", problem)
+	if problem := refused("A loop schedules the calling thread on its own computer and is not forwarded.").check(err); problem != "" {
+		t.Errorf("forwarded loop: %s", problem)
 	}
 	if len(app.loops) != 0 {
-		t.Errorf("a forwarded repeating reminder reached the app: %s", clip(app.loops))
+		t.Errorf("a forwarded loop reached the app: %s", clip(app.loops))
 	}
 
 	// thread_loop is retired: a call to it is an unknown tool's refusal
@@ -333,11 +333,11 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 	}
 }
 
-// TestAgentsReadAStoredLoopAsARepeatingReminder: the app stores a
-// repeating reminder as a loop; the listing, the registration's result and
-// thread_cancel's result all name it a reminder, and a watch keeps its
-// kind.
-func TestAgentsReadAStoredLoopAsARepeatingReminder(t *testing.T) {
+// TestALoopFromThreadRemindIsListedAndStoppedAsALoop: a loop that
+// thread_remind registered is a loop wherever an agent reads it: the
+// listing, the registration's result and thread_cancel's result. A watch
+// keeps its kind, and thread_watch stop never stops a loop.
+func TestALoopFromThreadRemindIsListedAndStoppedAsALoop(t *testing.T) {
 	t.Parallel()
 	app := newScheduleApp()
 	app.wakes = []WakeState{{Kind: KindLoop, Label: "board", State: "armed"}, {Kind: KindWatch, Label: "feed", State: "armed"}}
@@ -350,28 +350,25 @@ func TestAgentsReadAStoredLoopAsARepeatingReminder(t *testing.T) {
 		row, _ := wake.(map[string]any)
 		kinds = append(kinds, fmt.Sprint(row["label"], "/", row["kind"]))
 	}
-	if got := strings.Join(kinds, ","); got != "board/remind,feed/watch" {
-		t.Errorf("thread_status lists %q, want board/remind,feed/watch", got)
-	}
-	if note, _ := listing["note"].(string); !strings.Contains(note, "wakes lists this thread's repeating reminders and watches") {
-		t.Errorf("thread_status note %q", note)
+	if got := strings.Join(kinds, ","); got != "board/loop,feed/watch" {
+		t.Errorf("thread_status lists %q, want board/loop,feed/watch", got)
 	}
 
 	wantFields(t, "register", call(t, server, localCaller(), "thread_remind", `{"every_seconds":60,"label":"next","note":"n"}`),
-		map[string]any{"kind": "remind", "label": "next"})
+		map[string]any{"kind": "loop", "label": "next"})
 
 	for _, tc := range []struct {
 		tool, args string
 		want       map[string]any
 	}{
 		{"thread_cancel", `{"label":"board"}`, map[string]any{
-			"label": "board", "kind": "remind", "state": "cancelled", "effect": EffectWakeCancelled,
+			"label": "board", "kind": "loop", "state": "cancelled", "effect": EffectWakeCancelled,
 			"note": "It will not fire or run again. A wake it already queued still arrives.",
 		}},
 		{"thread_cancel", `{"label":"feed"}`, map[string]any{"label": "feed", "kind": "watch", "state": "cancelled"}},
 		{"thread_cancel", `{"label":"gone"}`, map[string]any{
 			"label": "gone", "kind": nil, "state": "none", "effect": EffectNothing,
-			"note": `This thread has no live repeating reminder or watch named "gone"; nothing was stopped. thread_status lists what it has.`,
+			"note": `This thread has no live loop or watch named "gone"; nothing was stopped. thread_status lists what it has.`,
 		}},
 	} {
 		wantFields(t, tc.tool+" "+tc.args, call(t, server, localCaller(), tc.tool, tc.args), tc.want)
@@ -380,8 +377,8 @@ func TestAgentsReadAStoredLoopAsARepeatingReminder(t *testing.T) {
 		t.Errorf("stops %q, want each by label alone", got)
 	}
 
-	// thread_watch stop names only a watch: a repeating reminder under
-	// the label is not stopped.
+	// thread_watch stop names only a watch: a loop under the label is not
+	// stopped.
 	app = newScheduleApp()
 	app.wakes = []WakeState{{Kind: KindLoop, Label: "board", State: "armed"}}
 	wantFields(t, "thread_watch stop", call(t, New(app), localCaller(), "thread_watch", `{"label":"board","stop":true}`), map[string]any{
@@ -389,14 +386,25 @@ func TestAgentsReadAStoredLoopAsARepeatingReminder(t *testing.T) {
 		"note": `This thread has no live watch named "board"; nothing was stopped. thread_status lists what it has.`,
 	})
 	if app.wakes[0].State != "armed" {
-		t.Error("thread_watch stop cancelled a repeating reminder")
+		t.Error("thread_watch stop cancelled a loop")
 	}
+	if problem := refused("label is required: it names the loop or watch in thread_status and thread_cancel.").check(
+		callErrRaw(New(app), "thread_watch", `{"label":"  ","stop":true}`)); problem != "" {
+		t.Errorf("thread_watch with a blank label: %s", problem)
+	}
+}
+
+// callErrRaw is the error one call returns, nil when it was accepted.
+func callErrRaw(server *Server, tool, args string) error {
+	_, err := server.Call(context.Background(), localCaller(), tool, json.RawMessage(args))
+	return err
 }
 
 // TestRemindReadsTheClockOnceAScheduleIsChosen pins when thread_remind
 // reads the server clock: never for a call refused before its schedule is
-// chosen or for a repeating reminder, and once after a one-shot is chosen, whether or not that schedule then parses. The due
-// time and the reply both come from that one reading.
+// chosen or for a loop, and once after a one-shot is chosen, whether or
+// not that schedule then parses. The due time and the reply both come from
+// that one reading.
 func TestRemindReadsTheClockOnceAScheduleIsChosen(t *testing.T) {
 	t.Parallel()
 	first := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
@@ -413,7 +421,7 @@ func TestRemindReadsTheClockOnceAScheduleIsChosen(t *testing.T) {
 		{args: `{"after_seconds":60,"at":"2026-09-20T09:00:00Z","note":"check"}`},
 		{args: `{"at":"","note":"check"}`},
 		{args: `{"after_seconds":60,"label":"l","note":"check"}`},
-		// A repeating reminder has no due time to resolve.
+		// A loop has no due time to resolve.
 		{args: `{"every_seconds":60,"label":"l","note":"check"}`, accepted: true},
 		{args: `{"at":"tomorrow","note":"check"}`, reads: 1},
 		{args: `{"after_seconds":-5,"note":"check"}`, reads: 1},

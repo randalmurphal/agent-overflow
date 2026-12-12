@@ -2,11 +2,12 @@
 // background tray (docs/specs/standing-agents.md, "Activity rail"), end to
 // end on both mock providers.
 //
-// Coverage: rows registered through real thread_remind (repeating, which
-// the tray lists as a loop, and one-shot) and thread_watch calls, each with
-// its kind, label, next fire or running, and the tray toggle counting them;
-// the registering calls' timeline rows naming the next fire; Wake now firing a watch, a loop and a reminder through the
-// sweep's own path, the loop and the watch keeping their schedule, and the
+// Coverage: rows registered through real thread_remind (a loop and
+// one-shot reminders) and thread_watch calls, each with its kind, label,
+// next fire or running, and the tray toggle counting them; the registering
+// calls' timeline rows naming the next fire; Wake now firing a watch, a
+// loop and a reminder through the sweep's own path, the loop and the
+// watch keeping their schedule, and the
 // watch's expanded row showing its command, directory and last stderr;
 // Wake now refused, with the reason, for a run in flight, a long-running
 // watch, a cancelled row and an archived thread; Cancel removing each kind;

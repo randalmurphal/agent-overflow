@@ -2,7 +2,7 @@
 // making real MCP calls, shared by ao-tool-rows.spec.ts (desktop) and
 // compact-ao-tool-rows.spec.ts (compact): a spawn whose prompt is long
 // enough for the wire projection to clip, a send with notify, a status
-// read of that request, a search, a show, a repeating reminder, a run start
+// read of that request, a search, a show, a loop thread_remind starts, a run start
 // and a run status, and a show of a thread that does not exist.
 
 import { expect, type Locator, type Page } from '@playwright/test';

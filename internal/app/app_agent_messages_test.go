@@ -160,7 +160,7 @@ func TestThreadShowLabelsAgentMessagesWithTheirSender(t *testing.T) {
 	want := map[string]string{
 		"person":  "[user person]",
 		"request": `[agent request from "Lead" (t-lead, on desk)]`,
-		"loop":    `[agent loop from repeating reminder "nightly"]`,
+		"loop":    `[agent loop from loop "nightly"]`,
 		"worker":  `[agent worker from "Builder" (t-w), its approval]`,
 		"script":  `[agent script from a script (agent-overflow thread send)]`,
 		"peer":    `[agent peer from Claude session "BETA"]`,

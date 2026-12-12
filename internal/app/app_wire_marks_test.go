@@ -23,7 +23,7 @@ import (
 
 // loopWakeMark is the sender line a loop "inbox"'s wake reaches the model
 // under.
-const loopWakeMark = `[Agent Overflow message from your repeating reminder "inbox". The user did not write it.]`
+const loopWakeMark = `[Agent Overflow message from your loop "inbox". The user did not write it.]`
 
 func loopWakeOrigin() *agentmeta.OriginWake {
 	return &agentmeta.OriginWake{Kind: store.AgentWakeLoop, Label: "inbox"}

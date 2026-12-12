@@ -1809,21 +1809,19 @@ same way (slice 4) so a provider-side loop cannot be reaped either.
 
 Thread tools:
 
-- `thread_remind {every_seconds, label, note}` registers a repeating
-  reminder, which the app stores as a loop: one per label per thread;
-  registering the same label replaces it; `thread_cancel` by label stops
-  it. Returns the next fire time. Its one-shot form (`after_seconds` or
-  `at`) is unchanged
-  ([thread_remind](agent-thread-tools.md#thread_remind)).
+- `thread_remind {every_seconds, label, note}` starts a loop: one loop
+  per label per thread; registering the same label replaces it;
+  `thread_cancel` by label stops it. Returns the next fire time. Its
+  one-shot form (`after_seconds` or `at`) is unchanged
+  ([thread_remind](agent-thread-tools.md#thread_remind)). `thread_loop`
+  is retired; a call to it is an unknown tool.
 - `thread_watch {label, command, every_seconds | long_running, cwd?,
   timeout_seconds?, stop}`: standing agents only; an ordinary thread
   is refused with the reason. One watch per label.
-- `thread_status` lists the caller's loops, as kind `remind`, and
-  watches with next fire,
+- `thread_status` lists the caller's loops and watches with next fire,
   last outcome, the outcome and output of a wake that has not reached
   the thread, and missed count alongside its open requests.
 - `thread_cancel` by label cancels a loop or watch.
-- `thread_loop` is retired; a call to it is an unknown tool.
 
 An outside poke, `agent-overflow thread send <thread-id> <text>`, queues
 a message to a local thread through the same badged, untrusted path, for
@@ -2567,8 +2565,8 @@ hit:
   tool name (`CronCreate`, `CronList`, `CronDelete`) with the key shape
   as a check; the spike capture is the fixture. A recurring job never
   holds a service update or a conversation transfer: both end the
-  session and the job with it, and the durable loop is a `thread_remind`
-  repeating reminder.
+  session and the job with it, and the durable loop is `thread_remind`
+  with `every_seconds`.
   The transfer dialog names the recurring jobs it ends. One-shot jobs
   and ScheduleWakeup hold both until their deadline plus the grace.
 - A cron fire reaches the wire as a `command_lifecycle` bracket with a

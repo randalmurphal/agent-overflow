@@ -34,7 +34,7 @@ func TestWireTextMarksEveryAppAndAgentMessage(t *testing.T) {
 		{"request with no thread", agentmeta.Meta{Origin: agentmeta.OriginAgentThread},
 			`[Agent Overflow message from the agent in another thread. The user did not write it.]`},
 		{"loop", agentmeta.Meta{Origin: agentmeta.OriginAgentWake, OriginWake: &agentmeta.OriginWake{Kind: store.AgentWakeLoop, Label: "inbox"}},
-			`[Agent Overflow message from your repeating reminder "inbox". The user did not write it.]`},
+			`[Agent Overflow message from your loop "inbox". The user did not write it.]`},
 		{"watch", agentmeta.Meta{Origin: agentmeta.OriginAgentWake, OriginWake: &agentmeta.OriginWake{Kind: store.AgentWakeWatch, Label: "ci"}},
 			`[Agent Overflow message from your watch "ci". The user did not write it.]`},
 		{"outside send", agentmeta.Meta{Origin: agentmeta.OriginAgentWake, OriginWake: &agentmeta.OriginWake{Kind: string(agentmeta.ReportSend)}},
@@ -94,7 +94,7 @@ func TestWireTextMarksAJoinedRowMemberByMember(t *testing.T) {
 		},
 	}
 	got := agentmeta.WireText(wake+agentmeta.JoinSeparator+person, meta, wireHere)
-	want := `[Agent Overflow message from your repeating reminder "inbox". The user did not write it.]` + "\n" + wake + "\n" + agentmeta.EndLine + agentmeta.JoinSeparator + person
+	want := `[Agent Overflow message from your loop "inbox". The user did not write it.]` + "\n" + wake + "\n" + agentmeta.EndLine + agentmeta.JoinSeparator + person
 	if got != want {
 		t.Errorf("WireText:\n got %q\nwant %q", got, want)
 	}

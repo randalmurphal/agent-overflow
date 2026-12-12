@@ -586,13 +586,13 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
   thread_new_assistant: { label: 'create', what: (input) => str(input, 'name') },
 };
 
-/** A repeating reminder: its label and cadence, as a loop's; a one-shot: its note. */
+/** A loop thread_remind starts: its label and cadence; a one-shot: its note. */
 function remindWhat(input: Input): string {
-  return isRepeatingRemind(input) ? wakeWhat(input) : firstLine(input, 'note');
+  return startsLoop(input) ? wakeWhat(input) : firstLine(input, 'note');
 }
 
-/** A thread_remind call that registers a repeating reminder, not a one-shot. */
-export function isRepeatingRemind(input: Input): boolean {
+/** A thread_remind call that starts a loop, not a one-shot reminder. */
+export function startsLoop(input: Input): boolean {
   return input.every_seconds !== undefined;
 }
 
@@ -968,8 +968,8 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   thread_status: new Set(['wait_seconds']),
   thread_loop: new Set(['label', 'every_seconds', 'stop']),
   thread_watch: new Set(['label', 'every_seconds', 'long_running', 'stop']),
-  // A repeating reminder's header shows its label and cadence instead
-  // (REPEATING_REMIND_SHOWN), so its note stays in the list.
+  // A loop's header shows its label and cadence instead
+  // (REMIND_LOOP_SHOWN), so its note stays in the list.
   thread_remind: new Set(['note', 'after_seconds', 'at']),
   thread_attention: new Set(['kind', 'reason']),
   thread_new_assistant: new Set(['name']),
@@ -986,7 +986,7 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   git_read: new Set(['args']),
 };
 
-const REPEATING_REMIND_SHOWN: ReadonlySet<string> = new Set(['label', 'every_seconds']);
+const REMIND_LOOP_SHOWN: ReadonlySet<string> = new Set(['label', 'every_seconds']);
 
 const FACT_LABELS: Record<string, string> = {
   workspace_path: 'workspace',
@@ -1028,7 +1028,7 @@ export function aoToolFacts(
   if (homeFiles.length) facts.push({ label: 'files', value: `${homeFiles.length} file${homeFiles.length === 1 ? '' : 's'} attached` });
   const tokens = [str(input, 'token'), ...strings(input, 'tokens')].filter(Boolean);
   if (tokens.length) facts.push({ label: tokens.length === 1 ? 'request' : 'requests', value: tokens.map(shortId).join(', ') });
-  const shown = mcp.tool === 'thread_remind' && isRepeatingRemind(input) ? REPEATING_REMIND_SHOWN : ALREADY_SHOWN[mcp.tool];
+  const shown = mcp.tool === 'thread_remind' && startsLoop(input) ? REMIND_LOOP_SHOWN : ALREADY_SHOWN[mcp.tool];
   for (const [key, value] of Object.entries(input)) {
     if (HIDDEN_FACTS.has(key) || value === undefined || value === null || value === '') continue;
     if (shown?.has(key)) continue;

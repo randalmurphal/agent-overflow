@@ -1492,8 +1492,8 @@ makes the mock catch it from then on.
 
 The workflow system keeps no clock of its own. A run that starts on a
 schedule or on an outside event is started by a **standing agent**
-(`docs/specs/standing-agents.md`): its repeating reminder (`thread_remind`
-with `every_seconds`) or `thread_watch` wakes it, and it starts the run with `run_start` like any
+(`docs/specs/standing-agents.md`): its loop (`thread_remind` with
+`every_seconds`) or `thread_watch` wakes it, and it starts the run with `run_start` like any
 agent (§5). The wake supervisor is the app's only clock (D76).
 
 - **Results** reach the agent through the §5 binding: the run binds to the

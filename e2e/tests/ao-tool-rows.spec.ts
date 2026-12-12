@@ -112,7 +112,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect(show.getByTestId('tool-call-card-ao-link')).toHaveText(TARGET_TITLE);
     await shot('show-expanded', show);
 
-    // A repeating reminder: its label, cadence and next fire.
+    // A loop thread_remind started: its label, cadence and next fire.
     const loop = toolRow(page, 'remind', /^board · every 10m · next /);
     await expect(loop).toHaveCount(1);
     await shotClosed('loop-collapsed', loop);

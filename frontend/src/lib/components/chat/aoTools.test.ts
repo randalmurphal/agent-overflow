@@ -436,7 +436,7 @@ describe('AO tool presentation', () => {
       expect(facts.find((f) => f.label === 'tags')!.value).toBe('a, b');
     });
 
-    it('lists a repeating reminder\'s note, which its header leaves out, and not a one-shot\'s, which its header shows', () => {
+    it('lists the note of a loop thread_remind starts, which its header leaves out, and not a one-shot\'s, which its header shows', () => {
       expect(aoToolFacts(meta(THREAD_TOOLS_SERVER, 'thread_remind', { label: 'board', note: 'check', every_seconds: 300 }), names)).toEqual([
         { label: 'note', value: 'check' },
       ]);

@@ -177,7 +177,7 @@ func statusSchema(shape Shape) map[string]any {
 		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file once settled (after any wait)."},
 		"cursor":  map[string]any{"type": "string"},
 	}
-	description := "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests, repeating reminders and watches."
+	description := "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests, loops and watches."
 	return tool("thread_status", description, properties)
 }
 
@@ -185,7 +185,7 @@ func cancelSchema(shape Shape) map[string]any {
 	properties := map[string]any{
 		"token":     map[string]any{"type": "string"},
 		"thread_id": map[string]any{"type": "string"},
-		"label":     map[string]any{"type": "string", "description": "Repeating reminder or watch label."},
+		"label":     map[string]any{"type": "string", "description": "Loop or watch label."},
 	}
 	computerIDProperty(shape, properties, "the thread")
 	description := "Stop work you started (pass one of token, thread_id, label). Interrupts without reverting."
@@ -228,10 +228,10 @@ func remindSchema(floor int) map[string]any {
 		"after_seconds": map[string]any{"type": "integer", "minimum": 1},
 		"at":            map[string]any{"type": "string", "description": "RFC 3339 wake time."},
 		"every_seconds": map[string]any{"type": "integer", "minimum": floor, "maximum": MaxWakeIntervalSeconds},
-		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes, "description": "Names a repeating reminder; required with every_seconds."},
+		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes, "description": "Names the loop; required with every_seconds."},
 		"note":          map[string]any{"type": "string", "minLength": 1, "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
 	}
-	description := "Wake once (pass after_seconds or at) or as a repeating reminder (every_seconds and label; thread_cancel label stops it). Use instead of sleeping."
+	description := "Wake once (pass after_seconds or at) or start a loop (every_seconds and label; thread_cancel label stops it). Use instead of sleeping."
 	return tool("thread_remind", description, properties, "note")
 }
 

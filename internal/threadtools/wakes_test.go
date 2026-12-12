@@ -40,7 +40,7 @@ func TestWakeIntervalsAreRefusedAtTheTool(t *testing.T) {
 		callErr(t, server, localCaller(), "thread_remind", `{"label":"l","note":"n","every_seconds":2592001}`, CodeInvalidRequest)
 		callErr(t, server, localCaller(), "thread_watch", `{"label":"w","command":"true","every_seconds":60,"timeout_seconds":3601}`, CodeInvalidRequest)
 		if len(app.loops) != 1 || len(app.watches) != 1 {
-			t.Errorf("floor %d: %d repeating reminders and %d watches reached the app, want one each", floor, len(app.loops), len(app.watches))
+			t.Errorf("floor %d: %d loops and %d watches reached the app, want one each", floor, len(app.loops), len(app.watches))
 		}
 	}
 }
