@@ -129,11 +129,12 @@ var providerHomeSites = map[providerHomeSite]struct {
 //
 //   - in production code, each reference in providerHomeSites is counted
 //     by file, enclosing function and kind, and held to its entry;
-//   - no production file imports internal/provider/providertest, whose
-//     Home is the home tests hand to provider launches; the test-support
-//     packages that may are listed in providerHomeTestSupport;
-//   - no file in a scan root dot-imports os, internal/provider or
-//     providertest, which would hide its references from the count.
+//   - no production file imports a package of providerHomeTestSupport:
+//     providertest.Home is the home tests hand to provider launches, and
+//     the other test-support packages may wrap it;
+//   - no production file dot-imports internal/provider or providertest,
+//     and none in a scan root dot-imports os, which would hide a
+//     reference from the count.
 //
 // An isolated boot with AO_HARNESS_KEEP_HOME keeps the real HOME for
 // provider child processes while the backend resolves its provider homes
@@ -174,13 +175,12 @@ func (s *providerHomeSeam) visit(fset *token.FileSet, rel string, file *ast.File
 			s.sources[root]++
 		}
 	}
-	for _, use := range providerTestImports(fset, file) {
+	for _, use := range testSupportImports(fset, file) {
 		s.offenders = append(s.offenders, rel+": "+use)
 	}
-	if slices.ContainsFunc(providerHomeSeamScanRoots, func(root string) bool { return strings.HasPrefix(rel, root) }) {
-		for _, use := range restrictedDotImports(fset, file) {
-			s.dotImports = append(s.dotImports, rel+": "+use)
-		}
+	inScanRoot := slices.ContainsFunc(providerHomeSeamScanRoots, func(root string) bool { return strings.HasPrefix(rel, root) })
+	for _, use := range restrictedDotImports(fset, file, inScanRoot) {
+		s.dotImports = append(s.dotImports, rel+": "+use)
 	}
 	for key, sites := range providerHomeRefs(rel, file) {
 		key.file = rel
@@ -199,14 +199,15 @@ func (s *providerHomeSeam) problems() []string {
 		}
 	}
 	if len(s.offenders) > 0 {
-		out = append(out, "production files import the provider test helper:\n  "+
+		out = append(out, "production files import a test-support package:\n  "+
 			strings.Join(s.offenders, "\n  ")+"\n"+
-			"providertest.Home is the home tests hand to provider launches; production code takes "+
-			"the operation's home (App.threadHome) or the home its caller hands it")
+			"providertest.Home is the home tests hand to provider launches, and the test-support packages "+
+			"may wrap it; production code takes the operation's home (App.threadHome) or the home its "+
+			"caller hands it")
 	}
 	if len(s.dotImports) > 0 {
-		out = append(out, "files that build provider paths dot-import a package whose home "+
-			"resolution this check counts:\n  "+strings.Join(s.dotImports, "\n  ")+"\n"+
+		out = append(out, "production files dot-import a package whose home resolution this check "+
+			"counts:\n  "+strings.Join(s.dotImports, "\n  ")+"\n"+
 			"import os and internal/provider by name, so each reference is seen")
 	}
 	for site, lines := range s.found {
@@ -237,12 +238,14 @@ func (s *providerHomeSeam) problems() []string {
 }
 
 // providerHomeTestSupport are the test-support packages that may use the
-// provider test helper and build a provider.Home of their own: the helper
-// itself, the session-capable fixtures, and the shared test utilities.
+// provider test helper and build a provider.Home of their own, and that no
+// production file imports: the helper itself, the session-capable fixtures,
+// the shared test utilities, and the store's test clones.
 var providerHomeTestSupport = []string{
 	"internal/provider/providertest/",
 	"internal/kerneltest/",
 	"internal/testutil/",
+	"internal/store/storetest/",
 }
 
 // isProductionGoFile reports whether rel is compiled into a production
@@ -256,25 +259,30 @@ func isProductionGoFile(rel string) bool {
 }
 
 // restrictedDotImports describes each dot import of a package whose
-// references providerHomeRefs counts, which would hide them.
-func restrictedDotImports(fset *token.FileSet, file *ast.File) []string {
+// references providerHomeRefs counts, which would hide them: the provider
+// packages anywhere, and os in a scan root, where its references count.
+func restrictedDotImports(fset *token.FileSet, file *ast.File, inScanRoot bool) []string {
 	var found []string
 	for _, spec := range file.Imports {
 		p, local := importName(spec)
-		if local == "." && (p == "os" || p == providerPkgPath || p == providerTestPkgPath) {
+		if local == "." && (p == providerPkgPath || p == providerTestPkgPath || (inScanRoot && p == "os")) {
 			found = append(found, "dot-imports "+p+" at line "+strconv.Itoa(fset.Position(spec.Pos()).Line))
 		}
 	}
 	return found
 }
 
-// providerTestImports describes each import of the provider test helper.
-func providerTestImports(fset *token.FileSet, file *ast.File) []string {
+// testSupportImports describes each import of a package of
+// providerHomeTestSupport.
+func testSupportImports(fset *token.FileSet, file *ast.File) []string {
 	var found []string
 	for _, spec := range file.Imports {
-		if p, _ := importName(spec); p == providerTestPkgPath {
-			found = append(found, "imports "+providerTestPkgPath+" at line "+
-				strconv.Itoa(fset.Position(spec.Pos()).Line))
+		p, _ := importName(spec)
+		rel, ok := strings.CutPrefix(p, "agent-overflow/")
+		if ok && slices.ContainsFunc(providerHomeTestSupport, func(owner string) bool {
+			return rel+"/" == owner || strings.HasPrefix(rel, owner)
+		}) {
+			found = append(found, "imports "+p+" at line "+strconv.Itoa(fset.Position(spec.Pos()).Line))
 		}
 	}
 	return found
@@ -512,7 +520,13 @@ func TestProviderHomeSeamCheckFailsOnGrowth(t *testing.T) {
 			"more than its 1"},
 		{"the provider test helper in production",
 			map[string]string{"internal/app/b.go": "package app\nimport \"agent-overflow/internal/provider/providertest\"\nvar h = providertest.Home()\n"},
-			"production files import the provider test helper"},
+			"production files import a test-support package"},
+		{"a test-support package that may wrap the helper, in production",
+			map[string]string{"internal/textgen/b.go": "package textgen\nimport \"agent-overflow/internal/kerneltest\"\nvar h = kerneltest.Home()\n"},
+			"internal/textgen/b.go: imports agent-overflow/internal/kerneltest"},
+		{"a dot import of the provider package outside the scan roots",
+			map[string]string{"internal/textgen/b.go": "package textgen\nimport . \"agent-overflow/internal/provider\"\nvar h, _ = CanonicalHome(\"/x\")\n"},
+			"internal/textgen/b.go: dot-imports agent-overflow/internal/provider"},
 		{"the provider test helper in a package named for tests but not listed",
 			map[string]string{"internal/sometest/b.go": "package sometest\nimport \"agent-overflow/internal/provider/providertest\"\nvar h = providertest.Home()\n"},
 			"internal/sometest/b.go: imports"},
@@ -540,7 +554,7 @@ func TestProviderHomeSeamCheckFailsOnGrowth(t *testing.T) {
 			"internal/testutil/fixture/b.go":    "package fixture\n" + use,
 			"internal/provider/codex/b_test.go": "package codex\n" + use,
 		})
-		if strings.Contains(out, "provider test helper") {
+		if strings.Contains(out, "test-support package") {
 			t.Fatalf("check reports a test's use of the provider test helper:\n%s", out)
 		}
 	})

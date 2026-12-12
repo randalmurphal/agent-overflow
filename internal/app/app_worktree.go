@@ -950,7 +950,7 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return nil, nil
 	}
-	home, err := a.threadHome(t)
+	home, err := a.threadHome(t.ProviderRef())
 	if err != nil {
 		return nil, err
 	}

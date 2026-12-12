@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -172,7 +173,10 @@ func homeEnvironmentReads(file *ast.File) []token.Pos {
 		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != name {
 			return true
 		}
-		if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `"HOME"` {
+		if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if key, err := strconv.Unquote(lit.Value); err != nil || key != "HOME" {
+				return true
+			}
 			sites = append(sites, call.Pos())
 		}
 		return true
@@ -230,6 +234,7 @@ func TestHomeEnvironmentReads(t *testing.T) {
 		{"getenv", `package p; import "os"; func f() string { return os.Getenv("HOME") }`, 1},
 		{"lookupenv", `package p; import "os"; func f() { _, _ = os.LookupEnv("HOME") }`, 1},
 		{"aliased", `package p; import stdos "os"; func f() string { return stdos.Getenv("HOME") }`, 1},
+		{"backtick-quoted key", "package p; import \"os\"; func f() string { return os.Getenv(`HOME`) }", 1},
 		{"another variable", `package p; import "os"; func f() string { return os.Getenv("HOMEBREW_PREFIX") }`, 0},
 		{"non-literal key", `package p; import "os"; const k = "HOME"; func f() string { return os.Getenv(k) }`, 0},
 		{"another package named os", `package p; import "other/os"; func f() string { return os.Getenv("HOME") }`, 0},

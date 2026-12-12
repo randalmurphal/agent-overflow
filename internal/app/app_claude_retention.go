@@ -42,11 +42,14 @@ type ClaudeTranscriptRetention struct {
 
 // claudeTranscriptRetention resolves retention against the Claude settings
 // files a process started in workDir under home reads; an empty workDir is
-// the user file alone. A file that cannot be read is reported in the result.
-// A custom environment cannot set HOME (provider's reserved table,
-// internal/provider/envtable.go), so a process runs under the home it was
-// given.
+// the user file alone. A file that cannot be read, or no home, is reported
+// in the result. A custom environment cannot set HOME (provider's reserved
+// table, internal/provider/envtable.go), so a process runs under the home it
+// was given.
 func claudeTranscriptRetention(home provider.Home, retention settings.RetentionSettings, workDir string) ClaudeTranscriptRetention {
+	if err := home.Require(); err != nil {
+		return ClaudeTranscriptRetention{Error: err.Error()}
+	}
 	state := ClaudeTranscriptRetention{SettingsPath: claude.UserSettingsPathForHome(home.Dir())}
 	resolved, err := claude.ReadCleanupPeriod(home.Dir(), workDir)
 	if err != nil {

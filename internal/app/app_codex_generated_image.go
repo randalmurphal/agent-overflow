@@ -25,16 +25,16 @@ func (a *App) importCodexGeneratedImage(threadID, savedPath string) (triage.Gene
 		return triage.GeneratedImage{}, errors.New("attachment store is not available")
 	}
 	now := time.Now().UnixMilli()
-	thread, err := a.store.GetThread(threadID)
+	thread, workspacePath, err := a.store.GetThreadProviderRef(threadID)
 	if err != nil {
 		return triage.GeneratedImage{}, fmt.Errorf("read thread %s for its generated image: %w", threadID, err)
 	}
-	if thread.Provider == string(provider.Agy) {
+	if thread.Provider() == string(provider.Agy) {
 		var allowedDirs []string
 		if appDataDir := strings.TrimSpace(a.agyAppDataDir()); appDataDir != "" {
 			allowedDirs = append(allowedDirs, filepath.Join(appDataDir, "brain"))
 		}
-		if ws := strings.TrimSpace(thread.WorkspacePath); ws != "" {
+		if ws := strings.TrimSpace(workspacePath); ws != "" {
 			allowedDirs = append(allowedDirs, ws)
 		}
 		if len(allowedDirs) == 0 {

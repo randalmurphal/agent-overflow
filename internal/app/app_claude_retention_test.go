@@ -461,3 +461,25 @@ func TestForgetClaudeRetentionLogRemovesOnlyTargetPaths(t *testing.T) {
 		t.Fatalf("surviving project path %q was removed from claudeRetentionLogged", keptProject)
 	}
 }
+
+// Retention needs the home its settings file is under. With no home it
+// builds no path, carries no cleanup override, and reports and logs why.
+func TestClaudeRetentionRefusesNoHome(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	setTestRetentionDays(t, app, 90)
+	state := claudeTranscriptRetention(provider.Home{}, app.currentSettings().Retention, "")
+	if state.SettingsPath != "" || !strings.Contains(state.Error, provider.ErrNoHome.Error()) {
+		t.Fatalf("claudeTranscriptRetention with no home = %+v, want no settings path and the no-home error", state)
+	}
+	workDir := t.TempDir()
+	if got := app.claudeRetention(provider.Home{}, workDir); got != claude.UserHomeRetention(0) {
+		t.Fatalf("claudeRetention with no home = %+v, want no cleanup override", got)
+	}
+	app.claudeRetentionLogMu.Lock()
+	logged := app.claudeRetentionLogged[claudeRetentionLogKey(workDir)]
+	app.claudeRetentionLogMu.Unlock()
+	if !strings.Contains(logged, provider.ErrNoHome.Error()) {
+		t.Fatalf("logged retention problem = %q, want the no-home error", logged)
+	}
+}
