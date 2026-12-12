@@ -718,7 +718,7 @@ func TestBackgroundedAckSaysWhetherAnythingWillWakeTheThread(t *testing.T) {
 	server := New(spawnApp())
 
 	armed := call(t, server, localCaller(), "thread_spawn", `{"prompt":"go","notify":true}`)
-	if note := armed["note"].(string); note != "Still working. The answer will arrive in this thread as a message at your next turn boundary; you do not need to poll. To wait again instead of ending your turn, call thread_status with token tok-1." {
+	if note := armed["note"].(string); note != "Still working. The answer will arrive in this thread as a message; you do not need to poll. To wait again instead of ending your turn, call thread_status with token tok-1." {
 		t.Errorf("notify note = %q", note)
 	}
 

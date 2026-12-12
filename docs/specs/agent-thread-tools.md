@@ -50,8 +50,9 @@ thread state exists anywhere.
 A call that starts work (spawn, send, ask) can wait for the answer like
 `remote_run` waits for a command, and backgrounds when the wait ends.
 An answer that was not collected inline arrives as a message: a queued
-row in the calling thread, delivered at its next turn boundary through
-the queued-message path workflow wakes and remote-job completions use.
+row in the calling thread, delivered through the queued-message path
+workflow wakes and remote-job completions use, which steers a running
+turn as `thread_send` does.
 The caller reads it when it lands, whichever computer it comes from.
 
 Ephemeral asks are hidden forks (`scratch` thread mode) forced into the
@@ -649,9 +650,14 @@ The person can.
 
 ### `thread_send` (Q9, Q15)
 
-Continues an existing thread as if the human had typed `message`.
-Mid-turn, it queues for the turn boundary with the draft preserved;
-idle, it sends now and lazily starts the session. Works across projects
+Continues an existing thread as if the human had typed `message`, with
+the draft preserved. Mid-turn, it steers the running turn: the message
+goes to the provider at once (Codex `turn/steer`, agy `session/prompt`,
+Claude stdin). It is held for a later turn only when Claude's turn has
+no steps left (it runs as the next turn), a Codex compact or review turn
+refuses the steer, Claude terminal mode is under take-control, or the
+target is archived or a paused assistant. Idle, it sends now and lazily
+starts the session. Works across projects
 and computers. Returns a request token. `wait_seconds` and `notify` as
 under Waiting. `home_files` attaches files to `message` exactly as on
 `thread_spawn`, for a worker that already exists.
@@ -1101,7 +1107,7 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > `group` gives it a sidebar row in that group,
 > and `instructions` adds a one-off role to its system prompt for its
 > whole life. `thread_send` continues an existing thread as if the
-> user typed your `message`, queued after its current turn. `thread_ask`
+> user typed your `message`, steering a running turn. `thread_ask`
 > asks a question of a hidden, read-only, throwaway copy of a thread, so
 > the real thread is never touched and the copy cannot wait on a person.
 > A standing agent passes `home_files` to `thread_spawn` or
@@ -1162,8 +1168,8 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > says `backgrounded` (still working) or `blocked` (waiting on the user
 > for an approval or a question: leave that to the user or cancel it; a
 > thread you spawned on this computer puts its question to you
-> instead), and the answer will arrive in this thread as a message at
-> your next turn boundary, badged with the thread and token it came
+> instead), and the answer will arrive in this thread as a message,
+> badged with the thread and token it came
 > from; one message names several tokens when it answers several of
 > your requests. You do not need to poll. `thread_status` with up to
 > eight `tokens` waits again or checks state; with `thread_ids` it waits
@@ -1484,8 +1490,8 @@ answer kind, the source thread's computer, id and title as a link, and
 a body capped at a 24KB preview with a notice pointing at
 `thread_status` with the token, which returns the whole answer.
 Delivered by the
-queued-message path: queued at the turn boundary when the caller is
-live, lazily starting a session otherwise once the wake is queued (a
+queued-message path: steered into the caller's running turn when it
+is live (held as `thread_send` describes), lazily starting a session otherwise once the wake is queued (a
 start that fails is an error row in the caller, and the wake stays
 queued), draft preserved, one durable
 transaction inserting the row and marking the request delivered so a
@@ -2285,7 +2291,8 @@ collects that settlement like any other.
 - Calls may wait, up to fifteen minutes, then background; anything not
   collected inline arrives as a message that starts a turn (Q8 revised,
   Q10). `thread_status` re-attaches.
-- Messages queue at the turn boundary, never steer (Q9).
+- Messages steer a running turn; held only in the cases under
+  `thread_send` (Q9).
 - Reply tool with a flagged fallback at rest and late-reply delivery,
   because "busy" cannot distinguish a dev server from awaited work
   (Q25).

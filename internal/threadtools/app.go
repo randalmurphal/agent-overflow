@@ -86,7 +86,7 @@ type App interface {
 	NewAssistant(ctx context.Context, caller Caller, call NewAssistantCall) (NewAssistantAck, error)
 
 	// Send continues an existing thread as if the user had typed the
-	// message: queued at the turn boundary mid-turn, sent now when idle.
+	// message: steered into a running turn, sent now when idle.
 	Send(ctx context.Context, caller Caller, call SendCall) (RequestAck, error)
 
 	// Ask forks the target at its tail into a hidden read-only scratch
