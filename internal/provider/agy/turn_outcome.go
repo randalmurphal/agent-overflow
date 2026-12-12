@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -271,34 +273,80 @@ func isProtobufMetadataToken(s string) bool {
 	return strings.Contains(s, ".") && (strings.Contains(s, "/") || strings.Count(s, ".") >= 2)
 }
 
+// dbFileSignature identifies one committed state of a conversation DB
+// without opening SQLite. Size and mtime alone miss a same-size commit inside
+// one mtime tick (coarse-mtime filesystems such as Linux tmpfs and ext4), so
+// the signature also carries what SQLite advances on every commit: the
+// database header's file change counter for rollback-journal commits, and the
+// WAL-index header in "-shm" (transaction counter, frame count, salts and
+// checksums) for WAL commits, which leave the database file untouched until a
+// checkpoint and can rewrite a reset WAL without growing it.
 type dbFileSignature struct {
-	dbSize     int64
-	dbModNano  int64
-	walExists  bool
-	walSize    int64
-	walModNano int64
+	dbSize        int64
+	dbModNano     int64
+	dbChangeCount [4]byte
+	walExists     bool
+	walSize       int64
+	walModNano    int64
+	walIndexHdr   [walIndexHeaderSize]byte
 }
+
+const (
+	// sqliteChangeCounterOffset is the file change counter's offset in the
+	// SQLite database header.
+	sqliteChangeCounterOffset = 24
+	// walIndexHeaderSize is the size of the first WAL-index header copy at
+	// the start of the "-shm" file.
+	walIndexHeaderSize = 48
+)
 
 type bgLookupSnapshot struct {
 	sig        dbFileSignature
 	checkedIDs map[string]struct{}
 }
 
+// statConversationDB returns the DB's current signature, or false when the DB
+// does not exist or its files cannot be read.
 func statConversationDB(dbPath string) (dbFileSignature, bool) {
-	dbInfo, err := os.Stat(dbPath)
+	var sig dbFileSignature
+	dbInfo, err := readFileHead(dbPath, sqliteChangeCounterOffset, sig.dbChangeCount[:])
 	if err != nil {
 		return dbFileSignature{}, false
 	}
-	sig := dbFileSignature{
-		dbSize:    dbInfo.Size(),
-		dbModNano: dbInfo.ModTime().UnixNano(),
-	}
-	if walInfo, err := os.Stat(dbPath + "-wal"); err == nil {
+	sig.dbSize = dbInfo.Size()
+	sig.dbModNano = dbInfo.ModTime().UnixNano()
+	walInfo, err := os.Stat(dbPath + "-wal")
+	switch {
+	case err == nil:
 		sig.walExists = true
 		sig.walSize = walInfo.Size()
 		sig.walModNano = walInfo.ModTime().UnixNano()
+	case !errors.Is(err, fs.ErrNotExist):
+		return dbFileSignature{}, false
+	}
+	if _, err := readFileHead(dbPath+"-shm", 0, sig.walIndexHdr[:]); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return dbFileSignature{}, false
 	}
 	return sig, true
+}
+
+// readFileHead stats path and reads len(buf) bytes at off into buf. Bytes past
+// the end of the file stay zero.
+func readFileHead(path string, off int64, buf []byte) (fs.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		if _, readErr := f.ReadAt(buf, off); readErr != nil && !errors.Is(readErr, io.EOF) {
+			err = readErr
+		}
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return info, err
 }
 
 func (f *Flavor) bgLookupCacheHit(sessionID string, sig dbFileSignature, toolCallIDs []string) bool {
