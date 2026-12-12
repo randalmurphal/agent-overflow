@@ -7,6 +7,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/threadtools"
 )
 
 // A Claude soft close (the message's stop reason, before the result) ends
@@ -84,5 +85,38 @@ func TestARequestStillRunningAtADeathAfterASoftCloseSettlesFinished(t *testing.T
 	r.wantFinishedWith(t, "41,220 rows")
 	if row := q.f.request(t, r.token); row.State != store.ThreadRequestFinished {
 		t.Fatalf("request = %s, want finished", row.State)
+	}
+}
+
+// In a posts session the soft close of a turn that has not posted is
+// deferred, so the turn is still open when the session dies and the death
+// truncates it. The request read in it settles interrupted by the session's
+// end, where an ordinary session's settles finished from the soft-closed
+// turn (TestARequestStillRunningAtADeathAfterASoftCloseSettlesFinished).
+func TestARequestRunningAtADeathAfterADeferredSoftCloseSettlesWithTheDeath(t *testing.T) {
+	t.Parallel()
+	q := newQueuedRequestsIn(t, true)
+	// The fixture marked the session active and admitted it; marking it
+	// again, as startedSessionEventHandler does, would start a new record.
+	w := &targetWire{q: q, parser: claude.NewParser(), handle: q.f.app.sessionEventHandler(q.target.ID, q.session, string(provider.Claude))}
+	r := q.queue(t, 1, 1)
+	r.bind(t)
+	w.echo(t, r)
+	w.feed(t, requestAnswer)
+	q.handle(t, "soft close", provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.SoftRoundCloseMeta{StopReason: "end_turn"}})
+	r.wantRunning(t, "after the deferred soft close")
+
+	provider.EmitTeardownStatusWithMeta(w.handle, q.target.ID, provider.MarshalProcessExitMeta(errors.New("exit status 1"), ""), false)
+	waitProviderEvents(t, q.f.app, q.target.ID)
+	q.f.app.threadRequestsWG.Wait()
+
+	turns, err := q.f.app.store.ListRecentTurns(q.target.ID, 1)
+	if err != nil || len(turns) != 1 || turns[0].StopReason != "interrupted" {
+		t.Fatalf("turns %+v (%v), want the death to truncate the open turn", turns, err)
+	}
+	receipt := q.f.receipt(t, r.token)
+	row := q.f.request(t, r.token)
+	if receipt.State != store.ThreadReceiptInterrupted || row.State != store.ThreadRequestInterrupted || row.Cause != threadtools.CauseSessionEndedMidTurn {
+		t.Fatalf("receipt %s, request %s cause %q; want both interrupted mid-turn", receipt.State, row.State, row.Cause)
 	}
 }

@@ -1016,6 +1016,22 @@ computer. Returns the flag as it stands. What the flag shows and when it
 notifies is specified in
 [standing agents](standing-agents.md#attention).
 
+### `thread_post` and `thread_quiet`
+
+Listed only for a posts session, after `thread_attention`, and kept for
+the registration's life while thread tools are switched off, in Settings
+or in the conversation's MCP menu: they are then the only tools listed,
+and the provider-side server stays on. `thread_post` shows the user
+`text` as a post in the calling session's open turn; `needs` raises the
+flag (`decision`, `review` or `problem`, with the post's first line as its
+reason) or lowers it (`none`), in the post's own write. `thread_quiet`
+ends the turn showing nothing. Each is taken only from the session's main
+agent, as the call's `_meta` and the session's own stream say, and only
+while the turn is open; a subagent's call, one the stream has not placed,
+and one with no turn open are refused with what the caller can do. A call
+whose `_meta` does not say who made it is refused, and the session gets
+one standing warning. Never forwarded to another computer.
+
 ### `thread_new_assistant`
 
 Creates an assistant ([standing agents](standing-agents.md#standing-agent),

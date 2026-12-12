@@ -57,6 +57,12 @@ func (r activityScanRow) isRail() bool {
 // (internal/app/app_posts_hooks.go). It is a standing warning.
 const TurnEndCheckNotificationKind = "turn_end_check"
 
+// PostCallerNotificationKind is the tool_name and `meta.kind` of the
+// warning that a posts session's thread_post and thread_quiet calls do not
+// say who made them, so they are refused (internal/app/app_posts_tools.go).
+// It is a standing warning.
+const PostCallerNotificationKind = "post_caller_unknown"
+
 // standingWarningKinds are the notification kinds of a standing warning: a
 // row that stays in view on its own, so it is not a run member wherever it
 // lands. Triage writes a notification's kind as its tool_name. The client's
@@ -65,6 +71,7 @@ const TurnEndCheckNotificationKind = "turn_end_check"
 // activity-run vectors' standingWarningKinds.
 var standingWarningKinds = map[string]struct{}{
 	TurnEndCheckNotificationKind: {},
+	PostCallerNotificationKind:   {},
 }
 
 // isMember reports a row that is a run member on sight, wherever it lands:

@@ -198,8 +198,13 @@ func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 		t.Fatalf("a thread that is not a posts session runs the check %q", command)
 	}
 
+	if access, _ := f.app.threadMCPServer().Access(f.caller.ID); access.Posts {
+		t.Fatal("a thread that is not a posts session has the posts tools")
+	}
+
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	requirePostsRegistration(t, f.app, target.ID, `{"claudecode/toolUseId":"toolu_x"}`, provider.ToolCaller{ToolUse: "toolu_x"})
 	grantPath := grantOf(t, f.app, target.ID, command).path
 	const input = `{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`
 
@@ -752,10 +757,11 @@ func startCodexPostsSession(t *testing.T) (*requestFixture, string, *turnEndGran
 // session-flags hooks, reading the thread's grant.
 func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
 	t.Parallel()
-	_, _, grant := startCodexPostsSession(t)
+	f, threadID, grant := startCodexPostsSession(t)
 	if file := readGrantFile(t, grant.path); file.ID == "" {
 		t.Fatalf("grant %+v", file)
 	}
+	requirePostsRegistration(t, f.app, threadID, `{"threadId":"codex-posts"}`, provider.ToolCaller{Conversation: "codex-posts"})
 }
 
 // An agy posts session's process runs the turn-end check, and the
@@ -768,6 +774,7 @@ func TestAnAgyPostsSessionIsRemindedThroughItsProcessesCheck(t *testing.T) {
 	thread := f.thread(t, provider.RuntimeAuto)
 	testAssistant(t, f.app, thread.ID)
 	session := f.send(t, thread, "hello")
+	requirePostsRegistration(t, f.app, thread.ID, `{"antigravity.google/conversation_id":"conv"}`, provider.ToolCaller{Conversation: "conv"})
 	live, ok := f.app.sessionManager().get(thread.ID)
 	if !ok || live.TurnEndUnavailable != nil {
 		t.Fatalf("session %v, turn-end check unavailable: %v", ok, live.TurnEndUnavailable)
@@ -841,5 +848,22 @@ func TestAnAgySubagentsCheckIsNotRouted(t *testing.T) {
 	got, caller, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-main","rootConversationId":"conv-main"}`))
 	if err != nil || got != session || caller == nil || *caller != (provider.ToolCaller{Conversation: "conv-main"}) {
 		t.Fatalf("the main conversation routes to %+v, caller %+v (%v)", got, caller, err)
+	}
+}
+
+// requirePostsRegistration fails t unless threadID's session holds a posts
+// registration of the thread tools and reads meta, a call's _meta as its
+// provider writes it, as want.
+func requirePostsRegistration(t *testing.T, a *App, threadID, meta string, want provider.ToolCaller) {
+	t.Helper()
+	if access, ok := a.threadMCPServer().Access(threadID); !ok || !access.Posts {
+		t.Fatalf("registration %+v (%v), want a posts registration", access, ok)
+	}
+	live, ok := a.sessionManager().get(threadID)
+	if !ok || live.ToolCaller == nil {
+		t.Fatalf("session %v reads no tool caller", ok)
+	}
+	if got, err := live.ToolCaller(json.RawMessage(meta)); err != nil || got != want {
+		t.Fatalf("caller %+v, %v; want %+v", got, err, want)
 	}
 }

@@ -153,6 +153,11 @@ describe('<NotificationRow> permission notices', () => {
       kind: 'turn_end_check',
       summary: 'Agent Overflow did not receive the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged.',
     },
+    // A posts session's output calls cannot be accepted: a standing warning.
+    {
+      kind: 'post_caller_unknown',
+      summary: "Agent Overflow cannot accept the assistant's posts in this session: its calls do not say who made them. Turns that end without a post are flagged.",
+    },
     {
       kind: 'transcript_mirror_degraded',
       summary: "Some early agent activity could not be shown because Claude's transcript mirror exceeded Agent Overflow's safety bound.",

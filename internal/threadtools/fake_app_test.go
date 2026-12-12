@@ -16,6 +16,9 @@ import (
 type fakeApp struct {
 	name string
 
+	// posts are the posts and quiet ends the server handed the app.
+	posts []fakePost
+
 	threads  map[string]Thread
 	live     map[string]LiveState
 	items    map[string][]Item
@@ -584,4 +587,20 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(data)
+}
+
+func (f *fakeApp) Post(_ context.Context, caller Caller, call PostCall) error {
+	f.posts = append(f.posts, fakePost{caller: caller, call: call})
+	return nil
+}
+
+func (f *fakeApp) EndTurnQuiet(_ context.Context, caller Caller) error {
+	f.posts = append(f.posts, fakePost{caller: caller, quiet: true})
+	return nil
+}
+
+type fakePost struct {
+	caller Caller
+	call   PostCall
+	quiet  bool
 }

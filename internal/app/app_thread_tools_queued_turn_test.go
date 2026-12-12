@@ -40,6 +40,13 @@ type queuedRequest struct {
 
 func newQueuedRequests(t *testing.T) *queuedRequests {
 	t.Helper()
+	return newQueuedRequestsIn(t, false)
+}
+
+// newQueuedRequestsIn is newQueuedRequests, with the target's session a
+// posts session when posts is true.
+func newQueuedRequestsIn(t *testing.T, posts bool) *queuedRequests {
+	t.Helper()
 	f := newRequestFixture(t)
 	// The send-delivered hook is what tells the receipts which turn answers.
 	resumeFlushDispatch(f.app)
@@ -49,6 +56,9 @@ func newQueuedRequests(t *testing.T) *queuedRequests {
 	}
 	q := &queuedRequests{f: f, target: target, session: queuedTargetSession}
 	f.app.triageRouter().MarkThreadActive(target.ID, q.session)
+	if posts {
+		f.app.triageRouter().AdmitPostsSession(target.ID, q.session)
+	}
 	q.handle(t, "turn 0 start", provider.ProviderEvent{Kind: provider.EventTurnStart, TurnIndex: 0})
 	q.say(t, 0, "turn zero's own last words")
 	return q

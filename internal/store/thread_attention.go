@@ -109,19 +109,21 @@ func lowerAttentionWrite(threadID string) rowWrite {
 // other completed turn, its turn errors and its attention flag. A thread
 // still owed a read keeps owing it, and one never tracked (NULL) or marked
 // unread (0) is left alone, so the turn changes nothing the sidebar shows.
-// A turn that failed, in an earlier round of it, is owed a read itself.
+// A turn that failed, in an earlier round of it, is owed a read itself,
+// and so is what the caller showed the person at shownAt (the latest round
+// that reported a post, 0 for none), whichever turn showed it.
 // It reports whether the marker moved and reads no row back: the caller
 // announces the row through the announcer, which reads it.
-func (s *Store) KeepThreadReadPast(threadID, turnID string, at int64) (bool, error) {
+func (s *Store) KeepThreadReadPast(threadID, turnID string, at, shownAt int64) (bool, error) {
 	action := fmt.Sprintf("store: keep thread %s read past turn %s", threadID, turnID)
 	result, err := s.db.Exec(`UPDATE threads SET last_read_at = ?1
-		WHERE id = ?2 AND last_read_at > 0 AND last_read_at < ?1
+		WHERE id = ?2 AND last_read_at > 0 AND last_read_at < ?1 AND last_read_at >= ?4
 		  AND last_read_at >= COALESCE((SELECT MAX(completed_at) FROM turns
 		       WHERE turns.thread_id = threads.id AND completed_at IS NOT NULL AND turns.turn_id IS NOT ?3), 0)
 		  AND last_read_at >= COALESCE(newest_turn_error_at, 0)
 		  AND last_read_at >= COALESCE(attention_at, 0)
 		  AND NOT EXISTS (SELECT 1 FROM turns
-		       WHERE turns.thread_id = threads.id AND turns.turn_id = ?3 AND turns.stop_reason = 'error')`, at, threadID, turnID)
+		       WHERE turns.thread_id = threads.id AND turns.turn_id = ?3 AND turns.stop_reason = 'error')`, at, threadID, turnID, shownAt)
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", action, err)
 	}

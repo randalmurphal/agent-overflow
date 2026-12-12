@@ -2,6 +2,7 @@ package sessionruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,10 @@ type Entry struct {
 	// TurnEndUnavailable is why a posts session started without its
 	// turn-end check; nil when it has it or is not a posts session.
 	TurnEndUnavailable error
+	// ToolCaller reads who made one of the session's MCP tool calls from
+	// its params._meta, as the session's provider writes it; nil for a
+	// provider that serves no app MCP tools.
+	ToolCaller func(meta json.RawMessage) (provider.ToolCaller, error)
 }
 
 // ProviderSession returns the provider-agnostic live handle.

@@ -44,15 +44,17 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		// reconnect for the replacement, and its disconnect would clear what
 		// the replacement armed.
 		current := a.triageRouter() == nil || a.triageRouter().SessionCurrent(threadID, sessionToken)
+		turnEndDeferred := false
 		if current {
 			a.observeFrameBeforeTriage(threadID, sessionToken, providerType, evt)
 		}
 		if a.triageRouter() != nil {
-			stillCurrent, err := a.triageRouter().HandleSessionFrame(evt)
+			result, err := a.triageRouter().HandleSessionFrame(evt)
 			if err != nil {
 				log.Printf("triage: thread %s: %s event: %v", threadID, evt.Kind, err)
 			}
-			current = current && stillCurrent
+			current = current && result.Current
+			turnEndDeferred = result.TurnEndDeferred
 		}
 		if !current {
 			// One thing stands at a retired session's disconnect: a
@@ -83,6 +85,11 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		// hook.
 		topLevelTurn := evt.Kind == provider.EventTurnComplete &&
 			strings.TrimSpace(evt.ParentToolUseID) == ""
+		// turnEnd is a top-level turn end that ended the turn: triage
+		// deferred none of it (triage.FrameResult.TurnEndDeferred). A turn
+		// end's own work keys off it; the proof that the session served,
+		// process activity and usage activity still key off the frame.
+		turnEnd := topLevelTurn && !turnEndDeferred
 
 		// The CLI changed its permission mode on its own (it leaves auto
 		// on a model without it, or ACP reports current_mode_update); the
@@ -116,12 +123,14 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		}
 		// The end of the top-level turn settles a pending ExitWorktree call.
 		// Only a Claude session has one (observeClaudeWorktreeExit).
-		if topLevelTurn {
+		if turnEnd {
 			a.settlePendingWorktreeExit(threadID, sessionToken, false)
 		}
-		a.dispatchTurnObservers(threadID, evt)
+		if !turnEndDeferred {
+			a.dispatchTurnObservers(threadID, evt)
+		}
 		a.noteProviderWorkerLiveness(threadID, evt)
-		if topLevelTurn && provider.CapabilitiesForProvider(providerType).MemoryHookLeavesNotes {
+		if turnEnd && provider.CapabilitiesForProvider(providerType).MemoryHookLeavesNotes {
 			a.reportAgyMemoryUnconfirmed(threadID)
 		}
 		// A compaction runs the memory hook again.
@@ -159,7 +168,7 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		// estimate in place. Nested/subagent completes are excluded for the
 		// same reason appendUsageLedger excludes them: they are not the
 		// thread's turn boundary. See internal/codexthread.
-		if topLevelTurn && providerType == string(provider.Codex) {
+		if turnEnd && providerType == string(provider.Codex) {
 			a.noteCodexThreadCost(threadID, sessionToken)
 		}
 

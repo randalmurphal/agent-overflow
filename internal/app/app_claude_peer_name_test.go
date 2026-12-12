@@ -173,3 +173,20 @@ func TestAPeerRenameWaitsForTheOpenTurnToEnd(t *testing.T) {
 		t.Fatalf("session was sent %q, want the rename after the turn's end: %q", got, want)
 	}
 }
+
+// A posts turn's deferred soft close leaves the turn open, so it sends no
+// rename; the result that ends the turn sends it.
+func TestADeferredSoftCloseSendsNoPeerRename(t *testing.T) {
+	t.Parallel()
+	p := newPeerRenameTarget(t)
+	p.app.triageRouter().AdmitPostsSession(p.thread.ID, "tok-peer")
+	openClaudeTurn(t, p.app, p.thread.ID)
+	p.lines(t, softCloseLine)
+	if got := p.sent(t); !slices.Equal(got, []string{"sentinel"}) {
+		t.Fatalf("session was sent %q at the deferred soft close, want only the sentinel", got)
+	}
+	p.lines(t, mockClaudeResultLine)
+	if got, want := p.sent(t), []string{"sentinel", "/rename Release notes", "sentinel"}; !slices.Equal(got, want) {
+		t.Fatalf("session was sent %q, want the rename at the result: %q", got, want)
+	}
+}

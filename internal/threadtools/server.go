@@ -104,13 +104,20 @@ func (s *Server) call(ctx context.Context, caller Caller, name string, args json
 		return call.remind(ctx, args)
 	case "thread_attention":
 		return call.attention(ctx, args)
+	case ToolPost, ToolQuiet:
+		if !caller.Posts {
+			break
+		}
+		if name == ToolPost {
+			return call.post(ctx, args)
+		}
+		return call.quiet(ctx, args)
 	case "thread_watch":
 		return call.watch(ctx, args)
 	case "thread_new_assistant":
 		return call.newAssistant(ctx, args)
-	default:
-		return nil, invalidf("There is no tool named %q. The thread tools are: %s.", name, joinNames(ToolNames))
 	}
+	return nil, invalidf("There is no tool named %q. The thread tools are: %s.", name, joinNames(ToolNames))
 }
 
 // forwardedKey marks a call that arrived from another computer.

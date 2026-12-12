@@ -156,6 +156,11 @@ func (r *Router) ForgetCutHistory(threadID string, fromTurn int) {
 				delete(st.postsTurns, turn)
 			}
 		}
+		// The post that set the watermark is gone with its turn; the
+		// turns the cut kept answer for themselves (KeepThreadReadPast).
+		if st.postsShownAt != 0 && st.postsShownTurn >= fromTurn {
+			st.postsShownAt, st.postsShownTurn = 0, 0
+		}
 	}
 }
 

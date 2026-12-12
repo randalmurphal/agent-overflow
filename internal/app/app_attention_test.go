@@ -648,3 +648,20 @@ func TestATurnsIntakeOutlivesItsRoundsAndNotTheNextTurn(t *testing.T) {
 		t.Fatalf("intake after the session ended = %v", app.agentWakes.intake)
 	}
 }
+
+// A posts turn whose end raised the flag (TurnCompletedEvent.Flagged) says
+// the flag once, as an agent's raise does; the end itself says nothing
+// beside it.
+func TestAFlaggedTurnEndSaysTheFlag(t *testing.T) {
+	t.Parallel()
+	app, recorder := newNotificationMappingApp(t)
+	if _, _, err := app.store.SetThreadAttention(mappingThreadID, store.AttentionProblem, triage.UnpostedTurnReason, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	sends := settled(t, app, recorder, func() {
+		app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{ThreadID: mappingThreadID, TurnID: "turn-1", CountsAsActivity: true, StopReason: "end_turn", Flagged: true}))
+	})
+	if len(sends) != 1 || sends[0].Kind != notify.KindThreadAttention || sends[0].ID != "attention:"+mappingThreadID {
+		t.Fatalf("sends = %#v, want the flag's notification", sends)
+	}
+}

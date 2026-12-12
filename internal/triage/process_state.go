@@ -58,6 +58,19 @@ type processBound struct {
 	// Admission decides a turn's mode for the session that runs it, and a
 	// replacement reuses turn indexes, so the mode goes with the process.
 	postsTurns map[int]*postsTurn
+	// roundPredecessors are the posts turns settled since the open round
+	// began because a later turn replaced them (settleQueuedEchoPredecessor).
+	// The round runs on into the turn that replaced them, so its completion
+	// reports their posts (takeRoundPredecessors).
+	roundPredecessors []roundPredecessor
+	// postsShownAt is the completion time of the latest round that showed
+	// the person a post of this process (notePostsShownLocked), and
+	// postsShownTurn the earliest turn holding a post that round showed. A
+	// quiet end keeps the thread read only when it was read past it
+	// (keepThreadReadPast); a cut that deletes that turn clears it
+	// (ForgetCutHistory).
+	postsShownAt   int64
+	postsShownTurn int
 	// postsSession is true when the app admitted this process's session as
 	// a posts session at its registration (AdmitPostsSession): every turn
 	// it opens enters posts mode (enterPostsTurnLocked).
@@ -73,10 +86,19 @@ type processBound struct {
 	// (openQueuedEchoTurn) do not split. The provider runs the check once
 	// per invocation, before its end.
 	turnEndChecked bool
+	// turnEndRefused is true once a turn-end check reached the router
+	// since this process's latest turn start that it could not confirm was
+	// the main agent's (DecideTurnEnd): a child's, or the main agent's
+	// when the session's stream does not place it. It names the cause in
+	// the missing-check warning.
+	turnEndRefused bool
 	// turnEndCheckWarned is true once this session was warned that it runs
 	// without its turn-end check (claimTurnEndCheckWarning): one warning
 	// per session registration.
 	turnEndCheckWarned bool
+	// postCallerWarned is true once this session was warned that its
+	// output calls do not say who made them (WarnPostCaller).
+	postCallerWarned bool
 
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains

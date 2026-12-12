@@ -547,26 +547,32 @@ func TestExitWorktreeKeepIsNotAPendingRemoval(t *testing.T) {
 // A pending ExitWorktree that a sweep left its thread to is settled by the
 // turn's end, whether it succeeded, failed or closed softly, and by the
 // session's "disconnected"; each settlement sweeps the project again, which
-// reattaches the thread. A session's "error" status settles nothing. Once
-// settled, a later turn end finds no call and sweeps nothing.
+// reattaches the thread. A session's "error" status settles nothing, and
+// neither does the soft close of a posts turn that has not posted, which
+// triage defers. Once settled, a later turn end finds no call and sweeps
+// nothing.
 func TestATurnEndSettlesAPendingExitWorktreeAndSweepsOnce(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		frames  func(t *testing.T, threadID string) []provider.ProviderEvent
 		settles bool
+		posts   bool
 	}{
 		{"claude result", func(t *testing.T, threadID string) []provider.ProviderEvent {
 			return claudeWireFrames(t, threadID, mockClaudeResultLine)
-		}, true},
+		}, true, false},
 		{"claude error result", func(t *testing.T, threadID string) []provider.ProviderEvent {
 			return claudeWireFrames(t, threadID, claudeErrorResultLine)
-		}, true},
+		}, true, false},
 		{"claude soft close", func(t *testing.T, threadID string) []provider.ProviderEvent {
 			return claudeWireFrames(t, threadID, softCloseLine)
-		}, true},
-		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent { return sessionDisconnection }, true},
-		{"session error status", func(*testing.T, string) []provider.ProviderEvent { return sessionErrorStatus }, false},
+		}, true, false},
+		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent { return sessionDisconnection }, true, false},
+		{"session error status", func(*testing.T, string) []provider.ProviderEvent { return sessionErrorStatus }, false, false},
+		{"a posts turn's deferred soft close", func(t *testing.T, threadID string) []provider.ProviderEvent {
+			return claudeWireFrames(t, threadID, softCloseLine)
+		}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -577,6 +583,9 @@ func TestATurnEndSettlesAPendingExitWorktreeAndSweepsOnce(t *testing.T) {
 			f.app.sessionManager().put(exiting.ID, session{Provider: string(provider.Claude), Token: token})
 			f.app.stopSessionFn = func(string) error { return nil }
 			handle := startedSessionEventHandler(f.app, exiting.ID, token, string(provider.Claude))
+			if tc.posts {
+				f.app.triageRouter().AdmitPostsSession(exiting.ID, token)
+			}
 			send := func(frames []provider.ProviderEvent) {
 				for _, evt := range frames {
 					evt.ThreadID = exiting.ID
@@ -585,6 +594,9 @@ func TestATurnEndSettlesAPendingExitWorktreeAndSweepsOnce(t *testing.T) {
 				}
 				waitProviderEvents(t, f.app, exiting.ID)
 				f.app.configReconnectLoops.Wait()
+			}
+			if tc.posts {
+				send([]provider.ProviderEvent{{Kind: provider.EventTurnStart, SessionToken: token, TurnIndex: 0}})
 			}
 			send([]provider.ProviderEvent{exitWorktreeStart(exiting.ID, "toolu_exit_turn_end", "remove")})
 			testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)

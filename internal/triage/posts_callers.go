@@ -83,10 +83,6 @@ func (r *Router) notePostsRoot(evt provider.ProviderEvent, conversation string) 
 	}
 }
 
-// postsOutputTools are the thread tools that end a posts turn's silence:
-// a post, or a quiet end.
-var postsOutputTools = map[string]bool{threadtools.ToolPost: true, threadtools.ToolQuiet: true}
-
 // notePostsToolUse records an output tool call evt opens in the open posts
 // turn: a tool_use block's stream start, which is top-level, or the whole
 // message's tool start, which names its parent. A call any frame names a
@@ -102,7 +98,7 @@ func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 			Tool   string `json:"tool"`
 		} `json:"mcp"`
 	}
-	if json.Unmarshal(evt.Meta, &meta) != nil || meta.MCP.Server != threadtools.MCPServerName || !postsOutputTools[meta.MCP.Tool] {
+	if json.Unmarshal(evt.Meta, &meta) != nil || meta.MCP.Server != threadtools.MCPServerName || !threadtools.IsPostsTool(meta.MCP.Tool) {
 		return
 	}
 	id := meta.ToolUseID
