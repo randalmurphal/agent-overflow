@@ -45,8 +45,11 @@ const (
 // NORMAL, suspend, or resume. A line records the controller's request, not
 // the native result: the native layer can skip a request and still return
 // success. A request that returns an error is logged as failed. Each line
-// carries the time of the request to the millisecond. Lines are written
-// after applyMu is released and carry no window content.
+// carries a per-controller sequence number allocated under applyMu and the
+// time of the request to the millisecond. Lines are written after applyMu is
+// released, so two callers' lines can reach the log out of order; the
+// sequence number gives the order the requests were made. Lines carry no
+// window content.
 type TrimController struct {
 	actions        TrimActions
 	suspendDelay   time.Duration
@@ -58,6 +61,8 @@ type TrimController struct {
 	// Lock order: applyMu -> mu (never acquire applyMu while holding mu;
 	// Stop acquires only mu so it never blocks the UI thread).
 	applyMu sync.Mutex
+	// requestSeq numbers native requests. Guarded by applyMu.
+	requestSeq uint64
 
 	mu           sync.Mutex
 	stopped      bool
@@ -72,6 +77,7 @@ type TrimController struct {
 // trimRequest is one native request, recorded under applyMu and logged after
 // it is released.
 type trimRequest struct {
+	seq  uint64
 	at   time.Time
 	what string
 	err  error
@@ -82,7 +88,8 @@ type trimRequest struct {
 const trimRequestTimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // NewTrimController constructs a window lifecycle memory trim controller.
-// A nil logf discards the lines.
+// logf can be called from two goroutines at once, because each caller writes
+// its lines after releasing applyMu. A nil logf discards the lines.
 func NewTrimController(
 	actions TrimActions,
 	suspendDelay, lowMemoryDelay time.Duration,
@@ -120,11 +127,18 @@ func (c *TrimController) apply(fn func(requests *[]trimRequest)) {
 	for _, r := range requests {
 		at := r.at.UTC().Format(trimRequestTimeLayout)
 		if r.err != nil {
-			c.logf("webview trim: %s at %s, failed: %v", r.what, at, r.err)
+			c.logf("webview trim: #%d %s at %s, failed: %v", r.seq, r.what, at, r.err)
 			continue
 		}
-		c.logf("webview trim: %s at %s", r.what, at)
+		c.logf("webview trim: #%d %s at %s", r.seq, r.what, at)
 	}
+}
+
+// recordLocked numbers one native request and queues its line. Caller must
+// hold c.applyMu.
+func (c *TrimController) recordLocked(requests *[]trimRequest, at time.Time, what string, err error) {
+	c.requestSeq++
+	*requests = append(*requests, trimRequest{seq: c.requestSeq, at: at, what: what, err: err})
 }
 
 // reconcileLocked aligns timers and WebView2 state with the authoritative live
@@ -167,7 +181,7 @@ func (c *TrimController) reconcileLocked(requests *[]trimRequest) {
 	if needResume && !c.isStopped() {
 		at := time.Now()
 		c.actions.ResumeWebview()
-		*requests = append(*requests, trimRequest{at: at, what: "asked to resume"})
+		c.recordLocked(requests, at, "asked to resume", nil)
 		c.mu.Lock()
 		c.suspended = false
 		c.mu.Unlock()
@@ -175,7 +189,7 @@ func (c *TrimController) reconcileLocked(requests *[]trimRequest) {
 	if needNormal && !c.isStopped() {
 		at := time.Now()
 		err := c.actions.SetMemoryUsageTargetLevel(false)
-		*requests = append(*requests, trimRequest{at: at, what: "asked for NORMAL memory target", err: err})
+		c.recordLocked(requests, at, "asked for NORMAL memory target", err)
 		if err != nil {
 			return
 		}
@@ -233,7 +247,7 @@ func (c *TrimController) onSuspendTimerLocked(gen uint64, requests *[]trimReques
 	// (re-arming LOW) reconcile the native target explicitly.
 	at := time.Now()
 	c.actions.SuspendWebview()
-	*requests = append(*requests, trimRequest{at: at, what: "asked to suspend"})
+	c.recordLocked(requests, at, "asked to suspend", nil)
 }
 
 func (c *TrimController) armLowMemTimerLocked() {
@@ -278,7 +292,7 @@ func (c *TrimController) onLowMemTimerLocked(gen uint64, requests *[]trimRequest
 
 	at := time.Now()
 	err := c.actions.SetMemoryUsageTargetLevel(true)
-	*requests = append(*requests, trimRequest{at: at, what: "asked for LOW memory target", err: err})
+	c.recordLocked(requests, at, "asked for LOW memory target", err)
 	if err != nil {
 		c.mu.Lock()
 		if c.lowMemGen == gen {
