@@ -52,10 +52,9 @@ export class QueuedItem {
     "agentMessage"?: boolean;
 
     /**
-     * Dispatching marks a message the dispatch holds: handed over to be
-     * sent, not waiting for a turn boundary, a session or a retry. A
-     * dispatch that does not send it puts it back to wait, and the next
-     * snapshot lists it without the mark.
+     * Dispatching marks a message handed to the dispatch as it was queued,
+     * which never waited (triage.QueuedFlushItem.Waited). A message that
+     * waited, or that a dispatch put back, is unmarked until it is sent.
      */
     "dispatching"?: boolean;
 

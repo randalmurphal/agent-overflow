@@ -6,6 +6,7 @@ import (
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/triage"
 )
 
 // A queued message's snapshot entry says whether the dispatch holds it
@@ -114,5 +115,77 @@ func TestANoticeWithoutASessionIsPublishedAsWaiting(t *testing.T) {
 	frames := queueFramesFor(rec, thread.ID, id)
 	if len(frames) != 1 || frames[0].flushed || frames[0].dispatching {
 		t.Fatalf("frames = %+v, want one snapshot listing it as waiting", frames)
+	}
+}
+
+// A message that was listed as waiting stays listed until it is sent: a
+// second message's hand-off claims the whole queue, the first included, and
+// a Codex review refuses both, so both go back to wait. Only the second, sent
+// at once, is ever marked dispatching.
+func TestAWaitingMessageStaysListedWhenALaterOneIsHandedOver(t *testing.T) {
+	t.Parallel()
+	q, rec := newDispatchingQueue(t, "not-steerable")
+	first := queueAgentMessage(t, q.app, q.thread.ID)
+	q.app.flushDispatch.wg.Wait()
+	putBack := len(queueFramesFor(rec, q.thread.ID, first))
+	second := queueAgentMessage(t, q.app, q.thread.ID)
+	q.app.flushDispatch.wg.Wait()
+	frames := queueFramesFor(rec, q.thread.ID, first)
+	if len(frames) <= putBack {
+		t.Fatalf("frames = %+v, want snapshots after the second message", frames)
+	}
+	for _, frame := range frames[putBack-1:] {
+		if frame.flushed || frame.dispatching {
+			t.Fatalf("frames = %+v: the waiting message was hidden after it was listed at frame %d", frames, putBack-1)
+		}
+	}
+	later := queueFramesFor(rec, q.thread.ID, second)
+	if len(later) < 2 || !later[0].dispatching || later[len(later)-1].dispatching {
+		t.Fatalf("second frames = %+v, want handed over, then put back to wait", later)
+	}
+}
+
+// A message sent at once is handed over in the step that queues it: a
+// snapshot published from elsewhere while the hand-off is still in triage's
+// claim already marks it dispatching.
+func TestASnapshotDuringTheHandOffMarksTheMessageDispatching(t *testing.T) {
+	t.Parallel()
+	app, rec := newAppForFlushQueueRPC(t)
+	thread := testThread("dispatching-handoff")
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	at, proceed := make(chan struct{}), make(chan struct{})
+	app.triageRouter().SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
+		close(at)
+		<-proceed
+		app.beginFlushDispatchVisibility(id, items)
+	})
+	defer app.endFlushDispatchVisibility(thread.ID)
+	queued := make(chan string, 1)
+	go func() {
+		item, err := app.registerQueueItem(thread.ID, "now", SendMessageOptions{SendID: workflowWakeSendIDRoot + entityid.New()}, injectedQueueOptions{
+			preserveDraft: true, appWritten: true, origin: agentmeta.OriginAgentWake,
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		queued <- item.ID
+	}()
+	<-at
+	app.emitQueueStateChanged(thread.ID)
+	snapshots := rec.snapshot()
+	close(proceed)
+	id := <-queued
+	var listed []bool
+	for _, call := range snapshots {
+		if evt, ok := call.Data.(QueueStateChangedEvent); ok && evt.ThreadID == thread.ID {
+			for _, item := range evt.Items {
+				listed = append(listed, item.Dispatching)
+			}
+		}
+	}
+	if len(listed) != 1 || !listed[0] {
+		t.Fatalf("snapshot during the hand-off listed %v for %s, want it dispatching", listed, id)
 	}
 }

@@ -2276,8 +2276,11 @@ closes up their spacing so the row holds at a phone width.
   Clicking one opens the sending thread in the companion pane below. A
   live session takes a queued message at once, so one waits while the
   thread has no session that can take it (its start is pending or failed),
-  or after a dispatch put it back. One the dispatch holds is not listed
-  (`QueuedItem.dispatching`), so a message sent at once never shows.
+  or after a dispatch put it back. One handed to the dispatch as it is
+  queued is not listed (`QueuedItem.dispatching`), so a message sent at
+  once never shows; one listed as waiting stays listed until it is sent.
+  Stop All still withdraws a message the dispatch holds and has not sent,
+  listed or not, so no turn starts from it after the person stopped.
   They are the queued messages the backend marks an agent's
   (`QueuedItem.agentMessage`, the classifier of
   [how agent messages appear](agent-thread-tools.md#how-agent-messages-appear)),

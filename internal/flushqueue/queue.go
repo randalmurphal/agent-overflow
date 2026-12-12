@@ -44,10 +44,9 @@ type QueuedItem struct {
 	OriginThread *agentmeta.OriginThread `json:"originThread,omitempty"`
 	OriginWake   *agentmeta.OriginWake   `json:"originWake,omitempty"`
 	AgentMessage bool                    `json:"agentMessage,omitempty"`
-	// Dispatching marks a message the dispatch holds: handed over to be
-	// sent, not waiting for a turn boundary, a session or a retry. A
-	// dispatch that does not send it puts it back to wait, and the next
-	// snapshot lists it without the mark.
+	// Dispatching marks a message handed to the dispatch as it was queued,
+	// which never waited (triage.QueuedFlushItem.Waited). A message that
+	// waited, or that a dispatch put back, is unmarked until it is sent.
 	Dispatching bool `json:"dispatching,omitempty"`
 }
 
@@ -130,7 +129,9 @@ type RenderedReviewComments struct {
 // the frontend can render the message text — losing attachment refs on
 // a corrupt payload is preferable to dropping the item entirely.
 func ItemFromTriage(threadID string, item triage.QueuedFlushItem) QueuedItem {
-	return itemFrom(threadID, item.ID, item.Message, item.EnqueuedAt, item.Payload)
+	out := itemFrom(threadID, item.ID, item.Message, item.EnqueuedAt, item.Payload)
+	out.Dispatching = !item.Waited
+	return out
 }
 
 // ItemFromStore is the same projection from the DURABLE queue row. The two

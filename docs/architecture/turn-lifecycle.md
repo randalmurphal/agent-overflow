@@ -1065,8 +1065,9 @@ two zones, both per-thread and both surviving thread switches:
   whose snapshot spans the entire handoff chain (triage queue, the claimed
   batch mid-handoff, and the App's in-flight batch), so no snapshot taken
   while a message is being dispatched can tell the client to drop it. A
-  message past the triage queue is marked `dispatching`; one that waits is
-  not.
+  message handed to the dispatch in the step that queues it is marked
+  `dispatching`; one that has waited in the triage queue never is
+  (`triage.QueuedFlushItem.Waited`).
 - Zone 2, flushed: added by `provider:queue_flushed` and by the still-pending
   sends in `GetThreadLiveState`. `provider:command_lifecycle` stamps an
   optional delivery badge on an entry (Claude-only, CLI-version dependent).

@@ -103,6 +103,12 @@ type QueuedFlushItem struct {
 	// handed the message out (tryFlushQueue): a handoff that outlived a
 	// teardown or a recovery carries an older one than the thread's.
 	DispatchGeneration uint64
+	// Waited marks a message that has been in the thread's queue, where a
+	// snapshot can list it as waiting: RegisterQueueItem sets it, for a
+	// message queued to wait and one a dispatch puts back. It stays listed
+	// as waiting until it is sent. A message DispatchQueueItem hands over as
+	// it is queued never waited.
+	Waited bool
 }
 
 // FlushQueueMember is one queued message a flush send carries: the queue row
@@ -260,11 +266,42 @@ func (r *Router) RegisterQueueItem(threadID string, item QueuedFlushItem) int64 
 		item.EnqueuedAt = time.Now().UnixMilli()
 	}
 	r.mu.Lock()
+	r.queueToWaitLocked(threadID, item)
+	r.mu.Unlock()
+	return item.EnqueuedAt
+}
+
+// queueToWaitLocked appends item to the thread's queue, the one place a
+// message is queued to wait (QueuedFlushItem.Waited).
+func (r *Router) queueToWaitLocked(threadID string, item QueuedFlushItem) {
+	item.Waited = true
 	st := r.state(threadID)
 	st.queuedFlushItems = append(st.queuedFlushItems, item)
 	r.noteSendsPendingLocked(threadID)
+}
+
+// DispatchQueueItem queues item and hands it, behind what the thread's
+// queue holds, to the dispatcher in the same critical section, so no
+// snapshot finds it waiting. With no dispatcher wired it waits, as
+// RegisterQueueItem's does.
+func (r *Router) DispatchQueueItem(threadID string, item QueuedFlushItem) {
+	if threadID == "" || item.ID == "" {
+		return
+	}
+	if item.EnqueuedAt == 0 {
+		item.EnqueuedAt = time.Now().UnixMilli()
+	}
+	r.mu.Lock()
+	dispatcher := r.dispatchFlush
+	if dispatcher == nil {
+		r.queueToWaitLocked(threadID, item)
+		r.mu.Unlock()
+		return
+	}
+	batch := r.claimFlushBatchLocked(threadID, append(slices.Clone(r.state(threadID).queuedFlushItems), item))
 	r.mu.Unlock()
-	return item.EnqueuedAt
+	defer r.ReleaseFlushClaim(threadID, batch)
+	dispatcher(threadID, batch)
 }
 
 // FlushDispatchGeneration is the thread's dispatch generation, which the
@@ -485,29 +522,26 @@ func (r *Router) maxPendingFlushSequence(threadID string, turnIndex int) int {
 // (a remote `--connect` client that attaches mid-session) and to
 // replay queue state to the active webview after a reload.
 func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
-	claimed, waiting := r.FlushQueueParts(threadID)
-	if len(claimed)+len(waiting) == 0 {
-		return nil
-	}
-	return append(claimed, waiting...)
-}
-
-// FlushQueueParts is QueuedFlushItems split in one read: the items a
-// handoff has claimed for the dispatcher, and the items still waiting for
-// one. Both are fresh slices.
-func (r *Router) FlushQueueParts(threadID string) (claimed, waiting []QueuedFlushItem) {
 	if threadID == "" {
-		return nil, nil
+		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var claimed []QueuedFlushItem
 	if id := r.identityIfPresent(threadID); id != nil {
-		claimed = slices.Clone(id.claimedFlushItems)
+		claimed = id.claimedFlushItems
 	}
+	var queued []QueuedFlushItem
 	if st := r.threadStateIfPresent(threadID); st != nil {
-		waiting = slices.Clone(st.queuedFlushItems)
+		queued = st.queuedFlushItems
 	}
-	return claimed, waiting
+	if len(claimed)+len(queued) == 0 {
+		return nil
+	}
+	out := make([]QueuedFlushItem, 0, len(claimed)+len(queued))
+	out = append(out, claimed...)
+	out = append(out, queued...)
+	return out
 }
 
 // tryFlushQueue drains the per-thread flush queue when it has items
@@ -562,27 +596,33 @@ func (r *Router) tryFlushQueue(threadID, sessionToken string) bool {
 		r.mu.Unlock()
 		return false
 	}
-	batch := make([]QueuedFlushItem, len(queue))
-	copy(batch, queue)
+	batch := r.claimFlushBatchLocked(threadID, slices.Clone(queue))
+	r.mu.Unlock()
+
+	defer r.ReleaseFlushClaim(threadID, batch)
+	dispatcher(threadID, batch)
+	return true
+}
+
+// claimFlushBatchLocked empties the thread's queue into batch, which the
+// caller hands to the dispatcher after releasing r.mu, and records batch as
+// claimed until ReleaseFlushClaim.
+func (r *Router) claimFlushBatchLocked(threadID string, batch []QueuedFlushItem) []QueuedFlushItem {
 	// The generation is the one the messages leave the queue in, so a
 	// handoff a teardown or a recovery overtakes arrives stale.
 	generation := r.identity(threadID).dispatchGeneration
 	for i := range batch {
 		batch[i].DispatchGeneration = generation
 	}
-	st.queuedFlushItems = nil
+	r.state(threadID).queuedFlushItems = nil
 	// The claim lives on the never-deleted identity (see threadIdentity):
-	// the dispatcher below runs outside r.mu, so a session teardown can
-	// sweep threadState mid-handoff: the claim must survive that sweep or
+	// the dispatcher runs outside r.mu, so a session teardown can sweep
+	// threadState mid-handoff: the claim must survive that sweep or
 	// QueuedFlushItemCount lies to the revert predicate. identitiesMu is a
 	// leaf lock, so minting/reading the identity under r.mu is safe.
 	r.identity(threadID).claimedFlushItems = append(r.identity(threadID).claimedFlushItems, batch...)
 	r.noteSendsPendingLocked(threadID)
-	r.mu.Unlock()
-
-	defer r.ReleaseFlushClaim(threadID, batch)
-	dispatcher(threadID, batch)
-	return true
+	return batch
 }
 
 // ReleaseFlushClaim finishes a handoff after the dispatcher records the

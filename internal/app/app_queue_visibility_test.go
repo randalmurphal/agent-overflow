@@ -24,7 +24,8 @@ func TestLiveQueueSnapshotCoversDispatchHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each stage past triage's queue marks the message dispatching.
+	// A message that waited in triage's queue stays unmarked at every stage
+	// until it is sent.
 	check := func(stage string, dispatching bool) {
 		t.Helper()
 		live, err := app.GetThreadLiveState(thread.ID)
@@ -37,14 +38,14 @@ func TestLiveQueueSnapshotCoversDispatchHandoff(t *testing.T) {
 	}
 	check("queued", false)
 	app.triageRouter().SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
-		check("claimed by triage", true)
+		check("claimed by triage", false)
 		app.beginFlushDispatchVisibility(id, items)
 	})
 	defer app.endFlushDispatchVisibility(thread.ID)
 	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("queue did not drain")
 	}
-	check("held by worker", true)
+	check("held by worker", false)
 }
 
 func TestLiveQueueSnapshotHasOneHomeAcrossPendingRegistration(t *testing.T) {
