@@ -765,6 +765,7 @@ func (r *Router) settleStreamingBeforeTimelineBoundary(evt provider.ProviderEven
 }
 
 func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
+	r.notePostsToolUse(evt)
 	if isToolStartMetaUpdateOnly(evt.Meta) {
 		_, err := r.persistToolCallLaunch(evt)
 		return err
@@ -910,6 +911,7 @@ func (r *Router) handleInit(evt provider.ProviderEvent) error {
 	if evt.Meta != nil {
 		if json.Unmarshal(evt.Meta, &info) == nil {
 			if info.SessionID != "" {
+				r.notePostsRoot(evt, info.SessionID)
 				changed, err := r.store.UpdateSessionRef(evt.ThreadID, info.SessionID)
 				if err != nil {
 					log.Printf("triage: update session ref: %v", err)

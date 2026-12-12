@@ -99,7 +99,7 @@ func TestAPostsTurnMarksTheRowsItHeldWhenItStarted(t *testing.T) {
 	startTurnOf(t, r, "t1", "posts", 5)
 	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("reminded a posts turn that had ended")
 	}
 
@@ -241,7 +241,7 @@ func TestALiveCutForgetsThePostsTurnsItDeleted(t *testing.T) {
 	r.AdmitPostsSession("t1", "posts")
 
 	startTurnOf(t, r, "t1", "posts", 1)
-	if !r.DecideTurnEnd("t1", "posts") {
+	if !r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("turn 1 was not reminded")
 	}
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
@@ -251,7 +251,7 @@ func TestALiveCutForgetsThePostsTurnsItDeleted(t *testing.T) {
 
 	r.ForgetCutHistory("t1", 2)
 	startTurnOf(t, r, "t1", "posts", 2)
-	if !r.DecideTurnEnd("t1", "posts") {
+	if !r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("the turn that reused the cut turn's index inherited its Stop")
 	}
 	r.mu.Lock()
@@ -273,45 +273,45 @@ func TestDecideTurnEndRemindsAPostsTurnOnce(t *testing.T) {
 
 	r.MarkThreadActive("t1", "plain")
 	startTurnOf(t, r, "t1", "plain", 1)
-	if r.DecideTurnEnd("t1", "plain") {
+	if r.DecideTurnEnd("t1", "plain", nil) {
 		t.Fatal("reminded a turn of a session that is not a posts session")
 	}
 	endTurnOf(t, r, "t1", "plain", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 
 	r.MarkThreadActive("t1", "posts")
 	r.AdmitPostsSession("t1", "posts")
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("reminded with no turn open")
 	}
 	startTurnOf(t, r, "t1", "posts", 2)
-	if r.DecideTurnEnd("t1", "plain") {
+	if r.DecideTurnEnd("t1", "plain", nil) {
 		t.Fatal("reminded for a retired session")
 	}
-	if !r.DecideTurnEnd("t1", "posts") {
+	if !r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("the posts turn was not reminded")
 	}
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("the posts turn was reminded twice")
 	}
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("reminded after the turn ended")
 	}
 
 	startTurnOf(t, r, "t1", "posts", 3)
 	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
-	if !r.DecideTurnEnd("t1", "posts") {
+	if !r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("the turn a soft round close settled was not reminded")
 	}
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 
 	startTurnOf(t, r, "t1", "posts", 4)
 	r.SetPostsTurnStopped("t1", 4, true)
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("reminded a stopped turn")
 	}
 	r.SetPostsTurnStopped("t1", 4, false)
-	if !r.DecideTurnEnd("t1", "posts") {
+	if !r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("a turn whose stop was withdrawn was not reminded")
 	}
 
@@ -319,13 +319,13 @@ func TestDecideTurnEndRemindsAPostsTurnOnce(t *testing.T) {
 	startTurnOf(t, r, "t1", "posts", 5)
 	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("reminded a posts turn that had ended")
 	}
 
 	startTurnOf(t, r, "t1", "posts", 6)
 	r.MarkThreadActive("t1", "next")
-	if r.DecideTurnEnd("t1", "posts") {
+	if r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("reminded for a session another replaced")
 	}
 }
@@ -395,11 +395,11 @@ func TestAPostsTurnWhoseCheckArrivedDoesNotWarn(t *testing.T) {
 	r.AdmitPostsSession("t1", "posts")
 
 	startTurnOf(t, r, "t1", "posts", 0)
-	r.DecideTurnEnd("t1", "posts")
+	r.DecideTurnEnd("t1", "posts", nil)
 	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
 
 	startTurnOf(t, r, "t1", "posts", 1)
-	if !r.DecideTurnEnd("t1", "posts") {
+	if !r.DecideTurnEnd("t1", "posts", nil) {
 		t.Fatal("the check did not keep the turn going")
 	}
 	now := time.Now().UnixMilli()
@@ -427,6 +427,38 @@ func TestAPostsTurnWhoseCheckArrivedDoesNotWarn(t *testing.T) {
 	}
 }
 
+// A check that arrives when no posts turn is ending is not the session's
+// check: a turn a queued echo opens after it still warns when its own end
+// comes without one.
+func TestACheckPlacedOnNoTurnDoesNotCount(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	startTurnOf(t, r, "t1", "posts", 1)
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	if r.DecideTurnEnd("t1", "posts", nil) || turnEndChecked(r, "t1") {
+		t.Fatal("a check with no turn ending counted")
+	}
+	now := time.Now().UnixMilli()
+	queued := store.Item{
+		ID: "user:2:flush:0", ThreadID: "t1", TurnIndex: 2, Kind: "user_text", Role: "user",
+		Status: "completed", Summary: "queued", CreatedAt: now, UpdatedAt: now,
+	}
+	r.RegisterPendingFlushSendWithExpectation("t1", "queue:2", queued, now, PendingSendExpectation{})
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", SessionToken: "posts", Content: "queued",
+		Meta: json.RawMessage(`{"provider_item_id":"echo-queued"}`), Timestamp: time.Now()}); err != nil {
+		t.Fatalf("echo: %v", err)
+	}
+	if open, ok := r.openTurnIndex("t1"); !ok || open != 2 {
+		t.Fatalf("open turn = %d/%v, want the queued echo's turn 2", open, ok)
+	}
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 1 {
+		t.Fatalf("warnings = %d, want 1", n)
+	}
+}
+
 // Only the provider's last ordinary end of a posts turn can warn: not an
 // end that is not ordinary, not a soft round close (Claude's check runs
 // after it, before the result), not a turn of a session that is not a
@@ -449,7 +481,7 @@ func TestOnlyTheLastOrdinaryEndOfAPostsTurnWarns(t *testing.T) {
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{ErrorMessage: "overloaded"})
 	startTurnOf(t, r, "t1", "posts", 4)
 	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
-	r.DecideTurnEnd("t1", "posts")
+	r.DecideTurnEnd("t1", "posts", nil)
 	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
 	startTurnOf(t, r, "t1", "posts", 5)
 	endTurnOf(t, r, "t1", "plain", ordinaryEnd())

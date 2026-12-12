@@ -62,6 +62,11 @@ type processBound struct {
 	// a posts session at its registration (AdmitPostsSession): every turn
 	// it opens enters posts mode (enterPostsTurnLocked).
 	postsSession bool
+	// postsRoot is the provider's id of a posts session's own
+	// conversation, as its top-level init names it (notePostsRoot): the
+	// Codex root thread, the agy ACP session. A call from another
+	// conversation is not the main agent's (postsCallerLocked).
+	postsRoot string
 	// turnEndChecked is true once the turn-end check reached the router
 	// (DecideTurnEnd) since this process's latest turn start (setOpenTurn):
 	// one provider invocation, which the turns its queued echoes open

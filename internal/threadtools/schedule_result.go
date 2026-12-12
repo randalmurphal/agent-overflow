@@ -10,6 +10,13 @@ import (
 // provider names it on a tool call.
 const MCPServerName = "ao-thread-tools"
 
+// ToolPost and ToolQuiet are the tools that end a posts session's turn:
+// with a post the person sees, or quietly.
+const (
+	ToolPost  = "thread_post"
+	ToolQuiet = "thread_quiet"
+)
+
 // ScheduledNextFire reads the next fire time a thread_watch or
 // thread_remind reply carries, or a retired thread_loop's in history, in Unix milliseconds, so the call's timeline
 // row can say when it fires. False for any other tool, a stop or cancel

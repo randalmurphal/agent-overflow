@@ -101,7 +101,7 @@ func (r *Router) startTurnWithReopen(evt provider.ProviderEvent, resolve func() 
 
 	// A failed ownership read is reported once the turn is open: the turn
 	// starts either way.
-	opened, openErr := r.setOpenTurn(evt.ThreadID, turnIndex, evt.SessionToken)
+	opened, openErr := r.setOpenTurn(evt.ThreadID, turnIndex, evt.SessionToken, evt.TurnID)
 	started()
 	if !opened {
 		return openErr
@@ -1405,7 +1405,7 @@ func (r *Router) AnyInFlightTurnOrRound() bool {
 // once another turn starts, and is forgotten with its count; an agent's
 // streams are the agent's and stay. A failed ownership read forgets them
 // too, as before agents outlived turns, and is returned.
-func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string) (bool, error) {
+func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, providerTurn string) (bool, error) {
 	agentScopes, scopeErr := r.agentOwnedOpenScopes(threadID)
 	r.mu.Lock()
 	if r.frameRetiredLocked(threadID, sessionToken) {
@@ -1429,7 +1429,7 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	// the second complete takes the late-fold path.
 	delete(st.settledTurns, turnIndex)
 	st.turnEndChecked = false
-	stampPosts := st.enterPostsTurnLocked(turnIndex)
+	stampPosts := st.enterPostsTurnLocked(turnIndex, providerTurn)
 	r.mu.Unlock()
 	if scheduleNotify != nil {
 		scheduleNotify(threadID)
@@ -1526,7 +1526,7 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
 	st.seedStreamIndexes(turnIndex)
 	delete(st.settledTurns, turnIndex)
-	stampPosts := st.enterPostsTurnLocked(turnIndex)
+	stampPosts := st.enterPostsTurnLocked(turnIndex, "")
 	// Its predecessor's round is settled below before this turn's is
 	// published.
 	opening := r.markTurnOpeningLocked(threadID, st)
@@ -1720,6 +1720,9 @@ func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToke
 		st.settledTurns = make(map[int]bool)
 	}
 	st.settledTurns[turnIndex] = true
+	if pt := st.postsTurns[turnIndex]; pt != nil {
+		pt.outputToolUses = nil
+	}
 	stop, owed = st.settleWaitingStopLocked(turnIndex, cut, soft)
 	return settlementClaimed, stop, owed
 }
