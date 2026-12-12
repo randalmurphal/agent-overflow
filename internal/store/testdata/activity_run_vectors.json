@@ -3281,6 +3281,97 @@
           ]
         }
       ]
+    },
+    {
+      "name": "a post caller warning stands outside runs",
+      "why": "post_caller_unknown is a standing warning too: it ends the run before it, and the row after it opens the next run.",
+      "items": [
+        {
+          "id": "t1",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "w1",
+          "kind": "notification",
+          "toolName": "post_caller_unknown",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"kind\":\"post_caller_unknown\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "t2",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "t1",
+          "lastItemId": "t1",
+          "memberIds": [
+            "t1"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [
+                "t1"
+              ],
+              "memberCount": 1,
+              "loadedFirstItemId": "t1",
+              "loadedLastItemId": "t1",
+              "unshippedBefore": 0,
+              "unshippedAfter": 0,
+              "unshippedGroups": [],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null
+            }
+          ]
+        },
+        {
+          "firstItemId": "t2",
+          "lastItemId": "t2",
+          "memberIds": [
+            "t2"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [
+                "t2"
+              ],
+              "memberCount": 1,
+              "loadedFirstItemId": "t2",
+              "loadedLastItemId": "t2",
+              "unshippedBefore": 0,
+              "unshippedAfter": 0,
+              "unshippedGroups": [],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -373,7 +373,10 @@ const (
 	IncludeToolOutputs = "tool_outputs"
 	IncludeDiffs       = "diffs"
 	IncludeSubagents   = "subagents"
-	IncludeAll         = "all"
+	// IncludeActivity adds the text a posts turn's assistant wrote and did
+	// not post (activity_text), which the person sees only folded.
+	IncludeActivity = "activity"
+	IncludeAll      = "all"
 	// IncludeToolCalls lists each tool call on its own line, with its item
 	// id, summary and size, without its output.
 	IncludeToolCalls = "tool_calls"
@@ -399,6 +402,8 @@ func IncludesBody(include []string, kind string) bool {
 		return slices.Contains(include, IncludeDiffs)
 	case "subagent":
 		return slices.Contains(include, IncludeSubagents)
+	case "activity_text":
+		return slices.Contains(include, IncludeActivity)
 	}
 	return false
 }
@@ -423,11 +428,13 @@ type TranscriptSlice struct {
 type Item struct {
 	ID       string `json:"item_id"`
 	Position int64  `json:"position"`
-	// Kind is the item kind: user_text, assistant_text, thinking,
-	// tool_call, tool_output, diff, subagent, error.
+	// Kind is the item kind: user_text, assistant_text, activity_text,
+	// thinking, tool_call, tool_output, diff, subagent, error. In a posts
+	// turn assistant_text is a post, what the person was shown, and
+	// activity_text is the assistant's other text, which they see folded.
 	Kind string `json:"kind"`
 	// Role is what the transcript prefixes the row with: user, agent,
-	// assistant, tool or system. A user_text another agent, a wake or
+	// assistant, activity, tool or system. A user_text another agent, a wake or
 	// another Claude session wrote is `agent`, never `user`.
 	Role string `json:"role"`
 	// From names the sender of an `agent` row: the sending thread's title

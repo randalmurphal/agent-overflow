@@ -156,3 +156,19 @@ func TestADeferredTurnEndsAtItsResultOrItsDeath(t *testing.T) {
 		})
 	}
 }
+
+// A message queued behind a posts turn is drained at the turn's deferred
+// soft close, as at any round boundary: the continuation the turn-end
+// check asks for takes it in.
+func TestADeferredSoftCloseDrainsTheQueue(t *testing.T) {
+	r, _, _ := postsDeferralThread(t, "s", true)
+	rec := &recordingDispatcher{}
+	r.SetFlushDispatcher(rec.dispatch)
+	r.RegisterQueueItem("t1", makeQueueItem("queue:0", "and the docs"))
+	if result := frame(t, r, softCloseOf("s", "msg_1")); !result.TurnEndDeferred {
+		t.Fatal("the soft close of a posts turn with no output was not deferred")
+	}
+	if got := rec.snapshot(); len(got) != 1 {
+		t.Fatalf("dispatches at the deferred soft close = %+v, want the queued message", got)
+	}
+}

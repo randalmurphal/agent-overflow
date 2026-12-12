@@ -16,7 +16,9 @@ import (
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
@@ -206,8 +208,17 @@ func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 		t.Fatalf("caller warnings = %d, want 1", warnings)
 	}
 
-	if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, claudeCallMeta("toolu_sub")); !refused {
-		t.Fatalf("a subagent ended the turn quiet: %s", text)
+	for name, tc := range map[string]struct {
+		meta map[string]any
+		want string
+	}{
+		"a subagent's call": {claudeCallMeta("toolu_sub"), "Only the main assistant can post or end the turn quiet. Report this to the assistant instead."},
+		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "The turn was not ended: Agent Overflow could not confirm this call came from the main assistant. If you are the main assistant, call it again."},
+		"no caller":         {nil, "The turn was not ended: this call does not say who made it, so it cannot be accepted. The user has been told."},
+	} {
+		if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, tc.meta); !refused || text != "["+postRefusedCode+"] "+tc.want {
+			t.Errorf("quiet, %s: refused %v, %s", name, refused, text)
+		}
 	}
 	if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, claudeCallMeta("toolu_main")); refused || text != `{"quiet":true}` {
 		t.Fatalf("the main agent's quiet end: refused %v, %s", refused, text)
@@ -363,20 +374,43 @@ func TestAPostsReasonIsItsFirstLine(t *testing.T) {
 	}
 }
 
-// A post or quiet end made before the app published its session (Codex
-// can start a turn while its session start is still finishing) is refused
-// as any thread tools call then is: the call is not taken, and nothing is
-// written or shown to the person.
+// An output call that comes before its session is published, from a
+// turn the provider starts during its start, is told no turn is open and
+// to call again, and writes nothing. Every other thread tool, and an
+// output call of a session that is not a posts session, still reads that
+// the session is no longer active.
 func TestAPostBeforeTheSessionIsPublishedIsRefused(t *testing.T) {
 	t.Parallel()
 	app, _, _ := newMCPTestApp(t)
 	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
 	thread, _, endpoint := postsToolsThread(t, app)
-	app.sessionManager().put(thread.ID, session{Token: "the-previous-session", Provider: string(provider.Claude)})
-	for _, name := range threadtools.PostsToolNames {
-		if refused, text := postsToolCall(t, endpoint, name, map[string]any{"text": "early"}, claudeCallMeta("toolu_main")); !refused || !strings.HasPrefix(text, "[thread_session_inactive]") {
-			t.Fatalf("%s before the session was published: refused %v, %s", name, refused, text)
+	const inactive = "[thread_session_inactive] The agent session is no longer active. Resume the conversation before using thread tools."
+	// The registry holds no session of the thread at all, and then the
+	// session the new one replaces.
+	for _, held := range []string{"", "the-previous-session"} {
+		if held == "" {
+			app.sessionManager().take(thread.ID)
+		} else {
+			app.sessionManager().put(thread.ID, session{Token: held, Provider: string(provider.Claude)})
 		}
+		for name, want := range map[string]string{
+			threadtools.ToolPost:  "[post_refused] Nothing was posted: no turn of yours is open right now. If you are in a turn, call this again.",
+			threadtools.ToolQuiet: "[post_refused] The turn was not ended: no turn of yours is open right now. If you are in a turn, call this again.",
+			"thread_status":       inactive,
+		} {
+			if refused, text := postsToolCall(t, endpoint, name, map[string]any{"text": "early"}, claudeCallMeta("toolu_main")); !refused || text != want {
+				t.Fatalf("%s before the session was published (registry holds %q): refused %v, %s", name, held, refused, text)
+			}
+		}
+	}
+	plain, token := remoteMCPThread(t, app, string(provider.Claude))
+	servers, err := app.threadMCPServer().RegisterThread(plain.ID, token, threadMCPAccess{ThreadID: plain.ID, SessionToken: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(plain.ID, session{Token: "the-previous-session", Provider: string(provider.Claude)})
+	if refused, text := postsToolCall(t, servers[threadMCPName].(map[string]any)["url"].(string), threadtools.ToolPost, map[string]any{"text": "early"}, nil); !refused || text != inactive {
+		t.Fatalf("an ordinary session's thread_post before it was published: refused %v, %s", refused, text)
 	}
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {
@@ -520,7 +554,10 @@ func TestAPostsRegistrationKeepsTheSessionsRoute(t *testing.T) {
 }
 
 // A posts turn's deferred soft close reaches no turn observer: the turn
-// has not ended. Its result does, once.
+// has not ended. Its result does, once. The end-only work the request
+// observer schedules waits for it: a held answered read whose turn row
+// already reads completed is not stamped, and an echo whose confirmation
+// is owed is not written again, until the result.
 func TestADeferredSoftCloseReachesNoTurnObserver(t *testing.T) {
 	t.Parallel()
 	app, _ := setupE2EApp(t)
@@ -552,10 +589,140 @@ func TestADeferredSoftCloseReachesNoTurnObserver(t *testing.T) {
 		return ends
 	}
 	send([]provider.ProviderEvent{{Kind: provider.EventTurnStart, TurnIndex: 0}})
+	turn, found, err := app.store.GetTurnByThreadIndex(thread.ID, 0)
+	if err != nil || !found {
+		t.Fatalf("turn 0: %v, %v", found, err)
+	}
+	if err := app.store.UpdateTurnCompleted(turn.TurnID, time.Now().UnixMilli()+60_000, "end_turn", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	app.installThreadRequestObserver()
+	app.holdAnsweredRead(thread.ID, 0)
+	// A wake's confirmation whose request is gone: writing it again finds
+	// nothing to confirm, which settles it.
+	owedEcho := threadWakeSendID("request-gone")
+	app.threadRequests.mu.Lock()
+	app.threadRequests.echoes = map[string]ownedEcho{owedEcho: {threadID: thread.ID}}
+	app.threadRequests.mu.Unlock()
+	readAt := func() int64 {
+		t.Helper()
+		app.threadRequestsWG.Wait()
+		row, err := app.store.GetThread(thread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *row.LastReadAt
+	}
+	before := readAt()
 	if n := send(claudeWireFrames(t, thread.ID, softCloseLine)); n != 0 {
 		t.Fatalf("observers saw %d turn ends at the deferred soft close", n)
 	}
+	if got := readAt(); got != before || !app.echoed(owedEcho) {
+		t.Fatalf("at the deferred soft close: read marker %d (was %d), owed echo kept %v; want neither touched", got, before, app.echoed(owedEcho))
+	}
 	if n := send(claudeWireFrames(t, thread.ID, mockClaudeResultLine)); n != 1 {
 		t.Fatalf("observers saw %d turn ends at the result, want 1", n)
+	}
+	if got := readAt(); got == before || app.echoed(owedEcho) {
+		t.Fatalf("at the result: read marker %d (was %d), owed echo kept %v; want the held read stamped and the echo written", got, before, app.echoed(owedEcho))
+	}
+}
+
+// A Codex or agy posts session's output calls are placed by what their
+// _meta says against the session's own stream: the conversation its init
+// named, and on Codex the turn its start named. A child's call, a call
+// from another conversation or turn, and one that says nothing are
+// refused; the main agent's post is taken.
+func TestCodexAndAgyOutputCallsArePlacedByTheirMeta(t *testing.T) {
+	t.Parallel()
+	notMain := "Only the main assistant can post or end the turn quiet. Report this to the assistant instead."
+	noCaller := "Nothing was posted: this call does not say who made it, so it cannot be accepted. The user has been told."
+	codexMeta := func(thread, turn, parent string) map[string]any {
+		turnMeta := map[string]any{"turn_id": turn}
+		if parent != "" {
+			turnMeta["parent_thread_id"] = parent
+		}
+		return map[string]any{"threadId": thread, "x-codex-turn-metadata": turnMeta}
+	}
+	agyMeta := func(conversation, parent string) map[string]any {
+		meta := map[string]any{"antigravity.google/conversation_id": conversation}
+		if parent != "" {
+			meta["antigravity.google/parent_conversation_id"] = parent
+		}
+		return meta
+	}
+	for _, tc := range []struct {
+		provider string
+		caller   func(json.RawMessage) (provider.ToolCaller, error)
+		main     map[string]any
+		refused  map[string]map[string]any
+	}{
+		{provider: string(provider.Codex), caller: codex.MCPToolCaller, main: codexMeta("root", "turn-1", ""), refused: map[string]map[string]any{
+			"a child's call":                      codexMeta("child", "turn-c", "root"),
+			"a call naming the root and a parent": codexMeta("root", "turn-1", "root"),
+			"another conversation":                codexMeta("other", "turn-1", ""),
+			"another turn":                        codexMeta("root", "turn-0", ""),
+			"a call that names no thread":         {"x-codex-turn-metadata": map[string]any{"turn_id": "turn-1"}},
+			"a call with no metadata at all":      nil,
+		}},
+		{provider: string(provider.Agy), caller: agy.MCPToolCaller, main: agyMeta("root", ""), refused: map[string]map[string]any{
+			"a child's call":                    agyMeta("child", "root"),
+			"another conversation":              agyMeta("other", ""),
+			"a call that names no conversation": {"antigravity.google/parent_conversation_id": "root"},
+			"a call with no metadata at all":    nil,
+		}},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			t.Parallel()
+			app, _, _ := newMCPTestApp(t)
+			t.Cleanup(func() { _ = app.threadMCPServer().Close() })
+			thread, token := remoteMCPThread(t, app, tc.provider)
+			app.sessionManager().put(thread.ID, session{Token: token, Provider: tc.provider, ToolCaller: tc.caller})
+			servers, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token, Posts: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			endpoint := servers[threadMCPName].(map[string]any)["url"].(string)
+			router := triage.NewRouter(app.triageRouterConfig(app.store))
+			app.setTriageRouter(router)
+			router.MarkThreadActive(thread.ID, token)
+			router.AdmitPostsSession(thread.ID, token)
+			info, err := json.Marshal(provider.SessionInfo{SessionID: "root"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, evt := range []provider.ProviderEvent{
+				{Kind: provider.EventInit, Meta: info},
+				{Kind: provider.EventTurnStart, TurnIndex: 1, TurnID: "turn-1"},
+			} {
+				evt.ThreadID, evt.SessionToken, evt.Timestamp = thread.ID, token, time.Now()
+				if err := router.Handle(evt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, meta := range tc.refused {
+				want := notMain
+				if _, err := tc.caller(json.RawMessage(mustJSON(t, meta))); errors.Is(err, provider.ErrNoToolCaller) {
+					want = noCaller
+				}
+				for _, tool := range threadtools.PostsToolNames {
+					args := map[string]any{"text": "x"}
+					if tool == threadtools.ToolQuiet {
+						args = map[string]any{}
+						want = strings.Replace(want, "Nothing was posted", "The turn was not ended", 1)
+					}
+					refused, text := postsToolCall(t, endpoint, tool, args, meta)
+					if !refused || text != "["+postRefusedCode+"] "+want {
+						t.Errorf("%s by %s: refused %v, %s; want %s", tool, name, refused, text, want)
+					}
+				}
+			}
+			if refused, text := postsToolCall(t, endpoint, threadtools.ToolPost, map[string]any{"text": "Done."}, tc.main); refused || text != `{"posted":true}` {
+				t.Fatalf("the main agent's post: refused %v, %s", refused, text)
+			}
+			if posts := postsOf(t, app, thread.ID); len(posts) != 1 || posts[0].Summary != "Done." {
+				t.Fatalf("posts %+v, want the main agent's only", posts)
+			}
+		})
 	}
 }

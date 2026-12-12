@@ -283,6 +283,29 @@ func (s *Store) TurnHasItems(threadID string, turnIndex int) (bool, error) {
 	return found, nil
 }
 
+// TurnInPosts reports whether turnIndex of threadID is a posts turn by
+// its rows: a top-level row of it, the thread's own or one a pointer fork
+// shows, stands in posts (PostsTurn or PostsPost). It is the mode of a
+// turn whose process is gone, for a row written into it then. Imported
+// history reads PostsNone, so an imported turn is never one.
+func (s *Store) TurnInPosts(threadID string, turnIndex int) (bool, error) {
+	selection, err := timelineIDSelection(s.reader(), threadID, timelineSelection{
+		Where:    mainTimelineFilterFor("items.") + ` AND ` + armPostsByRowID + ` <> ` + strconv.Itoa(PostsNone),
+		Turn:     boundInt,
+		TurnArgs: []any{turnIndex},
+		OrderBy:  "turn_index DESC, item_index DESC",
+		Limit:    1,
+	})
+	if err != nil {
+		return false, err
+	}
+	var found bool
+	if err := s.reader().QueryRow(`SELECT EXISTS (`+selection.sql+`)`, selection.args...).Scan(&found); err != nil {
+		return false, fmt.Errorf("store: read whether turn %s/%d is a posts turn: %w", threadID, turnIndex, err)
+	}
+	return found, nil
+}
+
 // ListTurnItems returns turnIndex's logical rows in timeline order.
 func (s *Store) ListTurnItems(threadID string, turnIndex int) ([]Item, error) {
 	selection, err := turnIDSelection(s.reader(), threadID, turnIndex)

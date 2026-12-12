@@ -291,17 +291,32 @@ func TestInstructionsFitClaudesMCPDescriptionCap(t *testing.T) {
 	withProfiles := pairedShape()
 	withProfiles.Spawn = SpawnShape{Level: 1, Limit: 2, Providers: []string{"claude", "codex", "agy"},
 		Profiles: []string{"Astra", "Fable", "Sol", "Opus", "Sonnet", "Terra", "Haiku", "Luna", "Neon"}}
-	for _, shape := range []Shape{soloShape(), pairedShape(), withProfiles} {
+	posts := withProfiles
+	posts.Posts = true
+	sawPosts := false
+	for _, shape := range []Shape{soloShape(), pairedShape(), withProfiles, posts} {
 		text := New(newFakeApp("laptop")).Instructions(shape)
 		t.Logf("paired=%v: guide is %d characters", shape.Paired(), jsLength(text))
 		if n := jsLength(text); n > limit {
 			t.Errorf("paired=%v: the guide is %d characters, over the %d Claude sessions are given", shape.Paired(), n, limit)
 		}
+		var measured []string
 		for _, tool := range New(newFakeApp("laptop")).Tools(shape) {
+			name, _ := tool["name"].(string)
+			measured = append(measured, name)
 			description, _ := tool["description"].(string)
 			if n := jsLength(description); n > limit {
 				t.Errorf("paired=%v: %s's description is %d characters, over %d", shape.Paired(), tool["name"], n, limit)
 			}
 		}
+		if shape.Posts {
+			sawPosts = true
+			if !slices.Contains(measured, ToolPost) || !slices.Contains(measured, ToolQuiet) {
+				t.Errorf("the posts shape measured %q, want %s and %s among them", measured, ToolPost, ToolQuiet)
+			}
+		}
+	}
+	if !sawPosts {
+		t.Error("no posts shape was measured")
 	}
 }

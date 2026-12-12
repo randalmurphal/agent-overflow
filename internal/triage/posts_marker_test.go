@@ -321,3 +321,101 @@ func TestPostsTurnRowMadeAChildLeavesTheTurn(t *testing.T) {
 	}
 	assertPosts(t, st, "toolu_agent", store.PostsTurn)
 }
+
+// TestARowWrittenWithNoLiveProcessTakesItsTurnsMode: a row written into a
+// posts turn after its process is gone, by the boot's sweep or by a
+// session's end after its cleanup, reads the turn's mode from its rows
+// (store.TurnInPosts). A live process's own turns are the whole answer for
+// it: a live ordinary session writes an ordinary row into the same turn.
+func TestARowWrittenWithNoLiveProcessTakesItsTurnsMode(t *testing.T) {
+	launch := func(t *testing.T) (*Router, *store.Store) {
+		t.Helper()
+		r, st, _ := postsDeferralThread(t, "s", true)
+		handleToolStart(t, r, "t1", "bg-top", "Bash", map[string]any{
+			"toolName": "Bash", "is_background": true, "input": map[string]any{"command": "sleep 999"},
+		})
+		if row := mustItem(t, st, "t1", "bg-top"); row.Posts != store.PostsTurn {
+			t.Fatalf("the launch's posts = %d, want it in the posts turn", row.Posts)
+		}
+		return r, st
+	}
+	completion := func(t *testing.T, st *store.Store) store.Item {
+		t.Helper()
+		dones := findItemsByKind(t, st, "t1", itemKindBackgroundDone)
+		if len(dones) != 1 {
+			t.Fatalf("completions = %+v, want one", dones)
+		}
+		return dones[0]
+	}
+	cases := map[string]struct {
+		settle func(t *testing.T, r *Router, st *store.Store)
+		want   int
+	}{
+		"the boot's sweep": {settle: func(t *testing.T, _ *Router, st *store.Store) {
+			boot, _, _ := newTestRouterWith(t, st, RouterConfig{})
+			if _, err := boot.RecoverOrphanedBackgroundTasks(); err != nil {
+				t.Fatal(err)
+			}
+		}, want: store.PostsTurn},
+		"a session's end after its cleanup": {settle: func(t *testing.T, r *Router, _ *store.Store) {
+			r.CleanupThread("t1")
+			if _, err := r.SettleBackgroundLaunchesForSessionEnd("t1"); err != nil {
+				t.Fatal(err)
+			}
+		}, want: store.PostsTurn},
+		"a live ordinary session": {settle: func(t *testing.T, r *Router, _ *store.Store) {
+			r.MarkThreadActive("t1", "plain")
+			if _, err := r.SettleBackgroundLaunchesForSessionEnd("t1"); err != nil {
+				t.Fatal(err)
+			}
+		}, want: store.PostsNone},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, st := launch(t)
+			tc.settle(t, r, st)
+			if got := completion(t, st); got.Posts != tc.want || got.TurnIndex != 0 {
+				t.Fatalf("completion posts %d in turn %d, want %d in turn 0", got.Posts, got.TurnIndex, tc.want)
+			}
+		})
+	}
+}
+
+// readRuns counts the read pool's statement runs, so a test can tell
+// whether a step read the store.
+func readRuns(st *store.Store) uint64 {
+	reader := st.PoolStats().Reader
+	return reader.StatementHits + reader.StatementMisses
+}
+
+// A turn whose only row is the user row its start raised is in posts once
+// its process is gone, and a live process answers from its own turns
+// without reading the store, though the store would say otherwise.
+func TestAPostsTurnsModeIsReadFromTheStoreOnlyWithNoLiveProcess(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	if err := st.InsertItem(store.Item{ID: "ask", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user",
+		Summary: "fix it", Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	startTurnOf(t, r, "t1", "posts", 1)
+	if row := mustItem(t, st, "t1", "ask"); row.Posts != store.PostsTurn {
+		t.Fatalf("the user row's posts = %d, want it raised", row.Posts)
+	}
+
+	r.CleanupThread("t1")
+	if !r.isPostsTurn("t1", 1) {
+		t.Fatal("a turn holding only its raised user row read as ordinary with no process")
+	}
+
+	r.MarkThreadActive("t1", "plain")
+	before := readRuns(st)
+	if r.isPostsTurn("t1", 1) {
+		t.Fatal("a live ordinary process took the mode of the turn's rows")
+	}
+	if ran := readRuns(st) - before; ran != 0 {
+		t.Fatalf("a live process read the store %d times for its turn's mode", ran)
+	}
+}

@@ -191,7 +191,7 @@ func TestAQuietLaterRoundLeavesAnUnreadPostUnread(t *testing.T) {
 			r, st, emissions := postsDeferralThread(t, "s", true)
 			ctx := t.Context()
 			start := time.Now().UnixMilli()
-			if _, _, err := st.MarkThreadReadThrough(ctx, "t1", start); err != nil {
+			if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, start); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Handle(outputToolStart("t1", "s", "toolu_main", "thread_post", "")); err != nil {
@@ -208,7 +208,7 @@ func TestAQuietLaterRoundLeavesAnUnreadPostUnread(t *testing.T) {
 				t.Fatal("the round that showed the post was quiet")
 			}
 			if readBetween {
-				if _, _, err := st.MarkThreadReadThrough(ctx, "t1", first.UnixMilli()); err != nil {
+				if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, first.UnixMilli()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -410,7 +410,7 @@ func TestAQuietLaterRoundLeavesAReplacedTurnsUnreadPostUnread(t *testing.T) {
 	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
 	// The person reads the thread after the replaced turn's row ended and
 	// before the round reports its post.
-	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+5_000); err != nil {
+	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", 0, start+5_000); err != nil {
 		t.Fatal(err)
 	}
 	quietAs(t, r, "toolu_after")
@@ -461,7 +461,7 @@ func TestASplitThatShowsNothingKeepsAReadThreadRead(t *testing.T) {
 				start := time.Now().UnixMilli()
 				readThrough := func(at int64) {
 					t.Helper()
-					if _, _, err := st.MarkThreadReadThrough(ctx, "t1", at); err != nil {
+					if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, at); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -517,7 +517,7 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 	r, st, emissions := postsDeferralThread(t, "s", true)
 	ctx := t.Context()
 	start := time.Now().UnixMilli()
-	if _, _, err := st.MarkThreadReadThrough(ctx, "t1", start); err != nil {
+	if _, _, err := st.MarkThreadReadThrough(ctx, "t1", 0, start); err != nil {
 		t.Fatal(err)
 	}
 	endTurn := func(at int64) {
@@ -571,7 +571,7 @@ func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
 	start := time.Now().UnixMilli()
 	postAs(t, r, "toolu_0", "Done: PR ready.")
 	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
-	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+2_000); err != nil {
+	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", 0, start+2_000); err != nil {
 		t.Fatal(err)
 	}
 	postAs(t, r, "toolu_1", "And the docs.")
@@ -593,5 +593,55 @@ func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
 	}
 	if got := readAt(mustThread(t, st)); got != before {
 		t.Fatalf("read marker %d, want it left at %d: turn 0's post is still unread", got, before)
+	}
+}
+
+// A round whose end write is refused reports nothing of the turns it ran
+// on from either: a replaced turn's post stays unreported, as the
+// round's own does.
+func TestARefusedRoundEndLeavesItsReplacedTurnsPostUnreported(t *testing.T) {
+	for name, refuse := range map[string]bool{"end refused": true, "end written": false} {
+		t.Run(name, func(t *testing.T) {
+			r, _, raw, _, _ := newUnsavedRowRouter(t)
+			r.MarkThreadActive("t1", "s")
+			r.AdmitPostsSession("t1", "s")
+			startTurnOf(t, r, "t1", "s", 0)
+			postAs(t, r, "toolu_before", "Done: PR ready.")
+			r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+			if refuse {
+				refuseTurnEnds(t, raw, "database or disk is full")
+			}
+			_ = r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s", TurnComplete: ordinaryEnd(), Timestamp: time.Now()})
+			want := 1
+			if refuse {
+				want = 0
+			}
+			if got := postsTurnState(r, 0).reported; got != want {
+				t.Fatalf("the replaced turn's reported posts = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// A turn-end check that reaches the router before the queued echo that
+// splits its invocation (a stalled worker's lag) lands on the replaced
+// turn. It still covers the invocation: the successor that ends with
+// neither a post nor a quiet end is flagged, and the session is not
+// warned that the check never arrived.
+func TestACheckThatLandsOnTheReplacedTurnLeavesTheSuccessorFlagged(t *testing.T) {
+	r, st, emissions := postsDeferralThread(t, "s", true)
+	postAs(t, r, "toolu_before", "Done: PR ready.")
+	if r.DecideTurnEnd("t1", "s", nil) {
+		t.Fatal("reminded a turn that posted")
+	}
+	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+	endTurnOf(t, r, "t1", "s", ordinaryEnd())
+
+	attention := attentionOf(t, st)
+	if attention == nil || attention.Reason != UnpostedTurnReason || !lastCompletion(t, emissions).Flagged {
+		t.Fatalf("the successor's unposted end was not flagged: %+v", attention)
+	}
+	if warnings := turnEndCheckWarnings(t, st, "t1"); len(warnings) != 0 {
+		t.Fatalf("a check that arrived was reported missing: %+v", warnings)
 	}
 }

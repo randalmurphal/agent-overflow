@@ -282,13 +282,16 @@ text, each clipped only when it alone outgrows the page. Consecutive
 rows of one turn whose bodies the read leaves out fold into one
 parenthesized line that counts the tool calls by name, the thinking
 blocks and any other rows, and states the bytes left out; a busy turn
-costs a line per run, not a line per call. `include` is a list from
-`tool_calls`, `thinking`, `tool_outputs`, `diffs`, `subagents`, `all`:
-`tool_calls` lists each call on its own line with its item id, its
-summary (the command or target it named) and its size; the others add
-the assistant's thinking (from `payloads.data`), tool outputs under
-their call line, diffs and subagent runs, up to everything stored for
-the thread. With `to_file`, included items are written whole, never
+costs a line per run, not a line per call. In a posts turn a post is
+assistant text, and the assistant's other text is an `activity_text`
+row, which folds like thinking: the person sees it only in the turn's
+collapsed activity. `include` is a list from `tool_calls`, `thinking`,
+`tool_outputs`, `diffs`, `subagents`, `activity`, `all`: `tool_calls`
+lists each call on its own line with its item id, its summary (the
+command or target it named) and its size; the others add the
+assistant's thinking (from `payloads.data`), tool outputs under their
+call line, diffs, subagent runs and activity text, up to everything
+stored for the thread. With `to_file`, included items are written whole, never
 clipped, and every other row is listed with its item id and size. A
 single included item that is itself large (a long tool output, a big
 diff) is shown clipped to a quarter of the page with its size and a

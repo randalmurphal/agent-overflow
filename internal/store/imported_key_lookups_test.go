@@ -297,6 +297,11 @@ func keyedLookups(th string) []keyedLookup {
 		{name: ownPayloadsLookup, run: func(t *testing.T, s *Store) {
 			must[[]Item](t, "summary-only diffs")(s.ListTurnSummaryOnlyDiffItems(th, 1))
 		}},
+		{name: "TurnInPosts", turn: true, run: func(t *testing.T, s *Store) {
+			if _, err := s.TurnInPosts(th, 1); err != nil {
+				t.Errorf("posts turn: %v", err)
+			}
+		}},
 		{name: "ListTurnItems", turn: true, run: func(t *testing.T, s *Store) {
 			must[[]Item](t, "list for turn")(s.ListTurnItems(th, 1))
 		}},

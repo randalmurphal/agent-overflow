@@ -19,6 +19,7 @@ import (
 
 	"agent-overflow/internal/codexmodels"
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
@@ -865,5 +866,84 @@ func requirePostsRegistration(t *testing.T, a *App, threadID, meta string, want 
 	}
 	if got, err := live.ToolCaller(json.RawMessage(meta)); err != nil || got != want {
 		t.Fatalf("caller %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// A check whose thread's worker stalls past the drain bound answers 503:
+// the hook lets the turn end, unreminded, and the router counted nothing
+// for it, so the turn it ends is the one the flag covers
+// (triage TestACheckThatLandsOnTheReplacedTurnLeavesTheSuccessorFlagged).
+func TestACheckWhoseWorkerStallsLetsTheTurnEndUnreminded(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	f.app.providerEvents.drainStall = 100 * time.Millisecond
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	grant := grantOf(t, f.app, target.ID, stopCommand(t, startHeldTurn(t, f.app, target, argv)))
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) { <-release })
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, threadmcp.HooksPath+grant.id,
+		strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"working"}`))
+	req.Header.Set(postshook.SecretHeader, grant.secret)
+	recorder := httptest.NewRecorder()
+	f.app.serveTurnEnd(recorder, req)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a stalled worker's check answered %d %q, want 503", recorder.Code, recorder.Body.String())
+	}
+	unblock()
+	waitProviderEvents(t, f.app, target.ID)
+	if !f.app.triageRouter().DecideTurnEnd(target.ID, grant.session.token, nil) {
+		t.Fatal("the stalled check spent the turn's one reminder")
+	}
+}
+
+// The person's Stop, through the app's interrupt, tells the posts turn it
+// cuts that it was stopped, so its check lets it end; a Stop whose
+// interrupt fails withdraws that, and the turn runs on to its reminder.
+func TestAStopThroughTheInterruptDecidesThePostsTurnsCheck(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]bool{"delivered": false, "failed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			f.app.postsSessionsOn = true
+			argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+			target, _ := f.assistantTarget(t, "Reviewer.")
+			startHeldTurn(t, f.app, target, argv)
+			live, ok := f.app.sessionManager().get(target.ID)
+			if !ok {
+				t.Fatal("no live session")
+			}
+			// A CLI that acks the interrupt, wired to no router, so the
+			// held turn stays open in the router for the check.
+			acker, err := claude.NewSession(context.Background(), target.ID,
+				claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")), WorkDir: t.TempDir()},
+				func(provider.ProviderEvent) {})
+			if err != nil {
+				t.Fatalf("NewSession: %v", err)
+			}
+			t.Cleanup(func() { closeSessionChecked(t, acker) })
+			if fails {
+				closeSessionChecked(t, acker)
+			}
+			held := live.Claude
+			live.Claude = acker
+			f.app.sessionManager().put(target.ID, live)
+			t.Cleanup(func() { closeSessionChecked(t, held) })
+
+			err = f.app.InterruptTurn(target.ID, nil)
+			if (err != nil) != fails {
+				t.Fatalf("InterruptTurn: %v", err)
+			}
+			if reminded := f.app.triageRouter().DecideTurnEnd(target.ID, live.Token, nil); reminded != fails {
+				t.Fatalf("the check reminded %v, want %v", reminded, fails)
+			}
+		})
 	}
 }

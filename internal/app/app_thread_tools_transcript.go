@@ -376,6 +376,11 @@ func threadToolsItemKind(row store.Item) (kind, role string) {
 	case "user_text":
 		return "user_text", "user"
 	case "assistant_text":
+		// A posts turn's text that is not a post is what the person sees
+		// folded in the turn's activity (store.PostsTurn).
+		if row.Posts == store.PostsTurn {
+			return "activity_text", "activity"
+		}
 		return "assistant_text", "assistant"
 	case "thinking", "compaction_reasoning":
 		return "thinking", "assistant"

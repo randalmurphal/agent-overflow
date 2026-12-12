@@ -31,20 +31,23 @@ type renderedPage struct {
 	edge int64
 	done bool
 	// folded and listed say whether the page holds a folded run or a
-	// bodiless tool line, so the result explains them once.
-	folded bool
-	listed bool
+	// bodiless tool line, so the result explains them once, and
+	// foldedActivity whether a run holds an activity_text.
+	folded         bool
+	foldedActivity bool
+	listed         bool
 }
 
 // entry is one rendered line group and the positions it covers.
 type entry struct {
-	turn   string
-	text   string
-	oldest int64
-	newest int64
-	items  int
-	folded bool
-	listed bool
+	turn           string
+	text           string
+	oldest         int64
+	newest         int64
+	items          int
+	folded         bool
+	foldedActivity bool
+	listed         bool
 }
 
 // renderWindow walks the window in batches and renders until the budget is
@@ -146,6 +149,7 @@ func (p *pageBuilder) add(e entry) bool {
 	}
 	p.page.items += e.items
 	p.page.folded = p.page.folded || e.folded
+	p.page.foldedActivity = p.page.foldedActivity || e.foldedActivity
 	p.page.listed = p.page.listed || e.listed
 	if p.back {
 		// finish writes the headers once the page's order is known.
@@ -263,6 +267,7 @@ type foldedRun struct {
 	items          int
 	calls          int
 	thinking       int
+	activity       int
 	other          int
 	bytes          int64
 	names          map[string]int
@@ -291,6 +296,8 @@ func (r *foldedRun) add(item Item) {
 		r.names[name]++
 	case item.Kind == "thinking":
 		r.thinking++
+	case item.Kind == "activity_text":
+		r.activity++
 	default:
 		r.other++
 	}
@@ -327,6 +334,9 @@ func (r *foldedRun) entry() entry {
 	if r.thinking > 0 {
 		parts = append(parts, fmt.Sprintf("%d thinking", r.thinking))
 	}
+	if r.activity > 0 {
+		parts = append(parts, plural(r.activity, "activity text", "activity texts"))
+	}
 	if r.other > 0 {
 		parts = append(parts, plural(r.other, "other row", "other rows"))
 	}
@@ -334,12 +344,13 @@ func (r *foldedRun) entry() entry {
 		parts = append(parts, humanBytes(r.bytes)+" not shown")
 	}
 	return entry{
-		turn:   r.turn,
-		text:   "(" + strings.Join(parts, "; ") + ")",
-		oldest: r.oldest,
-		newest: r.newest,
-		items:  r.items,
-		folded: true,
+		turn:           r.turn,
+		text:           "(" + strings.Join(parts, "; ") + ")",
+		oldest:         r.oldest,
+		newest:         r.newest,
+		items:          r.items,
+		folded:         true,
+		foldedActivity: r.activity > 0,
 	}
 }
 

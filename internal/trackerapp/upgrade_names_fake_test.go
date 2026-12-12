@@ -80,6 +80,9 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v188 indexes the posts by items.posts, which v187 adds.
+		s.sqlOnStore(t, `DROP INDEX idx_items_posts_post`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 188`)
 		// v187 adds items.posts and reinstalls the two item triggers that
 		// name it; stand-ins of the same names keep its drops valid on
 		// the reopen.

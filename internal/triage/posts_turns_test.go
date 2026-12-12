@@ -351,7 +351,8 @@ func ordinaryEnd() *provider.WireTurnCompleteMeta {
 // reaching the router warns, once per session registration: a later missed
 // turn of the same session adds nothing, a new registration warns again.
 // The warning names no cause, and its row is a top-level notification of
-// the turn that missed the check.
+// the turn that missed the check. The same end flags the unposted turn: the
+// warning says so, and the two come together.
 func TestAPostsTurnEndedWithoutItsCheckWarnsOncePerRegistration(t *testing.T) {
 	r, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -361,8 +362,9 @@ func TestAPostsTurnEndedWithoutItsCheckWarnsOncePerRegistration(t *testing.T) {
 	startTurnOf(t, r, "t1", "posts", 1)
 	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
 	warnings := turnEndCheckWarnings(t, st, "t1")
-	if len(warnings) != 1 {
-		t.Fatalf("warnings = %d, want 1", len(warnings))
+	attention := attentionOf(t, st)
+	if flagged := attention != nil && attention.Reason == UnpostedTurnReason; len(warnings) != 1 || !flagged {
+		t.Fatalf("warnings = %d, attention %+v; want the warning and the flag together", len(warnings), attention)
 	}
 	want := "Agent Overflow did not receive the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged."
 	if w := warnings[0]; w.Summary != want || w.TurnIndex != 1 || w.ParentID != "" {
