@@ -28,9 +28,28 @@ function mergePendingRequests<T extends { requestId: string }>(
   return merged;
 }
 
+/**
+ * The item ids the pending prompts name: each prompt's tool use, and the
+ * launch of the subagent that asked (`parentToolUseId`), whose agent is
+ * blocked on the answer. Item ids of tool rows are their tool use ids.
+ */
+function promptedItemIdsOf(
+  approvals: readonly ApprovalRequest[],
+  userInputs: readonly UserInputRequest[],
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const request of [...approvals, ...userInputs]) {
+    if (request.toolUseId) ids.add(request.toolUseId);
+    if (request.parentToolUseId) ids.add(request.parentToolUseId);
+  }
+  return ids;
+}
+
 export interface ThreadPendingInteractiveState {
   readonly approvals: ApprovalRequest[];
   readonly userInputs: UserInputRequest[];
+  /** What the pending prompts name (`promptedItemIdsOf`); a new set only when they change. */
+  readonly promptedItemIds: ReadonlySet<string>;
   clear(): void;
   beginSnapshot(): (snapshot: PendingInteractiveRequests | null | undefined) => PendingInteractiveRequests;
   addApproval(approval: ApprovalRequest): void;
@@ -42,6 +61,7 @@ export interface ThreadPendingInteractiveState {
 export function createThreadPendingInteractiveState(): ThreadPendingInteractiveState {
   let approvals: ApprovalRequest[] = $state.raw([]);
   let userInputs: UserInputRequest[] = $state.raw([]);
+  const promptedItemIds = $derived(promptedItemIdsOf(approvals, userInputs));
   const resolvedApprovalIds = new Set<string>();
   const resolvedUserInputIds = new Set<string>();
 
@@ -92,6 +112,7 @@ export function createThreadPendingInteractiveState(): ThreadPendingInteractiveS
   return {
     get approvals() { return approvals; },
     get userInputs() { return userInputs; },
+    get promptedItemIds() { return promptedItemIds; },
     clear,
     beginSnapshot,
     addApproval,

@@ -96,7 +96,7 @@ export function pass(
   );
   const out = resolved.map((run, index) => ({
     ...run,
-    collapsed: runs.collapsedFor(run.runId, index === tailIndex),
+    collapsed: runs.collapsedFor(run.runId, index === tailIndex, { marked: false, prompted: false }),
   }));
   runs.endPass();
   return out;

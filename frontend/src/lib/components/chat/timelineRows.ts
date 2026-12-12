@@ -5,6 +5,7 @@ import {
   type TimelineNode,
 } from '../../utils/subagentGrouping';
 import { isCommandAgentResult } from '../../utils/commandAgentResult';
+import { isOutputRow, isPostRow } from '../../utils/postsRows';
 
 export interface TimelineRowDecorationSets {
   toolTextBoundaryIndexes: ReadonlySet<number>;
@@ -13,10 +14,23 @@ export interface TimelineRowDecorationSets {
 }
 
 /**
- * A response divider goes on assistant prose directly below an activity run,
+ * A row that answers the person: the assistant's output (`isOutputRow`,
+ * which leaves out a posts turn's folded prose and question cards) or a
+ * command agent's result.
+ */
+function isResponseRow(item: Item): boolean {
+  return isOutputRow(item) || isCommandAgentResult(item);
+}
+
+/**
+ * A response divider goes on a response directly below an activity run,
  * whatever turn the run belongs to: a turn the provider starts (a
  * background-task wake) has no user row, and the completion that woke it
  * stays in the previous turn. Only the pill reads turns.
+ *
+ * A posts turn's last post carries the divider and its pill wherever it
+ * sits: posts can follow one another, and the turn's answer is its last
+ * post, not the first one after the run.
  *
  * Turn identity is an INPUT, not `item.turnIndex` read in place: the
  * surface decides what a "turn" is (`ThreadPane.timelineTurns`). The chat
@@ -51,12 +65,13 @@ export function timelineRowDecorations(
       toolTextBoundaryIndexes.add(index);
     }
 
-    const responseDivider = node.kind === 'leaf'
-      && (node.item.kind === 'assistant_text' || isCommandAgentResult(node.item))
-      && nodes[index - 1]?.kind === 'activity_run';
+    if (node.kind !== 'leaf' || !isResponseRow(node.item)) continue;
+    const final = finalResponseIds.has(node.item.id);
+    const responseDivider = nodes[index - 1]?.kind === 'activity_run'
+      || (final && isPostRow(node.item));
     if (responseDivider) {
       responseDividerIndexes.add(index);
-      if (finalResponseIds.has(node.item.id)) {
+      if (final) {
         responsePillIndexes.add(index);
       }
     }
@@ -76,8 +91,7 @@ function finalResponseIdsByTurn(
 ): Set<string> {
   const lastByTurn = new Map<number, string>();
   for (const node of nodes) {
-    if (node.kind !== 'leaf') continue;
-    if (node.item.kind !== 'assistant_text' && !isCommandAgentResult(node.item)) continue;
+    if (node.kind !== 'leaf' || !isResponseRow(node.item)) continue;
     lastByTurn.set(turnKeyOf(node.item), node.item.id);
   }
   if (activeTurnKey !== null) lastByTurn.delete(activeTurnKey);

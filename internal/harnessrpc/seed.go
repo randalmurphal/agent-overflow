@@ -8,6 +8,7 @@
 package harnessrpc
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,9 +128,27 @@ type HarnessSeedItem struct {
 	Summary  string          `json:"summary"`
 	ToolName string          `json:"toolName,omitempty"`
 	Meta     json.RawMessage `json:"meta,omitempty"`
+	// Posts is the row's items.posts (store.Item.Posts): 1 for a row of a
+	// posts turn, 2 for a post. Nothing in a running app writes either
+	// yet, so a fixture of a posts turn sets it here.
+	Posts int `json:"posts,omitempty"`
 	// Payload attaches heavy content loaded on demand (diff bodies,
 	// command output, thinking text).
 	Payload *HarnessSeedPayload `json:"payload,omitempty"`
+	// Images are stored as attachments of the seeded thread, as an upload
+	// stores them, and listed in the row's meta `attachments` in the shape
+	// a generated image's row carries (triage generatedImageMetaForProvider).
+	// The rest of Meta is kept; a Meta that already lists attachments is
+	// refused.
+	Images []HarnessSeedImage `json:"images,omitempty"`
+}
+
+// HarnessSeedImage is one image a seeded row carries.
+type HarnessSeedImage struct {
+	Filename string `json:"filename"`
+	// Data is the image file, base64-encoded. Its type is read from the
+	// bytes; bytes that are not an image are refused.
+	Data string `json:"data"`
 }
 
 // HarnessSeedPayload is the heavy-content sidecar for an item.
@@ -469,7 +488,7 @@ func (h *Harness) seedHistory(threadID string, turns []HarnessSeedTurn) error {
 			// session reference instead of slicing its transcript, and no
 			// seeded fixture could ever reach it.
 			at := base + int64(turnIndex)*time.Minute.Milliseconds()
-			if err := appendSeedTurn(&batch, threadID, turnIndex, at, turn); err != nil {
+			if err := appendSeedTurn(&batch, threadID, turnIndex, at, turn, h.config.Host.ImportSeedAttachment); err != nil {
 				return fmt.Errorf("turn %d (spec %d): %w", turnIndex, i+1, err)
 			}
 			turnIndex++
@@ -486,7 +505,11 @@ func turnRepeat(spec HarnessSeedTurn) int {
 	return 1
 }
 
-func appendSeedTurn(batch *store.ThreadHistoryBatch, threadID string, turnIndex int, at int64, spec HarnessSeedTurn) error {
+// importSeedImage stores one seeded image as an attachment of the thread
+// (Host.ImportSeedAttachment).
+type importSeedImage func(threadID, filename string, data []byte, createdAt int64) (store.Attachment, error)
+
+func appendSeedTurn(batch *store.ThreadHistoryBatch, threadID string, turnIndex int, at int64, spec HarnessSeedTurn, importImage importSeedImage) error {
 	if spec.UserText == "" {
 		return fmt.Errorf("userText must be non-empty")
 	}
@@ -512,7 +535,7 @@ func appendSeedTurn(batch *store.ThreadHistoryBatch, threadID string, turnIndex 
 
 	for ii, itemSpec := range spec.Items {
 		itemAt := at + int64(ii+1)*1000
-		row, err := seedItemRow(threadID, turnIndex, ii+1, itemAt, itemSpec)
+		row, err := seedItemRow(threadID, turnIndex, ii+1, itemAt, itemSpec, importImage)
 		if err != nil {
 			return fmt.Errorf("item %d: %w", ii+1, err)
 		}
@@ -538,9 +561,16 @@ func appendSeedTurn(batch *store.ThreadHistoryBatch, threadID string, turnIndex 
 // which is most of what a bulk seed writes.
 func seedID() string { return uuid.Must(uuid.NewV7()).String() }
 
-func seedItemRow(threadID string, turnIndex, itemIndex int, at int64, spec HarnessSeedItem) (store.HistoryRow, error) {
+func seedItemRow(threadID string, turnIndex, itemIndex int, at int64, spec HarnessSeedItem, importImage importSeedImage) (store.HistoryRow, error) {
 	if spec.Kind == "" {
 		return store.HistoryRow{}, fmt.Errorf("kind must be non-empty")
+	}
+	meta := string(spec.Meta)
+	if len(spec.Images) > 0 {
+		var err error
+		if meta, err = seedImagesMeta(threadID, at, spec, importImage); err != nil {
+			return store.HistoryRow{}, err
+		}
 	}
 	role := spec.Role
 	if role == "" {
@@ -560,7 +590,8 @@ func seedItemRow(threadID string, turnIndex, itemIndex int, at int64, spec Harne
 		Status:    spec.Status,
 		Summary:   spec.Summary,
 		ToolName:  spec.ToolName,
-		Meta:      string(spec.Meta),
+		Meta:      meta,
+		Posts:     spec.Posts,
 		CreatedAt: at,
 		UpdatedAt: at,
 	}
@@ -580,6 +611,53 @@ func seedItemRow(threadID string, turnIndex, itemIndex int, at int64, spec Harne
 	}
 	item.PayloadID = payload.ID
 	return store.HistoryRow{Item: item, Payload: &payload}, nil
+}
+
+// seedImagesMeta stores spec's images as attachments of the thread and
+// returns spec's meta with them listed under `attachments`.
+func seedImagesMeta(threadID string, at int64, spec HarnessSeedItem, importImage importSeedImage) (string, error) {
+	fields := map[string]json.RawMessage{}
+	if len(spec.Meta) > 0 {
+		if err := json.Unmarshal(spec.Meta, &fields); err != nil {
+			return "", fmt.Errorf("meta must be a JSON object to carry images: %w", err)
+		}
+		// A JSON null decodes without error, to a nil map.
+		if fields == nil {
+			return "", fmt.Errorf("meta is null; a row that seeds images takes an object or no meta")
+		}
+	}
+	if _, ok := fields["attachments"]; ok {
+		return "", fmt.Errorf("meta lists attachments and the row seeds images; name them in one place")
+	}
+	listed := make([]map[string]any, 0, len(spec.Images))
+	for i, image := range spec.Images {
+		data, err := base64.StdEncoding.DecodeString(image.Data)
+		if err != nil {
+			return "", fmt.Errorf("image %d (%s): data is not base64: %w", i+1, image.Filename, err)
+		}
+		stored, err := importImage(threadID, image.Filename, data, at)
+		if err != nil {
+			return "", fmt.Errorf("image %d (%s): %w", i+1, image.Filename, err)
+		}
+		listed = append(listed, map[string]any{
+			"id":       stored.ID,
+			"threadId": stored.ThreadID,
+			"filename": stored.Filename,
+			"mimeType": stored.MimeType,
+			"size":     stored.Size,
+			"kind":     "image",
+		})
+	}
+	encoded, err := json.Marshal(listed)
+	if err != nil {
+		return "", fmt.Errorf("encode attachments: %w", err)
+	}
+	fields["attachments"] = encoded
+	merged, err := json.Marshal(fields)
+	if err != nil {
+		return "", fmt.Errorf("encode meta: %w", err)
+	}
+	return string(merged), nil
 }
 
 // seedPadLineLimit bounds one payload's generated filler. A fixture that

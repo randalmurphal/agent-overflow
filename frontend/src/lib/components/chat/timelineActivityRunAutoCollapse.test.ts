@@ -79,7 +79,7 @@ function harness(): Harness {
       });
       self.nodes.forEach((node) => {
         if (node.kind !== 'activity_run') return;
-        node.collapsed = runs.collapsedFor(node.runId, node.live);
+        node.collapsed = runs.collapsedFor(node.runId, node.live, { marked: false, prompted: false });
       });
       runs.endPass();
     },

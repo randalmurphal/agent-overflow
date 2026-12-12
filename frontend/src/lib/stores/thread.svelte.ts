@@ -861,6 +861,9 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     get pendingUserInputs() {
       return pendingInteractiveState.userInputs;
     },
+    get promptedItemIds() {
+      return pendingInteractiveState.promptedItemIds;
+    },
     get contextWindow() {
       return contextWindow;
     },

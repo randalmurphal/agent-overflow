@@ -215,6 +215,7 @@ export function createAgentScopeView(
     get isLocked() { return sourcePane.isLocked; },
     get pendingApprovals() { return sourcePane.pendingApprovals; },
     get pendingUserInputs() { return sourcePane.pendingUserInputs; },
+    get promptedItemIds() { return sourcePane.promptedItemIds; },
     get contextWindow() { return sourcePane.contextWindow; },
     get providerBanner() { return sourcePane.providerBanner; },
     get sessionBanners() { return sourcePane.sessionBanners; },

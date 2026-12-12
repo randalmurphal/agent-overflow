@@ -4,6 +4,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"agent-overflow/internal/attachment"
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/harnessrpc"
@@ -360,6 +362,17 @@ func (h *harnessHost) StartSession(threadID string) error {
 
 func (h *harnessHost) StopSession(threadID string) error {
 	return h.app.StopSession(threadID)
+}
+
+func (h *harnessHost) ImportSeedAttachment(threadID, filename string, data []byte, createdAt int64) (store.Attachment, error) {
+	if h.app.attachments == nil {
+		return store.Attachment{}, fmt.Errorf("attachment store not initialized")
+	}
+	mime, err := attachment.DetectDisplayImageMIME(data)
+	if err != nil {
+		return store.Attachment{}, fmt.Errorf("seed attachment %q: %w", filename, err)
+	}
+	return h.app.attachments.Upload(threadID, filename, mime, int64(len(data)), bytes.NewReader(data), createdAt)
 }
 
 func (h *harnessHost) ListItems(threadID string, inlinePreviews bool) ([]store.Item, error) {

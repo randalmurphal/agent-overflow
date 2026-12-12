@@ -167,6 +167,7 @@ function projectRun(nodes: TimelineNode[], registry: ThreadActivityRuns): Activi
     getItem: () => undefined,
     withheld: [],
     windowReachesTail: true,
+    promptedItemIds: new Set(),
   });
   const node = grouped.find((n): n is ActivityRunNode => n.kind === 'activity_run');
   if (!node) throw new Error('nothing grouped into a run');
