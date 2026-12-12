@@ -24,6 +24,9 @@ func (r *Router) handleContentBlockStart(evt provider.ProviderEvent) error {
 			return err
 		}
 	}
+	// After the resume: a continuation's first block is an output tool
+	// call of the turn it reopens.
+	r.notePostsToolUse(evt)
 	// Park the block's response id and index for the row the first delta
 	// creates (abandoned_blocks.go). Block starts are otherwise preserved
 	// from the provider so stop events can deterministically settle the

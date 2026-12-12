@@ -368,7 +368,7 @@ func TestProcessStateWritersRefuseARetiredSessionsFrame(t *testing.T) {
 			}
 		}, func(r *Router) bool { return r.hasActiveStreamingItem(threadID) }},
 		{"open turn and round", "open turn", func(t *testing.T, r *Router, token string) {
-			if _, err := r.setOpenTurn(threadID, 2, token); err != nil {
+			if _, err := r.setOpenTurn(threadID, 2, token, ""); err != nil {
 				t.Fatal(err)
 			}
 		}, func(r *Router) bool { return r.HasInFlightTurnOrRound(threadID) }},

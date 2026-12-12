@@ -22,6 +22,10 @@ func TestToolCallEnvelopeAllowsMetadataButArgumentsStayStrict(t *testing.T) {
 	if err != nil || call.Name != "test" {
 		t.Fatalf("metadata-bearing call: %+v, %v", call, err)
 	}
+	// The metadata is kept, opaque, for the provider that reads it.
+	if string(call.Meta) != `{"progressToken":3,"callId":"call"}` {
+		t.Fatalf("call metadata = %s", call.Meta)
+	}
 	// The envelope tolerates metadata; the arguments inside it do not.
 	// internal/mcpargs owns that half and tests its refusals.
 	var args struct {

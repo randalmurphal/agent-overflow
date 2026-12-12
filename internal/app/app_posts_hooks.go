@@ -58,6 +58,10 @@ type postsHooks struct {
 type turnEndGrant struct {
 	id, secret, path string
 	reminder         func(reason string) ([]byte, error)
+	// caller reads who ran a check from its input, for a provider whose
+	// input says it (codex.TurnEndCaller); nil when it names no agent
+	// (Claude). An agy grant names the conversation it routes by.
+	caller func(input []byte) (provider.ToolCaller, error)
 	// session is the registration a Claude or Codex grant serves.
 	session turnEndSession
 	// conversations routes an agy process's posts sessions by the id agy
@@ -71,14 +75,17 @@ type turnEndSession struct {
 }
 
 // sessionTurnEndHook issues the turn-end grant of a posts session of a
-// Claude or Codex thread and returns the hook that sends to it.
-func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) ([]byte, error)) (*provider.TurnEndHook, error) {
+// Claude or Codex thread and returns the hook that sends to it. caller
+// reads who ran a check from its input; nil for a provider whose input
+// names no agent.
+func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) ([]byte, error), caller func([]byte) (provider.ToolCaller, error)) (*provider.TurnEndHook, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this executable for the turn-end check: %w", err)
 	}
 	hook, err := a.issueTurnEndGrant(exe, &turnEndGrant{
 		reminder: reminder,
+		caller:   caller,
 		session:  turnEndSession{threadID: threadID, token: token},
 	})
 	if err != nil {
@@ -253,7 +260,7 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	session, err := a.turnEndSessionOf(grant, input)
+	session, caller, err := a.turnEndSessionOf(grant, input)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -273,7 +280,7 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	router := a.triageRouter()
-	if router == nil || !router.DecideTurnEnd(session.threadID, session.token) {
+	if router == nil || !router.DecideTurnEnd(session.threadID, session.token, caller) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -289,25 +296,35 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// turnEndSessionOf is the registration a check under grant is for: the one
-// a Claude or Codex grant serves, or the one an agy grant routes the
-// input's conversation to.
-func (a *App) turnEndSessionOf(grant *turnEndGrant, input []byte) (turnEndSession, error) {
+// turnEndSessionOf is the registration a check under grant is for, and
+// who ran the check when its input says (Router.DecideTurnEnd): the
+// registration a Claude or Codex grant serves, or the one an agy grant
+// routes the input's conversation to. A conversation the grant does not
+// route, a subagent's among them, is refused. An input that does not name
+// its caller is decided as one the main agent did not run.
+func (a *App) turnEndSessionOf(grant *turnEndGrant, input []byte) (turnEndSession, *provider.ToolCaller, error) {
 	if grant.conversations == nil {
-		return grant.session, nil
+		if grant.caller == nil {
+			return grant.session, nil, nil
+		}
+		caller, err := grant.caller(input)
+		if err != nil {
+			log.Printf("posts: the turn-end check of %s does not name its caller: %v", grant.session.threadID, err)
+		}
+		return grant.session, &caller, nil
 	}
 	conversation, err := agy.TurnEndConversation(input)
 	if err != nil {
-		return turnEndSession{}, err
+		return turnEndSession{}, nil, err
 	}
 	h := &a.postsHooks
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	session, ok := grant.conversations[conversation]
 	if !ok {
-		return turnEndSession{}, fmt.Errorf("no posts session of agy conversation %q", conversation)
+		return turnEndSession{}, nil, fmt.Errorf("no posts session of agy conversation %q", conversation)
 	}
-	return session, nil
+	return session, &provider.ToolCaller{Conversation: conversation}, nil
 }
 
 // warnTurnEndCheck warns once that a posts session of threadID runs

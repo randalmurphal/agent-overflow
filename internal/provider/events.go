@@ -982,6 +982,15 @@ type BlocksAbandonedMeta struct {
 // EventBlocksAbandoned can name the rows it discards.
 const MetaAPIMessageIDKey = "apiMessageId"
 
+// MetaToolUseIDKey and MetaToolUseNameKey are the content_block_start meta
+// keys carrying a tool_use block's id and tool name, so a consumer learns
+// the call when its block opens, before the message that holds it is
+// whole. A block that is not a tool_use carries neither.
+const (
+	MetaToolUseIDKey   = "toolUseId"
+	MetaToolUseNameKey = "toolUseName"
+)
+
 // MetaUserContentBlockDigestKey carries an `EventUserText` echo's content
 // blocks as a per-block fingerprint list, in wire order — the shape a provider
 // parser reports so a consumer can tell whether the echo contains exactly the

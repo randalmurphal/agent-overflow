@@ -296,8 +296,15 @@ func TestAnAgyConversationIsRemindedInAgysOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.app.revokeAgyTurnEnd(grant) })
-	f.app.routeAgyTurnEnd(grant, "conv-1", turnEndSession{threadID: target.ID, token: token})
-	const input = `{"conversationId":"conv-1","rootConversationId":"conv-1","hookEventName":"Stop","continuationActive":false}`
+	// The check is the main agent's when its conversation is the one the
+	// session's init named, as an agy session's own is.
+	stored, err := f.app.store.GetThread(target.ID)
+	if err != nil || stored.SessionRef == "" {
+		t.Fatalf("the session's init named no conversation: %q, %v", stored.SessionRef, err)
+	}
+	conversation := stored.SessionRef
+	f.app.routeAgyTurnEnd(grant, conversation, turnEndSession{threadID: target.ID, token: token})
+	input := `{"conversationId":"` + conversation + `","rootConversationId":"` + conversation + `","hookEventName":"Stop","continuationActive":false}`
 	if out := runHook(t, handler.Command, input); out != `{"decision":"continue","reason":"`+postsReminder+`"}` {
 		t.Fatalf("the agy posts turn was answered %q", out)
 	}
@@ -341,7 +348,7 @@ func TestAGrantsFileGoesWithIt(t *testing.T) {
 	t.Parallel()
 	app, _ := setupE2EApp(t)
 	issue := func(token string) *provider.TurnEndHook {
-		hook, err := app.sessionTurnEndHook("t1", token, agy.TurnEndReminder)
+		hook, err := app.sessionTurnEndHook("t1", token, agy.TurnEndReminder, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +390,7 @@ func TestARetiredRegistrationsCheckCannotSpendItsSuccessorsReminder(t *testing.T
 	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
-	retired, err := f.app.sessionTurnEndHook(target.ID, "retired", claude.TurnEndReminder)
+	retired, err := f.app.sessionTurnEndHook(target.ID, "retired", claude.TurnEndReminder, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +490,7 @@ func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
 	if got := <-answered; got.err != nil || got.out != `{"decision":"block","reason":"`+postsReminder+`"}` {
 		t.Fatalf("the new turn was answered %q (%v)", got.out, got.err)
 	}
-	if router.DecideTurnEnd(target.ID, live.Token) {
+	if router.DecideTurnEnd(target.ID, live.Token, nil) {
 		t.Fatal("the check spent its reminder on the turn that had ended")
 	}
 }
@@ -549,15 +556,15 @@ func TestAnAgyGrantRoutesEachConversationToItsRegistration(t *testing.T) {
 	app.routeAgyTurnEnd(grant, "conv-1", first)
 	app.routeAgyTurnEnd(grant, "conv-2", second)
 	for conversation, want := range map[string]turnEndSession{"conv-1": first, "conv-2": second} {
-		if got, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"`+conversation+`"}`)); err != nil || got != want {
+		if got, _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"`+conversation+`"}`)); err != nil || got != want {
 			t.Fatalf("%s routes to %+v (%v), want %+v", conversation, got, err, want)
 		}
 	}
 	app.revokeTurnEnd("t1", "first")
-	if _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-1"}`)); err == nil {
+	if _, _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-1"}`)); err == nil {
 		t.Fatal("a retired registration's conversation is still routed")
 	}
-	if got, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-2"}`)); err != nil || got != second {
+	if got, _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-2"}`)); err != nil || got != second {
 		t.Fatalf("the live conversation routes to %+v (%v), want %+v", got, err, second)
 	}
 }
@@ -678,10 +685,11 @@ func TestAnAgyProcessWithoutTheCheckSaysWhy(t *testing.T) {
 	}
 }
 
-// A posts session's Codex registers the turn-end check in its thread's
-// session-flags hooks, reading the thread's grant.
-func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
-	t.Parallel()
+// startCodexPostsSession starts a Codex posts session on a mock app
+// server whose thread is codex-posts and whose first turn is turn-1, and
+// returns its thread and the grant its Stop hook reads.
+func startCodexPostsSession(t *testing.T) (*requestFixture, string, *turnEndGrant) {
+	t.Helper()
 	f := newRequestFixture(t)
 	f.app.postsSessionsOn = true
 	requests := filepath.Join(t.TempDir(), "codex.jsonl")
@@ -737,8 +745,16 @@ func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
 		t.Fatalf("Stop groups %v", stop)
 	}
 	command := stop[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
-	if grant := readGrantFile(t, grantOf(t, f.app, target.ID, command).path); grant.ID == "" {
-		t.Fatalf("grant %+v", grant)
+	return f, target.ID, grantOf(t, f.app, target.ID, command)
+}
+
+// A posts session's Codex registers the turn-end check in its thread's
+// session-flags hooks, reading the thread's grant.
+func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
+	t.Parallel()
+	_, _, grant := startCodexPostsSession(t)
+	if file := readGrantFile(t, grant.path); file.ID == "" {
+		t.Fatalf("grant %+v", file)
 	}
 }
 
@@ -762,5 +778,68 @@ func TestAnAgyPostsSessionIsRemindedThroughItsProcessesCheck(t *testing.T) {
 	}
 	if want := `{"decision":"continue","reason":"` + postsReminder + `"}`; len(stops[0].Outputs) != 1 || stops[0].Outputs[0] != want {
 		t.Fatalf("the check printed %q, want %s", stops[0].Outputs, want)
+	}
+}
+
+// A Codex check is decided against who ran it, as the Stop input the
+// hook its session start installed says: a spawned child's check, or one naming
+// another turn or no turn, lets the turn end and keeps the main agent's
+// reminder; the main agent's is reminded.
+func TestACodexCheckCountsOnlyTheMainAgents(t *testing.T) {
+	t.Parallel()
+	f, threadID, grant := startCodexPostsSession(t)
+	// The mock app server sends no notifications: the turn its turn/start
+	// answered starts here, as Codex's turn/started would start it.
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnStart, ThreadID: threadID, SessionToken: grant.session.token,
+		TurnIndex: 1, TurnID: "turn-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(input string) string {
+		req := httptest.NewRequest(http.MethodPost, threadmcp.HooksPath+grant.id, strings.NewReader(input))
+		req.Header.Set(postshook.SecretHeader, grant.secret)
+		rec := httptest.NewRecorder()
+		f.app.serveTurnEnd(rec, req)
+		return rec.Body.String()
+	}
+	for name, input := range map[string]string{
+		"a child":      `{"session_id":"codex-child","turn_id":"turn-c","hook_event_name":"Stop"}`,
+		"another turn": `{"session_id":"codex-posts","turn_id":"turn-0","hook_event_name":"Stop"}`,
+		"no thread":    `{"turn_id":"turn-1","hook_event_name":"Stop"}`,
+		"no turn":      `{"session_id":"codex-posts","hook_event_name":"Stop"}`,
+	} {
+		if out := check(input); out != "" {
+			t.Fatalf("%s's check was answered %q", name, out)
+		}
+	}
+	if out := check(`{"session_id":"codex-posts","turn_id":"turn-1","hook_event_name":"Stop"}`); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+		t.Fatalf("the main agent's check was answered %q", out)
+	}
+}
+
+// An agy grant routes only the conversations of its posts sessions, so a
+// subagent's check, which names the subagent's own conversation, is
+// refused and decides nothing; the main conversation's names its caller.
+func TestAnAgySubagentsCheckIsNotRouted(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _, err := app.agyTurnEndGrant(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.revokeAgyTurnEnd(grant) })
+	session := turnEndSession{threadID: "t1", token: "posts"}
+	app.routeAgyTurnEnd(grant, "conv-main", session)
+	if _, _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-sub","rootConversationId":"conv-main"}`)); err == nil {
+		t.Fatal("a subagent's check was routed")
+	}
+	got, caller, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-main","rootConversationId":"conv-main"}`))
+	if err != nil || got != session || caller == nil || *caller != (provider.ToolCaller{Conversation: "conv-main"}) {
+		t.Fatalf("the main conversation routes to %+v, caller %+v (%v)", got, caller, err)
 	}
 }

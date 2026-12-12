@@ -159,6 +159,9 @@ func (p *Parser) parseStreamEventPayload(
 		ContentBlock struct {
 			Type      string `json:"type"`
 			Signature string `json:"signature"`
+			// ID and Name are a tool_use block's (blockStartMeta).
+			ID   string `json:"id"`
+			Name string `json:"name"`
 		} `json:"content_block"`
 		Delta json.RawMessage `json:"delta"`
 		Usage json.RawMessage `json:"usage"`
@@ -232,7 +235,7 @@ func (p *Parser) parseStreamEventPayload(
 		return []provider.ProviderEvent{{
 			Kind:            provider.EventContentBlockStart,
 			ThreadID:        threadID,
-			Meta:            blockMeta(inner.Index, inner.ContentBlock.Type, apiMessageIDFor()),
+			Meta:            blockStartMeta(inner.Index, inner.ContentBlock.Type, apiMessageIDFor(), inner.ContentBlock.ID, inner.ContentBlock.Name),
 			ParentToolUseID: parentToolUseID,
 			Timestamp:       now,
 		}}, nil
@@ -355,6 +358,32 @@ func (p *Parser) parseStreamEventPayload(
 // the rows it discards; apiMessageId is omitted when unknown.
 func blockMeta(index int, blockType, apiMessageID string) json.RawMessage {
 	return settledBlockMeta(index, blockType, apiMessageID, false)
+}
+
+// blockStartMeta is blockMeta for a block's start, which names a tool_use
+// block's call: provider.MetaToolUseIDKey and provider.MetaToolUseNameKey,
+// and for an MCP tool the `mcp` {server, tool} pair the call's tool row
+// carries (marshalToolMeta). The start is the call's first frame; the
+// whole assistant message that names it again (parse_assistant.go) follows
+// once its input has streamed.
+func blockStartMeta(index int, blockType, apiMessageID, toolUseID, toolName string) json.RawMessage {
+	if blockType != "tool_use" || toolUseID == "" {
+		return blockMeta(index, blockType, apiMessageID)
+	}
+	fields := map[string]any{
+		"index":                     index,
+		"blockType":                 blockType,
+		provider.MetaToolUseIDKey:   toolUseID,
+		provider.MetaToolUseNameKey: toolName,
+	}
+	if server, tool, ok := parseClaudeMCPToolName(toolName); ok {
+		fields["mcp"] = map[string]string{"server": server, "tool": tool}
+	}
+	if apiMessageID != "" {
+		fields[provider.MetaAPIMessageIDKey] = apiMessageID
+	}
+	meta, _ := json.Marshal(fields)
+	return meta
 }
 
 // settledBlockMeta is blockMeta for a block's stop. narration reports that

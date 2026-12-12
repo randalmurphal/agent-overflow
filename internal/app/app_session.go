@@ -747,7 +747,7 @@ func (a *App) spawnProviderSession(
 		}
 		var turnEndErr error
 		if posts {
-			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, claude.TurnEndReminder)
+			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, claude.TurnEndReminder, nil)
 		}
 		// Detached: the session ends with its context, and Shutdown closes
 		// it in order at Step 4, after Step 1b cancels the app context.
@@ -826,7 +826,7 @@ func (a *App) spawnProviderSession(
 		}
 		var turnEndErr error
 		if posts {
-			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, codex.TurnEndReminder)
+			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, codex.TurnEndReminder, codex.TurnEndCaller)
 		}
 		conn, releaseConn, poolKey, err := a.acquireCodexConn(
 			a.lifeCtx(),

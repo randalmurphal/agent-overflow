@@ -3,6 +3,8 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+	"strings"
 	"time"
 
 	"agent-overflow/internal/provider"
@@ -34,18 +36,24 @@ func (r *Router) AdmitPostsSession(threadID, sessionToken string) {
 }
 
 // enterPostsTurnLocked puts turnIndex in posts mode when the thread's
-// process is a posts session. True when it did: the caller then stamps
-// the rows the turn already holds (stampPostsTurnRows) once it has
-// released r.mu.
-func (st *threadState) enterPostsTurnLocked(turnIndex int) bool {
+// process is a posts session, recording providerTurn, the provider's id of
+// the turn as its start names it (Codex), when there is one. True when it
+// did: the caller then stamps the rows the turn already holds
+// (stampPostsTurnRows) once it has released r.mu.
+func (st *threadState) enterPostsTurnLocked(turnIndex int, providerTurn string) bool {
 	if !st.postsSession {
 		return false
 	}
 	if st.postsTurns == nil {
 		st.postsTurns = map[int]*postsTurn{}
 	}
-	if st.postsTurns[turnIndex] == nil {
-		st.postsTurns[turnIndex] = &postsTurn{}
+	pt := st.postsTurns[turnIndex]
+	if pt == nil {
+		pt = &postsTurn{}
+		st.postsTurns[turnIndex] = pt
+	}
+	if providerTurn = strings.TrimSpace(providerTurn); providerTurn != "" {
+		pt.providerTurn = providerTurn
 	}
 	return true
 }
@@ -79,6 +87,14 @@ type postsTurn struct {
 	// stopped is the person's Stop of the turn, which ends it without a
 	// reminder (SetPostsTurnStopped).
 	stopped bool
+	// providerTurn is the provider's id of the turn as its start named it
+	// (Codex); empty when the provider names none (enterPostsTurnLocked).
+	providerTurn string
+	// outputToolUses are the output tool calls (a post, a quiet end) the
+	// stream opened in the turn, by tool call id: true for the main
+	// agent's, false for a subagent's (notePostsToolUse). The turn's
+	// settlement claim drops them: no call is accepted after it.
+	outputToolUses map[string]bool
 }
 
 // outputResolved reports whether the turn showed the person a post or ended
@@ -94,7 +110,13 @@ func (pt *postsTurn) outputResolved() bool {
 // session is retired or not a posts session, no posts turn is ending, the
 // person stopped the turn, the turn resolved its output, or it was already
 // reminded once.
-func (r *Router) DecideTurnEnd(threadID, sessionToken string) bool {
+//
+// caller is who ran the check, as its input says, for a provider whose
+// input says it (codex.TurnEndCaller, the conversation an agy check is
+// routed by); nil for one whose input names no agent (Claude). A check
+// the main agent did not run (postsCallerLocked) lets the turn end and is
+// not the session's check: it counts nothing.
+func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.ToolCaller) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.frameRetiredLocked(threadID, sessionToken) {
@@ -104,14 +126,24 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string) bool {
 	if st == nil {
 		return false
 	}
-	st.turnEndChecked = true
 	turn, ok := st.openTurn, st.openTurnSet
 	if !ok {
 		turn, ok = st.softClosedTurn, st.softClosedTurnSet
 	}
-	// Only a posts session's turns are in postsTurns.
+	// Only a posts session's turns are in postsTurns. A check placed on
+	// no posts turn is not the session's check.
 	pt := st.postsTurns[turn]
-	if !ok || pt == nil || pt.stopped || pt.outputResolved() || pt.reminders > 0 {
+	if !ok || pt == nil {
+		return false
+	}
+	if caller != nil {
+		if verdict := st.postsCallerLocked(pt, *caller); verdict != callerMain {
+			log.Printf("triage: the turn-end check of %s/%d was not the main agent's (verdict %d); it lets the turn end", threadID, turn, verdict)
+			return false
+		}
+	}
+	st.turnEndChecked = true
+	if pt.stopped || pt.outputResolved() || pt.reminders > 0 {
 		return false
 	}
 	pt.reminders++
