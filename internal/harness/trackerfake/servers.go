@@ -94,7 +94,8 @@ func (s *Servers) start(e *Engine, listen func(network, addr string) (net.Listen
 	if err != nil {
 		return nil, fmt.Errorf("trackerfake: serve %s: listen: %w", o, err)
 	}
-	srv := &server{origin: o, url: "http://" + ln.Addr().String(), conns: map[net.Conn]struct{}{}}
+	authority := ln.Addr().String()
+	srv := &server{origin: o, url: "http://" + authority, conns: map[net.Conn]struct{}{}}
 	srv.srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			leave, ok := s.answering.Enter()
@@ -102,6 +103,12 @@ func (s *Servers) start(e *Engine, listen func(network, addr string) (net.Listen
 				panic(http.ErrAbortHandler)
 			}
 			defer leave()
+			// Only the advertised origin belongs to this tracker. Preview
+			// discovery addresses localhost on the same socket.
+			if r.Host != authority {
+				w.WriteHeader(http.StatusMisdirectedRequest)
+				return
+			}
 			h.ServeHTTP(w, r)
 		}),
 		ConnState: srv.track,

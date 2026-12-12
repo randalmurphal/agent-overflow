@@ -295,7 +295,9 @@ func (s *fakeScenario) proxied(t *testing.T, handler func(*httputil.ReverseProxy
 		if err != nil {
 			return "", err
 		}
-		srv := httptest.NewServer(handler(httputil.NewSingleHostReverseProxy(u)))
+		srv := httptest.NewServer(handler(&httputil.ReverseProxy{
+			Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(u) },
+		}))
 		t.Cleanup(srv.Close)
 		proxies[target] = srv.URL
 		return srv.URL, nil
