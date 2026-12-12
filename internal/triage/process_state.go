@@ -52,6 +52,13 @@ type processBound struct {
 	lastSettled    settledTurnOutcome
 	lastSettledSet bool
 
+	// postsTurns are this process's turns in posts mode, by turn index:
+	// every top-level row the router writes into one stands in it
+	// (store.PostsTurn, markPostsRow). Admission decides a turn's mode for the
+	// session that runs it, and a replacement reuses turn indexes, so the
+	// mode goes with the process.
+	postsTurns map[int]struct{}
+
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains
 	// the user's requested model; this live projection is cleared with the

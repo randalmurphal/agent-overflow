@@ -34,9 +34,14 @@ A row is a **rail row** when `kind` is `tool_call`, `tool_completion`,
 `terminal_interaction` or `thinking` and its payload kind is not
 `proposed_plan`. An **agent message** is a `user_text` row an agent wrote,
 not the person (`agentMessageRowExpr`, the reading of the client's
-`isAgentMessageItem`). A **run member** is a rail row, an agent message or a
-`notification`. A run is a maximal consecutive stretch of members; any other
-row ends the run. Payload kind is only known after the payload join, so
+`isAgentMessageItem`). A **folded row** is a posts turn's model prose or
+generated image: an `assistant_text` row whose `items.posts` is 1 and whose
+meta has no `questions` array and no non-empty `generatedImage.error`
+(`postsScanSQL`, the reading of the client's `isPostsFoldedMember`). A
+**run member** is a rail row, an agent message, a `notification` or a
+folded row. A run is a **posts run** when any member's `posts` is not 0. A
+run is a maximal consecutive stretch of members; any other row ends the
+run. Payload kind is only known after the payload join, so
 classification happens in Go over a narrow scan, never in SQL alone.
 
 Runs are identified by `firstItemId`. New rows land at the write head, so
@@ -103,6 +108,8 @@ type ActivityRunStub struct {
                                       // report as failed (§4 pairing rule)
     RunningBefore, RunningAfter *ActivityRunGroupKey // newest running
                                       // member on each side, or nil
+    UnshippedPosts bool              // an unshipped member of a posts
+                                      // turn; omitted when false
 }
 
 type ActivityRunGroupKey struct {
@@ -147,8 +154,9 @@ page) composes the same way:
 3. The scan reads a narrow projection through `timelineArms` in chunks:
    `id, turn_index, item_index, kind, tool_name, status, completion_of,
    rev, payload kind, json_extract(meta,'$.mcp')`, the file-row
-   expressions of §4, and whether a `user_text` row is an agent message
-   (§1). No `summary`, no full `meta`, no payload body. The
+   expressions of §4, whether a `user_text` row is an agent message
+   and the row's posts state, which reads meta only for a row whose
+   `posts` is 1 (§1). No `summary`, no full `meta`, no payload body. The
    chunks stream, but a run's scan rows stay in memory for the length of
    one composition (the pairing rule needs the whole membership). A run longer than `maxActivityRunScanRows`
    (100,000) is an error, not a truncated stub.

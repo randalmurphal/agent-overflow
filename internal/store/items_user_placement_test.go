@@ -59,7 +59,7 @@ func TestUserPlacementRetryFreezesBoundaryAndRebasesForkAndRevert(t *testing.T) 
 	}
 	before, _ := s.ListItems("t")
 	beforeStamp := historyStampOf(t, s, "t")
-	if rows, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, group, stamp, 20); err == nil || rows != nil {
+	if rows, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, group, stamp, PostsNone, 20); err == nil || rows != nil {
 		t.Fatalf("failure returned rows=%+v err=%v", rows, err)
 	}
 	after, _ := s.ListItems("t")
@@ -77,7 +77,7 @@ func TestUserPlacementRetryFreezesBoundaryAndRebasesForkAndRevert(t *testing.T) 
 	if err := s.InsertItem(marker); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, group, stamp, 30)
+	changed, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, group, stamp, PostsNone, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestUserPlacementMissingPromptPrecedesResponseAndUsesCurrentPredecessor(t *
 					t.Fatalf("boundary index=%d want=%d", index, want)
 				}
 				return meta, nil
-			}, 20)
+			}, PostsNone, 20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +200,7 @@ func TestUserPlacementRefusesInvalidGroupsAtomically(t *testing.T) {
 			}
 			before, _ := s.ListItems("t")
 			stamp := historyStampOf(t, s, "t")
-			if rows, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, group, transform, 20); err == nil || rows != nil {
+			if rows, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, group, transform, PostsNone, 20); err == nil || rows != nil {
 				t.Fatalf("rows=%+v err=%v", rows, err)
 			}
 			after, _ := s.ListItems("t")
@@ -227,7 +227,7 @@ func TestUserPlacementImportedSuffixAndBoundaryRebaseStayLocal(t *testing.T) {
 	stampB := historyStampOf(t, s, "b")
 	prompt := placementItem("a", "prompt", "user_text", 0)
 	// Transform failure occurs after suffix localization and boundary rebasing.
-	if _, err := s.PlaceUserItemsAfterBoundary("a", 0, "prefix", []Item{prompt}, func(string, int) (string, error) { return "", errors.New("injected transform") }, 20); err == nil {
+	if _, err := s.PlaceUserItemsAfterBoundary("a", 0, "prefix", []Item{prompt}, func(string, int) (string, error) { return "", errors.New("injected transform") }, PostsNone, 20); err == nil {
 		t.Fatal("expected rollback")
 	}
 	var overlays int
@@ -237,7 +237,7 @@ func TestUserPlacementImportedSuffixAndBoundaryRebaseStayLocal(t *testing.T) {
 	if overlays != 0 {
 		t.Fatalf("failed insert localized %d rows", overlays)
 	}
-	rows, err := s.PlaceUserItemsAfterBoundary("a", 0, "prefix", []Item{prompt}, nil, 20)
+	rows, err := s.PlaceUserItemsAfterBoundary("a", 0, "prefix", []Item{prompt}, nil, PostsNone, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestUserPlacementGroupSwapsAndExistingTailMoveDoNotCollide(t *testing.T) {
 	// b and a trade occupied slots before the suffix; a later retry stays stable.
 	group := []Item{{ID: "b"}, {ID: "a"}}
 	for n := 0; n < 2; n++ {
-		if _, err := s.PlaceUserItemsAfterBoundary("t", 0, "prefix", group, nil, 20); err != nil {
+		if _, err := s.PlaceUserItemsAfterBoundary("t", 0, "prefix", group, nil, PostsNone, 20); err != nil {
 			t.Fatal(err)
 		}
 		if got := placementIDs(t, s, "t"); !reflect.DeepEqual(got, []string{"prefix", "b", "a", "pre-echo"}) {
@@ -275,7 +275,7 @@ func TestUserPlacementGroupSwapsAndExistingTailMoveDoNotCollide(t *testing.T) {
 	if err := s.InsertItem(placementItem("t", "tail-user", "user_text", 4)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PlaceUserItemsAfterBoundary("t", 0, "prefix", []Item{{ID: "tail-user"}}, nil, 30); err != nil {
+	if _, err := s.PlaceUserItemsAfterBoundary("t", 0, "prefix", []Item{{ID: "tail-user"}}, nil, PostsNone, 30); err != nil {
 		t.Fatal(err)
 	}
 	if got := placementIDs(t, s, "t"); !reflect.DeepEqual(got, []string{"prefix", "tail-user", "b", "a", "pre-echo"}) {
@@ -291,7 +291,7 @@ func TestUserPlacementHeadBeforeNegativeHistoryAndGapAvoidsSuffixWrites(t *testi
 			t.Fatal(err)
 		}
 	}
-	rows, err := s.PlaceUserItemsAfterBoundary("t", 0, "", []Item{placementItem("t", "head", "user_text", 0)}, nil, 20)
+	rows, err := s.PlaceUserItemsAfterBoundary("t", 0, "", []Item{placementItem("t", "head", "user_text", 0)}, nil, PostsNone, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestUserPlacementHeadBeforeNegativeHistoryAndGapAvoidsSuffixWrites(t *testi
 		t.Fatalf("head order=%v", got)
 	}
 	// The suffix's ample unused index space needs no move or emission.
-	rows, err = s.PlaceUserItemsAfterBoundary("t", 0, "negative", []Item{placementItem("t", "in-gap", "user_text", 0)}, nil, 30)
+	rows, err = s.PlaceUserItemsAfterBoundary("t", 0, "negative", []Item{placementItem("t", "in-gap", "user_text", 0)}, nil, PostsNone, 30)
 	if err != nil {
 		t.Fatal(err)
 	}

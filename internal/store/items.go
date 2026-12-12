@@ -33,7 +33,7 @@ var itemColumns = `items.id, items.thread_id, items.turn_index, items.item_index
     COALESCE(payloads.preview_spans, ''),
     COALESCE(items.input_payload_id, ''),
     items.parent_id, items.is_background, items.completion_of,
-    items.tool_name, items.decision, ` + servedItemMetaFor("items.rev") + `, items.created_at, items.updated_at,
+    items.tool_name, items.decision, ` + servedItemMetaFor("items.rev") + `, items.posts, items.created_at, items.updated_at,
     ` + streamEndSQL + `,
     items.rev`
 
@@ -65,10 +65,10 @@ func servedItemMetaFor(revExpr string) string {
 }
 
 const itemInsertPrefix = `INSERT INTO items (id, thread_id, turn_index, item_index, kind, role, status, summary,
-		payload_id, input_payload_id, parent_id, is_background, completion_of, tool_name, decision, meta,
+		payload_id, input_payload_id, parent_id, is_background, completion_of, tool_name, decision, meta, posts,
 		created_at, updated_at, find_text)`
 
-const itemInsertValues = `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+const itemInsertValues = `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 const itemInsertSQL = itemInsertPrefix + ` VALUES ` + itemInsertValues
 
 type sqlExecutor interface {
@@ -90,7 +90,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (Item, error) {
 		&it.PayloadPreviewSpans,
 		&it.InputPayloadID,
 		&it.ParentID, &isBackground, &it.CompletionOf,
-		&it.ToolName, &it.Decision, &it.Meta, &it.CreatedAt, &it.UpdatedAt,
+		&it.ToolName, &it.Decision, &it.Meta, &it.Posts, &it.CreatedAt, &it.UpdatedAt,
 		&streamEnd,
 		&it.Rev,
 	); err != nil {
@@ -105,7 +105,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (Item, error) {
 }
 
 // scanItemRows drains a hydrated item result set while reusing one scan target
-// slice across iterations, avoiding 23 interface-boxing allocations per row.
+// slice across iterations, avoiding 24 interface-boxing allocations per row.
 func scanItemRows(rows *sql.Rows, initialCap int) ([]Item, error) {
 	items := make([]Item, 0, initialCap)
 	var it Item
@@ -118,7 +118,7 @@ func scanItemRows(rows *sql.Rows, initialCap int) ([]Item, error) {
 		&it.PayloadPreviewSpans,
 		&it.InputPayloadID,
 		&it.ParentID, &isBackground, &it.CompletionOf,
-		&it.ToolName, &it.Decision, &it.Meta, &it.CreatedAt, &it.UpdatedAt,
+		&it.ToolName, &it.Decision, &it.Meta, &it.Posts, &it.CreatedAt, &it.UpdatedAt,
 		&streamEnd,
 		&it.Rev,
 	}
@@ -219,7 +219,7 @@ func itemInsertArgs(item Item) []any {
 	return []any{
 		item.ID, item.ThreadID, item.TurnIndex, item.ItemIndex, item.Kind, item.Role, item.Status, item.Summary,
 		nilIfEmpty(item.PayloadID), nilIfEmpty(item.InputPayloadID), item.ParentID,
-		boolToInt(item.IsBackground), item.CompletionOf, item.ToolName, item.Decision, item.Meta,
+		boolToInt(item.IsBackground), item.CompletionOf, item.ToolName, item.Decision, item.Meta, item.Posts,
 		item.CreatedAt, item.UpdatedAt, insertFindText(item),
 	}
 }
@@ -280,7 +280,7 @@ var itemColumnsSansPayload = `items.id, items.thread_id, items.turn_index, items
     items.kind, items.role, items.status, items.summary,
     COALESCE(items.payload_id, ''),
     items.parent_id, items.is_background, items.completion_of,
-    items.tool_name, items.decision, ` + servedItemMetaFor("items.rev") + `, items.created_at, items.updated_at,
+    items.tool_name, items.decision, ` + servedItemMetaFor("items.rev") + `, items.posts, items.created_at, items.updated_at,
     items.rev`
 
 // scanItemRowSansPayload hydrates an Item without the joined payload
@@ -294,7 +294,7 @@ func scanItemRowSansPayload(scanner interface{ Scan(...any) error }) (Item, erro
 		&it.Kind, &it.Role, &it.Status, &it.Summary,
 		&it.PayloadID,
 		&it.ParentID, &isBackground, &it.CompletionOf,
-		&it.ToolName, &it.Decision, &it.Meta, &it.CreatedAt, &it.UpdatedAt,
+		&it.ToolName, &it.Decision, &it.Meta, &it.Posts, &it.CreatedAt, &it.UpdatedAt,
 		&it.Rev,
 	); err != nil {
 		return Item{}, err

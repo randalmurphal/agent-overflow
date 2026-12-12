@@ -704,15 +704,10 @@ func (a *App) workflowMemoryProvenance(threadID, phaseID string) memory.Provenan
 	return provenance
 }
 
-// workflowAssistantTextKind is the item kind a provider's prose is persisted
-// under. The literal matches the triage write path's own constant; store exports
-// no item-kind vocabulary, and inventing one for a single reader would widen
-// that package's surface for nothing.
-const workflowAssistantTextKind = "assistant_text"
-
-// threadAssistantTexts returns one thread's top-level assistant prose, oldest
-// first. Subagent rows (`parent_id` set) are excluded: an element's narrative is
-// what it said, not what something it launched said.
+// threadAssistantTexts returns one thread's top-level output rows
+// (store.IsOutputRow), oldest first. Subagent rows (`parent_id` set) are
+// excluded: an element's narrative is what it said, not what something it
+// launched said.
 func (a *App) threadAssistantTexts(threadID string) ([]string, error) {
 	if threadID == "" {
 		return nil, errors.New("thread id is required")
@@ -723,7 +718,7 @@ func (a *App) threadAssistantTexts(threadID string) ([]string, error) {
 	}
 	texts := make([]string, 0, 4)
 	for _, item := range items {
-		if item.Kind != workflowAssistantTextKind || item.ParentID != "" || item.Summary == "" {
+		if item.ParentID != "" || item.Summary == "" || !store.IsOutputRow(item) {
 			continue
 		}
 		texts = append(texts, item.Summary)

@@ -522,13 +522,13 @@ func TestQueuedDiffReviewClaimsSettleWhenTheProviderConfirmsTheMessage(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, []Item{{ID: "a"}, {ID: "b"}}, same, 20); err != nil {
+	if _, err := s.PlaceUserItemsAfterBoundary("t", 0, boundary, []Item{{ID: "a"}, {ID: "b"}}, same, PostsNone, 20); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateItemMetaAtBoundary("t", "c", "", same, 21); err != nil {
+	if _, err := s.UpdateItemMetaAtBoundary("t", "c", "", same, PostsNone, 21); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PlaceUserItemsAfterBoundary("t", 0, "", []Item{placementItem("t", "d", "user_text", 0)}, same, 22); err != nil {
+	if _, err := s.PlaceUserItemsAfterBoundary("t", 0, "", []Item{placementItem("t", "d", "user_text", 0)}, same, PostsNone, 22); err != nil {
 		t.Fatal(err)
 	}
 

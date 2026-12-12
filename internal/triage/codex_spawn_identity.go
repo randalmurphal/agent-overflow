@@ -73,6 +73,7 @@ func (r *Router) persistCodexSpawnIdentity(existing store.Item, evt provider.Pro
 		return nil
 	}
 	existing.Meta = merged
+	r.markPostsRow(&existing)
 	inputPayload := r.shapeToolItemMeta(&existing, eventTimestampMillis(evt))
 	persisted, err := r.store.UpsertItemWithInputPayload(existing, nil, inputPayload)
 	if err != nil {

@@ -125,7 +125,7 @@ func (t threadToolsApp) ResolveWindow(_ context.Context, q threadtools.WindowQue
 	case threadtools.WindowLastAnswer:
 		// The row a request's `final` answer is read from, in whichever
 		// turn it is.
-		answer, found, err := t.app.store.LastTopLevelItem(q.ThreadID, "assistant_text")
+		answer, found, err := t.app.store.LastOutputItem(q.ThreadID)
 		if err != nil {
 			return threadtools.WindowBounds{}, err
 		}

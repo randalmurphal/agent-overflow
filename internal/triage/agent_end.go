@@ -81,6 +81,7 @@ func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, 
 			item.ParentID = ""
 		}
 	}
+	r.markPostsRow(&item)
 	persisted, settled, upsertErr := r.store.UpsertAgentEnd(item, payload, end.rootID, end.rule, time.Now().UnixMilli())
 	if upsertErr != nil {
 		return false, errors.Join(streamErr, queueErr, requestErr, fmt.Errorf("end agent %s/%s: %w", threadID, end.rootID, upsertErr))

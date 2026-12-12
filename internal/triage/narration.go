@@ -70,6 +70,7 @@ func (r *Router) settleNarrationRow(item store.Item, finalContent string, finalC
 		content = string(data)
 	}
 	row, payload := r.narrationRow(item, content, time.Now().UnixMilli())
+	r.markPostsRow(&row)
 	var persisted store.Item
 	err := r.withSubagentCard(row.ThreadID, row.ParentID, func(card *store.SubagentCard) error {
 		row.SubagentCard = card

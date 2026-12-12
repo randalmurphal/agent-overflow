@@ -195,7 +195,7 @@ func TestSubagentCardRecomputedRootRelinksItsRound(t *testing.T) {
 	// A row before the round's prompt leaves R pending, C as it was.
 	f.write(stampFixtureRow{id: "R-a0", kind: "assistant_text", summary: "late round one", parent: "R", turn: 1, index: 3})
 	user := stampFixtureRow{id: "U", kind: "user_text", summary: "hello", turn: 1}.item(f.thread)
-	if _, err := f.s.PlaceUserItemsAfterBoundary(f.thread, 1, "R", []Item{user}, nil, 9_000); err != nil {
+	if _, err := f.s.PlaceUserItemsAfterBoundary(f.thread, 1, "R", []Item{user}, nil, PostsNone, 9_000); err != nil {
 		t.Fatal(err)
 	}
 	f.session.flush()

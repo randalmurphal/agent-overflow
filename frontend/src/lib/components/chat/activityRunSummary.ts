@@ -112,6 +112,18 @@ const AGENT_MESSAGE_PRESENTATION: ActivityRunPresentation = {
   isThinking: false,
 };
 
+// A posts turn's folded model output, which are run members
+// (`isActivityRunMemberRow`): its prose and generated images. One bucket
+// for both, because the server counts the members a page does not ship by
+// row kind (`ActivityRunGroupKey`), and both are assistant_text.
+// Pluralized like notifications.
+const NOTE_PRESENTATION: ActivityRunPresentation = {
+  key: 'note',
+  label: 'note',
+  icon: 'generic',
+  isThinking: false,
+};
+
 /** The row kind behind each bucket whose lone member names its run. */
 const LONE_MEMBER_KIND: Record<string, Item['kind'] | undefined> = {
   [AGENT_MESSAGE_PRESENTATION.key]: 'user_text',
@@ -192,6 +204,7 @@ function presentationFor(
   if (kind === 'terminal_interaction') return WAIT_PRESENTATION;
   if (kind === 'notification') return NOTIFICATION_PRESENTATION;
   if (kind === 'user_text') return AGENT_MESSAGE_PRESENTATION;
+  if (kind === 'assistant_text') return NOTE_PRESENTATION;
 
   const ao = mcpMeta === null ? null : aoToolPresentation(mcpMeta);
   const sourceKey = ao ? `${rawName}@${ao.server}` : rawName || UNNAMED_TOOL_LABEL;
@@ -370,10 +383,12 @@ export function activityRunSummary(
     .sort((a, b) => {
       // Ambient rows last regardless of count — a reader scanning a header
       // wants the tools first. Agent messages next: each carries words
-      // addressed to this thread. Then notifications: they are events,
-      // thinking is background hum.
+      // addressed to this thread. Then notifications: they are events.
+      // Then notes, the model narrating work it did not post, and thinking
+      // last: it is background hum.
       const rank = (e: ActivityRunCountEntry): number => {
-        if (e.isThinking) return 3;
+        if (e.isThinking) return 4;
+        if (e.key === NOTE_PRESENTATION.key) return 3;
         if (e.key === NOTIFICATION_PRESENTATION.key) return 2;
         return e.key === AGENT_MESSAGE_PRESENTATION.key ? 1 : 0;
       };
@@ -387,6 +402,7 @@ export function activityRunSummary(
     if (entry.count < 2) continue;
     if (entry.key === NOTIFICATION_PRESENTATION.key) entry.label = 'notifications';
     else if (entry.key === AGENT_MESSAGE_PRESENTATION.key) entry.label = 'agent messages';
+    else if (entry.key === NOTE_PRESENTATION.key) entry.label = 'notes';
   }
 
   let loneMemberId: string | null = null;

@@ -47,11 +47,15 @@ func (s *Store) CaptureUserPlacementBoundary(threadID string, turnIndex int, mov
 // (the placed first-row index for head). All affected positions and numeric promotion boundaries commit
 // atomically. Returns every changed row, with the user group first, for emission.
 //
+// posts is the target turn's posts value for the group (Item.Posts): every
+// row of the group lands in that turn, so each takes it, and a row never
+// falls below its own.
+//
 // The first row is the message the provider confirmed it consumed: the
 // review-comment claims it carries settle in the same transaction
 // (settleDiffReviewClaimsTx). The rest of the group moves with it
 // unconfirmed.
-func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boundaryID string, items []Item, transformFirstMeta func(string, int) (string, error), updatedAt int64) (_ []Item, err error) {
+func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boundaryID string, items []Item, transformFirstMeta func(string, int) (string, error), posts int, updatedAt int64) (_ []Item, err error) {
 	if threadID == "" || len(items) == 0 {
 		return nil, fmt.Errorf("store: user placement requires a thread and rows")
 	}
@@ -155,11 +159,12 @@ func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boun
 		item.ItemIndex = start + i
 		item.UpdatedAt = updatedAt
 		if existing[i] {
-			if _, err := tx.Exec(`UPDATE items SET item_index = ?, meta = ?, updated_at = ? WHERE thread_id = ? AND id = ?`, item.ItemIndex, item.Meta, updatedAt, threadID, item.ID); err != nil {
+			if _, err := tx.Exec(`UPDATE items SET item_index = ?, meta = ?, posts = max(posts, ?), updated_at = ? WHERE thread_id = ? AND id = ?`, item.ItemIndex, item.Meta, posts, updatedAt, threadID, item.ID); err != nil {
 				return nil, err
 			}
 		} else {
 			applyItemDefaults(&item)
+			item.Posts = max(item.Posts, posts)
 			if err := insertItemTx(tx, w, item, "store: insert placed user message"); err != nil {
 				return nil, err
 			}
@@ -188,8 +193,10 @@ func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boun
 // UpdateItemMetaAtBoundary keeps an interrupt-anchored row in place while
 // resolving the separate consumption boundary in the metadata transaction.
 // The row is the message the provider confirmed it consumed: the
-// review-comment claims it carries settle in the same transaction.
-func (s *Store) UpdateItemMetaAtBoundary(threadID, itemID, boundaryID string, transform func(string, int) (string, error), updatedAt int64) (Item, error) {
+// review-comment claims it carries settle in the same transaction. posts
+// is its turn's posts value, which the row takes unless its own is higher
+// (PlaceUserItemsAfterBoundary).
+func (s *Store) UpdateItemMetaAtBoundary(threadID, itemID, boundaryID string, transform func(string, int) (string, error), posts int, updatedAt int64) (Item, error) {
 	var item Item
 	err := s.writeItems(threadID, nil, "confirm user metadata", func(tx *sql.Tx, w *cardWrite) error {
 		old, err := readMutableSubagentRowTx(tx, threadID, itemID, "store: confirm user metadata")
@@ -197,7 +204,8 @@ func (s *Store) UpdateItemMetaAtBoundary(threadID, itemID, boundaryID string, tr
 			return err
 		}
 		var stored string
-		if err := tx.QueryRow(`SELECT meta FROM items WHERE thread_id = ? AND id = ?`, threadID, itemID).Scan(&stored); err != nil {
+		var storedPosts int
+		if err := tx.QueryRow(`SELECT meta, posts FROM items WHERE thread_id = ? AND id = ?`, threadID, itemID).Scan(&stored, &storedPosts); err != nil {
 			return fmt.Errorf("store: confirm user metadata lookup %s/%s: %w", threadID, itemID, err)
 		}
 		boundary := -1
@@ -210,8 +218,8 @@ func (s *Store) UpdateItemMetaAtBoundary(threadID, itemID, boundaryID string, tr
 		if err != nil {
 			return err
 		}
-		if meta != stored {
-			if err := updateItemMetaTx(tx, w, old, meta, &updatedAt); err != nil {
+		if meta != stored || posts > storedPosts {
+			if err := updateItemMetaTx(tx, w, old, meta, posts, &updatedAt); err != nil {
 				return err
 			}
 		}
@@ -362,7 +370,7 @@ func shiftUserPlacementSuffixTx(tx *sql.Tx, w *cardWrite, turnIndex int, suffix 
 		if err != nil {
 			return err
 		}
-		if err := updateItemMetaTx(tx, w, old, update.meta, &updatedAt); err != nil {
+		if err := updateItemMetaTx(tx, w, old, update.meta, PostsNone, &updatedAt); err != nil {
 			return err
 		}
 		for i := range group {

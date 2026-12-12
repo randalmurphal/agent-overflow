@@ -5,6 +5,7 @@ import { isAgentMessageItem } from './agentMessage';
 import { extractClaudeTaskID } from './claudeTaskMeta';
 import { RAIL_EXEMPT_PAYLOAD_KINDS } from './timelineRail';
 import { hasForkedSkillMeta } from './subagentLaunch';
+import { postsMetaFacts } from './postsRows';
 
 // Whether an in-place row replacement changes timeline STRUCTURE — the
 // grouping pipeline's inputs — and must bump `timelineRevision`. The
@@ -17,7 +18,10 @@ import { hasForkedSkillMeta } from './subagentLaunch';
 // run membership (the exempt-or-not BIT of payloadKind — a payload
 // attaching mid-stream must not read as structure; leaving the rail
 // happens at most once, when a card-style payload lands — and whether a
-// user row is an agent's, which makes it an activity-run member).
+// user row is an agent's, which makes it an activity-run member), and the
+// posts reading of any row (its `posts`, and on a posts-turn row whether
+// it is a question card or a failed image), which decides a posts turn's
+// run membership, its run's mode and its answer.
 //
 // Written as field-wise comparisons with early exit, NOT as two built key
 // strings: this runs per streamed upsert, and building two joined keys —
@@ -60,6 +64,18 @@ export function itemTimelineStructureChanged(previous: Item | undefined, next: I
     && (userMessageIdentity(previous) !== userMessageIdentity(next)
       || isPendingFlushRow(previous) !== isPendingFlushRow(next)
       || isAgentMessageItem(previous) !== isAgentMessageItem(next))) return true;
+
+  // A posts turn: the row's `posts` and, on a posts-turn row, whether it
+  // is a question card or a failed image import (which a retry replaces
+  // in place) are run membership (folded prose and images), run mode (any
+  // member in a posts turn) and which row is the turn's answer.
+  // `postsMetaFacts` parses meta only on a posts-turn row.
+  if ((previous.posts ?? 0) !== (next.posts ?? 0)) return true;
+  if (metaChanged) {
+    const before = postsMetaFacts(previous);
+    const after = postsMetaFacts(next);
+    if (before.questionCard !== after.questionCard || before.failedImage !== after.failedImage) return true;
+  }
 
   // Subagent grouping + receiver labels: the metas those passes read.
   if (kind === 'terminal_interaction' && metaChanged) return true;

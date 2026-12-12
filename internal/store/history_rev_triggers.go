@@ -1,6 +1,9 @@
 package store
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // historyRevTriggersSQL is the latest DDL for the three AFTER triggers on
 // `items` that maintain the contract (docs/architecture/thread-replica-sync.md
@@ -172,11 +175,15 @@ const stampRowsSQL = `UPDATE items SET rev = (SELECT history_rev FROM threads WH
 
 // itemRevUpdateColumns are the columns whose write fires
 // trg_items_rev_update: every items column but rev and the find filter's
-// derived find_text, which no read returns, in table order.
-// Migration v121 installs the trigger with this list; a migration that
-// adds a column to items must reinstall the trigger with it
-// (TestItemRevUpdateTriggerListsEveryColumnButRev).
-var itemRevUpdateColumns = []string{
+// derived find_text, which no read returns, in table order. A migration
+// that adds a column to items reinstalls the trigger with it
+// (TestItemRevUpdateTriggerListsEveryColumnButRev), as v187 does for
+// posts.
+var itemRevUpdateColumns = append(slices.Clip(itemRevUpdateColumnsV121), "posts")
+
+// itemRevUpdateColumnsV121 is the list v121 and v128 install, frozen with
+// their recorded SQL.
+var itemRevUpdateColumnsV121 = []string{
 	"id", "thread_id", "turn_index", "item_index", "kind", "role", "status", "summary",
 	"payload_id", "parent_id", "is_background", "completion_of", "tool_name", "decision", "meta",
 	"created_at", "updated_at", "input_payload_id",
@@ -206,16 +213,20 @@ var updatedRowRevSQL = `(CASE WHEN thread_id = NEW.thread_id THEN ` + threadRevS
 // (subagent_card.go). The insert trigger's two stamping statements are
 // gated on the thread's bulk-load flag, a constant for the statement, so
 // only one of them reads anything.
-var historyRevTriggersSQL = historyRevTriggersOver(stampedRowIDsSQL)
+var historyRevTriggersSQL = historyRevTriggersOver(stampedRowIDsSQL, itemRevUpdateColumns)
 
 // historyRevTriggersV121SQL is the generation migration v121 installs,
 // frozen with its recorded SQL; v128 replaces it.
-var historyRevTriggersV121SQL = historyRevTriggersOver(stampedRowIDsV118SQL)
+var historyRevTriggersV121SQL = historyRevTriggersOver(stampedRowIDsV118SQL, itemRevUpdateColumnsV121)
+
+// historyRevTriggersV128SQL is the generation migration v128 installs,
+// frozen with its recorded SQL; v187 replaces its update trigger.
+var historyRevTriggersV128SQL = historyRevTriggersOver(stampedRowIDsSQL, itemRevUpdateColumnsV121)
 
 // historyRevTriggersOver builds the three row-stamping triggers of the
 // v121 and later generations over one definition of the rows a write
-// changed.
-func historyRevTriggersOver(stampedRowIDsSQL func(ref string) string) string {
+// changed and the columns whose write fires the update trigger.
+func historyRevTriggersOver(stampedRowIDsSQL func(ref string) string, updateColumns []string) string {
 	return `CREATE TRIGGER trg_items_rev_insert AFTER INSERT ON items BEGIN
   UPDATE threads SET history_rev = history_rev + 1
    WHERE id = NEW.thread_id AND history_bulk_load = 0;
@@ -229,7 +240,23 @@ func historyRevTriggersOver(stampedRowIDsSQL func(ref string) string) string {
      AND ` + stampPendingInSQL(threadRevSQL("NEW.thread_id")) + `;
 END;
 
-CREATE TRIGGER trg_items_rev_update AFTER UPDATE OF ` + strings.Join(itemRevUpdateColumns, ", ") + ` ON items
+` + itemRevUpdateTriggerSQL(stampedRowIDsSQL, updateColumns) + `
+
+CREATE TRIGGER trg_items_rev_delete AFTER DELETE ON items BEGIN
+  UPDATE threads SET
+    history_rev   = history_rev + 1,
+    history_epoch = history_epoch + 1
+  WHERE id = OLD.thread_id AND history_bulk_load = 0;
+  ` + stampRowsInSQL(threadRevSQL("OLD.thread_id")) + `
+   WHERE thread_id = OLD.thread_id AND id IN (` + stampedRowIDsSQL("OLD") + `)
+     AND ` + stampPendingInSQL(threadRevSQL("OLD.thread_id")) + `;
+END;`
+}
+
+// itemRevUpdateTriggerSQL is trg_items_rev_update over stampedRowIDsSQL,
+// fired by a write of updateColumns.
+func itemRevUpdateTriggerSQL(stampedRowIDsSQL func(ref string) string, updateColumns []string) string {
+	return `CREATE TRIGGER trg_items_rev_update AFTER UPDATE OF ` + strings.Join(updateColumns, ", ") + ` ON items
 BEGIN
   UPDATE threads SET
     history_rev   = history_rev + 1,
@@ -242,16 +269,6 @@ BEGIN
    WHERE ((thread_id = NEW.thread_id AND id IN (` + stampedRowIDsSQL("NEW") + `))
       OR (thread_id = OLD.thread_id AND id IN (` + stampedRowIDsSQL("OLD") + `)))
      AND ` + stampPendingInSQL(updatedRowRevSQL) + `;
-END;
-
-CREATE TRIGGER trg_items_rev_delete AFTER DELETE ON items BEGIN
-  UPDATE threads SET
-    history_rev   = history_rev + 1,
-    history_epoch = history_epoch + 1
-  WHERE id = OLD.thread_id AND history_bulk_load = 0;
-  ` + stampRowsInSQL(threadRevSQL("OLD.thread_id")) + `
-   WHERE thread_id = OLD.thread_id AND id IN (` + stampedRowIDsSQL("OLD") + `)
-     AND ` + stampPendingInSQL(threadRevSQL("OLD.thread_id")) + `;
 END;`
 }
 

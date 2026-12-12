@@ -29,6 +29,7 @@ func (r *Router) updateApprovalItem(item store.Item, request provider.ApprovalRe
 			item.Status = statusErrored
 		}
 		item.UpdatedAt = now
+		r.markPostsRow(&item)
 
 		var persisted store.Item
 		var changed bool

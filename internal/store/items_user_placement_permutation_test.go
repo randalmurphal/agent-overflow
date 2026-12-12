@@ -45,7 +45,7 @@ func TestUserPlacementAllRelativeOrders(t *testing.T) {
 					}
 					group := []Item{{ID: "a"}, {ID: "b"}}
 					fail := func(string, int) (string, error) { return "", errors.New("injected stamp failure") }
-					if _, err := s.PlaceUserItemsAfterBoundary(thread, 0, boundary, group, fail, 20); err == nil {
+					if _, err := s.PlaceUserItemsAfterBoundary(thread, 0, boundary, group, fail, PostsNone, 20); err == nil {
 						t.Fatal("expected rollback")
 					}
 					unchanged, err := s.ListItems(thread)
@@ -66,7 +66,7 @@ func TestUserPlacementAllRelativeOrders(t *testing.T) {
 						}
 					}
 					for attempt := 0; attempt < 2; attempt++ {
-						if _, err := s.PlaceUserItemsAfterBoundary(thread, 0, boundary, group, nil, 30); err != nil {
+						if _, err := s.PlaceUserItemsAfterBoundary(thread, 0, boundary, group, nil, PostsNone, 30); err != nil {
 							t.Fatal(err)
 						}
 						if got := placementIDs(t, s, thread); !reflect.DeepEqual(got, want) {

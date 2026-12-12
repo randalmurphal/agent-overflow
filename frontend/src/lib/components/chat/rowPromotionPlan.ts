@@ -10,6 +10,7 @@
 import type { Item } from '../../types/models';
 import type { TimelineLeaf, TimelineNode } from '../../utils/subagentGrouping';
 import { timelineRowDecorations, type TimelineRowDecorationSets } from './timelineRows';
+import { isActivityRunMemberRow } from '../../utils/activityRunSpans';
 
 export interface RowPromotionPlan {
   readonly itemId: string;
@@ -46,10 +47,13 @@ export interface RowPromotionPlanInput {
 /**
  * The plan for promoting `itemId`, or null when the timeline cannot present
  * it: the row is not the mounted last row of an open run at the end of the
- * revealed rows, or the run's shape after the change is not known here.
+ * revealed rows, the run's shape after the change is not known here, or
+ * the installed row stays in the run (a posts turn's prose is a run member,
+ * `isActivityRunMemberRow`), so there is no move out of it to present.
  */
 export function planRowPromotion(input: RowPromotionPlanInput): RowPromotionPlan | null {
   const { itemId, row, revealed } = input;
+  if (isActivityRunMemberRow(row)) return null;
   const runIndex = revealed.length - 1;
   const run = revealed[runIndex];
   if (run?.kind !== 'activity_run' || run.collapsed || run.unshippedAfter > 0) return null;

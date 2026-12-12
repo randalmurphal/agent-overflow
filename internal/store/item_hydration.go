@@ -8,21 +8,21 @@ import (
 
 // itemHydrationColumns is the canonical frontend-bound Item projection with
 // caller-supplied expressions for the logical thread id, the three payload
-// fields carried alongside a timeline row, the row meta and the row
-// revision. Keeping the variable expressions here lets local and imported
+// fields carried alongside a timeline row, the row meta, its posts value
+// (an imported row has none and reads 0) and the row revision. Keeping the variable expressions here lets local and imported
 // physical branches share one scanner contract without routing either
 // branch through the compound timeline_payloads view. A read passes
 // servedItemMetaFor(rev); a copy of the stored rows passes items.meta.
-func itemHydrationColumns(threadID, payloadKind, payloadMeta, previewSpans, meta, streamEnd, rev string) string {
+func itemHydrationColumns(threadID, payloadKind, payloadMeta, previewSpans, meta, posts, streamEnd, rev string) string {
 	return fmt.Sprintf(`items.id, %s, items.turn_index, items.item_index,
     items.kind, items.role, items.status, items.summary,
     COALESCE(items.payload_id, ''), %s, %s, %s,
     COALESCE(items.input_payload_id, ''),
     items.parent_id, items.is_background, items.completion_of,
-    items.tool_name, items.decision, %s, items.created_at, items.updated_at,
+    items.tool_name, items.decision, %s, %s, items.created_at, items.updated_at,
     %s,
     %s`,
-		threadID, payloadKind, payloadMeta, previewSpans, meta, streamEnd, rev)
+		threadID, payloadKind, payloadMeta, previewSpans, meta, posts, streamEnd, rev)
 }
 
 // localItemHydrationColumns is the projection of a local row, own or a
@@ -36,6 +36,7 @@ func localItemHydrationColumns(thread, rev string) string {
 		"COALESCE(payloads.meta, '')",
 		"COALESCE(payloads.preview_spans, '')",
 		servedItemMetaFor(rev),
+		"items.posts",
 		streamEndSQL,
 		rev,
 	)
@@ -50,6 +51,7 @@ func importedItemHydrationColumns(thread, rev string) string {
 		"COALESCE(local_payloads.meta, imported_payloads.meta, '')",
 		"COALESCE(local_payloads.preview_spans, imported_payloads.preview_spans, '')",
 		servedItemMetaFor(rev),
+		"0",
 		"NULL",
 		rev,
 	)
@@ -64,6 +66,7 @@ func localStoredItemHydrationColumns(thread, rev string) string {
 		"COALESCE(payloads.meta, '')",
 		"COALESCE(payloads.preview_spans, '')",
 		"items.meta",
+		"items.posts",
 		streamEndSQL,
 		rev,
 	)
@@ -78,6 +81,7 @@ func importedStoredItemHydrationColumns(thread, rev string) string {
 		"COALESCE(local_payloads.meta, imported_payloads.meta, '')",
 		"COALESCE(local_payloads.preview_spans, imported_payloads.preview_spans, '')",
 		"items.meta",
+		"0",
 		"NULL",
 		rev,
 	)

@@ -360,6 +360,12 @@ export interface Item {
    * defensively — pre-pathlinks items predate the `pathRefs` key.
    */
   meta?: string;
+  /**
+   * The row's place in a posts turn (`items.posts`): 0 or absent for an
+   * ordinary row, 1 for a top-level row of a posts turn, 2 for a post
+   * (`utils/postsRows.ts`).
+   */
+  posts?: number;
   createdAt: number;
   updatedAt: number;
   /**

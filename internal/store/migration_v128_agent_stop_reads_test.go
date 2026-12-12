@@ -60,7 +60,7 @@ func TestAgentStopReadsMigration(t *testing.T) {
 			t.Errorf("%s:\n got  %s\n want %s", name, got, want)
 		}
 	}
-	installed := normalizeSQLText(historyRevTriggersSQL + subagentAggregateTriggersSQL)
+	installed := normalizeSQLText(historyRevTriggersV128SQL + subagentAggregateTriggersSQL)
 	for _, name := range []string{
 		"trg_items_rev_insert", "trg_items_rev_update", "trg_items_rev_delete",
 		"trg_subagent_aggregates_stamp_insert", "trg_subagent_aggregates_stamp_update",

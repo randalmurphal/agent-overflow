@@ -367,7 +367,7 @@ func TestItemRevisionAdvancesForEveryItemWriter(t *testing.T) {
 				}
 				got, err := s.UpdateItemMetaAtBoundary("t", "row", boundary, func(meta string, _ int) (string, error) {
 					return `{"placed":true}`, nil
-				}, 3000)
+				}, PostsNone, 3000)
 				if err != nil {
 					t.Fatalf("update meta at boundary: %v", err)
 				}

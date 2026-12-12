@@ -689,7 +689,8 @@ const itemUpdateSQL = `UPDATE items
 		     input_payload_id = COALESCE(NULLIF(?, ''), input_payload_id),
 		     parent_id = ?, is_background = ?, completion_of = ?,
 		     tool_name = ?, decision = ?, meta = ?, updated_at = ?,
-		     find_text = COALESCE(?, find_text)
+		     find_text = COALESCE(?, find_text),
+		     posts = CASE WHEN ? = '' THEN max(posts, ?) ELSE 0 END
 		 WHERE thread_id = ? AND id = ?`
 
 // updateExistingItem writes every mutable column on the existing row,
@@ -702,6 +703,13 @@ const itemUpdateSQL = `UPDATE items
 // input payload and would otherwise null it out. The COALESCE+NULLIF
 // pair "use the new value if non-empty, else keep the existing column"
 // keeps that contract in a single UPDATE.
+//
+// posts never falls on a top-level row: a rewrite rebuilt from its event
+// (an API retry, a notification, a command result) after the process that
+// ran the turn is gone does not know the turn's mode, and keeps the row's.
+// A row the write makes a child (its parent arrived late) is PostsNone:
+// only a top-level row stands in a posts turn. The test reads the new
+// parent, bound, because SET reads the row as it was.
 func updateExistingItem(tx *sql.Tx, w *cardWrite, item Item, old subagentRow) error {
 	row := subagentRowOf(item)
 	row.index = old.index
@@ -712,7 +720,8 @@ func updateExistingItem(tx *sql.Tx, w *cardWrite, item Item, old subagentRow) er
 		item.TurnIndex, item.Kind, item.Role, item.Status, item.Summary,
 		nilIfEmpty(item.PayloadID), item.InputPayloadID,
 		item.ParentID, boolToInt(item.IsBackground), item.CompletionOf,
-		item.ToolName, item.Decision, item.Meta, item.UpdatedAt, insertFindText(item), item.ThreadID, item.ID,
+		item.ToolName, item.Decision, item.Meta, item.UpdatedAt, insertFindText(item),
+		item.ParentID, item.Posts, item.ThreadID, item.ID,
 	); err != nil {
 		return fmt.Errorf("store: update item %s: %w", item.ID, err)
 	}
@@ -865,7 +874,7 @@ func (s *Store) UpdateItemMetaMerge(threadID, id string, transform func(string) 
 		}
 		changed = merged != meta
 		if changed {
-			if err := updateItemMetaTx(tx, w, old, merged, &updatedAt); err != nil {
+			if err := updateItemMetaTx(tx, w, old, merged, PostsNone, &updatedAt); err != nil {
 				return err
 			}
 		}
@@ -880,18 +889,19 @@ func (s *Store) UpdateItemMetaMerge(threadID, id string, transform func(string) 
 	return item, changed, nil
 }
 
-// updateItemMetaTx writes a row's meta, and updated_at when given. A meta
-// can make a row a resume prompt or a carrier, or change the carrier or
-// root it names, which recomputes the stamps it moves between.
-func updateItemMetaTx(tx *sql.Tx, w *cardWrite, old subagentRow, meta string, updatedAt *int64) error {
+// updateItemMetaTx writes a row's meta, raises its posts to posts when
+// that is higher (PostsNone leaves it), and writes updated_at when given.
+// A meta can make a row a resume prompt or a carrier, or change the
+// carrier or root it names, which recomputes the stamps it moves between.
+func updateItemMetaTx(tx *sql.Tx, w *cardWrite, old subagentRow, meta string, posts int, updatedAt *int64) error {
 	row := old
 	row.setMeta(meta)
 	if err := w.updated(old, row); err != nil {
 		return err
 	}
-	query, args := `UPDATE items SET meta = ? WHERE thread_id = ? AND id = ?`, []any{meta, w.threadID, old.id}
+	query, args := `UPDATE items SET meta = ?, posts = max(posts, ?) WHERE thread_id = ? AND id = ?`, []any{meta, posts, w.threadID, old.id}
 	if updatedAt != nil {
-		query, args = `UPDATE items SET meta = ?, updated_at = ? WHERE thread_id = ? AND id = ?`, []any{meta, *updatedAt, w.threadID, old.id}
+		query, args = `UPDATE items SET meta = ?, posts = max(posts, ?), updated_at = ? WHERE thread_id = ? AND id = ?`, []any{meta, posts, *updatedAt, w.threadID, old.id}
 	}
 	result, err := tx.Exec(query, args...)
 	if err != nil {
@@ -919,7 +929,7 @@ func (s *Store) UpdateItemMeta(threadID, id, meta string) error {
 		if err != nil {
 			return err
 		}
-		return updateItemMetaTx(tx, w, old, meta, nil)
+		return updateItemMetaTx(tx, w, old, meta, PostsNone, nil)
 	})
 }
 

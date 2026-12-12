@@ -617,7 +617,7 @@ func (a *App) turnSettlement(threadID string, turn store.Turn) (store.ThreadRequ
 // settled text, and the preview a wake carries is applied where the wake is
 // rendered, not here.
 func (a *App) lastAssistantText(threadID string, turnIndex int) (string, error) {
-	row, found, err := a.store.LastTopLevelTurnItem(threadID, turnIndex, "assistant_text")
+	row, found, err := a.store.LastTurnOutputItem(threadID, turnIndex)
 	if err != nil || !found {
 		return "", err
 	}

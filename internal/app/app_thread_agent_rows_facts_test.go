@@ -26,11 +26,17 @@ func workerToolCall(t *testing.T, a *App, threadID, id, command string) {
 // reads as.
 func lastToolLine(t *testing.T, a *App, threadID string) string {
 	t.Helper()
-	row, found, err := a.store.LastTopLevelItem(threadID, "tool_call")
-	if err != nil || !found {
-		t.Fatalf("last tool call of %s: found %v, %v", threadID, found, err)
+	items, err := a.store.ListItems(threadID)
+	if err != nil {
+		t.Fatalf("list items of %s: %v", threadID, err)
 	}
-	return clipLine(row.Summary)
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind == "tool_call" && items[i].ParentID == "" {
+			return clipLine(items[i].Summary)
+		}
+	}
+	t.Fatalf("%s has no top-level tool call", threadID)
+	return ""
 }
 
 // While the worker runs, its row carries its tool calls, the tokens its

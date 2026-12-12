@@ -159,11 +159,14 @@ func snapshotRowsTx(tx *sql.Tx, keeper string, rows []inheritedRow) error {
 		groups[row.owner] = append(groups[row.owner], row.id)
 	}
 	// An owner shows each id from its items or, when it has no local row,
-	// from its imported history; both are read by id.
-	const copyColumns = `SELECT items.id, ?, items.turn_index, items.item_index, items.kind, items.role,
+	// from its imported history; both are read by id. A copy keeps its
+	// row's posts value, which imported history reads as PostsNone.
+	copyColumns := func(posts string) string {
+		return `SELECT items.id, ?, items.turn_index, items.item_index, items.kind, items.role,
 				       items.status, items.summary, items.payload_id, items.input_payload_id,
 				       items.parent_id, items.is_background, items.completion_of, items.tool_name,
-				       items.decision, items.meta, items.created_at, items.updated_at, items.find_text`
+				       items.decision, items.meta, ` + posts + `, items.created_at, items.updated_at, items.find_text`
+	}
 	for _, owner := range owners {
 		group := groups[owner]
 		for start := 0; start < len(group); start += forkCopyBatch {
@@ -175,10 +178,10 @@ func snapshotRowsTx(tx *sql.Tx, keeper string, rows []inheritedRow) error {
 			binds := append([]any{keeper, owner}, args...)
 			binds = append(append(binds, keeper, owner), args...)
 			result, err := tx.Exec(itemInsertPrefix+`
-				`+copyColumns+`
+				`+copyColumns(armPostsLocal)+`
 				  FROM items WHERE items.thread_id = ? AND `+clause+`
 				UNION ALL
-				`+copyColumns+`
+				`+copyColumns("0")+`
 				  FROM import_history_items items
 				  CROSS JOIN thread_import_chunks refs ON refs.chunk_id = items.chunk_id
 				 WHERE refs.thread_id = ? AND `+clause+` AND `+importedNotOverridden, binds...)

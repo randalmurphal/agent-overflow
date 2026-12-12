@@ -108,7 +108,8 @@ const itemContentChangedSQL = `(OLD.id IS NOT NEW.id OR OLD.summary IS NOT NEW.s
       OR OLD.parent_id IS NOT NEW.parent_id OR OLD.is_background IS NOT NEW.is_background
       OR OLD.completion_of IS NOT NEW.completion_of
       OR OLD.tool_name IS NOT NEW.tool_name OR OLD.decision IS NOT NEW.decision
-      OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at)`
+      OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at
+      OR OLD.posts IS NOT NEW.posts)`
 
 // turnContentChangedSQL is itemContentChangedSQL for a turn row.
 const turnContentChangedSQL = `(OLD.turn_index IS NOT NEW.turn_index OR OLD.started_at IS NOT NEW.started_at
@@ -222,15 +223,7 @@ BEGIN
                       WHERE nearer.thread_id = l.thread_id AND nearer.depth < l.depth);
 END;
 
-CREATE TRIGGER trg_items_shown_update BEFORE UPDATE OF id, summary, status, meta, kind, role, turn_index, item_index,
-    payload_id, input_payload_id, parent_id, is_background, completion_of, tool_name, decision,
-    created_at, updated_at ON items
-WHEN ` + itemContentChangedSQL + `
- AND NOT EXISTS (SELECT 1 FROM shown_history_fix)
- AND ` + readerShowsItemSQL("OLD.thread_id", "OLD.id", "OLD.turn_index", "OLD.item_index") + `
-BEGIN
-  SELECT RAISE(ABORT, '` + shownHistoryImmutable + `');
-END;
+` + itemShownUpdateTriggerSQL + `
 
 CREATE TRIGGER trg_items_shown_delete BEFORE DELETE ON items
 WHEN ` + readerShowsItemSQL("OLD.thread_id", "OLD.id", "OLD.turn_index", "OLD.item_index") + `
@@ -283,6 +276,19 @@ BEGIN
 END;
 
 `
+
+// itemShownUpdateTriggerSQL is trg_items_shown_update: a row a fork
+// shows keeps every column itemContentChangedSQL lists. Migration v187
+// reinstalls it with posts.
+var itemShownUpdateTriggerSQL = `CREATE TRIGGER trg_items_shown_update BEFORE UPDATE OF id, summary, status, meta, kind, role, turn_index, item_index,
+    payload_id, input_payload_id, parent_id, is_background, completion_of, tool_name, decision,
+    created_at, updated_at, posts ON items
+WHEN ` + itemContentChangedSQL + `
+ AND NOT EXISTS (SELECT 1 FROM shown_history_fix)
+ AND ` + readerShowsItemSQL("OLD.thread_id", "OLD.id", "OLD.turn_index", "OLD.item_index") + `
+BEGIN
+  SELECT RAISE(ABORT, '` + shownHistoryImmutable + `');
+END;`
 
 // forkLineageReleaseTriggerSQL is forkTriggersSQL after the guards.
 const forkLineageReleaseTriggerSQL = `CREATE TRIGGER trg_thread_fork_lineage_release AFTER DELETE ON thread_fork_lineage

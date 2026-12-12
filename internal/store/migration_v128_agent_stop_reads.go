@@ -24,5 +24,5 @@ CREATE INDEX idx_items_subagent_wake
     ON items(thread_id, parent_id, created_at)
  WHERE kind = 'user_text' AND parent_id <> '' AND ` + wakeFlagSQL("") + `;
 
-` + dropHistoryRevTriggersSQL + historyRevTriggersSQL + `
+` + dropHistoryRevTriggersSQL + historyRevTriggersV128SQL + `
 ` + dropSubagentAggregateTriggersSQL + subagentAggregateTriggersSQL

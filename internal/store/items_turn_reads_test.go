@@ -170,7 +170,7 @@ func TestNarrowTurnReadsMatchTheView(t *testing.T) {
 			}
 
 			wantLast := viewIDs(view, func(row narrowViewRow) bool { return row.kind == "assistant_text" && row.parent == "" })
-			last, found, err := s.LastTopLevelTurnItem(threadID, turn, "assistant_text")
+			last, found, err := s.LastTurnOutputItem(threadID, turn)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,7 +248,7 @@ func TestNarrowTurnReadsPlans(t *testing.T) {
 		}{
 			{"unsettled", func() error { _, err := s.ListUnsettledTurnItems(threadID, 4); return err }, false},
 			{"of kind", func() error { _, err := s.ListTurnItemsOfKind(threadID, 4, "user_text"); return err }, false},
-			{"last top-level", func() error { _, _, err := s.LastTopLevelTurnItem(threadID, 4, "assistant_text"); return err }, true},
+			{"last top-level", func() error { _, _, err := s.LastTurnOutputItem(threadID, 4); return err }, true},
 		}
 		for _, tc := range reads {
 			t.Run(threadID+"/"+tc.name, func(t *testing.T) {
