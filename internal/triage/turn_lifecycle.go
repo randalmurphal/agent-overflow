@@ -608,6 +608,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 				quiet = true
 				r.keepThreadReadPast(evt.ThreadID, r.persistedTurnID(evt, turnIndex), roundCompletedAt)
 			}
+			lateErr = errors.Join(lateErr, r.reportMissedTurnEndCheck(evt, turnIndex))
 			r.FlushUsageEmitThrottle(evt.ThreadID)
 			r.noteTurnSettled(evt.ThreadID, turnIndex, evt)
 			return lateErr
@@ -723,6 +724,11 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	// turn nor stranded in the wrong turn.
 	if turnIndex > 0 && err == nil && !truncated && !softClose && meta.Error == "" && canonicalStopReason(meta) == "" && meta.AssistantMessageID == "" {
 		r.unclaimEmptyTurnPendingSend(evt.ThreadID, turnIndex, evt.SessionToken)
+	}
+
+	// Before the turn closes, so the warning row lands in it.
+	if err == nil {
+		persistErr = errors.Join(persistErr, r.reportMissedTurnEndCheck(evt, turnIndex))
 	}
 
 	r.clearOpenTurn(evt.ThreadID, agentScopes)
@@ -1422,6 +1428,7 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	// has no turn start between them, so the marker survives there and
 	// the second complete takes the late-fold path.
 	delete(st.settledTurns, turnIndex)
+	st.turnEndChecked = false
 	stampPosts := st.enterPostsTurnLocked(turnIndex)
 	r.mu.Unlock()
 	if scheduleNotify != nil {

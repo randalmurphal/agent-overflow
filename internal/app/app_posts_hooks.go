@@ -309,3 +309,17 @@ func (a *App) turnEndSessionOf(grant *turnEndGrant, input []byte) (turnEndSessio
 	}
 	return session, nil
 }
+
+// warnTurnEndCheck warns once that a posts session of threadID runs
+// without its turn-end check because setting it up failed (cause). A
+// warning the thread did not record is delivered live and logged here.
+func (a *App) warnTurnEndCheck(threadID, token string, cause error) {
+	router := a.triageRouter()
+	if router == nil {
+		log.Printf("posts: %s runs without its turn-end check, and no router can warn it: %v", threadID, cause)
+		return
+	}
+	if err := a.writeAppRow(threadID, func() error { return router.WarnTurnEndCheck(threadID, token, cause) }); err != nil {
+		log.Printf("posts: warn %s that it runs without its turn-end check: %v", threadID, err)
+	}
+}

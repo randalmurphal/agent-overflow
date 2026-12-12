@@ -1,9 +1,11 @@
 package triage
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
 
@@ -102,11 +104,12 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string) bool {
 	if st == nil {
 		return false
 	}
-	// Only a posts session's turns are in postsTurns.
+	st.turnEndChecked = true
 	turn, ok := st.openTurn, st.openTurnSet
 	if !ok {
 		turn, ok = st.softClosedTurn, st.softClosedTurnSet
 	}
+	// Only a posts session's turns are in postsTurns.
 	pt := st.postsTurns[turn]
 	if !ok || pt == nil || pt.stopped || pt.outputResolved() || pt.reminders > 0 {
 		return false
@@ -126,5 +129,72 @@ func (r *Router) SetPostsTurnStopped(threadID string, turnIndex int, stopped boo
 		if pt := st.postsTurns[turnIndex]; pt != nil {
 			pt.stopped = stopped
 		}
+	}
+}
+
+// A posts session that runs without its turn-end check gets one warning
+// (store.TurnEndCheckNotificationKind), which stands outside activity runs:
+// when setting the check up failed (WarnTurnEndCheck), or when a provider
+// ended a posts turn ordinarily and the check, which it runs before that
+// end, never reached the router (reportMissedTurnEndCheck).
+
+// WarnTurnEndCheck warns that sessionToken's posts session of threadID
+// runs without its turn-end check because setting it up failed (cause),
+// unless the session was warned.
+func (r *Router) WarnTurnEndCheck(threadID, sessionToken string, cause error) error {
+	if !r.claimTurnEndCheckWarning(threadID, sessionToken, func(*threadState) bool { return true }) {
+		return nil
+	}
+	return r.HandleSynthetic(turnEndCheckWarningEvent(threadID, cause))
+}
+
+// reportMissedTurnEndCheck warns when evt, a provider's last end of
+// turnIndex (its first settlement, or the result folded into a turn a soft
+// close settled), ends a posts turn ordinarily
+// (WireTurnCompleteMeta.OrdinaryModelEnd) and the turn-end check did not
+// reach the router during the invocation, unless the session was warned.
+func (r *Router) reportMissedTurnEndCheck(evt provider.ProviderEvent, turnIndex int) error {
+	end, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta)
+	if !ok || !end.OrdinaryModelEnd {
+		return nil
+	}
+	if !r.claimTurnEndCheckWarning(evt.ThreadID, evt.SessionToken, func(st *threadState) bool {
+		return st.postsTurns[turnIndex] != nil && !st.turnEndChecked
+	}) {
+		return nil
+	}
+	return r.handleTimelineNotification(turnEndCheckWarningEvent(evt.ThreadID, nil))
+}
+
+// claimTurnEndCheckWarning marks the session warned and reports true when
+// it was not warned, its frame is live, and due holds.
+func (r *Router) claimTurnEndCheckWarning(threadID, sessionToken string, due func(*threadState) bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return false
+	}
+	st := r.state(threadID)
+	if st.turnEndCheckWarned || !due(st) {
+		return false
+	}
+	st.turnEndCheckWarned = true
+	return true
+}
+
+// turnEndCheckWarningEvent is the warning's notification, with the known
+// cause when there is one.
+func turnEndCheckWarningEvent(threadID string, cause error) provider.ProviderEvent {
+	text := "Agent Overflow did not receive the turn-end check in this session"
+	if cause != nil {
+		text += " (setting it up failed: " + cause.Error() + ")"
+	}
+	text += ", so the assistant is not reminded to post. Turns that end without a post are flagged."
+	return provider.ProviderEvent{
+		Kind:      provider.EventNotification,
+		ThreadID:  threadID,
+		Content:   text,
+		Meta:      json.RawMessage(`{"kind":"` + store.TurnEndCheckNotificationKind + `"}`),
+		Timestamp: time.Now(),
 	}
 }

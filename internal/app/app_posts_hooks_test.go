@@ -238,6 +238,41 @@ func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 	}
 }
 
+// A posts session whose turn-end check cannot be set up starts without it,
+// and its thread gets the one warning, which names the setup failure.
+func TestAPostsSessionWithoutItsCheckIsWarnedWhy(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.app.postsSessionsOn = true
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	// A file where the grants folder goes: no grant can be written.
+	root := postshook.GrantsRoot(f.app.configDir)
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	if command := stopCommand(t, startHeldTurn(t, f.app, target, argv)); command != "" {
+		t.Fatalf("a session whose check could not be set up runs %q", command)
+	}
+	rows, err := f.app.store.ListItems(target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warnings []string
+	for _, row := range rows {
+		if row.Kind == "notification" && row.ToolName == store.TurnEndCheckNotificationKind {
+			warnings = append(warnings, row.Summary)
+		}
+	}
+	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], "Agent Overflow did not receive the turn-end check in this session (setting it up failed: create the turn-end grant folder: ") {
+		t.Fatalf("warnings %q", warnings)
+	}
+}
+
 // An agy posts session's turn ends are answered under its process's grant
 // once the session's conversation is routed, in agy's block output.
 func TestAnAgyConversationIsRemindedInAgysOutput(t *testing.T) {

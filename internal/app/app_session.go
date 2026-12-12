@@ -448,7 +448,7 @@ func (a *App) startSessionNow(threadID string) error {
 		mem.Problems = append(mem.Problems, memoryProblem{memoryUndelivered, newSess.MemoryUndelivered})
 	}
 	if newSess.TurnEndUnavailable != nil {
-		log.Printf("start session: %s runs without its turn-end check: %v", threadID, newSess.TurnEndUnavailable)
+		a.warnTurnEndCheck(threadID, sessionToken, newSess.TurnEndUnavailable)
 	}
 	if !a.sessionManager().putIfOpen(threadID, newSess) {
 		if closeErr := a.closeProviderSession(threadID, newSess); closeErr != nil {

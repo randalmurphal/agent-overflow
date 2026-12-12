@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -326,5 +327,170 @@ func TestDecideTurnEndRemindsAPostsTurnOnce(t *testing.T) {
 	r.MarkThreadActive("t1", "next")
 	if r.DecideTurnEnd("t1", "posts") {
 		t.Fatal("reminded for a session another replaced")
+	}
+}
+
+// turnEndCheckWarnings are the thread's warnings that a session runs
+// without its turn-end check.
+func turnEndCheckWarnings(t *testing.T, st *store.Store, threadID string) []store.Item {
+	t.Helper()
+	var warnings []store.Item
+	for _, row := range mustListItems(t, st, threadID) {
+		if row.Kind == "notification" && row.ToolName == store.TurnEndCheckNotificationKind {
+			warnings = append(warnings, row)
+		}
+	}
+	return warnings
+}
+
+func ordinaryEnd() *provider.WireTurnCompleteMeta {
+	return &provider.WireTurnCompleteMeta{StopReason: "end_turn", OrdinaryModelEnd: true}
+}
+
+// A posts turn the provider ended ordinarily without the turn-end check
+// reaching the router warns, once per session registration: a later missed
+// turn of the same session adds nothing, a new registration warns again.
+// The warning names no cause, and its row is a top-level notification of
+// the turn that missed the check.
+func TestAPostsTurnEndedWithoutItsCheckWarnsOncePerRegistration(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+
+	startTurnOf(t, r, "t1", "posts", 1)
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	warnings := turnEndCheckWarnings(t, st, "t1")
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %d, want 1", len(warnings))
+	}
+	want := "Agent Overflow did not receive the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged."
+	if w := warnings[0]; w.Summary != want || w.TurnIndex != 1 || w.ParentID != "" {
+		t.Fatalf("warning = %+v", w)
+	}
+
+	startTurnOf(t, r, "t1", "posts", 2)
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 1 {
+		t.Fatalf("warnings after a second missed turn = %d, want 1", n)
+	}
+
+	r.MarkThreadActive("t1", "next")
+	r.AdmitPostsSession("t1", "next")
+	startTurnOf(t, r, "t1", "next", 3)
+	endTurnOf(t, r, "t1", "next", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 2 {
+		t.Fatalf("warnings after the next registration missed = %d, want 2", n)
+	}
+}
+
+// A turn whose check reached the router does not warn, and neither does a
+// turn a queued echo opens later in the same invocation: here the check
+// kept the turn going, and the model then took a queued message. The next
+// turn start begins a new invocation, which must be checked again.
+func TestAPostsTurnWhoseCheckArrivedDoesNotWarn(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+
+	startTurnOf(t, r, "t1", "posts", 0)
+	r.DecideTurnEnd("t1", "posts")
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+
+	startTurnOf(t, r, "t1", "posts", 1)
+	if !r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("the check did not keep the turn going")
+	}
+	now := time.Now().UnixMilli()
+	queued := store.Item{
+		ID: "user:2:flush:0", ThreadID: "t1", TurnIndex: 2, Kind: "user_text", Role: "user",
+		Status: "completed", Summary: "queued", CreatedAt: now, UpdatedAt: now,
+	}
+	r.RegisterPendingFlushSendWithExpectation("t1", "queue:2", queued, now, PendingSendExpectation{})
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", SessionToken: "posts", Content: "queued",
+		Meta: json.RawMessage(`{"provider_item_id":"echo-queued"}`), Timestamp: time.Now()}); err != nil {
+		t.Fatalf("echo: %v", err)
+	}
+	if open, ok := r.openTurnIndex("t1"); !ok || open != 2 {
+		t.Fatalf("open turn = %d/%v, want the queued echo's turn 2", open, ok)
+	}
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 0 {
+		t.Fatalf("warnings = %d for turns whose check arrived", n)
+	}
+
+	startTurnOf(t, r, "t1", "posts", 3)
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 1 {
+		t.Fatalf("warnings = %d after a new invocation missed its check, want 1", n)
+	}
+}
+
+// Only the provider's last ordinary end of a posts turn can warn: not an
+// end that is not ordinary, not a soft round close (Claude's check runs
+// after it, before the result), not a turn of a session that is not a
+// posts session, and not a retired session's end. A kept soft close's
+// result is the last end: it warns when the check did not arrive, and not
+// when it arrived after the soft close.
+func TestOnlyTheLastOrdinaryEndOfAPostsTurnWarns(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	r.MarkThreadActive("t1", "plain")
+	startTurnOf(t, r, "t1", "plain", 1)
+	endTurnOf(t, r, "t1", "plain", ordinaryEnd())
+
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	startTurnOf(t, r, "t1", "posts", 2)
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	startTurnOf(t, r, "t1", "posts", 3)
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{ErrorMessage: "overloaded"})
+	startTurnOf(t, r, "t1", "posts", 4)
+	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
+	r.DecideTurnEnd("t1", "posts")
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	startTurnOf(t, r, "t1", "posts", 5)
+	endTurnOf(t, r, "t1", "plain", ordinaryEnd())
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 0 {
+		t.Fatalf("warnings = %d from ends that cannot warn", n)
+	}
+
+	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 0 {
+		t.Fatalf("warnings = %d after a soft close", n)
+	}
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	warnings := turnEndCheckWarnings(t, st, "t1")
+	if len(warnings) != 1 || warnings[0].TurnIndex != 5 {
+		t.Fatalf("warnings after the kept soft close's result = %+v, want one in turn 5", warnings)
+	}
+}
+
+// A setup failure warns with its cause and takes the session's one
+// warning, so a turn that then misses the check adds nothing. A retired
+// session is not warned.
+func TestASetupFailureIsTheSessionsOneWarning(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+
+	if err := r.WarnTurnEndCheck("t1", "stale", errors.New("no grant")); err != nil {
+		t.Fatalf("warn a retired session: %v", err)
+	}
+	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 0 {
+		t.Fatalf("warnings = %d for a retired session", n)
+	}
+	if err := r.WarnTurnEndCheck("t1", "posts", errors.New("no grant")); err != nil {
+		t.Fatalf("warn: %v", err)
+	}
+	startTurnOf(t, r, "t1", "posts", 1)
+	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
+	warnings := turnEndCheckWarnings(t, st, "t1")
+	want := "Agent Overflow did not receive the turn-end check in this session (setting it up failed: no grant), so the assistant is not reminded to post. Turns that end without a post are flagged."
+	if len(warnings) != 1 || warnings[0].Summary != want {
+		t.Fatalf("warnings = %+v, want the setup failure's alone", warnings)
 	}
 }

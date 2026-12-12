@@ -62,6 +62,16 @@ type processBound struct {
 	// a posts session at its registration (AdmitPostsSession): every turn
 	// it opens enters posts mode (enterPostsTurnLocked).
 	postsSession bool
+	// turnEndChecked is true once the turn-end check reached the router
+	// (DecideTurnEnd) since this process's latest turn start (setOpenTurn):
+	// one provider invocation, which the turns its queued echoes open
+	// (openQueuedEchoTurn) do not split. The provider runs the check once
+	// per invocation, before its end.
+	turnEndChecked bool
+	// turnEndCheckWarned is true once this session was warned that it runs
+	// without its turn-end check (claimTurnEndCheckWarning): one warning
+	// per session registration.
+	turnEndCheckWarned bool
 
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains
