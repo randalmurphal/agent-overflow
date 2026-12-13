@@ -266,7 +266,9 @@ test('claude: a message drained inside the reminded continuation splits the turn
     const items = await harness.items<Row>(agent, true);
     const at = (match: (item: Row) => boolean) => items.findIndex(match);
     const asked = at((item) => item.kind === 'user_text' && item.summary === 'how is the board?');
-    const post = at((item) => item.kind !== 'user_text' && JSON.stringify(item).includes(DRAINED_POST));
+    // The post's own row (triage's PublishPost), not the tool call whose
+    // arguments carry the same text.
+    const post = at((item) => item.kind === 'assistant_text' && item.summary === DRAINED_POST);
     const drained = at((item) => item.kind === 'user_text' && item.summary === DRAINED);
     if (asked < 0 || post < 0 || drained < 0) return 'rows missing';
     drainedRow = items[drained].id;
