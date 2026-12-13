@@ -8,9 +8,10 @@ import (
 	"agent-overflow/internal/usermessage"
 )
 
-// A turn that only loop and watch wakes started withdraws nothing when it
-// starts: a routine wake does not take away a notification the user has not
-// read, such as the Completed of a turn that showed a post. Its end is an
+// A turn that only loop and watch wakes and one-shot reminders started
+// (usermessage.AllScheduled) withdraws nothing when it starts: a routine
+// wake does not take away a notification the user has not read, such as
+// the Completed of a turn that showed a post. Its end is an
 // ordinary turn's end. The start's mark comes from what the provider
 // delivered into the turn before it opened (noteAgentTurnIntake), else from
 // the dispatch that started it (noteAgentWakeDispatch), and the
@@ -75,7 +76,7 @@ func (a *App) noteAgentTurnIntake(threadID string, delivery triage.SendDelivery)
 		messages = make(map[string]bool)
 		turns[delivery.TurnIndex] = messages
 	}
-	wakes := usermessage.AllWakes(delivery.Members)
+	wakes := usermessage.AllScheduled(delivery.Members)
 	if prior, ok := messages[delivery.UserItemID]; ok {
 		wakes = wakes && prior
 	}
@@ -161,13 +162,12 @@ func (a *App) forgetAgentWakeTurns(threadID string) {
 	delete(s.intake, threadID)
 }
 
-// flushGroupIsAgentWakes reports whether every message of a dispatch is a
-// loop or watch wake.
+// flushGroupIsAgentWakes reports whether every message of a dispatch is
+// one the agent scheduled for itself (usermessage.AllScheduled).
 func flushGroupIsAgentWakes(members []flushMember) bool {
-	for _, member := range members {
-		if !usermessage.IsWakeSendID(member.payload.SendID) {
-			return false
-		}
+	ids := make([]string, len(members))
+	for i, member := range members {
+		ids[i] = member.payload.SendID
 	}
-	return len(members) > 0
+	return usermessage.AllScheduled(ids)
 }

@@ -1,8 +1,9 @@
 // What a loop's turn does to the sidebar (docs/specs/standing-agents.md,
 // "Attention" and "Wake supervisor"), on both providers. A loop turn of an
-// ordinary thread ends like any turn: its wake message is not the thread's
-// activity, and at the turn's end the thread's activity moves and its row
-// is marked unread and Completed, above the read rows. An assistant's posts thread whose loop turn ends with
+// ordinary thread, or one a one-shot reminder starts, ends like any turn:
+// its wake message is not the thread's activity, and at the turn's end the
+// thread's activity moves and its row is marked unread and Completed,
+// above the read rows. An assistant's posts thread whose loop turn ends with
 // thread_quiet leaves its row where it was, read, and with no status. A
 // post with needs shows the flag's kind and the post's first line on the
 // row; opening the thread clears it the way it clears a completion. A
@@ -51,74 +52,97 @@ const elsewhereProject = (provider: ProviderName) => ({
   threads: [{ title: 'Elsewhere', provider: 'claude', turns: [{ userText: 'Hello', items: [{ kind: 'assistant_text', summary: 'Hi.' }] }] }],
 });
 
+/** How a thread schedules a wake for itself, and fires it now. */
+const SCHEDULED = {
+  loop: {
+    args: { label: 'tick', note: 'look at the board', every_seconds: 3600 },
+    fired: 'Loop "tick" fired.',
+    fire: (harness: HarnessApp, thread: string) => wakeLoopNow(harness, thread, 'tick'),
+  },
+  'one-shot reminder': {
+    args: { note: 'look at the board', after_seconds: 3600 },
+    fired: 'look at the board',
+    fire: async (harness: HarnessApp, thread: string) => {
+      const rows = (await harness.rpc<{ rows: { id: string; kind: string }[] }>('ListThreadWakes', thread)).rows;
+      const reminder = rows.find((row) => row.kind === 'reminder');
+      expect(reminder, 'the reminder is armed').toBeDefined();
+      await harness.rpc('WakeThreadWakeNow', thread, 'reminder', reminder!.id);
+    },
+  },
+} as const;
+
 for (const provider of ['claude', 'codex'] as const) {
-  test(`${provider}: an ordinary thread's loop turn is its activity and marks its row only at its end`, async ({ harness, page }) => {
-    test.setTimeout(120_000);
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [
-        { name: `loop-turn-${provider}`, repo: {}, threads: [{ title: 'Ticker', provider }, { title: 'Neighbor', provider }] },
-        elsewhereProject(provider),
-      ],
+  for (const kind of ['loop', 'one-shot reminder'] as const) {
+    test(`${provider}: an ordinary thread's ${kind} turn is its activity and marks its row only at its end`, async ({ harness, page }) => {
+      test.setTimeout(120_000);
+      const scheduled = SCHEDULED[kind];
+      const tag = `${kind === 'loop' ? 'loop' : 'reminder'}-turn-${provider}`;
+      const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+        projects: [
+          { name: tag, repo: {}, threads: [{ title: 'Ticker', provider }, { title: 'Neighbor', provider }] },
+          elsewhereProject(provider),
+        ],
+      });
+      const [tickerP, elsewhereP] = seed.projects;
+      const [ticker, neighbor] = tickerP.threadIds;
+      // Both threads run in the project's directory, so both run this
+      // scenario from its first turn; only the ticker goes past it.
+      await setScenario(harness, tickerP.path, threadToolsScenario({
+        name: tag,
+        provider,
+        echoUserMessage: true,
+        turns: [
+          { text: 'Hello.' },
+          {
+            steps: [{ call: { tool: 'thread_remind', args: scheduled.args } }],
+            text: 'Watching.',
+          },
+          { steps: [{ gate: 'wake' }], text: 'Two new cards on the board.' },
+        ],
+        afterTurns: 'silent',
+      }));
+
+      // The ticker registers its loop, then the neighbor talks last, so it
+      // lists above the ticker. The user has read both.
+      await harness.send(ticker, 'hi');
+      await awaitTurnCompleted(harness, ticker);
+      await harness.send(ticker, 'watch the board');
+      const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: tickerP.path, timeoutMs: 60_000 });
+      expect(loop.isError, loop.text).toBe(false);
+      await awaitTurnCompleted(harness, ticker);
+      await harness.send(neighbor, 'hi');
+      await awaitTurnCompleted(harness, neighbor);
+      await harness.rpc('MarkThreadsRead', [ticker, neighbor]);
+
+      const caughtUp = await watchFromElsewhere(harness, page, elsewhereP.threadIds[0]);
+      const before = await rowStates(page, [ticker, neighbor]);
+      expect(before[neighbor].index).toBeLessThan(before[ticker].index);
+      expect(before[ticker]).toMatchObject({ bold: false, status: null, attention: null });
+
+      // ---- The wake's message is not the thread's activity. (A running row
+      // lists above the idle ones whatever its activity.)
+      const activity = async () => (await harness.rpc<{ updatedAt: number }>('GetThread', ticker)).updatedAt;
+      const restedAt = await activity();
+      await scheduled.fire(harness, ticker);
+      const { mockId } = await awaitGate(harness, 'wake', tickerP.path);
+      expect(countInputs(harness, tickerP.path, scheduled.fired)).toBe(1);
+      await caughtUp();
+      expect((await rowStates(page, [ticker]))[ticker]).toMatchObject({ bold: false, status: 'Working', attention: null });
+      expect(await activity()).toBe(restedAt);
+
+      // ---- Its end is the thread's activity, unread and Completed.
+      const ended = harness.waitForEvent<{ threadId?: string; quiet?: boolean }>(
+        'provider:turn_completed', (data) => data.threadId === ticker, 60_000);
+      await advanceGate(harness, mockId, 'wake');
+      expect((await ended).quiet ?? false).toBe(false);
+      expect(await activity()).toBeGreaterThan(restedAt);
+      await caughtUp();
+      const after = await rowStates(page, [ticker, neighbor]);
+      expect(after[ticker]).toMatchObject({ bold: true, status: 'Completed', attention: null });
+      expect(after[ticker].index).toBeLessThan(after[neighbor].index);
+      expect(after[neighbor]).toMatchObject({ bold: false, status: null, attention: null });
     });
-    const [tickerP, elsewhereP] = seed.projects;
-    const [ticker, neighbor] = tickerP.threadIds;
-    // Both threads run in the project's directory, so both run this
-    // scenario from its first turn; only the ticker goes past it.
-    await setScenario(harness, tickerP.path, threadToolsScenario({
-      name: `loop-turn-${provider}`,
-      provider,
-      echoUserMessage: true,
-      turns: [
-        { text: 'Hello.' },
-        {
-          steps: [{ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
-          text: 'Watching.',
-        },
-        { steps: [{ gate: 'wake' }], text: 'Two new cards on the board.' },
-      ],
-      afterTurns: 'silent',
-    }));
-
-    // The ticker registers its loop, then the neighbor talks last, so it
-    // lists above the ticker. The user has read both.
-    await harness.send(ticker, 'hi');
-    await awaitTurnCompleted(harness, ticker);
-    await harness.send(ticker, 'watch the board');
-    const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: tickerP.path, timeoutMs: 60_000 });
-    expect(loop.isError, loop.text).toBe(false);
-    await awaitTurnCompleted(harness, ticker);
-    await harness.send(neighbor, 'hi');
-    await awaitTurnCompleted(harness, neighbor);
-    await harness.rpc('MarkThreadsRead', [ticker, neighbor]);
-
-    const caughtUp = await watchFromElsewhere(harness, page, elsewhereP.threadIds[0]);
-    const before = await rowStates(page, [ticker, neighbor]);
-    expect(before[neighbor].index).toBeLessThan(before[ticker].index);
-    expect(before[ticker]).toMatchObject({ bold: false, status: null, attention: null });
-
-    // ---- The wake's message is not the thread's activity. (A running row
-    // lists above the idle ones whatever its activity.)
-    const activity = async () => (await harness.rpc<{ updatedAt: number }>('GetThread', ticker)).updatedAt;
-    const restedAt = await activity();
-    await wakeLoopNow(harness, ticker, 'tick');
-    const { mockId } = await awaitGate(harness, 'wake', tickerP.path);
-    expect(countInputs(harness, tickerP.path, 'Loop "tick" fired.')).toBe(1);
-    await caughtUp();
-    expect((await rowStates(page, [ticker]))[ticker]).toMatchObject({ bold: false, status: 'Working', attention: null });
-    expect(await activity()).toBe(restedAt);
-
-    // ---- Its end is the thread's activity, unread and Completed.
-    const ended = harness.waitForEvent<{ threadId?: string; quiet?: boolean }>(
-      'provider:turn_completed', (data) => data.threadId === ticker, 60_000);
-    await advanceGate(harness, mockId, 'wake');
-    expect((await ended).quiet ?? false).toBe(false);
-    expect(await activity()).toBeGreaterThan(restedAt);
-    await caughtUp();
-    const after = await rowStates(page, [ticker, neighbor]);
-    expect(after[ticker]).toMatchObject({ bold: true, status: 'Completed', attention: null });
-    expect(after[ticker].index).toBeLessThan(after[neighbor].index);
-    expect(after[neighbor]).toMatchObject({ bold: false, status: null, attention: null });
-  });
+  }
 
   test(`${provider}: an assistant's quiet loop turn leaves the sidebar as it was, and a post's needs shows its kind and reason`, async ({ harness, page }) => {
     test.setTimeout(120_000);

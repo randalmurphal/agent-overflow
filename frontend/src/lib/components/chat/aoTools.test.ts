@@ -11,9 +11,10 @@ import {
   aoToolPresentation,
   aoToolServer,
   remoteRunCommand,
+  shortToken,
   type AoToolNames,
 } from './aoTools';
-import { POSTS_THREAD_TOOL_NAMES, READONLY_TOOL_NAMES, RETIRED_THREAD_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
+import { POSTS_THREAD_TOOL_NAMES, READONLY_TOOL_NAMES, REMINDER_TOKEN_ROOT, RETIRED_THREAD_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
 
 function meta(server: string, tool: string, input: Record<string, unknown> = {}) {
   return { mcp: { server, tool }, input };
@@ -494,5 +495,14 @@ describe('AO tool presentation', () => {
     expect(p.what.endsWith('…')).toBe(true);
     expect(p.fullWhat).toContain('\n');
     expect(p.fullWhat.length).toBeGreaterThan(160);
+  });
+});
+
+describe('shortToken', () => {
+  it('labels a reminder by what follows its root and any other token as it starts', () => {
+    expect(shortToken(`${REMINDER_TOKEN_ROOT}3f2a9c41-0000-4000-8000-000000000000`)).toBe('3f2a9c41');
+    expect(shortToken(`${REMINDER_TOKEN_ROOT}3f2a9c42-0000-4000-8000-000000000000`)).toBe('3f2a9c42');
+    expect(shortToken('9c0d1e2f-0000-4000-8000-000000000000')).toBe('9c0d1e2f');
+    expect(shortToken('tok')).toBe('tok');
   });
 });

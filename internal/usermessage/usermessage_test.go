@@ -497,17 +497,21 @@ func TestProjectionCarriesBoundedShellMetadata(t *testing.T) {
 	}
 }
 
-// A row's messages are all wakes only when every message in it is a loop's
-// or a watch's wake: a reminder's wake is not one, and a person's message
-// joined to one, which only the recorded parts name, makes it not.
-func TestAllWakesNeedsEveryMemberToBeAWake(t *testing.T) {
+// A row's messages are all scheduled only when every message in it is a
+// loop's or a watch's wake or a one-shot reminder's: a request's answer is
+// not one, and a person's message joined to one, which only the recorded
+// parts name, makes it not.
+func TestAllScheduledNeedsEveryMemberToBeScheduled(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		meta Meta
 		want bool
 	}{
 		{"a wake", Meta{SendID: "agent-wake:w1:1"}, true},
-		{"a reminder's wake", Meta{SendID: "thread-wake:tok-1"}, false},
+		{"a reminder's wake", Meta{SendID: "thread-wake:remind-tok-1"}, true},
+		{"a request's answer", Meta{SendID: "thread-wake:tok-1"}, false},
+		{"a request's late answer", Meta{SendID: "thread-wake-late:remind-tok-1"}, false},
+		{"a reminder joined to a wake", Meta{JoinedSendIDs: []string{"agent-wake:w1:1", "thread-wake:remind-tok-1"}}, true},
 		{"a person's", Meta{}, false},
 		{"joined wakes", Meta{JoinedSendIDs: []string{"agent-wake:w1:1", "agent-wake:w2:1"}}, true},
 		{"a person joined to a wake", Meta{
@@ -516,12 +520,12 @@ func TestAllWakesNeedsEveryMemberToBeAWake(t *testing.T) {
 		}, false},
 		{"a request joined to a wake", Meta{JoinedSendIDs: []string{"agent-wake:w1:1", "thread-request:t"}}, false},
 	} {
-		if got := AllWakes(MemberSendIDs(tc.meta)); got != tc.want {
-			t.Errorf("%s: AllWakes = %v, want %v", tc.name, got, tc.want)
+		if got := AllScheduled(MemberSendIDs(tc.meta)); got != tc.want {
+			t.Errorf("%s: AllScheduled = %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if AllWakes(nil) {
-		t.Error("AllWakes(nil) = true, want false: no message is no wake")
+	if AllScheduled(nil) {
+		t.Error("AllScheduled(nil) = true, want false: no message is no wake")
 	}
 }
 

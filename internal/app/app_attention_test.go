@@ -544,7 +544,8 @@ func (h *turnHarness) end() {
 const (
 	wakeMeta          = `{"sendId":"agent-wake:w1:1","origin":"agent-wake"}`
 	personMeta        = `{"sendId":"send-1"}`
-	reminderWakeMeta  = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
+	reminderWakeMeta  = `{"sendId":"thread-wake:remind-tok-1","origin":"agent-thread"}`
+	answerWakeMeta    = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
 	idlessPersonJoin  = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1"],"origin":"agent-wake","joinedParts":[{"bytes":4},{"sendId":"agent-wake:w1:1","bytes":4,"origin":"agent-wake"}]}`
 	personWithWakeIDs = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`
 )
@@ -554,8 +555,8 @@ const (
 // init and echo: queued wakes taken in make it their pickup, a turn that
 // took nothing in is the provider's own and never one, and a person's
 // message in it makes it theirs, an id-less one joined to a wake included.
-// A reminder's wake is not a loop's or a watch's, so the turn it wakes is
-// not one.
+// A one-shot reminder's wake counts as a loop's; a request's answer does
+// not.
 func TestATurnStartsAsAWakesTurnByWhatItTookIn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -604,7 +605,12 @@ func TestATurnStartsAsAWakesTurnByWhatItTookIn(t *testing.T) {
 			h.init(provider.TurnOpenerCommand)
 			h.echo(uuid)
 		}},
-		{name: "a reminder's wake", meta: reminderWakeMeta, turn: 1, pickup: func(h *turnHarness, uuid string) {
+		{name: "a reminder's wake", meta: reminderWakeMeta, turn: 1, wakeStarted: true, pickup: func(h *turnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
+		{name: "a request's answer", meta: answerWakeMeta, turn: 1, pickup: func(h *turnHarness, uuid string) {
 			h.lifecycle(uuid, provider.CommandStarted)
 			h.init(provider.TurnOpenerCommand)
 			h.echo(uuid)
@@ -626,10 +632,10 @@ func TestATurnStartsAsAWakesTurnByWhatItTookIn(t *testing.T) {
 	}
 }
 
-// A turn a loop's or a watch's wake opens ends as the agent's ordinary
-// turn does, as one a reminder's wake opens: its clean end says Completed.
-// Its start withdraws nothing the user has not read; a reminder's turn's
-// start withdraws the thread's rest notification.
+// A turn a loop's or a watch's wake or a one-shot reminder opens ends as
+// the agent's ordinary turn does, as one a request's answer opens: its
+// clean end says Completed. Its start withdraws nothing the user has not
+// read; an answer's turn's start withdraws the thread's rest notification.
 func TestAWakesTurnSaysItsCompletion(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -638,7 +644,8 @@ func TestAWakesTurnSaysItsCompletion(t *testing.T) {
 		withdraw bool
 	}{
 		{name: "a loop's wake", meta: wakeMeta},
-		{name: "a reminder's wake", meta: reminderWakeMeta, withdraw: true},
+		{name: "a reminder's wake", meta: reminderWakeMeta},
+		{name: "a request's answer", meta: answerWakeMeta, withdraw: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -657,6 +664,35 @@ func TestAWakesTurnSaysItsCompletion(t *testing.T) {
 			}
 			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
 		})
+	}
+}
+
+// A dispatch starts a wake's turn when every message it sends is one the
+// agent scheduled: a loop's or a watch's wake, or a one-shot reminder's.
+func TestADispatchOfScheduledMessagesIsAWakes(t *testing.T) {
+	t.Parallel()
+	group := func(ids ...string) []flushMember {
+		members := make([]flushMember, len(ids))
+		for i, id := range ids {
+			members[i].payload.SendID = id
+		}
+		return members
+	}
+	for _, tc := range []struct {
+		name    string
+		members []flushMember
+		want    bool
+	}{
+		{"a loop's wake", group("agent-wake:w1:1"), true},
+		{"a reminder's wake", group("thread-wake:remind-tok-1"), true},
+		{"a reminder joined to a loop's wake", group("agent-wake:w1:1", "thread-wake:remind-tok-1"), true},
+		{"a request's answer", group("thread-wake:tok-1"), false},
+		{"a person's message joined to a reminder's", group("thread-wake:remind-tok-1", "send-1"), false},
+		{"nothing", nil, false},
+	} {
+		if got := flushGroupIsAgentWakes(tc.members); got != tc.want {
+			t.Errorf("%s: flushGroupIsAgentWakes = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/usermessage"
 )
 
 // thread_remind: the one request with no destination. The clock settles it,
@@ -32,7 +33,9 @@ func (t threadToolsApp) Remind(_ context.Context, caller threadtools.Caller, cal
 		return threadtools.RequestAck{}, err
 	}
 	defer done()
-	token := newThreadRequestToken()
+	// The token names the reminder in its wake's send id, so the turn the
+	// wake starts is one the agent scheduled (usermessage.AllScheduled).
+	token := usermessage.ReminderTokenRoot + newThreadRequestToken()
 	if err := t.app.store.InsertThreadRequest(store.ThreadRequest{
 		Token:          token,
 		CallerThreadID: caller.ThreadID,

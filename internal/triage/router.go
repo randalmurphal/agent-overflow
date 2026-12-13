@@ -1623,9 +1623,10 @@ func userTextCountsAsThreadActivity(item store.Item) bool {
 	if err := json.Unmarshal([]byte(item.Meta), &meta); err != nil {
 		return true
 	}
-	// A loop's or watch's wake is not the thread's activity either: a turn
-	// it starts moves the thread when it ends, unless it ends quiet.
-	return !meta.WireOnly && !usermessage.AllWakes(usermessage.MemberSendIDs(meta.Meta))
+	// A loop's or watch's wake, or a one-shot reminder's, is not the
+	// thread's activity either: a turn it starts moves the thread when it
+	// ends, unless it ends quiet.
+	return !meta.WireOnly && !usermessage.AllScheduled(usermessage.MemberSendIDs(meta.Meta))
 }
 
 func (r *Router) persistItem(item store.Item, payload *store.Payload) error {

@@ -105,7 +105,8 @@ product contract lives in
   dropping the queue (`returnRequestsAtTeardown`). Owned-message outcomes
   apply only after restore commits (`settleNotTakenIn`); a failed restore
   requeues them whole.
-- A turn only loop and watch wakes started withdraws no notification at
+- A turn only loop and watch wakes and one-shot reminders started
+  (`usermessage.AllScheduled`) withdraws no notification at
   its start (`notify.ThreadResumed.Wake`). Its mark comes from what the
   provider delivered into the turn before it opened (`SendDelivery.Members`,
   `noteAgentTurnIntake`), else from the dispatch that started it

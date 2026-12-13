@@ -633,10 +633,11 @@ Mechanism in
   its sender and closes with an end mark, and the person's own messages
   are the only turns without them (ruling 2026-10-21). Mechanism:
   [how agent messages appear](specs/agent-thread-tools.md#how-agent-messages-appear).
-- A turn a loop or watch started ends like any turn: Completed, the
-  thread unread, and its row moved at the turn's end. Two narrow rules
-  remain: such a turn's start withdraws no notification the user has not
-  read, and the wake's own row does not move the thread. The only quiet
+- A turn a loop, a watch or a one-shot reminder started ends like any
+  turn: Completed, the thread unread, and its row moved at the turn's
+  end. Two narrow rules remain, in every thread: such a turn's start
+  withdraws no notification the user has not read, and the wake's own row
+  does not move the thread. The only quiet
   turn is a posts turn its main agent ended with `thread_quiet`, which
   leaves its thread read and in place and notifies nothing. A posts
   session reaches the user only with `thread_post`; its `needs` raises

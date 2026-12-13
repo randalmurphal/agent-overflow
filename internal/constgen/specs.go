@@ -114,6 +114,7 @@ var modules = []module{
 			stringTuple("THREAD_TOOL_NAMES", "Every tool the thread tools server lists, in its order.", "internal/threadtools", "ToolNames"),
 			stringTuple("POSTS_THREAD_TOOL_NAMES", "The tools a posts session lists beside THREAD_TOOL_NAMES, in its order.", "internal/threadtools", "PostsToolNames"),
 			stringTuple("RETIRED_THREAD_TOOL_NAMES", "Thread tools no longer served whose calls stay in history.", "internal/threadtools", "RetiredToolNames"),
+			stringConst("REMINDER_TOKEN_ROOT", "What every one-shot reminder's request token starts with.", "internal/usermessage", "ReminderTokenRoot"),
 			{
 				name: "READONLY_TOOL_NAMES",
 				doc:  "Every tool the read-only tools server lists, in its table's order.",

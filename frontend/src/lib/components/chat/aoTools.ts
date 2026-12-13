@@ -36,6 +36,7 @@ import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatCalendarDate, formatTimeOfDay } from '../../utils/format';
 import {
   READONLY_TOOLS_SERVER,
+  REMINDER_TOKEN_ROOT,
   REMOTE_TOOLS_SERVER,
   THREAD_TOOLS_SERVER,
   TRACKER_TOOLS_SERVER,
@@ -432,6 +433,14 @@ export function shortId(id: string): string {
 }
 
 /**
+ * A request's token as a person can tell it apart: shortId of what follows
+ * a one-shot reminder's root, so two reminders read apart.
+ */
+export function shortToken(token: string): string {
+  return shortId(token.startsWith(REMINDER_TOKEN_ROOT) ? token.slice(REMINDER_TOKEN_ROOT.length) : token);
+}
+
+/**
  * A thread by the title the reply carried, else the title this client
  * knows it by, else `thread 1a2b3c4d`. `thread_id` accepts an unambiguous
  * prefix, so the input alone is often eight characters of a UUID.
@@ -555,7 +564,7 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
   thread_cancel: {
     label: 'cancel',
     what: (input, names) =>
-      threadRef(input, names) || str(input, 'label') || (str(input, 'token') ? `request ${shortId(str(input, 'token'))}` : ''),
+      threadRef(input, names) || str(input, 'label') || (str(input, 'token') ? `request ${shortToken(str(input, 'token'))}` : ''),
   },
   thread_update: { label: 'update', what: (input, names) => threadListRef(input, names) },
   thread_group: {
@@ -1039,7 +1048,7 @@ export function aoToolFacts(
   const homeFiles = strings(input, 'home_files');
   if (homeFiles.length) facts.push({ label: 'files', value: `${homeFiles.length} file${homeFiles.length === 1 ? '' : 's'} attached` });
   const tokens = [str(input, 'token'), ...strings(input, 'tokens')].filter(Boolean);
-  if (tokens.length) facts.push({ label: tokens.length === 1 ? 'request' : 'requests', value: tokens.map(shortId).join(', ') });
+  if (tokens.length) facts.push({ label: tokens.length === 1 ? 'request' : 'requests', value: tokens.map(shortToken).join(', ') });
   const shown = mcp.tool === 'thread_remind' && startsLoop(input) ? REMIND_LOOP_SHOWN : ALREADY_SHOWN[mcp.tool];
   for (const [key, value] of Object.entries(input)) {
     if (HIDDEN_FACTS.has(key) || value === undefined || value === null || value === '') continue;

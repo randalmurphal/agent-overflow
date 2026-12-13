@@ -86,6 +86,13 @@ export const POSTS_THREAD_TOOL_NAMES = ['thread_post', 'thread_quiet'] as const;
 export const RETIRED_THREAD_TOOL_NAMES = ['thread_loop', 'thread_attention'] as const;
 
 /**
+ * What every one-shot reminder's request token starts with.
+ *
+ * From `internal/usermessage.ReminderTokenRoot`.
+ */
+export const REMINDER_TOKEN_ROOT = 'remind-';
+
+/**
  * Every tool the read-only tools server lists, in its table's order.
  *
  * From `internal/readonlytools.toolTable`.

@@ -2201,7 +2201,8 @@ func (f *requestFixture) holdCallerStart() {
 
 // A reminder is a message to the thread's own agent, due at a time. It is a
 // row and nothing else, so a restart between setting it and its due time
-// changes nothing.
+// changes nothing. Its wake is queued under a send id that names it as
+// one the agent scheduled, as a loop's is (usermessage.AllScheduled).
 func TestThreadReminderFiresAfterARestart(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
@@ -2231,6 +2232,9 @@ func TestThreadReminderFiresAfterARestart(t *testing.T) {
 	wake := awaitQueuedWake(t, after.app, f.caller.ID, threadWakeSendID(ack.Token))
 	if !strings.Contains(wake.Message, "deploy finished") {
 		t.Fatalf("reminder message = %q, want the note", wake.Message)
+	}
+	if !usermessage.AllScheduled([]string{wake.SendID}) {
+		t.Fatalf("reminder wake send id %q is not one the agent scheduled", wake.SendID)
 	}
 }
 

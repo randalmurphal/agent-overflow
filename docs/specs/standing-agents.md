@@ -1724,20 +1724,24 @@ queued to the CLI, which takes it in at its next step or as a turn of
 its own after the current one, and on Codex it is steered into the
 running turn.
 
-A turn a loop or watch wake started is an ordinary turn: its end
-notifies, marks the thread unread and moves its row as any turn's does,
-unless it is a quiet posts turn ([Attention](#attention)). Two rules
-apply to it alone. A turn only wakes started withdraws no notification
-the user has not read when it starts. Such a turn is one where every
-message the provider delivered into it before it opened was a wake, or,
+A turn a loop or watch wake or a one-shot reminder started is an
+ordinary turn: its end notifies, marks the thread unread and moves its
+row as any turn's does, unless it is a quiet posts turn
+([Attention](#attention)). Two rules apply to it alone, in every
+thread. A turn only such messages started withdraws no notification the
+user has not read when it starts. Such a turn is one where every
+message the provider delivered into it before it opened was one, or,
 when nothing was delivered yet, the dispatch that started it held only
-wakes (`app_agent_wake_starts.go`). Each delivered message names its
-members, so a person's text Claude joined to a wake makes the turn the
-user's. And a wake's own user row is not the thread's activity, so the
-wake alone does not move the row in the sidebar. A wake is a message
-whose send id starts with `agent-wake:`, which loops and watches use; a
-one-shot reminder, a request, an answer and a remote job's completion
-are not wakes.
+them (`app_agent_wake_starts.go`). Each delivered message names its
+members, so a person's text Claude joined to one makes the turn the
+user's. And such a message's own user row is not the thread's activity,
+so it alone does not move the row in the sidebar. The rule is
+`usermessage.AllScheduled`: a loop's or a watch's wake has a send id
+that starts with `agent-wake:`, and a one-shot reminder's wake one that
+starts with `thread-wake:remind-`, because a reminder's token starts
+with `remind-`. A request, an answer and a remote job's completion are
+neither. A reminder armed before its token had the prefix is delivered
+as an answer is.
 
 A wake that never reaches the agent is not put in the person's
 composer: a loop or watch wake still queued at boot, or left

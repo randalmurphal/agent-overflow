@@ -143,8 +143,9 @@ func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 	}
 }
 
-// A loop's or watch's wake row is not activity when it is persisted, and a
-// person's message joined to one, an outside send, or a reminder's wake is.
+// A loop's or watch's wake row, or a one-shot reminder's, is not activity
+// when it is persisted, and a person's message joined to one, an outside
+// send, or a request's answer is.
 func TestAWakesUserTextDoesNotBumpThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -155,7 +156,8 @@ func TestAWakesUserTextDoesNotBumpThreadActivity(t *testing.T) {
 		{name: "wakes joined", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","agent-wake:w2:1"],"origin":"agent-wake"}`},
 		{name: "a person's message joined to a wake", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`, bumps: true},
 		{name: "an outside send", meta: `{"sendId":"agent-send:s1","origin":"agent-wake"}`, bumps: true},
-		{name: "a reminder's wake", meta: `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`, bumps: true},
+		{name: "a reminder's wake", meta: `{"sendId":"thread-wake:remind-tok-1","origin":"agent-thread"}`},
+		{name: "a request's answer", meta: `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`, bumps: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, st, _ := newTestRouter(t)
@@ -222,8 +224,9 @@ func TestAWakesTurnMovesTheThreadOnlyAtItsEnd(t *testing.T) {
 }
 
 // A queued wake the provider confirms is stamped with the echo's provider
-// id without becoming the thread's activity; a person's queued message or
-// a reminder's wake confirmed the same way is activity, stamped at the
+// id without becoming the thread's activity, as is a reminder's; a person's
+// queued message or a request's answer confirmed the same way is activity,
+// stamped at the
 // echo's time in the thread row and in its activity patch. The row is persisted in
 // turn 3 with turn 4 reserved for the response; this checks the confirmation
 // stamp and the activity, not where the row is placed.
@@ -235,7 +238,8 @@ func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 	}{
 		{name: "a loop's wake", sendID: "agent-wake:w1:1"},
 		{name: "a person's message", sendID: "send-1", bumps: true},
-		{name: "a reminder's wake", sendID: "thread-wake:tok-1", bumps: true},
+		{name: "a reminder's wake", sendID: "thread-wake:remind-tok-1"},
+		{name: "a request's answer", sendID: "thread-wake:tok-1", bumps: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, st, emissions := newTestRouter(t)
