@@ -1034,7 +1034,11 @@ disabled in Settings. This session can still post until it restarts."
 `text` as a post in the calling session's open turn; `needs` raises the
 flag (`decision`, `review` or `problem`, with the post's first line as its
 reason) or lowers it (`none`), in the post's own write. `thread_quiet`
-ends the turn showing nothing. Each is taken only from the session's main
+ends the turn showing nothing. Its result is `quiet: true` with a `note`
+telling the model to stop and not call again, since a model handed a
+bare result calls it again. A second `thread_quiet` in the same turn is
+taken and answered the same, and a post after it makes the turn the
+person's to read, so the turn is not quiet. Each is taken only from the session's main
 agent, as the call's `_meta` and the session's own stream say, and only
 while the turn is open; a subagent's call, one the stream has not placed,
 and one with no turn open are refused with what the caller can do. A call

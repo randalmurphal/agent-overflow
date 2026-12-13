@@ -131,6 +131,8 @@ for (const provider of ['claude', 'codex'] as const) {
     await harness.send(agent, 'anything new?');
     const quiet = await awaitToolAnswer(harness, { tool: 'thread_quiet', cwd: home, timeoutMs: 60_000 });
     expect(quiet.isError, quiet.text).toBe(false);
+    // The result tells the model to stop: one handed a bare result calls again.
+    expect(JSON.parse(quiet.text)).toEqual({ quiet: true, note: 'Stop now; do not call again.' });
     await settled((data) => data.quiet === true);
     await caughtUp();
     expect((await rowStates(page, [agent]))[agent]).toMatchObject({ bold: false, status: null, attention: null });

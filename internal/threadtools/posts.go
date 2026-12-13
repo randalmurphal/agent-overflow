@@ -44,14 +44,17 @@ type postResult struct {
 }
 
 type quietResult struct {
-	Quiet bool `json:"quiet"`
+	Quiet bool   `json:"quiet"`
+	Note  string `json:"note,omitempty"`
 }
 
 // postDescription and quietDescription are what a model reads of the
-// posts tools.
+// posts tools. quietNote is a quiet end's result: a model handed a bare
+// result calls thread_quiet again instead of ending its turn.
 const (
 	postDescription  = "Post text to the user; only posts reach them. needs raises the thread flag; none clears it."
-	quietDescription = "End the turn showing nothing."
+	quietDescription = "Show nothing this turn. Call once, then stop."
+	quietNote        = "Stop now; do not call again."
 )
 
 // PostsTools are the schemas of the posts tools.
@@ -112,5 +115,5 @@ func (c *session) quiet(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := c.app.EndTurnQuiet(ctx, c.caller); err != nil {
 		return nil, err
 	}
-	return quietResult{Quiet: true}, nil
+	return quietResult{Quiet: true, Note: quietNote}, nil
 }

@@ -181,6 +181,30 @@ func TestAPostsTurnIsQuietOnlyWithNothingNewToRead(t *testing.T) {
 	}
 }
 
+// A quiet end is taken again in the same turn, and a post after it makes
+// the turn the person's to read: the turn is not quiet.
+func TestAPostAfterAQuietEndMakesTheTurnNotQuiet(t *testing.T) {
+	r, _, emissions := postsDeferralThread(t, "s", true)
+	for _, id := range []string{"toolu_quiet", "toolu_quiet_again"} {
+		if err := r.Handle(outputToolStart("t1", "s", id, "thread_quiet", "")); err != nil {
+			t.Fatal(err)
+		}
+		if refusal := r.EndTurnQuiet("t1", "s", provider.ToolCaller{ToolUse: id}); refusal != PostTaken {
+			t.Fatalf("quiet end %s refused: %v", id, refusal)
+		}
+	}
+	if err := r.Handle(outputToolStart("t1", "s", "toolu_post", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := r.PublishPost("t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Something did change."}); err != nil || result.Refusal != PostTaken {
+		t.Fatalf("post after the quiet end %+v %v", result, err)
+	}
+	endTurnOf(t, r, "t1", "s", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	if lastCompletion(t, emissions).Quiet {
+		t.Fatal("a turn that posted after its quiet end was quiet")
+	}
+}
+
 // A later round of a turn that shows nothing new keeps the thread read
 // only when the person read past the round that showed the turn's post:
 // read between the rounds, the thread stays read past the quiet end;

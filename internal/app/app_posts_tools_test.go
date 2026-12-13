@@ -220,8 +220,11 @@ func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 			t.Errorf("quiet, %s: refused %v, %s", name, refused, text)
 		}
 	}
-	if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, claudeCallMeta("toolu_main")); refused || text != `{"quiet":true}` {
-		t.Fatalf("the main agent's quiet end: refused %v, %s", refused, text)
+	// A second quiet end in the same turn is taken and answered the same.
+	for range 2 {
+		if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, claudeCallMeta("toolu_main")); refused || text != `{"quiet":true,"note":"Stop now; do not call again."}` {
+			t.Fatalf("the main agent's quiet end: refused %v, %s", refused, text)
+		}
 	}
 }
 
