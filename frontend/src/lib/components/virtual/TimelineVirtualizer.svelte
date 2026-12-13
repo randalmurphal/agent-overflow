@@ -280,10 +280,8 @@
       const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       if (liveTop >= maxScroll - 1) return;
     }
-    if (readingAnchor && Math.abs(liveTop - anchorScrollTop) > 0.01) {
-      if (!readingAnchorContainsOffset(readingAnchor, liveTop - anchorScrollTop)) {
-        readingAnchor = null;
-      }
+    if (readingAnchor && !readingAnchorContainsOffset(readingAnchor, liveTop)) {
+      readingAnchor = null;
     }
     liveMirrorAheadOfKnownTop = ledger?.knownScrollTop() ?? null;
     actualScrollOffset = liveTop;
@@ -396,12 +394,7 @@
         measurementBarrier.commit();
       }
       if (geometryChanged || structuralChange) {
-        const consumed = straddleShiftConsumed;
-        straddleShiftConsumed = false;
-        refreshReadingAnchor(
-          actualScrollOffset,
-          compensation !== null || consumed || structuralChange,
-        );
+        refreshReadingAnchor(actualScrollOffset, compensation !== null || structuralChange);
       }
     });
   });
@@ -738,9 +731,7 @@
   let deferredRowObservationFrame: number | undefined;
   const deferredRowObservations = new Set<HTMLElement>();
   const rowIndexes = new WeakMap<Element, number>();
-  // Reverse lookup for headAnchorAt. `setRowIndex` removes an element's prior
-  // index before installing its new one, so a large head prune cannot retain
-  // mounted DOM through unreachable high-index entries.
+  // `setRowIndex` removes the previous mapping so a head prune releases old rows.
   const rowElementByIndex = new Map<number, HTMLElement>();
   let observedScroller: HTMLElement | undefined;
   let observedWidthRef: HTMLElement | undefined;
@@ -754,63 +745,37 @@
   // pass has flushed and been compensated — so every batch is measured
   // against the state the previous batch left behind.
   let readingAnchor: ReadingAnchor | null = null;
-  let anchorScrollTop = -1;
-  // Set when the engine consumed a nonzero straddle shift this batch: the
-  // sampled baseline was spent and MUST be re-sampled even when the batch
-  // nets to zero compensation (a shift exactly cancelled by growth above
-  // would otherwise leave a stale baseline that double-counts next pass).
-  let straddleShiftConsumed = false;
-
-  function rowFor(element: Element): { el: HTMLElement; index: number } | undefined {
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const index = rowIndexes.get(node);
-      if (index !== undefined) return { el: node as HTMLElement, index };
-      if (node === observedScroller) return undefined;
-    }
-    return undefined;
-  }
 
   function readingAnchorWanted(offset?: number): boolean {
     return scrollHost.trackReadingAnchor?.(offset) ?? true;
   }
 
-  // Pure engine geometry check: a row can only straddle the viewport top if
-  // it is measured, non-exact, and strictly crosses `engineOffset`. Exact-height
-  // rows (non-wrapped diff blocks & file headers) never resize via RO, and
-  // unmeasured rows render `visibility: hidden`, so neither can yield a usable
-  // sub-row reading anchor.
-  function canStraddleViewportTop(offset: number): boolean {
-    const count = engine.getItemCount();
-    if (count <= 0) return false;
+  // The measured layout identifies the row even when its content has moved.
+  // Exact rows never resize and unmeasured rows are hidden.
+  function straddlingRow(offset: number): HTMLElement | undefined {
+    if (engine.getItemCount() === 0) return;
     const engineOffset = engineOffsetFor(offset);
     const idx = engine.findItemIndex(engineOffset);
-    if (idx < 0 || idx >= count) return false;
-    if (estimate?.isExact?.(idx)) return false;
-    if (!engine.isMeasuredAt(idx)) return false;
+    if (idx < 0 || estimate?.isExact?.(idx) || !engine.isMeasuredAt(idx)) return;
     const top = engine.getItemOffset(idx);
-    const size = engine.sizeAt(idx);
-    return top < engineOffset && top + size > engineOffset;
+    if (top < engineOffset && top + engine.sizeAt(idx) > engineOffset) {
+      return rowElementByIndex.get(idx);
+    }
   }
 
-  function refreshReadingAnchor(offset: number, forceSample: boolean): void {
+  function refreshReadingAnchor(offset: number, layoutChanged: boolean): void {
     const scroller = observedScroller;
-    if (!scroller) {
-      readingAnchor = null;
-      anchorScrollTop = -1;
-      return;
-    }
-    if (!readingAnchorWanted(offset) || !canStraddleViewportTop(offset)) {
+    const row = scroller && readingAnchorWanted(offset) && straddlingRow(offset);
+    if (!scroller || !row) {
       readingAnchor = null;
     } else if (
-      forceSample ||
-      offset !== anchorScrollTop ||
-      !readingAnchor ||
-      !readingAnchor.anchorEl.isConnected ||
-      !readingAnchor.rowEl.isConnected
+      layoutChanged ||
+      readingAnchor?.rowEl !== row ||
+      readingAnchor.scrollTop !== offset ||
+      !readingAnchor.anchorEl.isConnected
     ) {
-      readingAnchor = sampleReadingAnchor({ scroller, rowFor });
+      readingAnchor = sampleReadingAnchor({ scroller, row, scrollTop: offset, previous: readingAnchor });
     }
-    anchorScrollTop = offset;
   }
 
   // Passed to the engine, which calls it ONLY for the row spanning the
@@ -825,9 +790,9 @@
     const anchor = readingAnchor;
     if (!anchor || !readingAnchorWanted()) return 0;
     if (rowIndexes.get(anchor.rowEl) !== index) return 0;
-    const shift = measureReadingAnchorShift(anchor) ?? 0;
-    if (shift !== 0) straddleShiftConsumed = true;
-    return shift;
+    // The post-layout pass needs a fresh baseline even when the shifts cancel.
+    readingAnchor = null;
+    return measureReadingAnchorShift(anchor) ?? 0;
   }
 
   function deferNewRowObservationUntilNextFrame(): void {
@@ -1074,7 +1039,7 @@
     if (!scroller || event.target !== scroller) return;
     scrollEnd.noteScroll();
     const offset = ledger?.knownScrollTop() ?? observedScrollTopFromEvent(event) ?? Math.max(0, scroller.scrollTop);
-    if (offset !== anchorScrollTop) refreshReadingAnchor(offset, true);
+    if (offset !== readingAnchor?.scrollTop) refreshReadingAnchor(offset, false);
     if (engine.getAnchorBoundary() !== null && Math.abs(offset - actualScrollOffset) > 0.01) {
       engine.clearAnchorBoundary();
     }

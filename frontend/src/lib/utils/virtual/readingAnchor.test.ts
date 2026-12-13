@@ -4,7 +4,6 @@ import {
   measureReadingAnchorShift,
   readingAnchorContainsOffset,
   sampleReadingAnchor,
-  type AnchorRow,
 } from './readingAnchor';
 
 // happy-dom reports zero geometry, so every rect in this suite is stubbed.
@@ -46,23 +45,22 @@ describe('sampleReadingAnchor', () => {
     stubRect(inner, -40);
     hit = inner;
 
-    const anchor = sampleReadingAnchor({
-      scroller,
-      rowFor: (el): AnchorRow | undefined => (el === inner || el === row ? { el: row, index: 7 } : undefined),
-    });
+    const anchor = sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null });
 
     expect(anchor).not.toBeNull();
     expect(anchor?.rowEl).toBe(row);
+    expect(anchor?.rowHeight).toBe(100);
+    expect(anchor?.scrollTop).toBe(300);
     expect(anchor?.anchorEl).toBe(inner);
     expect(anchor?.intraRowOffset).toBe(260); // -40 - (-300)
     expect(anchor?.offsetWithinAnchor).toBe(41); // (0 + 0 + 1) - (-40)
     expect(anchor?.anchorHeight).toBe(100);
   });
 
-  it('returns null when the hit resolves to no row', () => {
-    const { scroller, inner } = makeScroller();
-    hit = inner;
-    expect(sampleReadingAnchor({ scroller, rowFor: () => undefined })).toBeNull();
+  it('rejects a hit outside the measured row', () => {
+    const { scroller, row } = makeScroller();
+    hit = scroller;
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
   });
 
   it('returns null when the hit IS the row (no sub-row information)', () => {
@@ -72,13 +70,13 @@ describe('sampleReadingAnchor', () => {
     const { scroller, row } = makeScroller();
     stubRect(row, -300);
     hit = row;
-    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
   });
 
   it('returns null when nothing is painted at the point', () => {
     const { scroller, row } = makeScroller();
     hit = null;
-    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
   });
 
   it('returns null for a zero-sized scroller (hidden pane, unmeasured mount)', () => {
@@ -87,7 +85,7 @@ describe('sampleReadingAnchor', () => {
       { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
     );
     hit = inner;
-    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
   });
 
   it('hit-tests one px inside the content box, at the horizontal center', () => {
@@ -100,7 +98,7 @@ describe('sampleReadingAnchor', () => {
     stubRect(inner, 0);
     hit = inner;
 
-    sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) });
+    sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null });
 
     expect(document.elementFromPoint).toHaveBeenCalledWith(440, 124); // left + width/2, top + clientTop + 1
   });
@@ -118,14 +116,14 @@ describe('sampleReadingAnchor', () => {
     stubRect(volatileBlock, -40);
 
     hit = volatileBlock;
-    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
 
     hit = volatile;
-    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
 
     // Sibling content outside the unstable container remains eligible.
     hit = inner;
-    const stableAnchor = sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) });
+    const stableAnchor = sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null });
     expect(stableAnchor?.anchorEl).toBe(inner);
   });
 });
@@ -170,12 +168,12 @@ describe('measureReadingAnchorShift', () => {
 
 describe('readingAnchorContainsOffset', () => {
   it('stays true while undelivered travel remains within the sampled element bounds', () => {
-    const anchor = { offsetWithinAnchor: 100, anchorHeight: 800 };
-    expect(readingAnchorContainsOffset(anchor, 0)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 1)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, -100)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 699)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, -101)).toBe(false);
-    expect(readingAnchorContainsOffset(anchor, 700)).toBe(false);
+    const anchor = { scrollTop: 1500, offsetWithinAnchor: 100, anchorHeight: 800 };
+    expect(readingAnchorContainsOffset(anchor, 1500)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 1501)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 1400)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 2199)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 1399)).toBe(false);
+    expect(readingAnchorContainsOffset(anchor, 2200)).toBe(false);
   });
 });

@@ -38,15 +38,13 @@
 export const READING_ANCHOR_UNSTABLE_ATTR = 'data-reading-anchor-unstable';
 const READING_ANCHOR_UNSTABLE_SELECTOR = `[${READING_ANCHOR_UNSTABLE_ATTR}]`;
 
-/** A resolved mounted row: its element and its live index. */
-export interface AnchorRow {
-  el: HTMLElement;
-  index: number;
-}
-
 export interface ReadingAnchor {
+  /** Scroll position in the same layout as the sampled element. */
+  scrollTop: number;
   /** The mounted row element the anchor lives inside. */
   rowEl: HTMLElement;
+  /** Height of the row when the anchor was sampled. */
+  rowHeight: number;
   /** Deepest element painted at the viewport top. Always a strict
    *  descendant of `rowEl` — an anchor equal to the row carries no
    *  sub-row information, so sampling rejects it. */
@@ -62,23 +60,25 @@ export interface ReadingAnchor {
 export interface ReadingAnchorDeps {
   /** The scroll container. */
   scroller: HTMLElement;
-  /** Resolve a hit-tested element to the mounted row that owns it.
-   *  Undefined when the element belongs to no row (the scroller's own
-   *  padding, a floating overlay, a portaled surface). */
-  rowFor(el: Element): AnchorRow | undefined;
+  /** The mounted row spanning the viewport top in the measured layout. */
+  row: HTMLElement;
+  scrollTop: number;
+  previous: ReadingAnchor | null;
 }
 
-/**
- * Capture the element painted at the viewport top and its offset within
- * its own row. Call whenever the current layout is the one the next
- * measurement should be judged against — after a scroll, and after each
- * measurement pass has been applied and compensated.
- *
- * Returns null when no usable anchor exists; callers treat that as "no
- * sub-row information available".
- */
+/** Keep a reading point in one coordinate system until its resize is measured. */
 export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | null {
-  const { scroller, rowFor } = deps;
+  const { scroller, row, scrollTop, previous } = deps;
+  const rowRect = row.getBoundingClientRect();
+  // A scroll or a new reply can expose changed layout before ResizeObserver.
+  // Use the old bounds to decide whether the reader left the element.
+  if (
+    previous?.rowEl === row &&
+    previous.rowHeight !== rowRect.height &&
+    previous.anchorEl.isConnected &&
+    readingAnchorContainsOffset(previous, scrollTop)
+  ) return previous;
+
   const scrollerRect = scroller.getBoundingClientRect();
   if (scrollerRect.width <= 0 || scrollerRect.height <= 0) return null;
 
@@ -94,32 +94,26 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   if (!(hit instanceof HTMLElement)) return null;
   if (hit.closest(READING_ANCHOR_UNSTABLE_SELECTOR)) return null;
 
-  const row = rowFor(hit);
-  // `hit === row.el` means the point landed on the row wrapper itself with
-  // no descendant painted there. Its intra-row offset is identically zero
-  // and can never change, so it would only ever report a zero shift.
-  if (!row || hit === row.el) return null;
+  if (hit === row || !row.contains(hit)) return null;
 
   const hitRect = hit.getBoundingClientRect();
   return {
-    rowEl: row.el,
+    scrollTop,
+    rowEl: row,
+    rowHeight: rowRect.height,
     anchorEl: hit,
-    intraRowOffset: hitRect.top - row.el.getBoundingClientRect().top,
+    intraRowOffset: hitRect.top - rowRect.top,
     offsetWithinAnchor: y - hitRect.top,
     anchorHeight: hitRect.height,
   };
 }
 
-/**
- * Report whether an undelivered scroll offset change `travelFromSample`
- * relative to the position where `anchor` was sampled still lands inside
- * `anchor.anchorEl`'s vertical span.
- */
+/** Would this scroll position still land in the element before the resize? */
 export function readingAnchorContainsOffset(
-  anchor: Pick<ReadingAnchor, 'offsetWithinAnchor' | 'anchorHeight'>,
-  travelFromSample: number,
+  anchor: Pick<ReadingAnchor, 'scrollTop' | 'offsetWithinAnchor' | 'anchorHeight'>,
+  scrollTop: number,
 ): boolean {
-  const next = anchor.offsetWithinAnchor + travelFromSample;
+  const next = anchor.offsetWithinAnchor + (scrollTop - anchor.scrollTop);
   return next >= 0 && next < anchor.anchorHeight;
 }
 

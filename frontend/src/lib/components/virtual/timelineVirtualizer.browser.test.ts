@@ -1023,12 +1023,10 @@ describe('straddling-row attribution (reading anchor)', () => {
     // trackReadingAnchor false models the controller holding bottom-follow
     // intent: the per-beat pin write already absorbs the growth, so no
     // anchor is sampled and the engine falls back to attributing nothing.
-    const { harness, compensations } = await mountStraddled(() => false);
+    const { harness, scrollEl, compensations } = await mountStraddled(() => false);
 
     harness.growRowHead('tall', 60);
-    await waitFor(() => compensations.length > 0 || true, 'settle');
-    await raf();
-    await raf();
+    await waitForStableGeometry(scrollEl, 'growth while following');
 
     expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(0);
   });
@@ -1141,6 +1139,31 @@ describe('straddling-row attribution (reading anchor)', () => {
     harness.growRowHead('tall', 55);
     await waitFor(() => compensations.length > 0, 'immediate post-scroll head growth compensation');
     expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(55);
+  });
+
+  it.each([
+    { resize: 640, scrollUp: 5, expected: 640 },
+    { resize: -320, scrollUp: 5, expected: -320 },
+    { resize: 640, scrollUp: 250, expected: 0 }, // The reader moved into the head.
+  ])('compensates $expected px when scrolling up $scrollUp px during a $resize px resize', async ({
+    resize, scrollUp, expected,
+  }) => {
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    // Deliver the scroll after the image changes size but before ResizeObserver.
+    harness.growRowHead('tall', resize);
+    await tick();
+    scrollEl.scrollTop -= scrollUp;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'scroll during head resize');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(expected);
+  });
+
+  it('keeps the reading position when a new reply arrives during head growth', async () => {
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    harness.growRowHead('tall', 640);
+    harness.setRows([...harness.getRows(), { id: 'reply', heightPx: SHORT_PX, label: 'Reply' }]);
+    await waitForStableGeometry(scrollEl, 'append during head growth');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(640);
   });
 
   it('preserves reading-anchor compensation across a same-frame undelivered 1px scroll inside the same element', async () => {
