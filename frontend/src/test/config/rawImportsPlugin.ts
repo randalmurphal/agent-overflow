@@ -76,6 +76,11 @@ function importSources(code: string): string[] {
 export function rawImportsPlugin(): Plugin {
   return {
     name: 'raw-imports',
+    // Vitest 5 skips the disk cache for "import.meta.glob(" but misses
+    // typed globs. Their expanded imports go stale when files come and go.
+    configureVitest({ defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator(({ sourceCode }) => sourceCode.includes('import.meta.glob') ? false : undefined);
+    },
     // After the glob plugin expands `import.meta.glob` into imports, and
     // before import analysis records the module's imports.
     enforce: 'post',

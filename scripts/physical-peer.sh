@@ -17,6 +17,7 @@ fi
 run=$(mktemp -d "${TMPDIR:-/tmp}/ao-peer.XXXXXXXX")
 run=$(cd "$run" && pwd -P)
 trap 'rm -rf -- "$run"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 make physical-peer-build PEER_OUTPUT="$run/peer.test"
 echo "Testing $commit"
 cd internal/app
