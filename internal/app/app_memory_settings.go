@@ -64,7 +64,11 @@ func (a *App) GetNativeMemoryStatus() (NativeMemoryStatus, error) {
 	if !set {
 		env, set = os.LookupEnv(claude.AutoMemoryOffEnv)
 	}
-	claudeOn, claudeErr := claudeconfig.New(claudeConfigJSONPath(home)).AutoMemoryOn(env, set)
+	var claudeOn bool
+	claudeConfig, claudeErr := claudeconfig.New(claudeConfigJSONPath(home), claudeConfigDir(home))
+	if claudeErr == nil {
+		claudeOn, claudeErr = claudeConfig.AutoMemoryOn(env, set)
+	}
 	codexOn, codexErr := codexconfig.New(codexConfigTOMLPath(home)).MemoriesOn()
 	return NativeMemoryStatus{
 		Claude: providerMemory("Claude", claudeOn, claudeErr),

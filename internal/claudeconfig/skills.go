@@ -53,7 +53,7 @@ const skillFrontmatterLimit = 64 * 1024
 // any other filesystem error is surfaced.
 func (s *Store) ListSkills(workspacePath string) ([]Skill, error) {
 	byName := make(map[string]Skill)
-	if err := collectSkillDir(filepath.Join(s.home, "skills"), SkillScopeUser, "", byName); err != nil {
+	if err := collectSkillDir(filepath.Join(s.configDir, "skills"), SkillScopeUser, "", byName); err != nil {
 		return nil, err
 	}
 	if workspacePath != "" {

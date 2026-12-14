@@ -36,7 +36,7 @@ func (s *Store) AutoMemoryOn(env string, set bool) (bool, error) {
 		Env               map[string]json.RawMessage `json:"env"`
 		AutoMemoryEnabled *bool                      `json:"autoMemoryEnabled"`
 	}
-	if err := readJSONFile(filepath.Join(s.home, "settings.json"), "Claude's settings", &settings); err != nil {
+	if err := readJSONFile(filepath.Join(s.configDir, "settings.json"), "Claude's settings", &settings); err != nil {
 		return false, err
 	}
 	for _, layer := range []map[string]json.RawMessage{global.Env, settings.Env} {

@@ -17,7 +17,7 @@ type pluginFixture struct {
 func newPluginFixture(t *testing.T, settingsJSON, installedJSON string) pluginFixture {
 	t.Helper()
 	dir := t.TempDir()
-	store := New(filepath.Join(dir, "claude.json"))
+	store := newStore(t, filepath.Join(dir, "claude.json"), filepath.Join(dir, ".claude"))
 	home := filepath.Join(dir, ".claude")
 	if err := os.MkdirAll(filepath.Join(home, "plugins"), 0o755); err != nil {
 		t.Fatalf("mkdir plugins: %v", err)

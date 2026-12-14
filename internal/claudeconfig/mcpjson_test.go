@@ -8,7 +8,8 @@ import (
 
 func newMcpjsonStore(t *testing.T) *Store {
 	t.Helper()
-	return New(filepath.Join(t.TempDir(), "claude.json"))
+	dir := t.TempDir()
+	return newStore(t, filepath.Join(dir, "claude.json"), filepath.Join(dir, ".claude"))
 }
 
 func TestProjectServers_walksAncestorsCloserWins(t *testing.T) {

@@ -31,10 +31,15 @@ import (
 func newMCPTestApp(t *testing.T) (*App, string, string) {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	claudePath := filepath.Join(t.TempDir(), "claude.json")
+	claudeHome := t.TempDir()
+	claudePath := claudeconfig.PathForHome(claudeHome)
 	codexPath := filepath.Join(t.TempDir(), "config.toml")
 	deps := app.mcpDeps()
-	deps.ClaudeConfig = claudeconfig.New(claudePath)
+	claudeConfig, err := claudeconfig.New(claudePath, claudeconfig.DirForHome(claudeHome))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.ClaudeConfig = claudeConfig
 	deps.CodexConfig = codexconfig.New(codexPath)
 	app.mcpApp = mcpapp.New(deps)
 	app.mcpAppOnce.Do(func() {})

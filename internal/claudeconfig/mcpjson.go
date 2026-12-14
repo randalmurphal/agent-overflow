@@ -60,7 +60,7 @@ func (s *Store) projectServers(workspacePath string) ([]Server, error) {
 // wholesale (settings merge replaces per key, it does not union).
 func (s *Store) disabledMcpjsonServers(workspacePath string) (map[string]bool, error) {
 	paths := []string{
-		filepath.Join(s.home, "settings.json"),
+		filepath.Join(s.configDir, "settings.json"),
 		filepath.Join(workspacePath, ".claude", "settings.json"),
 		filepath.Join(workspacePath, ".claude", "settings.local.json"),
 	}

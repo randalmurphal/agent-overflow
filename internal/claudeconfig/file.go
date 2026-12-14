@@ -14,34 +14,42 @@ import (
 // between our read and our write across every attempt.
 var ErrConcurrentWrite = errors.New("claudeconfig: concurrent write detected")
 
-// Store reads and writes ~/.claude.json, plus the read-only slices of
-// the sibling ~/.claude directory (settings.json, plugin manifests)
-// that MCP enumeration needs. Tests inject a temp path via the
-// constructor — the package never reads $HOME directly.
+// Store reads and writes Claude's global config file (`.claude.json`),
+// plus the read-only slices of Claude's config directory (settings.json,
+// skills, plugin manifests) that MCP enumeration needs. Both locations are
+// handed to New; the package never resolves a home.
 type Store struct {
 	path string
-	// home is the ~/.claude directory derived from path's parent —
-	// claude.json lives at $HOME/.claude.json, next to $HOME/.claude/.
-	home string
+	// configDir is Claude's config directory: `<home>/.claude` for the
+	// main home.
+	configDir string
 	// writeIfUnchanged is atomicfile.WriteIfUnchanged and logf is
 	// log.Printf; a test builds a store with fakes.
 	writeIfUnchanged func(path string, data []byte, before os.FileInfo) (bool, error)
 	logf             func(format string, args ...any)
 }
 
-// New returns a Store bound to the given file path. A non-existent
-// file is treated as an empty config on Load; Save creates the file
-// (and its parent directory) on first write.
-func New(path string) *Store {
+// New returns a Store over the global config file configFile and the
+// config directory configDir. Each must be absolute; an empty one is
+// refused like a relative one. A non-existent file is treated as an empty
+// config on Load; Save creates the file (and its parent directory) on first
+// write.
+func New(configFile, configDir string) (*Store, error) {
+	for _, p := range []string{configFile, configDir} {
+		if !filepath.IsAbs(p) {
+			return nil, fmt.Errorf("claudeconfig: config location %q is not an absolute path", p)
+		}
+	}
 	return &Store{
-		path:             path,
-		home:             filepath.Join(filepath.Dir(path), ".claude"),
+		path:             configFile,
+		configDir:        configDir,
 		writeIfUnchanged: atomicfile.WriteIfUnchanged,
 		logf:             log.Printf,
-	}
+	}, nil
 }
 
-// PathForHome returns `<home>/.claude.json`.
+// PathForHome returns `<home>/.claude.json`, and DirForHome `<home>/.claude`:
+// the main home's layout.
 //
 // The home is INJECTED, never resolved here (the same rule
 // internal/sessionimport states): this package writes, and the app layer
@@ -50,6 +58,11 @@ func New(path string) *Store {
 // no $HOME-reading variant for a caller to reach for by accident.
 func PathForHome(home string) string {
 	return filepath.Join(home, ".claude.json")
+}
+
+// DirForHome returns `<home>/.claude`; see PathForHome.
+func DirForHome(home string) string {
+	return filepath.Join(home, ".claude")
 }
 
 // snapshot is the in-memory view used for read+mutate+write cycles.

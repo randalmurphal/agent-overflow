@@ -85,11 +85,9 @@ Boot performs, in order (`prepareHarness`):
    memory-directory mkdir, the authenticated rate-limit probe's
    credential read, and every `sessionfork` locate/fork/relocate, so none
    of these reads, writes, or prunes the developer's real provider state
-   in a keep-home run. Two backend reads still follow the process home
-   there: the check that a background command's output file is inside an
-   allowed root (`internal/triage/background_task_notifications.go`)
-   allows the OS home's `~/.claude/projects`, and the Codex transfer
-   snapshot asks a Codex child that inherits `$HOME`.
+   in a keep-home run. One backend read still follows the process home
+   there: the Codex transfer snapshot asks a Codex child that inherits
+   `$HOME`.
    `AppLayerResolvesProviderHomesThroughOneSeam`
    (`internal/treecheck/provider_home_seam_test.go`) is what keeps that
    true for the backend's own resolution: it counts each
