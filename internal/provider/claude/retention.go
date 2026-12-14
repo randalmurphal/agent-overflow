@@ -75,21 +75,22 @@ type CleanupPeriod struct {
 	Explicit bool
 }
 
-// UserSettingsPathForHome returns `<home>/.claude/settings.json`.
-func UserSettingsPathForHome(home string) string {
-	return filepath.Join(home, ".claude", "settings.json")
+// UserSettingsPath returns `<configDir>/settings.json`, configDir being
+// Claude's configuration directory (provider.Home.ClaudeConfigDir).
+func UserSettingsPath(configDir string) string {
+	return filepath.Join(configDir, "settings.json")
 }
 
 // ReadCleanupPeriod resolves `cleanupPeriodDays` as a CLI started in workDir
-// under home does: the user file, then the workspace's project and local
+// with configuration directory configDir does: the user file, then the workspace's project and local
 // files, a later one that sets the key winning. An empty workDir resolves
 // the user file alone. It never writes.
 //
 // An error means the value is unknown: a file could not be read or parsed,
 // or sets a value the CLI rejects. A caller must then send no override,
 // because any value it sent could shorten the real one.
-func ReadCleanupPeriod(home, workDir string) (CleanupPeriod, error) {
-	paths := []string{UserSettingsPathForHome(home)}
+func ReadCleanupPeriod(configDir, workDir string) (CleanupPeriod, error) {
+	paths := []string{UserSettingsPath(configDir)}
 	if workDir != "" {
 		paths = append(paths,
 			filepath.Join(workDir, ".claude", "settings.json"),

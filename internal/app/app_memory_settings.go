@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 
-	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/codexconfig"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
@@ -64,14 +63,26 @@ func (a *App) GetNativeMemoryStatus() (NativeMemoryStatus, error) {
 	if !set {
 		env, set = os.LookupEnv(claude.AutoMemoryOffEnv)
 	}
-	var claudeOn bool
-	claudeConfig, claudeErr := claudeconfig.New(claudeConfigJSONPath(home), claudeConfigDir(home))
-	if claudeErr == nil {
-		claudeOn, claudeErr = claudeConfig.AutoMemoryOn(env, set)
-	}
-	codexOn, codexErr := codexconfig.New(codexConfigTOMLPath(home)).MemoriesOn()
+	claudeOn, claudeErr := claudeAutoMemoryOn(home.Home(), env, set)
+	codexOn, codexErr := codexMemoriesOn(home.Home())
 	return NativeMemoryStatus{
 		Claude: providerMemory("Claude", claudeOn, claudeErr),
 		Codex:  providerMemory("Codex", codexOn, codexErr),
 	}, nil
+}
+
+func claudeAutoMemoryOn(home provider.Home, env string, set bool) (bool, error) {
+	config, err := claudeConfigStore(home)
+	if err != nil {
+		return false, err
+	}
+	return config.AutoMemoryOn(env, set)
+}
+
+func codexMemoriesOn(home provider.Home) (bool, error) {
+	path, err := codexConfigTOMLPath(home)
+	if err != nil {
+		return false, err
+	}
+	return codexconfig.New(path).MemoriesOn()
 }

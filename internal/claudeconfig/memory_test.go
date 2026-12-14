@@ -29,7 +29,7 @@ func TestAutoMemoryFollowsTheVariableThenTheSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return newStore(t, PathForHome(home), DirForHome(home))
+		return newStore(t, filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude"))
 	}
 	const off, silent = `{"autoMemoryEnabled": false}`, `{"model": "opus"}`
 	for name, tc := range map[string]struct {

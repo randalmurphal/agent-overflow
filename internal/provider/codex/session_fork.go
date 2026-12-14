@@ -87,7 +87,8 @@ type ForkSpec struct {
 	// Home is the provider home Agent Overflow reads and writes the fork's
 	// files under. The app-server still inherits its own home from the
 	// environment (provider.Home). Required: ForkThread refuses the zero
-	// value (provider.ErrNoHome).
+	// value (provider.ErrNoHome) and a home with no Codex directory
+	// (provider.ErrNotInHome).
 	Home provider.Home
 	// Reaper ends the process if the backend dies first. Required.
 	Reaper procutil.Reaper
@@ -124,7 +125,7 @@ func ForkThread(ctx context.Context, spec ForkSpec) (string, error) {
 	if strings.TrimSpace(spec.SourceThreadID) == "" {
 		return "", fmt.Errorf("codex: thread/fork: source thread id is required")
 	}
-	if err := spec.Home.Require(); err != nil {
+	if _, err := spec.Home.CodexDir(); err != nil {
 		return "", fmt.Errorf("codex: thread/fork: %w", err)
 	}
 	client, err := startOneshotClient(ctx, provider.Bounded(spec.Reaper), oneshotSpec{

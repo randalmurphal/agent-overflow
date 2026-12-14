@@ -73,21 +73,23 @@ var ratelimitWindows = []struct {
 	{headerSegment: "7d", rateLimitType: "seven_day"},
 }
 
-// CredentialPathForHome returns `<home>/.claude/.credentials.json`.
+// CredentialPathIn returns `<configDir>/.credentials.json`, configDir being
+// Claude's configuration directory (provider.Home.ClaudeConfigDir).
 //
 // The home is INJECTED, never resolved here. This probe reads a live
 // bearer token and sends it to api.anthropic.com; an isolated boot
 // (--harness / --soak, including AO_HARNESS_KEEP_HOME) must be unable to
 // pick up the developer's real login, so the app layer's one provider-home
 // seam decides which home this is.
-func CredentialPathForHome(home string) string {
-	return filepath.Join(home, ".claude", ".credentials.json")
+func CredentialPathIn(configDir string) string {
+	return filepath.Join(configDir, ".credentials.json")
 }
 
 // ProbeRateLimits reads Claude's OAuth usage endpoint for the login stored
-// under home and returns every advertised account limit.
+// in home's Claude configuration directory, configDir, and returns every
+// advertised account limit.
 //
-// Returns ErrNoCredentials when `<home>/.claude/.credentials.json` is
+// Returns ErrNoCredentials when `<configDir>/.credentials.json` is
 // missing (user hasn't run `claude login` yet) — callers should treat this
 // as "probe not available" rather than a hard error.
 //
@@ -95,11 +97,12 @@ func CredentialPathForHome(home string) string {
 // or an unusable response. Errors
 // are logged at the app layer; the global rate-limit store keeps its
 // last-known value rather than wiping on a transient failure.
-func ProbeRateLimits(ctx context.Context, httpClient *http.Client, home string) (provider.RateLimitsSnapshot, error) {
-	if strings.TrimSpace(home) == "" {
-		return provider.RateLimitsSnapshot{}, fmt.Errorf("claude: rate-limit probe: empty provider home")
+func ProbeRateLimits(ctx context.Context, httpClient *http.Client, home provider.Home) (provider.RateLimitsSnapshot, error) {
+	configDir, err := home.ClaudeConfigDir()
+	if err != nil {
+		return provider.RateLimitsSnapshot{}, fmt.Errorf("claude: rate-limit probe: %w", err)
 	}
-	return ProbeRateLimitsFromCredentialPath(ctx, httpClient, CredentialPathForHome(home))
+	return ProbeRateLimitsFromCredentialPath(ctx, httpClient, CredentialPathIn(configDir))
 }
 
 // ProbeRateLimitsFromCredentialPath reads one native credential file.

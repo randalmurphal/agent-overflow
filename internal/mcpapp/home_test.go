@@ -20,7 +20,7 @@ func TestMCPSettingsRefuseWithoutTheMainHome(t *testing.T) {
 		"no resolver": {Context: t.Context},
 		"a resolver that answers with no home": {
 			Context:  t.Context,
-			MainHome: func() (provider.Home, error) { return provider.Home{}, nil },
+			MainHome: func() (provider.UserHome, error) { return provider.UserHome{}, nil },
 		},
 	} {
 		service := New(deps)
@@ -37,14 +37,14 @@ func TestMCPSettingsRefuseWithoutTheMainHome(t *testing.T) {
 // refused before the spawn.
 func TestClaudeWorkspaceAuthCarriesTheMainHome(t *testing.T) {
 	t.Parallel()
-	home, err := provider.CanonicalHome(t.TempDir())
+	home, err := provider.NewUserHome(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := New(Deps{
 		Context:         t.Context,
 		Reaper:          procutiltest.Reaper(),
-		MainHome:        func() (provider.Home, error) { return home, nil },
+		MainHome:        func() (provider.UserHome, error) { return home, nil },
 		ProviderBinary:  func(string) string { return filepath.Join(t.TempDir(), "must-not-spawn") },
 		ClaudeRetention: func(provider.Home, string) claude.Retention { return claude.UserHomeRetention(0) },
 	})

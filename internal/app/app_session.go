@@ -310,7 +310,11 @@ func (a *App) startSessionNow(threadID string) error {
 	// source streamed since the fork. An unpinned fork (idle source at
 	// fork time) keeps the CLI's own tail cut.
 	if t.Provider == string(provider.Claude) && opts.ForkSession && t.PendingForkResumeAt != "" {
-		cursor, err := resolveClaudeForkResumeAt(claudeProjectsDir(home), opts.Resume, opts.WorkDir, t.PendingForkResumeAt)
+		projectsDir, err := home.ClaudeProjectsDir()
+		if err != nil {
+			return fmt.Errorf("start session: resolve fork resume cursor: %w", err)
+		}
+		cursor, err := resolveClaudeForkResumeAt(projectsDir, opts.Resume, opts.WorkDir, t.PendingForkResumeAt)
 		if err != nil {
 			return fmt.Errorf("start session: resolve fork resume cursor: %w", err)
 		}

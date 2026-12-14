@@ -12,7 +12,6 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
-	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
@@ -881,7 +880,7 @@ func TestResolveClaudeForkResumeAtPinOnDisk(t *testing.T) {
 	fixture := newMidTurnForkFixture(t, t.TempDir(), "mid-turn-session", midTurnSourceJSONL)
 
 	// a1 is a plain text assistant row — survives every filter.
-	cursor, err := resolveClaudeForkResumeAt(sessionfork.ProjectsDirForHome(fixture.home), fixture.sessionID, fixture.workspace, "a1")
+	cursor, err := resolveClaudeForkResumeAt(filepath.Join(fixture.home, ".claude", "projects"), fixture.sessionID, fixture.workspace, "a1")
 	if err != nil {
 		t.Fatalf("resolveClaudeForkResumeAt(surviving pin): %v", err)
 	}
@@ -895,7 +894,7 @@ func TestResolveClaudeForkResumeAtPinOnDisk(t *testing.T) {
 	if err := os.WriteFile(fixture.jsonlPath, []byte(midTurnSourceJSONL+dangling), 0o600); err != nil {
 		t.Fatalf("append dangling tool_use: %v", err)
 	}
-	cursor, err = resolveClaudeForkResumeAt(sessionfork.ProjectsDirForHome(fixture.home), fixture.sessionID, fixture.workspace, "a2")
+	cursor, err = resolveClaudeForkResumeAt(filepath.Join(fixture.home, ".claude", "projects"), fixture.sessionID, fixture.workspace, "a2")
 	if err != nil {
 		t.Fatalf("resolveClaudeForkResumeAt(filter-dropped pin): %v", err)
 	}
@@ -914,7 +913,7 @@ func TestResolveClaudeForkResumeAtWaitsOutAppendGapThenFallsBack(t *testing.T) {
 	fixture := newMidTurnForkFixture(t, t.TempDir(), "mid-turn-session", midTurnSourceJSONL)
 
 	start := time.Now()
-	cursor, err := resolveClaudeForkResumeAt(sessionfork.ProjectsDirForHome(fixture.home), fixture.sessionID, fixture.workspace, "a2-never-flushed")
+	cursor, err := resolveClaudeForkResumeAt(filepath.Join(fixture.home, ".claude", "projects"), fixture.sessionID, fixture.workspace, "a2-never-flushed")
 	if err != nil {
 		t.Fatalf("resolveClaudeForkResumeAt(pin never lands): %v", err)
 	}
@@ -935,7 +934,7 @@ func TestResolveClaudeForkResumeAtFailsWithNoResumableRow(t *testing.T) {
 	jsonl := `{"type":"assistant","uuid":"a-dangling","parentUuid":null,"sessionId":"mid-turn-session","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"tool-x","name":"Bash","input":{}}]}}` + "\n"
 	fixture := newMidTurnForkFixture(t, t.TempDir(), "mid-turn-session", jsonl)
 
-	if _, err := resolveClaudeForkResumeAt(sessionfork.ProjectsDirForHome(fixture.home), fixture.sessionID, fixture.workspace, "a-dangling"); err == nil {
+	if _, err := resolveClaudeForkResumeAt(filepath.Join(fixture.home, ".claude", "projects"), fixture.sessionID, fixture.workspace, "a-dangling"); err == nil {
 		t.Fatal("resolveClaudeForkResumeAt(no resumable row) = nil error, want a loud failure")
 	}
 }

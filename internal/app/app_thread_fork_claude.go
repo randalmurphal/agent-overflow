@@ -83,7 +83,11 @@ func (a *App) forkClaudeThread(source store.Thread, home provider.Home, atTurnIn
 		return forkResumeState{}, fmt.Errorf("fork thread: Claude tail cut was not captured")
 	}
 
-	srcPath, err := sessionfork.LocateSessionFile(claudeProjectsDir(home), source.SessionRef, source.WorkspacePath)
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		return forkResumeState{}, fmt.Errorf("fork thread: locate claude session: %w", err)
+	}
+	srcPath, err := sessionfork.LocateSessionFile(projectsDir, source.SessionRef, source.WorkspacePath)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread: locate claude session: %w", err)
 	}
@@ -120,8 +124,8 @@ type claudeMidTurnCut struct {
 	WorkspacePath string
 	SourcePath    string
 	Leaf          string
-	// ProjectsDir is the provider-home-resolved `<home>/.claude/projects`
-	// SourcePath was located under (App.claudeProjectsDir). Carried on the
+	// ProjectsDir is the thread home's Claude projects directory
+	// (provider.Home.ClaudeProjectsDir) SourcePath was located under. Carried on the
 	// cut so the cold scan reads the same home the locate did.
 	ProjectsDir string
 }
@@ -164,7 +168,10 @@ func (a *App) captureClaudeMidTurnCut(source store.Thread, home provider.Home) (
 		log.Printf("%s: thread %s has no Claude session reference yet — fork starts a fresh provider thread", op, source.ID)
 		return claudeMidTurnCut{}, nil
 	}
-	projectsDir := claudeProjectsDir(home)
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		return claudeMidTurnCut{}, fmt.Errorf("%s: %w", op, err)
+	}
 	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceRef, source.WorkspacePath)
 	if err != nil {
 		if errors.Is(err, sessionfork.ErrSessionFileNotFound) {
@@ -237,7 +244,11 @@ func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, home provider.H
 	if sourceSessionRef == "" {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: source thread %q is missing a Claude session reference", source.ID)
 	}
-	srcPath, err := sessionfork.LocateSessionFile(claudeProjectsDir(home), sourceSessionRef, source.WorkspacePath)
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		return forkResumeState{}, fmt.Errorf("fork thread from message: locate claude session: %w", err)
+	}
+	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceSessionRef, source.WorkspacePath)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: locate claude session: %w", err)
 	}

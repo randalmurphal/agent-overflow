@@ -416,12 +416,12 @@ func TestModifyNamesAConfigLinkedToAMissingFile(t *testing.T) {
 func TestNewTakesTheConfigDirItIsGiven(t *testing.T) {
 	t.Parallel()
 	fileHome, configDir := t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(DirForHome(fileHome), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(fileHome, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(DirForHome(fileHome), "settings.json"), `{"autoMemoryEnabled": true}`)
+	writeFile(t, filepath.Join(filepath.Join(fileHome, ".claude"), "settings.json"), `{"autoMemoryEnabled": true}`)
 	writeFile(t, filepath.Join(configDir, "settings.json"), `{"autoMemoryEnabled": false}`)
-	on, err := newStore(t, PathForHome(fileHome), configDir).AutoMemoryOn("", false)
+	on, err := newStore(t, filepath.Join(fileHome, ".claude.json"), configDir).AutoMemoryOn("", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,9 +431,9 @@ func TestNewTakesTheConfigDirItIsGiven(t *testing.T) {
 
 	for _, tc := range []struct{ file, dir string }{
 		{"", configDir},
-		{PathForHome(fileHome), ""},
+		{filepath.Join(fileHome, ".claude.json"), ""},
 		{".claude.json", configDir},
-		{PathForHome(fileHome), ".claude"},
+		{filepath.Join(fileHome, ".claude.json"), ".claude"},
 	} {
 		if _, err := New(tc.file, tc.dir); err == nil {
 			t.Errorf("New(%q, %q) accepted a location that is not absolute", tc.file, tc.dir)

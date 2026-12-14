@@ -59,7 +59,11 @@ func (a *App) importCodexGeneratedImage(threadID, savedPath string) (triage.Gene
 	if err != nil {
 		return triage.GeneratedImage{}, err
 	}
-	record, err := a.attachments.ImportImageFromDir(threadID, codexGeneratedImagesDir(home), savedPath, now)
+	imagesDir, err := codexGeneratedImagesDir(home)
+	if err != nil {
+		return triage.GeneratedImage{}, err
+	}
+	record, err := a.attachments.ImportImageFromDir(threadID, imagesDir, savedPath, now)
 	if err != nil {
 		return triage.GeneratedImage{}, err
 	}

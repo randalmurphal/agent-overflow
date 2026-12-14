@@ -54,7 +54,7 @@ func TestAgyWorkspaceMCPListAndToggle(t *testing.T) {
 
 	svc := New(Deps{
 		Context:  t.Context,
-		MainHome: func() (provider.Home, error) { return provider.CanonicalHome(home) },
+		MainHome: func() (provider.UserHome, error) { return provider.NewUserHome(home) },
 	})
 	rows, err := svc.ListWorkspaceMcpServers("agy", "")
 	if err != nil {

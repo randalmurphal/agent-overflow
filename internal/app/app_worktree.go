@@ -954,7 +954,10 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 	if err != nil {
 		return nil, err
 	}
-	projectsDir := claudeProjectsDir(home)
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		return nil, err
+	}
 	var purge []string
 	for _, ref := range claudeSessionRefs(t) {
 		src, dest, err := sessionfork.RelocateSession(projectsDir, ref, fromWorkspace, t.WorkspacePath)
@@ -1012,7 +1015,12 @@ func (a *App) settleClaudeTranscriptForWorkspace(t store.Thread, home provider.H
 	// fromWorkspace == destWorkspace: the primary lookup answers when the
 	// file is already in place; the miss falls through to the project-dir
 	// scan that finds it wherever the previous cwd filed it.
-	src, dest, err := sessionfork.RelocateSession(claudeProjectsDir(home), ref, workspace, workspace)
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		a.emitErrorToThread(t.ID, fmt.Sprintf("workspace change: transcript for session %s could not be moved under %s: %v", ref, workspace, err))
+		return
+	}
+	src, dest, err := sessionfork.RelocateSession(projectsDir, ref, workspace, workspace)
 	switch {
 	case err == nil:
 		if src != dest {

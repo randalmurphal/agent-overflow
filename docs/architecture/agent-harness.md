@@ -92,10 +92,11 @@ Boot performs, in order (`prepareHarness`):
    (`internal/treecheck/provider_home_seam_test.go`) is what keeps that
    true for the backend's own resolution: it counts each
    `os.UserHomeDir`, read of a provider home environment variable,
-   `App.userHome`, `App.canonicalHome` and `provider.CanonicalHome`
-   reference in production code by file, function and kind, fails on one
-   its reasoned list does not hold, and refuses a production import of
-   `internal/provider/providertest`.
+   `App.userHome`, `App.canonicalHome` and provider home constructor
+   reference in production code by file, function and kind, and each
+   provider directory name (`.claude`, `.claude.json`, `.codex`) a path is
+   built from by hand, fails on one its reasoned list does not hold, and
+   refuses a production import of `internal/provider/providertest`.
 3. **Single-instance lock.** An OS-held advisory lock on
    `<dataDir>/harness.lock` (`flock` on unix, `LockFileEx` on Windows),
    taken before ANY write into the root and held for the process's

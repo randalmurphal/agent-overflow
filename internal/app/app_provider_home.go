@@ -31,14 +31,13 @@ import (
 	"agent-overflow/internal/codexconfig"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
-	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
 )
 
-// canonicalHome is the user's own provider home, the directory every
-// provider-owned path (`<home>/.claude`, `<home>/.claude.json`,
-// `<home>/.codex`) of the main home is resolved beneath: the isolation
-// override when one is pinned, else the OS home.
+// canonicalHome is the user's own home, the directory every provider's main
+// home (`<home>/.claude`, `<home>/.claude.json`, `<home>/.codex`) is
+// resolved beneath: the isolation override when one is pinned, else the OS
+// home. Its Home() is the main provider home.
 //
 // It is the explicit choice for what must always mean the main home: global
 // provider settings, the external session import scan, and the account
@@ -57,19 +56,19 @@ import (
 // A relative home resolves against the working directory the first
 // resolution found (homeBase), the directory a relative path named for the
 // backend before; a provider child still inherits HOME unchanged.
-func (a *App) canonicalHome() (provider.Home, error) {
+func (a *App) canonicalHome() (provider.UserHome, error) {
 	dir, err := a.userHome()
 	if err != nil {
-		return provider.Home{}, err
+		return provider.UserHome{}, err
 	}
 	if !filepath.IsAbs(dir) {
 		base, err := a.homeBase.dir()
 		if err != nil {
-			return provider.Home{}, fmt.Errorf("resolve relative provider home %q: %w", dir, err)
+			return provider.UserHome{}, fmt.Errorf("resolve relative provider home %q: %w", dir, err)
 		}
 		dir = filepath.Join(base, dir)
 	}
-	return provider.CanonicalHome(dir)
+	return provider.NewUserHome(dir)
 }
 
 // userHome is the user's home as the boot spells it: the isolation override
@@ -126,45 +125,46 @@ func (a *App) threadHome(thread store.ThreadProviderRef) (provider.Home, error) 
 	if err != nil {
 		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID(), err)
 	}
-	return home, nil
+	return home.Home(), nil
 }
 
-// claudeConfigJSONPath is `<home>/.claude.json`, the file Claude Code and
-// Agent Overflow share for MCP server scopes.
-func claudeConfigJSONPath(home provider.Home) string {
-	return claudeconfig.PathForHome(home.Dir())
+// claudeConfigStore is the claudeconfig Store over home's Claude
+// `.claude.json` and configuration directory, each where home's layout puts
+// it.
+func claudeConfigStore(home provider.Home) (*claudeconfig.Store, error) {
+	file, err := home.ClaudeConfigJSON()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := home.ClaudeConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	return claudeconfig.New(file, dir)
 }
 
-// claudeConfigDir is `<home>/.claude`, Claude's config directory: its
-// settings.json, skills and plugin manifests.
-func claudeConfigDir(home provider.Home) string {
-	return claudeconfig.DirForHome(home.Dir())
-}
-
-// claudeProjectsDir is `<home>/.claude/projects`, where Claude files session
-// transcripts, and therefore where every fork this app writes lands.
-func claudeProjectsDir(home provider.Home) string {
-	return sessionfork.ProjectsDirForHome(home.Dir())
-}
-
-// codexHomeDir is `<home>/.codex`, the Codex home.
-func codexHomeDir(home provider.Home) string {
-	return filepath.Join(home.Dir(), ".codex")
-}
-
-// codexGeneratedImagesDir is `<home>/.codex/generated_images`, where Codex
+// codexGeneratedImagesDir is `<CodexDir>/generated_images`, where Codex
 // writes what its image-generation tool produced, and therefore the ONE
 // directory a generated-image import is allowed to read from.
-func codexGeneratedImagesDir(home provider.Home) string {
-	return filepath.Join(codexHomeDir(home), "generated_images")
+func codexGeneratedImagesDir(home provider.Home) (string, error) {
+	dir, err := home.CodexDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "generated_images"), nil
 }
 
-// agyAppDataDirIn is Antigravity's app data directory under home.
-func agyAppDataDirIn(home provider.Home) string {
+// codexConfigTOMLPath is `<CodexDir>/config.toml`.
+func codexConfigTOMLPath(home provider.Home) (string, error) {
+	dir, err := home.CodexDir()
+	if err != nil {
+		return "", err
+	}
+	return codexconfig.PathIn(dir), nil
+}
+
+// agyAppDataDirIn is Antigravity's app data directory under the user's home.
+// Antigravity is single-account and has only this canonical location.
+func agyAppDataDirIn(home provider.UserHome) string {
 	return filepath.Join(home.Dir(), ".gemini", agy.DefaultAppDataName)
-}
-
-// codexConfigTOMLPath is `<home>/.codex/config.toml`.
-func codexConfigTOMLPath(home provider.Home) string {
-	return codexconfig.PathForHome(home.Dir())
 }

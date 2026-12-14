@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -329,16 +328,24 @@ func (a *App) sessionImportDeps() (sessionimport.Deps, error) {
 	if err != nil {
 		return sessionimport.Deps{}, fmt.Errorf("session import: %w", err)
 	}
+	claudeProjectsDir, err := home.Home().ClaudeProjectsDir()
+	if err != nil {
+		return sessionimport.Deps{}, fmt.Errorf("session import: %w", err)
+	}
+	codexDir, err := home.Home().CodexDir()
+	if err != nil {
+		return sessionimport.Deps{}, fmt.Errorf("session import: %w", err)
+	}
 	deps := sessionimport.Deps{
 		Store:             a.store,
-		ClaudeProjectsDir: providerHomeIfPresent(claudeProjectsDir(home)),
-		CodexHome:         providerHomeIfPresent(codexHomeDir(home)),
+		ClaudeProjectsDir: providerHomeIfPresent(claudeProjectsDir),
+		CodexHome:         providerHomeIfPresent(codexDir),
 		// A created project is announced like any other ensure; the run's
 		// row broadcast (importedRowBroadcast) also lists it ahead of its
 		// threads for clients that missed that frame.
 		EnsureProject: a.ensureProjectForWorkspace,
 	}
-	if agyDir := providerHomeIfPresent(filepath.Join(home.Dir(), ".gemini", "antigravity-cli")); agyDir != "" {
+	if agyDir := providerHomeIfPresent(agyAppDataDirIn(home)); agyDir != "" {
 		deps.AgyListSessions = func(ctx context.Context) ([]sessionimport.AgySessionSummary, error) {
 			return a.listAgyImportSessions(ctx, agyDir)
 		}

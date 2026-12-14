@@ -18,7 +18,8 @@ type Config struct {
 	// Home is the provider home Agent Overflow reads and writes this
 	// session's files under. The process still inherits its own home from
 	// the environment (provider.Home). Required: NewSession refuses the zero
-	// value (provider.ErrNoHome).
+	// value (provider.ErrNoHome) and a home with no Claude directory
+	// (provider.ErrNotInHome).
 	Home provider.Home
 	// HookCmd is the absolute path to the AO executable that hosts the
 	// __claude-hook subcommand. Empty means "use the running executable".

@@ -39,7 +39,19 @@ func testHome(t *testing.T, app *App) provider.Home {
 // so this is never the developer's real `~/.claude/projects`.
 func testProviderProjectsDir(t *testing.T, app *App) string {
 	t.Helper()
-	return claudeProjectsDir(testHome(t, app))
+	return mustPath(t)(testHome(t, app).ClaudeProjectsDir())
+}
+
+// mustPath returns a provider path accessor's answer, failing t on its
+// error.
+func mustPath(t *testing.T) func(string, error) string {
+	return func(path string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 }
 
 // TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride is the BEHAVIOR
@@ -73,16 +85,17 @@ func TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("threadHome: %v", err)
 	}
-	if threadHome != home {
-		t.Fatalf("threadHome = %q, want the canonical home %q", threadHome.Dir(), home.Dir())
+	if threadHome != home.Home() {
+		t.Fatalf("threadHome = %q, want the canonical home %q", threadHome, home.Home())
 	}
 
+	must := mustPath(t)
 	for _, tc := range []struct{ name, got string }{
-		{"claude config json", claudeConfigJSONPath(home)},
-		{"claude projects dir", claudeProjectsDir(threadHome)},
-		{"codex home", codexHomeDir(threadHome)},
-		{"codex generated images", codexGeneratedImagesDir(threadHome)},
-		{"codex config toml", codexConfigTOMLPath(home)},
+		{"claude config json", must(home.Home().ClaudeConfigJSON())},
+		{"claude projects dir", must(threadHome.ClaudeProjectsDir())},
+		{"codex home", must(threadHome.CodexDir())},
+		{"codex generated images", must(codexGeneratedImagesDir(threadHome))},
+		{"codex config toml", must(codexConfigTOMLPath(home.Home()))},
 		{"agy mcp config json", agyconfig.PathForHome(home.Dir())},
 	} {
 		if !strings.HasPrefix(tc.got, pinned+string(os.PathSeparator)) {
@@ -128,7 +141,7 @@ func TestThreadHomeIsOnlyForClaudeAndCodexThreads(t *testing.T) {
 	}
 	for _, name := range []string{string(provider.Agy), "unknown", ""} {
 		if home, err := app.threadHome(store.Thread{ID: "thread-1", Provider: name}.ProviderRef()); !errors.Is(err, errNoThreadHome) || !home.IsZero() {
-			t.Errorf("threadHome(%q) = %q, %v; want errNoThreadHome", name, home.Dir(), err)
+			t.Errorf("threadHome(%q) = %q, %v; want errNoThreadHome", name, home, err)
 		}
 	}
 }
@@ -205,7 +218,7 @@ func TestProjectMemoryKeyKeepsARelativeHomesSpelling(t *testing.T) {
 // asked for.
 func TestTransferRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
 	t.Parallel()
-	mainHome, err := provider.CanonicalHome(t.TempDir())
+	mainHome, err := provider.NewUserHome(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,15 +226,16 @@ func TestTransferRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	must := mustPath(t)
 	for _, tc := range []struct {
 		provider      provider.ProviderKind
 		claude, codex provider.Home
 		asked         bool
 	}{
-		{provider.Claude, ownHome, mainHome, true},
-		{provider.ClaudeTUI, ownHome, mainHome, true},
-		{provider.Codex, mainHome, ownHome, true},
-		{provider.Agy, mainHome, mainHome, false},
+		{provider.Claude, ownHome, mainHome.Home(), true},
+		{provider.ClaudeTUI, ownHome, mainHome.Home(), true},
+		{provider.Codex, mainHome.Home(), ownHome, true},
+		{provider.Agy, mainHome.Home(), mainHome.Home(), false},
 	} {
 		thread := store.Thread{ID: "thread-1", Provider: string(tc.provider)}.ProviderRef()
 		asked := false
@@ -236,8 +250,8 @@ func TestTransferRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
 			t.Fatalf("%s: transferRoots: %v", tc.provider, err)
 		}
 		want := map[string]string{
-			"claude": claudeProjectsDir(tc.claude),
-			"codex":  codexHomeDir(tc.codex),
+			"claude": must(tc.claude.ClaudeProjectsDir()),
+			"codex":  must(tc.codex.CodexDir()),
 			"agy":    agyAppDataDirIn(mainHome),
 		}
 		if !maps.Equal(got, want) || asked != tc.asked {
@@ -258,7 +272,7 @@ func TestTransferRootsTakeOnlyTheThreadsOwnRootFromItsHome(t *testing.T) {
 // is known.
 func TestRouteTransferRootsRefusesAnImpossibleHome(t *testing.T) {
 	t.Parallel()
-	mainHome, err := provider.CanonicalHome(t.TempDir())
+	mainHome, err := provider.NewUserHome(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,14 +281,15 @@ func TestRouteTransferRootsRefusesAnImpossibleHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name      string
-		provider  provider.ProviderKind
-		main, own provider.Home
+		name     string
+		provider provider.ProviderKind
+		main     provider.UserHome
+		own      provider.Home
 	}{
 		{"an Antigravity thread with a home of its own", provider.Agy, mainHome, ownHome},
 		{"a Codex thread without its home", provider.Codex, mainHome, provider.Home{}},
 		{"a Claude thread without its home", provider.Claude, mainHome, provider.Home{}},
-		{"no main home", provider.Claude, provider.Home{}, ownHome},
+		{"no main home", provider.Claude, provider.UserHome{}, ownHome},
 	} {
 		if roots, err := routeTransferRoots(string(tc.provider), tc.main, tc.own); err == nil {
 			t.Errorf("%s: roots = %v, want a refusal", tc.name, roots)
@@ -296,5 +311,67 @@ func TestGeneratedImageImportRefusesAThreadItCannotRead(t *testing.T) {
 	_, err = app.importCodexGeneratedImage("no-such-thread", filepath.Join(t.TempDir(), "image.png"))
 	if err == nil || !strings.Contains(err.Error(), "read thread no-such-thread") {
 		t.Fatalf("importCodexGeneratedImage = %v, want the thread lookup's error", err)
+	}
+}
+
+// claudeConfigStore reads each file where the home's layout puts it: in a
+// dedicated home, `.claude.json` and settings.json are both inside the
+// configuration directory, and nothing beside or above it is read. The
+// decoy files sit where the other layout would look.
+func TestClaudeConfigStoreReadsTheHomesOwnLayout(t *testing.T) {
+	t.Parallel()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const off = `{"env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}}`
+	const on = `{"env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0"}}`
+
+	user := t.TempDir()
+	write(filepath.Join(user, ".claude.json"), off)
+	write(filepath.Join(user, ".claude", ".claude.json"), on)
+	canonical, err := provider.CanonicalHome(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "dedicated")
+	write(filepath.Join(dir, ".claude.json"), off)
+	write(filepath.Join(filepath.Dir(dir), ".claude.json"), on)
+	write(filepath.Join(filepath.Dir(dir), ".claude", "settings.json"), on)
+	dedicated, err := provider.DedicatedHome(provider.Claude, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, home := range map[string]provider.Home{"canonical": canonical, "dedicated": dedicated} {
+		config, err := claudeConfigStore(home)
+		if err != nil {
+			t.Fatalf("%s: claudeConfigStore: %v", name, err)
+		}
+		if got, err := config.AutoMemoryOn("", false); err != nil || got {
+			t.Errorf("%s: AutoMemoryOn = %v, %v; want the home's own .claude.json, which turns it off", name, got, err)
+		}
+	}
+
+	write(filepath.Join(dir, ".claude.json"), `{}`)
+	write(filepath.Join(dir, "settings.json"), `{"autoMemoryEnabled": false}`)
+	config, err := claudeConfigStore(dedicated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := config.AutoMemoryOn("", false); err != nil || got {
+		t.Errorf("dedicated: AutoMemoryOn = %v, %v; want the settings.json inside the configuration directory", got, err)
+	}
+
+	codex, err := provider.DedicatedHome(provider.Codex, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claudeConfigStore(codex); !errors.Is(err, provider.ErrNotInHome) {
+		t.Errorf("claudeConfigStore(a Codex home) = %v, want ErrNotInHome", err)
 	}
 }

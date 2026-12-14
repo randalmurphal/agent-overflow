@@ -40,7 +40,7 @@ func writeClaudeSettingsFile(t *testing.T, path, content string) {
 // App's own provider home.
 func writeTestClaudeSettings(t *testing.T, app *App, content string) {
 	t.Helper()
-	writeClaudeSettingsFile(t, claude.UserSettingsPathForHome(testProviderHome(t, app)), content)
+	writeClaudeSettingsFile(t, claude.UserSettingsPath(filepath.Join(testProviderHome(t, app), ".claude")), content)
 }
 
 // writeTestWorkspaceClaudeSettings writes a project-level Claude settings
@@ -98,7 +98,7 @@ func TestGetClaudeTranscriptRetentionResolvesTheWindowAgainstClaudeSettings(t *t
 			if err != nil {
 				t.Fatalf("GetClaudeTranscriptRetention: %v", err)
 			}
-			tc.want.SettingsPath = claude.UserSettingsPathForHome(testProviderHome(t, app))
+			tc.want.SettingsPath = claude.UserSettingsPath(filepath.Join(testProviderHome(t, app), ".claude"))
 			if got != tc.want {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}

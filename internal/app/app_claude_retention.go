@@ -47,11 +47,12 @@ type ClaudeTranscriptRetention struct {
 // table, internal/provider/envtable.go), so a process runs under the home it
 // was given.
 func claudeTranscriptRetention(home provider.Home, retention settings.RetentionSettings, workDir string) ClaudeTranscriptRetention {
-	if err := home.Require(); err != nil {
+	configDir, err := home.ClaudeConfigDir()
+	if err != nil {
 		return ClaudeTranscriptRetention{Error: err.Error()}
 	}
-	state := ClaudeTranscriptRetention{SettingsPath: claude.UserSettingsPathForHome(home.Dir())}
-	resolved, err := claude.ReadCleanupPeriod(home.Dir(), workDir)
+	state := ClaudeTranscriptRetention{SettingsPath: claude.UserSettingsPath(configDir)}
+	resolved, err := claude.ReadCleanupPeriod(configDir, workDir)
 	if err != nil {
 		state.Error = err.Error()
 		return state
@@ -69,16 +70,17 @@ func (a *App) claudeRetention(home provider.Home, workDir string) claude.Retenti
 }
 
 // claudeRetentionUnder is claudeRetention for launches that are not a
-// thread's session, under the home resolve returns at each launch. A launch
-// whose home does not resolve carries no cleanup override.
-func (a *App) claudeRetentionUnder(resolve func() (provider.Home, error)) func(workDir string) claude.Retention {
+// thread's session, under the main provider home of the user's home resolve
+// returns at each launch. A launch whose home does not resolve carries no
+// cleanup override.
+func (a *App) claudeRetentionUnder(resolve func() (provider.UserHome, error)) func(workDir string) claude.Retention {
 	return func(workDir string) claude.Retention {
 		home, err := resolve()
 		if err != nil {
 			a.noteClaudeRetentionProblem(workDir, err.Error())
 			return claude.UserHomeRetention(0)
 		}
-		return a.claudeRetention(home, workDir)
+		return a.claudeRetention(home.Home(), workDir)
 	}
 }
 
@@ -151,5 +153,5 @@ func (a *App) GetClaudeTranscriptRetention(retentionDays int) (ClaudeTranscriptR
 	if err != nil {
 		return ClaudeTranscriptRetention{}, err
 	}
-	return claudeTranscriptRetention(home, settings.RetentionSettings{Days: retentionDays}, ""), nil
+	return claudeTranscriptRetention(home.Home(), settings.RetentionSettings{Days: retentionDays}, ""), nil
 }

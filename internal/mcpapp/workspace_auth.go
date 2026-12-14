@@ -229,7 +229,7 @@ func (a *Service) startWorkspaceMCPAuth(
 			return nil, err
 		}
 		flow, result, err := claude.StartMCPAuth(ctx, claude.MCPAuthConfig{
-			Config:         a.claudeWorkspaceAuthConfig(home, workspacePath),
+			Config:         a.claudeWorkspaceAuthConfig(home.Home(), workspacePath),
 			ReadCredential: a.claudeMCPAuthCredentialReader(),
 			RequestTimeout: AuthRoundTripTimeout,
 		}, serverName)

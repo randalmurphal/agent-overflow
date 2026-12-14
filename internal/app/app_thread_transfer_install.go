@@ -282,7 +282,7 @@ func (a *App) transferInstallRoots(thread store.Thread) (map[string]string, erro
 // between it and mainHome (routeTransferRoots).
 func transferRoots(
 	thread store.ThreadProviderRef,
-	mainHome provider.Home,
+	mainHome provider.UserHome,
 	threadHome func(store.ThreadProviderRef) (provider.Home, error),
 ) (map[string]string, error) {
 	var ownHome provider.Home
@@ -299,24 +299,27 @@ func transferRoots(
 // provider files go under and how it is built from a home.
 var transferOwnRoots = map[provider.ProviderKind]struct {
 	name string
-	dir  func(provider.Home) string
+	dir  func(provider.Home) (string, error)
 }{
-	provider.Claude: {"claude", claudeProjectsDir},
-	provider.Codex:  {"codex", codexHomeDir},
+	provider.Claude: {"claude", provider.Home.ClaudeProjectsDir},
+	provider.Codex:  {"codex", provider.Home.CodexDir},
 }
 
 // routeTransferRoots are the provider install roots of a thread of
 // providerName: its own family's root under ownHome, every other root under
 // mainHome. A provider with thread homes needs ownHome, and one without
 // takes none.
-func routeTransferRoots(providerName string, mainHome, ownHome provider.Home) (map[string]string, error) {
-	if err := mainHome.Require(); err != nil {
-		return nil, fmt.Errorf("route the transfer roots: %w", err)
+func routeTransferRoots(providerName string, mainHome provider.UserHome, ownHome provider.Home) (map[string]string, error) {
+	if mainHome.IsZero() {
+		return nil, fmt.Errorf("route the transfer roots: %w", provider.ErrNoHome)
 	}
-	roots := map[string]string{
-		"claude": claudeProjectsDir(mainHome),
-		"codex":  codexHomeDir(mainHome),
-		"agy":    agyAppDataDirIn(mainHome),
+	roots := map[string]string{"agy": agyAppDataDirIn(mainHome)}
+	for kind, own := range transferOwnRoots {
+		dir, err := own.dir(mainHome.Home())
+		if err != nil {
+			return nil, fmt.Errorf("route the transfer roots: %s: %w", kind, err)
+		}
+		roots[own.name] = dir
 	}
 	if !providerHasThreadHome(providerName) {
 		if !ownHome.IsZero() {
@@ -331,7 +334,11 @@ func routeTransferRoots(providerName string, mainHome, ownHome provider.Home) (m
 	if !ok {
 		return nil, fmt.Errorf("route the transfer roots: no install root for %s threads", providerName)
 	}
-	roots[own.name] = own.dir(ownHome)
+	dir, err := own.dir(ownHome)
+	if err != nil {
+		return nil, fmt.Errorf("route the transfer roots of a %s thread: %w", providerName, err)
+	}
+	roots[own.name] = dir
 	return roots, nil
 }
 

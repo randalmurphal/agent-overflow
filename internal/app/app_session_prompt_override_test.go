@@ -377,7 +377,7 @@ func TestClaudeMemoryDirForThreadCoversBothClaudeTransports(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	workDir := t.TempDir()
-	home := testProviderHome(t, app)
+	home := testHome(t, app)
 	want, err := promptoverride.ClaudeMemoryDir(home, workDir)
 	if err != nil {
 		t.Fatalf("ClaudeMemoryDir(%s) error = %v — want a resolvable directory", workDir, err)
@@ -568,7 +568,7 @@ func TestSpawnCreatesTheClaudeMemoryDirectoryOnlyWhenThePromptAsksForIt(t *testi
 			app, _ := setupE2EApp(t)
 			_, workDir := startOverrideSession(t, app, "thread-memory-"+string(tc.provider), tc.provider, tc.model, tc.prompt)
 
-			home := testProviderHome(t, app)
+			home := testHome(t, app)
 			dir, err := promptoverride.ClaudeMemoryDir(home, workDir)
 			if err != nil {
 				t.Fatalf("ClaudeMemoryDir(%s) error = %v — want a resolvable directory", workDir, err)
@@ -592,7 +592,7 @@ func TestSpawnSurfacesAMemoryDirectoryFailureWithoutFailingTheSpawn(t *testing.T
 	app, bus := setupE2EApp(t)
 	workDir := t.TempDir()
 
-	home := testProviderHome(t, app)
+	home := testHome(t, app)
 	dir, err := promptoverride.ClaudeMemoryDir(home, workDir)
 	if err != nil {
 		t.Fatalf("ClaudeMemoryDir(%s) error = %v — want a resolvable directory", workDir, err)

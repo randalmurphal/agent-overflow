@@ -788,8 +788,9 @@ type Config struct {
 	// Home is the provider home Agent Overflow reads and writes this
 	// session's files under. The app-server still inherits its own home
 	// from the environment (provider.Home). Required: NewSession and every
-	// Conn open refuse the zero value (provider.ErrNoHome), and a Conn opens
-	// only sessions of its own home.
+	// Conn open refuse the zero value (provider.ErrNoHome) and a home with
+	// no Codex directory (provider.ErrNotInHome), and a Conn opens only
+	// sessions of its own home.
 	Home           provider.Home
 	Model          string
 	WorkDir        string

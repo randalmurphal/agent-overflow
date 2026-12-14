@@ -176,7 +176,7 @@ func (a *App) providerLifecycleService() *providerlifecycleapp.Service {
 					if err != nil {
 						return provider.RateLimitsSnapshot{}, err
 					}
-					return claude.ProbeRateLimits(ctx, client, home.Dir())
+					return claude.ProbeRateLimits(ctx, client, home.Home())
 				},
 			},
 			Codex: providerlifecycleapp.CodexDeps{

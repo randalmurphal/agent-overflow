@@ -19,7 +19,8 @@ type Config struct {
 	// Home is the provider home Agent Overflow reads and writes this
 	// session's files under. The process still inherits its own home from
 	// the environment (provider.Home). Required: NewSession refuses the zero
-	// value (provider.ErrNoHome).
+	// value (provider.ErrNoHome) and a home with no Claude directory
+	// (provider.ErrNotInHome).
 	Home    provider.Home
 	Model   string
 	WorkDir string
