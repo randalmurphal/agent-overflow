@@ -68,12 +68,14 @@ func TestProviderRegistryExhaustiveness(t *testing.T) {
 func TestProviderBehaviorCapabilities(t *testing.T) {
 	t.Parallel()
 	type flags struct {
-		steers, echoesID, switchReachesTurns, claudeProjects, perAccountCatalog, rollback, ownHomes bool
+		steers, echoesID, switchReachesTurns, claudeProjects, perAccountCatalog, rollback, ownHomes, dedicated bool
 	}
+	// Only Claude and Codex threads can be bound to a dedicated account:
+	// never claude-tui, and never Antigravity, which is single-account.
 	want := map[ProviderKind]flags{
-		Claude:    {echoesID: true, switchReachesTurns: true, claudeProjects: true, perAccountCatalog: true, rollback: true, ownHomes: true},
+		Claude:    {echoesID: true, switchReachesTurns: true, claudeProjects: true, perAccountCatalog: true, rollback: true, ownHomes: true, dedicated: true},
 		ClaudeTUI: {claudeProjects: true, perAccountCatalog: true, ownHomes: true},
-		Codex:     {steers: true, rollback: true, ownHomes: true},
+		Codex:     {steers: true, rollback: true, ownHomes: true, dedicated: true},
 		Agy:       {steers: true, echoesID: true, rollback: true},
 	}
 	for _, kind := range AllProviders() {
@@ -86,6 +88,7 @@ func TestProviderBehaviorCapabilities(t *testing.T) {
 			perAccountCatalog:  caps.LearnsModelCatalogPerAccount(),
 			rollback:           caps.SupportsConversationRollback(),
 			ownHomes:           caps.OwnThreadHomes,
+			dedicated:          caps.DedicatedAccounts,
 		}
 		w, ok := want[kind]
 		if !ok {
