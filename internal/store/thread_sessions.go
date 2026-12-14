@@ -1,0 +1,300 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"agent-overflow/internal/threadmode"
+)
+
+// A thread runs one provider session at a time. The live session is the
+// thread row's provider, model and session_ref; the sessions before it
+// are closed and live in thread_sessions (migration v189), each holding
+// the turns [FirstTurn, EndTurn). A closed session is history only: the
+// app shows and searches its rows, and never resumes, forks or cuts its
+// native files. Code that acts on a provider session takes a LiveSession,
+// which only this file builds, so it cannot be handed a closed one.
+
+// ErrLiveSessionChanged refuses a write made against a live session the
+// thread no longer runs: another session started since it was read.
+var ErrLiveSessionChanged = errors.New("store: the thread's live session changed")
+
+// ErrInvalidThreadSession refuses a closed session that does not continue
+// the thread's sessions: its seq is not the next one, or it ends no later
+// than the previous session, so it holds no turn.
+var ErrInvalidThreadSession = errors.New("store: invalid thread session")
+
+// ErrTurnRunning refuses a session change while the thread has a turn that
+// has not settled.
+var ErrTurnRunning = errors.New("store: the thread has a turn running")
+
+// LiveSession is the session a thread runs now, as read at one moment.
+// Its fields are unexported so that only the store builds one from the
+// thread row (LiveSession, SessionForTurn, StartNextSession). A write
+// that takes one checks in its transaction that the thread still runs it.
+type LiveSession struct {
+	threadID   string
+	seq        int
+	firstTurn  int
+	provider   string
+	model      string
+	sessionRef string
+}
+
+func (l LiveSession) ThreadID() string { return l.threadID }
+
+// Seq is the session's position in the thread: the number of closed
+// sessions before it.
+func (l LiveSession) Seq() int { return l.seq }
+
+// FirstTurn is the lowest turn index the session holds.
+func (l LiveSession) FirstTurn() int { return l.firstTurn }
+
+func (l LiveSession) Provider() string { return l.provider }
+
+func (l LiveSession) Model() string { return l.model }
+
+// SessionRef is the provider's session id, empty before the session's
+// provider reported one.
+func (l LiveSession) SessionRef() string { return l.sessionRef }
+
+// ClosedSession is a session the thread ran before its live one.
+type ClosedSession struct {
+	ThreadID       string `json:"threadId"`
+	Seq            int    `json:"seq"`
+	Provider       string `json:"provider"`
+	Model          string `json:"model"`
+	SessionRef     string `json:"sessionRef"`
+	FirstTurn      int    `json:"firstTurn"`
+	EndTurn        int    `json:"endTurn"`
+	EndedAt        int64  `json:"endedAt"`
+	BoundaryItemID string `json:"boundaryItemId"`
+}
+
+// TurnSession is the session that owns a turn: live or closed, never
+// both. The zero value is neither.
+type TurnSession struct {
+	live   LiveSession
+	closed ClosedSession
+	isLive bool
+}
+
+// Live returns the live session when it owns the turn.
+func (t TurnSession) Live() (LiveSession, bool) { return t.live, t.isLive }
+
+// Closed returns the closed session when one owns the turn.
+func (t TurnSession) Closed() (ClosedSession, bool) {
+	return t.closed, !t.isLive && t.closed.ThreadID != ""
+}
+
+// liveSessionSQL reads a LiveSession: the thread row, and the seq and end
+// of its newest closed session.
+const liveSessionSQL = `SELECT id, provider, model, COALESCE(session_ref, ''),
+	COALESCE((SELECT seq + 1 FROM thread_sessions WHERE thread_id = threads.id ORDER BY seq DESC LIMIT 1), 0),
+	COALESCE((SELECT end_turn FROM thread_sessions WHERE thread_id = threads.id ORDER BY seq DESC LIMIT 1), 0)
+	FROM threads WHERE id = ?`
+
+// closedSessionColumns reads a ClosedSession from thread_sessions; its
+// first turn is the previous session's end.
+const closedSessionColumns = `thread_id, seq, provider, model, session_ref,
+	COALESCE((SELECT prev.end_turn FROM thread_sessions AS prev
+	           WHERE prev.thread_id = thread_sessions.thread_id AND prev.seq = thread_sessions.seq - 1), 0),
+	end_turn, ended_at, boundary_item_id`
+
+func scanClosedSession(row interface{ Scan(...any) error }) (ClosedSession, error) {
+	var c ClosedSession
+	err := row.Scan(&c.ThreadID, &c.Seq, &c.Provider, &c.Model, &c.SessionRef, &c.FirstTurn, &c.EndTurn, &c.EndedAt, &c.BoundaryItemID)
+	return c, err
+}
+
+func liveSessionQ(q transferQuerier, threadID string) (LiveSession, error) {
+	var l LiveSession
+	if err := q.QueryRow(liveSessionSQL, threadID).Scan(&l.threadID, &l.provider, &l.model, &l.sessionRef, &l.seq, &l.firstTurn); err != nil {
+		return LiveSession{}, fmt.Errorf("store: read the live session of %s: %w", threadID, err)
+	}
+	return l, nil
+}
+
+// LiveSession reads the session threadID runs now.
+func (s *Store) LiveSession(threadID string) (LiveSession, error) {
+	return liveSessionQ(s.reader(), threadID)
+}
+
+// SessionForTurn returns the session that owns turnIndex. A turn at or
+// past the live session's first turn is the live session's, a turn not
+// yet run included. The thread row and its closed rows are read in one
+// snapshot: a returning transfer replaces both.
+func (s *Store) SessionForTurn(threadID string, turnIndex int) (_ TurnSession, err error) {
+	if turnIndex < 0 {
+		return TurnSession{}, fmt.Errorf("store: session for turn %d of %s: negative turn", turnIndex, threadID)
+	}
+	tx, err := s.reader().Begin()
+	if err != nil {
+		return TurnSession{}, fmt.Errorf("store: begin the session read of %s: %w", threadID, err)
+	}
+	defer rollbackTx(tx, "store: session for turn", &err)
+	live, err := liveSessionQ(tx, threadID)
+	if err != nil {
+		return TurnSession{}, err
+	}
+	if turnIndex >= live.firstTurn {
+		return TurnSession{live: live, isLive: true}, nil
+	}
+	closed, err := scanClosedSession(tx.QueryRow(`SELECT `+closedSessionColumns+` FROM thread_sessions
+		WHERE thread_id = ? AND end_turn > ? ORDER BY seq LIMIT 1`, threadID, turnIndex))
+	if err != nil {
+		return TurnSession{}, fmt.Errorf("store: read the session of turn %d of %s: %w", turnIndex, threadID, err)
+	}
+	return TurnSession{closed: closed}, nil
+}
+
+// StartNextSession closes live and makes next the thread's session, in one
+// transaction: live becomes a closed session that ends before the thread's
+// next turn, and the thread row takes next's settings and loses what
+// belonged to live: its session ref, the lazy-fork pin and the last token
+// usage. The next session starts with no ref, so its first turn starts a
+// new provider session. boundaryItemID names the row that marks the
+// change in the timeline. It refuses a thread that runs no session here
+// (checkSessionWritableTx), a live session the thread no longer runs, and
+// a thread with a turn running (ErrTurnRunning). A thread bound to a
+// dedicated account keeps it: its next session runs on the same provider
+// and account, and one on another provider is refused
+// (ErrThreadAccountBound).
+func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, boundaryItemID string) (_ LiveSession, err error) {
+	if live.threadID == "" {
+		return LiveSession{}, errors.New("store: start next session: no live session")
+	}
+	normalized, err := normalizeThreadForUpdate(Thread{
+		Provider: next.Provider, Model: next.Model, ReasoningEffort: next.ReasoningEffort,
+		FastMode: next.FastMode, ContextWindow: next.ContextWindow,
+		AutoCompactStandardPercent: next.AutoCompactStandardPercent,
+		AutoCompactExtendedPercent: next.AutoCompactExtendedPercent, RuntimeMode: next.RuntimeMode,
+	})
+	if err != nil {
+		return LiveSession{}, err
+	}
+	next = normalized.ModelSettings()
+	id := live.threadID
+	tx, err := s.db.Begin()
+	if err != nil {
+		return LiveSession{}, fmt.Errorf("store: begin the next session of %s: %w", id, err)
+	}
+	defer rollbackTx(tx, "store: start next session", &err)
+	if err := checkSessionWritableTx(tx, id); err != nil {
+		return LiveSession{}, err
+	}
+	current, err := liveSessionQ(tx, id)
+	if err != nil {
+		return LiveSession{}, err
+	}
+	if current != live {
+		return LiveSession{}, fmt.Errorf("%w: %s", ErrLiveSessionChanged, id)
+	}
+	if next.Provider != live.provider {
+		var account string
+		if err := tx.QueryRow(`SELECT account_id FROM threads WHERE id = ?`, id).Scan(&account); err != nil {
+			return LiveSession{}, fmt.Errorf("store: read the account of thread %s: %w", id, err)
+		}
+		if account != "" {
+			return LiveSession{}, fmt.Errorf("thread %s: %w", id, ErrThreadAccountBound)
+		}
+	}
+	var running bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM turns WHERE thread_id = ? AND completed_at IS NULL)`, id).Scan(&running); err != nil {
+		return LiveSession{}, fmt.Errorf("store: read the running turn of %s: %w", id, err)
+	}
+	if running {
+		return LiveSession{}, fmt.Errorf("%w: %s", ErrTurnRunning, id)
+	}
+	last, err := lastTurnIndexQ(tx, id)
+	if err != nil {
+		return LiveSession{}, err
+	}
+	end := 0
+	if last.Valid {
+		end = int(last.Int64) + 1
+	}
+	if err := insertClosedSessionTx(tx, storedSession{
+		ThreadID: id, Seq: live.seq, Provider: live.provider, Model: live.model, SessionRef: live.sessionRef,
+		EndTurn: end, EndedAt: time.Now().UnixMilli(), BoundaryItemID: boundaryItemID,
+	}); err != nil {
+		return LiveSession{}, err
+	}
+	if _, err := tx.Exec(`UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
+	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, runtime_mode = ?,
+	    session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = '', last_token_usage = ''
+	  WHERE id = ?`,
+		next.Provider, next.Model, next.ReasoningEffort, boolToInt(next.FastMode), next.ContextWindow,
+		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, next.RuntimeMode, id); err != nil {
+		return LiveSession{}, fmt.Errorf("store: start the next session of %s: %w", id, err)
+	}
+	started, err := liveSessionQ(tx, id)
+	if err != nil {
+		return LiveSession{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LiveSession{}, fmt.Errorf("store: commit the next session of %s: %w", id, err)
+	}
+	return started, nil
+}
+
+// checkSessionWritableTx refuses a thread that runs no session on this
+// computer: one whose delete has begun, a holder, a fork still being
+// prepared, or one a transfer holds (CheckThreadDeleteAccess's rules).
+func checkSessionWritableTx(tx *sql.Tx, id string) error {
+	if err := checkThreadNotDeleting(tx, id); err != nil {
+		return err
+	}
+	var mode string
+	var preparing bool
+	if err := tx.QueryRow(`SELECT mode, fork_preparing FROM threads WHERE id = ?`, id).Scan(&mode, &preparing); err != nil {
+		return fmt.Errorf("store: read the state of thread %s: %w", id, err)
+	}
+	if mode == threadmode.ModeHolder {
+		return fmt.Errorf("store: thread %s: %w", id, ErrThreadGone)
+	}
+	if preparing {
+		return ErrForkPreparing
+	}
+	return checkThreadTransferAccess(tx, id)
+}
+
+// storedSession is a closed session as its row stores it. It has no first
+// turn: that is the previous row's end, which the table derives.
+type storedSession struct {
+	ThreadID       string `json:"threadId"`
+	Seq            int    `json:"seq"`
+	Provider       string `json:"provider"`
+	Model          string `json:"model"`
+	SessionRef     string `json:"sessionRef"`
+	EndTurn        int    `json:"endTurn"`
+	EndedAt        int64  `json:"endedAt"`
+	BoundaryItemID string `json:"boundaryItemId"`
+}
+
+// insertClosedSessionTx appends c to its thread's closed sessions, starting
+// where the previous one ended. It is the table's one insert:
+// StartNextSession closes the live session through it.
+func insertClosedSessionTx(tx *sql.Tx, c storedSession) error {
+	prevSeq, prevEnd := -1, 0
+	err := tx.QueryRow(`SELECT seq, end_turn FROM thread_sessions WHERE thread_id = ? ORDER BY seq DESC LIMIT 1`, c.ThreadID).Scan(&prevSeq, &prevEnd)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: read the sessions of %s: %w", c.ThreadID, err)
+	}
+	switch {
+	case c.Seq != prevSeq+1:
+		return fmt.Errorf("%w: %s session %d follows session %d", ErrInvalidThreadSession, c.ThreadID, c.Seq, prevSeq)
+	case c.EndTurn <= prevEnd:
+		return fmt.Errorf("%w: %s session %d ends at turn %d and holds no turn after %d", ErrInvalidThreadSession, c.ThreadID, c.Seq, c.EndTurn, prevEnd)
+	case strings.TrimSpace(c.Provider) == "" || strings.TrimSpace(c.BoundaryItemID) == "":
+		return fmt.Errorf("%w: %s session %d has no provider or boundary row", ErrInvalidThreadSession, c.ThreadID, c.Seq)
+	}
+	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ThreadID, c.Seq, c.Provider, c.Model, c.SessionRef, c.EndTurn, c.EndedAt, c.BoundaryItemID); err != nil {
+		return fmt.Errorf("store: record session %d of %s: %w", c.Seq, c.ThreadID, err)
+	}
+	return nil
+}
