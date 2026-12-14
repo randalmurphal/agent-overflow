@@ -1032,7 +1032,7 @@ and anti-changes that live only here:
   it; a long press on the terminal no longer pastes, the key row has Paste;
   a remote client sees an inert, labelled control for anything its grants
   refuse, never a live one that fails afterwards. Follow-ups the same day:
-  the compact header menu carries Search messages, pin, multi-select
+  the compact header menu carries Search messages. Pin, multi-select
   and project reorder stay off the phone (hold-only, not offered, not built);
   Settings opens with focus on the card, not the search field; editing a past
   message on the phone happens in the composer's slot with the bubble
