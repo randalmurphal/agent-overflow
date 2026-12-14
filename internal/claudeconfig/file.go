@@ -48,23 +48,6 @@ func New(configFile, configDir string) (*Store, error) {
 	}, nil
 }
 
-// PathForHome returns `<home>/.claude.json`, and DirForHome `<home>/.claude`:
-// the main home's layout.
-//
-// The home is INJECTED, never resolved here (the same rule
-// internal/sessionimport states): this package writes, and the app layer
-// owns the one seam that decides whether a write lands in the user's real
-// provider home or in an isolated boot's pinned one. There is deliberately
-// no $HOME-reading variant for a caller to reach for by accident.
-func PathForHome(home string) string {
-	return filepath.Join(home, ".claude.json")
-}
-
-// DirForHome returns `<home>/.claude`; see PathForHome.
-func DirForHome(home string) string {
-	return filepath.Join(home, ".claude")
-}
-
 // snapshot is the in-memory view used for read+mutate+write cycles.
 // stat captures the file metadata at read time so save can detect a
 // concurrent write before clobbering. raw is nil if the file was

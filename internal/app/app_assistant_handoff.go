@@ -121,7 +121,12 @@ func (a *App) requireAssistantSession(t store.Thread, home provider.Home, opts p
 	case provider.NoResumeTranscript:
 		return nil
 	case provider.ClaudeProjectsTranscript:
-		gone, err := sessionfork.ResumeTranscriptGone(claudeProjectsDir(home), opts.Resume, opts.WorkDir)
+		projectsDir, err := home.ClaudeProjectsDir()
+		if err != nil {
+			log.Printf("assistants: check the transcript of %s: %v", t.ID, err)
+			return nil
+		}
+		gone, err := sessionfork.ResumeTranscriptGone(projectsDir, opts.Resume, opts.WorkDir)
 		if err != nil {
 			log.Printf("assistants: check the transcript of %s: %v", t.ID, err)
 			return nil

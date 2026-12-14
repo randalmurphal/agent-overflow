@@ -21,8 +21,9 @@ const (
 // resolve a home directory for themselves: the places a `~/.claude` or
 // `~/.codex` path is built. They are the App layer, the provider packages,
 // the shared-config adapters that write into a provider home, the MCP
-// service that reads and writes those settings, and triage, which guards
-// the provider-written files it reads.
+// service that reads and writes those settings, the prompt override's
+// memory directory, and triage, which guards the provider-written files it
+// reads.
 var providerHomeSeamScanRoots = []string{
 	"internal/app/",
 	"internal/provider/",
@@ -30,6 +31,7 @@ var providerHomeSeamScanRoots = []string{
 	"internal/codexconfig/",
 	"internal/agyconfig/",
 	"internal/mcpapp/",
+	"internal/promptoverride/",
 	"internal/triage/",
 }
 
@@ -47,10 +49,26 @@ const (
 	// homeKindUserHome is a reference to App.userHome, the user's home as
 	// the boot spells it, in internal/app.
 	homeKindUserHome = "App.userHome"
-	// homeKindNewHome is a reference to provider.CanonicalHome, the one
-	// constructor of a provider.Home, in production code.
-	homeKindNewHome = "provider.CanonicalHome"
+	// homeKindNewHome is a reference to a constructor of a provider home
+	// (providerHomeConstructors) in production code.
+	homeKindNewHome = "provider home constructor"
+	// homeKindDirLiteral is a string literal naming a provider directory or
+	// file (providerDirNames) in a scan root: a path built by hand, which a
+	// home's own accessors (provider.Home.ClaudeConfigDir and its siblings)
+	// would otherwise derive for its layout.
+	homeKindDirLiteral = "provider directory literal"
 )
+
+// providerHomeConstructors are the functions of internal/provider that build
+// a home.
+var providerHomeConstructors = map[string]bool{"CanonicalHome": true, "NewUserHome": true, "DedicatedHome": true}
+
+// providerDirNames are the names a provider path is built from beneath a
+// home. A dedicated home has no `.claude` or `.codex` beneath it, so a path
+// joined from one of these is right for the canonical layout only.
+var providerDirNames = map[string]bool{
+	".claude": true, ".claude.json": true, ".credentials.json": true, ".codex": true, ".gemini": true,
+}
 
 // homeEnvKinds maps each environment variable that names a home to the
 // kind a read of it counts as, in a scan root. A read names the variable by
@@ -94,10 +112,23 @@ var providerHomeSites = map[providerHomeSite]struct {
 	count  int
 	reason string
 }{
-	{"internal/app/app_provider_home.go", "App.userHome", homeKindUserHomeDir}:     {1, "the seam: the user's home is the OS home unless the boot pins one"},
-	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHome}:   {1, "the seam: the main home is the user's home, made absolute"},
-	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:    {1, "the seam: the one place a production provider.Home is built"},
-	{"internal/app/app_provider_home.go", "App.threadHome", homeKindCanonicalHome}: {1, "the seam: every thread's home is the main home"},
+	{"internal/app/app_provider_home.go", "App.userHome", homeKindUserHomeDir}:   {1, "the seam: the user's home is the OS home unless the boot pins one"},
+	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHome}: {1, "the seam: the main home is the user's home, made absolute"},
+	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:  {1, "the seam: the one place a production provider home is built"},
+	{"internal/provider/home.go", "CanonicalHome", homeKindNewHome}:              {1, "the canonical home of a user's home directory"},
+
+	{"internal/provider/home.go", "UserHome.Home", homeKindDirLiteral}:                              {3, "the canonical layout: every provider's main home under the user's home"},
+	{"internal/provider/home.go", "DedicatedHome", homeKindDirLiteral}:                              {1, "Claude's .claude.json inside a dedicated configuration directory"},
+	{"internal/app/app_provider_home.go", "agyAppDataDirIn", homeKindDirLiteral}:                    {1, "Antigravity is single-account and has only the canonical location under the user's home"},
+	{"internal/agyconfig/store.go", "PathForHome", homeKindDirLiteral}:                              {1, "Antigravity's MCP config under the user's home; Antigravity has no other home"},
+	{"internal/provider/agy/usage.go", "stagePrintHome", homeKindDirLiteral}:                        {1, "the Antigravity usage probe's temporary home"},
+	{"internal/provider/claude/ratelimits_probe.go", "CredentialPathIn", homeKindDirLiteral}:        {1, "the credential file inside the configuration directory it is handed"},
+	{"internal/provider/claude/retention.go", "ReadCleanupPeriod", homeKindDirLiteral}:              {2, "the workspace's project settings, not a provider home"},
+	{"internal/claudeconfig/mcpjson.go", "Store.disabledMcpjsonServers", homeKindDirLiteral}:        {2, "the workspace's project settings, not a provider home"},
+	{"internal/claudeconfig/plugins.go", "Store.enabledPlugins", homeKindDirLiteral}:                {2, "the workspace's project settings, not a provider home"},
+	{"internal/claudeconfig/skills.go", "Store.ListSkills", homeKindDirLiteral}:                     {1, "the workspace's project skills, not a provider home"},
+	{"internal/provider/codex/rollout/import_ledger.go", "externalImportAgent", homeKindDirLiteral}: {1, "a path segment comparison, not a path built"},
+	{"internal/app/app_provider_home.go", "App.threadHome", homeKindCanonicalHome}:                  {1, "the seam: every thread's home is the main home"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
 	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +
@@ -215,6 +246,12 @@ func (s *providerHomeSeam) problems() []string {
 	for site, lines := range s.found {
 		allowed, ok := providerHomeSites[site]
 		switch {
+		case !ok && site.kind == homeKindDirLiteral:
+			out = append(out, fmt.Sprintf("%s: %s builds a provider path by hand (lines %v). Take it from the "+
+				"operation's provider.Home (ClaudeConfigDir, ClaudeConfigJSON, ClaudeProjectsDir, CodexDir), "+
+				"which derives it for the home's layout; a dedicated home has no .claude or .codex beneath it. "+
+				"If the path is not under a provider home, add the site to providerHomeSites with the reason",
+				site.file, site.function, lines))
 		case !ok:
 			out = append(out, fmt.Sprintf("%s: %s resolves a home through %s (lines %v). A thread's work "+
 				"takes its home from App.threadHome where the operation is admitted, and a package under "+
@@ -365,7 +402,7 @@ func providerHomeRefs(rel string, file *ast.File) map[providerHomeSite][]token.P
 				case inScanRoot && !envCalls[n] &&
 					(isPkgSel(n, osName, "Getenv") || isPkgSel(n, osName, "LookupEnv")):
 					add(homeKindEnvValue, n.Pos())
-				case isPkgSel(n, providerName, "CanonicalHome"):
+				case usable(providerName) && providerHomeConstructors[n.Sel.Name] && isPkgSel(n, providerName, n.Sel.Name):
 					add(homeKindNewHome, n.Pos())
 				case inApp && n.Sel.Name == "canonicalHome":
 					add(homeKindCanonicalHome, n.Pos())
@@ -373,8 +410,12 @@ func providerHomeRefs(rel string, file *ast.File) map[providerHomeSite][]token.P
 					add(homeKindUserHome, n.Pos())
 				}
 			case *ast.Ident:
-				if inProvider && n.Name == "CanonicalHome" {
+				if inProvider && providerHomeConstructors[n.Name] {
 					add(homeKindNewHome, n.Pos())
+				}
+			case *ast.BasicLit:
+				if v, err := strconv.Unquote(n.Value); inScanRoot && n.Kind == token.STRING && err == nil && providerDirNames[v] {
+					add(homeKindDirLiteral, n.Pos())
 				}
 			}
 			return true
@@ -387,7 +428,7 @@ func providerHomeRefs(rel string, file *ast.File) map[providerHomeSite][]token.P
 			continue
 		}
 		name := funcDeclName(fn)
-		if inProvider && fn.Recv == nil && fn.Name.Name == "CanonicalHome" {
+		if inProvider && fn.Recv == nil && providerHomeConstructors[fn.Name.Name] {
 			// The constructor's declaration names itself; only its body is
 			// searched.
 			if fn.Body != nil {
@@ -461,12 +502,27 @@ func TestProviderHomeRefs(t *testing.T) {
 			[]string{"<package>|App.canonicalHome"}},
 		{"home constructor through an alias", "internal/mcpapp/a.go",
 			`package mcpapp; import ph "agent-overflow/internal/provider"; func f() { _, _ = ph.CanonicalHome("/x") }`,
-			[]string{"f|provider.CanonicalHome"}},
+			[]string{"f|provider home constructor"}},
 		{"home constructor outside the scan roots", "internal/textgen/a.go",
 			`package textgen; import "agent-overflow/internal/provider"; var f = provider.CanonicalHome`,
-			[]string{"<package>|provider.CanonicalHome"}},
+			[]string{"<package>|provider home constructor"}},
 		{"home constructor's own declaration", "internal/provider/home.go",
 			`package provider; type Home struct{}; func CanonicalHome(dir string) (Home, error) { return Home{}, nil }`,
+			nil},
+		{"the other home constructors", "internal/app/a.go",
+			`package app; import "agent-overflow/internal/provider"; func f() { provider.NewUserHome("/x"); provider.DedicatedHome(provider.Claude, "/x") }`,
+			[]string{"f|provider home constructor", "f|provider home constructor"}},
+		{"a provider path joined by hand", "internal/app/a.go",
+			`package app; import "path/filepath"; func f(h string) { _ = filepath.Join(h, ".claude", "projects"); _ = filepath.Join(h, ".codex") }`,
+			[]string{"f|provider directory literal", "f|provider directory literal"}},
+		{"a provider file named by hand", "internal/mcpapp/a.go",
+			`package mcpapp; const configName = ".claude.json"`,
+			[]string{"<package>|provider directory literal"}},
+		{"a provider directory outside the scan roots", "internal/textgen/a.go",
+			`package textgen; const dir = ".codex"`,
+			nil},
+		{"a name that only starts like one", "internal/app/a.go",
+			`package app; const dir = ".claude-plugin"`,
 			nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

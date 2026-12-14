@@ -13,18 +13,32 @@ import (
 )
 
 // A terminal session refuses a config that names no provider home before
-// anything is spawned: the binary below does not exist, so a launch that
+// anything is spawned, and so does a home with no Claude directory (a
+// dedicated Codex home): the binary below does not exist, so a launch that
 // went ahead would fail with a spawn error instead.
-func TestNewSessionRefusesAConfigWithNoHome(t *testing.T) {
+func TestNewSessionRefusesAConfigWithNoClaudeHome(t *testing.T) {
 	t.Parallel()
-	_, err := NewSession(t.Context(), testThread, Config{
-		Binary:    filepath.Join(t.TempDir(), "must-not-spawn"),
-		WorkDir:   t.TempDir(),
-		Reaper:    procutiltest.Reaper(),
-		Retention: claude.UserHomeRetention(0),
-	}, func(provider.ProviderEvent) {})
-	if !errors.Is(err, provider.ErrNoHome) {
-		t.Fatalf("NewSession error = %v, want provider.ErrNoHome", err)
+	codexHome, err := provider.DedicatedHome(provider.Codex, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		home provider.Home
+		want error
+	}{
+		"no home":      {provider.Home{}, provider.ErrNoHome},
+		"a Codex home": {codexHome, provider.ErrNotInHome},
+	} {
+		_, err := NewSession(t.Context(), testThread, Config{
+			Home:      tc.home,
+			Binary:    filepath.Join(t.TempDir(), "must-not-spawn"),
+			WorkDir:   t.TempDir(),
+			Reaper:    procutiltest.Reaper(),
+			Retention: claude.UserHomeRetention(0),
+		}, func(provider.ProviderEvent) {})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: NewSession error = %v, want %v", name, err, tc.want)
+		}
 	}
 }
 
@@ -35,12 +49,13 @@ func TestNewSessionRefusesAConfigWithNoHome(t *testing.T) {
 // HOME. A later change that launches the child on Config.Home changes this
 // on purpose.
 func TestTerminalChildInheritsHOME(t *testing.T) {
-	filesHome, err := provider.CanonicalHome(t.TempDir())
+	filesDir := t.TempDir()
+	filesHome, err := provider.CanonicalHome(filesDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, processHome := range map[string]string{
-		"ordinary boot":  filesHome.Dir(),
+		"ordinary boot":  filesDir,
 		"keep-home boot": t.TempDir(),
 	} {
 		t.Run(name, func(t *testing.T) {

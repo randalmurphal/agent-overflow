@@ -15,7 +15,7 @@ import (
 func writeUserSettings(t *testing.T, content string) string {
 	t.Helper()
 	home := t.TempDir()
-	path := UserSettingsPathForHome(home)
+	path := UserSettingsPath(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestReadCleanupPeriodRefusesAnUnknowableValue(t *testing.T) {
 	t.Run("unreadable", func(t *testing.T) {
 		home := t.TempDir()
 		// A directory where the file belongs: open succeeds, read fails.
-		if err := os.MkdirAll(UserSettingsPathForHome(home), 0o700); err != nil {
+		if err := os.MkdirAll(UserSettingsPath(home), 0o700); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
 		if got, err := ReadCleanupPeriod(home, ""); err == nil {
@@ -137,7 +137,7 @@ func TestReadCleanupPeriodFollowsWorkspaceSettingsPrecedence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home, workDir := t.TempDir(), t.TempDir()
 			for path, content := range map[string]string{
-				UserSettingsPathForHome(home):                            tc.user,
+				UserSettingsPath(home):                                   tc.user,
 				filepath.Join(workDir, ".claude", "settings.json"):       tc.project,
 				filepath.Join(workDir, ".claude", "settings.local.json"): tc.local,
 			} {

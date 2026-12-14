@@ -233,7 +233,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	if onEvent == nil {
 		return nil, fmt.Errorf("claude: onEvent callback is required")
 	}
-	if err := cfg.Home.Require(); err != nil {
+	if _, err := cfg.Home.ClaudeConfigDir(); err != nil {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
 	binary := cfg.Binary

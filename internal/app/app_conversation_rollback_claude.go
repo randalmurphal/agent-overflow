@@ -49,7 +49,11 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, home provider.H
 	if sourceSessionRef == "" {
 		return fmt.Errorf("claude rollback: anchor for turn %d requires Claude session reference", anchor.TurnIndex)
 	}
-	srcPath, err := sessionfork.LocateSessionFile(claudeProjectsDir(home), sourceSessionRef, thread.WorkspacePath)
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		return fmt.Errorf("claude rollback: %w", err)
+	}
+	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceSessionRef, thread.WorkspacePath)
 	if err != nil {
 		return fmt.Errorf("locate claude session: %w", err)
 	}

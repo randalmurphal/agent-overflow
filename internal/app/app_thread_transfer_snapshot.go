@@ -163,7 +163,11 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 		case "claude":
 			cursor := ""
 			if thread.PendingForkResumeAt != "" {
-				cut, err := claude.ResolveForkResumeCursor(claudeProjectsDir(home), manifest.SessionRef, thread.WorkspacePath, thread.PendingForkResumeAt)
+				projectsDir, err := home.ClaudeProjectsDir()
+				if err != nil {
+					return completed, err
+				}
+				cut, err := claude.ResolveForkResumeCursor(projectsDir, manifest.SessionRef, thread.WorkspacePath, thread.PendingForkResumeAt)
 				if err != nil {
 					return completed, err
 				}
@@ -308,14 +312,22 @@ func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, ho
 	switch thread.Provider {
 	case "claude":
 		ref := thread.ResolvedSessionRef()
-		files, err := sessionfork.TransferFiles(ctx, claudeProjectsDir(home), ref, thread.WorkspacePath)
+		projectsDir, err := home.ClaudeProjectsDir()
+		if err != nil {
+			return nil, nil, err
+		}
+		files, err := sessionfork.TransferFiles(ctx, projectsDir, ref, thread.WorkspacePath)
 		if err == nil {
 			paths[ref] = files[0].Name
 		}
 		return files, []store.TransferSession{{Provider: "claude", Ref: ref}}, err
 	case "codex":
+		codexDir, err := home.CodexDir()
+		if err != nil {
+			return nil, nil, err
+		}
 		cfg := a.codexProbeConfig(a.providerBinaryPath("codex"), nil)
-		snapshot, err := codex.ReadTransferSnapshot(ctx, codex.TransferSnapshotConfig{Binary: cfg.Binary, Home: codexHomeDir(home), WorkDir: cfg.WorkDir, Env: cfg.Env, Reaper: a.groupReaper("conversation transfer")}, thread.SessionRef)
+		snapshot, err := codex.ReadTransferSnapshot(ctx, codex.TransferSnapshotConfig{Binary: cfg.Binary, Home: codexDir, WorkDir: cfg.WorkDir, Env: cfg.Env, Reaper: a.groupReaper("conversation transfer")}, thread.SessionRef)
 		if err != nil {
 			return nil, nil, err
 		}

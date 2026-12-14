@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/testutil/reporoot"
 )
@@ -211,8 +212,12 @@ func TestUsesReportsPlaceholderPresence(t *testing.T) {
 // The slug encoder is shared with the session-relocation writer, so the
 // directory AO creates is the one a resumed CLI reads. Pin the layout.
 func TestClaudeMemoryDirUsesTheClaudeProjectSlugLayout(t *testing.T) {
-	home := t.TempDir()
+	userDir := t.TempDir()
 	workDir := t.TempDir()
+	home, err := provider.CanonicalHome(userDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	dir, err := ClaudeMemoryDir(home, workDir)
 	if err != nil {
@@ -221,7 +226,7 @@ func TestClaudeMemoryDirUsesTheClaudeProjectSlugLayout(t *testing.T) {
 	if filepath.Base(dir) != "memory" {
 		t.Fatalf("dir = %q, want a trailing memory component", dir)
 	}
-	projectsDir := filepath.Join(home, ".claude", "projects")
+	projectsDir := filepath.Join(userDir, ".claude", "projects")
 	if !strings.HasPrefix(dir, projectsDir+string(filepath.Separator)) {
 		t.Fatalf("dir = %q, want it under %q", dir, projectsDir)
 	}
@@ -235,7 +240,11 @@ func TestClaudeMemoryDirUsesTheClaudeProjectSlugLayout(t *testing.T) {
 }
 
 func TestClaudeMemoryDirErrorsOnAMissingWorkspace(t *testing.T) {
-	if _, err := ClaudeMemoryDir(t.TempDir(), filepath.Join(t.TempDir(), "gone")); err == nil {
+	home, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ClaudeMemoryDir(home, filepath.Join(t.TempDir(), "gone")); err == nil {
 		t.Fatal("ClaudeMemoryDir() error = nil for a workspace that does not exist")
 	}
 }

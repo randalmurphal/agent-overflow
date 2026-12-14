@@ -50,6 +50,16 @@ our own code.
 4. If both sources disagree or are silent, follow
    `docs/references/spike-policy.md` and write an isolated spike.
 
+## Configuration directory (observed on 2.1.335)
+
+- `CLAUDE_CONFIG_DIR` names Claude's configuration directory; unset, it is
+  `~/.claude`. Settings, `projects/`, `.credentials.json`, skills and
+  plugins live in it.
+- With `CLAUDE_CONFIG_DIR` set, the CLI keeps `.claude.json` inside that
+  directory. Without it, `.claude.json` sits in the user's home, beside
+  `~/.claude`. A home started with `CLAUDE_CONFIG_DIR` therefore keeps
+  every file in that one directory (`provider.DedicatedHome`).
+
 ## OAuth credentials on disk (spiked 2.1.257)
 
 - **`refreshTokenExpiresAt` is the session deadline.** The

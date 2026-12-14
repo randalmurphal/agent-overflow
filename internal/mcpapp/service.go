@@ -75,10 +75,11 @@ type Deps struct {
 	EmitWireError        func(threadID, message string)
 	Store                *store.Store
 	Logger               *logging.Logger
-	// MainHome is the main provider home: its settings files hold the MCP
-	// servers this service reads and writes, and its MCP sign-in processes
-	// carry it (claude.Config.Home).
-	MainHome             func() (provider.Home, error)
+	// MainHome is the user's home, whose main provider home's settings
+	// files hold the MCP servers this service reads and writes, and whose
+	// main provider home its MCP sign-in processes carry
+	// (claude.Config.Home).
+	MainHome             func() (provider.UserHome, error)
 	ClaudeConfig         *claudeconfig.Store
 	CodexConfig          *codexconfig.Store
 	AgyConfig            *agyconfig.Store
@@ -170,19 +171,19 @@ func (a *Service) sessionProcessEnv(providerName string) provider.EnvInput {
 	return a.deps.SessionProcessEnv(providerName)
 }
 
-// mainHome is the main provider home (Deps.MainHome). A missing resolver
-// and a resolver that answers with no home are both refused before any path
-// is built from it.
-func (a *Service) mainHome() (provider.Home, error) {
+// mainHome is the user's home (Deps.MainHome). A missing resolver and a
+// resolver that answers with no home are both refused before any path is
+// built from it.
+func (a *Service) mainHome() (provider.UserHome, error) {
 	if a.deps.MainHome == nil {
-		return provider.Home{}, provider.ErrNoHome
+		return provider.UserHome{}, provider.ErrNoHome
 	}
 	home, err := a.deps.MainHome()
 	if err != nil {
-		return provider.Home{}, err
+		return provider.UserHome{}, err
 	}
-	if err := home.Require(); err != nil {
-		return provider.Home{}, err
+	if home.IsZero() {
+		return provider.UserHome{}, provider.ErrNoHome
 	}
 	return home, nil
 }
@@ -289,8 +290,17 @@ func (a *Service) claudeConfig() (*claudeconfig.Store, error) {
 			a.claudeConfigErr = err
 			return
 		}
-		a.claudeConfigStore, a.claudeConfigErr = claudeconfig.New(
-			claudeconfig.PathForHome(home.Dir()), claudeconfig.DirForHome(home.Dir()))
+		json, err := home.Home().ClaudeConfigJSON()
+		if err != nil {
+			a.claudeConfigErr = err
+			return
+		}
+		dir, err := home.Home().ClaudeConfigDir()
+		if err != nil {
+			a.claudeConfigErr = err
+			return
+		}
+		a.claudeConfigStore, a.claudeConfigErr = claudeconfig.New(json, dir)
 	})
 	if a.claudeConfigErr != nil {
 		return nil, fmt.Errorf("claude config: %w", a.claudeConfigErr)
@@ -316,7 +326,12 @@ func (a *Service) codexConfig() (*codexconfig.Store, error) {
 			a.codexConfigErr = err
 			return
 		}
-		a.codexConfigStore = codexconfig.New(codexconfig.PathForHome(home.Dir()))
+		dir, err := home.Home().CodexDir()
+		if err != nil {
+			a.codexConfigErr = err
+			return
+		}
+		a.codexConfigStore = codexconfig.New(codexconfig.PathIn(dir))
 	})
 	if a.codexConfigErr != nil {
 		return nil, fmt.Errorf("codex config: %w", a.codexConfigErr)

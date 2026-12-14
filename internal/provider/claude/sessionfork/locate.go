@@ -15,20 +15,6 @@ import (
 // other project dir under ~/.claude/projects/).
 var ErrSessionFileNotFound = errors.New("sessionfork: session file not found")
 
-// ProjectsDirForHome returns `<home>/.claude/projects`.
-//
-// The home is INJECTED, never resolved here. Every path this package
-// returns becomes a WRITE target one call later — WriteForkFile* writes
-// beside the transcript LocateSessionFile found — so a $HOME read here
-// would put a fork into the developer's real `~/.claude/projects` on any
-// boot whose provider home is pinned elsewhere (AO_HARNESS_KEEP_HOME, a
-// test fixture's temp home). The app layer's provider-home seam
-// (internal/app/app_provider_home.go) is the one place that decides which
-// home this is.
-func ProjectsDirForHome(home string) string {
-	return filepath.Join(home, ".claude", "projects")
-}
-
 // ResumeTranscriptGone reports whether the transcript a resume of sessionID
 // from workspacePath reads is gone from projectsDir, which a start checks
 // before it stops the session it replaces. An error says the check could
@@ -42,7 +28,7 @@ func ResumeTranscriptGone(projectsDir, sessionID, workspacePath string) (bool, e
 }
 
 // LocateSessionFile resolves the on-disk path of a Claude session JSONL
-// under projectsDir (see ProjectsDirForHome).
+// under projectsDir (provider.Home.ClaudeProjectsDir).
 //
 // Claude stores sessions at <projectsDir>/<slug>/<sessionID>.jsonl
 // where slug is the workspace's CANONICAL absolute path (symlinks

@@ -23,7 +23,7 @@ func TestClaudeWorkspaceAuthCarriesCleanupPeriodDays(t *testing.T) {
 	}})
 	cfg := service.claudeWorkspaceAuthConfig(home, "/repo")
 	if cfg.Retention != claude.UserHomeRetention(90) || cfg.Home != home {
-		t.Fatalf("Retention = %+v under home %q, want 90 days under %q", cfg.Retention, cfg.Home.Dir(), home.Dir())
+		t.Fatalf("Retention = %+v under home %q, want 90 days under %q", cfg.Retention, cfg.Home, home)
 	}
 	// With no dependency the sign-in gives no answer, which refuses it.
 	if got := New(Deps{Reaper: procutiltest.Reaper()}).claudeWorkspaceAuthConfig(provider.Home{}, "/repo").Retention; got != (claude.Retention{}) {

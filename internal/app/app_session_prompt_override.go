@@ -257,7 +257,7 @@ func (a *App) claudeMemoryDirForThread(t store.Thread, home provider.Home, workD
 	if strings.TrimSpace(workDir) == "" {
 		return "", false, nil
 	}
-	dir, err := promptoverride.ClaudeMemoryDir(home.Dir(), workDir)
+	dir, err := promptoverride.ClaudeMemoryDir(home, workDir)
 	if err != nil {
 		return "", false, err
 	}

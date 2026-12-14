@@ -39,7 +39,8 @@ type ConnConfig struct {
 	// Home is the provider home Agent Overflow reads and writes this
 	// app-server's files under. The process still inherits its own home from
 	// the environment (provider.Home). Required: Dial refuses the zero value
-	// (provider.ErrNoHome).
+	// (provider.ErrNoHome) and a home with no Codex directory
+	// (provider.ErrNotInHome).
 	Home        provider.Home
 	WorkDir     string
 	Env         provider.EnvInput
@@ -133,7 +134,7 @@ type Conn struct {
 // initialized handshake, and returns a Conn ready to Open sessions and run
 // connection-scoped RPCs.
 func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
-	if err := cfg.Home.Require(); err != nil {
+	if _, err := cfg.Home.CodexDir(); err != nil {
 		return nil, fmt.Errorf("codex: %w", err)
 	}
 	binary := strings.TrimSpace(cfg.Binary)
@@ -362,14 +363,15 @@ func (c *Conn) OpenOwned(ctx context.Context, threadID string, cfg Config, onEve
 	return c.open(ctx, threadID, cfg, onEvent, true, nil)
 }
 
-// checkSessionHome refuses a session config that names no home
-// (provider.ErrNoHome) or another home than the app-server's.
+// checkSessionHome refuses a session config that names no Codex home
+// (provider.ErrNoHome, provider.ErrNotInHome) or another home than the
+// app-server's.
 func (c *Conn) checkSessionHome(home provider.Home) error {
-	if err := home.Require(); err != nil {
+	if _, err := home.CodexDir(); err != nil {
 		return fmt.Errorf("codex: %w", err)
 	}
 	if home != c.home {
-		return fmt.Errorf("codex: session home %q does not match the app-server's home %q", home.Dir(), c.home.Dir())
+		return fmt.Errorf("codex: session home %q does not match the app-server's home %q", home, c.home)
 	}
 	return nil
 }

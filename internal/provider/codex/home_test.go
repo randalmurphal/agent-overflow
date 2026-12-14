@@ -16,24 +16,36 @@ import (
 )
 
 // Every way a Codex app-server starts refuses a config that names no
-// provider home, before anything is spawned: the binary below does not
-// exist, so a launch that went ahead would fail with a spawn error instead.
-func TestCodexLaunchesRefuseAConfigWithNoHome(t *testing.T) {
+// provider home, or a home with no Codex directory (a dedicated Claude
+// home), before anything is spawned: the binary below does not exist, so a
+// launch that went ahead would fail with a spawn error instead.
+func TestCodexLaunchesRefuseAConfigWithNoCodexHome(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "must-not-spawn")
 	ctx := t.Context()
-
-	_, err := Dial(ctx, ConnConfig{Binary: missing, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper()})
-	if !errors.Is(err, provider.ErrNoHome) {
-		t.Errorf("Dial error = %v, want provider.ErrNoHome", err)
+	claudeHome, err := provider.DedicatedHome(provider.Claude, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = NewSession(ctx, "thread-1", Config{Binary: missing, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper()}, func(provider.ProviderEvent) {})
-	if !errors.Is(err, provider.ErrNoHome) {
-		t.Errorf("NewSession error = %v, want provider.ErrNoHome", err)
-	}
-	_, err = ForkThread(ctx, ForkSpec{Binary: missing, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper(), SourceThreadID: "codex-thread"})
-	if !errors.Is(err, provider.ErrNoHome) {
-		t.Errorf("ForkThread error = %v, want provider.ErrNoHome", err)
+	for name, tc := range map[string]struct {
+		home provider.Home
+		want error
+	}{
+		"no home":       {provider.Home{}, provider.ErrNoHome},
+		"a Claude home": {claudeHome, provider.ErrNotInHome},
+	} {
+		_, err := Dial(ctx, ConnConfig{Home: tc.home, Binary: missing, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper()})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: Dial error = %v, want %v", name, err, tc.want)
+		}
+		_, err = NewSession(ctx, "thread-1", Config{Home: tc.home, Binary: missing, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper()}, func(provider.ProviderEvent) {})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: NewSession error = %v, want %v", name, err, tc.want)
+		}
+		_, err = ForkThread(ctx, ForkSpec{Home: tc.home, Binary: missing, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper(), SourceThreadID: "codex-thread"})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: ForkThread error = %v, want %v", name, err, tc.want)
+		}
 	}
 }
 
@@ -54,7 +66,11 @@ func TestConnRefusesASessionOfAnotherHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, home := range map[string]provider.Home{"another home": other, "no home": {}} {
+	claudeHome, err := provider.DedicatedHome(provider.Claude, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, home := range map[string]provider.Home{"another home": other, "no home": {}, "a Claude home": claudeHome} {
 		var released atomic.Int32
 		_, err := conn.OpenPooled(ctx, "ao-thread-"+name, Config{Home: home, WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}, func() { released.Add(1) })
 		if err == nil {
@@ -62,6 +78,9 @@ func TestConnRefusesASessionOfAnotherHome(t *testing.T) {
 		}
 		if noHome := errors.Is(err, provider.ErrNoHome); noHome != home.IsZero() {
 			t.Fatalf("OpenPooled with %s: error = %v; provider.ErrNoHome is for no home only", name, err)
+		}
+		if notInHome := errors.Is(err, provider.ErrNotInHome); notInHome != (home == claudeHome) {
+			t.Fatalf("OpenPooled with %s: error = %v; provider.ErrNotInHome is for a home with no Codex directory only", name, err)
 		}
 		if got := released.Load(); got != 1 {
 			t.Fatalf("OpenPooled with %s: released the connection %d times, want 1", name, got)
@@ -81,7 +100,8 @@ func TestConnRefusesASessionOfAnotherHome(t *testing.T) {
 // HOME. A later change that launches the child on ConnConfig.Home changes
 // this on purpose.
 func TestAppServerChildInheritsHOME(t *testing.T) {
-	filesHome, err := provider.CanonicalHome(t.TempDir())
+	filesDir := t.TempDir()
+	filesHome, err := provider.CanonicalHome(filesDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +110,7 @@ with open(os.environ["CAPTURE_FILE"], "w") as f:
     f.write(os.environ.get("HOME", "") + "|" + os.environ.get("CODEX_HOME", "unset") + "\n")
 `, 1)
 	for name, processHome := range map[string]string{
-		"ordinary boot":  filesHome.Dir(),
+		"ordinary boot":  filesDir,
 		"keep-home boot": t.TempDir(),
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -155,7 +155,7 @@ func Render(prompt string, facts Facts) string {
 	).Replace(prompt)
 }
 
-// ClaudeMemoryDir returns `<home>/.claude/projects/<slug>/memory` for a
+// ClaudeMemoryDir returns `<ClaudeProjectsDir>/<slug>/memory` for a
 // workspace — the directory Claude Code's memory feature reads and writes,
 // and the one the CLI stops creating under `--system-prompt`.
 //
@@ -166,11 +166,12 @@ func Render(prompt string, facts Facts) string {
 // included (the CLI's truncate-and-hash slug is reproduced exactly), so the
 // error is the only failure answer: the workspace path could not be
 // canonicalized, which means it does not exist.
-func ClaudeMemoryDir(home, workDir string) (string, error) {
-	projectDir, err := sessionfork.WorkspaceProjectDir(
-		filepath.Join(home, ".claude", "projects"),
-		workDir,
-	)
+func ClaudeMemoryDir(home provider.Home, workDir string) (string, error) {
+	projectsDir, err := home.ClaudeProjectsDir()
+	if err != nil {
+		return "", err
+	}
+	projectDir, err := sessionfork.WorkspaceProjectDir(projectsDir, workDir)
 	if err != nil {
 		return "", err
 	}

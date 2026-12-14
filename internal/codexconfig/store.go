@@ -65,11 +65,12 @@ func New(path string) *Store {
 	return &Store{path: path, writeIfUnchanged: atomicfile.WriteIfUnchanged, logf: log.Printf}
 }
 
-// PathForHome returns `<home>/.codex/config.toml`. The home is INJECTED,
-// never resolved here — see claudeconfig.PathForHome for why this package
-// has no $HOME-reading variant.
-func PathForHome(home string) string {
-	return filepath.Join(home, ".codex", "config.toml")
+// PathIn returns `<codexDir>/config.toml`, codexDir being a Codex home
+// (provider.Home.CodexDir). The home is INJECTED, never resolved here: the
+// app layer owns the one seam that decides which home a write lands in, so
+// this package has no $HOME-reading variant.
+func PathIn(codexDir string) string {
+	return filepath.Join(codexDir, "config.toml")
 }
 
 // ListServers returns every entry under [mcp_servers.*] in stable

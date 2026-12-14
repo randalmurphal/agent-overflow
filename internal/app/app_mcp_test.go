@@ -32,10 +32,10 @@ func newMCPTestApp(t *testing.T) (*App, string, string) {
 	t.Helper()
 	app := newTestAppWithStore(t)
 	claudeHome := t.TempDir()
-	claudePath := claudeconfig.PathForHome(claudeHome)
+	claudePath := filepath.Join(claudeHome, ".claude.json")
 	codexPath := filepath.Join(t.TempDir(), "config.toml")
 	deps := app.mcpDeps()
-	claudeConfig, err := claudeconfig.New(claudePath, claudeconfig.DirForHome(claudeHome))
+	claudeConfig, err := claudeconfig.New(claudePath, filepath.Join(claudeHome, ".claude"))
 	if err != nil {
 		t.Fatal(err)
 	}

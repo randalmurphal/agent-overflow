@@ -6,41 +6,113 @@ import (
 	"path/filepath"
 )
 
+// UserHome is the user's own home directory, the one every provider keeps
+// its main home under: `<Dir>/.claude`, `<Dir>/.claude.json` and
+// `<Dir>/.codex`. It is the account manager's, the import scan's and
+// Antigravity's root. Work on a provider's files takes the Home it yields
+// instead, which derives each path for its layout.
+type UserHome struct {
+	dir string
+}
+
+// NewUserHome is the user's home rooted at dir, which must be absolute.
+func NewUserHome(dir string) (UserHome, error) {
+	if !filepath.IsAbs(dir) {
+		return UserHome{}, fmt.Errorf("provider home %q is not an absolute path", dir)
+	}
+	return UserHome{dir: filepath.Clean(dir)}, nil
+}
+
+// Dir is the user's home directory.
+func (u UserHome) Dir() string { return u.dir }
+
+// IsZero reports whether u names no directory.
+func (u UserHome) IsZero() bool { return u.dir == "" }
+
+// Home is the canonical provider home under u: every provider's main home.
+// The zero UserHome yields the zero Home.
+func (u UserHome) Home() Home {
+	if u.IsZero() {
+		return Home{}
+	}
+	return Home{
+		root:       u.dir,
+		claudeDir:  filepath.Join(u.dir, ".claude"),
+		claudeJSON: filepath.Join(u.dir, ".claude.json"),
+		codexDir:   filepath.Join(u.dir, ".codex"),
+	}
+}
+
 // Home is the provider home Agent Overflow reads and writes a session's
-// files under: `<Dir>/.claude`, `<Dir>/.claude.json` and `<Dir>/.codex`.
-// The application resolves one for each operation it admits and passes it
-// down; a session config carries it so that no session starts without one
-// having been chosen.
+// files under. The application resolves one for each operation it admits and
+// passes it down; a session config carries it so that no session starts
+// without one having been chosen.
+//
+// A Home is the only place a provider's directories are derived, and each
+// accessor answers for one provider. The canonical home (UserHome.Home) has
+// every provider's directory beneath the user's home. A dedicated home
+// (DedicatedHome) is one provider's configuration directory, the directory
+// CLAUDE_CONFIG_DIR or CODEX_HOME names, and has no other provider's: its
+// accessors for another provider refuse (ErrNotInHome), so no caller can
+// derive a path the provider would not use.
 //
 // A Home does not choose the home a spawned process runs under. The process
 // inherits that from its environment (HOME), and nothing here sets it.
-// Every home is the canonical one, the user's own provider home, so in an
-// ordinary boot the two are the same directory. An isolated boot pins Dir to
-// its harness home, and a keep-home boot leaves the child on the real HOME.
 //
 // The zero value names no home, and every API that takes a Home refuses it
 // (ErrNoHome).
 type Home struct {
-	dir string
+	// root is the directory the home is rooted at, for messages only.
+	root string
+	// claudeDir is Claude's configuration directory, claudeJSON its
+	// `.claude.json`, and codexDir the Codex home; empty when the home has
+	// no directory for that provider.
+	claudeDir  string
+	claudeJSON string
+	codexDir   string
 }
 
 // ErrNoHome is the refusal of an operation that was given no provider home.
 var ErrNoHome = errors.New("no provider home was resolved for this operation")
 
-// CanonicalHome is the user's own provider home rooted at dir, which must be
-// absolute.
+// ErrNotInHome is the refusal of a provider path from a home that has no
+// directory for that provider: a dedicated home of another provider.
+var ErrNotInHome = errors.New("this provider home has no directory for that provider")
+
+// CanonicalHome is the canonical provider home under the user's home dir,
+// which must be absolute: UserHome.Home of NewUserHome(dir).
 func CanonicalHome(dir string) (Home, error) {
-	if !filepath.IsAbs(dir) {
-		return Home{}, fmt.Errorf("provider home %q is not an absolute path", dir)
+	user, err := NewUserHome(dir)
+	if err != nil {
+		return Home{}, err
 	}
-	return Home{dir: filepath.Clean(dir)}, nil
+	return user.Home(), nil
 }
 
-// Dir is the directory the home's provider folders sit in.
-func (h Home) Dir() string { return h.dir }
+// DedicatedHome is a home of one provider whose configuration directory is
+// configDir, which must be absolute: the directory the provider is started
+// with as CLAUDE_CONFIG_DIR (Claude) or CODEX_HOME (Codex). Claude keeps its
+// `.claude.json` inside that directory when CLAUDE_CONFIG_DIR is set
+// (docs/references/claude.md, "Configuration directory").
+func DedicatedHome(kind ProviderKind, configDir string) (Home, error) {
+	if !filepath.IsAbs(configDir) {
+		return Home{}, fmt.Errorf("dedicated %s home %q is not an absolute path", kind, configDir)
+	}
+	dir := filepath.Clean(configDir)
+	switch kind {
+	case Claude:
+		return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json")}, nil
+	case Codex:
+		return Home{root: dir, codexDir: dir}, nil
+	case ClaudeTUI, Agy:
+		return Home{}, fmt.Errorf("provider %q has no dedicated home", kind)
+	default:
+		return Home{}, fmt.Errorf("unknown provider %q has no dedicated home", kind)
+	}
+}
 
 // IsZero reports whether h names no home.
-func (h Home) IsZero() bool { return h.dir == "" }
+func (h Home) IsZero() bool { return h.root == "" }
 
 // Require returns ErrNoHome for the zero Home.
 func (h Home) Require() error {
@@ -48,4 +120,44 @@ func (h Home) Require() error {
 		return ErrNoHome
 	}
 	return nil
+}
+
+// String names the directory the home is rooted at, for messages.
+func (h Home) String() string { return h.root }
+
+// ClaudeConfigDir is Claude's configuration directory: `~/.claude` in the
+// canonical home.
+func (h Home) ClaudeConfigDir() (string, error) {
+	return h.path(h.claudeDir, Claude)
+}
+
+// ClaudeConfigJSON is Claude's `.claude.json`: `~/.claude.json` in the
+// canonical home, inside the configuration directory in a dedicated one.
+func (h Home) ClaudeConfigJSON() (string, error) {
+	return h.path(h.claudeJSON, Claude)
+}
+
+// ClaudeProjectsDir is where Claude files session transcripts:
+// `<ClaudeConfigDir>/projects`.
+func (h Home) ClaudeProjectsDir() (string, error) {
+	dir, err := h.ClaudeConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "projects"), nil
+}
+
+// CodexDir is the Codex home: `~/.codex` in the canonical home.
+func (h Home) CodexDir() (string, error) {
+	return h.path(h.codexDir, Codex)
+}
+
+func (h Home) path(path string, kind ProviderKind) (string, error) {
+	if err := h.Require(); err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", fmt.Errorf("%s path in %s: %w", kind, h.root, ErrNotInHome)
+	}
+	return path, nil
 }

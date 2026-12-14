@@ -6,19 +6,118 @@ import (
 	"testing"
 )
 
-func TestCanonicalHomeNeedsAnAbsoluteDirectory(t *testing.T) {
+func TestUserHomeNeedsAnAbsoluteDirectory(t *testing.T) {
 	t.Parallel()
 	for _, dir := range []string{"", "relative/home"} {
+		if user, err := NewUserHome(dir); err == nil || !user.IsZero() {
+			t.Errorf("NewUserHome(%q) = %q, %v; want a refusal", dir, user.Dir(), err)
+		}
 		if home, err := CanonicalHome(dir); err == nil || !home.IsZero() {
-			t.Errorf("CanonicalHome(%q) = %q, %v; want a refusal", dir, home.Dir(), err)
+			t.Errorf("CanonicalHome(%q) = %q, %v; want a refusal", dir, home, err)
 		}
 	}
 	dir := t.TempDir()
-	home, err := CanonicalHome(dir + string(filepath.Separator))
-	if err != nil || home.Dir() != filepath.Clean(dir) || home.Require() != nil {
-		t.Fatalf("CanonicalHome(%q) = %q, %v", dir, home.Dir(), err)
+	user, err := NewUserHome(dir + string(filepath.Separator))
+	if err != nil || user.Dir() != filepath.Clean(dir) {
+		t.Fatalf("NewUserHome(%q) = %q, %v", dir, user.Dir(), err)
 	}
+	home, err := CanonicalHome(dir)
+	if err != nil || home != user.Home() || home.Require() != nil {
+		t.Fatalf("CanonicalHome(%q) = %q, %v; want %q", dir, home, err, user.Home())
+	}
+	if !(UserHome{}).Home().IsZero() {
+		t.Fatal("the zero UserHome yields a home")
+	}
+}
+
+// pathAccessors are every provider path a Home derives.
+var pathAccessors = map[string]func(Home) (string, error){
+	"ClaudeConfigDir":   Home.ClaudeConfigDir,
+	"ClaudeConfigJSON":  Home.ClaudeConfigJSON,
+	"ClaudeProjectsDir": Home.ClaudeProjectsDir,
+	"CodexDir":          Home.CodexDir,
+}
+
+// The canonical home derives exactly the paths the provider CLIs use under
+// the user's home, spelled out here rather than through any helper.
+func TestCanonicalHomeDerivesTheUsersProviderPaths(t *testing.T) {
+	t.Parallel()
+	user := filepath.Join(t.TempDir(), "user")
+	home, err := CanonicalHome(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"ClaudeConfigDir":   user + "/.claude",
+		"ClaudeConfigJSON":  user + "/.claude.json",
+		"ClaudeProjectsDir": user + "/.claude/projects",
+		"CodexDir":          user + "/.codex",
+	}
+	for name, accessor := range pathAccessors {
+		got, err := accessor(home)
+		if err != nil || got != filepath.FromSlash(want[name]) {
+			t.Errorf("canonical %s = %q, %v; want %q", name, got, err, filepath.FromSlash(want[name]))
+		}
+	}
+}
+
+// A dedicated home is one provider's configuration directory: Claude's
+// `.claude.json` and projects live inside it, and the Codex home is the
+// directory itself. Every path of another provider is refused, never
+// guessed.
+func TestDedicatedHomeDerivesOnlyItsProvidersPaths(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "dedicated")
+	for _, tc := range []struct {
+		kind ProviderKind
+		want map[string]string
+	}{
+		{Claude, map[string]string{
+			"ClaudeConfigDir":   dir,
+			"ClaudeConfigJSON":  dir + "/.claude.json",
+			"ClaudeProjectsDir": dir + "/projects",
+		}},
+		{Codex, map[string]string{"CodexDir": dir}},
+	} {
+		home, err := DedicatedHome(tc.kind, dir)
+		if err != nil || home.Require() != nil || home.String() != dir {
+			t.Fatalf("DedicatedHome(%s, %q) = %q, %v", tc.kind, dir, home, err)
+		}
+		for name, accessor := range pathAccessors {
+			got, err := accessor(home)
+			want, ok := tc.want[name]
+			switch {
+			case ok && (err != nil || got != filepath.FromSlash(want)):
+				t.Errorf("dedicated %s %s = %q, %v; want %q", tc.kind, name, got, err, filepath.FromSlash(want))
+			case !ok && (!errors.Is(err, ErrNotInHome) || got != ""):
+				t.Errorf("dedicated %s %s = %q, %v; want ErrNotInHome", tc.kind, name, got, err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		kind ProviderKind
+		dir  string
+	}{
+		{Claude, "relative"},
+		{Codex, ""},
+		{Agy, dir},
+		{ClaudeTUI, dir},
+	} {
+		if home, err := DedicatedHome(tc.kind, tc.dir); err == nil || !home.IsZero() {
+			t.Errorf("DedicatedHome(%s, %q) = %q, %v; want a refusal", tc.kind, tc.dir, home, err)
+		}
+	}
+}
+
+// The zero Home answers no path.
+func TestZeroHomeAnswersNoPath(t *testing.T) {
+	t.Parallel()
 	if err := (Home{}).Require(); !errors.Is(err, ErrNoHome) {
 		t.Fatalf("zero Home Require() = %v, want ErrNoHome", err)
+	}
+	for name, accessor := range pathAccessors {
+		if got, err := accessor(Home{}); !errors.Is(err, ErrNoHome) || got != "" {
+			t.Errorf("zero Home %s = %q, %v; want ErrNoHome", name, got, err)
+		}
 	}
 }
