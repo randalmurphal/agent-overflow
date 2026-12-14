@@ -33,6 +33,8 @@ export const PROJECT_FILES = {
   'mobile-webkit': {
     testMatch: [
       /[\\/]compact-browser-lock\.spec\.ts$/,
+      /[\\/]compact-activity-rail\.spec\.ts$/,
+      /[\\/]compact-composer\.spec\.ts$/,
       /[\\/]compact-paired-restart-recovery\.spec\.ts$/,
       /[\\/]compact-posts-run\.spec\.ts$/,
       /[\\/]compact-pan-x-fade\.spec\.ts$/,

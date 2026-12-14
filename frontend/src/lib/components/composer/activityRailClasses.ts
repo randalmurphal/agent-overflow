@@ -16,7 +16,7 @@
 // box metric, and keeping it in the shared string keeps the spacer and
 // the live row identical by construction.
 export const activityRailRowClasses =
-  'flex items-center gap-1.5 px-3 py-2 text-[0.6875rem] leading-tight compact:[--working-sprite-max-width:2rem]';
+  'flex items-center gap-1 py-1.5 compact:py-1 text-[0.6875rem] leading-tight compact:[--working-sprite-max-width:2rem]';
 
 // Common chip box (padding + line box). Height-determining: every rail
 // segment and the spacer's placeholder chip share these metrics.

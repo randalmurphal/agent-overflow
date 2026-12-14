@@ -1,18 +1,9 @@
 <script lang="ts">
-  // The compact chat header's second row: `machine · project · branch ·
-  // worktree`, the whole "where" of the thread on one full-width line.
-  // Every segment is a direct tap target for its own picker (no roll-up
-  // to guess at), and the pickers are the same menus the composer's
-  // workspace strip opens on desktop, mounted here trigger-less and
-  // anchored to their segment. The strip itself does not mount under
-  // compact (ComposerWorkspaceStrip).
-  //
-  // Only the branch runs long, so it is the one segment that ellipsizes;
-  // machine and project cap their width. The worktree is an icon pinned at
-  // the end: a plain folder at the project root, the accent git folder in
-  // a linked worktree. It is always there, so the way into the worktree
-  // picker (where New worktree lives) never shrinks or scrolls away.
-  // Staging a new worktree adds the branch-name row beneath the line.
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Monitor from '@lucide/svelte/icons/monitor';
+  import Popover from '../primitives/Popover.svelte';
+  import ProjectPicker from '../composer/workspace/ProjectPicker.svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2';
   import Icon from '../primitives/Icon.svelte';
@@ -20,27 +11,19 @@
   import MachinePicker from '../composer/workspace/MachinePicker.svelte';
   import EnvPicker from '../composer/workspace/EnvPicker.svelte';
   import BranchPicker from '../composer/workspace/BranchPicker.svelte';
-  import WorktreeNameInput from '../composer/workspace/WorktreeNameInput.svelte';
-  import ChatHeaderProject from './ChatHeaderProject.svelte';
-  import { headerSegmentClasses, headerSegmentSeparatorClasses } from './headerSegmentClasses';
+  import { headerSegmentClasses } from './headerSegmentClasses';
   import { createWorkspaceChangeLockState } from '../../stores/workspaceChangeLock.svelte';
   import { hasMultipleBackends } from '../../stores/attachedBackends.svelte';
-  import { worktreeIntentForThread } from '../../stores/worktreeIntent.svelte';
   import { checkoutDisplay, checkoutIcon, paneCheckout, type CheckoutKind } from '../../utils/checkout';
 
-  interface Props {
-    pane: ThreadPane;
-  }
-
-  let { pane }: Props = $props();
+  let { pane, iconOnly = false }: { pane: ThreadPane; iconOnly?: boolean } = $props();
   const workspaceLock = createWorkspaceChangeLockState(() => pane);
-
-  let machineEl: HTMLButtonElement | undefined = $state(undefined);
-  let branchEl: HTMLButtonElement | undefined = $state(undefined);
-  let worktreeEl: HTMLButtonElement | undefined = $state(undefined);
-  let machinePicker: { openPicker(): void; label(): string; canPick(): boolean } | undefined = $state();
-  let branchPicker: { openPicker(): void; label(): string; kind(): CheckoutKind; title(): string } | undefined = $state();
-  let envPicker: { openPicker(): void; label(): string; atBase(): boolean } | undefined = $state();
+  let anchor: HTMLButtonElement | undefined = $state();
+  let open = $state(false);
+  let projectPicker: ReturnType<typeof ProjectPicker> | undefined = $state();
+  let machinePicker: ReturnType<typeof MachinePicker> | undefined = $state();
+  let branchPicker: ReturnType<typeof BranchPicker> | undefined = $state();
+  let envPicker: ReturnType<typeof EnvPicker> | undefined = $state();
 
   // Machine mounts only with a second backend attached, the same rule as
   // the desktop strip: a single-computer app never names its computer.
@@ -62,79 +45,74 @@
   let branchTitle = $derived(branchPicker?.title() ?? checkoutNamed.title);
   let worktreeLabel = $derived(envPicker?.label() ?? 'Base');
   let atBase = $derived(envPicker?.atBase() ?? true);
-  let intent = $derived(worktreeIntentForThread(pane.thread));
-  let namingBranch = $derived(intent.creatingBranch || intent.mode === 'new-worktree');
+  let hasFacts = $derived(Boolean(pane.thread && (showMachine || hasProject || hasCheckout)));
+
+  let projectLabel = $derived(projectPicker?.label() || 'Project');
+  let locked = $derived(projectPicker?.locked() ?? true);
+  const row = 'flex w-full items-center gap-2 rounded-[var(--radius-field)] px-2 py-2 enabled:hover:bg-surface-2 disabled:text-text-secondary';
+  function choose(picker: { openPicker(): void } | undefined) {
+    open = false;
+    picker?.openPicker();
+  }
 </script>
 
-{#if pane.thread && (showMachine || hasProject || hasCheckout)}
-  <div
-    class="flex w-full min-w-0 items-center gap-1 pl-7"
+{#if hasFacts}
+  <button
+    bind:this={anchor}
+    type="button"
+    class="{headerSegmentClasses} max-w-[32%] shrink-0 text-text-secondary"
+    aria-label="Workspace"
+    aria-haspopup="dialog"
+    aria-expanded={open}
+    title={hasCheckout ? branchTitle : projectLabel}
     data-testid="chat-header-facts"
+    onclick={() => open = !open}
   >
-    {#if showMachine}
-      <button
-        bind:this={machineEl}
-        type="button"
-        onclick={() => machinePicker?.openPicker()}
-        disabled={!machinePickable}
-        aria-haspopup={machinePickable ? 'menu' : undefined}
-        title={`Computer: ${machineLabel}`}
-        data-testid="chat-header-machine"
-        data-locked={!machinePickable || undefined}
-        class="{headerSegmentClasses} shrink-0 max-w-[7rem] text-text-secondary"
-      >
-        <span class="truncate">{machineLabel}</span>
-      </button>
-      <MachinePicker bind:this={machinePicker} {pane} hideTrigger anchor={machineEl} placement="bottom-start" />
+    <Icon icon={hasCheckout ? checkoutIcon(branchKind) : Folder} size={12} class="shrink-0" />
+    <span class="truncate" hidden={iconOnly}>{hasCheckout ? branchLabel : projectLabel}</span>
+    <Icon icon={ChevronDown} size={11} class="shrink-0" />
+  </button>
+
+  <Popover {open} {anchor} placement="bottom-start" onClose={() => open = false} role="dialog">
+    <div class="w-[min(19rem,calc(100vw-1rem))] rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 p-1 text-xs text-fg shadow-menu" data-testid="workspace-menu">
+      {#if showMachine}
+        <button type="button" class={row} disabled={!machinePickable} data-locked={!machinePickable || undefined} data-testid="chat-header-machine" onclick={() => choose(machinePicker)}>
+          <Icon icon={Monitor} size={14} class="shrink-0" /> Computer
+          <span class="ml-auto truncate">{machineLabel}</span>
+          {#if machinePickable}<Icon icon={ChevronRight} size={12} class="shrink-0" />{/if}
+        </button>
+      {/if}
       {#if hasProject}
-        <span class={headerSegmentSeparatorClasses} aria-hidden="true">·</span>
+        <button type="button" class={row} disabled={locked} data-locked={locked || undefined} data-testid="chat-header-project" onclick={() => choose(projectPicker)}>
+          <Icon icon={Folder} size={14} class="shrink-0" /> Project
+          <span class="ml-auto truncate">{projectLabel}</span>
+          {#if !locked}<Icon icon={ChevronRight} size={12} class="shrink-0" />{/if}
+        </button>
       {/if}
-    {/if}
-    <ChatHeaderProject {pane} class="shrink-0 max-w-[9rem] text-text-secondary" />
-    {#if hasCheckout}
-      {#if showMachine || hasProject}
-        <span class={headerSegmentSeparatorClasses} aria-hidden="true">·</span>
+      {#if hasCheckout}
+        <button type="button" class={row} title={branchTitle} data-testid="chat-header-branch" data-checkout-kind={branchKind} onclick={() => choose(branchPicker)}>
+          <Icon icon={checkoutIcon(branchKind)} size={14} class="shrink-0" /> Branch
+          <span class="ml-auto truncate">{branchLabel}</span>
+          <Icon icon={ChevronRight} size={12} class="shrink-0" />
+        </button>
+        <button type="button" class={row} data-testid="chat-header-worktree" data-at-base={atBase || undefined} onclick={() => choose(envPicker)}>
+          <Icon icon={atBase ? Folder : FolderGit2} size={14} class="shrink-0" /> Worktree
+          <span class="ml-auto truncate" data-testid="chat-header-worktree-label">{worktreeLabel}</span>
+          <Icon icon={ChevronRight} size={12} class="shrink-0" />
+        </button>
       {/if}
-      <button
-        bind:this={branchEl}
-        type="button"
-        onclick={() => branchPicker?.openPicker()}
-        aria-haspopup="menu"
-        title={branchTitle}
-        data-testid="chat-header-branch"
-        data-checkout-kind={branchKind}
-        class="{headerSegmentClasses} min-w-0 text-text-secondary"
-      >
-        <Icon icon={checkoutIcon(branchKind)} size={11} strokeWidth={2} class="shrink-0 opacity-70" />
-        <span class="truncate">{branchLabel}</span>
-      </button>
-      <BranchPicker bind:this={branchPicker} {pane} hideTrigger anchor={branchEl} />
-      <span class={headerSegmentSeparatorClasses} aria-hidden="true">·</span>
-      <button
-        bind:this={worktreeEl}
-        type="button"
-        onclick={() => envPicker?.openPicker()}
-        aria-haspopup="menu"
-        aria-label={`Worktree: ${worktreeLabel}`}
-        title={`Worktree: ${worktreeLabel}`}
-        data-testid="chat-header-worktree"
-        data-at-base={atBase || undefined}
-        class="{headerSegmentClasses} {atBase ? 'shrink-0 text-text-secondary' : 'min-w-0 shrink-[100] text-accent enabled:hover:text-accent'}"
-      >
-        <Icon icon={atBase ? Folder : FolderGit2} size={12} strokeWidth={2} class="shrink-0 {atBase ? 'opacity-80' : ''}" />
-        {#if !atBase}
-          <!-- The name shows while there is room. Its shrink weight dwarfs the
-               branch's, so it gives way to the ellipsis first and the branch
-               only starts truncating once the name is down to its icon. -->
-          <span class="truncate" data-testid="chat-header-worktree-label">{worktreeLabel}</span>
-        {/if}
-      </button>
-      <EnvPicker bind:this={envPicker} {pane} {workspaceLock} hideTrigger anchor={worktreeEl} />
-    {/if}
-  </div>
-  {#if hasCheckout && namingBranch}
-    <div class="flex w-full min-w-0 items-center pl-7" data-testid="chat-header-worktree-naming">
-      <WorktreeNameInput {pane} {workspaceLock} />
     </div>
+  </Popover>
+
+  <!-- Keep shortcut targets mounted and anchored after the menu closes. -->
+  {#if showMachine}
+    <MachinePicker bind:this={machinePicker} {pane} hideTrigger {anchor} placement="bottom-start" />
+  {/if}
+  {#if hasProject}
+    <ProjectPicker bind:this={projectPicker} {pane} {anchor} />
+  {/if}
+  {#if hasCheckout}
+    <BranchPicker bind:this={branchPicker} {pane} hideTrigger {anchor} />
+    <EnvPicker bind:this={envPicker} {pane} {workspaceLock} hideTrigger {anchor} />
   {/if}
 {/if}

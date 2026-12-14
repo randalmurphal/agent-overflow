@@ -53,9 +53,9 @@
 >
   <Icon
     {icon}
-    size={11}
+    size={13}
     strokeWidth={2.25}
-    class="shrink-0 text-fg-hint/70"
+    class="shrink-0 text-fg-muted"
   />
   <span data-activity-rail-name>{name}</span>
   {#if count > 0}

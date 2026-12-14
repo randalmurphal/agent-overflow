@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Desktop bottom-strip telemetry cluster: renders configurable 5h/7d
+  // Composer toolbar telemetry cluster: renders configurable 5h/7d
   // rate-limit meters, context-window meter, and the per-thread UsageChip with
   // a dot separator only when both meters and usage text are visible.
   import type { ThreadPane } from '../../stores/thread.svelte';
@@ -18,9 +18,10 @@
 
   interface Props {
     pane: ThreadPane;
+    embedded?: boolean;
   }
 
-  let { pane }: Props = $props();
+  let { pane, embedded = false }: Props = $props();
 
   let settings = $derived(getSettings());
   let meterTarget = $derived(resolveComposerMeterTarget(pane, settings));
@@ -39,7 +40,7 @@
 </script>
 
 <div
-  class="composer-telemetry flex shrink-0 items-center gap-1.5"
+  class="composer-telemetry ml-auto flex shrink-0 items-center gap-1.5 compact:gap-0 whitespace-nowrap"
   data-testid="composer-telemetry"
   data-meter-style={meterStyle}
 >
@@ -51,7 +52,7 @@
       {#each meterTarget.limitWindows as windowMins (windowMins)}
         <div
           class="flex shrink-0 items-center"
-          data-composer-meter
+          data-composer-meter data-rate-limit
           data-testid={`composer-rate-limit-${rateLimitWindowLabel(windowMins)}`}
         >
           <RateLimitMeter
@@ -86,9 +87,16 @@
   {#if hasMeters && hasVisibleUsage}
     <span
       class="shrink-0 select-none text-fg-hint/60"
-      data-testid="composer-telemetry-sep"
+      data-meter-divider data-testid="composer-telemetry-sep"
       aria-hidden="true"
     >·</span>
   {/if}
-  <UsageChip {pane} variant="strip" stats={lifetimeStats} />
+  <UsageChip {pane} includeLimits={embedded} stats={lifetimeStats} />
 </div>
+
+<style>
+  :global([data-composer-toolbar]:not([data-density='full'])) [data-meter-divider],
+  :global([data-composer-toolbar]:not([data-density='full'])) [data-rate-limit] {
+    display: none;
+  }
+</style>

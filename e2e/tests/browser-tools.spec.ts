@@ -57,6 +57,7 @@ test('built-in browser MCP reaches both provider launch boundaries and composer 
 
   await harness.open(page);
   await page.getByText('Claude browser').click();
+  await page.getByTestId('composer-model-menu-trigger').click();
   await page.getByTestId('composer-options-trigger').click();
   await page.getByTestId('composer-options-mcp-row').click();
   const mcpBody = page.locator('[data-options-body="mcp"]');

@@ -5,6 +5,7 @@ import { render } from '@testing-library/svelte';
 import '../../../../app.css';
 import ComposerToolbar from './ComposerToolbar.svelte';
 import { createThreadPane } from '../../../stores/thread.svelte';
+import { setCompactLayoutForTest } from '../../../stores/layoutMode.svelte';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../../test/helpers/modelCatalog';
 import { makeThread } from '../../../../test/helpers/chat';
@@ -124,11 +125,9 @@ it('keeps its rung while its container has no width, and reads again when it has
     const attributes = new MutationObserver(() => seen.push(toolbar.dataset.density ?? ''));
     attributes.observe(toolbar, { attributes: true, attributeFilter: ['data-density'] });
 
-    // The container is laid out with no width; the toolbar is still as
-    // wide as its own padding.
     target.style.width = '0px';
     await frames(4);
-    expect(toolbar.clientWidth).toBeGreaterThan(0);
+    expect(toolbar.clientWidth).toBe(0);
     expect(seen.filter((density) => density !== 'full')).toEqual([]);
 
     target.style.width = `${NARROW_PX}px`;
@@ -141,6 +140,36 @@ it('keeps its rung while its container has no width, and reads again when it has
     attributes.disconnect();
     expect(toolbar).toHaveAttribute('data-density', 'full');
   } finally {
+    target.remove();
+  }
+});
+
+it('keeps the provider and split Send action reachable alongside the status icons', async () => {
+  setCompactLayoutForTest(true);
+  const target = document.createElement('div');
+  target.style.width = '286px';
+  document.body.append(target);
+  try {
+    setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
+    const pane = createThreadPane();
+    pane.replaceThread(makeThread({ provider: 'claude', mode: 'plan', runtimeMode: 'read-only', fastMode: true }));
+    const view = render(ComposerToolbar, {
+      target,
+      props: {
+        pane, canSend: true, isTurnActive: false, hasCurrentPlan: true,
+        sendAction: 'send-comments', planCommentCount: 12, sendLabel: 'Send comments',
+        onSend: () => {}, onSendWithoutPlanComments: () => {}, onInterrupt: () => {},
+      },
+    });
+    await frames(4);
+    const toolbar = view.getByTestId('composer-toolbar');
+    expect(toolbar.scrollWidth).toBeLessThanOrEqual(toolbar.clientWidth + 1);
+    expect(view.getByTestId('composer-model-menu-trigger').clientWidth).toBeGreaterThanOrEqual(32);
+    for (const control of toolbar.querySelectorAll('button')) {
+      expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(target.getBoundingClientRect().right + 1);
+    }
+  } finally {
+    setCompactLayoutForTest(false);
     target.remove();
   }
 });

@@ -7,6 +7,7 @@
 //      non-default context chip.
 //   3. Settings -> Appearance -> Chat live meter customization, separator
 //      hiding, and widest-config geometry on a narrow desktop split pane.
+import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { claudeScenario, claudeUsageResult, emit, startMock } from './agent-visibility-helpers.js';
 
@@ -40,7 +41,8 @@ test('Thread Options chords, placement focus, and Option A indicator second-clic
   await harness.open(page);
   await page.getByTestId('thread-row').filter({ hasText: 'Refinement check' }).click();
 
-  await expect(page.getByTestId('composer-options-trigger')).toBeVisible();
+  await expect(page.getByTestId('composer-model-menu-trigger')).toBeVisible();
+  await expect(page.getByTestId('composer-options-trigger')).toHaveCount(0);
   await expect(page.getByTestId('composer-mode-indicator')).toHaveCount(0);
   await expect(page.getByTestId('composer-access-indicator')).toHaveCount(0);
 
@@ -153,11 +155,13 @@ test('Settings -> Chat live meter customization, separator hiding, and narrow-de
     },
   });
 
-  const strip = page.getByTestId('composer-workspace-strip');
+  const strip = page.getByTestId('composer-toolbar');
   await expect(strip.getByTestId('composer-rate-limit-5h')).toBeVisible();
   await expect(strip.getByTestId('composer-rate-limit-7d')).toBeVisible();
   await expect(strip.getByTestId('composer-context-meter')).toBeVisible();
-  await expect(page.getByTestId('composer-toolbar').locator('[data-composer-meter]')).toHaveCount(0);
+  await expect(page.getByTestId('composer-workspace-strip').locator('[data-composer-meter]')).toHaveCount(0);
+
+  await screenshot(page, { path: test.info().outputPath('desktop.png'), scale: 'css' });
 
   // Switch to the widest telemetry configuration: bars + icons + percent + context icon.
   await page.getByTestId('sidebar-settings-button').click();
@@ -189,6 +193,43 @@ test('Settings -> Chat live meter customization, separator hiding, and narrow-de
   await page.getByRole('switch', { name: 'Toggle Thread Cost' }).click();
   await page.keyboard.press('Escape');
   await expect(strip.getByTestId('composer-rate-limit-7d')).toHaveCount(0);
-  await expect(strip.getByTestId('usage-chip-trigger')).toHaveCount(0);
+  await expect(strip.getByTestId('usage-chip-trigger')).toBeHidden();
   await expect(strip.getByTestId('composer-telemetry-sep')).toHaveCount(0);
+});
+
+test('desktop splits give the draft the card width and keep model and effort visible', async ({ harness, page }) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{
+      name: 'composer-split',
+      repo: {},
+      threads: ['Left', 'Right'].map((title) => ({
+        title, provider: 'claude',
+        turns: [{ userText: title, items: [{ kind: 'assistant_text', summary: 'Ready.' }] }],
+      })),
+    }],
+  });
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await harness.open(page);
+  await page.getByTestId('thread-row').filter({ hasText: 'Left' }).click();
+  await page.getByTestId('thread-row').filter({ hasText: 'Right' }).click({ modifiers: ['ControlOrMeta'] });
+  const cards = page.getByTestId('composer-root');
+  await expect(cards).toHaveCount(2);
+  for (const width of [2560, 1440, 1120]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const card of await cards.all()) {
+      const input = card.getByLabel('Message Input');
+      await input.fill('');
+      const empty = (await input.boundingBox())!;
+      await input.fill('Check the retry path.');
+      await expect(card.getByTestId('composer-model-menu-trigger').locator('span.truncate')).toBeVisible();
+      await expect(card.getByTestId('composer-effort-label')).toBeVisible();
+      const send = (await card.getByTestId('composer-send').boundingBox())!;
+      const box = (await input.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual((await card.boundingBox())!.width - 68);
+      expect(empty.height, 'a placeholder must not add rows').toBeCloseTo(box.height, 0);
+      expect(box.x + box.width).toBeLessThanOrEqual(send.x);
+      expect(box.y + box.height).toBeCloseTo(send.y + send.height, 0);
+      await screenshot(page, { path: test.info().outputPath(`split-${width}.png`), scale: 'css' });
+    }
+  }
 });

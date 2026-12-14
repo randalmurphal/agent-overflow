@@ -324,9 +324,7 @@
       </button>
     {/if}
   </div>
-  <!-- An open digest scrolls inside its own clip; the list grows so the
-       clip and the row's header fit before the list itself scrolls. -->
-  <ul class="flex flex-col gap-1 overflow-y-auto {expandedRows.size > 0 || expandedWakes.size > 0 ? 'max-h-[min(70vh,32rem)]' : 'max-h-56'}">
+  <ul class="flex flex-col gap-1">
     {#each tasks as task (task.rowId)}
       {@const remote = trayRemoteJob(task)}
       <li>

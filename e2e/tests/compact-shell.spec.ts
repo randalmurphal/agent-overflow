@@ -356,8 +356,8 @@ test('the chat header rolls its actions into one dropdown at the button', async 
   // would push it past 40.
   expect(titleBox.height, 'the title must stay one line').toBeLessThan(40);
   const factsBox = (await page.getByTestId('chat-header-facts').boundingBox())!;
-  expect(factsBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
-  expect(factsBox.width).toBeGreaterThan(page.viewportSize()!.width * 0.8);
+  expect(factsBox.y).toBeLessThan(titleBox.y + titleBox.height);
+  expect(factsBox.width).toBeLessThan(page.viewportSize()!.width * 0.35);
 
   const button = page.getByTestId('chat-header-more');
   await button.tap();
@@ -385,10 +385,7 @@ test('the chat header rolls its actions into one dropdown at the button', async 
   await expect(page.locator('section[data-pane-kind="review"]')).toBeVisible();
 });
 
-// On phone widths, usage and context meters live in the ActivityRail while
-// the composer toolbar keeps the Thread Options trigger, combined Model +
-// Effort trigger, and Send button on one non-overlapping row.
-test('the compact composer keeps meters in the rail and options, model, and send in the toolbar', async ({
+test('compact meters and model controls share the toolbar without overlapping', async ({
   harness,
   page,
 }) => {
@@ -414,19 +411,11 @@ test('the compact composer keeps meters in the rail and options, model, and send
       },
     });
   }
-  // Under compact, the context ring and usage chip live in the composer's top
-  // ActivityRail (with 5h/7d rate limits inside the usage popover), leaving the
-  // bottom toolbar free for the options icon, full model+effort, and Send.
-  const rail = page.getByTestId('activity-rail');
-  await expect(rail.locator('[data-composer-meter]')).toHaveCount(1);
-  await expect(rail.getByTestId('composer-context-meter')).toBeVisible();
-  await expect(toolbar.locator('[data-composer-meter]')).toHaveCount(0);
-  await rail.getByTestId('usage-chip-trigger').tap();
-  await expect(page.getByTestId('usage-chip-limit-5h')).toContainText('20%');
-  await expect(page.getByTestId('usage-chip-limit-7d')).toContainText('30%');
-  await rail.getByTestId('usage-chip-trigger').tap();
-  await expect(page.getByTestId('usage-chip-popover')).toHaveCount(0);
-  await expect(page.getByTestId('composer-options-trigger')).toBeVisible();
+  await expect(toolbar.getByTestId('composer-context-meter')).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: /5-hour limit: 20% used/ })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: /7-day limit: 30% used/ })).toBeVisible();
+  await expect(toolbar.getByTestId('usage-chip-trigger')).toBeHidden();
+  await expect(page.getByTestId('composer-options-trigger')).toHaveCount(0);
   await expect(page.getByTestId('composer-model-menu-trigger')).toBeVisible();
   await expect(page.getByTestId('composer-send')).toBeVisible();
   await expect
@@ -452,8 +441,9 @@ test('the compact composer keeps meters in the rail and options, model, and send
   });
   expect(overlaps, 'toolbar controls must not overlap').toEqual([]);
 
-  const optionsBtn = page.getByTestId('composer-options-trigger');
+  const optionsBtn = page.getByTestId('composer-model-menu-trigger');
   await optionsBtn.tap();
+  await page.getByTestId('composer-options-trigger').tap();
   const optionsPopover = page.locator('[data-popover]');
   await expect(optionsPopover.getByTestId('composer-options-access-row')).toBeVisible();
   await expectAnchored(page, optionsPopover, optionsBtn);

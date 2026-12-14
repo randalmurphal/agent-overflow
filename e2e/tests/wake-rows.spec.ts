@@ -95,7 +95,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       ['wake-tray-row-label', 'wake-tray-row-when', 'wake-tray-row-cancel'].map(async (id) => (await review.getByTestId(id).boundingBox())!),
     );
     for (const box of [whenBox, cancelBox]) expect(Math.abs(box.y + box.height / 2 - (labelBox.y + labelBox.height / 2))).toBeLessThanOrEqual(2);
-    await capture(page, `${provider}-tray-collapsed.png`, page.getByTestId('activity-rail-background-body').filter({ visible: true }));
+    await capture(page, `${provider}-tray-collapsed.png`, page.getByTestId('activity-rail-details').filter({ visible: true }));
 
     // The registering calls name their next fire in the timeline; the
     // long-running watch has none.
@@ -136,6 +136,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect(ci.getByTestId('wake-tray-row-command')).toHaveText(run('ci.sh'));
     await expect(ci.getByTestId('wake-tray-row-cwd')).toHaveText(agent.home);
     await expect(ci.getByTestId('wake-tray-row-stderr')).toHaveText('ci: checked pipeline 12 at the default branch');
+    await ci.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await capture(page, `${provider}-tray-watch-expanded.png`, ci);
     await ci.getByTestId('wake-tray-row-toggle').click();
     await expect(ci.getByTestId('wake-tray-row-detail')).toHaveCount(0);
@@ -162,6 +163,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     const heldID = dbWake(agent.dataDir, agent.thread, 'held')!.id;
     await expectRefused(harness, [agent.thread, 'watch', heldID], /the watch "held" is already running/);
     await expectRefused(harness, [agent.thread, 'watch', dbWake(agent.dataDir, agent.thread, 'events')!.id], /runs all the time/);
+    await events.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await capture(page, `${provider}-tray-running.png`, held, events);
     await hold.release();
     await expect(held.getByTestId('wake-tray-row-when')).toHaveText(/^next 5\dm$/);

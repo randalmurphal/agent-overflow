@@ -8,6 +8,7 @@
   // can opt into a split menu for secondary actions like "new thread" or
   // "send without comments".
 
+  import { keepInputFocusOnTap } from '../keepInputFocusOnTap';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Play from '@lucide/svelte/icons/play';
@@ -84,16 +85,6 @@
   let showPending = $derived(sendPending && !canSend);
   let showStop = $derived(!operationBlocked && !showPending && (isTurnActive || sendInFlight) && !canSend);
 
-  // A touch tap must not blur the textarea. The blur closes the keyboard,
-  // the layout viewport grows (`interactive-widget=resizes-content`) and
-  // the bottom-anchored composer drops before the synthesized click lands,
-  // which reads as "the keyboard closed and nothing was sent". Keeping
-  // focus also keeps the keyboard up for the next message, as phone chat
-  // apps do. A mouse click still moves focus to the button, as before.
-  function keepInputFocus(event: PointerEvent): void {
-    if (event.pointerType !== 'mouse') event.preventDefault();
-  }
-
   function handleClick(): void {
     if (showStop) {
       onInterrupt();
@@ -151,7 +142,7 @@
     <button
       type="button"
       onclick={handleClick}
-      onpointerdown={keepInputFocus}
+      {@attach keepInputFocusOnTap}
       {disabled}
       data-testid="composer-send"
       data-pending={showPending || null}
@@ -172,7 +163,7 @@
         {#if showImplementMenu}
           <Icon icon={Play} size={13} strokeWidth={2.5} class="opacity-100" />
         {/if}
-        <span>{label}</span>
+        <span class="max-w-[24cqw] truncate">{label}</span>
         {#if showCommentCount}
           <span class="inline-flex min-w-4 items-center justify-center rounded-full bg-surface-0/20 px-1 text-[0.625rem] font-semibold leading-4 text-surface-0">
             {planCommentCount}
@@ -190,7 +181,7 @@
       aria-haspopup="menu"
       aria-expanded={menuOpen}
       class={[
-        'inline-flex h-8 w-7 compact:h-10 compact:w-9 items-center justify-center rounded-r-full border-l border-surface-0/20',
+        'inline-flex h-8 w-7 compact:w-8 items-center justify-center rounded-r-full border-l border-surface-0/20',
         'bg-accent text-surface-0 hover:bg-accent/85 transition-colors cursor-pointer',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-accent/50',
         showPending ? 'disabled:cursor-default' : 'disabled:opacity-30 disabled:cursor-not-allowed',
@@ -222,7 +213,7 @@
   <button
     type="button"
     onclick={handleClick}
-    onpointerdown={keepInputFocus}
+    {@attach keepInputFocusOnTap}
     {disabled}
     data-testid={showStop ? 'composer-interrupt' : 'composer-send'}
     data-pending={showPending || null}
@@ -230,8 +221,8 @@
     aria-label={showPending ? PENDING_LABEL : showStop ? interruptLabel : idleLabel}
     title={showPending ? PENDING_LABEL : showStop ? interruptLabel : (disabledReason ?? idleLabel)}
     class={[
-      'relative inline-flex h-8 compact:h-10 items-center justify-center rounded-full shrink-0',
-      label && !showStop ? 'px-3 text-xs font-medium' : 'w-8 compact:w-10',
+      'relative inline-flex h-8 items-center justify-center rounded-full shrink-0',
+      label && !showStop ? 'px-3 text-xs font-medium' : 'w-8',
       'transition-[background-color,transform,opacity] duration-150 cursor-pointer',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-accent/50',
       'hover:scale-105 active:scale-95',
@@ -248,9 +239,9 @@
       <span class={['inline-flex items-center gap-1.5', showPending ? 'invisible' : ''].join(' ')} data-testid="composer-send-content">
         {#if action === 'implement'}
           <Icon icon={Play} size={13} strokeWidth={2.5} class="opacity-100" />
-          <span>{label}</span>
+          <span class="max-w-[24cqw] truncate">{label}</span>
         {:else if label}
-          <span>{label}</span>
+          <span class="max-w-[24cqw] truncate">{label}</span>
           {#if showCommentCount}
             <span class="inline-flex min-w-4 items-center justify-center rounded-full bg-surface-0/20 px-1 text-[0.625rem] font-semibold leading-4 text-surface-0">
               {planCommentCount}

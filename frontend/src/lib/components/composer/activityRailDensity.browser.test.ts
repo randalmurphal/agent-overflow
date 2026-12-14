@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import '../../../app.css';
 import { tick } from 'svelte';
 import ActivityRailHost from '../../../test/mocks/ActivityRailTestHost.svelte';
-import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
+import { buildPane, installThreadSwitchMocks, makeItem, makeThread } from '../../../test/helpers/chat';
 import { setProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { UsageBucket } from '../../stores/bindings';
@@ -97,9 +97,9 @@ it('protects both controls and holds the row height across sprites, widths and l
           if (compact) {
             const art = row.querySelector<HTMLElement>('.working-sprite')!;
             expect(art.getBoundingClientRect().width).toBeLessThanOrEqual(32);
-            expect(usage.textContent?.trim()).toBe('30.8k');
-            const ctxMeter = view.getByTestId('composer-context-meter');
-            const rects = [view.getByTestId('activity-rail-working'), todos, background, agents, ctxMeter, usage].map(el => el.getBoundingClientRect());
+            expect(usage.textContent?.trim()).toContain('30.8k');
+            const menu = view.getByTestId('activity-menu-trigger');
+            const rects = [view.getByTestId('activity-rail-working'), todos, agents, background, menu].map(el => el.getBoundingClientRect());
             for (let i = 1; i < rects.length; i++) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right - 0.5);
           }
         }
@@ -119,8 +119,8 @@ it('protects both controls and holds the row height across sprites, widths and l
     setCompactLayoutForTest(true);
     usage = await view.findByTestId('usage-chip-trigger');
     expect(view.getByTestId('composer-context-meter')).toBeInTheDocument();
-    expect(view.queryByTestId('composer-rate-limit-5h')).toBeNull();
-    expect(view.queryByTestId('composer-rate-limit-7d')).toBeNull();
+    expect(view.queryByTestId('composer-rate-limit-5h')).toBeInTheDocument();
+    expect(view.queryByTestId('composer-rate-limit-7d')).toBeInTheDocument();
     await fireEvent.click(usage);
     expect(await screen.findByTestId('usage-chip-limit-5h')).toMatchTextContent('42%');
     expect(await screen.findByTestId('usage-chip-limit-7d')).toMatchTextContent('68%');
@@ -137,5 +137,103 @@ it('protects both controls and holds the row height across sprites, widths and l
   } finally {
     view.unmount();
     target.remove();
+  }
+});
+
+it('keeps the chosen details height across a keyboard resize and lets short lists shrink', async () => {
+  const viewport = window.visualViewport!;
+  const previous = Object.getOwnPropertyDescriptor(viewport, 'height');
+  const resize = async (height: number) => {
+    Object.defineProperty(viewport, 'height', { value: height, configurable: true });
+    viewport.dispatchEvent(new Event('resize'));
+    await tick();
+  };
+  setBindingMock('ListLiveBackgroundTasks', async () => []);
+  setBindingMock('ListThreadAgentRows', async () => ({ hidden: false, rows: [] }));
+  setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
+  const pane = await buildPane();
+  pane.setLiveTodo(Array.from({ length: 40 }, (_, i) => ({ step: 'Task ' + i, status: 'pending' })));
+  pane.toggleActivityRailTodos();
+  pane.toggleLiveTodoShowAll();
+  const view = render(ActivityRailHost, { props: { pane } });
+  try {
+    await resize(800);
+    const details = await view.findByTestId('activity-rail-details');
+    const grip = await view.findByRole('separator', { name: 'Resize activity' });
+    expect(details.clientHeight).toBe(200);
+    expect(details.scrollHeight).toBeGreaterThan(details.clientHeight);
+    await fireEvent.keyDown(grip, { key: 'End' });
+    expect(details.clientHeight).toBe(400);
+    setCompactLayoutForTest(true);
+    await tick();
+    expect(details.clientHeight).toBe(280);
+    await resize(400);
+    expect(details.clientHeight).toBe(140);
+    await resize(800);
+    expect(details.clientHeight).toBe(280);
+    setCompactLayoutForTest(false);
+    await tick();
+    expect(details.clientHeight).toBe(400);
+    await fireEvent.keyDown(grip, { key: 'Home' });
+    expect(details.clientHeight).toBe(72);
+    await fireEvent.keyDown(grip, { key: 'ArrowUp' });
+    expect(details.clientHeight).toBe(96);
+    await fireEvent.keyDown(grip, { key: 'ArrowDown' });
+    expect(details.clientHeight).toBe(72);
+    await fireEvent.dblClick(grip);
+    expect(details.clientHeight).toBe(200);
+
+    pane.setLiveTodo([{ step: 'Last task', status: 'pending' }]);
+    await waitFor(() => expect(grip.isConnected).toBe(false));
+    expect(details.clientHeight).toBeLessThan(72);
+    expect(details.clientHeight).toBe(details.scrollHeight);
+  } finally {
+    view.unmount();
+    if (previous) Object.defineProperty(viewport, 'height', previous);
+    else Reflect.deleteProperty(viewport, 'height');
+  }
+});
+
+it('remembers a manual height only for its thread after the rail disappears', async () => {
+  setBindingMock('ListLiveBackgroundTasks', async () => []);
+  setBindingMock('ListThreadAgentRows', async () => ({ hidden: false, rows: [] }));
+  setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
+  const a = makeThread({ id: 'height-a' });
+  const b = makeThread({ id: 'height-b' });
+  const pane = await buildPane(a);
+  const view = render(ActivityRailHost, { props: { pane } });
+  const showList = async () => {
+    pane.setLiveTodo(Array.from({ length: 40 }, (_, i) => ({ step: 'Task ' + i, status: 'pending' })));
+    if (!pane.activityRailTodosOpen) pane.toggleActivityRailTodos();
+    if (!pane.liveTodoShowAll) pane.toggleLiveTodoShowAll();
+    return view.findByRole('separator', { name: 'Resize activity' });
+  };
+  const height = () => view.getByTestId('activity-rail-details').clientHeight;
+  const switchTo = async (thread: typeof a) => {
+    installThreadSwitchMocks(thread);
+    await pane.switchThread(thread);
+    await tick();
+    expect(view.queryByTestId('activity-rail')).toBeNull();
+    return showList();
+  };
+  try {
+    const first = await showList();
+    const initial = height();
+    await fireEvent.keyDown(first, { key: 'Home' });
+    expect(height()).toBe(72);
+    const second = await switchTo(b);
+    expect(height()).toBe(initial);
+    await fireEvent.keyDown(second, { key: 'End' });
+    const expanded = height();
+    expect(expanded).toBeGreaterThan(initial);
+    const restored = await switchTo(a);
+    expect(height()).toBe(72);
+    await fireEvent.dblClick(restored);
+    await switchTo(b);
+    expect(height()).toBe(expanded);
+    await switchTo(a);
+    expect(height()).toBe(initial);
+  } finally {
+    view.unmount();
   }
 });

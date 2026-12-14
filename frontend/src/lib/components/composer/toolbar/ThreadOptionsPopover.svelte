@@ -99,7 +99,6 @@
   let backend = $derived(threadMachine(pane.threadId ?? '', pane.thread?.projectId));
   let currentModeLabel = $derived(currentMode === 'plan' ? 'Plan' : 'Build');
   let modeCycleHint = $derived(chordHintForCommand('mode.cycle'));
-  let optionsChordHint = $derived(chordHintForCommand('composer.picker.options'));
 
   let activeProvider = $derived(asProviderID(pane.thread?.provider));
   let activeModel = $derived(pane.thread?.model ?? '');
@@ -290,17 +289,10 @@
   tabindex={-1}
   aria-label="Thread options"
   onkeydown={handlePanelKeydown}
-  class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[260px] max-w-[min(22rem,calc(100vw-1rem))] overflow-hidden focus-visible:outline-none"
+  class="focus-visible:outline-none"
   data-menu
   data-testid="composer-options-popover"
 >
-  <div class="flex items-center justify-between border-b border-border-subtle px-3 py-1.5 text-[0.625rem] font-semibold uppercase tracking-wider text-fg-subtle">
-    <span>Thread options</span>
-    {#if optionsChordHint}
-      <span class="font-mono font-normal tracking-normal text-fg-hint">{optionsChordHint}</span>
-    {/if}
-  </div>
-
   {#if showMode}
     <div class="border-b border-border-subtle last:border-b-0">
       <button

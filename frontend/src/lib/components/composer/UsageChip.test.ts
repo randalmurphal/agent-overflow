@@ -69,20 +69,15 @@ describe('<UsageChip>', () => {
     expect(trigger.title).toBe('');
   });
 
-  it('keeps rail usage to tokens and exposes total cost on tap', async () => {
+  it('keeps cost available on tap and when tokens are hidden', async () => {
     const pane = await buildPane(makeThread());
     setBindingMock('GetUsageStats', async () => [lifetimeBucket({ costUsd: 1.2, unpricedRows: 2 })]);
-    const { findByTestId, getByTestId, rerender } = render(UsageChip, { props: { pane, variant: 'rail' } });
+    const { findByTestId, getByTestId } = render(UsageChip, { props: { pane, includeLimits: true } });
     const trigger = await findByTestId('usage-chip-trigger');
-    expect(trigger.textContent?.trim()).toBe('500');
+    expect(trigger.textContent?.trim()).toContain('500');
     await fireEvent.click(trigger);
     expect(getByTestId('usage-chip-cost')).toHaveTextContent('≥$1.20');
     await fireEvent.click(trigger);
-    await rerender({ variant: 'strip' });
-    expect(trigger.textContent?.trim()).toBe('500 · ≥$1.20');
-    await rerender({ variant: 'rail' });
-    expect(trigger.textContent?.trim()).toBe('500');
-
     // When tokens are hidden on the compact rail, cost surfaces as fallback.
     setBindingMock('GetSettings', async () => makeSettings({ composerShowUsageTokens: false }));
     await loadSettingsFixture();
@@ -302,15 +297,15 @@ it('shows rate limits and context inside the compact rail popover (not desktop s
   );
 
   // Desktop strip does not duplicate limits/context inside the usage popover.
-  const desktop = render(UsageChip, { props: { pane, variant: 'strip' } });
+  const desktop = render(UsageChip, { props: { pane } });
   await fireEvent.click(await desktop.findByTestId('usage-chip-trigger'));
   expect(desktop.queryByTestId('usage-chip-meters')).toBeNull();
   desktop.unmount();
 
   // Compact rail shows tokens on the chip and surfaces 5h/7d rate limits inside its popover.
-  const rail = render(UsageChip, { props: { pane, variant: 'rail' } });
+  const rail = render(UsageChip, { props: { pane, includeLimits: true } });
   const trigger = await rail.findByTestId('usage-chip-trigger');
-  await waitFor(() => expect(trigger.textContent?.trim()).toBe('45.7k'));
+  await waitFor(() => expect(trigger.textContent?.trim()).toContain('45.7k'));
   await fireEvent.click(trigger);
   const meters = await rail.findByTestId('usage-chip-meters');
   expect(meters.textContent).toContain('42%');

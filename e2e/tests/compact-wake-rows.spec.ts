@@ -72,7 +72,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await review.scrollIntoViewIfNeeded();
     await capture(page, `${provider}-compact-tray-reminder.png`, review);
     await expect(events.getByTestId('wake-tray-row-when')).toHaveText('running');
-    const body = page.getByTestId('activity-rail-background-body').filter({ visible: true });
+    const body = page.getByTestId('activity-rail-details').filter({ visible: true });
     await capture(page, `${provider}-compact-tray-collapsed.png`, body);
 
     // A tap on Wake now runs the watch; its row expands in place.
@@ -86,9 +86,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect(ci.getByTestId('wake-tray-row-command')).toHaveText(run('ci.sh'));
     await expect(ci.getByTestId('wake-tray-row-cwd')).toHaveText(agent.home);
     await expectFits(ci, width);
-    const detail = (await ci.getByTestId('wake-tray-row-detail').boundingBox())!;
-    expect(detail.x + detail.width).toBeLessThanOrEqual(width);
-    await capture(page, `${provider}-compact-tray-watch-expanded.png`, ci);
+    const detail = ci.getByTestId('wake-tray-row-detail');
+    const box = (await detail.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await detail.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await capture(page, `${provider}-compact-tray-watch-expanded.png`, body, detail);
 
     // A tap on Cancel removes the row.
     await standup.getByTestId('wake-tray-row-cancel').tap();

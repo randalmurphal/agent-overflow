@@ -2680,20 +2680,12 @@ text above was deviated from:
   list with nothing open there is no sentinel, so Back leaves the page,
   as the shell exits. Nothing is pushed off compact or in the native
   shell; URL scrubs use `replaceState` and are untouched. The composer
-  toolbar keeps Thread Options (icon-only sliders plus non-default status
-  icons), the combined Model + Effort trigger, and Send on one
-  non-overlapping row. The header is two rows (owner ruling,
-  2026-09-13): the title, which fades at its edge and swipes rather
-  than wrapping, the diff badge and the menu; then a full-width facts
-  line, `machine · project · branch · worktree`, each segment a direct
-  tap into its picker (`chat/ChatHeaderFactsLine.svelte`), the branch
-  the only segment that ellipsizes and the worktree an icon pinned at
-  the end. The composer's workspace strip does not mount under compact;
-  the compact context ring and `UsageChip` take the right end of the activity
-  rail, with 5h/7d rate limits surfaced inside `UsageChip`'s tap popover so
-  active working, todos, background, and agents segments never crowd on phone
-  widths. On every
-  platform the project is the header's crumb before the title.
+  keeps dictation and Send in the draft and puts the model, thread options,
+  attachment picker and meters below it. At a visible height of 560px or
+  less the draft scrolls after four lines. The header shows a swipeable
+  title, a workspace button, the diff badge and the actions menu. The
+  workspace button opens the computer, project, branch and worktree
+  pickers. Activity sits above the draft independently of usage.
   Popovers anchor to their trigger as on desktop (`Popover` has no sheet
   mode), overlays fill the screen, Return inserts a newline (`enterSends`),
   the nav rail and its gutter are gone. Deviation from the design text above: the terminal is

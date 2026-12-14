@@ -1,13 +1,9 @@
 <script lang="ts">
-  // Bottom row of the composer card. Controls sit right-clustered immediately
-  // left of Dictation (desktop) and Send:
-  //   [Zap if fast] [ThreadOptionsMenu (non-default icons + sliders)] [Model + Effort trigger] [Dictation?] [Send]
-  // Rate-limit and context meters live in ComposerWorkspaceLiveStrip
-  // (desktop) and ActivityRail (compact).
+  import type { Snippet } from 'svelte';
+  import ComposerTelemetry from '../ComposerTelemetry.svelte';
   import { onMount } from 'svelte';
   import type { ThreadPane } from '../../../stores/thread.svelte';
   import ModelProviderMenu from './ModelProviderMenu.svelte';
-  import ThreadOptionsMenu from './ThreadOptionsMenu.svelte';
   import SendButton from './SendButton.svelte';
   import DictationButton from '../DictationButton.svelte';
   import type { DictationSession } from '../../../dictation/dictationSession.svelte';
@@ -23,6 +19,7 @@
 
   interface Props {
     pane: ThreadPane;
+    attachment?: Snippet;
     canSend: boolean;
     isTurnActive: boolean;
     /**
@@ -44,13 +41,13 @@
     onSendInNewThread?: () => void;
     onInterrupt: () => void;
     hideSendButton?: boolean;
-    /** The composer's dictation, when this layout puts the mic here (the
-     * desktop: an outlined circle immediately left of Send, in its grid). */
+    /** Dictation shares Send's height and center line. */
     dictation?: DictationSession | null;
   }
 
   let {
     pane,
+    attachment,
     canSend,
     isTurnActive,
     sendInFlight = false,
@@ -99,24 +96,24 @@
 
 <div
   bind:this={toolbarEl}
-  class="flex items-center gap-1 px-2.5 pb-2 pt-1"
+  class="col-start-1 col-end-3 row-start-3 mt-1 flex min-w-0 items-center gap-1 compact:gap-0 text-[0.6875rem]"
   data-density={toolbarDensity}
   data-composer-toolbar
   data-testid="composer-toolbar"
 >
   {#if hasComposableSurface}
-    <ModelProviderMenu {pane}>
-      {#snippet optionsSlot()}
-        <ThreadOptionsMenu
-          {pane}
-          showMode={showModeToggle}
-          showAccess={supportsRuntimeModes}
-          showMcp={supportsMcp}
-          {hasCurrentPlan}
-        />
-      {/snippet}
-    </ModelProviderMenu>
+    <ModelProviderMenu
+      {pane}
+      showMode={showModeToggle}
+      showAccess={supportsRuntimeModes}
+      showMcp={supportsMcp}
+      {hasCurrentPlan}
+    />
   {/if}
+  {@render attachment?.()}
+  <ComposerTelemetry {pane} embedded />
+</div>
+<div class="relative col-start-2 row-start-2 flex items-center gap-1 p-2 pl-0 compact:p-1.5 compact:pl-0" data-testid="composer-actions">
   {#if dictation}
     <DictationButton session={dictation} />
   {/if}
@@ -139,14 +136,9 @@
 </div>
 
 <style>
-  /* Right-align toolbar controls via auto margin on the first child so overflow
-     always extends right (into scrollWidth / childrenEnd) rather than left. */
-  :global([data-composer-toolbar] > :first-child) {
-    margin-left: auto;
-  }
   /* Hold the model trigger unshrunk while measuring `full` so overflow extends
      to the right (visible to measureDensity) rather than silently ellipsizing. */
-  :global([data-composer-toolbar][data-density='full'] [data-composer-toolbar-model]) {
+  :global([data-composer-toolbar]:is([data-density='full'], [data-density='summary']) [data-composer-toolbar-model]) {
     flex-shrink: 0;
   }
   /* At `compact`, keep the model label at a readable 3.5rem floor and hold
@@ -158,18 +150,20 @@
   :global([data-composer-toolbar][data-density='compact'] [data-composer-toolbar-model] > span.truncate) {
     min-width: 3.5rem;
   }
-  /* At `tight` (ultra-narrow panes / 320px viewports with long labels + active
-     badges), shed the model chevron, allow full label truncation, and tighten
-     padding/gaps so Send stays flush with the content box. */
+  /* A long model and status icons can still fill a narrow pane. */
   :global([data-composer-toolbar][data-density='tight']) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: 0.125rem;
   }
+  :global([data-composer-toolbar][data-density='tight'] [data-model-detail]),
   :global([data-composer-toolbar][data-density='tight'] [data-composer-toolbar-model-chevron]) {
     display: none;
   }
   :global([data-composer-toolbar][data-density='tight'] [data-composer-toolbar-model]) {
-    min-width: 0;
-    overflow: hidden;
+    flex-shrink: 0;
+    min-width: 2.25rem;
+    justify-content: center;
     padding-inline: 0.25rem;
     gap: 0.25rem;
   }

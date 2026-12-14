@@ -6,21 +6,6 @@
   // (PaneHeaderLine: focus, or a background pane's attention state). Nothing
   // here needs to render mode chrome.
   //
-  // Desktop is one row: `project / title`, then the pane close control and
-  // the cluster. The crumb shows its whole name or is not there: the title
-  // is what truncates as the header narrows, down to a floor of 8rem or its
-  // own width, and below a 36rem header (a pane beside a companion on a
-  // laptop screen) the crumb goes. The row is a wrapping flex line whose
-  // items are placed by their floors, so the cluster drops to a second row
-  // only when the title has nothing left to give, and nothing ever runs
-  // past the pane. Compact is two: the way back to the list, the title
-  // (one line that fades and swipes rather than wrapping), the diff badge
-  // and the actions menu; then a full-width facts line — machine, project,
-  // branch, worktree — which is where the phone shows and changes the
-  // workspace, since the composer's strip does not mount there. The pane
-  // close control goes under compact: closing the only pane would leave the
-  // thread screen empty with no list under it.
-  //
   // Title regeneration is a row of the actions menu. While a run the user
   // asked for is in flight, a spinner sits beside the title it will replace.
   import type { ThreadPane } from '../../stores/thread.svelte';
@@ -33,6 +18,10 @@
   import ChatHeaderActions from './ChatHeaderActions.svelte';
   import ChatHeaderProject from './ChatHeaderProject.svelte';
   import ChatHeaderFactsLine from './ChatHeaderFactsLine.svelte';
+  import ComposerWorkspaceStrip from '../composer/ComposerWorkspaceStrip.svelte';
+  import WorktreeNameInput from '../composer/workspace/WorktreeNameInput.svelte';
+  import { createWorkspaceChangeLockState } from '../../stores/workspaceChangeLock.svelte';
+  import { worktreeIntentForThread } from '../../stores/worktreeIntent.svelte';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import Icon from '../primitives/Icon.svelte';
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
@@ -49,6 +38,11 @@
 
   let { pane, onPaneDragStart }: Props = $props();
   let compact = $derived(isCompactLayout());
+  let width = $state(0);
+  let narrow = $derived(compact || (width > 0 && width < 760));
+  const workspaceLock = createWorkspaceChangeLockState(() => pane);
+  let intent = $derived(worktreeIntentForThread(pane.thread));
+  let naming = $derived(intent.creatingBranch || intent.mode === 'new-worktree');
   let titlePending = $derived(pane.threadId ? titleGenerationPending(pane.threadId) : false);
 </script>
 
@@ -71,13 +65,15 @@
        header's existing bottom border (and the status line over it) above
        that overlap. -->
   <div
+    bind:clientWidth={width}
+    data-narrow={narrow || undefined}
     data-testid="chat-header"
     data-transport-tap-hold
-    class="@container/chat-header relative z-10 flex items-center gap-2 border-b border-border-subtle bg-transparent px-5 py-2 shrink-0 min-w-0 flex-wrap compact:gap-y-1 compact:px-3 compact:pt-[max(0.5rem,env(safe-area-inset-top))]"
+    class="@container/chat-header relative z-10 flex items-center gap-2 border-b border-border-subtle bg-transparent px-5 data-narrow:px-2 data-narrow:gap-1 py-2 shrink-0 min-w-0 flex-wrap compact:gap-y-0 compact:px-2 compact:pb-1 compact:pt-[max(0.25rem,env(safe-area-inset-top))]"
   >
     <PaneHeaderLine paneId={pane.paneId} thread={pane.thread} />
     {#if compact}
-      <div class="flex w-full min-w-0 items-center gap-2" data-testid="chat-header-title-row">
+      <div class="flex w-full min-w-0 items-center gap-1" data-testid="chat-header-title-row">
         <PaneHeaderIconButton label="Back to threads" testId="compact-back" onclick={showCompactList}>
           <Icon icon={ArrowLeft} size={14} strokeWidth={2} />
         </PaneHeaderIconButton>
@@ -90,20 +86,14 @@
         {@render titlePendingMark()}
         <SideChatKeepButton {pane} />
         <AgentThreadOpenAsPaneButton {pane} />
+        <ChatHeaderFactsLine {pane} />
         <ChatHeaderActions {pane} />
       </div>
-      <ChatHeaderFactsLine {pane} />
     {:else}
-      <!-- The crumb never shrinks: past its 14rem cap a name ellipsizes at
-           every width, and a narrow header leaves the crumb out. -->
-      <ChatHeaderProject {pane} class="shrink-0 max-w-[14rem] text-text-secondary @max-[36rem]/chat-header:hidden" />
-      {#if pane.thread.projectId}
-        <span class="{headerSegmentSeparatorClasses} @max-[36rem]/chat-header:hidden" aria-hidden="true">/</span>
+      {#if !narrow && pane.thread.projectId}
+        <ChatHeaderProject {pane} class="max-w-[14rem] text-text-secondary" />
+        <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
       {/if}
-      <!-- The title's place on the line is its floor: 8rem, or its own
-           width when that is less. It grows from there into the spare
-           width and never past its text, so a short title keeps the close
-           control beside it. -->
       <PaneTitleHandle
         {pane}
         {onPaneDragStart}
@@ -114,9 +104,21 @@
       {@render titlePendingMark()}
       <SideChatKeepButton {pane} />
       <AgentThreadOpenAsPaneButton {pane} />
-      <PanePromoteButton paneId={pane.paneId} />
-      <PaneCloseButton paneId={pane.paneId} testId="pane-close" />
-      <ChatHeaderActions {pane} />
+      {#if narrow}
+        <ChatHeaderFactsLine {pane} iconOnly={width < 650} />
+      {:else}
+        <ComposerWorkspaceStrip {pane} />
+      {/if}
+      <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+        <ChatHeaderActions {pane} />
+        <PanePromoteButton paneId={pane.paneId} />
+        <PaneCloseButton paneId={pane.paneId} testId="pane-close" />
+      </div>
+    {/if}
+    {#if narrow && naming && pane.workspace && !pane.thread.askCopy}
+      <div class="flex w-full min-w-0 items-center pl-7" data-testid="chat-header-worktree-naming">
+        <WorktreeNameInput {pane} {workspaceLock} />
+      </div>
     {/if}
   </div>
 {/if}

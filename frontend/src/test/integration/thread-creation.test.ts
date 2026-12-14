@@ -25,6 +25,7 @@ describe('App integration — thread creation', () => {
   beforeEach(() => {
     resetAppState();
     installAppDefaults();
+    setBindingMock('ListChatBarFavorites', async () => []);
   });
 
   it('opens an unpersisted draft placeholder from the per-project pencil with the normal composer controls', async () => {
@@ -51,6 +52,7 @@ describe('App integration — thread creation', () => {
     // The composer toolbar mounts against the placeholder so the user
     // can configure model/effort/etc. before their first keystroke.
     expect(await findByTestId('composer-model-menu-trigger')).toBeInTheDocument();
+    await fireEvent.click(await findByTestId('composer-model-menu-trigger'));
     expect(await findByTestId('composer-options-trigger')).toBeInTheDocument();
     expect(await findByTestId('env-picker-trigger')).toBeInTheDocument();
     expect(await findByTestId('branch-picker-trigger')).toBeInTheDocument();

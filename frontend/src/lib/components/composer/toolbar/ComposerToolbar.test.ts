@@ -1,6 +1,6 @@
 import { makeThread as makeBaseThread } from '../../../../test/helpers/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
 import ComposerToolbar from './ComposerToolbar.svelte';
 import { createThreadPane, type ThreadPane } from '../../../stores/thread.svelte';
@@ -79,6 +79,7 @@ function installToolbarDimensions(
         : requiredFullWidth;
       if (this.dataset.testid !== 'composer-toolbar') return 0;
       if (this.dataset.density === 'full' || this.dataset.density === undefined) return width;
+      if (this.dataset.density === 'summary') return width - 40;
       if (this.dataset.density === 'compact') return width - compactSavings;
       return width - compactSavings - tightSavings;
     });
@@ -94,6 +95,7 @@ describe('<ComposerToolbar>', () => {
   let restoreDimensions: (() => void) | undefined;
 
   beforeEach(() => {
+    setBindingMock('ListChatBarFavorites', async () => []);
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     const frame = vi.spyOn(window, 'requestAnimationFrame')
       .mockImplementation((callback: FrameRequestCallback) => {
@@ -127,8 +129,11 @@ describe('<ComposerToolbar>', () => {
     });
   });
 
-  it('renders options icon and combined model/effort trigger for claude, omitting options for claude-tui', () => {
+  it('offers options in the model picker for claude, omitting them for claude-tui', async () => {
+    restoreAnimationFrame?.();
     const claude = renderToolbar(makeFixtureThread({ provider: 'claude', mode: 'chat' }));
+    expect(claude.queryByTestId('composer-options-trigger')).toBeNull();
+    await fireEvent.click(claude.getByTestId('composer-model-menu-trigger'));
     expect(claude.getByTestId('composer-options-trigger')).toBeInTheDocument();
     expect(claude.getByTestId('composer-model-menu-trigger')).toBeInTheDocument();
     claude.unmount();
@@ -138,6 +143,7 @@ describe('<ComposerToolbar>', () => {
     const tuiNoPlan = render(ComposerToolbar, {
       props: toolbarProps(tuiPane, { hasCurrentPlan: false }),
     });
+    await fireEvent.click(tuiNoPlan.getByTestId('composer-model-menu-trigger'));
     expect(tuiNoPlan.queryByTestId('composer-options-trigger')).toBeNull();
     expect(tuiNoPlan.getByTestId('composer-model-menu-trigger')).toBeInTheDocument();
   });

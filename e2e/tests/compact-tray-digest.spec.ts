@@ -47,7 +47,7 @@ test('the tray digest fits a phone and stays touch-scrollable', async ({ harness
     // A touch drag inside the clip scrolls the clip, not the page or the
     // tray list, and releases its tail follow so older rows mount.
     const box = (await clip.boundingBox())!;
-    const list = page.getByTestId('activity-rail-background-body').locator('ul');
+    const list = page.getByTestId('activity-rail-details');
     const listBefore = await list.evaluate((el) => el.scrollTop);
     const clipBefore = await clip.evaluate((el) => el.scrollTop);
     expect(clipBefore).toBeGreaterThan(0);

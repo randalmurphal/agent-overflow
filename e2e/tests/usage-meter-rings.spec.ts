@@ -60,7 +60,7 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
   };
 
   // Weekly only: no 5h meter, and the 7d meter sits in the bottom workspace strip.
-  const weekly = page.getByTestId('composer-workspace-strip').getByTestId('composer-rate-limit-7d');
+  const weekly = page.getByTestId('composer-toolbar').getByTestId('composer-rate-limit-7d');
   await expect(weekly.getByRole('button')).toHaveAttribute('aria-label', '7-day limit: 40% used');
   await noFiveHourMeter();
   await expect(weekly.locator('[data-meter-arc="inner"]')).toHaveCount(0);

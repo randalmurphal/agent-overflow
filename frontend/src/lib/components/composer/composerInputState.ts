@@ -1,5 +1,7 @@
 import type { ControlAccess } from '../../transport/scopes';
 
+export const DESKTOP_MESSAGE_HINT = 'Send a message… (Shift+Enter for newline, @ to mention a file)';
+
 export interface ComposerInputStateInput {
   isDisabled: boolean;
   /** See ComposerSendStateInput.sendAccess. */
@@ -80,6 +82,6 @@ function inputPlaceholder(input: ComposerInputStateInput): string {
   // The chord hint is desktop-only: compact sends with the button and
   // Return inserts a newline (`ComposerInputSurface`'s `enterSends`), so
   // naming Shift+Enter on a phone points at a key that is not there.
-  if (input.compact) return 'Send a message… (@ to mention a file)';
-  return 'Send a message… (Shift+Enter for newline, @ to mention a file)';
+  if (input.compact) return 'Message…';
+  return DESKTOP_MESSAGE_HINT;
 }

@@ -14,7 +14,7 @@
 </script>
 
 <div {id} class="ml-6 border-l border-border-subtle bg-surface-0/35" data-testid="agent-tray-row-digest">
-  <dl class="grid max-h-48 grid-cols-[auto_1fr] gap-x-2 gap-y-1 overflow-auto px-3 py-2 text-[0.6875rem]" use:nestedScroll>
+  <dl class="grid max-h-[min(var(--activity-digest-height,12rem),12rem)] grid-cols-[auto_1fr] gap-x-2 gap-y-1 overflow-auto px-3 py-2 text-[0.6875rem]" use:nestedScroll>
     {#if row.activity}
       <dt class="text-fg-hint">Doing</dt>
       <dd class="break-words text-fg-muted" data-testid="agent-tray-row-digest-activity">{row.activity}</dd>

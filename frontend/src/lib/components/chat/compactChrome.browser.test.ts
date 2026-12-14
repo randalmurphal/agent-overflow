@@ -64,7 +64,7 @@ it.each([320, 360, 412])('keeps the title on one swipeable line beside the badge
   }
 });
 
-it.each([320, 360, 412])('truncates a worktree name before the branch at %ipx', async (width) => {
+it.each([320, 360, 412])('keeps a long worktree name inside the workspace menu at %ipx', async (width) => {
   host.style.width = `${width}px`;
   const pane = await buildPane(makeThread({
     title: LONG_TITLE,
@@ -75,9 +75,11 @@ it.each([320, 360, 412])('truncates a worktree name before the branch at %ipx', 
   mounted.push(mount(ChatHeader, { target: host, props: { pane } }));
   await tick();
   const facts = host.querySelector('[data-testid="chat-header-facts"]') as HTMLElement;
-  const branch = host.querySelector('[data-testid="chat-header-branch"]') as HTMLElement;
-  const worktree = host.querySelector('[data-testid="chat-header-worktree"]') as HTMLElement;
-  const label = host.querySelector('[data-testid="chat-header-worktree-label"]') as HTMLElement;
+  facts.click();
+  await tick();
+  const branch = document.querySelector('[data-testid="chat-header-branch"]') as HTMLElement;
+  const worktree = document.querySelector('[data-testid="chat-header-worktree"]') as HTMLElement;
+  const label = document.querySelector('[data-testid="chat-header-worktree-label"]') as HTMLElement;
   expect(facts.scrollWidth).toBeLessThanOrEqual(facts.clientWidth + 1);
   // The short branch is whole; the long worktree name is what ellipsized,
   // and the icon in front of it keeps its box.
@@ -85,10 +87,10 @@ it.each([320, 360, 412])('truncates a worktree name before the branch at %ipx', 
   expect(branchText.scrollWidth).toBeLessThanOrEqual(branchText.clientWidth + 1);
   expect(label.scrollWidth).toBeGreaterThan(label.clientWidth + 1);
   expect(label.getBoundingClientRect().left).toBeGreaterThanOrEqual(worktree.getBoundingClientRect().left + 12);
-  expect(worktree.getBoundingClientRect().right).toBeLessThanOrEqual(host.getBoundingClientRect().right + 1);
+  expect(worktree.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
 });
 
-it.each([320, 360, 412])('keeps the facts line on its own row with the worktree icon pinned at %ipx', async (width) => {
+it.each([320, 360, 412])('keeps the workspace button on the title row at %ipx', async (width) => {
   host.style.width = `${width}px`;
   stageBackend();
   noteThread('thread-1', '');
@@ -97,23 +99,13 @@ it.each([320, 360, 412])('keeps the facts line on its own row with the worktree 
   await tick();
   const titleEl = host.querySelector('[data-testid="chat-header-title"]') as HTMLElement;
   const facts = host.querySelector('[data-testid="chat-header-facts"]') as HTMLElement;
-  const machine = host.querySelector('[data-testid="chat-header-machine"]') as HTMLElement;
-  const branch = host.querySelector('[data-testid="chat-header-branch"]') as HTMLElement;
-  const worktree = host.querySelector('[data-testid="chat-header-worktree"]') as HTMLElement;
   const factsBox = facts.getBoundingClientRect();
-  // A full-width row under the title row.
-  expect(factsBox.top).toBeGreaterThanOrEqual(titleEl.getBoundingClientRect().bottom);
+  expect(factsBox.top).toBeLessThan(titleEl.getBoundingClientRect().bottom);
+  expect(factsBox.left).toBeGreaterThanOrEqual(titleEl.getBoundingClientRect().right);
   expect(factsBox.height).toBeLessThan(40);
-  // Nothing scrolls: the branch ellipsizes instead, and the icon keeps its
-  // full box at the end of the line.
   expect(facts.scrollWidth).toBeLessThanOrEqual(facts.clientWidth + 1);
-  const branchText = branch.querySelector('.truncate') as HTMLElement;
+  const branchText = facts.querySelector('.truncate') as HTMLElement;
   expect(branchText.scrollWidth).toBeGreaterThan(branchText.clientWidth + 1);
-  expect(machine.getBoundingClientRect().right).toBeLessThanOrEqual(branch.getBoundingClientRect().left + 1);
-  const worktreeBox = worktree.getBoundingClientRect();
-  expect(worktreeBox.left).toBeGreaterThanOrEqual(branch.getBoundingClientRect().right - 1);
-  expect(worktreeBox.width).toBeGreaterThanOrEqual(20);
-  expect(worktreeBox.right).toBeLessThanOrEqual(host.getBoundingClientRect().right + 1);
   expect(host.scrollWidth).toBeLessThanOrEqual(width + 1);
 });
 
@@ -202,7 +194,7 @@ it('restores the desktop header and single-row footer when leaving compact mode'
   const crumb = host.querySelector('[data-testid="chat-header-project"]')!;
   const title = host.querySelector('[data-testid="chat-header-title"]')!;
   expect(crumb.getBoundingClientRect().right).toBeLessThanOrEqual(title.getBoundingClientRect().left + 1);
-  const strip = host.querySelector('[data-testid="composer-workspace-strip"]')!;
+  const strip = host.querySelector('[data-testid="composer-workspace-strip"][inert]')!;
   const branch = strip.querySelector('[data-testid="branch-picker-trigger"]')!;
   const env = strip.querySelector('[data-testid="env-picker-trigger"]')!;
   const usage = strip.querySelector('[data-testid="workspace-strip-usage"]')!;

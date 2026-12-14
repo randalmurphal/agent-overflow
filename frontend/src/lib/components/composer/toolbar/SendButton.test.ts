@@ -23,10 +23,16 @@ describe('<SendButton>', () => {
     const btn = getByTestId('composer-send');
     const touch = new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, cancelable: true });
     btn.dispatchEvent(touch);
-    expect(touch.defaultPrevented).toBe(true);
+    expect(touch.defaultPrevented).toBe(false);
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    btn.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
     const mouse = new PointerEvent('pointerdown', { pointerType: 'mouse', bubbles: true, cancelable: true });
     btn.dispatchEvent(mouse);
     expect(mouse.defaultPrevented).toBe(false);
+    const clickDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    btn.dispatchEvent(clickDown);
+    expect(clickDown.defaultPrevented).toBe(false);
   });
 
   it('names the action it will take', () => {

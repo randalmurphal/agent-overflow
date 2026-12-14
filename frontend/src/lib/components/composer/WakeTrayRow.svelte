@@ -248,7 +248,7 @@
 
   {#if expanded}
     <div id="wake-tray-row-detail-{row.id}" class="ml-5 border-l border-border-subtle bg-surface-0/35" data-testid="wake-tray-row-detail">
-      <div class="max-h-48 overflow-auto px-3 py-2" use:nestedScroll>
+      <div class="max-h-[min(var(--activity-digest-height,12rem),12rem)] overflow-auto px-3 py-2" use:nestedScroll>
         {#if detailError}
           <p role="alert" class="break-words text-[0.6875rem] text-error">{detailError}</p>
         {/if}

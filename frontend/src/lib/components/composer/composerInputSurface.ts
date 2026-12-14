@@ -130,12 +130,11 @@ export interface ComposerInputSurfaceProps {
 
   // ---- host chrome ----
   /**
-   * Host controls at the input row's trailing edge, after the attachment
-   * picker and on its centerline (the phone composer's mic). A flex
-   * sibling of the textarea, so text never runs under it. The message
-   * editor passes none; the desktop composer keeps its mic in the toolbar.
+   * The thread toolbar places the attachment picker beside its controls.
+   * The message editor renders it beside the draft.
    */
-  trailing?: Snippet;
+  trailing?: Snippet<[Snippet]>;
+  leading?: Snippet;
 }
 
 export interface ComposerInputSurfaceHandle {
@@ -202,12 +201,10 @@ export interface ComposerInputSurfaceHandle {
  * The textarea's text geometry, shared with `ComposerCommandHighlight`,
  * whose mirror must wrap and sit exactly where the textarea's text does.
  *
- * The vertical padding centers one text line in the input row's controls
- * (the paperclip, and on the phone the mic: Send's diameter, 2rem on the
- * desktop and 2.5rem on the phone), so a control bottom-aligned with the
- * textarea is centered on its last line: `(control - 1.55 * 0.8125rem) / 2`.
+ * On phones the surrounding label carries the vertical tap padding
+ * outside the scrollport.
  * `block`, because an inline-block textarea sits on a baseline and leaves
  * descender space under itself, which put every control 7px low.
  */
 export const COMPOSER_TEXT_CLASSES =
-  'block px-1 py-[calc((2rem_-_1.55_*_0.8125rem)_/_2)] compact:py-[calc((2.5rem_-_1.55_*_0.8125rem)_/_2)] text-[0.8125rem] leading-[1.55]';
+  'block px-1 py-[calc((2rem_-_1.55_*_0.8125rem)_/_2)] compact:py-0 text-[0.8125rem] leading-[1.55]';

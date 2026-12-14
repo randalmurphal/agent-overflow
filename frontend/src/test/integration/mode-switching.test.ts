@@ -1,5 +1,5 @@
 // Integration tests for the in-thread agent-mode selection. On chat threads
-// ThreadOptionsMenu exposes Build/Plan selection and an Option A indicator.
+// ModelProviderMenu exposes Build/Plan selection and an Option A indicator.
 // These tests mount App, select a thread, and exercise the switch path.
 
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
@@ -26,6 +26,7 @@ async function mountWithThread(thread: Thread) {
   seedSidebarProject([thread]);
   installThreadViewDefaults();
   installComposerDefaults(thread.id);
+  setBindingMock('ListChatBarFavorites', async () => []);
 
   const rendered = render(App);
   await flush();
@@ -49,6 +50,7 @@ describe('App integration — agent-mode toggle', () => {
     const { findByTestId, queryByTestId } = await mountWithThread(thread);
     expect(queryByTestId('composer-mode-indicator')).toBeNull();
 
+    await fireEvent.click(await findByTestId('composer-model-menu-trigger'));
     await fireEvent.click(await findByTestId('composer-options-trigger'));
     await fireEvent.click(await findByTestId('composer-options-mode-row'));
     await fireEvent.click(await findByTestId('composer-options-mode-plan'));
@@ -65,6 +67,7 @@ describe('App integration — agent-mode toggle', () => {
     });
     const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { findByTestId, queryByTestId } = await mountWithThread(thread);
+    await fireEvent.click(await findByTestId('composer-model-menu-trigger'));
     await fireEvent.click(await findByTestId('composer-options-trigger'));
     await fireEvent.click(await findByTestId('composer-options-mode-row'));
     await fireEvent.click(await findByTestId('composer-options-mode-plan'));

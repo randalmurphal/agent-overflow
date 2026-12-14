@@ -3163,11 +3163,7 @@ describe('<Composer>', () => {
     expect(queryByTestId('composer-activity-reserve')).toBeNull();
   });
 
-  it('under compact, a thread with usage keeps the rail (with the cost) and never the spacer; one without keeps the spacer', async () => {
-    // The strip does not mount under compact, so the rail is where the
-    // cost lives, and it must hold the row whenever the chip has usage to
-    // show — the exact complement of the spacer, as ever
-    // (createActivityRailHost owns the query the chip renders from).
+  it('keeps compact usage in the toolbar without opening the activity rail', async () => {
     setCompactLayoutForTest(true);
     try {
       setBindingMock('ListLiveBackgroundTasks', async () => []);
@@ -3182,8 +3178,8 @@ describe('<Composer>', () => {
       })]);
       const first = render(Composer, { props: { pane: sent, draft } });
       const chip = await first.findByTestId('usage-chip-trigger');
-      expect(first.getByTestId('activity-rail').contains(chip)).toBe(true);
-      expect(first.queryByTestId('composer-activity-reserve')).toBeNull();
+      expect(first.getByTestId('composer-toolbar').contains(chip)).toBe(true);
+      expect(first.queryByTestId('activity-rail')).toBeNull();
       expect(first.queryByTestId('composer-workspace-strip')).toBeNull();
       first.unmount();
 

@@ -71,7 +71,7 @@
 
 {#if segments.length > 0}
   <div
-    class="pointer-events-none absolute inset-0 overflow-hidden"
+    class="pointer-events-none absolute inset-0 compact:inset-y-[var(--draft-inset)] overflow-hidden"
     aria-hidden="true"
     data-testid="composer-command-highlight"
   >

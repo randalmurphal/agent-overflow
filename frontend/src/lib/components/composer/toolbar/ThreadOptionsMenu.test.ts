@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
-import ThreadOptionsMenu from './ThreadOptionsMenu.svelte';
+import ModelProviderMenu from './ModelProviderMenu.svelte';
 import { createThreadPane } from '../../../stores/thread.svelte';
 import { buildPane, makeThread } from '../../../../test/helpers/chat';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
@@ -29,8 +29,9 @@ function mcpRow(overrides: Partial<ThreadMCPServer> & { name: string }): ThreadM
   });
 }
 
-describe('<ThreadOptionsMenu>', () => {
+describe('<ModelProviderMenu>', () => {
   beforeEach(() => {
+    setBindingMock('ListChatBarFavorites', async () => []);
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     setBindingMock('ListThreadMcpServers', async () => []);
     setBindingMock('ListWorkspaceMcpServers', async () => []);
@@ -42,16 +43,23 @@ describe('<ThreadOptionsMenu>', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders an icon-only sliders trigger with no Options text and shows Option A icons only when non-default', async () => {
+  it('shows options inside the model picker and only non-default status icons beside it', async () => {
     const pane = await buildPane(
       makeThread({ provider: 'claude', mode: 'chat', runtimeMode: 'full-access' }),
     );
-    const { getByTestId, findByTestId, queryByTestId } = render(ThreadOptionsMenu, {
+    const { getByTestId, findByTestId, queryByTestId } = render(ModelProviderMenu, {
       props: { pane, showMode: true, showAccess: true, showMcp: true, hasCurrentPlan: false },
     });
 
-    const trigger = getByTestId('composer-options-trigger');
-    expect(trigger.textContent?.trim()).toBe('');
+    const trigger = getByTestId('composer-model-menu-trigger');
+    expect(queryByTestId('composer-options-trigger')).toBeNull();
+    await fireEvent.click(trigger);
+    await fireEvent.click(getByTestId('composer-options-trigger'));
+    expect(await findByTestId('composer-options-popover')).toBeInTheDocument();
+    expect(queryByTestId('composer-model-effort-popover')).toBeNull();
+    await fireEvent.click(getByTestId('composer-model-tab'));
+    expect(await findByTestId('composer-model-effort-popover')).toBeInTheDocument();
+    await fireEvent.click(trigger);
     expect(queryByTestId('composer-mode-indicator')).toBeNull();
     expect(queryByTestId('composer-access-indicator')).toBeNull();
 
@@ -78,7 +86,7 @@ describe('<ThreadOptionsMenu>', () => {
     const pane = await buildPane(
       makeThread({ provider: 'claude', mode: 'chat', runtimeMode: 'full-access' }),
     );
-    const { getByTestId, queryByTestId } = render(ThreadOptionsMenu, {
+    const { getByTestId, queryByTestId } = render(ModelProviderMenu, {
       props: { pane, showMode: true, showAccess: true, showMcp: true, hasCurrentPlan: false },
     });
 
@@ -121,6 +129,7 @@ describe('<ThreadOptionsMenu>', () => {
   });
 
   it('orders Access tiers most- to least-restrictive, enforces supportsAutoMode, and opens via access chord', async () => {
+    setBindingMock('ListChatBarFavorites', async () => []);
     setBindingMock('GetModelsForProvider', async () =>
       modelCatalog([
         {
@@ -137,7 +146,7 @@ describe('<ThreadOptionsMenu>', () => {
     const pane = await buildPane(
       makeThread({ provider: 'claude', model: 'claude-haiku-4-5', runtimeMode: 'full-access' }),
     );
-    const { getByTestId, findByTestId } = render(ThreadOptionsMenu, {
+    const { getByTestId, findByTestId } = render(ModelProviderMenu, {
       props: { pane, showMode: true, showAccess: true, showMcp: false, hasCurrentPlan: false },
     });
 
@@ -171,7 +180,7 @@ describe('<ThreadOptionsMenu>', () => {
     );
     pane.applyDraftPlaceholderDefaults({ provider: 'claude', runtimeMode: 'full-access' });
 
-    const { findByTestId } = render(ThreadOptionsMenu, {
+    const { findByTestId } = render(ModelProviderMenu, {
       props: { pane, showMode: false, showAccess: true, showMcp: false, hasCurrentPlan: false },
     });
     toggleComposerPicker(pane.paneId, 'access');
@@ -210,7 +219,7 @@ describe('<ThreadOptionsMenu>', () => {
       },
     );
 
-    const { findByTestId } = render(ThreadOptionsMenu, {
+    const { findByTestId } = render(ModelProviderMenu, {
       props: { pane, showMode: false, showAccess: true, showMcp: false, hasCurrentPlan: false },
     });
     toggleComposerPicker(pane.paneId, 'access');
@@ -238,11 +247,12 @@ describe('<ThreadOptionsMenu>', () => {
     const openURL = setBindingMock('OpenExternalURL', async () => {});
 
     const pane = await buildPane(makeThread({ id: 'thread-1', provider: 'claude' }));
-    const { getByTestId, findByRole } = render(ThreadOptionsMenu, {
+    const { getByTestId, findByRole } = render(ModelProviderMenu, {
       props: { pane, showMode: true, showAccess: true, showMcp: true, hasCurrentPlan: false },
     });
 
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await fireEvent.click(getByTestId('composer-model-menu-trigger'));
     await fireEvent.click(getByTestId('composer-options-trigger'));
     expect(getByTestId('composer-mcp-count').textContent).toBe('1 on');
 
@@ -288,10 +298,11 @@ describe('<ThreadOptionsMenu>', () => {
     const pane = await buildPane(
       makeThread({ id: 'thread-remote', provider: 'claude', workspacePath: '/remote-repo' }),
     );
-    const { getByTestId, findByTestId, findByRole } = render(ThreadOptionsMenu, {
+    const { getByTestId, findByTestId, findByRole } = render(ModelProviderMenu, {
       props: { pane, showMode: false, showAccess: false, showMcp: true, hasCurrentPlan: false },
     });
 
+    await fireEvent.click(getByTestId('composer-model-menu-trigger'));
     await fireEvent.click(getByTestId('composer-options-trigger'));
     await fireEvent.click(await findByTestId('composer-options-mcp-row'));
     const signInBtn = await findByRole('button', { name: 'Sign in to atlassian' });
@@ -334,9 +345,10 @@ describe('<ThreadOptionsMenu>', () => {
     );
     placeholder.applyDraftPlaceholderDefaults({ provider: 'claude', runtimeMode: 'full-access' });
 
-    const first = render(ThreadOptionsMenu, {
+    const first = render(ModelProviderMenu, {
       props: { pane: placeholder, showMode: false, showAccess: false, showMcp: true, hasCurrentPlan: false },
     });
+    await fireEvent.click(first.getByTestId('composer-model-menu-trigger'));
     await fireEvent.click(first.getByTestId('composer-options-trigger'));
     await fireEvent.click(await first.findByTestId('composer-options-mcp-row'));
     const signInBtn = await first.findByRole('button', { name: 'Sign in to linear' });
@@ -354,9 +366,10 @@ describe('<ThreadOptionsMenu>', () => {
       throw new Error('mcp daemon unreachable');
     });
     const pane = await buildPane(makeThread({ id: 't-a', provider: 'claude', workspacePath: '/ws-shared' }));
-    const second = render(ThreadOptionsMenu, {
+    const second = render(ModelProviderMenu, {
       props: { pane, showMode: false, showAccess: false, showMcp: true, hasCurrentPlan: false },
     });
+    await fireEvent.click(second.getByTestId('composer-model-menu-trigger'));
     await fireEvent.click(second.getByTestId('composer-options-trigger'));
     await fireEvent.click(await second.findByTestId('composer-options-mcp-row'));
     const errEl = await second.findByTestId('mcp-menu-error');

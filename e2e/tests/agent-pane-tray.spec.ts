@@ -79,6 +79,9 @@ test("an agent pane's tray lists the agent's rows and stops only them", async ({
   await page.getByTestId('activity-rail-background-toggle').click();
   await expect(mainBody.getByTestId('background-task-tray-row')).toHaveCount(7);
   await expect(mainRow('tu-ish')).toHaveAttribute('data-depth', '2');
+  const mainDetails = page.getByTestId('activity-rail-details').filter({ has: mainBody });
+  const mainHeight = await mainDetails.evaluate(el => el.clientHeight);
+  expect(mainHeight).toBeGreaterThan(72);
   await mainRow('tu-outer').getByTestId('background-task-tray-row-open').click();
 
   // The outer agent's pane: its rows, rebased to its depth, nothing else.
@@ -92,6 +95,12 @@ test("an agent pane's tray lists the agent's rows and stops only them", async ({
   const paneRows = paneBody.getByTestId('background-task-tray-row');
   const paneRow = (id: string) => paneBody.locator(`[data-testid="background-task-tray-row"][data-row-id="${id}"]`);
   await expect(paneRows).toHaveCount(5);
+  const details = pane.getByTestId('activity-rail-details');
+  await expect(details).toBeInViewport({ ratio: 1 });
+  await pane.getByRole('separator', { name: 'Resize activity' }).press('Home');
+  await expect.poll(() => details.evaluate(el => el.clientHeight)).toBe(72);
+  expect(await mainDetails.evaluate(el => el.clientHeight)).toBe(mainHeight);
+  await expect(pane.getByTestId('agent-pane-background-toggle')).toBeInViewport();
   expect(await paneRows.evaluateAll((rows) => rows.map((row) => `${row.getAttribute('data-row-id')}@${row.getAttribute('data-depth')}`)))
     .toEqual(['tu-sh1@0', 'tu-sh2@0', 'tu-watch@0', 'tu-inner@0', 'tu-ish@1']);
   await expect(paneBody.getByTestId('agent-pane-background-running-label')).toHaveText('5 running');

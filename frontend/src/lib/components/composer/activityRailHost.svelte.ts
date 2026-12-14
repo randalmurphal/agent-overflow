@@ -1,18 +1,9 @@
 // Host-side state for the ActivityRail: the background-tasks, wake and
 // agents controllers, the shared 1Hz clock, and the rail's visibility
-// predicate. Owned by the
-// HOST (Composer), not the rail, because visibility is load-bearing
-// geometry there: the composer mounts the rail iff `railVisible` and
-// renders its transparent height-reservation spacer as the exact
-// complement, so exactly one of the two holds the row at all times and
-// the composer's measured height — and the timeline's padding-bottom it
-// drives via --composer-height — stays constant across turn
-// start/complete, background-task end, and every other rail transition;
-// the last message never jumps. Both branches flip in the same reactive
-// flush, so there is no 1-frame double-height blip either. Do not
-// re-derive "is the rail showing" anywhere else.
+// predicate. Desktop reserves one row when idle to keep timeline padding
+// stable across turns. Compact reclaims that space.
 //
-// The Background tray's totals are summed once here (`tray`): the rail's
+//// The Background tray's totals are summed once here (`tray`): the rail's
 // toggle and body and the visibility predicate all read that sum, so a
 // tray contributor counts in all three or none.
 //
@@ -22,11 +13,6 @@
 
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { getActiveTurn, isThreadWorking } from '../../stores/threadStatuses.svelte';
-import { isCompactLayout } from '../../stores/layoutMode.svelte';
-import { getSettings } from '../../stores/settings.svelte';
-import { UsageQuery } from '../../stores/bindings';
-import { createUsageStats, type UsageStats } from '../../stores/usageQuery.svelte';
-import { hasCompactRailMeters, usageChipVisible } from './composerTelemetry';
 import {
   createSharedNowClock,
   type SharedNowClock,
@@ -65,9 +51,6 @@ export interface ActivityRailHost {
   /** The Background tray's totals over `bg`, `wakes` and `workflows`. */
   readonly tray: ActivityRailTraySummary;
   readonly clock: SharedNowClock;
-  /** The thread's lifetime usage, fetched only under compact, where the
-   *  rail carries the usage chip; the chip renders from this same query. */
-  readonly usage: UsageStats;
   readonly railVisible: boolean;
   /** Subscribe the background and agents controllers; returns a
    *  disposer. */
@@ -112,28 +95,12 @@ export function createActivityRailHost(
     return wantsClockForWorking || wantsClockForBackground || wantsClockForAgents;
   });
 
-  // Under compact the rail also carries the thread's meters and usage chip
-  // (the workspace strip does not mount there), so it shows whenever either
-  // has something to display: a visible rate-limit/context meter, a lifetime
-  // bucket matching the token/cost toggles, or the error the chip reports in
-  // its place. The host owns the query so the predicate and the chip read one
-  // fetch; on desktop the query is null and never runs.
-  const usage = createUsageStats(() => {
-    const threadId = getPane().threadId;
-    if (!isCompactLayout() || !threadId) return null;
-    return new UsageQuery({ threadId });
-  });
-  const hasSpend = $derived(usageChipVisible(usage, getSettings()));
-  const hasCompactMeters = $derived(isCompactLayout() && hasCompactRailMeters(getPane()));
-
   const railVisible = $derived(
     hasInputRequest() ||
       isThreadWorking(getPane().threadId) ||
       getPane().liveTodo !== null ||
       tray.count > 0 ||
-      agents.shown > 0 ||
-      hasSpend ||
-      hasCompactMeters,
+      agents.shown > 0,
   );
 
   return {
@@ -143,7 +110,6 @@ export function createActivityRailHost(
     get agents() { return agents; },
     get tray() { return tray; },
     get clock() { return clock; },
-    get usage() { return usage; },
     get railVisible() { return railVisible; },
     mount: () => {
       const disposeBg = bg.mount();

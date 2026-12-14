@@ -11,8 +11,7 @@
   //    user message is bridging the gap between rounds, and no input is
   //    pending. Information-only (the composer's Send button doubles as Stop).
   //  - Todos segment: visible when `pane.liveTodo` carries a snapshot.
-  //    Toggle expands an inline body listing the steps. State of the
-  //    toggle is `pane.activityRailTodosOpen` so it survives thread
+  //    The preview can be pinned above the draft. Pin state is `pane.activityRailTodosOpen` so it survives thread
   //    switches in-session.
   //  - Background segment: visible when there are tray-eligible
   //    background items, workflow runs bound to the thread, or loops,
@@ -23,42 +22,19 @@
   //    it spawned, sent to or asked, or other agents queued messages for
   //    it. Toggle expands the Agents body (ActivityRailAgentsBody).
   //
-  // Visibility is the HOST's call: Composer mounts the rail iff any
-  // sub-state is active (`railVisible`) and renders its transparent
-  // height-reservation spacer as the exact complement, so exactly one of
-  // the two holds the row at all times and the composer's measured height
-  // never changes across rail transitions. The background controller and
-  // the shared clock are owned by Composer for the same reason (its
-  // predicate reads the tray totals) and arrive here as props.
-  //
-  // The row is single-line by contract: Composer.svelte reserves exactly
-  // one row of height (`composer-activity-reserve`) while the rail is
-  // hidden, so segments must never wrap. Every segment is shrink-0 except
-  // the todos toggle, which shrinks so its preview can ellipsize when the
-  // pane is too narrow to fit everything (see activityRailClasses.ts).
-  // Past that, the row steps down a measured density ladder
-  // (activityRailDensity.ts): the preview and the working label go first,
-  // then the segment names, so at phone widths the row is icons, counts,
-  // the timer and tokens. Cost remains in the usage popover.
-  //
-  // Under compact the row also carries the thread's usage chip at its
-  // right end (the workspace strip does not mount there); the host owns
-  // the usage query and mounts the rail whenever the chip has usage to show.
+  // The desktop spacer shares this single row's height. The activity
+  // menu remains accessible even with every group hidden.
 
   import { onMount } from 'svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import type { UserInputRequest } from '../../types/events';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
-  import { getSettings } from '../../stores/settings.svelte';
   import { watchDensity } from './densityLadder';
   import { measureActivityRailDensity, type ActivityRailDensity } from './activityRailDensity';
-  import ContextWindowMeter from '../chat/ContextWindowMeter.svelte';
-  import UsageChip from './UsageChip.svelte';
   import { getActiveTurn, isThreadWorking } from '../../stores/threadStatuses.svelte';
   import { isThreadCompacting } from '../../stores/compactingState.svelte';
   import { formatElapsedSeconds } from '../../utils/format';
   import type { SharedNowClock } from '../chat/useRunningElapsed.svelte';
-  import type { UsageStats } from '../../stores/usageQuery.svelte';
   import { activityRailChipClasses, activityRailRowClasses } from './activityRailClasses';
   import type { BackgroundController } from './activityRailBackground.svelte';
   import type { ActivityRailTraySummary } from './activityRailHost.svelte';
@@ -68,6 +44,7 @@
   import ActivityRailAgentsBody from './ActivityRailAgentsBody.svelte';
   import { stableTurnKey } from '../../workingIndicator/pick';
   import WorkingChip from './WorkingChip.svelte';
+  import ActivityRailDetails from './ActivityRailDetails.svelte';
   import ActivityRailTodosBody from './ActivityRailTodosBody.svelte';
   import ActivityRailBackgroundBody from './ActivityRailBackgroundBody.svelte';
   import ActivityRailSegmentToggle from './ActivityRailSegmentToggle.svelte';
@@ -76,6 +53,13 @@
   import Icon from '../primitives/Icon.svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import { getSettings } from '../../stores/settings.svelte';
+  import { updateFrontendPreferences } from '../../stores/frontendPreferences.svelte';
+  import Popover from '../primitives/Popover.svelte';
+  import Pin from '@lucide/svelte/icons/pin';
+  import Eye from '@lucide/svelte/icons/eye';
+  import EyeOff from '@lucide/svelte/icons/eye-off';
+  import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ListTodo from '@lucide/svelte/icons/list-todo';
 
   interface Props {
@@ -93,8 +77,6 @@
     agents: AgentController;
     /** Composer-owned shared 1Hz clock for elapsed labels + retention. */
     clock: SharedNowClock;
-    /** Composer-owned lifetime usage for the compact usage chip. */
-    usage: UsageStats;
     /** Active pending user-input request, or null when none is pending or an
      *  approval is blocking. Drives the accent "Input requested" chip and,
      *  while present, suppresses the working timer (the agent is blocked on
@@ -112,7 +94,6 @@
     tray,
     agents,
     clock,
-    usage,
     inputRequest = null,
     inputCollapsed = false,
     onToggleInput = () => {},
@@ -144,6 +125,16 @@
   let backgroundOpen = $derived(pane.activityRailBackgroundOpen);
   let agentsOpen = $derived(pane.activityRailAgentsOpen);
   let agentsShown = $derived(agents.shown > 0);
+  const expandedTodo = $derived(todosOpen ? liveTodo : null);
+  const showBackground = $derived(backgroundOpen && tray.count > 0);
+  const showAgents = $derived(agentsOpen && agentsShown);
+
+  // Opening a second section should reveal it even when a long list
+  // precedes it. Move only the details scroller, never the transcript.
+  function revealSection(section: HTMLDivElement) {
+    const scroller = section.offsetParent;
+    if (scroller) scroller.scrollTop = section.offsetTop;
+  }
 
   // The whole badge as one string, not a count beside a `liveTodo.steps`
   // read: as two template expressions the merged text run carried both
@@ -177,9 +168,29 @@
   // working hairline/LEDs/timer are suppressed and only the "Input requested"
   // chip shows. `showWorking` gates every working-segment render below.
   let showWorking = $derived(isWorking && inputRequest === null);
-  let showCompactContextMeter = $derived(
-    isCompactLayout() && getSettings().composerShowMeterContext && !!pane.contextWindow,
-  );
+  let menuAnchor: HTMLButtonElement | undefined = $state();
+  let todoAnchor: HTMLButtonElement | undefined = $state();
+  let panel = $state<'activity' | 'todos' | null>(null);
+  let settings = $derived(getSettings());
+  let groups = $derived([
+    { key: 'composerShowTodos', icon: ListTodo, name: 'Todos', count: todoProgressLabel,
+      available: !!liveTodo, expanded: todosOpen, preview: inProgressPreview ?? liveTodo?.steps[0]?.step,
+      toggle: () => pane.toggleActivityRailTodos() },
+    { key: 'composerShowAgents', icon: UsersRound, name: 'Agents', count: agents.count,
+      available: agentsShown, expanded: agentsOpen, preview: agents.rows[0]?.title || `${agents.runningCount} running`,
+      toggle: () => pane.toggleActivityRailAgents() },
+    { key: 'composerShowJobs', icon: SendToBack, name: 'Jobs', count: tray.count,
+      available: tray.count > 0, expanded: backgroundOpen, preview: tray.attentionCount ? `${tray.attentionCount} need attention` : `${tray.runningCount} running`,
+      toggle: () => pane.toggleActivityRailBackground() },
+  ] as const);
+  function inspect(key: (typeof groups)[number]['key'], expanded: boolean, toggle: () => void) {
+    if (key === 'composerShowTodos' && !expanded) {
+      panel = 'todos';
+      return;
+    }
+    panel = null;
+    toggle();
+  }
 
   let rowEl: HTMLDivElement | undefined = $state(undefined);
   let density = $state<ActivityRailDensity>('full');
@@ -197,7 +208,7 @@
 </script>
 
 <div
-  class="relative border-b border-border-subtle"
+  class="relative border-b border-transparent" data-activity-expanded={!!expandedTodo || showBackground || showAgents || undefined}
   role="region"
   aria-label="Activity"
   data-testid="activity-rail"
@@ -209,7 +220,7 @@
       data-testid="activity-rail-hairline"
     ></span>
   {/if}
-  <div bind:this={rowEl} class={activityRailRowClasses} data-density={density} data-compact={isCompactLayout() || undefined} data-activity-rail-row>
+  <div bind:this={rowEl} class="{activityRailRowClasses} px-1" data-density={density} data-compact={isCompactLayout() || undefined} data-activity-rail-row>
     {#if inputRequest}
       <button
         type="button"
@@ -244,18 +255,17 @@
       />
     {/if}
 
-    {#if liveTodo}
-      {#if inputRequest || showWorking}
-        <span class="shrink-0 select-none text-fg-hint/60" data-activity-rail-separator aria-hidden="true">·</span>
-      {/if}
+    <span class="ml-auto"></span>
+    {#if liveTodo && settings.composerShowTodos}
       <!-- Protect the icon and count so the density measurement sees
            insufficient width. Only the optional preview may truncate. -->
       <button
         type="button"
         class="{activityRailChipClasses} min-w-max text-fg-muted transition-colors hover:bg-surface-2/45 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35 {todosOpen ? 'bg-accent/10 text-accent' : ''}"
-        onclick={() => pane.toggleActivityRailTodos()}
+        bind:this={todoAnchor}
+        onclick={() => inspect('composerShowTodos', todosOpen, () => pane.toggleActivityRailTodos())}
         aria-controls="activity-rail-todos-body"
-        aria-expanded={todosOpen}
+        aria-expanded={todosOpen || panel === 'todos'}
         aria-label={`Todos ${todoProgressLabel}`}
         title="Todos"
         data-testid="activity-rail-todos-toggle"
@@ -264,9 +274,9 @@
       >
         <Icon
           icon={ListTodo}
-          size={11}
-          strokeWidth={2.25}
-          class="shrink-0 text-fg-hint/70"
+          size={13}
+          strokeWidth={2}
+          class="shrink-0 text-fg-muted"
         />
         <span class="shrink-0" data-activity-rail-name>Todos</span>
         <span
@@ -283,10 +293,20 @@
       </button>
     {/if}
 
-    {#if tray.count > 0}
-      {#if inputRequest || showWorking || liveTodo}
-        <span class="shrink-0 select-none text-fg-hint/60" data-activity-rail-separator aria-hidden="true">·</span>
-      {/if}
+    {#if agentsShown && settings.composerShowAgents}
+      <ActivityRailSegmentToggle
+        icon={UsersRound}
+        name="Agents"
+        segment="agents"
+        count={agents.count}
+        running={agents.runningCount > 0}
+        open={agentsOpen}
+        onToggle={() => pane.toggleActivityRailAgents()}
+        controls="activity-rail-agents-body"
+      />
+    {/if}
+
+    {#if tray.count > 0 && settings.composerShowJobs}
       <ActivityRailSegmentToggle
         icon={SendToBack}
         name="Background"
@@ -300,61 +320,90 @@
       />
     {/if}
 
-    {#if agentsShown}
-      {#if inputRequest || showWorking || liveTodo || tray.count > 0}
-        <span class="shrink-0 select-none text-fg-hint/60" data-activity-rail-separator aria-hidden="true">·</span>
-      {/if}
-      <ActivityRailSegmentToggle
-        icon={UsersRound}
-        name="Agents"
-        segment="agents"
-        count={agents.count}
-        running={agents.runningCount > 0}
-        open={agentsOpen}
-        onToggle={() => pane.toggleActivityRailAgents()}
-        controls="activity-rail-agents-body"
-      />
-    {/if}
-
-    {#if isCompactLayout()}
-      <span class="ml-auto flex shrink-0 items-center gap-1" data-activity-rail-usage data-testid="activity-rail-usage">
-        {#if showCompactContextMeter}
-          <span class="flex shrink-0 items-center" data-composer-meter data-testid="composer-context-meter">
-            <ContextWindowMeter
-              data={pane.contextWindow!}
-              thread={pane.thread}
-              threadId={pane.threadId}
-              style="rings"
-              showIcon={false}
-            />
-          </span>
-        {/if}
-        <UsageChip {pane} variant="rail" stats={usage} />
-      </span>
+    {#if liveTodo || agentsShown || tray.count > 0}
+      <button type="button" bind:this={menuAnchor} aria-label="Activity" aria-haspopup="dialog"
+        aria-expanded={panel === 'activity'} data-testid="activity-menu-trigger"
+        class="{activityRailChipClasses} shrink-0 text-fg-muted hover:bg-surface-2 hover:text-fg"
+        onclick={() => panel = panel === 'activity' ? null : 'activity'}>
+        <Icon icon={ChevronUp} size={13} />
+      </button>
     {/if}
   </div>
 
-  {#if todosOpen && liveTodo}
-    <ActivityRailTodosBody {liveTodo} {pane} />
+  {#if panel}
+    <Popover open anchor={panel === 'todos' ? todoAnchor ?? menuAnchor : menuAnchor} placement="top-end" role="dialog" onClose={() => panel = null}>
+      <div class="w-[min(21rem,calc(100vw-1rem))] overflow-hidden rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 text-xs text-fg shadow-menu" data-testid="activity-menu">
+        {#if panel === 'todos' && liveTodo}
+          <div class="flex items-center gap-2 px-3 py-2">
+            <Icon icon={ListTodo} size={14} /> Todos {todoProgressLabel}
+            <button type="button" data-testid="pin-todos" class="ml-auto inline-flex items-center gap-1 rounded px-2 py-1 text-accent hover:bg-accent/10" onclick={() => {
+              panel = null;
+              if (!settings.composerShowTodos) updateFrontendPreferences({ composerShowTodos: true });
+              pane.toggleActivityRailTodos();
+            }}><Icon icon={Pin} size={13} /> Pin list</button>
+          </div>
+          <div class="max-h-[35dvh] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+            <ActivityRailTodosBody {liveTodo} {pane} />
+          </div>
+        {:else}
+          <div class="px-3 pt-2 font-medium">Activity</div>
+          <div class="max-h-[50dvh] divide-y divide-border-subtle overflow-y-auto overscroll-contain p-1">
+            {#each groups as group (group.key)}
+              {#if group.available}
+                {@const hidden = !settings[group.key]}
+                <div class="flex items-center">
+                  <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded p-2 text-left hover:bg-surface-2" onclick={() => inspect(group.key, group.expanded, group.toggle)}>
+                    <Icon icon={group.icon} size={16} />
+                    <span class="min-w-0">{group.name} <span class="text-accent">{group.count}</span>
+                      <span class="block truncate text-fg-muted">{group.preview}</span>
+                    </span>
+                  </button>
+                  <button type="button" aria-label={`${hidden ? 'Show' : 'Hide'} ${group.name}`}
+                    class="flex size-9 shrink-0 items-center justify-center rounded text-fg-muted hover:bg-surface-2"
+                    onclick={() => {
+                      if (!hidden && group.expanded) group.toggle();
+                      updateFrontendPreferences({ [group.key]: hidden });
+                    }}>
+                    <Icon icon={hidden ? EyeOff : Eye} size={16} />
+                  </button>
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </Popover>
   {/if}
 
-  {#if backgroundOpen && tray.count > 0}
-    <ActivityRailBackgroundBody
-      tasks={bg.tasks}
-      provider={bg.provider}
-      threadId={bg.threadId}
-      {pane}
-      runningCount={tray.runningRowCount}
-      attentionCount={tray.attentionCount}
-      {wakes}
-      {workflows}
-      now={clock.now}
-    />
-  {/if}
+  <ActivityRailDetails threadId={pane.threadId} open={!!expandedTodo || showBackground || showAgents}>
+    {#if expandedTodo}
+      <div {@attach revealSection}>
+        <ActivityRailTodosBody liveTodo={expandedTodo} {pane} />
+      </div>
+    {/if}
 
-  {#if agentsOpen && agentsShown}
-    <ActivityRailAgentsBody {agents} {pane} now={clock.now} />
-  {/if}
+    {#if showBackground}
+      <div {@attach revealSection}>
+        <ActivityRailBackgroundBody
+          tasks={bg.tasks}
+          provider={bg.provider}
+          threadId={bg.threadId}
+          {pane}
+          runningCount={tray.runningRowCount}
+          attentionCount={tray.attentionCount}
+          {wakes}
+          {workflows}
+          now={clock.now}
+        />
+      </div>
+    {/if}
+
+    {#if showAgents}
+      <div {@attach revealSection}>
+        <ActivityRailAgentsBody {agents} {pane} now={clock.now} />
+      </div>
+    {/if}
+  </ActivityRailDetails>
 </div>
 
 <style>
@@ -364,26 +413,17 @@
     min-width: 11rem;
   }
   :global([data-activity-rail-row][data-compact] [data-activity-rail-preview]),
-  :global([data-activity-rail-row][data-compact] [data-activity-rail-label]),
-  :global([data-activity-rail-row][data-compact] [data-activity-rail-name]),
+  :global([data-activity-rail-row] [data-activity-rail-name]),
   :global([data-activity-rail-row]:not([data-density='full']) [data-activity-rail-preview]),
-  :global([data-activity-rail-row]:not([data-density='full']) [data-activity-rail-label]),
-  :global([data-activity-rail-row][data-density='minimal'] [data-activity-rail-name]) {
-    display: none;
-  }
-  :global([data-activity-rail-row]:is([data-density='minimal'], [data-compact]) [data-activity-rail-separator]) {
+  :global([data-activity-rail-row]:not([data-density='full']) [data-activity-rail-label]) {
     display: none;
   }
   :global([data-activity-rail-row]:is([data-density='minimal'], [data-compact])) {
-    column-gap: 0.25rem;
+    column-gap: 0.1875rem;
   }
   /* The densest rung: the running pulse goes (the body says what runs),
      and the row's edges close up so every segment keeps its icon and count. */
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-pulse]),
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-separator]),
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-name]),
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-preview]),
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-label]) {
+  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-pulse]) {
     display: none;
   }
   :global([data-activity-rail-row][data-density='tight']) {
@@ -392,8 +432,5 @@
   }
   :global([data-activity-rail-row][data-density='tight'] button) {
     padding-inline: 0.125rem;
-  }
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-usage]) {
-    gap: 0.125rem;
   }
 </style>

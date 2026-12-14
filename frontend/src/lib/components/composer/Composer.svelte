@@ -4,9 +4,7 @@
   import { composerAccess } from './composerAccess';
   // Send + prompt shell. The editing core (textarea, completion menus,
   // attachments, uploads, image placeholders, terminal chips) is
-  // ComposerInputSurface.svelte; everything else (model/provider picker,
-  // effort + fast-mode, runtime mode, mode cycle, branch picker, env /
-  // worktree picker) lives in the composer toolbar / below-composer bar.
+  // ComposerInputSurface.svelte. Workspace pickers live in the chat header.
   //
   // What stays here is what the surface must not decide: whether a send
   // happens and on which thread, thread materialization and empty-draft
@@ -26,7 +24,6 @@
   import ActivityRail from './ActivityRail.svelte';
   import { createActivityRailHost } from './activityRailHost.svelte';
   import { activityRailChipClasses, activityRailRowClasses } from './activityRailClasses';
-  import ComposerWorkspaceStrip from './ComposerWorkspaceStrip.svelte';
   import ComposerPendingApprovalPanel from './ComposerPendingApprovalPanel.svelte';
   import RenderBoundary from '../shared/RenderBoundary.svelte';
   import AsyncQuestionPicker from './AsyncQuestionPicker.svelte';
@@ -41,7 +38,6 @@
     verifiedThreadMachine,
   } from '../../stores/attachedBackends.svelte';
   import { DictationSession } from '../../dictation/dictationSession.svelte';
-  import DictationButton from './DictationButton.svelte';
   import ComposerDictationCaption from './ComposerDictationCaption.svelte';
   import { browserDictationEnvironment } from '../../dictation/browserDictation';
   import {
@@ -250,11 +246,8 @@
   let hasUserInputPrompt = $derived(!hasBlockingPrompt && Boolean(activeUserInput));
   let hasInteractivePrompt = $derived(hasBlockingPrompt || hasUserInputPrompt);
 
-  // ActivityRail host state: background controller, shared clock, and the
-  // ONE visibility predicate that the rail mount and the transparent
-  // height-reservation spacer render as exact complements of; the
-  // composer's measured height never changes across rail transitions.
-  // See activityRailHost.svelte.ts for the full contract.
+  // Desktop reserves one row across turn transitions. Compact screens
+  // reclaim the space while idle.
   const activityRail = createActivityRailHost(() => pane, () => hasUserInputPrompt);
   let releaseActivityRail: (() => void) | null = null;
   let railVisible = $derived(activityRail.railVisible);
@@ -1145,20 +1138,11 @@
   });
 </script>
 
-<div class="relative px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none">
+<div class="relative px-6 pb-2 compact:px-2 compact:pb-[max(0.375rem,env(safe-area-inset-bottom))] pointer-events-none">
   {#if !railVisible}
-    <!--
-      Reserve the ActivityRail's single-row height here, ABOVE the card and
-      transparent, rather than inside it: the card must look identical to
-      when a turn is running. Height-twin of ActivityRail.svelte's working
-      row: the row + chip classes shared via activityRailClasses.ts, a
-      transparent border standing in for the rail's 1px separator, and a
-      zero-width space giving the chip its line box, so the reserved height
-      matches by construction. Rendered iff the rail is not: the exact
-      complement of the mount below; see railVisible.
-    -->
-    <div aria-hidden="true" data-testid="composer-activity-reserve" class="border-b border-transparent">
-      <div class={activityRailRowClasses}>
+    <!-- The desktop spacer and working row share the same chip metrics. -->
+    <div aria-hidden="true" data-testid="composer-activity-reserve" class="border-b border-transparent compact:hidden">
+      <div class="{activityRailRowClasses} px-1">
         <span class="{activityRailChipClasses} shrink-0">{'\u200B'}</span>
       </div>
     </div>
@@ -1174,8 +1158,7 @@
     bind:this={composerRoot}
     inert={draft.moving}
     aria-busy={draft.moving}
-    class="pointer-events-auto w-full rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet overflow-hidden
-           focus-within:border-border focus-within:shadow-menu transition-[border-color,box-shadow] duration-200"
+    class="pointer-events-auto w-full bg-surface-0"
     role="region"
     aria-label="Message Composer"
     data-testid="composer-root"
@@ -1190,6 +1173,7 @@
       </RenderBoundary>
     {/if}
     {#if railVisible}
+      {#key pane.threadId}
       <ActivityRail
         {pane}
         bg={activityRail.bg}
@@ -1198,42 +1182,10 @@
         tray={activityRail.tray}
         agents={activityRail.agents}
         clock={activityRail.clock}
-        usage={activityRail.usage}
         inputRequest={hasUserInputPrompt ? activeUserInput : null}
         inputCollapsed={userInputCollapsed}
         onToggleInput={() => pane.toggleActivityRailInputCollapsed()}
       />
-    {/if}
-
-    {#if activeApproval}
-      {#key promptKey(activeApproval)}
-        <ComposerPendingApprovalPanel
-          approval={activeApproval}
-          count={blockingApprovals.length}
-          access={access.respond}
-          onResolve={resolveApproval}
-          onError={handlePromptError}
-        />
-      {/key}
-    {:else if activeUserInput && pane.threadId}
-      {#key userInputKey}
-        <ComposerPendingUserInputPanel
-          bind:this={userInputPanel}
-          request={activeUserInput}
-          access={access.respond}
-          customAnswer={userInputCustomAnswer}
-          collapsed={userInputCollapsed}
-          onScreen={isPaneOnScreen(pane.paneId)}
-          setCustomAnswerText={(value) => {
-            userInputCustomAnswer = value;
-            queueMicrotask(() => surface?.autosizeInput());
-          }}
-          onResolve={resolveUserInput}
-          onResolved={handlePromptResolved}
-          onError={handlePromptError}
-          threadId={pane.threadId}
-          workspacePath={paneWorkspacePath(pane)}
-        />
       {/key}
     {/if}
 
@@ -1257,13 +1209,65 @@
       uploadThreadId={threadIdForUpload}
       ensureUploadThreadId={ensureThreadIdForUpload}
     >
-      <!-- The phone puts the mic in the input row, in Send's column; the
-           desktop keeps it in the toolbar beside Send. One session either
-           way. -->
-      {#snippet trailing()}
-        {#if compactLayout && showDictation && dictation}
-          <DictationButton session={dictation} />
+      {#snippet leading()}
+        {#if activeApproval}
+          {#key promptKey(activeApproval)}
+            <ComposerPendingApprovalPanel
+              approval={activeApproval}
+              count={blockingApprovals.length}
+              access={access.respond}
+              onResolve={resolveApproval}
+              onError={handlePromptError}
+            />
+          {/key}
+        {:else if activeUserInput && pane.threadId}
+          {#key userInputKey}
+            <ComposerPendingUserInputPanel
+              bind:this={userInputPanel}
+              request={activeUserInput}
+              access={access.respond}
+              customAnswer={userInputCustomAnswer}
+              collapsed={userInputCollapsed}
+              onScreen={isPaneOnScreen(pane.paneId)}
+              setCustomAnswerText={(value) => {
+                userInputCustomAnswer = value;
+                queueMicrotask(() => surface?.autosizeInput());
+              }}
+              onResolve={resolveUserInput}
+              onResolved={handlePromptResolved}
+              onError={handlePromptError}
+              threadId={pane.threadId}
+              workspacePath={paneWorkspacePath(pane)}
+            />
+          {/key}
         {/if}
+      {/snippet}
+      {#snippet trailing(attachment)}
+        <ComposerToolbar
+          {attachment}
+          {pane}
+          {canSend}
+          {isTurnActive}
+          sendInFlight={isSendInFlight(pane.threadId, pane.sendInFlight)}
+          sendPending={pane.sendAwaitingConfirmation}
+          {sendAction}
+          {sendLabel}
+          sendDisabledReason={preparingSend
+            ? 'Preparing message…'
+            : shellBlockedReason
+            ? shellBlockedReason
+            : interruptPending
+            ? 'Wait for the stop or message edit to finish'
+            : grantBlockedTitle(access.send)}
+          hasCurrentPlan={Boolean(latestPlanItem)}
+          planCommentCount={hasDraftDiffReviewComments ? activeDiffReviewDraftComments.length : latestPlanDraftComments.length}
+          hideSendButton={hasInteractivePrompt}
+          dictation={showDictation ? dictation : null}
+          onSend={() => send()}
+          onSendWithoutPlanComments={(hasDraftPlanComments || hasDraftDiffReviewComments) && hasDraftContent ? () => send(false) : undefined}
+          onSendInNewThread={hasPlanImplementAction ? sendPlanToNewThread : undefined}
+          onInterrupt={interrupt}
+        />
       {/snippet}
     </ComposerInputSurface>
 
@@ -1299,31 +1303,7 @@
         Preparing worktree...
       </div>
     {/if}
-    <ComposerToolbar
-      {pane}
-      {canSend}
-      {isTurnActive}
-      sendInFlight={isSendInFlight(pane.threadId, pane.sendInFlight)}
-      sendPending={pane.sendAwaitingConfirmation}
-      {sendAction}
-      {sendLabel}
-      sendDisabledReason={preparingSend
-        ? 'Preparing message…'
-        : shellBlockedReason
-        ? shellBlockedReason
-        : interruptPending
-        ? 'Wait for the stop or message edit to finish'
-        : grantBlockedTitle(access.send)}
-      hasCurrentPlan={Boolean(latestPlanItem)}
-      planCommentCount={hasDraftDiffReviewComments ? activeDiffReviewDraftComments.length : latestPlanDraftComments.length}
-      hideSendButton={hasInteractivePrompt}
-      dictation={showDictation && !compactLayout ? dictation : null}
-      onSend={() => send()}
-      onSendWithoutPlanComments={(hasDraftPlanComments || hasDraftDiffReviewComments) && hasDraftContent ? () => send(false) : undefined}
-      onSendInNewThread={hasPlanImplementAction ? sendPlanToNewThread : undefined}
-      onInterrupt={interrupt}
-    />
-    <ComposerWorkspaceStrip {pane} />
+
   </div>
   </div>
 </div>

@@ -1,36 +1,20 @@
 <script module lang="ts">
-  type ModelPopoverComponent = typeof import('./ModelProviderPopover.svelte').default;
-  // Loaded on first open (or trigger hover/focus) so the favorites, provider
-  // submenus, effort/fast/context UI, and keyboard nav stay out of the startup
-  // bundle. Once resolved, cache the component synchronously so later opens
-  // mount at full size on frame 0 and Popover never measures an empty slot.
-  let popoverComponent = $state.raw<ModelPopoverComponent | null>(null);
-  let popoverModule: Promise<ModelPopoverComponent> | null = null;
-  function loadModelPopover(): Promise<ModelPopoverComponent> {
-    if (!popoverModule) {
-      popoverModule = import('./ModelProviderPopover.svelte').then(
-        (mod) => {
-          popoverComponent = mod.default;
-          return mod.default;
-        },
-        (err: unknown) => {
-          popoverModule = null;
-          throw err;
-        },
-      );
-    }
-    return popoverModule;
+  type Panels = typeof import('./composerPickerPanels');
+  // Cache both panels together so switching tabs never moves focus to a loader.
+  let loaded = $state.raw<Panels | null>(null);
+  let pending: Promise<Panels> | null = null;
+  function loadPanels(): Promise<Panels> {
+    return pending ??= import('./composerPickerPanels').then(
+      (panels) => (loaded = panels),
+      (err: unknown) => {
+        pending = null;
+        throw err;
+      },
+    );
   }
 </script>
 
 <script lang="ts">
-  // Combined Model, Effort, Fast Mode, and Context Window picker.
-  // Renders the fast-mode monochrome Zap indicator (when active) left of the
-  // options slot and right-clustered Model + Effort (+ non-default context)
-  // trigger. Registers both `model` (Cmd+Shift+M) and `effort` (Cmd+Shift+E)
-  // in composerPickerRegistry so both chords and `/model` / `/effort` land on
-  // the right section with full hjkl and arrow-key navigation across all rows.
-  import type { Snippet } from 'svelte';
   import { threadMachine } from '../../../stores/attachedBackends.svelte';
   import type { ThreadPane } from '../../../stores/thread.svelte';
   import type {
@@ -59,18 +43,89 @@
   import { restorePickerFocus } from '../../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../../utils/popoverOwnership';
 
+  import type { RuntimeMode } from '../../../types/models';
+  import type { CycleMode } from '../../../utils/modeCycle';
+  import {
+    attachMcpServers,
+    mcpTargetFor,
+    peekMcpServers,
+  } from '../../../stores/mcpServers.svelte';
+  import { chordHintSuffix } from '../../../stores/keybindings.svelte';
+  import { currentAgentMode } from './agentModeCycle';
+  import {
+    ACCESS_TIERS,
+    DEFAULT_ACCESS_MODE,
+    DEFAULT_ACCESS_TIER,
+    type OptionsSection,
+  } from './threadOptionsMeta';
+  import Compass from '@lucide/svelte/icons/compass';
+  import ListTodo from '@lucide/svelte/icons/list-todo';
+
   interface Props {
     pane: ThreadPane;
-    optionsSlot?: Snippet;
+    showMode?: boolean;
+    showAccess?: boolean;
+    showMcp?: boolean;
+    hasCurrentPlan?: boolean;
   }
 
-  let { pane, optionsSlot }: Props = $props();
+  let { pane, showMode = false, showAccess = false, showMcp = false, hasCurrentPlan = false }: Props = $props();
   let backend = $derived(threadMachine(pane.threadId ?? '', pane.thread?.projectId));
 
   let triggerEl: HTMLButtonElement | undefined = $state(undefined);
   let popoverInstance: { focusSectionNow: (section: ModelFocusSection) => void } | undefined = $state(undefined);
-  let open = $state(false);
+  const tabClasses = 'flex-1 rounded-[var(--radius-field)] px-1 py-1.5 compact:py-2 cursor-pointer hover:text-fg aria-pressed:bg-surface-3 aria-pressed:text-fg focus-visible:ring-2 focus-visible:ring-accent';
   let applying = $state(false);
+  let panel = $state<'model' | 'options' | null>(null);
+  let open = $derived(panel !== null);
+  let optionsInstance: { focusSection: (target: OptionsSection | 'first') => void } | undefined =
+    $state(undefined);
+  let expandedSection = $state<OptionsSection | null>(null);
+  let focusTarget = $state<OptionsSection | 'first'>('first');
+
+  let currentMode = $derived<CycleMode>(currentAgentMode(pane));
+  let modeCycleSuffix = $derived(chordHintSuffix('mode.cycle'));
+
+  let currentAccess = $derived<RuntimeMode>(
+    ((pane.thread?.runtimeMode || DEFAULT_ACCESS_MODE) as RuntimeMode),
+  );
+  let currentAccessMeta = $derived(
+    ACCESS_TIERS.find((t) => t.mode === currentAccess) ?? DEFAULT_ACCESS_TIER,
+  );
+  let accessRestricted = $derived(showAccess && currentAccess !== DEFAULT_ACCESS_MODE);
+  let accessIndicatorTone = $derived(
+    currentAccess === 'read-only' || currentAccess === 'approval-required'
+      ? 'text-warning hover:bg-warning/10'
+      : 'text-accent hover:bg-accent/10',
+  );
+
+  // Hold the MCP entity while mounted so the enabled count stays warm.
+  let scopeProvider = $derived(pane.thread?.provider ?? '');
+  let scopeThreadId = $derived(pane.threadId ?? '');
+  let scopeWorkspacePath = $derived(pane.thread?.workspacePath ?? '');
+  let mcpTarget = $derived(
+    showMcp ? mcpTargetFor(scopeProvider, scopeThreadId, scopeWorkspacePath, backend) : null,
+  );
+  let enabledMcpCount = $derived(
+    mcpTarget ? peekMcpServers(mcpTarget.key).filter((r) => !r.disabled).length : 0,
+  );
+  let mcpKey = $derived(mcpTarget?.key ?? null);
+  $effect(() => {
+    const key = mcpKey;
+    if (key === null) return;
+    const handle = attachMcpServers(key, {
+      get backend() { return backend; },
+      get provider() { return mcpTarget?.provider ?? ''; },
+      get threadId() { return mcpTarget?.threadId ?? ''; },
+      get workspacePath() { return mcpTarget?.workspacePath ?? ''; },
+    });
+    return () => handle.release();
+  });
+
+  let hasAnyOption = $derived(showMode || showAccess || showMcp || hasCurrentPlan);
+  let optionsChordSuffix = $derived(chordHintSuffix('composer.picker.options'));
+  let accessChordSuffix = $derived(chordHintSuffix('composer.picker.access'));
+
   let focusSection = $state<ModelFocusSection>('model');
 
   let activeProvider = $derived(asProviderID(pane.thread?.provider));
@@ -157,6 +212,10 @@
     return displayModelLabel(prov, pane.activeModel, catalogModel?.name);
   });
 
+  const selectionLabel = $derived(
+    [modelLabel, triggerEffortLabel, nonDefaultContextChip].filter(Boolean).join(' · '),
+  );
+
   // Eagerly load the model catalog once provider/model is known so effort
   // tiers and non-default context chips render accurately on first paint.
   $effect(() => {
@@ -165,17 +224,30 @@
   });
 
   function preloadPopover(): void {
-    void ignoreRejection(loadModelPopover(), 'best-effort');
+    void ignoreRejection(loadPanels(), 'best-effort');
   }
 
   function openSection(section: ModelFocusSection): void {
     if (!pane.thread) return;
     focusSection = section;
-    if (!open) {
-      open = true;
-    } else {
-      popoverInstance?.focusSectionNow(section);
+    panel = 'model';
+    popoverInstance?.focusSectionNow(section);
+  }
+
+  function openOptions(section: OptionsSection | null = null): void {
+    if (!pane.thread || !hasAnyOption || applying) return;
+    expandedSection = section;
+    focusTarget = section ?? 'first';
+    panel = 'options';
+    optionsInstance?.focusSection(focusTarget);
+  }
+
+  function handleStatusIndicatorClick(section: OptionsSection): void {
+    if (panel === 'options' && expandedSection === section) {
+      closeMenu();
+      return;
     }
+    openOptions(section);
   }
 
   function handleTrigger(): void {
@@ -186,14 +258,14 @@
     openSection('model');
   }
 
-  function handleFastPointerDown(e: Event): void {
+  function handleIndicatorPointerDown(e: Event): void {
     // Keep Popover's document outside-press listener from closing before click
     // when this popover is already open (mirrors the anchor exemption for triggerEl).
     if (open) e.stopPropagation();
   }
 
   function handleFastIndicatorClick(): void {
-    if (open && focusSection === 'fast') {
+    if (panel === 'model' && focusSection === 'fast') {
       closeMenu();
       return;
     }
@@ -201,39 +273,67 @@
   }
 
   function closeMenu(reason?: PopoverCloseReason): void {
-    open = false;
+    panel = null;
     restorePickerFocus(reason, { paneId: pane.paneId, triggerEl });
   }
 
   $effect(() => {
     const unregModel = registerComposerPicker(pane.paneId, 'model', {
-      isOpen: () => open && focusSection !== 'effort',
+      isOpen: () => panel === 'model' && focusSection !== 'effort',
       open: () => openSection('model'),
       close: closeMenu,
     });
     const unregEffort = registerComposerPicker(pane.paneId, 'effort', {
-      isOpen: () => open && focusSection === 'effort',
+      isOpen: () => panel === 'model' && focusSection === 'effort',
       open: () => {
         if (!pane.thread || !hasModelOptionsFooter) return;
         openSection('effort');
       },
       close: closeMenu,
     });
+    const unregOptions = registerComposerPicker(pane.paneId, 'options', {
+      isOpen: () => panel === 'options' && expandedSection !== 'access',
+      open: () => openOptions(null),
+      close: closeMenu,
+    });
+    const unregAccess = registerComposerPicker(pane.paneId, 'access', {
+      isOpen: () => panel === 'options' && expandedSection === 'access',
+      open: () => {
+        if (!showAccess) return;
+        openOptions('access');
+      },
+      close: closeMenu,
+    });
     return () => {
+      unregOptions();
+      unregAccess();
       unregModel();
       unregEffort();
     };
   });
 </script>
 
-<div class="flex shrink-0 items-center [&:not(:empty)]:-mr-0.5" data-testid="composer-icon-cluster">
+<ModelProviderTrigger
+  bind:buttonEl={triggerEl}
+  {open}
+  disabled={!pane.thread || applying}
+  provider={pane.thread?.provider ?? ''}
+  {modelLabel}
+  effortLabel={triggerEffortLabel}
+  contextChip={nonDefaultContextChip}
+  titleDetail={fastModeContradiction}
+  onClick={handleTrigger}
+  onPreload={preloadPopover}
+/>
+
+<div class="flex shrink-0 items-center" data-testid="composer-icon-cluster">
   {#if currentFast}
     <button
       type="button"
       onpointerenter={preloadPopover}
       onfocus={preloadPopover}
-      onpointerdown={handleFastPointerDown}
-      onmousedown={handleFastPointerDown}
+      onpointerdown={handleIndicatorPointerDown}
+      onmousedown={handleIndicatorPointerDown}
       onclick={handleFastIndicatorClick}
       disabled={!pane.thread || applying}
       aria-label={fastModeContradicted ? `${fastModeLabel} mode (off by provider)` : `${fastModeLabel} mode active`}
@@ -255,45 +355,111 @@
       </span>
     </button>
   {/if}
-  {@render optionsSlot?.()}
+  {#if hasAnyOption}
+    <div class="flex shrink-0 items-center" data-testid="composer-options-cluster">
+      {#if hasCurrentPlan}
+        <button
+          type="button"
+          onclick={() => pane.togglePlanSidebar()}
+          data-testid="composer-plan-sidebar-toggle"
+          aria-label="Toggle Plan Sidebar"
+          aria-pressed={pane.showPlanSidebar ? 'true' : 'false'}
+          title="Toggle Plan Sidebar"
+          class={[
+            'inline-flex h-7 w-6 compact:h-9 compact:w-7 shrink-0 items-center justify-center rounded-[var(--radius-field)]',
+            'transition-colors cursor-pointer',
+            pane.showPlanSidebar
+              ? 'bg-surface-2/60 text-fg ring-1 ring-inset ring-border-subtle'
+              : 'text-fg-muted hover:text-fg hover:bg-surface-2/30',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+          ].join(' ')}
+        >
+          <Icon icon={ListTodo} size={13} strokeWidth={1.75} class="opacity-85" />
+        </button>
+      {/if}
+
+      {#if showMode && currentMode === 'plan'}
+        <button
+          type="button"
+          onpointerenter={preloadPopover}
+          onpointerdown={handleIndicatorPointerDown}
+          onmousedown={handleIndicatorPointerDown}
+          onclick={() => handleStatusIndicatorClick('mode')}
+          disabled={!pane.thread}
+          aria-label="Agent mode: Plan"
+          title={`Plan mode${modeCycleSuffix}`}
+          data-testid="composer-mode-indicator"
+          data-mode="plan"
+          class="inline-flex h-7 w-6 compact:h-9 compact:w-7 shrink-0 items-center justify-center rounded-[var(--radius-field)] text-accent transition-colors cursor-pointer hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 disabled:cursor-not-allowed"
+        >
+          <Icon icon={Compass} size={13} strokeWidth={1.85} />
+        </button>
+      {/if}
+
+      {#if accessRestricted}
+        <button
+          type="button"
+          onpointerenter={preloadPopover}
+          onpointerdown={handleIndicatorPointerDown}
+          onmousedown={handleIndicatorPointerDown}
+          onclick={() => handleStatusIndicatorClick('access')}
+          disabled={!pane.thread}
+          aria-label={`Runtime Access Mode: ${currentAccessMeta.label}`}
+          title={`${currentAccessMeta.label}: ${currentAccessMeta.description}${accessChordSuffix}`}
+          data-testid="composer-access-indicator"
+          data-mode={currentAccess}
+          class="inline-flex h-7 w-6 compact:h-9 compact:w-7 shrink-0 items-center justify-center rounded-[var(--radius-field)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 disabled:cursor-not-allowed {accessIndicatorTone}"
+        >
+          <Icon icon={currentAccessMeta.icon} size={13} strokeWidth={1.85} />
+        </button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
-<ModelProviderTrigger
-  bind:buttonEl={triggerEl}
-  {open}
-  disabled={!pane.thread || applying}
-  provider={pane.thread?.provider ?? ''}
-  {modelLabel}
-  effortLabel={triggerEffortLabel}
-  contextChip={nonDefaultContextChip}
-  titleDetail={fastModeContradiction}
-  onClick={handleTrigger}
-  onPreload={preloadPopover}
-/>
-
-{#snippet renderPopover(PopoverContent: ModelPopoverComponent)}
-  <PopoverContent
-    bind:this={popoverInstance}
-    {pane}
-    {backend}
-    {activeProvider}
-    {currentEffort}
-    {currentFast}
-    {contextOptions}
-    {availableEfforts}
-    {showEffortSelection}
-    {showFastControl}
-    {showContextSelection}
-    {hasModelOptionsFooter}
-    {effectiveContextTokens}
-    {fastModeSectionLabel}
-    {fastModeContradicted}
-    {fastModeTitle}
-    {focusSection}
-    {applying}
-    onApplyingChange={(next) => (applying = next)}
-    onClose={closeMenu}
-  />
+{#snippet renderPanels(panels: Panels)}
+  {#if panel === 'options' && hasAnyOption}
+    <panels.OptionsPanel
+      bind:this={optionsInstance}
+      {pane}
+      {showMode}
+      {showAccess}
+      {showMcp}
+      {hasCurrentPlan}
+      {currentMode}
+      {currentAccess}
+      {currentAccessMeta}
+      {enabledMcpCount}
+      {expandedSection}
+      {focusTarget}
+      onExpandedChange={(next) => (expandedSection = next)}
+      onClose={closeMenu}
+    />
+  {:else}
+    <panels.ModelPanel
+      bind:this={popoverInstance}
+      {pane}
+      {backend}
+      selection={selectionLabel}
+      {activeProvider}
+      {currentEffort}
+      {currentFast}
+      {contextOptions}
+      {availableEfforts}
+      {showEffortSelection}
+      {showFastControl}
+      {showContextSelection}
+      {hasModelOptionsFooter}
+      {effectiveContextTokens}
+      {fastModeSectionLabel}
+      {fastModeContradicted}
+      {fastModeTitle}
+      {focusSection}
+      {applying}
+      onApplyingChange={(next) => (applying = next)}
+      onClose={closeMenu}
+    />
+  {/if}
 {/snippet}
 
 <Popover
@@ -303,22 +469,39 @@
   placement="top-end"
   role="none"
 >
-  {#if popoverComponent}
-    {@render renderPopover(popoverComponent)}
-  {:else}
-    {#await loadModelPopover()}
-      <div class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[270px] px-3 py-2 text-xs text-fg-muted">
-        Loading models…
+  <div class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[270px] max-w-[min(22rem,calc(100vw-1rem))] overflow-hidden">
+    {#if hasAnyOption}
+      <div class="flex gap-1 rounded-[var(--radius-field)] bg-surface-2/40 m-1 p-0.5 text-xs text-fg-muted">
+        <button
+          type="button"
+          aria-pressed={panel === 'model'}
+          data-testid="composer-model-tab"
+          class={tabClasses}
+          onclick={() => openSection('model')}
+        >Model &amp; effort</button>
+        <button
+          type="button"
+          aria-pressed={panel === 'options'}
+          title={`Thread options${optionsChordSuffix}`}
+          data-testid="composer-options-trigger"
+          class={tabClasses}
+          disabled={applying}
+          onclick={() => openOptions()}
+        >Thread options</button>
       </div>
-    {:then PopoverContent}
-      {@render renderPopover(PopoverContent)}
-    {:catch err}
-      <div
-        class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[270px] px-3 py-2 text-xs text-error"
-        data-testid="composer-model-error"
-      >
-        Failed to load model picker: {errString(err)}
-      </div>
-    {/await}
-  {/if}
+    {/if}
+    {#if loaded}
+      {@render renderPanels(loaded)}
+    {:else}
+      {#await loadPanels()}
+        <div class="px-3 py-2 text-xs text-fg-muted">Loading…</div>
+      {:then panels}
+        {@render renderPanels(panels)}
+      {:catch err}
+        <div class="px-3 py-2 text-xs text-error" role="alert">
+          Failed to load composer settings: {errString(err)}
+        </div>
+      {/await}
+    {/if}
+  </div>
 </Popover>
