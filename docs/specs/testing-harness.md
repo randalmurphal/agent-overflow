@@ -411,7 +411,11 @@ skip outside the namespace.
 
 For a deliberate test between two computers on the same private IPv4
 subnet, use clean checkouts of the same commit. Choose the two addresses
-on those computers. No discovery or saved pairing is needed.
+on those computers. No discovery or saved pairing is needed. On a cold
+viewer, first run `make physical-peer-build PEER_OUTPUT=/path/to/temp/peer.test`
+in a private temporary directory to warm the build cache. Remove the
+binary afterwards. Use an interactive terminal (PTY) on the owner so it
+can read the comparison number and completion signal.
 
 1. On the owner run `scripts/physical-peer.sh serve OWNER_IP VIEWER_IP`.
 2. On the viewer run `scripts/physical-peer.sh join VIEWER_IP OWNER_IP:PORT`
