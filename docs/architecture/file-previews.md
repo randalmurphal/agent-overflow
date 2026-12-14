@@ -46,9 +46,12 @@ using the paired computer's pin for that address. The transport accepts only
 the selected preview port. The native tab receives a separate single-use
 ticket for a loopback gateway. It displays the loopback address. The gateway
 keeps the remote grant and server cookies in memory, forwards WebSocket
-upgrades and preserves the owner's content security policy. Duplicated tabs
-share the gateway until the last tab leaves. Removing the pairing ends
-access. No certificate is installed and DNS URLs use ordinary browser trust.
+upgrades and preserves the owner's content security policy. Server cookies
+travel with requests. Scripts cannot read or change them through `document.cookie`.
+Apps that read a CSRF token from a cookie need another way to pass it.
+Duplicated tabs share the gateway until the last tab leaves. Removing the
+pairing ends access. No certificate is installed and DNS URLs use ordinary
+browser trust.
 
 An external browser on a phone or another computer still needs browser
 trust for the address it opens. Tailnet HTTPS works without installing a

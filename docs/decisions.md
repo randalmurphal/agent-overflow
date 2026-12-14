@@ -878,9 +878,14 @@ and anti-changes that live only here:
   preview opens independently of the agent's browser state. Focused
   desktop threads may automatically open generated HTML and shared dev
   servers. Other websites require a click. Phones always wait for a tap.
-  Clipboard file paste for Teams
+  See [Embedded browser](specs/embedded-browser.md).
+- Agent offers for files and dev servers restrict network requests to the
+  preview origin, even when opened with the preview button. Following a link
+  directly allows the page to load external dependencies and contact
+  services reachable from the viewing computer.
+- Clipboard file paste for Teams
   is impossible (Teams refuses every pasted file object); the toolbar button
-  is "Show in folder". `docs/specs/embedded-browser.md`.
+  is "Show in folder".
 - A browser page fills the pane at 1:1 and reflows with it, like a tab in
   any browser. A fixed page size is an explicit `browser_viewport set`,
   never a default the pane scales down.

@@ -115,6 +115,8 @@ jobs:
       - run: make go-build
       - name: Compile the provider smoke tests
         run: make provider-smoke-compile
+      - name: Compile the manual two-computer test
+        run: make physical-peer-build PEER_OUTPUT=/dev/null
       - run: make bindings-check
       - uses: ./.github/actions/cache-save
 

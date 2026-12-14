@@ -57,7 +57,7 @@ func displayAddress(raw string) string {
 }
 
 // Both page-based WebKit hooks and frame-based CDP hooks consult this
-// before following a document redirect. The preview grant's CSP covers
+// before following a document redirect. An offered preview's CSP covers
 // scripts and subresources, including requests that never navigate.
 func (m *Manager) pageNavigationAllowed(p *managedPage, raw string) bool {
 	if origin := p.previewOrigin.Load(); origin != nil {

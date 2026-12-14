@@ -213,7 +213,9 @@ func TestNativeEngineRealCarriedPreview(t *testing.T) {
 		http.Redirect(w, r, "/report", http.StatusFound)
 	})
 	mux.HandleFunc("/report", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `<!doctype html><body onload="fetch('/ready')"><iframe src="%s"></iframe><iframe src="/asset"></iframe></body>`, other.URL)
+		if _, err := fmt.Fprintf(w, `<!doctype html><body onload="fetch('/ready')"><iframe src="%s"></iframe><iframe src="/asset"></iframe></body>`, other.URL); err != nil {
+			t.Errorf("write preview page: %v", err)
+		}
 	})
 	mux.HandleFunc("/asset", func(w http.ResponseWriter, r *http.Request) {
 		sibling.Store(true)
