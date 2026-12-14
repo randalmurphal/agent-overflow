@@ -109,7 +109,9 @@ function expectNothingPastTheHeader(header: HTMLElement): void {
 
 it.each([1200, 1000, 900])('shows the whole project name and truncates the title at %ipx', async (width) => {
   const { header, crumb, title } = await mountHeader(width);
-  expect(Array.from(header.querySelectorAll('span[aria-hidden="true"]')).filter(el => el.textContent === '/')).toHaveLength(2);
+  const separators = Array.from(header.querySelectorAll('span[aria-hidden="true"]')).filter(el => el.textContent === '/');
+  expect(separators).toHaveLength(2);
+  expect(getComputedStyle(separators[1]).fontSize).toBe(getComputedStyle(separators[0]).fontSize);
   const label = crumb.querySelector('span')!;
   expect(label.textContent).toBe(PROJECT);
   expect(label.scrollWidth, 'the crumb is not truncated').toBeLessThanOrEqual(label.clientWidth);
