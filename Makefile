@@ -589,6 +589,12 @@ test-race: netns-tool gocache-trim-tool
 	$(call go-prefetch,$(GO_PACKAGE_ROOTS)); \
 	"$(NETNS)" go test -race -timeout 1800s $(RACE_FLAGS) $$packages
 
+.PHONY: physical-peer-build
+# Compile only. The manual launcher supplies a disposable output path.
+physical-peer-build:
+	@test -n "$(PEER_OUTPUT)" || { echo "Use scripts/physical-peer.sh" >&2; exit 2; }
+	go test -c -tags physicalpeer -o "$(PEER_OUTPUT)" ./internal/app
+
 # provider-smoke is the real-provider gate: it drives one trivial workflow
 # through the REAL `claude` and `codex` binaries (default PATH resolution — no
 # binary-path override) and asserts schema acceptance, envelope round-trip, and

@@ -407,6 +407,29 @@ Paired instances therefore reach each other over loopback, and specs that
 need an off-host peer (`nonLoopbackIPv4` in `e2e/tests/offhost-helpers.ts`)
 skip outside the namespace.
 
+### Manual physical peer check
+
+For a deliberate test between two computers on the same private IPv4
+subnet, use clean checkouts of the same commit. Choose the two addresses
+on those computers. No discovery or saved pairing is needed.
+
+1. On the owner run `scripts/physical-peer.sh serve OWNER_IP VIEWER_IP`.
+2. On the viewer run `scripts/physical-peer.sh join VIEWER_IP OWNER_IP:PORT`
+   with the address printed by the owner. Check the commit printed on both.
+3. Relay the viewer's comparison number over the existing trusted channel
+   and enter it on the owner. The owner checks it against its own pairing
+   window before activating the session.
+4. Wait for the viewer to pass, then enter `done` on the owner. Any other
+   input aborts. Both commands must succeed.
+
+The launcher builds a separate `physicalpeer` test binary. Each run uses
+temporary state and expires after four minutes. The owner's app and preview
+listeners bind to the selected address and accept only the chosen viewer.
+The viewer checks a transferred thread ID through a paired WebSocket call
+and fetches an offered HTML file, its sibling script and a dev server
+response over certificate-pinned HTTPS. This checks the backend path.
+Native browser rendering and OS trust require separate checks.
+
 ## 4. Frontend bridge: seeing without screenshots
 
 `/bootstrap.json` gains `"harness": true` in harness/soak modes. When

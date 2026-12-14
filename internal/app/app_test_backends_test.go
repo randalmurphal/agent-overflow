@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net"
 	"path"
 	"slices"
 	"strconv"
@@ -37,6 +38,7 @@ import (
 type pairingFixture struct {
 	t     *testing.T
 	bound func() (time.Duration, error)
+	dial  func(context.Context, string, string) (net.Conn, error)
 }
 
 // testPairing is the fixture every test uses: the run's time left.
@@ -102,7 +104,7 @@ func (f pairingFixture) nearby(endpoint, label, platform string) (pairbootstrap.
 	if err != nil {
 		return pairbootstrap.Invitation{}, "", err
 	}
-	hc, err := pairbootstrap.NewHTTPClient(nil, bound)
+	hc, err := pairbootstrap.NewHTTPClient(f.dial, bound)
 	if err != nil {
 		return pairbootstrap.Invitation{}, "", err
 	}

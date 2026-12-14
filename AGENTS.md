@@ -108,7 +108,7 @@ file before finishing. For frontend changes, run
 `cd frontend && pnpm run check`, `cd frontend && pnpm run build`, and the
 relevant Vitest tests.
 
-Tests run only inside the isolated network namespace
+Run automated tests only inside the isolated network namespace
 ([network isolation](docs/specs/testing-harness.md#isolation-network-temp-directory-and-priority)); a
 bare `go test` or `pnpm test` runs on the host network. Narrow Go runs with
 `make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS='-run TestY'`; run
@@ -116,6 +116,10 @@ targeted Vitest as `../bin/ao-netns pnpm exec vitest run <file>` from
 `frontend/` after `make netns-tool`. Changes to shared bindings, transport or build settings
 may require checks on both sides. Documentation-only changes need checks of
 the affected claims, links and references, not application builds or tests.
+
+Use the [physical peer check](docs/specs/testing-harness.md#manual-physical-peer-check)
+only for an explicit two-computer test on the selected pair. Never add it to
+automated runs or use it as a fallback for a skipped or failed test.
 
 Behavior the Playwright suite covers is validated by that suite, not by unit
 tests alone: transport reconnect and recovery, timeline scroll and windowing,
