@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -239,7 +240,15 @@ func TestNativeEngineRealCarriedPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pinned := deviceclient.NewPinnedTransport(material.Fingerprint)
+	// Only AO's dialer can resolve the peer. Handing the address directly
+	// to WebKit leaves the tab blank on hosts without system MagicDNS.
+	target = strings.Replace(target, "127.0.0.1", "peer.invalid", 1)
+	pinned := deviceclient.NewPinnedTransport(material.Fingerprint, deviceclient.WithDialContext(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != fmt.Sprintf("peer.invalid:%d", port) {
+			return nil, fmt.Errorf("unexpected preview dial: %s", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", port))
+	}))
 	defer pinned.CloseIdleConnections()
 	computer := entityid.New()
 	var opened atomic.Bool
@@ -261,16 +270,17 @@ func TestNativeEngineRealCarriedPreview(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if _, err := m.NewCompanionPage(ctx, m.Bind(caller), target); err != nil {
+	page, err := m.NewCompanionPage(ctx, m.Bind(caller), target)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !opened.Load() || !strings.HasPrefix(page.URL, "http://127.0.0.1:") {
+		t.Fatal("the native viewer did not use AO's route to the peer")
 	}
 	select {
 	case <-loaded:
 	case <-ctx.Done():
 		t.Fatal("preview never finished loading")
-	}
-	if !opened.Load() {
-		t.Fatal("the pinned gateway was bypassed")
 	}
 	if escaped.Load() || !sibling.Load() {
 		t.Fatalf("other origin loaded = %v, sibling loaded = %v", escaped.Load(), sibling.Load())

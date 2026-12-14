@@ -3,7 +3,6 @@ package browser
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"net/url"
 	"strings"
 
@@ -70,9 +69,34 @@ func (m *Manager) pageNavigationAllowed(p *managedPage, raw string) bool {
 	return m.navigationAllowed(p.access, raw)
 }
 
-// ViewerPreviewOpener resolves an IP-addressed gateway with the paired
-// computer's certificate. DNS gateways use the engine's ordinary HTTPS trust.
+// ViewerPreviewOpener exchanges a ticket through the paired computer's
+// route and returns a local address the native engine can reach.
 type ViewerPreviewOpener func(context.Context, string, *url.URL) (*url.URL, func(), error)
+
+// prepareViewerPreview acquires a relay for a new tab or a navigation.
+// The caller releases it when the tab finishes opening or the page leaves.
+func (m *Manager) prepareViewerPreview(ctx context.Context, tb *threadBrowser, u *url.URL) (*url.URL, func(), error) {
+	computer := tb.id.viewerComputer()
+	if m.openViewerPreview == nil || computer == "" {
+		return nil, nil, errors.New("browser: reconnect to the paired computer")
+	}
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	local, closePreview, err := m.openViewerPreview(ctx, computer, u)
+	if err != nil {
+		return nil, nil, err
+	}
+	release := m.holdViewerOrigin(tb, local, closePreview)
+	if release == nil {
+		closePreview()
+		return nil, nil, errors.New("browser: expected a local preview address")
+	}
+	return local, release, nil
+}
+
+func isViewerPreview(u *url.URL) bool {
+	return u.Scheme == "https" && u.Query().Has("ao_preview")
+}
 
 // The page lock orders replacement. The driver lifetime also ends the relay
 // on close, eviction or engine failure, even without another navigation.
@@ -81,27 +105,29 @@ func (m *Manager) viewerNavigation(ctx context.Context, p *managedPage, raw stri
 	if err != nil {
 		return "", errors.New("browser: invalid preview address")
 	}
-	ticketed := u.Query().Has("ao_preview")
-	if origin := p.previewOrigin.Load(); !ticketed && origin != nil && u.Scheme == origin.Scheme && u.Host == origin.Host {
+	if origin := p.previewOrigin.Load(); origin != nil && u.Scheme == origin.Scheme && u.Host == origin.Host {
 		return raw, nil
 	}
-	var closePreview func()
-	if _, err := netip.ParseAddr(u.Hostname()); ticketed && u.Scheme == "https" && err == nil {
-		computer := p.access.ThreadID.viewerComputer()
-		if m.openViewerPreview == nil || computer == "" {
-			return "", errors.New("browser: reconnect to the paired computer")
-		}
-		u, closePreview, err = m.openViewerPreview(ctx, computer, u)
+	var release func()
+	if isViewerPreview(u) {
+		u, release, err = m.prepareViewerPreview(ctx, p.owner, u)
 		if err != nil {
 			return "", err
 		}
+	} else {
+		release = m.holdViewerOrigin(p.owner, u, nil)
 	}
-	stop := m.holdViewerOrigin(p, u, closePreview)
 	if p.stopPreview != nil {
 		p.stopPreview()
+		p.stopPreview = nil
 	}
-	p.stopPreview = stop
-	if ticketed || stop != nil {
+	if release != nil {
+		cancel := context.AfterFunc(p.ctx, release)
+		p.stopPreview = func() {
+			if cancel() {
+				release()
+			}
+		}
 		p.previewOrigin.Store(u.ResolveReference(&url.URL{Path: "/"}))
 	} else {
 		p.previewOrigin.Store(nil)
@@ -116,11 +142,11 @@ type viewerOrigin struct {
 	close func()
 }
 
-func (m *Manager) holdViewerOrigin(p *managedPage, u *url.URL, closePreview func()) func() {
+func (m *Manager) holdViewerOrigin(tb *threadBrowser, u *url.URL, closePreview func()) func() {
 	if u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
 		return nil
 	}
-	tb, host := p.owner, u.Host
+	host := u.Host
 	m.mu.Lock()
 	if closePreview != nil {
 		if tb.viewerOrigins == nil {
@@ -135,7 +161,7 @@ func (m *Manager) holdViewerOrigin(p *managedPage, u *url.URL, closePreview func
 	}
 	origin.tabs++
 	m.mu.Unlock()
-	release := func() {
+	return func() {
 		m.mu.Lock()
 		origin.tabs--
 		last := origin.tabs == 0
@@ -145,12 +171,6 @@ func (m *Manager) holdViewerOrigin(p *managedPage, u *url.URL, closePreview func
 		m.mu.Unlock()
 		if last {
 			origin.close()
-		}
-	}
-	cancel := context.AfterFunc(p.ctx, release)
-	return func() {
-		if cancel() {
-			release()
 		}
 	}
 }

@@ -12,17 +12,17 @@ import (
 	"strings"
 )
 
-// OpenViewerPreview exchanges the owner's one-use ticket over pinned TLS.
+// OpenViewerPreview exchanges the owner's one-use ticket over the paired TLS route.
 // The native engine receives a fresh loopback ticket. Neither the owner's
 // cookie nor its certificate enters the engine's cookie jar or trust store.
-func OpenViewerPreview(ctx context.Context, target *url.URL, pinned http.RoundTripper, live func() bool) (*url.URL, func(), error) {
-	if pinned == nil || live == nil || !live() || target.Scheme != "https" || target.User != nil || target.Port() == "" || target.Query().Get(previewTicketParam) == "" {
+func OpenViewerPreview(ctx context.Context, target *url.URL, route http.RoundTripper, live func() bool) (*url.URL, func(), error) {
+	if route == nil || live == nil || !live() || target.Scheme != "https" || target.User != nil || target.Port() == "" || target.Query().Get(previewTicketParam) == "" {
 		return nil, nil, errors.New("invalid paired preview")
 	}
 	req := (&http.Request{Method: http.MethodGet, URL: target, Header: make(http.Header)}).WithContext(ctx)
 	// A raw RoundTrip never follows redirects. Only the grant from the
 	// selected port's gateway can authorize the local preview.
-	res, err := pinned.RoundTrip(req)
+	res, err := route.RoundTrip(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect to paired preview: %w", err)
 	}
@@ -47,7 +47,7 @@ func OpenViewerPreview(ctx context.Context, target *url.URL, pinned http.RoundTr
 	host := target.Host
 	rewriteLocation := previewRewriteLocation(host)
 	proxy := &httputil.ReverseProxy{
-		Transport: pinned,
+		Transport: route,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme = "https"
 			p.Out.URL.Host = host

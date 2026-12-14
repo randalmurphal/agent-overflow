@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"agent-overflow/internal/browser/turnorder"
@@ -146,6 +147,18 @@ func (m *Manager) NewCompanionPage(ctx context.Context, access Access, address s
 		return PageInfo{}, err
 	}
 	defer turn.Release()
+	// Exchange a remote ticket before publishing a creating tab. A failed
+	// connection then reaches the caller without opening an empty pane.
+	if access.ThreadID().IsViewer() {
+		if u, err := url.Parse(strings.TrimSpace(address)); err == nil && isViewerPreview(u) {
+			local, release, err := m.prepareViewerPreview(ctx, access.tb, u)
+			if err != nil {
+				return PageInfo{}, err
+			}
+			defer release()
+			address = local.String()
+		}
+	}
 	info, err := m.openUserTab(ctx, access, turn, address, "", -1, nil)
 	if errors.Is(err, errSelectionPassed) || errors.Is(err, errTabReplaced) {
 		// Nothing to report: the pane detached, or the new tab was closed or

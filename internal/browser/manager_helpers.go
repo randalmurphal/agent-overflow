@@ -333,6 +333,14 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 	if access.ThreadID.IsViewer() {
 		return "", nil, errFileOutsideWorkspace
 	}
+	path = strings.TrimSpace(path)
+	if !filepath.IsAbs(path) {
+		if access.Workspace == "" {
+			return "", nil, errFileOutsideWorkspace
+		}
+		// Keep ".." until canonicalPath has followed any preceding link.
+		path = access.Workspace + string(filepath.Separator) + path
+	}
 	var resolved string
 	var download os.FileInfo
 	var err error
@@ -343,7 +351,7 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 	} else {
 		// A path whose links cannot be followed has no place to check
 		// against the roots, and is refused as one outside them.
-		if resolved, err = canonicalPath(strings.TrimSpace(path)); err != nil {
+		if resolved, err = canonicalPath(path); err != nil {
 			return "", nil, errFileOutsideWorkspace
 		}
 		if download, err = m.fileGrant(access, resolved); err != nil {
