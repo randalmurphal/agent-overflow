@@ -1,4 +1,7 @@
 import { join } from 'node:path';
+import type { Page, WebSocketRoute } from '@playwright/test';
+import type { BuildBoxPair } from './build-box-helpers.js';
+import { nonLoopbackIPv4 } from './offhost-helpers.js';
 import { setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { sessionConfigs } from './workflows-helpers.js';
@@ -195,13 +198,7 @@ test('browser settings toggle and clear through the real SPA and backend', async
   await expect(page.getByText('Browser site data cleared')).toBeVisible();
 });
 
-test('a focused carried thread opens a generated page in a private local viewer', async ({ pairedHarness, page }) => {
-  const { home, remote } = pairedHarness;
-  const connections: import('@playwright/test').WebSocketRoute[] = [];
-  await page.routeWebSocket(/\/ws\/backend\//, socket => {
-    connections.push(socket);
-    socket.connectToServer();
-  });
+async function offerCarriedPage({ home, remote }: BuildBoxPair, page: Page): Promise<string> {
   const { projects: [project] } = await remote.rpc<SeedResult>('HarnessSeed', {
     projects: [{
       name: 'carried-pages',
@@ -215,23 +212,47 @@ test('a focused carried thread opens a generated page in a private local viewer'
   });
   const threadId = project.threadIds[0];
   const show = { call: { server: browserServer, tool: 'browser_pane', args: { action: 'visibility', visible: true } } };
+  await setScenario(remote, project.path, threadToolsScenario({
+    name: 'show-remote-page', provider: 'claude',
+    turns: [{ steps: [
+      { call: { server: browserServer, tool: 'browser_open', args: { path: join(project.path, '.evidence/app.html') } } },
+      show,
+    ], text: 'Preview offered.' },
+    { steps: [show], text: 'Shown again.' },
+    { steps: [show], text: 'Website offered.' },
+    { steps: [show], text: 'Background offer.' }],
+  }));
+  await home.open(page);
+  await page.getByTestId('thread-row-title').filter({ hasText: 'Carried browser' }).click();
+  await expect(page.getByTestId('browser-companion-toggle')).toBeVisible();
+  await page.bringToFront();
+  await remote.send(threadId, 'show the app');
+  return threadId;
+}
+
+test('an unavailable preview address leaves the offer accessible without opening an empty pane', async ({ pairedHarness, page }) => {
+  const { remote } = pairedHarness;
+  await remote.rpc('SetNetworkSettings', { bindAll: false });
+  const threadId = await offerCarriedPage(pairedHarness, page);
+  await expect(page.getByTestId('toast-message').filter({ hasText: /no preview address is available/i })).toBeVisible();
+  const button = page.getByTestId('open-browser-preview');
+  await expect(button).toHaveAccessibleName('Open preview');
+  await expect(page.getByTestId('browser-pane')).toHaveCount(0);
+  await remote.rpc('BrowserCompanionDo', threadId, { kind: 'hide' });
+  await expect(button).toHaveCount(0);
+});
+
+test('a focused carried thread opens a generated page in a private local viewer', async ({ pairedHarness, page }) => {
+  test.skip(nonLoopbackIPv4() === null, 'requires an isolated LAN to serve the preview');
+  const { home, remote } = pairedHarness;
+  const connections: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/ws\/backend\//, socket => {
+    connections.push(socket);
+    socket.connectToServer();
+  });
   await remote.rpc('SetNetworkSettings', { bindAll: true });
   try {
-    await setScenario(remote, project.path, threadToolsScenario({
-      name: 'show-remote-page', provider: 'claude',
-      turns: [{ steps: [
-        { call: { server: browserServer, tool: 'browser_open', args: { path: join(project.path, '.evidence/app.html') } } },
-        show,
-      ], text: 'Preview offered.' },
-      { steps: [show], text: 'Shown again.' },
-      { steps: [show], text: 'Website offered.' },
-      { steps: [show], text: 'Background offer.' }],
-    }));
-    await home.open(page);
-    await page.getByTestId('thread-row-title').filter({ hasText: 'Carried browser' }).click();
-    await expect(page.getByTestId('browser-companion-toggle')).toBeVisible();
-    await page.bringToFront();
-    await remote.send(threadId, 'show the app');
+    const threadId = await offerCarriedPage(pairedHarness, page);
     const pane = page.getByTestId('browser-pane');
     await expect(pane).toBeVisible({ timeout: 15_000 });
     await expect(pane.getByTestId('browser-tab')).toHaveAttribute('data-tab-state', 'ready');
