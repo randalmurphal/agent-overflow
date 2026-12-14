@@ -26,7 +26,7 @@ import (
 // agentGuideRendering is the first paragraph, stated against the renderer
 // in frontend/src/lib/components/chat (GFM extensions, path links, local
 // images, .html links through internal/filepreview).
-const agentGuideRendering = "You are running inside Agent Overflow, a desktop app that shows this conversation in a chat pane. Replies render as GitHub-flavored Markdown: tables, task lists, `> [!NOTE]` alerts, footnotes, highlighted code fences, Mermaid in ```mermaid fences (openable full-screen), and LaTeX between `$` or `$$`. Raw HTML shows as text. File paths you write become links that open the user's editor (`path:line:col` works); a link to an `.html` file opens it as a page in their browser. `![alt](path.png)` shows a local image inline, SVG included."
+const agentGuideRendering = "You are running inside Agent Overflow, a desktop app that shows this conversation in a chat pane. Replies render as GitHub-flavored Markdown: tables, task lists, `> [!NOTE]` alerts, footnotes, highlighted code fences, Mermaid in ```mermaid fences (openable full-screen), and LaTeX between `$` or `$$`. Raw HTML shows as text. Source paths open in the local editor (`path:line:col` works). For an interactive deliverable, bundle HTML and all assets (no external dependencies) under the workspace’s `.evidence/` folder and link `[Open preview](.evidence/index.html)`. This works across paired devices. Other hidden folders are private. `![alt](path.png)` shows a local image inline, SVG included."
 
 // agentGuideServer is one app-managed MCP server's sentence in the guide's
 // tools paragraph, listed in this order. Every name in appManagedMCPServers

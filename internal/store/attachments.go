@@ -144,6 +144,20 @@ func (s *Store) GetAttachment(id string) (Attachment, bool, error) {
 	return a, true, nil
 }
 
+// ThreadImageID finds a named image among a thread's own attachments.
+// A transferred screenshot keeps its generated name across ID remapping.
+func (s *Store) ThreadImageID(threadID, name string) (string, error) {
+	var id string
+	err := s.reader().QueryRow(`SELECT a.id FROM attachment_owners o
+ JOIN attachments a ON a.id=o.attachment_id
+ WHERE o.thread_id=? AND a.kind=? AND a.filename=?
+ ORDER BY a.created_at,a.id LIMIT 1`, threadID, AttachmentKindImage, name).Scan(&id)
+	if err != nil {
+		return "", fmt.Errorf("resolve thread image: %w", err)
+	}
+	return id, nil
+}
+
 // listAttachmentsSQL selects every attachment a thread owns in creation order.
 const listAttachmentsSQL = `SELECT ` + attachmentColumns + ` FROM attachments WHERE id IN (SELECT attachment_id FROM attachment_owners WHERE thread_id = ?) ORDER BY created_at ASC, id ASC`
 

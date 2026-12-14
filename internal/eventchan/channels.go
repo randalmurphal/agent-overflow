@@ -178,6 +178,7 @@ const (
 // connection with the BrowserHostReport RPC. Payload shape:
 // internal/webview2host.Directive.
 const (
+	BrowserPreview        Channel = "browser:preview"
 	BrowserCompanionState Channel = "browser:companion-state"
 	BrowserHost           Channel = "browser:host"
 )

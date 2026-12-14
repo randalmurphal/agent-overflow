@@ -1,6 +1,17 @@
 package entityid
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestCopiedThreadID(t *testing.T) {
+	operation := "321867e1-9a54-434e-8faa-37632b0d83a1"
+	copyID := CopiedThread(operation)
+	if copyID != "15b2bd98-31ad-5c1e-935d-de6d4adae656" || Valid(copyID) || !ValidThread(copyID) || !ValidThread(operation) || ValidThread(strings.ToUpper(copyID)) {
+		t.Fatalf("invalid thread or request identity for copy %q", copyID)
+	}
+}
 
 func TestNewMintsCanonicalRandomUUIDs(t *testing.T) {
 	seen := make(map[string]struct{}, 64)
@@ -44,8 +55,8 @@ func TestValidRejectsAnythingButACanonicalRandomUUID(t *testing.T) {
 		{"non-canonical spelling", []string{
 			"{" + canonical + "}",
 			"urn:uuid:" + canonical,
-			removeAll(canonical, '-'),
-			upper(canonical),
+			strings.ReplaceAll(canonical, "-", ""),
+			strings.ToUpper(canonical),
 		}},
 		// A version-1 (time-ordered) UUID is still unique, but it is not
 		// what New mints, and pinning the version is what makes a swap to a
@@ -54,30 +65,10 @@ func TestValidRejectsAnythingButACanonicalRandomUUID(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, id := range tc.ids {
-				if Valid(id) {
-					t.Errorf("Valid(%q) = true, want false", id)
+				if Valid(id) || ValidThread(id) {
+					t.Errorf("unexpectedly accepted %q", id)
 				}
 			}
 		})
 	}
-}
-
-func removeAll(s string, drop byte) string {
-	out := make([]byte, 0, len(s))
-	for i := range len(s) {
-		if s[i] != drop {
-			out = append(out, s[i])
-		}
-	}
-	return string(out)
-}
-
-func upper(s string) string {
-	out := []byte(s)
-	for i, b := range out {
-		if b >= 'a' && b <= 'z' {
-			out[i] = b - ('a' - 'A')
-		}
-	}
-	return string(out)
 }

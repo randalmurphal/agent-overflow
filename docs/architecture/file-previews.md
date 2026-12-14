@@ -1,7 +1,8 @@
 # Generated HTML previews
 
-Click an HTML file link in a conversation to open the page on the computer that
-owns that conversation. The desktop and compact layouts use the same path-link
+Click an HTML link to view a page served by the computer that owns the
+conversation. A full desktop viewing a carried thread opens its own native
+pane. A connected browser or phone opens the page on a user gesture. The desktop and compact layouts use the same path-link
 parser and click handler. Source files keep their editor behavior on the host;
 on a remote frontend, only HTML paths become actionable. A host advertises
 `preview.files.v1`; older hosts keep the existing link behavior until updated.
@@ -11,6 +12,14 @@ root-relative assets resolve under the thread's workspace. An explicitly linked
 file outside that workspace gets its containing folder as its root. No build or
 dev server is needed for a standalone page. A framework app that needs a server
 continues using the existing dev-server preview gateway.
+
+For a generated deliverable, write `.evidence/index.html` and its assets in
+the workspace and link `[Open preview](.evidence/index.html)`. The preview
+root is that workspace's `.evidence` directory. It must be a real directory.
+Bundle scripts, styles, fonts and images under that directory. Agent-offered
+pages can load same-origin frames and workers. Their network policy blocks
+external dependencies. The grant most recently redeemed on a preview origin
+sets the policy for subsequent requests to that origin.
 
 ## Serving and authorization
 

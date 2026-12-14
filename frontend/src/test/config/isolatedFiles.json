@@ -87,7 +87,6 @@
     "src/lib/stores/draftProjectMove.test.ts",
     "src/lib/stores/events.worktreeRemoved.test.ts",
     "src/lib/stores/eventsItemStreamFlush.test.ts",
-    "src/lib/stores/filePreviews.test.ts",
     "src/lib/stores/harnessBridge.test.ts",
     "src/lib/stores/ownDevices.test.ts",
     "src/lib/stores/pushPresenter.test.ts",

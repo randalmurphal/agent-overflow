@@ -1473,18 +1473,31 @@ same per-backend list store when the thread is off-host. The rewrite happens at 
 `pathLinkExtension` model) with data attributes, so the static HTML
 fast path stays.
 
-**Link clicks in general.** Plain click on an external link opens the
-system browser (`OpenExternalURL` on host, `window.open` elsewhere;
-the phone shell's external-URL seam). **Mod+click opens the link in
-the in-app browser pane** of that thread when the page holds `host`
-(the pane is a native view of the host process). Off host, mod+click
-falls back to the plain behaviour. One shared predicate for "modifier
-held" replaces the inline `metaKey || ctrlKey` sites.
+**Viewing another computer's page.** An explicit agent show publishes a
+`browser:preview` event. The latest offer can be read with
+`GetBrowserPreview`. Both require `preview:open` and identify the thread,
+sequence, offer, kind and website host. Only `MintBrowserPreviewURL` resolves
+the current offer for that caller. The file and server gateways recheck
+access and issue a fresh single-use ticket. Website offers require a click.
+No browser session, ticket or local path travels in the event.
+
+Agent-offered gateway documents receive an additional content security
+policy restricting network loads to their own origin. A native viewer
+also limits document redirects to the ticket's origin. For a cross-site
+browser navigation, a fixed handoff document removes the ticket and starts
+a same-site navigation so Chromium can send the Strict cookie.
+
+**Link clicks in general.** A plain external link opens in the system browser.
+Mod+click opens an HTTP or HTTPS link in a native pane when available.
+A carried thread uses a private viewer on the reading desktop. Generated
+HTML and shared development servers follow the
+[preview rules](embedded-browser.md#9-remote-previews-and-windowless-deployments).
+A remote loopback link always refers to the thread's computer.
 
 **Browser tool rows say where the page is.** A tool call from the
 `ao-browser-tools` server rendered on a page that is not the thread's
 machine (or holds no `host`) leads its body with the machine's name,
-titled "Browsing on <machine>. The page is only visible there."
+titled "Browsing on <machine>. Previews open with separate browser state."
 The sidebar machine chip may explain when browser tools are unavailable.
 The composer's machine picker describes execution reachability/access only;
 a backend without browser tools is still a valid thread destination.
@@ -3411,10 +3424,9 @@ WebView2 / WebKitGTK child view clipped into the pane):
   and its `browser:companion-state` / `browser:host` channels are
   `scope: host`, which `authorize.go` judges by `proof.HostPresent`
   before any grant is consulted: no session holds host. The frontend's
-  `hasScope('host')` is `snapshot.onHost`, so a remote client never
-  hydrates the companion state and never opens the pane; the e2e
-  view-only sweep caught the unguarded hydrate on main and it is now
-  gated. `ClearBrowserSiteData` stays at `terminal:operate` (it clears
+  `hasScope('host')` is `snapshot.onHost`. A viewing desktop controls
+  only its own native pane. The owner sends the preview offer through
+  the separate `preview:open` boundary. `ClearBrowserSiteData` stays at `terminal:operate` (it clears
   the host's browsing profile but needs no host window); flagged, not
   decided.
 - **CDP relay listener** (`internal/cdprelay`): loopback, WSL only,

@@ -207,8 +207,18 @@ func (u *previewUpstream) authority(port int) string {
 	return loopback.Authority(u.current(), port)
 }
 
+// PreviewMode distinguishes a user-opened link from a page an agent
+// can open without a gesture. The ticket, then the grant, fixes the policy.
+type PreviewMode uint8
+
+const (
+	PreviewDirect PreviewMode = iota
+	PreviewOffered
+)
+
 // previewGrant is what one preview cookie admits.
 type previewGrant struct {
+	mode PreviewMode
 	// sessionID is the principal. EMPTY means the host presence itself,
 	// which is the principal for a preview opened from the page on this
 	// machine: there is no session row to re-check, and the grant dies
@@ -328,13 +338,13 @@ func (g *PreviewGateway) Notes() map[int]string {
 // path is the dev server's own path, taken verbatim from the link the
 // person clicked; it is preserved byte for byte, because a dev server's
 // upgrade is routed only when the path matches its `base` exactly.
-func (g *PreviewGateway) MintURL(sessionID string, port int, path string) (string, error) {
+func (g *PreviewGateway) MintURL(mode PreviewMode, sessionID string, port int, path string) (string, error) {
 	// The path is validated BEFORE anything is minted. A ticket book is
 	// bounded and evicts its oldest entry to make room, so a call that
 	// was always going to be refused would still have spent a slot and
 	// invalidated a ticket some other page was about to present.
 	target, err := url.Parse(path)
-	if err != nil || target.IsAbs() {
+	if err != nil || target.IsAbs() || target.Host != "" || target.User != nil || strings.HasPrefix(target.Path, "//") || strings.Contains(target.Path, "\\") {
 		// A path that is not a path is the caller's bug, and guessing at
 		// what was meant would produce a link to somewhere nobody named.
 		return "", fmt.Errorf("preview path must be a relative path, got %q", path)
@@ -356,7 +366,11 @@ func (g *PreviewGateway) MintURL(sessionID string, port int, path string) (strin
 		}
 		return "", errors.New(note)
 	}
-	ticket, err := g.tickets.mint(previewSubject(sessionID, port))
+	subject := previewSubject(sessionID, port)
+	if mode == PreviewOffered {
+		subject = "offer:" + subject
+	}
+	ticket, err := g.tickets.mint(subject)
 	if err != nil {
 		return "", err
 	}

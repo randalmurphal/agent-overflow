@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/entityid"
-	"github.com/google/uuid"
 )
 
 // ThreadTransfer is the durable coordination record, not a copy of provider
@@ -70,7 +69,7 @@ func (s *Store) CreateThreadTransfer(request ThreadTransfer) (_ ThreadTransfer, 
 	if request.TargetThreadID == "" {
 		request.TargetThreadID = request.ThreadID
 		if request.Direction == "outgoing" && request.Kind == "copy" {
-			request.TargetThreadID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("agent-overflow/transfer/thread/"+request.ID)).String()
+			request.TargetThreadID = entityid.CopiedThread(request.ID)
 		}
 	}
 	if len(request.TargetThreadID) > 128 ||

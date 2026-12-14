@@ -62,7 +62,7 @@ func TestAnIdleTickKeepsTheListenersOfALiveBrowserGrant(t *testing.T) {
 	gateway.SetPorts([]transport.PreviewTarget{{Port: 5173, Scheme: "http"}, {Port: 3000, Scheme: "http"}})
 	served := gateway.Ports()
 
-	minted, err := gateway.MintURL("phone", 3000, "/app/")
+	minted, err := gateway.MintURL(transport.PreviewDirect, "phone", 3000, "/app/")
 	if err != nil {
 		t.Fatalf("MintURL: %v", err)
 	}

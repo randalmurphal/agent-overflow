@@ -108,7 +108,7 @@ function handlePathLinkClick(event: MouseEvent): void {
   // transition even though ChatMarkdown stops emitting new path links.
   const backend = link.closest<HTMLElement>('[data-computer]')?.dataset.computer ?? HOME_BACKEND;
   if (isHTMLFile(parsed.path) && canPreviewFiles(backend)) {
-    void openFilePreview(backend, parsed.path, parsed.workspacePath).catch(err => addErrorToast(errString(err), err));
+    void openFilePreview(backend, parsed.path, parsed.workspacePath, link.closest<HTMLElement>('[data-thread-id]')?.dataset.threadId).catch(err => addErrorToast(errString(err), err));
     return;
   }
   if (!hasScope('host', backend)) return;

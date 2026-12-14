@@ -134,11 +134,12 @@ type Manager struct {
 	// thread (page_records.go). persistMu orders its writes: each takes its
 	// snapshot under mu while holding persistMu, so an older snapshot never
 	// replaces a newer one.
-	recordDir string
-	persistMu sync.Mutex
-	idleTimer *time.Timer
-	eventSink func(CompanionEvent)
-	panes     map[MountID]paneMount
+	recordDir   string
+	persistMu   sync.Mutex
+	idleTimer   *time.Timer
+	eventSink   func(CompanionEvent)
+	previewSink func(PreviewOffer)
+	panes       map[MountID]paneMount
 	// paneSeq numbers pane mounts in attach order (paneMount.seq).
 	paneSeq uint64
 	// recentGen is the forget generation of the threads' recent addresses,

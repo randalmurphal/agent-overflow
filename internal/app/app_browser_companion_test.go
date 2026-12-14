@@ -1,13 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/jpeg"
 	"slices"
 	"strings"
 	"testing"
 
 	appbrowser "agent-overflow/internal/browser"
+	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/transport"
 )
@@ -475,7 +479,7 @@ func TestBrowserCompanionJarUsesTheThreadsProject(t *testing.T) {
 	if code, _, _ := errorsx.PublicDetails(err); code != browserJarUnconfirmedCode {
 		t.Fatalf("an unconfirmed switch with a live tab answered %v, want code %s", err, browserJarUnconfirmedCode)
 	}
-	access, err := app.bindBrowser(thread.ID)
+	access, err := app.bindBrowser(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +528,7 @@ func TestBrowserCompanionJarSwitchFromARetiredPaneChangesNothing(t *testing.T) {
 	if code, _, _ := errorsx.PublicDetails(err); code != browserJarPaneGoneCode {
 		t.Fatalf("the retired pane's switch answered %v, want code %s", err, browserJarPaneGoneCode)
 	}
-	state, err := app.BrowserCompanionThreadState(thread.ID)
+	state, err := app.BrowserCompanionThreadState(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,5 +589,48 @@ func TestBrowserCompanionStepMovesFromTheManagersSelection(t *testing.T) {
 	}
 	if state.ActivePageID != ids[1] {
 		t.Fatalf("after two steps forward and one back the active tab is %s, want %s", state.ActivePageID, ids[1])
+	}
+}
+
+func TestBrowserViewerIsOnlyForTheHostWindow(t *testing.T) {
+	app, _ := newBrowserTestApp(t)
+	ctx, _ := transport.WithConnState(t.Context(), transport.ConnPrincipal{})
+	id := "viewer:" + entityid.New() + ":" + entityid.New()
+	if _, err := app.BrowserCompanionDo(ctx, id, BrowserCompanionAction{Kind: "new"}); !errors.Is(err, errBrowserPaneNotHostWindow) {
+		t.Fatalf("non-window viewer: %v", err)
+	}
+	if _, err := app.BrowserCompanionThreadState(ctx, id); !errors.Is(err, errBrowserPaneNotHostWindow) {
+		t.Fatalf("non-window read: %v", err)
+	}
+	if _, err := app.GetBrowserPreview(ctx, id); err == nil {
+		t.Fatal("shared a viewer's offer")
+	}
+	if _, err := app.MintBrowserPreviewURL(ctx, id, ""); err == nil {
+		t.Fatal("minted from a viewer")
+	}
+}
+
+func TestBrowserSharedScreenshotUsesThreadStorageAndImageTickets(t *testing.T) {
+	app, base := attachmentTransportApp(t)
+	var shot bytes.Buffer
+	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 80, 40)), nil); err != nil {
+		t.Fatal(err)
+	}
+	thread := makeWorkspaceThread(t, app, entityid.New())
+	path, err := app.shareBrowserScreenshot(appbrowser.ThreadID(thread.ID), shot.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimPrefix(path, ".ao-screenshots/")
+	if _, err := app.GetLocalImage("ao-screenshot:"+entityid.New()+"/"+name, thread.WorkspacePath, 0); err == nil {
+		t.Fatal("unrelated thread read the screenshot")
+	}
+	image, err := app.GetLocalImage("ao-screenshot:"+thread.ID+"/"+name, thread.WorkspacePath, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body := getBytes(t, base, image.URL)
+	if !bytes.Equal(body, shot.Bytes()) {
+		t.Fatal("image ticket did not serve the shared capture")
 	}
 }

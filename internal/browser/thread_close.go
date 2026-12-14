@@ -31,19 +31,35 @@ import (
 // instead: its pages are gone from memory, and the next boot removes the
 // saved copy of a deleted or archived thread.
 func (m *Manager) CloseThread(ctx context.Context, threadID ThreadID) error {
+	return m.closeThread(ctx, threadID, nil)
+}
+
+func (m *Manager) closeThread(ctx context.Context, threadID ThreadID, unmounted *threadBrowser) error {
 	// persistMu first, so the detach and the save that follows are one step
 	// in the order of the thread's saves: a save of a new lifetime is
 	// ordered after this one. A jar switch holds it from its capture to its
 	// commit, so no switch of the lifetime is between them here.
 	m.persistMu.Lock()
 	m.mu.Lock()
+	if unmounted != nil && (m.currentLocked(threadID) != unmounted || m.paneMountedLocked(unmounted)) {
+		m.mu.Unlock()
+		m.persistMu.Unlock()
+		return nil
+	}
 	retired, closes := m.retireThreadLocked(threadID)
 	teardowns := m.teardownsLocked(threadID)
+	var send func()
+	if retired != nil {
+		send = m.changePreviewLocked(retired.tb, nil)
+	}
 	m.mu.Unlock()
 	if err := m.writeRecordFilesLocked([]ThreadID{threadID}); err != nil {
 		log.Printf("browser: close thread %s: %v", threadID, err)
 	}
 	m.persistMu.Unlock()
+	if send != nil {
+		send()
+	}
 	if retired != nil {
 		m.emitThreadState(threadID)
 		for _, c := range closes {

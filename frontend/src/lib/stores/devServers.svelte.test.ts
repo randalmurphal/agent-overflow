@@ -3,6 +3,7 @@
 // session holds `preview:open` for, and the two `access:admin` mutations
 // that reconcile against the next frame rather than optimistically.
 
+import { getToasts } from './toast.svelte';
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
@@ -437,6 +438,8 @@ describe('devServers store', () => {
   });
 
   describe('opening a preview', () => {
+    beforeEach(() => stageBackend({ id: HOME_BACKEND }));
+    afterEach(resetStagedBackends);
     it('mints the URL for the thread and opens it through the external-open path', async () => {
       const mint = setBindingMock('MintPreviewURL', async () => 'https://desk.tail.ts.net:5173/app');
       // The one external-open wrapper, which on a loopback page hands the
@@ -452,9 +455,7 @@ describe('devServers store', () => {
         throw new Error('no preview listener for that port');
       });
       await openPreview('thread-1', 5173, '/');
-      expect(machineDevServers(HOME_BACKEND).actionError).toBe(
-        'No preview listener for that port.',
-      );
+      expect(getToasts().at(-1)?.message).toContain('No preview listener for that port.');
     });
   });
 

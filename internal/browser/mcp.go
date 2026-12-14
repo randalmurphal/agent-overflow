@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	browserMCPInstructions = "Use these browser_* tools for all browser work in Agent Overflow (not other IDE/in-app browser plugins). Browser pages are shared only within this AO thread. browser_open (url or path) opens a new background page unless page_id is passed; keep and pass page_id on later calls. With multiple pages, call browser_page(action=\"list\") and pass page_id explicitly. Call browser_pane(action=\"visibility\", visible=true, page_id=...) only to show a page to the user. Pages use the thread viewport (follows the user's pane by default, or 1280x720 with no pane; browser_pane viewport_set pins a fixed size). Coordinates and screenshots match the current viewport."
+	browserMCPInstructions = "Use these browser_* tools for all browser work in Agent Overflow (not other IDE/in-app browser plugins). Browser pages are shared only within this AO thread. browser_open (url or path) opens a new background page unless page_id is passed; keep and pass page_id on later calls. With multiple pages, call browser_page(action=\"list\") and pass page_id explicitly. Call browser_pane(action=\"visibility\", visible=true, page_id=...) to request presentation. Only mounted reports a local pane. Bundle all assets locally for shared pages. Offered means other devices can open a fresh copy of the address, without your cookies or live page state. Never claim the user saw it. To show exact pixels, call browser_screenshot(share=true) and include its returned Markdown in your reply. Other screenshots reach only you. Pages use the thread viewport (follows the user's pane by default, or 1280x720 with no pane; browser_pane viewport_set pins a fixed size). Coordinates and screenshots match the current viewport."
 )
 
 var cachedToolDefinitions = toolDefinitions()
@@ -30,6 +30,8 @@ func ToolDefinitions() []map[string]any { return toolDefinitions() }
 type MCPServer struct {
 	*threadmcp.Server[Caller]
 	controller Controller
+	// ShareScreenshot stores only a capture the agent requested to share.
+	ShareScreenshot func(threadID ThreadID, jpeg []byte) (string, error)
 }
 
 func NewMCPServer(controller Controller, enabled bool) *MCPServer {
@@ -44,7 +46,7 @@ func NewMCPServer(controller Controller, enabled bool) *MCPServer {
 func (s *MCPServer) RegisterThread(caller Caller, session string) (map[string]any, error) {
 	caller.ThreadID = caller.ThreadID.trim()
 	caller.Workspace = strings.TrimSpace(caller.Workspace)
-	if caller.ThreadID == "" || caller.Workspace == "" {
+	if caller.ThreadID == "" || caller.ThreadID.IsViewer() || caller.Workspace == "" {
 		return nil, fmt.Errorf("browser MCP: thread and workspace are required")
 	}
 	if s.controller == nil {
@@ -172,6 +174,7 @@ func (s *MCPServer) handleToolCall(w http.ResponseWriter, ctx context.Context, r
 		var a struct {
 			PageID   PageID    `json:"page_id"`
 			FullPage bool      `json:"full_page"`
+			Share    bool      `json:"share"`
 			Clip     *ClipRect `json:"clip"`
 		}
 		err = mcpargs.Decode(call.Arguments, &a)
@@ -179,8 +182,18 @@ func (s *MCPServer) handleToolCall(w http.ResponseWriter, ctx context.Context, r
 			var data []byte
 			data, err = s.controller.Screenshot(ctx, access, ScreenshotOptions{PageID: a.PageID, FullPage: a.FullPage, Clip: a.Clip})
 			if err == nil {
-				writeToolImage(w, req.ID, data)
-				return
+				var path string
+				if a.Share {
+					if s.ShareScreenshot == nil {
+						err = fmt.Errorf("screenshot sharing unavailable")
+					} else {
+						path, err = s.ShareScreenshot(access.ThreadID(), data)
+					}
+				}
+				if err == nil {
+					writeToolImage(w, req.ID, data, path)
+					return
+				}
 			}
 		}
 	case "browser_locator":
@@ -360,8 +373,12 @@ func writeToolJSON(w http.ResponseWriter, id json.RawMessage, value any, note st
 	}
 	threadmcp.WriteResult(w, id, map[string]any{"content": content})
 }
-func writeToolImage(w http.ResponseWriter, id json.RawMessage, data []byte) {
-	threadmcp.WriteResult(w, id, map[string]any{"content": []map[string]any{{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(data)}}})
+func writeToolImage(w http.ResponseWriter, id json.RawMessage, data []byte, path string) {
+	content := []map[string]any{{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(data)}}
+	if path != "" {
+		content = append(content, map[string]any{"type": "text", "text": "![Screenshot](" + path + ")"})
+	}
+	threadmcp.WriteResult(w, id, map[string]any{"content": content})
 }
 func writeToolError(w http.ResponseWriter, id json.RawMessage, err error) {
 	message := truncateUTF8(strings.TrimSpace(err.Error()), 1000)
@@ -454,7 +471,7 @@ func toolDefinitions() []map[string]any {
 		{"name": "browser_page", "description": "Manage or navigate pages: list, new, select (pin tab without showing), label, close, back, forward, reload, stop.", "inputSchema": object(map[string]any{"action": enumProp("list", "new", "select", "label", "close", "back", "forward", "reload", "stop"), "page_id": stringProp, "label": stringProp}, "action")},
 		{"name": "browser_pane", "description": "Session/pane controls: session (name + return cookie jar), visibility (get/hide/present; page_id required with multiple pages), viewport_get, viewport_set, viewport_reset.", "inputSchema": object(map[string]any{"action": enumProp("session", "visibility", "viewport_get", "viewport_set", "viewport_reset"), "name": stringProp, "visible": boolProp, "page_id": stringProp, "width": integerProp, "height": integerProp}, "action")},
 		{"name": "browser_snapshot", "description": "Read visible text and interactive elements with node IDs and CSS selectors.", "inputSchema": object(page)},
-		{"name": "browser_screenshot", "description": "Capture viewport, clip or full page as JPEG.", "inputSchema": object(map[string]any{"page_id": stringProp, "full_page": boolProp, "clip": clipProp})},
+		{"name": "browser_screenshot", "description": "Capture viewport, clip or full page as JPEG. Set share to save a thread attachment and get Markdown for the user.", "inputSchema": object(map[string]any{"page_id": stringProp, "full_page": boolProp, "share": boolProp, "clip": clipProp})},
 		{"name": "browser_locator", "description": "Strict Playwright-like locator query/action/wait (actions require 1 match).", "inputSchema": locatorSchema},
 		{"name": "browser_dom", "description": "DOM/keyboard/scroll actions by node_id or CSS selector (keypress/scroll without target acts on page; untrusted events on WebKit).", "inputSchema": object(map[string]any{"page_id": stringProp, "action": enumProp("get_visible_dom", "click", "double_click", "type", "keypress", "scroll"), "node_id": stringProp, "selector": stringProp, "text": stringProp, "clear": boolProp, "key": stringProp, "keys": map[string]any{"type": "array", "items": stringProp, "minItems": 1, "maxItems": 10}, "x": numberProp, "y": numberProp}, "action")},
 		{"name": "browser_pointer", "description": "Viewport-coordinate pointer input (click/double_click/move/scroll/drag).", "inputSchema": object(map[string]any{"page_id": stringProp, "action": enumProp("click", "double_click", "move", "scroll", "drag"), "x": numberProp, "y": numberProp, "button": enumProp("left", "right", "middle", "back", "forward"), "modifiers": map[string]any{"type": "array", "items": enumProp("alt", "control", "ctrl", "meta", "command", "cmd", "shift", "controlormeta"), "maxItems": 5}, "scroll_x": numberProp, "scroll_y": numberProp, "path": map[string]any{"type": "array", "maxItems": 100, "items": object(map[string]any{"x": numberProp, "y": numberProp}, "x", "y")}}, "action")},

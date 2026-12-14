@@ -55,7 +55,7 @@ import { headlessPairing, pairOwnDevice } from './headless-pairing-helpers.js';
 import { launchFrontendClient } from './frontend-client-helpers.js';
 import { setClientPreferences } from './client-preferences-helpers.js';
 import { startTogether } from './launch-helpers.js';
-import { primeTransferRecipient } from './conversation-transfer-helpers.js';
+import { expectTransferComplete, primeTransferRecipient } from './conversation-transfer-helpers.js';
 import { centerInTimeline } from './standing-agent-home-contents-helpers.js';
 import { awaitSidebarSettled, capture, captureAgentMessage } from './wake-rows-helpers.js';
 import { laterMessage } from './standing-agent-wake-helpers.js';
@@ -2053,7 +2053,7 @@ test('a nested row on the other computer names the wake row its answer reached t
   }, { timeout: 60_000 }).toEqual({ owner: remoteID, wake: wakeItemId });
 });
 
-test('a thread moved to the other computer resolves there by its bare id', async () => {
+test('a copied thread can call back and a moved thread resolves by its bare id', async () => {
   test.setTimeout(180_000);
   await primeTransferRecipient(remote);
   const caller = await seed(home, 'remote-moved-caller', ['Moved caller']);
@@ -2108,45 +2108,30 @@ test('a thread moved to the other computer resolves there by its bare id', async
   const backend = (await home.rpc<Array<{ id: string; backendId: string }>>('ListBackends')).find(
     (row) => row.id === remoteID,
   )!;
-  const operation = randomUUID();
-  const intent = await home.rpc<Record<string, unknown>>(
-    'BeginThreadTransfer',
-    moved,
-    operation,
-    backend.backendId,
-    'move',
-    false,
-  );
-  const offer = await remote.rpc<Record<string, unknown>>(
-    'CreateThreadTransferOffer',
-    intent,
-    landing.projectId,
-    '',
-    '',
-  );
-  const transfer = await home.rpc<{ id: string }>('BindThreadTransferDestination', moved, offer);
-  interface TransferRow {
-    id: string;
-    kind: string;
-    phase: string;
-    error?: string;
+  async function transfer(kind: 'move' | 'copy') {
+    const intent = await home.rpc('BeginThreadTransfer', moved, randomUUID(), backend.backendId, kind, false);
+    const offer = await remote.rpc('CreateThreadTransferOffer', intent, landing.projectId, '', '');
+    await home.rpc('BindThreadTransferDestination', moved, offer);
+    return expectTransferComplete(home, remote, moved, kind);
   }
-  await expect
-    .poll(
-      async () => {
-        const rows = await home.rpc<TransferRow[]>('GetThreadTransfers');
-        const row = rows.find((candidate) => candidate.id === transfer.id);
-        if (row?.phase === 'complete') return 'complete';
-        const received = (await remote.rpc<TransferRow[]>('GetThreadTransfers')).find(
-          (candidate) => candidate.id === transfer.id,
-        );
-        // Both sides' errors, so a stall reports why instead of a phase.
-        return [row?.error, received?.error, row?.phase].filter(Boolean).join(' | ');
-      },
-      { timeout: 60_000 },
-    )
-    .toBe('complete');
 
+  // A copy has its own id. The peer must accept it as the caller of a
+  // forwarded tool, even when the original still lives on that peer.
+  const copy = await transfer('copy');
+  await setScenario(remote, landing.path, threadToolsScenario({
+    name: 'read-original-from-copy',
+    provider: 'claude',
+    turns: [{
+      steps: [{ call: { tool: 'thread_show', args: { thread_id: moved }, timeoutMs: 60_000 } }],
+      text: 'Found the original.',
+    }],
+  }));
+  await remote.send(copy.targetThreadId, 'read the original');
+  const original = await awaitToolAnswer<ShowAnswer>(remote, { tool: 'thread_show', timeoutMs: 90_000 });
+  expect(original.isError, original.text).toBe(false);
+  expect(original.value).toMatchObject({ thread_id: moved, computer_id: homeID });
+
+  await transfer('move');
   // The thread is gone from this computer and keeps its id on the other.
   expect((await threadRows(home)).some((row) => row.id === moved)).toBe(false);
   expect((await threadRows(remote)).some((row) => row.id === moved)).toBe(true);

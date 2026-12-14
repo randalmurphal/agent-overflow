@@ -112,7 +112,7 @@ func (a *App) resetNetworkPreviews() {
 //ao:scope preview:open
 //ao:remote
 func (a *App) MintPreviewURL(ctx context.Context, threadID string, port int, path string) (string, error) {
-	return a.previewApplication().MintURL(ctx, threadID, port, path)
+	return a.previewApplication().MintURL(ctx, transport.PreviewDirect, threadID, port, path)
 }
 
 // GetDevServers returns this machine's dev-server list.

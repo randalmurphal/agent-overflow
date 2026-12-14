@@ -22,7 +22,7 @@ func TestBrowserCompanionFindRunsOnTheThreadsShownPage(t *testing.T) {
 	if _, err := app.BrowserCompanionDo(ctx, thread.ID, BrowserCompanionAction{Kind: "new", Address: "https://example.test/alpha-beta-alpha"}); err != nil {
 		t.Fatal(err)
 	}
-	state, err := app.BrowserCompanionThreadState(thread.ID)
+	state, err := app.BrowserCompanionThreadState(t.Context(), thread.ID)
 	if err != nil || len(state.Pages) != 1 {
 		t.Fatalf("state = %+v, %v", state, err)
 	}
@@ -30,7 +30,7 @@ func TestBrowserCompanionFindRunsOnTheThreadsShownPage(t *testing.T) {
 	if _, err := app.BrowserCompanionDo(ctx, thread.ID, BrowserCompanionAction{Kind: "show", PageID: pageID}); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := app.BrowserCompanionThreadState(thread.ID); err != nil || state.FindMode != appbrowser.FindModeBar {
+	if state, err := app.BrowserCompanionThreadState(t.Context(), thread.ID); err != nil || state.FindMode != appbrowser.FindModeBar {
 		t.Fatalf("state find mode = %+v, %v", state, err)
 	}
 	// The find shows in the mounted pane; with none there is nothing to show it.
@@ -73,7 +73,7 @@ func TestBrowserFindRunAfterItsConnectionClosedIsEndedByTheCleanup(t *testing.T)
 	if _, err := app.BrowserCompanionDo(t.Context(), thread.ID, BrowserCompanionAction{Kind: "new", Address: "https://example.test/alpha"}); err != nil {
 		t.Fatal(err)
 	}
-	state, err := app.BrowserCompanionThreadState(thread.ID)
+	state, err := app.BrowserCompanionThreadState(t.Context(), thread.ID)
 	if err != nil || len(state.Pages) != 1 {
 		t.Fatalf("state = %+v, %v", state, err)
 	}

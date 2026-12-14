@@ -87,6 +87,7 @@ var (
 		"webview:trim",       // 2026-08-25: launcher GC directive, same posture as updater:install
 	}
 	frozenEphemeralChannels = []string{
+		"browser:preview",         // GetBrowserPreview restores the offer without replaying a show
 		"browser:companion-state", // the thread-state read returns the complete snapshot
 		"browser:host",            // 2026-08-31: replaying a stale pane directive reopens closed pages
 		"harness:ui-query",        // a one-shot query directive; a replayed one has no waiter

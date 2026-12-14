@@ -318,7 +318,7 @@ func (w *workerPrompts) heldFor(spawnToken, workerID string) []workerPrompt {
 func (a *App) servePeerPrompt(ctx context.Context, owner string, call ThreadPeerCall) (ThreadPeerReply, error) {
 	source := strings.TrimSpace(call.Source.ThreadID)
 	var args threadPromptPeerArgs
-	if err := json.Unmarshal(call.Args, &args); err != nil || !entityid.Valid(source) || args.Spawn == "" || args.Token == "" {
+	if err := json.Unmarshal(call.Args, &args); err != nil || !entityid.ValidThread(source) || args.Spawn == "" || args.Token == "" {
 		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"A prompt call must name the thread it came from, its spawn and the prompt's token.", err)
 	}

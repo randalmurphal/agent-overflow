@@ -6,6 +6,7 @@ import {
   type BrowserCompanionEvent,
   type BrowserRecentAddress,
 } from './bindings';
+import { browserEventForWindow, browserOwnerId } from './browserOwner';
 import { untrack } from 'svelte';
 import {
   admitBrowserState,
@@ -290,7 +291,8 @@ async function send(origin: ActionOrigin, action: BrowserAction | PageFocusReque
   const taken = origin.kind === 'pane' && NUMBERED_KINDS[action.kind] ? takePlace(origin.pane.mount) : null;
   const stamp = browserStateStamp(threadId);
   try {
-    const state = await BrowserCompanionDo(threadId, wireAction(action, origin, taken?.place ?? null));
+    const state = browserEventForWindow(await BrowserCompanionDo(browserOwnerId(threadId), wireAction(action, origin, taken?.place ?? null)));
+    if (!state) return { kind: 'pane-gone' };
     admitBrowserState(state, stamp);
     return { kind: 'answered', state };
   } catch (err) {
@@ -333,12 +335,12 @@ function paneGate(pane: BrowserPaneAttachment): Exclude<PaneCallAnswer<never>, {
 
 /** The addresses the thread's pages recently opened, for `pane`'s address suggestions. */
 export function readRecentAddresses(pane: BrowserPaneAttachment): Promise<PaneCallAnswer<readonly BrowserRecentAddress[]>> {
-  return callFromPane(pane, async () => (await BrowserCompanionRecentAddresses(pane.threadId)) ?? []);
+  return callFromPane(pane, async () => (await BrowserCompanionRecentAddresses(browserOwnerId(pane.threadId))) ?? []);
 }
 
 /** Opens the file manager at the local file `pageId` shows, from `pane`. */
 export function revealPageFile(pane: BrowserPaneAttachment, pageId: PageId): Promise<PaneCallAnswer<void>> {
-  return callFromPane(pane, () => BrowserCompanionRevealPageFile(pane.threadId, pageId));
+  return callFromPane(pane, () => BrowserCompanionRevealPageFile(browserOwnerId(pane.threadId), pageId));
 }
 
 const wiring = store.wiring((life) => {

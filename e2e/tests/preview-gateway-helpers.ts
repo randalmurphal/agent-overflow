@@ -102,7 +102,7 @@ interface FakeDevServer {
  * counts a 2xx only with a document type, so a JSON answer here would be
  * a port the machine never offers.
  */
-async function startFakeDevServer(): Promise<FakeDevServer> {
+export async function startFakeDevServer(): Promise<FakeDevServer> {
   const hits: DevServerHit[] = [];
   let port = 0;
   const server: Server = createServer((req, res) => {
@@ -401,6 +401,14 @@ export async function recordOpens(page: Page): Promise<Opened> {
       if (event.defaultPrevented) win.__aoSwallowedClicks = (win.__aoSwallowedClicks ?? 0) + 1;
     });
     window.open = ((url?: string | URL) => {
+      // A preview reserves a tab in the gesture and replaces its address
+      // once its single-use ticket arrives. Record only the destination.
+      if (url === 'about:blank') {
+        return {
+          location: { replace: (address: string) => win.__aoRecordWindowOpen?.(address) },
+          close() {},
+        } as unknown as Window;
+      }
       win.__aoRecordWindowOpen?.(String(url ?? ''));
       return null;
     }) as typeof window.open;

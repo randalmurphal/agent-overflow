@@ -2,7 +2,6 @@ package filepreview
 
 import (
 	"errors"
-	"os"
 	"sync"
 
 	"agent-overflow/internal/transport"
@@ -45,7 +44,7 @@ func New(cfg transport.PreviewGatewayConfig) *Manager {
 // Open returns a single-use URL. Local must come from the transport's host
 // presence proof, never a wire argument. Even a local paired caller retains
 // its principal so revoking that session ends its previews.
-func (m *Manager) Open(file, workspace, principal string, local bool) (string, error) {
+func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal string, local bool) (string, error) {
 	directory, target, err := resolve(file, workspace)
 	if err != nil {
 		return "", err
@@ -58,7 +57,7 @@ func (m *Manager) Open(file, workspace, principal string, local bool) (string, e
 	k := key{directory, local}
 	e := m.entries[k]
 	if e == nil {
-		root, err := os.OpenRoot(directory)
+		root, err := openDirectory(directory)
 		if err != nil {
 			return "", err
 		}
@@ -89,7 +88,7 @@ func (m *Manager) Open(file, workspace, principal string, local bool) (string, e
 	}
 	m.serial++
 	e.used = m.serial
-	return e.gateway.MintURL(principal, e.port, previewPath(target))
+	return e.gateway.MintURL(mode, principal, e.port, previewPath(target))
 }
 
 func (m *Manager) Close() {

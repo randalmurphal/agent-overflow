@@ -54,6 +54,7 @@ type threadBrowser struct {
 	// registry; it is never cleared.
 	detached atomic.Bool
 	session  SessionInfo
+	preview  *browserPreview
 	// browsing is the closed tabs and recent addresses (companion_tabs.go,
 	// recent.go). A forget replaces the object, which voids every claim
 	// taken on the old one (tabClaim).
@@ -81,9 +82,13 @@ type threadBrowser struct {
 }
 
 func newThreadBrowser(id ThreadID) *threadBrowser {
+	jar := JarWorktree
+	if id.IsViewer() {
+		jar = JarPrivate
+	}
 	return &threadBrowser{
 		id:       id,
-		session:  SessionInfo{ViewportW: defaultViewportWidth, ViewportH: defaultViewportHeight, Jar: JarWorktree},
+		session:  SessionInfo{ViewportW: defaultViewportWidth, ViewportH: defaultViewportHeight, Jar: jar},
 		browsing: &browsing{},
 	}
 }

@@ -43,7 +43,7 @@ func (c *session) resolve(ctx context.Context, ref, hint string) (Target, error)
 	if hint != "" {
 		return c.resolveOn(ctx, ref, hint, true)
 	}
-	if entityid.Valid(ref) {
+	if entityid.ValidThread(ref) {
 		answer := c.askLocal(ctx, ref)
 		if len(answer.res.Matches) == 1 {
 			return c.target(answer, nil), nil

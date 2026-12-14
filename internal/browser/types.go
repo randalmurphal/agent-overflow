@@ -27,6 +27,7 @@ type CompanionEvent struct {
 	PageID       string     `json:"pageId,omitempty"`
 	Error        string     `json:"error,omitempty"`
 	Visible      *bool      `json:"visible,omitempty"`
+	AgentShow    bool       `json:"agentShow,omitempty"`
 	SessionName  string     `json:"sessionName,omitempty"`
 	// ViewportWidth/Height ride a Kind "state" event: the size every page of
 	// the thread lays out at (the pane size, a pinned size, or the default),
@@ -199,7 +200,8 @@ type PageInfo struct {
 type SessionInfo struct {
 	Name         string `json:"name,omitempty"`
 	ActivePageID string `json:"activePageId,omitempty"`
-	Visible      bool   `json:"visible"`
+	Visible      bool   `json:"visibilityRequested"`
+	Presentation string `json:"presentation,omitempty"`
 	ViewportW    int    `json:"viewportWidth"`
 	ViewportH    int    `json:"viewportHeight"`
 	ViewportSet  bool   `json:"viewportSet"`

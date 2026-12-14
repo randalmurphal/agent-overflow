@@ -330,6 +330,9 @@ func (m *Manager) authorizeFile(access Caller, path string) (string, error) {
 // file granted by its directory. The file is looked at only once it is
 // granted, so a refusal says nothing about what exists outside the roots.
 func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.FileInfo, error) {
+	if access.ThreadID.IsViewer() {
+		return "", nil, errFileOutsideWorkspace
+	}
 	var resolved string
 	var download os.FileInfo
 	var err error

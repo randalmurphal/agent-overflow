@@ -31,7 +31,7 @@
   import type { BackendKey } from '../../../transport/backendKey';
   import { localImageMenuTag } from '../../../utils/imageMenuTags';
   import { claimedInLink, localMarkdownImageSource } from '../../../stores/markdownImageSource';
-  import { parseLocalImageHref } from '../../../utils/pathLinkExtension';
+  import { buildLocalImageHref, parseLocalImageHref } from '../../../utils/pathLinkExtension';
   import { parseForgeAttachmentHref } from '../../../utils/forgeAttachments';
   import ForgeAttachmentHost from './ForgeAttachmentHost.svelte';
   import RepositoryImageHost from './RepositoryImageHost.svelte';
@@ -44,16 +44,25 @@
     token,
     src: approvedSrc,
     backend,
+    threadId = '',
   }: {
     token: Tokens.Image & MediaImageToken;
     src: string;
     /** The computer a local image is read from: the thread's machine. */
     backend: BackendKey;
+    threadId?: string;
   } = $props();
 
   // Keyed on the href STRING: a re-lexed token with the same href is the
   // same image, and must not restart the fetch.
-  const href = $derived(token.href);
+  const href = $derived.by(() => {
+    // A copy rekeys its attachments. Qualify the portable reference here
+    // so the image cache, lightbox and save menu use the same owner.
+    const image = parseLocalImageHref(token.href);
+    if (!image || !threadId || !image.path.startsWith('.ao-screenshots/')) return token.href;
+    const name = image.path.slice('.ao-screenshots/'.length);
+    return buildLocalImageHref(`ao-screenshot:${threadId}/${name}`, image.workspacePath, image.sourceHref);
+  });
   const forge = $derived(parseForgeAttachmentHref(href) !== null);
   const repository = $derived(!forge && parseRepositoryImageHref(href) !== null);
   const trackerMedia = $derived(isTrackerMediaHref(href));

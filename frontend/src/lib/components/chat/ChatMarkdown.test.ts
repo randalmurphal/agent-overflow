@@ -411,6 +411,20 @@ describe('<ChatMarkdown> path-link rendering', () => {
     expect(container.querySelector('a')).toBeNull();
   });
 
+  it('resolves shared screenshot Markdown against the thread displaying it', async () => {
+    const mint = mockLocalImage();
+    const threadId = 'b3e12203-3237-5ef9-a9f9-d9a975906fd0';
+    const name = 'screenshot-893e1939-687b-42b9-a084-e7b1345cc881.jpg';
+    const { container } = render(ChatMarkdown, {
+      props: { source: `![Screenshot](.ao-screenshots/${name})`, threadId, workspacePath: '/repo', pathRefs: [] },
+    });
+    await waitFor(() => {
+      __reportImageBoxForTest(800);
+      expect(container.querySelector('img')).not.toBeNull();
+    });
+    expect(mint).toHaveBeenCalledWith(`ao-screenshot:${threadId}/${name}`, '/repo', expect.any(Number));
+  });
+
   it('renders an inline data:image src and reports a decode failure instead of leaving a gap', async () => {
     const { container } = render(ChatMarkdown, {
       props: {

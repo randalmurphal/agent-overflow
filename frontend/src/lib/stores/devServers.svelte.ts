@@ -19,9 +19,8 @@
 //     they were: an inert "not shared"
 //     link rendered before the first frame would be a wrong sentence, not
 //     a slow one.
-//   - What a click opens. `MintPreviewURL` answers an absolute URL carrying
-//     a single-use ticket, and it is opened through the one external-open
-//     wrapper — never assembled here.
+//   - Which computer owns a click. previewOpen mints the one-use ticket
+//     and presents it in a native pane or an external browser.
 //
 // The list is execute-tier (`preview:open`): it names the ports a machine
 // is listening on, so a view-only device does not get to read it. The
@@ -33,7 +32,6 @@ import {
   AllowPreviewPort,
   DisallowPreviewPort,
   GetDevServers,
-  MintPreviewURL,
   type DevServerList,
 } from './bindings';
 import { wailsEventOn } from './wailsEvents';
@@ -53,7 +51,9 @@ import {
 import type { BackendKey } from '../transport/backendKey';
 import { hasScope } from '../transport/scopes';
 import { isScopeRefusal } from '../transport/scopeRefusal';
-import { handleExternalURL, installPreviewLinkActions } from './externalLinks';
+import { openComputerPreview, previewOwner } from './previewOpen';
+import { addErrorToast } from './toast.svelte';
+import { installPreviewLinkActions } from './externalLinks';
 import { parsePreviewTarget, type PreviewAvailability, type PreviewLinkTarget } from '../utils/previewLinkExtension';
 import { userFacingError } from '../utils/userFacingError';
 import { createStore } from '../utils/store.svelte';
@@ -467,12 +467,10 @@ export function previewChipFor(threadId: string, url: string): PreviewChip | nul
  * the host binding or to the browser.
  */
 export async function openPreview(threadId: string, port: number, path: string): Promise<void> {
-  const key = threadMachine(threadId, null);
   try {
-    const url = await withBackendTarget(key, () => MintPreviewURL(threadId, port, path));
-    if (url) await handleExternalURL(url);
+    await openComputerPreview(previewOwner(threadId), threadId, { kind: 'server', port, path });
   } catch (err) {
-    patch(key, { actionError: userFacingError(err, 'Could not open that preview.') });
+    addErrorToast(userFacingError(err, 'Could not open that preview.'), err);
   }
 }
 
@@ -489,7 +487,7 @@ const cancel = store.value<(() => void) | null>(() => null);
  */
 export function initDevServers(): () => void {
   if (cancel.current !== null) return stopDevServers;
-  installPreviewLinkActions({ open: openPreview, allow: allowPreviewPort });
+  installPreviewLinkActions({ open: openPreview, routed: previewRouted, allow: allowPreviewPort });
   const cancels = [
     wailsEventOn('devserver:list', (list, origin) => {
       applyFrame(backendKeyForOrigin(origin.backendId), { ...list, servers: list.servers ?? [] });

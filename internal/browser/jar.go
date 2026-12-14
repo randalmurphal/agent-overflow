@@ -150,16 +150,22 @@ func (m *Manager) jarCurrentLocked(p *managedPage) bool {
 // engine allows that at once, and asks again for anything else
 // (awaitRequestOwner).
 func (m *Manager) jarAllows(scope *jarScope, owners []frameID, rawURL string) (allowed, resolved bool) {
-	var access Caller
+	var page *managedPage
 	m.mu.Lock()
 	for _, owner := range owners {
 		if p := framePageLocked(scope, owner); p != nil {
-			access, resolved = p.access, true
+			page = p
 			break
 		}
 	}
 	m.mu.Unlock()
-	return m.navigationAllowed(access, rawURL), resolved
+	if page != nil {
+		return m.pageNavigationAllowed(page, rawURL), true
+	}
+	if scope.jar.owner != nil && scope.jar.owner.id.IsViewer() {
+		return false, false
+	}
+	return m.navigationAllowed(Caller{}, rawURL), false
 }
 
 // framePageLocked answers the page of scope, live or being created, that

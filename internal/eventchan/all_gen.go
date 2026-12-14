@@ -14,6 +14,7 @@ func All() []Channel {
 		BackendSetChanged,
 		BrowserCompanionState,
 		BrowserHost,
+		BrowserPreview,
 		ChatBarNewThreadDefaults,
 		PipelineUpdated,
 		ComputerRoutesChanged,

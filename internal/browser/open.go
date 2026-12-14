@@ -131,7 +131,21 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 			return PageInfo{}, err
 		}
 	}
+	if p.access.ThreadID.IsViewer() {
+		u, err := url.Parse(targetURL)
+		if err != nil {
+			return PageInfo{}, fmt.Errorf("browser: invalid preview address")
+		}
+		if u.Query().Has("ao_preview") {
+			p.previewOrigin.Store(u.ResolveReference(&url.URL{Path: "/"}))
+		} else {
+			p.previewOrigin.Store(nil)
+		}
+	}
 	if err := p.driver.Navigate(opCtx, targetURL); err != nil {
+		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
+			err = fmt.Errorf("browser: could not open preview on %s. Check this computer's HTTPS certificate and sharing settings", p.previewOrigin.Load().Host)
+		}
 		return PageInfo{}, m.heldOr(access, opts, err)
 	}
 	p.touch()
@@ -162,7 +176,7 @@ func (m *Manager) heldOr(access Access, opts OpenOptions, err error) error {
 // page. A suspended page asked for by a caller about to navigate it is
 // restored blank (skipLoad), since loading its old address first is wasted.
 func (m *Manager) pageForOpen(ctx context.Context, access Access, requested PageID, skipLoad bool) (*managedPage, error) {
-	if strings.TrimSpace(access.Workspace()) == "" {
+	if !access.hasBrowserScope() {
 		return nil, fmt.Errorf("browser: invalid caller scope")
 	}
 	if requested = requested.trim(); requested != "" {
@@ -192,11 +206,14 @@ func (m *Manager) openPageLocked(ctx context.Context, access Caller, p *managedP
 	m.mu.Lock()
 	p.jarGen = p.owner.session.jarGen
 	m.mu.Unlock()
-	workspace, err := canonicalRoot(access.Workspace)
-	if err != nil {
-		return nil, fmt.Errorf("browser: resolve workspace: %w", err)
+	var err error
+	if !access.ThreadID.IsViewer() {
+		access.Workspace, err = canonicalRoot(access.Workspace)
+		if err != nil {
+			return nil, fmt.Errorf("browser: resolve workspace: %w", err)
+		}
 	}
-	access.Workspace = workspace
+	workspace := access.Workspace
 	p.access = access
 	if err := m.startLocked(ctx); err != nil {
 		return nil, err
@@ -362,7 +379,7 @@ func (m *Manager) pageHooks(p *managedPage) pageHooks {
 	return pageHooks{
 		Console:           p.appendLog,
 		PageURL:           func() string { return p.cachedInfo().URL },
-		Allow:             func(rawURL string) bool { return m.navigationAllowed(p.access, rawURL) },
+		Allow:             func(rawURL string) bool { return m.pageNavigationAllowed(p, rawURL) },
 		DocumentCommitted: func() func() { return m.documentCommitted(p) },
 		Loading:           func(loading bool, order uint64) { m.pageLoading(p, loading, order) },
 		Info:              func(url, title string, order uint64) { m.pageInfoReport(p, url, title, order) },

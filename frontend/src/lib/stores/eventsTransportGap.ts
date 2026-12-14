@@ -80,6 +80,7 @@ import { bumpAllUsageRefresh } from './usageRefresh.svelte';
 import { refreshComputerTransfers } from './conversationTransfers.svelte';
 import { resyncRemoteJobsAfterGap } from './remoteJobs.svelte';
 import { resyncWorkspaceChangeLockAfterGap } from './workspaceChangeLock.svelte';
+import { refreshBrowserPreviews } from './browserPreview.svelte';
 import { loadDevServers } from './devServers.svelte';
 import { loadMachineUpdate } from './serviceUpdate.svelte';
 import { resyncWorkflowRunMapAfterGap } from './workflowRunMap.svelte';
@@ -432,6 +433,9 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
       return;
     case 'provider:updates':
       resyncProviderUpdatesAfterGap(backend);
+      return;
+    case 'browser:preview':
+      refreshBrowserPreviews(backend);
       return;
     case 'devserver:list':
       void loadDevServers(backend);

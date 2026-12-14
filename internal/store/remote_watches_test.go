@@ -1,6 +1,7 @@
 package store
 
 import (
+	"agent-overflow/internal/entityid"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 func TestRemoteWatchQueueHandoffIsAtomicAndSurvivesRestore(t *testing.T) {
 	s := newTestStore(t)
-	thread := Thread{ID: uuid.NewString(), Provider: "codex"}
+	thread := Thread{ID: entityid.CopiedThread(entityid.New()), Provider: "codex"}
 	if err := s.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}

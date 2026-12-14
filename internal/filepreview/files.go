@@ -34,6 +34,9 @@ func resolve(file, workspace string) (directory, target string, err error) {
 	if workspace != "" {
 		if rel, relErr := filepath.Rel(workspace, abs); relErr == nil && filepath.IsLocal(rel) {
 			directory = workspace
+			if strings.HasPrefix(filepath.ToSlash(rel), ".evidence/") {
+				directory = filepath.Join(workspace, ".evidence")
+			}
 		}
 	}
 	rel, err := filepath.Rel(directory, abs)
@@ -45,6 +48,30 @@ func resolve(file, workspace string) (directory, target string, err error) {
 		return "", "", fmt.Errorf("hidden files cannot be previewed")
 	}
 	return directory, target, nil
+}
+
+// A generated page gets a separate origin rooted at .evidence. A link
+// named .evidence must never turn another directory into that origin.
+func openDirectory(directory string) (*os.Root, error) {
+	if filepath.Base(directory) != ".evidence" {
+		return os.OpenRoot(directory)
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New(".evidence must be a directory, not a symlink")
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, errors.Join(errors.New("preview directory changed"), err, root.Close())
+	}
+	return root, nil
 }
 
 func allowedPath(name string) bool {

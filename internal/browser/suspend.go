@@ -114,8 +114,8 @@ func (m *Manager) suspendPage(ctx context.Context, p *managedPage) (bool, error)
 	if err == nil {
 		// The page's address as of its suspension, read under the page lock
 		// with no report landing during the read (settledAddress).
-		info.URL = truncateUTF8(read.URL, maxBrowserURLBytes)
-		info.Title = truncateUTF8(read.Title, maxBrowserTitleBytes)
+		info.URL = truncateUTF8(displayAddress(read.URL), maxBrowserURLBytes)
+		info.Title = truncateUTF8(displayAddress(read.Title), maxBrowserTitleBytes)
 	} else if p.ctx.Err() == nil {
 		log.Printf("browser: suspend page %s: read its address: %v; keeping %s", p.id, err, info.URL)
 	}

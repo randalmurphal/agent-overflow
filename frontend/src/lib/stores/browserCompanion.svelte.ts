@@ -1,7 +1,6 @@
 import { untrack } from 'svelte';
-import { resolveThreadBackend } from '../transport/entityIndex';
+import { browserEventForWindow, browserOwnerId } from './browserOwner';
 import { HOME_BACKEND } from '../transport/backendKey';
-import { requireEntityBackend } from '../transport/backends';
 import { isFrontendOnly } from '../transport/runMode';
 import { isHostWindow } from '../transport/pageHost';
 import {
@@ -15,7 +14,7 @@ import { applyBrowserFindEvent } from './browserFind.svelte';
 import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { closeCompanion, companionForSource, openCompanion } from './companionPanes.svelte';
-import { addPaneThreadMountedObserver, getAllPanes, revealPane } from './panes.svelte';
+import { addPaneThreadMountedObserver, getAllPanes, getFocusedThreadPaneId, revealPane } from './panes.svelte';
 import { getPromotedPaneId, isPaneOnScreen } from './paneLayout.svelte';
 import { hasScope } from '../transport/scopes';
 import { isCompactLayout } from './layoutMode.svelte';
@@ -69,6 +68,7 @@ const attachedPane: unique symbol = Symbol('BrowserPaneAttachment');
  */
 export interface BrowserPaneAttachment {
   readonly [attachedPane]: true;
+  readonly owner: string;
   readonly threadId: string;
   readonly mount: BrowserMountId;
 }
@@ -132,7 +132,15 @@ export interface BrowserStateStamp {
   readonly observation: symbol | null;
 }
 
+// A carried preview belongs to the viewer tab. The offer subscription
+// can restart independently when the owning computer reconnects.
+interface PresentedPreview {
+  readonly id: string;
+  readonly page: string;
+}
+
 interface AcceptedState {
+  readonly preview?: PresentedPreview;
   readonly state: Readonly<BrowserCompanionEvent>;
   readonly generation: number;
 }
@@ -234,11 +242,22 @@ export function browserCompanionState(threadId: string): Readonly<BrowserCompani
   return (state?.pages?.length ?? 0) > 0 ? state : null;
 }
 
+export function presentedBrowserPreview(threadId: string): PresentedPreview | undefined {
+  return snapshots.get(threadId)?.preview;
+}
+
+export function noteBrowserPreview(threadId: string, preview: PresentedPreview): void {
+  const snapshot = snapshots.get(threadId);
+  if (snapshot?.state.pages?.some(tab => tab.id === preview.page)) {
+    snapshots.set(threadId, { ...snapshot, preview });
+  }
+}
+
 /**
  * Whether THIS page can host the thread's native browser pane: the host's
  * own window, which the native view lives in (a browser tab on the host
- * shows what a connected browser shows), in a full app, and the thread
- * lives on the home backend. The chat header's chip, the opener, a
+ * shows what a connected browser shows), in a full app, with one verified
+ * thread owner. The chat header's chip, the opener, a
  * mod-clicked link, the entity source and the hydration read all ask this
  * one question, so nothing offers or opens a pane the source would refuse.
  */
@@ -258,8 +277,8 @@ export function nativeBrowserRefusal(threadId: string): Error | null {
     return new Error('A native browser pane is unavailable for this conversation on this device.');
   }
   try {
-    if (requireEntityBackend(resolveThreadBackend(threadId)) === HOME_BACKEND) return null;
-    return new Error("This conversation is on another computer, whose browser this window cannot show.");
+    browserOwnerId(threadId);
+    return null;
   } catch (err) {
     return err instanceof Error ? err : new Error(String(err));
   }
@@ -305,7 +324,9 @@ export function canPresentNativeBrowser(threadId: string): boolean {
  * maximize. A press of the user's own brings the pane into view after
  * (revealBrowserPane).
  */
-function openBrowserCompanion(sourcePaneId: string, threadId: string): void {
+function openBrowserCompanion(sourcePaneId: string, threadId: string, explicit = false): void {
+  if (!explicit && browserThreadState(threadId)?.agentShow
+      && (!document.hasFocus() || document.visibilityState !== 'visible' || getFocusedThreadPaneId() !== sourcePaneId)) return;
   if (isCompactLayout() || !canUseNativeBrowser(threadId)) return;
   if (companionForSource(sourcePaneId, 'browser')) return;
   openCompanion(sourcePaneId, 'browser', { reveal: untrack(getPromotedPaneId) === null });
@@ -328,6 +349,7 @@ export function browserPaneOnScreen(threadId: string): boolean {
 export function revealBrowserPane(threadId: string): void {
   if (isCompactLayout()) return;
   const sourcePaneId = sourcePaneIdForThread(threadId);
+  if (sourcePaneId && browserPresentationWanted(threadId)) openBrowserCompanion(sourcePaneId, threadId, true);
   const companion = sourcePaneId === null ? null : companionForSource(sourcePaneId, 'browser');
   if (companion && !untrack(() => isPaneOnScreen(companion.paneId))) revealPane(companion.paneId);
 }
@@ -340,17 +362,23 @@ const entities = createEntityStore<BrowserPaneMount, void>({
     const refusal = nativeBrowserRefusal(key);
     if (refusal) throw refusal;
     const stamp = browserStateStamp(key);
-    const result = await BrowserCompanionPaneAttach(key);
+    const owner = browserOwnerId(key);
+    const result = await BrowserCompanionPaneAttach(owner);
     // An attach superseded while it was in flight (the pane closed, or
     // closed and opened again) owns nothing here: the mount the thread has
     // now is a later attach's, so this one only detaches its own.
     if (signal.aborted) return () => BrowserCompanionPaneDetach(result.id);
     const mount = result.id;
     if (!isMountId(mount)) throw new Error('The browser pane attach answered with no mount.');
-    const pane: BrowserPaneAttachment = { [attachedPane]: true, threadId: key, mount };
+    const pane: BrowserPaneAttachment = { [attachedPane]: true, threadId: key, owner, mount };
     // The answer's state is admitted like any other; a newer one that
     // already landed (a push during the attach) wins.
-    admitBrowserState(result.state, stamp);
+    const state = browserEventForWindow(result.state);
+    if (!state) {
+      await BrowserCompanionPaneDetach(result.id);
+      throw new Error('The owner of this conversation changed.');
+    }
+    admitBrowserState(state, stamp);
     apply({ pane });
     return async () => {
       // The entity store keeps the value through a re-acquire; a detached
@@ -375,7 +403,7 @@ export function attachBrowserCompanion(threadId: string): EntityAttachment<Brows
  */
 export function browserPaneAttachment(threadId: string): BrowserPaneAttachment | null {
   const pane = entities.peek(threadId)?.pane ?? null;
-  return pane && canUseNativeBrowser(threadId) ? pane : null;
+  return pane && canUseNativeBrowser(threadId) && pane.owner === browserOwnerId(threadId) ? pane : null;
 }
 
 /**
@@ -384,7 +412,7 @@ export function browserPaneAttachment(threadId: string): BrowserPaneAttachment |
  * sent or an answer is shown.
  */
 export function isCurrentBrowserPane(pane: BrowserPaneAttachment): boolean {
-  return entities.snapshot(pane.threadId)?.pane === pane && canUseNativeBrowser(pane.threadId);
+  return untrack(() => browserPaneAttachment(pane.threadId)) === pane;
 }
 
 /**
@@ -465,15 +493,19 @@ export function admitBrowserState(event: BrowserCompanionEvent, stamp: BrowserSt
   if (event?.kind !== 'state' || !event.threadId || event.threadId !== stamp.threadId) return;
   if (!stampCurrent(stamp)) return;
   const generation = stamp.generation;
+  const held = untrack(() => snapshots.get(event.threadId));
   if (!stateOrder.admit(event.threadId, event.seq, getTransportHelloFor(HOME_BACKEND)?.launchId ?? '')) {
     // The held state is at least as new as this answer of the current
     // generation, so it is known in this generation too.
-    const held = untrack(() => snapshots.get(event.threadId));
-    if (held && held.generation !== generation) snapshots.set(event.threadId, { state: held.state, generation });
+    if (held && held.generation !== generation) snapshots.set(event.threadId, { ...held, generation });
     return;
   }
   for (const observer of observers) observer.stateAdmitted?.(event);
-  snapshots.set(event.threadId, { state: event, generation });
+  const preview = held?.preview;
+  snapshots.set(event.threadId, {
+    state: event, generation,
+    preview: preview && event.pages?.some(tab => tab.id === preview.page) ? preview : undefined,
+  });
   presentBrowserState(event.threadId, event);
   // A state is evidence the mounted pane works again: it replaces a failure
   // the backend reported for the pane.
@@ -601,7 +633,8 @@ export function readBrowserCompanionState(threadId: string): Promise<void> {
   const read = (async () => {
     while (browserThreadSnapshot(threadId).status === 'unknown') {
       const stamp = browserStateStamp(threadId);
-      const state = await BrowserCompanionThreadState(threadId);
+      const state = browserEventForWindow(await BrowserCompanionThreadState(browserOwnerId(threadId)));
+      if (!state) return;
       // Released while reading: no surface shows the thread, and one that
       // shows it again reads it again.
       if (stateReads.get(threadId)?.token !== token) return;

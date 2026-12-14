@@ -10,6 +10,8 @@ import {
   canUseNativeBrowser,
   isCurrentBrowserPane,
   noteBrowserPaneError,
+  noteBrowserPreview,
+  presentedBrowserPreview,
   observeBrowserCompanion,
   revealBrowserPane,
   type BrowserMountId,
@@ -201,6 +203,26 @@ export async function openBrowserTab(threadId: string, options: NewTabOptions = 
   // its pane is under a maximized pane.
   if (!failure) revealBrowserPane(threadId);
   return failure;
+}
+
+// A repeated show navigates only the tab this header opened for the offer.
+// A closed tab or pane has no claim on the next tab the user opens.
+export async function presentBrowserPreview(threadId: string, address: string, id: string, reveal: boolean): Promise<void> {
+  const pane = browserPaneAttachment(threadId);
+  const page = pageIdOf(presentedBrowserPreview(threadId)?.page ?? '');
+  if (pane && page) {
+    if (browserCompanionState(threadId)?.activePageId !== page && await actInPane(pane, browserAction.select(page))) return;
+    if (await actInPane(pane, browserAction.navigate(page, address))) return;
+    noteBrowserPreview(threadId, { id, page });
+  } else {
+    const { failure, state } = await actForThread(threadId, browserAction.newTab(address));
+    if (failure) {
+      if (!browserPaneOpen(threadId)) addErrorToast(failure.error, failure.cause);
+      return;
+    }
+    if (state?.pageId) noteBrowserPreview(threadId, { id, page: state.pageId });
+  }
+  if (reveal) revealBrowserPane(threadId);
 }
 
 /** openBrowserTab from the pane `pane`, in its mount's order. */

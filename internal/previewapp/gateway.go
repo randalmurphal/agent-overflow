@@ -182,7 +182,7 @@ func (s *Service) PreviewHost() string {
 // MintURL returns the URL that opens a thread's dev server for the session
 // in ctx. The thread routes the call to this machine; it does not authorize
 // it.
-func (s *Service) MintURL(ctx context.Context, threadID string, port int, path string) (string, error) {
+func (s *Service) MintURL(ctx context.Context, mode transport.PreviewMode, threadID string, port int, path string) (string, error) {
 	if threadID == "" {
 		return "", fmt.Errorf("a preview URL is minted for a thread; none was named")
 	}
@@ -200,14 +200,14 @@ func (s *Service) MintURL(ctx context.Context, threadID string, port int, path s
 	// The caller's own session is the principal. A call with no session is
 	// the page on this machine, whose principal is the host presence
 	// itself: an empty id, which the gateway reads as exactly that.
-	return gateway.MintURL(transport.SessionFromContext(ctx), port, path)
+	return gateway.MintURL(mode, transport.SessionFromContext(ctx), port, path)
 }
 
 // MintFileURL opens an HTML file and its directory assets on a separate
 // origin. The caller's authenticated session determines local versus remote
 // access; neither a path nor a caller argument can choose a cleartext
 // network bind.
-func (s *Service) MintFileURL(ctx context.Context, path, workspacePath string) (string, error) {
+func (s *Service) MintFileURL(ctx context.Context, mode transport.PreviewMode, path, workspacePath string) (string, error) {
 	srv := s.deps.Server()
 	if srv == nil {
 		return "", errors.New("this computer is not serving previews")
@@ -227,5 +227,5 @@ func (s *Service) MintFileURL(ctx context.Context, path, workspacePath string) (
 	s.mu.Unlock()
 	principal := transport.SessionFromContext(ctx)
 	local := principal == "" || transport.CallerProofFromContext(ctx).HostPresent
-	return files.Open(path, workspacePath, principal, local)
+	return files.Open(mode, path, workspacePath, principal, local)
 }

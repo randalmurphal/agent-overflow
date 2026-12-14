@@ -164,7 +164,7 @@ func (m *Manager) NewCompanionPage(ctx context.Context, access Access, address s
 // claim's browsing came first, they go nowhere, and it answers
 // errTabReplaced or errClaimVoid.
 func (m *Manager) openUserTab(ctx context.Context, access Access, turn *turnorder.Turn, address, label string, index int, claim *tabClaim) (PageInfo, error) {
-	if strings.TrimSpace(access.Workspace()) == "" {
+	if !access.hasBrowserScope() {
 		return PageInfo{}, fmt.Errorf("browser: invalid caller scope")
 	}
 	p, err := m.createPageAt(ctx, access, turn, index, claim)

@@ -235,7 +235,7 @@ func (a *App) runThreadPeerTool(ctx context.Context, call ThreadPeerCall) (Threa
 // threadPeerCaller names the calling thread for a forwarded read or
 // organize call: the source's thread, this computer's identity.
 func (a *App) threadPeerCaller(call ThreadPeerCall) (threadtools.Caller, error) {
-	if !entityid.Valid(strings.TrimSpace(call.Source.ThreadID)) {
+	if !entityid.ValidThread(strings.TrimSpace(call.Source.ThreadID)) {
 		return threadtools.Caller{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"A forwarded thread tools call must name the thread it came from.", nil)
 	}

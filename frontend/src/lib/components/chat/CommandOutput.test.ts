@@ -12,7 +12,8 @@ import {
 import { emitWailsEvent, resetWailsMocks } from '../../../test/mocks/wailsio-runtime';
 import { forgetThread, noteThread } from '../../transport/entityIndex';
 import { initDevServers } from '../../stores/devServers.svelte';
-import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
+import { SCOPES } from '../../transport/scopes';
+import { pairViewOnly, resetToLocalPage, grantBackendScopes, revokeBackendScopes } from '../../../test/helpers/scopes';
 import type { DevServerList } from '../../stores/devServers.svelte';
 
 // Some Svelte transitions call Element.prototype.animate; jsdom doesn't
@@ -764,15 +765,17 @@ describe('<CommandOutput>', () => {
         };
       }
 
-      beforeEach(() => {
+      beforeEach(async () => {
         resetWailsMocks();
         resetStagedBackends();
         noteThread(THREAD, 'laptop');
         stageBackend();
+        await grantBackendScopes('laptop', SCOPES);
         initDevServers();
       });
 
       afterEach(() => {
+        revokeBackendScopes('laptop');
         forgetThread(THREAD);
       });
 
@@ -800,6 +803,7 @@ describe('<CommandOutput>', () => {
           return found as HTMLElement;
         });
         expect(chip.getAttribute('aria-label')).toBe('Open localhost:5173 on Laptop');
+        expect(chip.dataset.machine).toBe('Laptop');
 
         await fireEvent.click(chip);
         await waitFor(() => expect(mint).toHaveBeenCalledWith(THREAD, 5173, '/app'));

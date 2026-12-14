@@ -6,10 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/entityid"
 )
 
 // TestNativeEngineRealPopupsPassTheWorkspacePolicy has a workspace page open
@@ -184,5 +189,58 @@ func assertNativeEvalBridge(ctx context.Context, t *testing.T, manager *Manager,
 		if raw, err := bridge.evalBody(ctx, body); err == nil {
 			t.Errorf("evalBody(%q) = %q, want an error", body, raw)
 		}
+	}
+}
+
+// Exercise the native document policy independently of the gateway's CSP.
+// The parent load event waits for both frame navigation decisions.
+func TestNativeEngineRealCarriedPreview(t *testing.T) {
+	window := smokeWindow(t)
+	var escaped, sibling atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	loaded := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/report", http.StatusFound)
+	})
+	mux.HandleFunc("/report", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<!doctype html><body onload="fetch('/ready')"><iframe src="%s"></iframe><iframe src="/asset"></iframe></body>`, other.URL)
+	})
+	mux.HandleFunc("/asset", func(w http.ResponseWriter, r *http.Request) {
+		sibling.Store(true)
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		close(loaded)
+	})
+	origin := httptest.NewServer(mux)
+	defer origin.Close()
+	m := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{NativeWindow: window.NativeWindow})
+	defer func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("close viewer: %v", err)
+		}
+	}()
+	caller, err := ViewerCaller(ThreadID("viewer:" + entityid.New() + ":" + entityid.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := m.NewCompanionPage(ctx, m.Bind(caller), origin.URL+"/start?ao_preview=test"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-loaded:
+	case <-ctx.Done():
+		t.Fatal("preview never finished loading")
+	}
+	if escaped.Load() || !sibling.Load() {
+		t.Fatalf("other origin loaded = %v, sibling loaded = %v", escaped.Load(), sibling.Load())
 	}
 }

@@ -1,6 +1,7 @@
 package remotejobs
 
 import (
+	"agent-overflow/internal/entityid"
 	"context"
 	"errors"
 	"io"
@@ -87,6 +88,7 @@ func TestAcceptedCommandSurvivesCallerLossAndDuplicateRequests(t *testing.T) {
 		return Outcome{ExitCode: 0}, nil
 	})
 	r := request()
+	r.SourceThreadID = entityid.CopiedThread(entityid.New())
 	project := uuid.NewString()
 	if _, err := m.Start("owner", project, t.TempDir(), r); err != nil {
 		t.Fatal(err)

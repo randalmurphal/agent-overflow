@@ -1,7 +1,10 @@
 package transport
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -51,7 +54,7 @@ func (g *PreviewGateway) handler(target PreviewTarget, upstream *previewUpstream
 			// already-spent URL is the common way to arrive here, and the
 			// cookie that first hit bought is still good.
 		}
-		token, ok := g.admits(r, port, cookieName)
+		token, grant, ok := g.admits(r, port, cookieName)
 		if !ok {
 			previewEnded(w)
 			return
@@ -61,6 +64,14 @@ func (g *PreviewGateway) handler(target PreviewTarget, upstream *previewUpstream
 		// not return until the copy in both directions is done. That one
 		// registration is what lets a retired port and a revoked
 		// principal each reach a connection nothing else can.
+		if grant.mode == PreviewOffered {
+			// An automatically presented document may use its own assets and
+			// hot-reload socket, but cannot fetch from the viewer's network.
+			w.Header().Add("Content-Security-Policy", "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self'; worker-src 'self' blob:")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("X-DNS-Prefetch-Control", "off")
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		release := conns.hold(r, token)
 		defer release()
 		content.ServeHTTP(w, r)
@@ -89,6 +100,11 @@ func (g *PreviewGateway) exchange(
 	if !ok {
 		return false
 	}
+	subject, offered := strings.CutPrefix(subject, "offer:")
+	mode := PreviewDirect
+	if offered {
+		mode = PreviewOffered
+	}
 	sessionID, ticketPort, parsed := parsePreviewSubject(subject)
 	if !parsed || ticketPort != port {
 		// A ticket minted for another port. Every preview on this machine
@@ -108,7 +124,7 @@ func (g *PreviewGateway) exchange(
 		return false
 	}
 	expires := g.now().Add(previewGrantTTL)
-	g.storeGrant(token, previewGrant{sessionID: sessionID, port: port, expiresAtNanos: expires.UnixNano()})
+	g.storeGrant(token, previewGrant{mode: mode, sessionID: sessionID, port: port, expiresAtNanos: expires.UnixNano()})
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
@@ -121,6 +137,20 @@ func (g *PreviewGateway) exchange(
 		SameSite: http.SameSiteStrictMode,
 	})
 
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Dest") == "document" {
+		// A cross-site redirect chain cannot send a Strict cookie in Chromium.
+		// Commit a document on this origin first. No request bytes enter the HTML.
+		const scrub = "const u = new URL(location.href); u.searchParams.delete('ao_preview'); location.replace(u.href)"
+		sum := sha256.Sum256([]byte(scrub))
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if _, err := io.WriteString(w, "<!doctype html><script>"+scrub+"</script>"); err != nil {
+			log.Printf("transport: preview handoff: %v", err)
+		}
+		return true
+	}
 	redirect := *r.URL
 	query := redirect.Query()
 	query.Del(previewTicketParam)
@@ -140,15 +170,13 @@ func (g *PreviewGateway) exchange(
 // upgrade, and the sweep that re-asks for it (stillAdmits) needs the
 // grant this request was admitted on rather than whatever cookie the
 // connection still carries.
-func (g *PreviewGateway) admits(r *http.Request, port int, cookieName string) (token string, ok bool) {
+func (g *PreviewGateway) admits(r *http.Request, port int, cookieName string) (string, previewGrant, bool) {
 	cookie, err := r.Cookie(cookieName)
 	if err != nil || cookie.Value == "" {
-		return "", false
+		return "", previewGrant{}, false
 	}
-	if !g.stillAdmits(cookie.Value, port) {
-		return "", false
-	}
-	return cookie.Value, true
+	grant, ok := g.liveGrant(cookie.Value, port)
+	return cookie.Value, grant, ok
 }
 
 // stillAdmits is the whole of a grant check: the grant exists, is for
@@ -157,15 +185,20 @@ func (g *PreviewGateway) admits(r *http.Request, port int, cookieName string) (t
 // under an open HMR socket is refused exactly the way it would be on the
 // socket's next request, if it ever made one.
 func (g *PreviewGateway) stillAdmits(token string, port int) bool {
+	_, ok := g.liveGrant(token, port)
+	return ok
+}
+
+func (g *PreviewGateway) liveGrant(token string, port int) (previewGrant, bool) {
 	grant, found := g.grant(token)
 	if !found || grant.port != port {
-		return false
+		return previewGrant{}, false
 	}
 	if !g.now().Before(time.Unix(0, grant.expiresAtNanos)) {
 		g.dropGrant(token)
-		return false
+		return previewGrant{}, false
 	}
-	return g.principalLive(grant.sessionID)
+	return grant, g.principalLive(grant.sessionID)
 }
 
 // principalLive answers for both kinds of principal. An empty session id

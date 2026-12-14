@@ -21,6 +21,7 @@
 //
 // Channel payload types are inferred directly from `wailsEventOn` via
 // `frontend/src/lib/generated/eventContracts.ts`.
+import { browserEventForWindow } from './browserOwner';
 import { refreshAsyncQuestions } from './asyncQuestions.svelte';
 import { invalidateClaudeProbeCommands, applyProviderCommands } from './providerCommands.svelte';
 import { applyDictationSourcesChanged } from './dictation.svelte';
@@ -160,10 +161,12 @@ export function setupEventListeners(): () => void {
   track(initProtocolMismatchAutoReload());
 
   track(
-    wailsEventOn('browser:companion-state', (event) =>
-      isBrowserDownloadAnnouncement(event)
-        ? announceBrowserDownload(event)
-        : applyBrowserCompanionState(event)),
+    wailsEventOn('browser:companion-state', (raw) => {
+      const event = browserEventForWindow(raw);
+      if (!event) return;
+      if (isBrowserDownloadAnnouncement(event)) announceBrowserDownload(event);
+      else applyBrowserCompanionState(event);
+    }),
   );
 
   // provider:item_event is the canonical ordered timeline mutation stream.

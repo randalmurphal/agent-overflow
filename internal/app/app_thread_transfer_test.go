@@ -1,10 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/attachment"
+	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/errorsx"
 	gitops "agent-overflow/internal/git"
@@ -134,6 +138,14 @@ func testConversationTransfer(t *testing.T, kind string, fork, initiallyUnavaila
 	if err := source.store.InsertItem(store.Item{ID: "message", ThreadID: thread.ID, Kind: "user_text", Role: "user", Status: "completed", Summary: "hello native history", Meta: "{}"}); err != nil {
 		t.Fatal(err)
 	}
+	var shot bytes.Buffer
+	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	link, err := source.shareBrowserScreenshot(appbrowser.ThreadID(thread.ID), shot.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The work the thread did here: a move carries it, a copy starts at
 	// zero.
 	transferWork(t, source.store, thread.ID, "call-a", 1, 500, 60_000)
@@ -218,6 +230,13 @@ func testConversationTransfer(t *testing.T, kind string, fork, initiallyUnavaila
 	copied, err := destination.store.GetThread(intent.TargetThreadID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	path, err := destination.localImagePath("ao-screenshot:" + copied.ID + "/" + strings.TrimPrefix(link, ".ao-screenshots/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, shot.Bytes()) {
+		t.Fatalf("screenshot after %s: %v", kind, err)
 	}
 	if copied.SessionRef == "" || (kind == "copy" && copied.ID == thread.ID) || (kind == "move" && copied.ID != thread.ID) || ((kind == "copy" || fork) && copied.SessionRef == nativeID) || (kind == "move" && !fork && copied.SessionRef != nativeID) {
 		t.Fatalf("copy shared identity: %+v", copied)

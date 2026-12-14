@@ -154,6 +154,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1559710962: 'home', // GetAccessOverview
 	3840999293: 'selected', // GetActivityRecording
 	3414107538: 'thread', // GetAttachmentThumbnail
+	1875083271: 'thread', // GetBrowserPreview
 	1573335127: 'selected', // GetClaudeSkills
 	2854892544: 'selected', // GetClaudeSlashCommands
 	1092327307: 'home', // GetClaudeTranscriptRetention
@@ -335,6 +336,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3922935373: 'selected', // MergePR
 	3197504008: 'thread', // MintAttachmentDownloadTicket
 	1857144453: 'thread', // MintAttachmentUploadTicket
+	2696897270: 'thread', // MintBrowserPreviewURL
 	400809065: 'home', // MintDevicePairing
 	355445930: 'home', // MintDevicePairingOnNetwork
 	2050197827: 'selected', // MintDictationChunkTicket

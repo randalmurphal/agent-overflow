@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"agent-overflow/internal/browser/turnorder"
 	"agent-overflow/internal/paneplace"
@@ -263,6 +264,11 @@ func (m *Manager) DetachPane(id MountID) {
 			m.scheduleViewport(mount.owner.id)
 		}
 		m.syncPanePresentation(mount.owner.id)
+		if mount.owner.id.IsViewer() {
+			if err := m.closeThread(m.ctx, mount.owner.id, mount.owner); err != nil {
+				log.Printf("browser: release preview: %v", err)
+			}
+		}
 	}
 }
 

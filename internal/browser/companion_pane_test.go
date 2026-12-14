@@ -150,8 +150,8 @@ func TestPanePresentationHidesOthersThenSendsBoundsBeforeShow(t *testing.T) {
 	secondHandle := paneHandle(manager, access, secondID)
 
 	show := true
-	if _, err := manager.Visibility(t.Context(), access, &show, PageID(secondID)); err != nil {
-		t.Fatalf("visibility: %v", err)
+	if info, err := manager.Visibility(t.Context(), access, &show, PageID(secondID)); err != nil || info.Presentation != "pending" {
+		t.Fatalf("presentation before mount: %s %v", info.Presentation, err)
 	}
 	mount, err := manager.AttachPane(access.Caller(), untiedPane)
 	if err != nil {
@@ -183,6 +183,9 @@ func TestPanePresentationHidesOthersThenSendsBoundsBeforeShow(t *testing.T) {
 	showAt := strings.Index(joined, "show:"+secondHandle)
 	if boundsAt < 0 || showAt < 0 {
 		t.Fatalf("active page was not presented: %v", calls)
+	}
+	if info, err := manager.Visibility(t.Context(), access, nil, ""); err != nil || info.Presentation != "mounted" {
+		t.Fatalf("presentation after paintable rect: %s %v", info.Presentation, err)
 	}
 	if hideAt >= boundsAt || boundsAt >= showAt {
 		t.Fatalf("presentation order must be hide-others, bounds, show; got %v", calls)

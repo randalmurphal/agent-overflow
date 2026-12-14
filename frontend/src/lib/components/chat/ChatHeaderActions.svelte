@@ -4,7 +4,7 @@
   //
   // Desktop: [ ticket ] [ PR#123 ] [ +X −Y ] [ git ] [ next thread ]
   // [ take control ] [ browser ] [ menu ]. Compact: [ +X −Y ]
-  // [ next thread ] [ menu ], with the rest as rows of the menu
+  // [ next thread ] [ preview ] [ menu ], with the rest as rows of the menu
   // (ChatHeaderMenu).
   //
   // This component is the pane's attacher on the shared, workspace-keyed
@@ -28,6 +28,7 @@
   import GitActionsControl from '../git/GitActionsControl.svelte';
   import PrBadge from '../git/PrBadge.svelte';
   import WorkspaceDiffBadge from '../git/WorkspaceDiffBadge.svelte';
+  import BrowserPreviewButton from './BrowserPreviewButton.svelte';
   import ChatHeaderMenu from './ChatHeaderMenu.svelte';
   import ThreadTicketButton from './ThreadTicketButton.svelte';
   import { threadTrackersOn } from '../../stores/trackers.svelte';
@@ -38,8 +39,10 @@
   import {
     browserPresentationWanted,
     hydrateBrowserCompanionState,
+    presentedBrowserPreview,
     reconcileBrowserCompanionForPane,
   } from '../../stores/browserCompanion.svelte';
+  import { watchBrowserPreview, type PreviewButton } from '../../stores/browserPreview.svelte';
   import { browserHeaderButton, runBrowserHeaderIntent } from '../../stores/browserActions';
 
   let { pane }: { pane: ThreadPane } = $props();
@@ -113,7 +116,11 @@
   // channel cannot replay to a fresh UI, and a state the layout could not
   // present when it arrived (compact) is presented once it can.
   let threadIdForBrowser = $derived(pane.threadId ?? '');
+  let preview = $state.raw<PreviewButton | null>(null);
+  $effect(() => watchBrowserPreview(threadIdForBrowser, pane.paneId, (button) => { preview = button; }));
   let browserButton = $derived(browserHeaderButton(threadIdForBrowser));
+  let pendingPreview = $derived(preview && (compact || !browserButton.rendered
+    || presentedBrowserPreview(threadIdForBrowser)?.id !== preview.id) ? preview : null);
   let browserWanted = $derived(threadIdForBrowser !== '' && browserPresentationWanted(threadIdForBrowser));
 
   $effect(() => {
@@ -193,7 +200,11 @@
     </Button>
   {/if}
 
-  {#if !compact && browserButton.rendered}
+  {#if pendingPreview}
+    {#key pendingPreview.id}
+      <BrowserPreviewButton preview={pendingPreview} />
+    {/key}
+  {:else if !compact && browserButton.rendered}
     {@const intent = browserButton.intent}
     <!-- Browser companion toggle, on the desktop only (the compact menu has
          no browser row). Pressed while the pane is in the layout and on

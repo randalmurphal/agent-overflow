@@ -40,7 +40,7 @@ func TestDeleteThreadReleasesItsBrowserPagesAndToolToggles(t *testing.T) {
 			app.browser.mcp = appbrowser.NewMCPServer(manager, true)
 			t.Cleanup(func() { _ = manager.Close() })
 			thread := makeWorkspaceThread(t, app, "thread-delete-browser")
-			access, err := app.bindBrowser(thread.ID)
+			access, err := app.bindBrowser(t.Context(), thread.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +140,7 @@ func TestCompanionTabOpenedDuringADeleteIsClosed(t *testing.T) {
 				app.browser.manager = manager
 				t.Cleanup(func() { _ = manager.Close() })
 				thread := makeWorkspaceThread(t, app, "thread-companion-"+name+"-"+deleteName)
-				access, err := app.bindBrowser(thread.ID)
+				access, err := app.bindBrowser(t.Context(), thread.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -216,7 +216,7 @@ func TestCompanionActionOpeningAPageForADeletedThreadClosesIt(t *testing.T) {
 			app.browser.manager = manager
 			t.Cleanup(func() { _ = manager.Close() })
 			thread := makeWorkspaceThread(t, app, "thread-companion-deleted-"+name)
-			access, err := app.bindBrowser(thread.ID)
+			access, err := app.bindBrowser(t.Context(), thread.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -367,7 +367,7 @@ func TestOnlyTheIdleReaperSuspendsBrowserPages(t *testing.T) {
 	}
 
 	// The pane hydrates the suspended tab and presenting it restores it.
-	hydrated, err := app.BrowserCompanionThreadState(reaped.ID)
+	hydrated, err := app.BrowserCompanionThreadState(t.Context(), reaped.ID)
 	if err != nil || len(hydrated.Pages) != 1 || !hydrated.Pages[0].Suspended {
 		t.Fatalf("BrowserCompanionThreadState = %#v, %v; want one suspended page", hydrated.Pages, err)
 	}

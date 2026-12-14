@@ -4,8 +4,9 @@ Generated HTML and nearby assets, mounted only on transport's independent
 preview origin. The App owns the manager; it passes the authenticated session
 and transport host-presence proof. No paths are mounted on the SPA mux.
 
-- `files.go` chooses the workspace root for an in-workspace page, otherwise
-  that page's containing directory. `editor.ResolvePath` supplies the shared
+- `files.go` confines generated HTML under the workspace's `.evidence/`
+  to that directory. Other in-workspace pages use the workspace root.
+  Pages outside the workspace use their containing directory. `editor.ResolvePath` supplies the shared
   canonical path/UNC rules. `os.Root` enforces containment on every open,
   including symlinks changed after validation. Do not replace it with a
   stat/realpath prefix check.

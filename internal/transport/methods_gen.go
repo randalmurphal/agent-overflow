@@ -211,6 +211,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetAccessOverview", ID: 1559710962, Scope: "access:admin", Route: "home"},                                                        // main.App.GetAccessOverview
 	{Name: "GetActivityRecording", ID: 3840999293, Scope: "tracker:read", Route: "selected"},                                                 // main.App.GetActivityRecording
 	{Name: "GetAttachmentThumbnail", ID: 3414107538, Scope: "threads:read", Route: "thread"},                                                 // main.App.GetAttachmentThumbnail
+	{Name: "GetBrowserPreview", ID: 1875083271, Scope: "preview:open", Route: "thread", Remote: true},                                        // main.App.GetBrowserPreview
 	{Name: "GetClaudeSkills", ID: 1573335127, Scope: "threads:operate", Route: "selected"},                                                   // main.App.GetClaudeSkills
 	{Name: "GetClaudeSlashCommands", ID: 2854892544, Scope: "threads:read", Route: "selected"},                                               // main.App.GetClaudeSlashCommands
 	{Name: "GetClaudeTranscriptRetention", ID: 1092327307, Scope: "settings:read", Route: "home"},                                            // main.App.GetClaudeTranscriptRetention
@@ -392,6 +393,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "MergePR", ID: 3922935373, Scope: "git:operate", Route: "selected"},                                                               // main.App.MergePR
 	{Name: "MintAttachmentDownloadTicket", ID: 3197504008, Scope: "threads:read", Route: "thread"},                                           // main.App.MintAttachmentDownloadTicket
 	{Name: "MintAttachmentUploadTicket", ID: 1857144453, Scope: "attachments:write", Route: "thread"},                                        // main.App.MintAttachmentUploadTicket
+	{Name: "MintBrowserPreviewURL", ID: 2696897270, Scope: "preview:open", Route: "thread", Remote: true},                                    // main.App.MintBrowserPreviewURL
 	{Name: "MintDevicePairing", ID: 400809065, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                             // main.App.MintDevicePairing
 	{Name: "MintDevicePairingOnNetwork", ID: 355445930, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                    // main.App.MintDevicePairingOnNetwork
 	{Name: "MintDictationChunkTicket", ID: 2050197827, Scope: "threads:operate", Route: "selected", CallerBound: true},                       // main.App.MintDictationChunkTicket
