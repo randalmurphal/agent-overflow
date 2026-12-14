@@ -121,3 +121,34 @@ func TestZeroHomeAnswersNoPath(t *testing.T) {
 		}
 	}
 }
+
+// A dedicated home sits inside its provider's main home under the user's
+// home, named by the account id, which must be one path element.
+func TestDedicatedHomeOfLivesInTheProvidersMainHome(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "user")
+	user, err := NewUserHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[ProviderKind]string{
+		Claude: dir + "/.claude/agent-overflow-homes/acct-1",
+		Codex:  dir + "/.codex/agent-overflow-homes/acct-1",
+	} {
+		home, err := user.DedicatedHomeOf(kind, "acct-1")
+		if err != nil {
+			t.Fatalf("DedicatedHomeOf(%s): %v", kind, err)
+		}
+		if want, _ := DedicatedHome(kind, filepath.FromSlash(want)); home != want {
+			t.Errorf("DedicatedHomeOf(%s) = %q, want %q", kind, home, want)
+		}
+	}
+	for _, tc := range []struct {
+		kind ProviderKind
+		id   string
+	}{{Claude, ""}, {Claude, ".."}, {Codex, "a/b"}, {Codex, `a\b`}, {Agy, "acct-1"}, {ClaudeTUI, "acct-1"}} {
+		if home, err := user.DedicatedHomeOf(tc.kind, tc.id); err == nil || !home.IsZero() {
+			t.Errorf("DedicatedHomeOf(%s, %q) = %q, %v; want a refusal", tc.kind, tc.id, home, err)
+		}
+	}
+}

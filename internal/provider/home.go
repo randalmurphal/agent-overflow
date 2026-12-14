@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 // UserHome is the user's own home directory, the one every provider keeps
@@ -41,6 +42,47 @@ func (u UserHome) Home() Home {
 		claudeJSON: filepath.Join(u.dir, ".claude.json"),
 		codexDir:   filepath.Join(u.dir, ".codex"),
 	}
+}
+
+// dedicatedHomesDirName is the directory, inside a provider's main home,
+// that holds its dedicated homes.
+const dedicatedHomesDirName = "agent-overflow-homes"
+
+// DedicatedHomeOf is the dedicated home of accountID, a dedicated account of
+// provider kind, under u: DedicatedHome of DedicatedHomeDir.
+func (u UserHome) DedicatedHomeOf(kind ProviderKind, accountID string) (Home, error) {
+	dir, err := u.DedicatedHomeDir(kind, accountID)
+	if err != nil {
+		return Home{}, err
+	}
+	return DedicatedHome(kind, dir)
+}
+
+// DedicatedHomeDir is the configuration directory of accountID, a dedicated
+// account of provider kind, under u: `<ClaudeConfigDir>/agent-overflow-homes/<id>`
+// or `<CodexDir>/agent-overflow-homes/<id>` of u's main home. accountID must
+// be one path element.
+func (u UserHome) DedicatedHomeDir(kind ProviderKind, accountID string) (string, error) {
+	if accountID == "" || accountID == "." || accountID == ".." || strings.ContainsAny(accountID, `/\`) {
+		return "", fmt.Errorf("dedicated %s account id %q is not one path element", kind, accountID)
+	}
+	main := u.Home()
+	var base string
+	var err error
+	switch kind {
+	case Claude:
+		base, err = main.ClaudeConfigDir()
+	case Codex:
+		base, err = main.CodexDir()
+	case ClaudeTUI, Agy:
+		return "", fmt.Errorf("provider %q has no dedicated home", kind)
+	default:
+		return "", fmt.Errorf("unknown provider %q has no dedicated home", kind)
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, dedicatedHomesDirName, accountID), nil
 }
 
 // Home is the provider home Agent Overflow reads and writes a session's

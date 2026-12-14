@@ -156,3 +156,13 @@ listing one account id (a copied `provider-accounts.json`) are unsupported:
 removal in either deletes the slot. Tests and harness runs use temporary
 homes and the file-backed keychain seam; they never inspect or modify real
 provider homes.
+
+A dedicated account (`dedicated.go`) is a login only the threads bound to
+it use, in its own home (`Credentials.DedicatedHome`, the one place it is
+resolved, under `<config dir>/agent-overflow-homes/<id>`). Its record is a
+`DedicatedAccount` in `ProviderState.Dedicated`, never an `Account`, so no
+reader of the pool returns one. Its home is reserved before it exists
+(`ReserveDedicatedHome`) and settled by the slot rules; a home whose record
+exists, removed or not, is never deleted by a settle. A removed account
+keeps its record, marked removed, while a thread names it, and only Claude
+and Codex have dedicated accounts.

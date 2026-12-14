@@ -108,7 +108,7 @@ type Settlement struct {
 // SettleReservations, for that id alone. An id with no reservation here
 // settles nothing.
 func (s *Store) SettleReservation(providerName, accountID, providerHome string, remove func(accountID string) error) ([]Settlement, error) {
-	return s.settle(providerName, providerHome, remove, func(id string) bool { return id == accountID })
+	return s.settle(providerName, slotReservations(providerHome, remove), func(id string) bool { return id == accountID })
 }
 
 // SettleReservations settles every reservation that this data root made
@@ -124,29 +124,56 @@ func (s *Store) SettleReservation(providerName, accountID, providerHome string, 
 // lock, so no account row can appear for an id between the check and the
 // removal of its slot. remove must not call back into the store.
 func (s *Store) SettleReservations(providerName, providerHome string, remove func(accountID string) error) ([]Settlement, error) {
-	return s.settle(providerName, providerHome, remove, func(string) bool { return true })
+	return s.settle(providerName, slotReservations(providerHome, remove), func(string) bool { return true })
 }
 
-func (s *Store) settle(
-	providerName, providerHome string,
-	remove func(accountID string) error,
-	selected func(accountID string) bool,
-) ([]Settlement, error) {
+// reservationBook is one kind of reservation: where a provider's are kept,
+// which record lists an id, where an id's reservation must have been made,
+// and how what it reserved is deleted.
+type reservationBook struct {
+	// what names what a reservation reserves, for errors.
+	what   string
+	held   func(state *ProviderState) map[string]ReservedSlot
+	clear  func(state *ProviderState, accountID string)
+	listed func(state *ProviderState, accountID string) bool
+	// home is the home accountID's reservation must name to be this
+	// call's to settle.
+	home   func(accountID string) (string, error)
+	remove func(accountID string) error
+}
+
+// slotReservations is the book of saved credential slots under
+// providerHome.
+func slotReservations(providerHome string, remove func(accountID string) error) reservationBook {
 	home := filepath.Clean(providerHome)
+	return reservationBook{
+		what:  "slot",
+		held:  func(state *ProviderState) map[string]ReservedSlot { return state.ReservedSlots },
+		clear: (*ProviderState).clearReservation,
+		listed: func(state *ProviderState, accountID string) bool {
+			return indexOfAccount(state.Accounts, accountID) >= 0
+		},
+		home:   func(string) (string, error) { return home, nil },
+		remove: remove,
+	}
+}
+
+func (s *Store) settle(providerName string, book reservationBook, selected func(accountID string) bool) ([]Settlement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous, existed := s.state.Providers[providerName]
-	if len(previous.ReservedSlots) == 0 {
+	reservations := book.held(&previous)
+	if len(reservations) == 0 {
 		return nil, nil
 	}
 	state := cloneProviderState(previous)
 	var settlements []Settlement
 	var errs []error
-	for _, accountID := range slices.Sorted(maps.Keys(previous.ReservedSlots)) {
+	for _, accountID := range slices.Sorted(maps.Keys(reservations)) {
 		if !selected(accountID) {
 			continue
 		}
-		settlement, err := s.settleLocked(&state, providerName, home, accountID, remove)
+		settlement, err := s.settleLocked(&state, providerName, book, accountID)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -165,7 +192,7 @@ func (s *Store) settle(
 			for i := range settlements {
 				settlements[i].Cleared = false
 			}
-			errs = append(errs, fmt.Errorf("provideraccounts: save the settled %s reservations: %w", providerName, err))
+			errs = append(errs, fmt.Errorf("provideraccounts: save the settled %s %s reservations: %w", providerName, book.what, err))
 		}
 	}
 	return settlements, errors.Join(errs...)
@@ -174,30 +201,27 @@ func (s *Store) settle(
 // settleLocked settles one reservation in state. A reservation of another
 // data root or another home returns a zero Settlement: it is not this
 // call's to settle. The caller holds mu and saves state.
-func (s *Store) settleLocked(
-	state *ProviderState,
-	providerName, home, accountID string,
-	remove func(accountID string) error,
-) (Settlement, error) {
-	reserved := state.ReservedSlots[accountID]
-	if !filepath.IsAbs(reserved.Root) || !filepath.IsAbs(reserved.Home) {
-		return Settlement{AccountID: accountID, Outcome: SettlementMalformed}, fmt.Errorf(
-			"provideraccounts: %s reservation %s names no absolute data root and provider home (root %q, home %q); nothing was deleted",
-			providerName, accountID, reserved.Root, reserved.Home,
-		)
+func (s *Store) settleLocked(state *ProviderState, providerName string, book reservationBook, accountID string) (Settlement, error) {
+	reserved := book.held(state)[accountID]
+	home, homeErr := book.home(accountID)
+	if !filepath.IsAbs(reserved.Root) || !filepath.IsAbs(reserved.Home) || homeErr != nil {
+		return Settlement{AccountID: accountID, Outcome: SettlementMalformed}, errors.Join(fmt.Errorf(
+			"provideraccounts: %s %s reservation %s names no absolute data root and home (root %q, home %q); nothing was deleted",
+			providerName, book.what, accountID, reserved.Root, reserved.Home,
+		), homeErr)
 	}
 	if filepath.Clean(reserved.Root) != s.root || filepath.Clean(reserved.Home) != home {
 		return Settlement{}, nil
 	}
-	if indexOfAccount(state.Accounts, accountID) >= 0 {
-		state.clearReservation(accountID)
+	if book.listed(state, accountID) {
+		book.clear(state, accountID)
 		return Settlement{AccountID: accountID, Outcome: SettlementListed, Cleared: true}, nil
 	}
-	if err := remove(accountID); err != nil {
+	if err := book.remove(accountID); err != nil {
 		return Settlement{AccountID: accountID, Outcome: SettlementRemoveFailed}, fmt.Errorf(
-			"provideraccounts: remove the %s slot of unsaved account %s: %w", providerName, accountID, err,
+			"provideraccounts: remove the %s %s of unsaved account %s: %w", providerName, book.what, accountID, err,
 		)
 	}
-	state.clearReservation(accountID)
+	book.clear(state, accountID)
 	return Settlement{AccountID: accountID, Outcome: SettlementRemoved, Cleared: true}, nil
 }
