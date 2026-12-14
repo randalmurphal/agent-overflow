@@ -1152,9 +1152,9 @@ func TestRollbackPreservesConcurrentEffortChange(t *testing.T) {
 			}
 			switch providerName {
 			case "claude":
-				err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, anchor, userItem)
+				err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, testHome(t, app), anchor, userItem)
 			case "codex":
-				err = app.rollbackCodexThreadToMessage(t.Context(), rollbackSnapshot, anchor)
+				err = app.rollbackCodexThreadToMessage(t.Context(), rollbackSnapshot, testHome(t, app), anchor)
 			}
 			if err != nil {
 				t.Fatalf("finish rollback: %v", err)

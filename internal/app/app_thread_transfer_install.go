@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/provider/codex/rollout"
@@ -138,7 +139,7 @@ func (installer appTransferInstaller) Prepare(ctx context.Context, row store.Thr
 	if err := validateTransferredHistory(ctx, stage, target, manifest.Attachments, a.store); err != nil {
 		return nil, err
 	}
-	roots, err := a.transferInstallRoots()
+	roots, err := a.transferInstallRoots(target)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +222,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	if !gitops.SameFilesystemPath(project.Path, plan.Thread.ProjectPath) {
 		return errors.New("The destination project moved while the conversation was transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	roots, err := a.transferInstallRoots()
+	roots, err := a.transferInstallRoots(plan.Thread)
 	if err != nil {
 		return err
 	}
@@ -255,22 +256,82 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	return err
 }
 
-func (a *App) transferInstallRoots() (map[string]string, error) {
-	home, err := a.providerHome()
+// transferInstallRoots are the directories an incoming thread's files are
+// installed under (transferRoots), with the attachments root, each created.
+// The activation rechecks them as a fence.
+func (a *App) transferInstallRoots(thread store.Thread) (map[string]string, error) {
+	mainHome, err := a.canonicalHome()
 	if err != nil {
 		return nil, err
 	}
-	roots := map[string]string{
-		"claude":      sessionfork.ProjectsDirForHome(home),
-		"codex":       filepath.Join(home, ".codex"),
-		"agy":         a.agyAppDataDir(),
-		"attachments": a.attachments.Root(),
+	roots, err := transferRoots(thread.ProviderRef(), mainHome, a.threadHome)
+	if err != nil {
+		return nil, err
 	}
+	roots["attachments"] = a.attachments.Root()
 	for _, root := range roots {
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			return nil, err
 		}
 	}
+	return roots, nil
+}
+
+// transferRoots resolves the incoming thread's own home through threadHome,
+// when its provider has thread homes, and routes the provider install roots
+// between it and mainHome (routeTransferRoots).
+func transferRoots(
+	thread store.ThreadProviderRef,
+	mainHome provider.Home,
+	threadHome func(store.ThreadProviderRef) (provider.Home, error),
+) (map[string]string, error) {
+	var ownHome provider.Home
+	if providerHasThreadHome(thread.Provider()) {
+		var err error
+		if ownHome, err = threadHome(thread); err != nil {
+			return nil, err
+		}
+	}
+	return routeTransferRoots(thread.Provider(), mainHome, ownHome)
+}
+
+// transferOwnRoots name, by provider family, the install root a thread's own
+// provider files go under and how it is built from a home.
+var transferOwnRoots = map[provider.ProviderKind]struct {
+	name string
+	dir  func(provider.Home) string
+}{
+	provider.Claude: {"claude", claudeProjectsDir},
+	provider.Codex:  {"codex", codexHomeDir},
+}
+
+// routeTransferRoots are the provider install roots of a thread of
+// providerName: its own family's root under ownHome, every other root under
+// mainHome. A provider with thread homes needs ownHome, and one without
+// takes none.
+func routeTransferRoots(providerName string, mainHome, ownHome provider.Home) (map[string]string, error) {
+	if err := mainHome.Require(); err != nil {
+		return nil, fmt.Errorf("route the transfer roots: %w", err)
+	}
+	roots := map[string]string{
+		"claude": claudeProjectsDir(mainHome),
+		"codex":  codexHomeDir(mainHome),
+		"agy":    agyAppDataDirIn(mainHome),
+	}
+	if !providerHasThreadHome(providerName) {
+		if !ownHome.IsZero() {
+			return nil, fmt.Errorf("route the transfer roots: %s threads have no provider home of their own", providerName)
+		}
+		return roots, nil
+	}
+	if err := ownHome.Require(); err != nil {
+		return nil, fmt.Errorf("route the transfer roots of a %s thread: %w", providerName, err)
+	}
+	own, ok := transferOwnRoots[provider.CapabilitiesForProvider(providerName).UsageFamily]
+	if !ok {
+		return nil, fmt.Errorf("route the transfer roots: no install root for %s threads", providerName)
+	}
+	roots[own.name] = own.dir(ownHome)
 	return roots, nil
 }
 

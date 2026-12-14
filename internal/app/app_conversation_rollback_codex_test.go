@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"cmp"
 	"context"
@@ -152,6 +153,7 @@ func TestConversationRollbackCodexForksAtAnchorAndStopsSession(t *testing.T) {
 		t.Fatalf("update settings: %v", err)
 	}
 	sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		Model:          "test-model",
@@ -421,6 +423,7 @@ func TestConversationRollbackCodexTurnZeroClearsSessionRef(t *testing.T) {
 		requestLogPath:  requestLog,
 	})
 	sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		Model:          "test-model",
@@ -938,6 +941,7 @@ func TestConversationRollbackCodexLiveRevertForgetsToolCallLinks(t *testing.T) {
 		revertLogPath:   revertLog,
 	})
 	sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		Model:          "test-model",
@@ -1017,6 +1021,7 @@ func TestConversationRollbackCodexLiveRevertRestoresDeveloperInstructions(t *tes
 				t.Fatal(err)
 			}
 			sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+				Home:                          providertest.Home(),
 				Reaper:                        procutiltest.Reaper(),
 				Binary:                        binary,
 				Model:                         "test-model",
@@ -1193,6 +1198,7 @@ func TestConversationRollbackCodexStopsLiveSessionBeforeForkFallback(t *testing.
 	thread := paginatedRevertThread(t, app, "codex-live-refused-revert", mock)
 	binary := app.providerBinaryPath(string(provider.Codex))
 	sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		Model:          "test-model",

@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -410,7 +411,7 @@ func TestNewSessionExpectsTheHookItsSpawnRuns(t *testing.T) {
 	} {
 		binary := mockexec.Write(t, t.TempDir()+"/mock-claude", "#!/bin/sh\nexec cat\n")
 		events := make(chan provider.ProviderEvent, 100)
-		s, err := NewSession(context.Background(), testThread, Config{Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: binary, Resume: tc.resume, SessionStartHook: tc.hook},
+		s, err := NewSession(context.Background(), testThread, Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: binary, Resume: tc.resume, SessionStartHook: tc.hook},
 			func(event provider.ProviderEvent) { events <- event })
 		if err != nil {
 			t.Fatalf("%s: NewSession: %v", name, err)
@@ -438,7 +439,7 @@ func TestNewSessionExpectsTheHookItsSpawnRuns(t *testing.T) {
 	}
 
 	binary := mockexec.Write(t, t.TempDir()+"/mock-claude", "#!/bin/sh\nexit 1\n")
-	if _, err := NewSession(context.Background(), testThread, Config{Binary: binary, SessionStartHook: &provider.SessionStartHook{Label: "a", Parts: []provider.SessionStartPart{{Command: "a"}}}},
+	if _, err := NewSession(context.Background(), testThread, Config{Home: providertest.Home(), Binary: binary, SessionStartHook: &provider.SessionStartHook{Label: "a", Parts: []provider.SessionStartPart{{Command: "a"}}}},
 		func(provider.ProviderEvent) {}); err == nil || !strings.Contains(err.Error(), "are all required") {
 		t.Fatalf("NewSession with a hook without a heading: %v", err)
 	}

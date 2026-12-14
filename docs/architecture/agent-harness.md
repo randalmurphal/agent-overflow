@@ -76,20 +76,28 @@ Boot performs, in order (`prepareHarness`):
    `ao-mockprovider`, or git) launched by the harness resolves the real
    trees. What it does NOT change is where the BACKEND resolves provider
    state: every `~/.claude` / `~/.codex` path the backend builds goes
-   through `App.providerHome()`, which returns
-   `App.credentialHomeOverride` (always `<dataRoot>/home`) in both
-   modes. That covers the credential surface (account slots, canonical
-   credential, orphan prune), the session-import scan, the MCP config
+   through `App.canonicalHome()`, directly or through a thread's
+   `App.threadHome()`, which resolve to `App.credentialHomeOverride`
+   (always `<dataRoot>/home`) in both modes. That covers the credential
+   surface (account slots, canonical credential, orphan prune), the
+   session-import scan, the MCP config
    writers (`~/.claude.json`, `~/.codex/config.toml`), the Claude
    memory-directory mkdir, the authenticated rate-limit probe's
-   credential read, and every `sessionfork` locate/fork/relocate, so a
-   keep-home run can never read, write, or prune the developer's real
-   provider state from inside the backend.
+   credential read, and every `sessionfork` locate/fork/relocate, so none
+   of these reads, writes, or prunes the developer's real provider state
+   in a keep-home run. Two backend reads still follow the process home
+   there: the check that a background command's output file is inside an
+   allowed root (`internal/triage/background_task_notifications.go`)
+   allows the OS home's `~/.claude/projects`, and the Codex transfer
+   snapshot asks a Codex child that inherits `$HOME`.
    `AppLayerResolvesProviderHomesThroughOneSeam`
    (`internal/treecheck/provider_home_seam_test.go`) is what keeps that
-   true: it fails on a bare `os.UserHomeDir()` in `app_*.go`,
-   `internal/provider/`, `internal/claudeconfig` or
-   `internal/codexconfig` outside a reasoned allowlist.
+   true for the backend's own resolution: it counts each
+   `os.UserHomeDir`, read of a provider home environment variable,
+   `App.userHome`, `App.canonicalHome` and `provider.CanonicalHome`
+   reference in production code by file, function and kind, fails on one
+   its reasoned list does not hold, and refuses a production import of
+   `internal/provider/providertest`.
 3. **Single-instance lock.** An OS-held advisory lock on
    `<dataDir>/harness.lock` (`flock` on unix, `LockFileEx` on Windows),
    taken before ANY write into the root and held for the process's

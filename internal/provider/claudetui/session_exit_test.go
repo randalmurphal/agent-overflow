@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -131,6 +132,7 @@ func readLineScript(ending string) string {
 
 func newTestSession(t *testing.T, ctx context.Context, cfg Config, rec *exitRecorder) *Session {
 	t.Helper()
+	cfg.Home = providertest.Home()
 	s, err := NewSession(ctx, testThread, cfg, rec.record)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
@@ -854,6 +856,7 @@ func TestAFailedLaunchCompletesWithoutAPTY(t *testing.T) {
 	promptDir := t.TempDir()
 	cfg := tuiExitConfig(t, readLineScript("exit 0"), promptDir)
 	cfg.Binary = t.TempDir() + "/does-not-exist"
+	cfg.Home = providertest.Home()
 	result := make(chan error, 1)
 	go func() {
 		_, err := NewSession(context.Background(), testThread, cfg, rec.record)

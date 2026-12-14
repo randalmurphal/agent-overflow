@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -136,6 +137,7 @@ func TestThreadStartAndResumeBothCarryOverrideAxes(t *testing.T) {
 			}
 			runCfg := cfg
 			runCfg.ResumeThreadID = tc.resumeID
+			runCfg.Home = providertest.Home()
 			sess, err := NewSession(context.Background(), "thread-1", runCfg, func(provider.ProviderEvent) {})
 			if err != nil {
 				t.Fatalf("NewSession() error = %v", err)
@@ -179,6 +181,7 @@ func TestSessionResumeRepeatsTheThreadScopedOverrides(t *testing.T) {
 	binary, requestLog := requestLoggingCodex(t)
 
 	sess, err := NewSession(context.Background(), "thread-1", Config{
+		Home:          providertest.Home(),
 		Reaper:        procutiltest.Reaper(),
 		Binary:        binary,
 		WorkDir:       filepath.Dir(binary),

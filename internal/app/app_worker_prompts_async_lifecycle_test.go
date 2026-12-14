@@ -53,10 +53,7 @@ func TestATransferredConversationsUnansweredQuestionIsThePersons(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	projects, err := source.claudeProjectsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	projects := testProviderProjectsDir(t, source)
 	nativeDir, err := sessionfork.WorkspaceProjectDir(projects, sourcePath)
 	if err != nil {
 		t.Fatal(err)

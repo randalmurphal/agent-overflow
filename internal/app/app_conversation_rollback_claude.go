@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/itemmeta"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/usermessage"
@@ -19,7 +20,7 @@ import (
 // caller read thread before that stop, and the stopped process's last frames
 // can still commit a lazy fork's own session ref, so the resume state is
 // re-read here: the cut must act on the session the next start resumes.
-func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, anchor store.MessageAnchor, userItem store.Item) error {
+func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, home provider.Home, anchor store.MessageAnchor, userItem store.Item) error {
 	thread, err := a.store.GetThread(thread.ID)
 	if err != nil {
 		return fmt.Errorf("claude rollback: reload thread: %w", err)
@@ -48,11 +49,7 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, anchor store.Me
 	if sourceSessionRef == "" {
 		return fmt.Errorf("claude rollback: anchor for turn %d requires Claude session reference", anchor.TurnIndex)
 	}
-	projectsDir, err := a.claudeProjectsDir()
-	if err != nil {
-		return fmt.Errorf("claude rollback: %w", err)
-	}
-	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceSessionRef, thread.WorkspacePath)
+	srcPath, err := sessionfork.LocateSessionFile(claudeProjectsDir(home), sourceSessionRef, thread.WorkspacePath)
 	if err != nil {
 		return fmt.Errorf("locate claude session: %w", err)
 	}

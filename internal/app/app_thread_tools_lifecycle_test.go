@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
@@ -585,6 +586,7 @@ func TestSettlementReturnsAResponderToItsSwitch(t *testing.T) {
 	}
 	captureDir := t.TempDir()
 	sess, err := claude.NewSession(ctx, thread.ID, claude.Config{
+		Home:      providertest.Home(),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    writeClaudeMcpToggleCaptureBinary(t, captureDir),

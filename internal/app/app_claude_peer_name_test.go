@@ -40,6 +40,7 @@ func newPeerRenameTarget(t *testing.T) *peerRenameTarget {
 	// Not t.Context: it ends before the cleanups run, which kills the
 	// session's process, and the close below then reports the cancellation.
 	sess, err := claude.NewSession(context.Background(), thread.ID, claude.Config{
+		Home:      testHome(t, app),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.IsolatedHomeRetention(filepath.Join(testProviderHome(t, app), ".claude")),
 		Binary:    writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: t.TempDir(),

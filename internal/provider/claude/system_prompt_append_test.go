@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -106,6 +107,7 @@ func TestNewSessionWritesAndRemovesBothPromptFiles(t *testing.T) {
 
 	dir := t.TempDir()
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
 		Retention:          UserHomeRetention(0),
 		Binary:             binary,
@@ -155,6 +157,7 @@ func TestNewSessionRemovesBothPromptFilesWhenTheSpawnFails(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	_, err := NewSession(context.Background(), testThread, Config{
+		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
 		Retention:          UserHomeRetention(0),
 		Binary:             t.TempDir() + "/does-not-exist",
@@ -181,6 +184,7 @@ func TestNewSessionWritesAndRemovesMCPConfigFile(t *testing.T) {
 
 	dir := t.TempDir()
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
 		Retention:       UserHomeRetention(0),
 		Binary:          binary,
@@ -222,6 +226,7 @@ func TestNewSessionWritesAndRemovesMCPConfigFile(t *testing.T) {
 	// Failed spawn must also remove the MCP config file.
 	failDir := t.TempDir()
 	_, err = NewSession(context.Background(), testThread, Config{
+		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
 		Retention:       UserHomeRetention(0),
 		Binary:          t.TempDir() + "/does-not-exist",
@@ -249,6 +254,7 @@ func TestKilledSessionLeavesItsPromptFilesOnlyInTheSystemPromptDir(t *testing.T)
 	dir := t.TempDir()
 	binary := writeArgvRecordingClaude(t, t.TempDir()+"/argv.txt")
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
 		Retention:          UserHomeRetention(0),
 		Binary:             binary,
@@ -303,6 +309,7 @@ func TestNewSessionPassesTheSnapshotOptOutToTheProcess(t *testing.T) {
 	}{{"", false}, {"2.1.266", false}, {"2.1.284 (Claude Code)", true}} {
 		argvPath := t.TempDir() + "/argv.txt"
 		s, err := NewSession(context.Background(), testThread, Config{
+			Home:                providertest.Home(),
 			Reaper:              procutiltest.Reaper(),
 			Retention:           UserHomeRetention(0),
 			Binary:              writeArgvRecordingClaude(t, argvPath),

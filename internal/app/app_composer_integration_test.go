@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
@@ -283,6 +284,7 @@ func TestComposer_SendMessageWithAttachmentPersistsOnItem(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -390,6 +392,7 @@ func TestComposer_SendMessageWithTerminalChipFormatsAsFencedCodeBlock(t *testing
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    binary,
@@ -561,6 +564,7 @@ func TestComposer_SendMessageClearsDraft(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),

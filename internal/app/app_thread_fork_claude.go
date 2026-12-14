@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
@@ -35,7 +36,7 @@ import (
 // strictly below the in-flight turn (the caller normalizes anything
 // higher to a tail fork), so its anchor rows are old and already on
 // disk, and ParseTranscript tolerates the source's torn final line.
-func (a *App) forkClaudeThread(source store.Thread, atTurnIndex *int, midTurnCut *claudeMidTurnCut) (forkResumeState, error) {
+func (a *App) forkClaudeThread(source store.Thread, home provider.Home, atTurnIndex *int, midTurnCut *claudeMidTurnCut) (forkResumeState, error) {
 	// The mid-turn cut is decided BEFORE the missing-session-ref
 	// refusal: mid-turn, a tail fork of a thread whose session has not
 	// landed yet is the sanctioned degenerate case (fresh provider
@@ -82,11 +83,7 @@ func (a *App) forkClaudeThread(source store.Thread, atTurnIndex *int, midTurnCut
 		return forkResumeState{}, fmt.Errorf("fork thread: Claude tail cut was not captured")
 	}
 
-	projectsDir, err := a.claudeProjectsDir()
-	if err != nil {
-		return forkResumeState{}, fmt.Errorf("fork thread: %w", err)
-	}
-	srcPath, err := sessionfork.LocateSessionFile(projectsDir, source.SessionRef, source.WorkspacePath)
+	srcPath, err := sessionfork.LocateSessionFile(claudeProjectsDir(home), source.SessionRef, source.WorkspacePath)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread: locate claude session: %w", err)
 	}
@@ -159,7 +156,7 @@ func (c claudeMidTurnCut) degenerate() bool {
 // context-less fork with a fully-populated timeline would hand the user
 // a thread that silently lost its history (core principle 5), while the
 // idle and anchored sibling paths hard-error on the very same class.
-func (a *App) captureClaudeMidTurnCut(source store.Thread) (claudeMidTurnCut, error) {
+func (a *App) captureClaudeMidTurnCut(source store.Thread, home provider.Home) (claudeMidTurnCut, error) {
 	const op = "fork thread mid-turn"
 
 	sourceRef := source.ResolvedSessionRef()
@@ -167,10 +164,7 @@ func (a *App) captureClaudeMidTurnCut(source store.Thread) (claudeMidTurnCut, er
 		log.Printf("%s: thread %s has no Claude session reference yet — fork starts a fresh provider thread", op, source.ID)
 		return claudeMidTurnCut{}, nil
 	}
-	projectsDir, err := a.claudeProjectsDir()
-	if err != nil {
-		return claudeMidTurnCut{}, fmt.Errorf("%s: %w", op, err)
-	}
+	projectsDir := claudeProjectsDir(home)
 	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceRef, source.WorkspacePath)
 	if err != nil {
 		if errors.Is(err, sessionfork.ErrSessionFileNotFound) {
@@ -218,7 +212,7 @@ func (a *App) scanClaudeSessionLeaf(op string, cut claudeMidTurnCut) (string, er
 	return state.CanonicalLeafUUID, nil
 }
 
-func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
+func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, home provider.Home, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
 	// The source's pending resume state already ends before a message the
 	// unstarted fork sent itself, so the new fork takes that state as is.
 	ownMessage, err := a.unstartedForkOwnsMessage(source, anchorItem)
@@ -243,11 +237,7 @@ func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, anchor store.Me
 	if sourceSessionRef == "" {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: source thread %q is missing a Claude session reference", source.ID)
 	}
-	projectsDir, err := a.claudeProjectsDir()
-	if err != nil {
-		return forkResumeState{}, fmt.Errorf("fork thread from message: %w", err)
-	}
-	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceSessionRef, source.WorkspacePath)
+	srcPath, err := sessionfork.LocateSessionFile(claudeProjectsDir(home), sourceSessionRef, source.WorkspacePath)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: locate claude session: %w", err)
 	}

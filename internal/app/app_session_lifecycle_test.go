@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
@@ -80,6 +81,7 @@ func TestServiceShutdownClosesSessionsWithoutDeadlock(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -137,6 +139,7 @@ func TestServiceShutdownTreatsSubprocessExitAsCleanClose(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    "false",
@@ -194,6 +197,7 @@ func TestStartSessionProceedsWhenPriorSubprocessExitsNonZero(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudeFailOnCloseBinary(t),

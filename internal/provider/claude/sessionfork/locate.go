@@ -22,8 +22,9 @@ var ErrSessionFileNotFound = errors.New("sessionfork: session file not found")
 // beside the transcript LocateSessionFile found — so a $HOME read here
 // would put a fork into the developer's real `~/.claude/projects` on any
 // boot whose provider home is pinned elsewhere (AO_HARNESS_KEEP_HOME, a
-// test fixture's temp home). The app layer's App.providerHome() is the
-// one seam that decides which home this is.
+// test fixture's temp home). The app layer's provider-home seam
+// (internal/app/app_provider_home.go) is the one place that decides which
+// home this is.
 func ProjectsDirForHome(home string) string {
 	return filepath.Join(home, ".claude", "projects")
 }

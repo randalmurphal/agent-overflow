@@ -138,10 +138,7 @@ func testConversationTransfer(t *testing.T, kind string, fork, initiallyUnavaila
 	// zero.
 	transferWork(t, source.store, thread.ID, "call-a", 1, 500, 60_000)
 	sourceTally := store.ThreadTally{ToolCalls: 1, Tokens: 500, RuntimeMs: 60_000}
-	projects, err := source.claudeProjectsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	projects := testProviderProjectsDir(t, source)
 	nativeDir, err := sessionfork.WorkspaceProjectDir(projects, sourcePath)
 	if err != nil {
 		t.Fatal(err)
@@ -253,10 +250,7 @@ func testConversationTransfer(t *testing.T, kind string, fork, initiallyUnavaila
 	if err != nil || staged != "staged content" {
 		t.Fatalf("staged bytes: %q %v", staged, err)
 	}
-	destNative, err := destination.claudeProjectsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	destNative := testProviderProjectsDir(t, destination)
 	file, err := sessionfork.LocateSessionFile(destNative, copied.SessionRef, workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -551,10 +545,7 @@ func TestPointerForkTransferReadsThroughItsDeletedSource(t *testing.T) {
 	if err := source.store.CreatePointerFork(fork, origin.ID, store.ForkCut{}, func(s string) string { return s }, 1); err != nil {
 		t.Fatal(err)
 	}
-	projects, err := source.claudeProjectsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	projects := testProviderProjectsDir(t, source)
 	nativeDir, err := sessionfork.WorkspaceProjectDir(projects, sourcePath)
 	if err != nil {
 		t.Fatal(err)

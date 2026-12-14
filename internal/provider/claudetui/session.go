@@ -212,6 +212,9 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	if onEvent == nil {
 		return nil, fmt.Errorf("claudetui: onEvent callback is required")
 	}
+	if err := cfg.Home.Require(); err != nil {
+		return nil, fmt.Errorf("claudetui: %w", err)
+	}
 	sessionStart, err := claude.NewSessionStartDelivery(cfg.SessionStartHook, cfg.SessionStartForget, cfg.Resume)
 	if err != nil {
 		return nil, fmt.Errorf("claudetui: %w", err)

@@ -174,20 +174,26 @@ func (a *App) memoryPlan(current settings.Settings, thread store.Thread, agent *
 		}
 		projects = []store.Project{project}
 	}
-	// A project's key is its path from the user's home, which an isolated
-	// boot pins with the provider homes.
-	userHome, err := a.providerHome()
-	if err != nil {
-		return memory.Plan{}, false, err
-	}
 	for _, project := range projects {
-		dir, err := memory.ProjectDir(a.configDir, userHome, project.Path)
+		dir, err := a.projectMemoryDir(project.Path)
 		if err != nil {
 			return memory.Plan{}, false, fmt.Errorf("the memory folder of project %s: %w", project.Name, err)
 		}
 		plan.Projects = append(plan.Projects, memory.Project{Name: project.Name, Path: project.Path, Dir: dir})
 	}
 	return plan, true, nil
+}
+
+// projectMemoryDir is the memory folder of the project at projectPath. Its
+// key is the project's path from the user's home as the boot spells it
+// (userHome), which an isolated boot pins with the provider homes; a
+// relative home keeps the whole-path keys its notes were filed under.
+func (a *App) projectMemoryDir(projectPath string) (string, error) {
+	userHome, err := a.userHome()
+	if err != nil {
+		return "", err
+	}
+	return memory.ProjectDir(a.configDir, userHome, projectPath)
 }
 
 // readSessionMemory is what thread's session starts with as memory. agent

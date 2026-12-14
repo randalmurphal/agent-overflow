@@ -87,7 +87,7 @@ func (a *App) resolveTextGenerationConfig(ctx context.Context) (textgen.Config, 
 		cfg.Binary = codexBin
 	case string(provider.Claude):
 		cfg.Binary = claudeBin
-		cfg.ClaudeRetention = a.claudeRetention
+		cfg.ClaudeRetention = a.claudeRetentionUnder(a.canonicalHome)
 	case string(provider.Agy):
 		cfg.Binary = agyBin
 		cfg.AgyHome = a.ensureProviderAccountManager().AgyCanonicalHome
@@ -146,7 +146,7 @@ func (a *App) resolveTextGenerationConfigFor(ctx context.Context, providerName s
 		if cfg.Binary == "" || lookPath(cfg.Binary) != nil {
 			return textgen.Config{}, false
 		}
-		cfg.ClaudeRetention = a.claudeRetention
+		cfg.ClaudeRetention = a.claudeRetentionUnder(a.canonicalHome)
 	case string(provider.Agy):
 		cfg.Binary = a.providerBinaryPath(string(provider.Agy))
 		if cfg.Binary == "" || lookPath(cfg.Binary) != nil {

@@ -431,6 +431,7 @@ done
 	mockexec.Write(t, scriptPath, script)
 
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
 		Retention:          UserHomeRetention(0),
 		Binary:             scriptPath,
@@ -516,6 +517,7 @@ done
 			mockexec.Write(t, scriptPath, script)
 
 			s, err := NewSession(context.Background(), testThread, Config{
+				Home:               providertest.Home(),
 				Reaper:             procutiltest.Reaper(),
 				Retention:          UserHomeRetention(0),
 				Binary:             scriptPath,
@@ -827,7 +829,7 @@ done
 `
 			mockexec.Write(t, path, script)
 			events := make(chan provider.ProviderEvent, 128)
-			s, err := NewSession(context.Background(), testThread, Config{Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: path}, func(evt provider.ProviderEvent) { events <- evt })
+			s, err := NewSession(context.Background(), testThread, Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: path}, func(evt provider.ProviderEvent) { events <- evt })
 			if err != nil {
 				t.Fatal(err)
 			}

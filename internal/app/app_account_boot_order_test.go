@@ -16,10 +16,7 @@ import (
 // with its provider home and sweeps the ephemeral homes.
 func TestTheBootSettlesUnfinishedSignInsBeforeItStampsTheProviderHome(t *testing.T) {
 	a := newBootTestApp(t)
-	home, err := a.providerHome()
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := testProviderHome(t, a)
 	dbDir := filepath.Join(a.dataDirOverride, "agent-overflow")
 	if err := os.MkdirAll(dbDir, 0o700); err != nil {
 		t.Fatal(err)

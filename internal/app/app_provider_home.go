@@ -14,26 +14,37 @@
 // against the developer's real home.
 //
 // AppLayerResolvesProviderHomesThroughOneSeam
-// (internal/treecheck/provider_home_seam_test.go) is the enforcement: a bare
-// os.UserHomeDir() in app_*.go, internal/provider/, internal/claudeconfig or
-// internal/codexconfig fails the build's test run unless it is on the
-// allowlist there.
+// (internal/treecheck/provider_home_seam_test.go) is the enforcement: an
+// os.UserHomeDir or home environment read in the trees that build provider
+// paths, and a canonicalHome reference here, fails the test run unless its
+// file and function are listed there with the reason.
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
-	"agent-overflow/internal/agyconfig"
 	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/codexconfig"
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude/sessionfork"
+	"agent-overflow/internal/store"
 )
 
-// providerHome returns the home directory every provider-owned path
-// (`<home>/.claude`, `<home>/.claude.json`, `<home>/.codex`) is resolved
-// beneath: the isolation override when one is pinned, else the OS home.
+// canonicalHome is the user's own provider home, the directory every
+// provider-owned path (`<home>/.claude`, `<home>/.claude.json`,
+// `<home>/.codex`) of the main home is resolved beneath: the isolation
+// override when one is pinned, else the OS home.
+//
+// It is the explicit choice for what must always mean the main home: global
+// provider settings, the external session import scan, and the account
+// manager. Work on a thread takes its home from threadHome instead.
+// AppLayerResolvesProviderHomesThroughOneSeam lists the files that may call
+// it, with the reason for each.
 //
 // The override is set once before Start by newIsolatedProviderApp (to the
 // harness-owned `<dataRoot>/home`) and by session-import fixtures. It is
@@ -42,7 +53,31 @@ import (
 // downstream writer a path INTO them (sessionfork writes beside the
 // transcript it located), so "read-only widening" is not a property the
 // backend can hold one call at a time.
-func (a *App) providerHome() (string, error) {
+//
+// A relative home resolves against the working directory the first
+// resolution found (homeBase), the directory a relative path named for the
+// backend before; a provider child still inherits HOME unchanged.
+func (a *App) canonicalHome() (provider.Home, error) {
+	dir, err := a.userHome()
+	if err != nil {
+		return provider.Home{}, err
+	}
+	if !filepath.IsAbs(dir) {
+		base, err := a.homeBase.dir()
+		if err != nil {
+			return provider.Home{}, fmt.Errorf("resolve relative provider home %q: %w", dir, err)
+		}
+		dir = filepath.Join(base, dir)
+	}
+	return provider.CanonicalHome(dir)
+}
+
+// userHome is the user's home as the boot spells it: the isolation override
+// when one is pinned, else the OS home, relative when that is. Agent
+// Overflow's project-memory keys are derived from this spelling, so a
+// relative home keeps the keys its notes were filed under; provider paths
+// take canonicalHome.
+func (a *App) userHome() (string, error) {
 	if a.credentialHomeOverride != "" {
 		return a.credentialHomeOverride, nil
 	}
@@ -53,52 +88,77 @@ func (a *App) providerHome() (string, error) {
 	return home, nil
 }
 
-// claudeConfigJSONPath is `<providerHome>/.claude.json` — the file Claude
-// Code and Agent Overflow share for MCP server scopes.
-func (a *App) claudeConfigJSONPath() (string, error) {
-	home, err := a.providerHome()
-	if err != nil {
-		return "", err
-	}
-	return claudeconfig.PathForHome(home), nil
+// homeBase reads the working directory once.
+type homeBase struct {
+	once sync.Once
+	path string
+	err  error
 }
 
-// claudeProjectsDir is `<providerHome>/.claude/projects` — where Claude
-// files session transcripts, and therefore where every fork this app
-// writes lands.
-func (a *App) claudeProjectsDir() (string, error) {
-	home, err := a.providerHome()
-	if err != nil {
-		return "", err
-	}
-	return sessionfork.ProjectsDirForHome(home), nil
+func (b *homeBase) dir() (string, error) {
+	b.once.Do(func() { b.path, b.err = os.Getwd() })
+	return b.path, b.err
 }
 
-// codexGeneratedImagesDir is `<providerHome>/.codex/generated_images` — where
-// Codex writes what its image-generation tool produced, and therefore the ONE
+// errNoThreadHome refuses a thread-home lookup for a provider whose threads
+// have no home of their own.
+var errNoThreadHome = errors.New("this provider's threads have no provider home of their own")
+
+// providerHasThreadHome reports whether threads of providerName have a
+// provider home of their own (provider.Capabilities.OwnThreadHomes).
+// Antigravity is single-account and keeps its data in the main home, so its
+// sessions and MCP configuration never take a thread's home.
+func providerHasThreadHome(providerName string) bool {
+	return provider.CapabilitiesForProvider(providerName).OwnThreadHomes
+}
+
+// threadHome is the provider home an admitted operation runs the provider
+// work of thread in. It is resolved once, where the operation is admitted,
+// and passed to everything below it; nothing below resolves a home for
+// itself. Every thread's home is the canonical one. A thread of a provider
+// without thread homes is refused (errNoThreadHome), so it never yields a
+// path. The store builds the reference, so its provider is the thread's.
+func (a *App) threadHome(thread store.ThreadProviderRef) (provider.Home, error) {
+	if !providerHasThreadHome(thread.Provider()) {
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID(), errNoThreadHome)
+	}
+	home, err := a.canonicalHome()
+	if err != nil {
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID(), err)
+	}
+	return home, nil
+}
+
+// claudeConfigJSONPath is `<home>/.claude.json`, the file Claude Code and
+// Agent Overflow share for MCP server scopes.
+func claudeConfigJSONPath(home provider.Home) string {
+	return claudeconfig.PathForHome(home.Dir())
+}
+
+// claudeProjectsDir is `<home>/.claude/projects`, where Claude files session
+// transcripts, and therefore where every fork this app writes lands.
+func claudeProjectsDir(home provider.Home) string {
+	return sessionfork.ProjectsDirForHome(home.Dir())
+}
+
+// codexHomeDir is `<home>/.codex`, the Codex home.
+func codexHomeDir(home provider.Home) string {
+	return filepath.Join(home.Dir(), ".codex")
+}
+
+// codexGeneratedImagesDir is `<home>/.codex/generated_images`, where Codex
+// writes what its image-generation tool produced, and therefore the ONE
 // directory a generated-image import is allowed to read from.
-func (a *App) codexGeneratedImagesDir() (string, error) {
-	home, err := a.providerHome()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".codex", "generated_images"), nil
+func codexGeneratedImagesDir(home provider.Home) string {
+	return filepath.Join(codexHomeDir(home), "generated_images")
 }
 
-// codexConfigTOMLPath is `<providerHome>/.codex/config.toml`.
-func (a *App) codexConfigTOMLPath() (string, error) {
-	home, err := a.providerHome()
-	if err != nil {
-		return "", err
-	}
-	return codexconfig.PathForHome(home), nil
+// agyAppDataDirIn is Antigravity's app data directory under home.
+func agyAppDataDirIn(home provider.Home) string {
+	return filepath.Join(home.Dir(), ".gemini", agy.DefaultAppDataName)
 }
 
-// agyMCPConfigJSONPath is `<providerHome>/.gemini/config/mcp_config.json`.
-func (a *App) agyMCPConfigJSONPath() (string, error) {
-	home, err := a.providerHome()
-	if err != nil {
-		return "", err
-	}
-	return agyconfig.PathForHome(home), nil
+// codexConfigTOMLPath is `<home>/.codex/config.toml`.
+func codexConfigTOMLPath(home provider.Home) string {
+	return codexconfig.PathForHome(home.Dir())
 }

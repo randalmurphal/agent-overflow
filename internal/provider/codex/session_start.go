@@ -29,6 +29,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	}
 	conn, err := Dial(ctx, ConnConfig{
 		Binary:      cfg.Binary,
+		Home:        cfg.Home,
 		WorkDir:     cfg.WorkDir,
 		Env:         cfg.Env,
 		EventLogger: cfg.EventLogger,

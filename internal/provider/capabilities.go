@@ -115,6 +115,10 @@ type Capabilities struct {
 	// ResumeTranscript says how a start can tell, before it stops anything,
 	// that the provider no longer has the session it resumes.
 	ResumeTranscript ResumeTranscript
+	// OwnThreadHomes reports whether the provider's threads can have a
+	// provider home of their own. claude-tui shares Claude's login, so it
+	// answers as Claude does.
+	OwnThreadHomes bool
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.
 	UsageFamily ProviderKind
@@ -224,6 +228,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			BackgroundTerminalCleaner:  CodexBackgroundTerminalCleaner,
 			ImageIngestion:             PathImageIngestion,
 			EnforcesRuntimeMode:        true,
+			OwnThreadHomes:             true,
 			UsageFamily:                Codex,
 			StandardContextWindow:      CodexStandardContextWindow,
 			ExtendedContextWindow:      CodexExtendedContextWindow,
@@ -248,6 +253,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ModelCatalog:               ClaudeProbeEnrichedCatalog,
 			ImageIngestion:             PathImageIngestion,
 			ResumeTranscript:           ClaudeProjectsTranscript,
+			OwnThreadHomes:             CapabilitiesForProvider(string(Claude)).OwnThreadHomes,
 			UsageFamily:                Claude,
 			StandardContextWindow:      ClaudeStandardContextWindow,
 			ExtendedContextWindow:      ClaudeExtendedContextWindow,
@@ -264,6 +270,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ModelCatalog:                     ClaudeProbeEnrichedCatalog,
 			EnforcesRuntimeMode:              true,
 			ResumeTranscript:                 ClaudeProjectsTranscript,
+			OwnThreadHomes:                   true,
 			UsageFamily:                      Claude,
 			StandardContextWindow:            ClaudeStandardContextWindow,
 			ExtendedContextWindow:            ClaudeExtendedContextWindow,

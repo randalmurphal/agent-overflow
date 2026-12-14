@@ -68,12 +68,12 @@ func TestProviderRegistryExhaustiveness(t *testing.T) {
 func TestProviderBehaviorCapabilities(t *testing.T) {
 	t.Parallel()
 	type flags struct {
-		steers, echoesID, switchReachesTurns, claudeProjects, perAccountCatalog, rollback bool
+		steers, echoesID, switchReachesTurns, claudeProjects, perAccountCatalog, rollback, ownHomes bool
 	}
 	want := map[ProviderKind]flags{
-		Claude:    {echoesID: true, switchReachesTurns: true, claudeProjects: true, perAccountCatalog: true, rollback: true},
-		ClaudeTUI: {claudeProjects: true, perAccountCatalog: true},
-		Codex:     {steers: true, rollback: true},
+		Claude:    {echoesID: true, switchReachesTurns: true, claudeProjects: true, perAccountCatalog: true, rollback: true, ownHomes: true},
+		ClaudeTUI: {claudeProjects: true, perAccountCatalog: true, ownHomes: true},
+		Codex:     {steers: true, rollback: true, ownHomes: true},
 		Agy:       {steers: true, echoesID: true, rollback: true},
 	}
 	for _, kind := range AllProviders() {
@@ -85,6 +85,7 @@ func TestProviderBehaviorCapabilities(t *testing.T) {
 			claudeProjects:     caps.UsesClaudeProjectsDir(),
 			perAccountCatalog:  caps.LearnsModelCatalogPerAccount(),
 			rollback:           caps.SupportsConversationRollback(),
+			ownHomes:           caps.OwnThreadHomes,
 		}
 		w, ok := want[kind]
 		if !ok {
