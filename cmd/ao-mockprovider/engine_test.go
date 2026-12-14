@@ -57,6 +57,9 @@ func (s *stubAdapter) sendInterruptedTurn(scenario.Vars) {}
 func (s *stubAdapter) mcpTarget(string) (mcpTarget, bool)        { return mcpTarget{}, false }
 func (s *stubAdapter) writeMcpToolUse(scenario.Vars, mcpCall)    {}
 func (s *stubAdapter) writeMcpToolResult(scenario.Vars, mcpCall) {}
+func (s *stubAdapter) mcpCallMeta(scenario.Vars, mcpCall) map[string]any {
+	return nil
+}
 
 // recordingReporter captures every control report the engine posts, so a
 // unit test can assert on a surface whose real consumer is another

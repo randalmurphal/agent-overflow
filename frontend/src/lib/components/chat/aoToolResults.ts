@@ -29,6 +29,7 @@ import {
   READONLY_TOOLS_SERVER,
   runName,
   shortId,
+  shortToken,
   threadName,
   type AoToolFact,
   type AoToolNames,
@@ -287,7 +288,7 @@ function threadAckView(tool: string, reply: Input, input: Input, names: AoToolNa
   const nextFire = str(reply, 'next_fire');
   if (nextFire) fact(view.facts, 'fires', whenText(nextFire));
   fact(view.facts, 'notify', reply.notify === true ? 'armed' : '');
-  fact(view.facts, 'request', shortId(str(reply, 'token')));
+  fact(view.facts, 'request', shortToken(str(reply, 'token')));
   const answer = typeof reply.answer === 'string' ? reply.answer : '';
   if (answer) view.preview = { label: `${str(reply, 'answer_kind') || 'answer'}`, text: answer };
   // The note says what to do while the work continues; once the call
@@ -303,7 +304,7 @@ function threadReplyView(reply: Input, names: AoToolNames): AoResultView {
   const id = str(reply, 'source_thread_id');
   view.link = threadLink(id, threadName(id, names), str(reply, 'source_computer_id'), str(reply, 'source_computer'));
   fact(view.facts, 'answered', reply.prompt === true ? "the worker's question" : '');
-  fact(view.facts, 'request', shortId(str(reply, 'token')));
+  fact(view.facts, 'request', shortToken(str(reply, 'token')));
   view.note = str(reply, 'note');
   return view;
 }
@@ -478,7 +479,7 @@ function threadCancelView(reply: Input, names: AoToolNames): AoResultView {
   const id = str(reply, 'thread_id');
   view.link = threadLink(id, threadName(id, names), str(reply, 'computer_id'), str(reply, 'computer'));
   fact(view.facts, 'label', str(reply, 'label'));
-  fact(view.facts, 'request', shortId(str(reply, 'token')));
+  fact(view.facts, 'request', shortToken(str(reply, 'token')));
   view.note = str(reply, 'note');
   return view;
 }
@@ -551,6 +552,12 @@ export function threadResultView(tool: string, data: string, input: Input, names
       const ungrouped = num(reply, 'ungrouped');
       view.outcome = join(`${str(reply, 'action')} ${str(reply, 'group')}`.trim(), ungrouped ? `${plural(ungrouped, 'thread')} ungrouped` : '');
       return view;
+    }
+    case 'thread_quiet': {
+      // The note tells the model to stop calling; the person reads only
+      // that the turn ended quiet.
+      const { note: _note, ...rest } = reply;
+      return factsView(rest, names);
     }
     default:
       return factsView(reply, names);
@@ -1115,7 +1122,7 @@ function arrayView(rows: unknown[], names: AoToolNames): AoResultView {
     const token = str(record, 'token');
     const title = str(record, 'title') || str(record, 'name') || str(record, 'label')
       || (threadId ? threadName(threadId, names) : '')
-      || (token ? `request ${shortId(token)}` : '')
+      || (token ? `request ${shortToken(token)}` : '')
       || str(record, 'id') || `item ${index + 1}`;
     view.lines.push({
       key: `${index}`,

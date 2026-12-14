@@ -24,7 +24,7 @@ export async function reloadHidden(page: Page): Promise<void> {
 }
 
 export interface FlaggedThreads {
-  /** The thread whose agent raised a review flag. */
+  /** The assistant's thread whose post raised a review flag. */
   flagged: string;
   /** A second thread with nothing to read. */
   other: string;
@@ -37,7 +37,11 @@ export interface FlaggedThreads {
   caughtUp(page: Page): Promise<void>;
 }
 
-/** Seed two threads and raise a review flag on the first through its agent. */
+/**
+ * Seed two threads, make the first an assistant's, and raise a review flag
+ * on it with a post's needs. The post's second line, "Flagged it.", names
+ * the thread's pane.
+ */
 export async function seedFlaggedThreads(harness: HarnessApp, name: string): Promise<FlaggedThreads> {
   const thread = (title: string, answer: string) => ({
     title,
@@ -53,10 +57,12 @@ export async function seedFlaggedThreads(harness: HarnessApp, name: string): Pro
   });
   const project = seed.projects[0];
   const [flagged, other] = project.threadIds;
-  await setScenario(harness, project.path, threadToolsScenario({
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', flagged);
+  await setScenario(harness, home, threadToolsScenario({
     name,
     provider: 'claude',
-    turns: [{ steps: [{ call: { tool: 'thread_attention', args: { kind: 'review', reason: 'Ready to merge' } } }], text: 'Flagged it.' }],
+    turns: [{ steps: [{ call: { tool: 'thread_post', args: { text: 'Ready to merge\n\nFlagged it.', needs: 'review' } } }] }],
     afterTurns: 'silent',
   }));
   await harness.send(flagged, 'Flag it');

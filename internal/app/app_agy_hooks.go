@@ -45,12 +45,12 @@ type agyProcess struct {
 // they deliver: the memory hook, which sends each session its process's
 // index routes to its thread's memory (agy.RunMemoryContext), with that
 // index folder; the read-only gate when the process hosts read-only
-// sessions; and the turn-end check while posts sessions can be admitted,
-// with its grant. A memory hook or turn-end check that cannot be set up is
-// recorded in process, and the process runs without it; a gate that cannot
-// be built is err, and the read-only process does not start.
+// sessions; and the turn-end check, with its grant, which any session the
+// process hosts may need: a pooled process outlives the admission of each.
+// A memory hook or turn-end check that cannot be set up is recorded in
+// process, and the process runs without it; a gate that cannot be built is
+// err, and the read-only process does not start.
 func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, process agyProcess, err error) {
-	posts := a.postsOn()
 	exe, err := os.Executable()
 	if err != nil {
 		err = fmt.Errorf("locate this executable for the agy hooks: %w", err)
@@ -58,9 +58,7 @@ func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, proces
 			return nil, agyProcess{}, err
 		}
 		process.memoryErr = err
-		if posts {
-			process.turnEndErr = err
-		}
+		process.turnEndErr = err
 		return nil, process, nil
 	}
 	if process.index, process.memoryErr = agy.CreateMemorySessions(agy.MemorySessionsRoot(a.configDir)); process.memoryErr == nil {
@@ -79,14 +77,12 @@ func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, proces
 		}
 		handlers = append(handlers, gate)
 	}
-	if posts {
-		grant, turnEndHook, err := a.agyTurnEndGrant(exe)
-		if err != nil {
-			process.turnEndErr = err
-		} else {
-			process.turnEnd = grant
-			handlers = append(handlers, turnEndHook)
-		}
+	grant, turnEndHook, err := a.agyTurnEndGrant(exe)
+	if err != nil {
+		process.turnEndErr = err
+	} else {
+		process.turnEnd = grant
+		handlers = append(handlers, turnEndHook)
 	}
 	return handlers, process, nil
 }
@@ -127,11 +123,10 @@ func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string
 			return nil, errors.Join(setupErr, a.discardAgyProcess(process))
 		}
 		discardErr := a.discardAgyProcess(process)
-		withoutHooks := agyProcess{memoryErr: errors.Join(process.memoryErr, setupErr, discardErr)}
-		if process.turnEnd != nil || process.turnEndErr != nil {
-			withoutHooks.turnEndErr = errors.Join(process.turnEndErr, setupErr)
+		process = agyProcess{
+			memoryErr:  errors.Join(process.memoryErr, setupErr, discardErr),
+			turnEndErr: errors.Join(process.turnEndErr, setupErr),
 		}
-		process = withoutHooks
 	}
 	conn, err := dial(fallback)
 	if err != nil {

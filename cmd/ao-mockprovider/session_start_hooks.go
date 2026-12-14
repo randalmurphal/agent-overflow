@@ -175,7 +175,7 @@ const promptSource = "prompt"
 
 // runSessionStartHook runs hook in the session's cwd for source.
 func (e *engine) runSessionStartHook(hook sessionStartHook, sessionRef, source string) sessionStartRun {
-	return e.hooks.run(hook, e.cwd, map[string]string{
+	return e.hooks.run(hook, e.cwd, map[string]any{
 		"session_id":      sessionRef,
 		"cwd":             e.cwd,
 		"hook_event_name": "SessionStart",
@@ -185,7 +185,7 @@ func (e *engine) runSessionStartHook(hook sessionStartHook, sessionRef, source s
 
 // runPromptHook runs a UserPromptSubmit hook in the session's cwd for prompt.
 func (e *engine) runPromptHook(hook sessionStartHook, sessionRef, prompt string) sessionStartRun {
-	return e.hooks.run(hook, e.cwd, map[string]string{
+	return e.hooks.run(hook, e.cwd, map[string]any{
 		"session_id":      sessionRef,
 		"cwd":             e.cwd,
 		"hook_event_name": "UserPromptSubmit",
@@ -258,7 +258,7 @@ var errHooksStopped = errors.New("the mock provider is exiting")
 // run runs hook in cwd with fields as its input, bounded by the hook's
 // timeout and the process's own exit. What the hook left running when its
 // shell exited is stopped with it.
-func (h *hookRuns) run(hook sessionStartHook, cwd string, fields map[string]string) sessionStartRun {
+func (h *hookRuns) run(hook sessionStartHook, cwd string, fields map[string]any) sessionStartRun {
 	run := sessionStartRun{hook: hook, startedAt: time.Now(), exitCode: -1}
 	input, err := json.Marshal(fields)
 	if err != nil {
@@ -344,41 +344,58 @@ func (e *engine) reportSessionStartRuns(sessionRef, source string, runs []sessio
 }
 
 // scenarioFrameActor is an adapter that acts around a frame a scenario
-// writes, as its CLI acts around the event the frame reports. It runs on the
-// goroutine writing the frame, outside the writer's lock.
+// writes, as its CLI acts around the event the frame reports. Each method
+// returns the action to take before or after line, nil for none, and the
+// action runs on the goroutine writing the frame, outside the writer's
+// lock. Deciding may note what the frame tells the adapter.
 type scenarioFrameActor interface {
-	beforeScenarioFrame(vars scenario.Vars, line string)
-	afterScenarioFrame(vars scenario.Vars, line string)
+	beforeScenarioFrame(vars scenario.Vars, line string) func()
+	afterScenarioFrame(vars scenario.Vars, line string) func()
 }
 
 // writeScenarioLines writes scenario frames, each line on its own write
-// unless coalesce asks for one, with whatever the adapter writes around them.
+// unless coalesce asks for one, with whatever the adapter does around them.
+// A coalesced write is split where the adapter acts, so what it writes
+// lands between the frames it acts between: a CLI that runs a hook between
+// two frames does not write them in one write. An action can run the
+// turn's steps (a Stop hook block's continuation); when an interrupt ended
+// the turn meanwhile, the frames still to write are the turn's discarded
+// rest, its pending terminal frame among them, and the turn's interrupted
+// end is written in their place (runTurn).
 func (e *engine) writeScenarioLines(vars scenario.Vars, lines []string, coalesce bool, chunkBytes, chunkIntervalMs, delayBetweenMs int) {
 	actor, _ := e.adapter.(scenarioFrameActor)
-	if coalesce {
-		if actor != nil {
-			for _, line := range lines {
-				actor.beforeScenarioFrame(vars, line)
-			}
+	turn := e.activeTurnNumber()
+	var batch []string // coalesce: lines not yet written
+	flush := func() {
+		if len(batch) > 0 {
+			e.w.writeLines(batch)
+			batch = nil
 		}
-		e.w.writeLines(lines)
-		if actor != nil {
-			for _, line := range lines {
-				actor.afterScenarioFrame(vars, line)
-			}
+	}
+	// act runs action and reports whether the turn goes on.
+	act := func(action func()) bool {
+		if action == nil {
+			return true
 		}
-		return
+		flush()
+		action()
+		return !e.turnAborted(turn)
 	}
 	for i, line := range lines {
 		if i > 0 && delayBetweenMs > 0 {
 			sleepMs(delayBetweenMs)
 		}
-		if actor != nil {
-			actor.beforeScenarioFrame(vars, line)
+		if actor != nil && !act(actor.beforeScenarioFrame(vars, line)) {
+			return
 		}
-		e.w.writeLine(line, chunkBytes, chunkIntervalMs)
-		if actor != nil {
-			actor.afterScenarioFrame(vars, line)
+		if coalesce {
+			batch = append(batch, line)
+		} else {
+			e.w.writeLine(line, chunkBytes, chunkIntervalMs)
+		}
+		if actor != nil && !act(actor.afterScenarioFrame(vars, line)) {
+			return
 		}
 	}
+	flush()
 }

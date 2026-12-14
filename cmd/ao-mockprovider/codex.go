@@ -100,6 +100,9 @@ type codexAdapter struct {
 	// config, run for each turn's input and each drained steer. Guarded by
 	// mu.
 	promptHooks []sessionStartHook
+	// stopHooks are the trusted Stop hooks of the same config, run at each
+	// end of a turn the model ended (codex_stop_hook.go). Guarded by mu.
+	stopHooks []sessionStartHook
 
 	// login is the account sign-in this connection is serving, if any. It
 	// carries its own lock rather than sharing mu: its completion arrives on
@@ -988,6 +991,22 @@ func (a *codexAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 			"item":     codexMcpItem(call, "inProgress"),
 		},
 	}), 0, 0)
+}
+
+// mcpCallMeta names the calling thread and its turn, as a root thread's
+// call does (wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson).
+func (a *codexAdapter) mcpCallMeta(vars scenario.Vars, call mcpCall) map[string]any {
+	thread := vars["THREAD_ID"]
+	return map[string]any{
+		"threadId":  thread,
+		"sessionId": thread,
+		"itemId":    call.toolUseID,
+		"x-codex-turn-metadata": map[string]any{
+			"session_id": thread,
+			"thread_id":  thread,
+			"turn_id":    vars["TURN_ID"],
+		},
+	}
 }
 
 // writeMcpToolResult emits the item/completed notification. A failure is

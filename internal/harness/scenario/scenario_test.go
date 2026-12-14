@@ -147,6 +147,29 @@ func TestRepeatFixturePathsAreCollected(t *testing.T) {
 	}
 }
 
+// A turn's continuation is validated and searched for fixtures like its
+// steps.
+func TestContinuationValidation(t *testing.T) {
+	doc := func(provider, continuation string) []byte {
+		return []byte(`{"version":1,"name":"cont","provider":"` + provider + `","turns":[` +
+			`{"steps":[{"delayMs":1}],"continuation":` + continuation + `}]}`)
+	}
+	sc, err := Parse(doc(ProviderClaude, `[{"fixture":{"path":"after-block.ndjson"}},{"emit":{"lines":["{}"]}}]`))
+	if err != nil {
+		t.Fatalf("a claude continuation was refused: %v", err)
+	}
+	if paths := sc.FixturePaths(); len(paths) != 1 || paths[0] != "after-block.ndjson" {
+		t.Fatalf("FixturePaths = %v, want the continuation's fixture", paths)
+	}
+	if _, err := Parse(doc(ProviderCodex, `[{"delayMs":1}]`)); err != nil {
+		t.Fatalf("a codex continuation was refused: %v", err)
+	}
+	if _, err := Parse(doc(ProviderClaude, `[{"delayMs":1},{"emit":{"lines":[]}}]`)); err == nil ||
+		!strings.Contains(err.Error(), "turn 1 continuation step 2") {
+		t.Fatalf("an invalid continuation step: err = %v, want it located", err)
+	}
+}
+
 // TestStartupGateValidation: a gate named with stray space could never be
 // released by the advance a spec sends.
 func TestStartupGateValidation(t *testing.T) {

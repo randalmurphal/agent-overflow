@@ -63,9 +63,6 @@ type Router struct {
 	// promptOccurrences numbers every prompt this router registers
 	// (provider.ApprovalRequest.Occurrence), increasing, never reused.
 	promptOccurrences atomic.Uint64
-	// quietTurn names the top-level turns nobody needs to read
-	// (RouterConfig.QuietTurn).
-	quietTurn func(threadID string, turnIndex int) bool
 	// telemetry is RouterConfig.Telemetry, nil while telemetry is off.
 	telemetry *turnTelemetry
 	// deferredPersistGate is a test-only hook (same-package tests set it
@@ -377,13 +374,6 @@ type RouterConfig struct {
 	// runs on the provider event worker once per prompt and must not block
 	// on anything but a store read.
 	PromptRoute func(threadID string) *provider.PromptRoute
-	// QuietTurn tests whether a top-level turn is one nobody asked for and
-	// nobody needs to read: the app's ticks. A quiet turn that ends
-	// cleanly does not move its thread in the sidebar and keeps a read
-	// thread read (turnIsQuiet). It runs on the provider event worker once
-	// per round that ends a top-level turn and must not block on anything
-	// but a store read.
-	QuietTurn func(threadID string, turnIndex int) bool
 }
 
 // NewRouter creates a triage router wired with cfg.
@@ -410,7 +400,6 @@ func NewRouter(cfg RouterConfig) *Router {
 		codeSpanEnricher:           cfg.CodeSpans,
 		generatedImageImporter:     cfg.GeneratedImages,
 		promptRouter:               cfg.PromptRoute,
-		quietTurn:                  cfg.QuietTurn,
 		threads:                    make(map[string]*threadState),
 		identities:                 make(map[string]*threadIdentity),
 		wireRefresh:                make(map[string]*wireItemRefresh),
@@ -1634,9 +1623,10 @@ func userTextCountsAsThreadActivity(item store.Item) bool {
 	if err := json.Unmarshal([]byte(item.Meta), &meta); err != nil {
 		return true
 	}
-	// A loop's or watch's wake is not the thread's activity either: a tick
-	// that finds nothing leaves the sidebar as it was (turnIsQuiet).
-	return !meta.WireOnly && !usermessage.IsTick(meta.Meta)
+	// A loop's or watch's wake, or a one-shot reminder's, is not the
+	// thread's activity either: a turn it starts moves the thread when it
+	// ends, unless it ends quiet.
+	return !meta.WireOnly && !usermessage.AllScheduled(usermessage.MemberSendIDs(meta.Meta))
 }
 
 func (r *Router) persistItem(item store.Item, payload *store.Payload) error {

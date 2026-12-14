@@ -26,6 +26,12 @@ a lost race rather than an error.
   retained and retried; every reader treats a kept binding as that turn
   (`deliveredReceiptLocked`), and an echoed message is never given back
   meanwhile (`app_thread_tools_bookkeeping.go`).
+- One target thread's turn- and session-end settling passes decide one at
+  a time (`threadRequestEndLock`). A Claude turn ends twice, at the model's
+  end and at its result; a turn that answered several requests settles
+  them in one pass, so its callers are told once. A pass delivers what it
+  settled after it releases the lock, so a slow delivery does not hold a
+  later pass's decisions.
 - A cancel arms its delivery wait only inside the settlement it wins.
 - A wake (`app_thread_tools_wake.go`, `app_thread_tools_wake_message.go`)
   writes its durable queue row and every answered request's delivery mark in
@@ -99,12 +105,17 @@ product contract lives in
   dropping the queue (`returnRequestsAtTeardown`). Owned-message outcomes
   apply only after restore commits (`settleNotTakenIn`); a failed restore
   requeues them whole.
-- Whether a turn was a tick comes from triage's delivery resolver
-  (`SendDelivery.Members`, `noteAgentTurnIntake`). Triage queries
-  `RouterConfig.QuietTurn` (`agentTurnIsTick`) on clean turn completion and
-  keeps tick turns out of thread activity and read state; `tapAgentWakeTurns`
-  maintains those marks on the emit funnel ahead of the notification tap
-  (`runEmitTaps`).
+- A turn only loop and watch wakes and one-shot reminders started
+  (`usermessage.AllScheduled`) withdraws no notification at
+  its start (`notify.ThreadResumed.Wake`). Its mark comes from what the
+  provider delivered into the turn before it opened (`SendDelivery.Members`,
+  `noteAgentTurnIntake`), else from the dispatch that started it
+  (`noteAgentWakeDispatch`); `tapAgentWakeTurns` maintains the marks on the
+  emit funnel ahead of the notification tap (`runEmitTaps`), all in
+  `app_agent_wake_starts.go`. The turn's end is an ordinary turn's end:
+  only a posts turn ended with `thread_quiet` is quiet (triage
+  `turnIsQuiet`). A wake's own user row is not thread activity
+  (`usermessage.AllWakes` in triage's `userTextCountsAsThreadActivity`).
 
 ## Spawned-thread prompt routing and async questions
 

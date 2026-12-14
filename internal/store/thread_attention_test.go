@@ -68,12 +68,12 @@ func TestKeepThreadReadPast(t *testing.T) {
 		{name: "a post shown after the marker", marker: int64Ptr(150), shownAt: 160},
 		{name: "a post read", marker: int64Ptr(150), shownAt: 150, moved: true},
 		{name: "flag pending", marker: int64Ptr(150), setup: func(t *testing.T, s *Store, id string) {
-			if _, _, err := s.SetThreadAttention(id, AttentionReview, "PR ready", 160); err != nil {
+			if _, _, err := s.setThreadAttention(id, AttentionReview, "PR ready", 160); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "flag read", marker: int64Ptr(150), moved: true, setup: func(t *testing.T, s *Store, id string) {
-			if _, _, err := s.SetThreadAttention(id, AttentionReview, "PR ready", 140); err != nil {
+			if _, _, err := s.setThreadAttention(id, AttentionReview, "PR ready", 140); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -177,15 +177,15 @@ func TestThreadAttentionClearsLikeUnread(t *testing.T) {
 	insertTurnAt(t, s, thr.ID, "turn-1", 1, 50, 100)
 	setReadMarker(t, s, thr.ID, int64Ptr(100))
 
-	if _, _, err := s.SetThreadAttention(thr.ID, "urgent", "x", 200); err == nil {
-		t.Fatal("SetThreadAttention accepted an unknown kind")
+	if _, _, err := s.setThreadAttention(thr.ID, "urgent", "x", 200); err == nil {
+		t.Fatal("the raise accepted an unknown kind")
 	}
-	if _, _, err := s.SetThreadAttention(thr.ID, AttentionDecision, "two\nlines", 200); err == nil {
-		t.Fatal("SetThreadAttention accepted a reason CheckAttentionReason refuses")
+	if _, _, err := s.setThreadAttention(thr.ID, AttentionDecision, "two\nlines", 200); err == nil {
+		t.Fatal("the raise accepted a reason CheckAttentionReason refuses")
 	}
-	row, changed, err := s.SetThreadAttention(thr.ID, AttentionDecision, "Pick a release date", 200)
+	row, changed, err := s.setThreadAttention(thr.ID, AttentionDecision, "Pick a release date", 200)
 	if err != nil || !changed {
-		t.Fatalf("SetThreadAttention = %v, %v; want changed", changed, err)
+		t.Fatalf("raise = %v, %v; want changed", changed, err)
 	}
 	if want := (ThreadAttention{Kind: AttentionDecision, Reason: "Pick a release date", At: 200}); row.Attention == nil || *row.Attention != want {
 		t.Fatalf("Attention = %+v, want %+v", row.Attention, want)
@@ -193,8 +193,8 @@ func TestThreadAttentionClearsLikeUnread(t *testing.T) {
 	if row.UpdatedAt < 200 {
 		t.Fatalf("UpdatedAt = %d, want the flag's 200 at least: raising a flag is activity", row.UpdatedAt)
 	}
-	if _, changed, err := s.SetThreadAttention(thr.ID, AttentionDecision, "Pick a release date", 200); err != nil || changed {
-		t.Fatalf("repeat SetThreadAttention = %v, %v; want unchanged", changed, err)
+	if _, changed, err := s.setThreadAttention(thr.ID, AttentionDecision, "Pick a release date", 200); err != nil || changed {
+		t.Fatalf("repeat raise = %v, %v; want unchanged", changed, err)
 	}
 
 	// The flag is a read target: opening the thread reads it.
@@ -206,16 +206,16 @@ func TestThreadAttentionClearsLikeUnread(t *testing.T) {
 		t.Fatalf("LastReadAt = %v, want past the flag at 200", read.LastReadAt)
 	}
 
-	row, changed, err = s.SetThreadAttention(thr.ID, AttentionProblem, "CI is red", *read.LastReadAt+1)
+	row, changed, err = s.setThreadAttention(thr.ID, AttentionProblem, "CI is red", *read.LastReadAt+1)
 	if err != nil || !changed || row.Attention == nil || row.Attention.Kind != AttentionProblem {
 		t.Fatalf("replace = %+v, %v, %v", row.Attention, changed, err)
 	}
-	row, changed, err = s.ClearThreadAttention(thr.ID)
+	row, changed, err = s.clearThreadAttention(thr.ID)
 	if err != nil || !changed || row.Attention != nil {
-		t.Fatalf("ClearThreadAttention = %+v, %v, %v; want the flag gone", row.Attention, changed, err)
+		t.Fatalf("lower = %+v, %v, %v; want the flag gone", row.Attention, changed, err)
 	}
-	if _, changed, err := s.ClearThreadAttention(thr.ID); err != nil || changed {
-		t.Fatalf("repeat ClearThreadAttention = %v, %v; want unchanged", changed, err)
+	if _, changed, err := s.clearThreadAttention(thr.ID); err != nil || changed {
+		t.Fatalf("repeat lower = %v, %v; want unchanged", changed, err)
 	}
 }
 
@@ -267,7 +267,7 @@ func TestNotificationFactsCarryAPendingFlag(t *testing.T) {
 			if err := s.CreateThread(thr); err != nil {
 				t.Fatalf("CreateThread: %v", err)
 			}
-			if _, _, err := s.SetThreadAttention(thr.ID, AttentionReview, "PR ready", 200); err != nil {
+			if _, _, err := s.setThreadAttention(thr.ID, AttentionReview, "PR ready", 200); err != nil {
 				t.Fatal(err)
 			}
 			setReadMarker(t, s, thr.ID, tc.marker)
@@ -316,7 +316,7 @@ func TestMarkThreadsReadNowReportsTheFlagsItCovered(t *testing.T) {
 		setReadMarker(t, s, id, int64Ptr(100))
 	}
 	for id, at := range map[string]int64{"flag-pending": 200, "flag-read": 50, "flag-never-tracked": 200, "flag-holder": 200} {
-		if _, _, err := s.SetThreadAttention(id, AttentionReview, "PR ready", at); err != nil {
+		if _, _, err := s.setThreadAttention(id, AttentionReview, "PR ready", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -341,7 +341,7 @@ func TestMarkThreadsReadNowReportsTheFlagsItCovered(t *testing.T) {
 	if err != nil || len(flagsRead) != 0 {
 		t.Fatalf("a second read reported %v, %v", flagsRead, err)
 	}
-	if _, _, err := s.SetThreadAttention("flag-pending", AttentionDecision, "Pick one", nowMillis()+60_000); err != nil {
+	if _, _, err := s.setThreadAttention("flag-pending", AttentionDecision, "Pick one", nowMillis()+60_000); err != nil {
 		t.Fatal(err)
 	}
 	if _, flagsRead, _, err := s.MarkThreadsReadNow(ctx, []string{"flag-pending"}); err != nil || !slices.Equal(flagsRead, []string{"flag-pending"}) {
@@ -360,7 +360,7 @@ func TestMarkThreadReadThroughLeavesAPendingFlag(t *testing.T) {
 	insertTurnAt(t, s, thr.ID, "turn-1", 1, 50, 100)
 	setReadMarker(t, s, thr.ID, int64Ptr(100))
 	insertTurnAt(t, s, thr.ID, "turn-2", 2, 200, 300)
-	if _, _, err := s.SetThreadAttention(thr.ID, AttentionDecision, "Pick the API shape", 250); err != nil {
+	if _, _, err := s.setThreadAttention(thr.ID, AttentionDecision, "Pick the API shape", 250); err != nil {
 		t.Fatal(err)
 	}
 	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 2, 300); err != nil || changed {
@@ -468,4 +468,21 @@ func TestMarkThreadReadThroughReadsThePostsFirst(t *testing.T) {
 	if len(guard) != 2 || !strings.HasPrefix(guard[0], "SEARCH items USING COVERING INDEX idx_items_posts_post ") || !strings.HasPrefix(guard[1], "SEARCH turns") {
 		t.Fatalf("the guard reads %q, want the posts index first and then the turn of each post\n%s", guard, planText(plan))
 	}
+}
+
+// setThreadAttention raises threadID's flag with the write a post's needs
+// makes (InsertPost), without the post: a flag as a test needs it, or as
+// the retired thread_attention tool left it.
+func (s *Store) setThreadAttention(threadID, kind, reason string, at int64) (Thread, bool, error) {
+	write, err := raiseAttentionWrite(threadID, kind, reason, at)
+	if err != nil {
+		return Thread{}, false, err
+	}
+	return s.applyThreadRowWrite(write)
+}
+
+// clearThreadAttention lowers threadID's flag with the write a post's
+// needs none makes, without the post.
+func (s *Store) clearThreadAttention(threadID string) (Thread, bool, error) {
+	return s.applyThreadRowWrite(lowerAttentionWrite(threadID))
 }

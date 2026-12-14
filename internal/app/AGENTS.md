@@ -164,7 +164,7 @@ Read the matching section before changing:
   rest decisions (`readRest` / `restDecision.guard`):
   [Thread requests and rest assessment](../../docs/architecture/app-agent-coordination.md#thread-requests-and-rest-assessment).
 - Loops, watches, reminders, `giveBackToOwners`, `withdrawQueuedMessage`, or
-  quiet tick classification:
+  wake turn start marks:
   [Loops, watches, reminders and give-back](../../docs/architecture/app-agent-coordination.md#loops-watches-reminders-and-give-back).
 - Spawned-thread prompt routing or Codex async question reconciliation:
   [Spawned-thread prompt routing and async questions](../../docs/architecture/app-agent-coordination.md#spawned-thread-prompt-routing-and-async-questions).

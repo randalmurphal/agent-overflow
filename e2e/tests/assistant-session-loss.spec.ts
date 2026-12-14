@@ -6,18 +6,21 @@
 // gone (Claude: the transcript file is missing; Codex: thread/resume finds
 // no rollout); the app moves the assistant to a new thread on its own; the
 // successor's opening block says the provider cleaned up the previous
-// thread's session, and reaches the provider; the person's message whose
-// send found the session gone waits in the successor's composer, not the
-// past thread's, and the opening says so; the pane follows to the successor
-// and the previous thread is listed in Previous Threads. A plain thread whose
+// thread's session, reaches the provider, and is a member of the
+// successor's first posts run, counted in its collapsed header and shown
+// once the run is open; the person's message whose send found the session
+// gone waits in the successor's composer, not the past thread's, and the
+// opening says so; the pane follows to the successor and the previous
+// thread is listed in Previous Threads. A plain thread whose
 // session is gone is not moved anywhere.
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { expandRunHolding } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { openPreviousThreads, previousThreadIds } from './sidebar-sections-helpers.js';
-import { assistantHome, awaitMockInput, awaitTurnCompleted, plainScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
+import { assistantHome, awaitMockInput, awaitTurnCompleted, plainScenario, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
 const NO_ROLLOUT = '{"jsonrpc":"2.0","id":${REQUEST_ID},"error":{"code":-32600,"message":"no rollout found for thread id ${THREAD_ID}"}}';
 
@@ -33,7 +36,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     });
     const [first] = seed.projects[0].threadIds;
     const cwd = await assistantHome(harness, first);
-    const scenario = plainScenario({ name: `assistant-session-loss-${provider}`, provider, texts: ['On it.'], afterTurns: 'repeatLast', echoUserMessage: true });
+    const scenario = postsScenario({ name: `assistant-session-loss-${provider}`, provider, posts: ['On it.'], afterTurns: 'repeatLast', echoUserMessage: true });
     await setScenario(harness, cwd, scenario);
 
     // A first turn gives the thread a provider session; the session ends.
@@ -83,10 +86,13 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect.poll(async () => (await harness.rpc<{ content: string }>('GetDraft', second)).content).toBe('Anything new?');
     expect((await harness.rpc<{ content: string }>('GetDraft', first)).content).toBe('');
 
-    // The pane follows; the opening row says why; the previous thread is done.
+    // The pane follows; the opening row says why, as a member of the first
+    // turn's posts run: counted in its collapsed header, and shown once the
+    // run is open. The previous thread is done.
     const opening = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="handoff"]');
-    await expect(opening).toHaveCount(1);
+    await expandRunHolding(page, opening, '1 Thread post, 1 agent message');
     await expect(opening.getByTestId('agent-message-sender')).toHaveText('Agent Overflow');
+    await expect(opening.getByTestId('agent-message-first-line')).toContainText('You are "Ops", a standing agent.');
     await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${second}"]`)).toBeVisible();
     await captureAgentMessage(page, `${provider}-assistant-session-lost.png`, opening);
     expect(await previousThreadIds(await openPreviousThreads(page, 'desktop', second))).toEqual([first]);

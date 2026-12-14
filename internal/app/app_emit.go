@@ -117,13 +117,13 @@ func (a *App) emitKeyed(evt eventchan.Event) (entityKey string, wire json.RawMes
 // reaches clients ahead of the one it observed. Each tap switches on the
 // channel or payload first, so the hot channels cost a comparison, and none
 // blocks or does I/O; work that must wait is queued off this goroutine.
-// The one order between them: tapAgentWakeTurns writes the tick mark a turn
-// start's notification reads (agentWakeTickStarted), so it runs before
+// The one order between them: tapAgentWakeTurns writes the mark a turn
+// start's notification reads (agentWakeTurnStarted), so it runs before
 // tapNotification.
 func (a *App) runEmitTaps(evt eventchan.Event) {
 	// The last quota each account reported (app_ratelimits.go).
 	a.rememberRateLimitsEvent(evt)
-	// The marks of which turns are ticks (app_agent_wakes.go).
+	// The marks of the turns only wakes started (app_agent_wake_starts.go).
 	a.tapAgentWakeTurns(evt)
 	// A turn start names its thread's day for the time draft, and a change
 	// of the tracker connections turns the recorder on or off

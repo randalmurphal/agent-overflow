@@ -87,13 +87,13 @@ func TestCodexDeveloperInstructionsCarryTheHomeBlock(t *testing.T) {
 	f := newThreadToolsFixture(t)
 	thread := f.thread(t, "agent")
 	row := testAssistant(t, f.app, thread.ID)
-	agent, err := f.app.readStandingAgentSession(thread)
+	agent, err := f.app.readStandingAgentSession(thread, false)
 	block := agent.Block
 	if err != nil || !strings.HasPrefix(block, standingAgentIdentity(thread.Title, thread.ID, row.Home)) {
 		t.Fatalf("readStandingAgentSession = %+v, %v", agent, err)
 	}
 	// What spawnProviderSession hands Codex with the guide off.
-	if got := f.app.serverGuidesPrompt(thread.ID, joinPromptParts("", block), nil, subThreadPlace{}); got != block {
+	if got := f.app.serverGuidesPrompt(thread.ID, joinPromptParts("", block), nil, subThreadPlace{}, false); got != block {
 		t.Errorf("developer instructions = %q, want the home block alone", got)
 	}
 	if got := joinPromptParts("GUIDE", block); got != "GUIDE\n\n"+block {

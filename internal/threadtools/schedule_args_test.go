@@ -330,7 +330,7 @@ func TestScheduleToolArgumentAcceptance(t *testing.T) {
 	// and reaches nothing.
 	app = newScheduleApp()
 	_, err = New(app).Call(context.Background(), localCaller(), "thread_loop", json.RawMessage(`{"label":"l","note":"n","every_seconds":60}`))
-	if problem := (&scheduleRefusal{fragment: `There is no tool named "thread_loop".`}).check(err); problem != "" {
+	if problem := (&scheduleRefusal{fragment: `thread_loop was removed.`}).check(err); problem != "" {
 		t.Errorf("thread_loop: %s", problem)
 	}
 	if len(app.loops) != 0 || len(app.stops) != 0 {

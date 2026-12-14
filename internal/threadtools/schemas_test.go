@@ -49,14 +49,22 @@ func schemaProperties(t *testing.T, tool map[string]any) map[string]any {
 	return properties
 }
 
-// TestToolsAreTheSixteenInBothShapes: no tool is pairing-only, so the set
+// TestToolsAreTheFifteenInBothShapes: no tool is pairing-only, so the set
 // never changes with the pairing set. Only the computer parameters do. A
-// retired tool is neither listed nor known.
-func TestToolsAreTheSixteenInBothShapes(t *testing.T) {
+// posts session has the two posts tools too, seventeen. A retired tool is
+// neither listed nor known.
+func TestToolsAreTheFifteenInBothShapes(t *testing.T) {
+	for _, base := range []Shape{soloShape(), pairedShape()} {
+		posts := base
+		posts.Posts = true
+		if got := len(toolsByName(t, posts)); got != 17 {
+			t.Fatalf("paired=%v: a posts session has %d tools, want 17", base.Paired(), got)
+		}
+	}
 	for _, shape := range []Shape{soloShape(), pairedShape()} {
 		byName := toolsByName(t, shape)
-		if len(byName) != 16 {
-			t.Fatalf("paired=%v: %d tools, want 16", shape.Paired(), len(byName))
+		if len(byName) != 15 {
+			t.Fatalf("paired=%v: %d tools, want 15", shape.Paired(), len(byName))
 		}
 		for _, name := range RetiredToolNames {
 			if _, ok := byName[name]; ok || IsKnownTool(name) || slices.Contains(ToolNames, name) {
@@ -68,6 +76,41 @@ func TestToolsAreTheSixteenInBothShapes(t *testing.T) {
 				t.Errorf("paired=%v: %s is missing", shape.Paired(), name)
 			}
 		}
+	}
+}
+
+// A call to a retired tool, which a model that saw it in an older session
+// may still make, is refused as a tool that does not exist.
+func TestARetiredToolIsRefusedAsUnknown(t *testing.T) {
+	server := New(newFakeApp("laptop"))
+	posts := localCaller()
+	posts.Posts = true
+	for _, tc := range []struct {
+		name   string
+		caller Caller
+		want   string
+	}{
+		{"thread_attention", localCaller(), "thread_attention was removed."},
+		{"thread_attention", posts, "thread_attention was removed. Flag the user with thread_post's needs."},
+		{"thread_loop", localCaller(), "thread_loop was removed."},
+		{"thread_loop", posts, "thread_loop was removed."},
+	} {
+		if got := callErr(t, server, tc.caller, tc.name, `{"kind":"review","reason":"x"}`, CodeInvalidRequest); got != tc.want {
+			t.Errorf("%s (posts %v): %q, want %q", tc.name, tc.caller.Posts, got, tc.want)
+		}
+	}
+	// An unknown name's refusal lists no tools: a list that is not the
+	// caller's own would name tools it cannot call or miss ones it can.
+	if got := callErr(t, server, posts, "thread_nope", `{}`, CodeInvalidRequest); got != `There is no tool named "thread_nope".` {
+		t.Errorf("unknown tool: %q", got)
+	}
+	for _, name := range RetiredToolNames {
+		if IsKnownTool(name) {
+			t.Errorf("%s is known", name)
+		}
+	}
+	if !slices.Contains(RetiredToolNames, "thread_attention") {
+		t.Error("thread_attention is not kept as a retired name, so its history rows lose their name")
 	}
 }
 

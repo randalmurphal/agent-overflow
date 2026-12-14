@@ -12,6 +12,16 @@ import (
 // computer, so a forwarded call is refused. Who may call them, and into
 // which turn, is the App's to decide (App.Post, App.EndTurnQuiet).
 
+// The attention kinds a post's needs raises the thread's flag with, and
+// AttentionNone, which lowers it. The store keeps the same three
+// (store.AttentionDecision and the rest).
+const (
+	AttentionDecision = "decision"
+	AttentionReview   = "review"
+	AttentionProblem  = "problem"
+	AttentionNone     = "none"
+)
+
 // PostsToolNames are the tools a posts session has beside ToolNames, in
 // the order Tools lists them.
 var PostsToolNames = []string{ToolPost, ToolQuiet}
@@ -34,8 +44,18 @@ type postResult struct {
 }
 
 type quietResult struct {
-	Quiet bool `json:"quiet"`
+	Quiet bool   `json:"quiet"`
+	Note  string `json:"note,omitempty"`
 }
+
+// postDescription and quietDescription are what a model reads of the
+// posts tools. quietNote is a quiet end's result: a model handed a bare
+// result calls thread_quiet again instead of ending its turn.
+const (
+	postDescription  = "Post text to the user; only posts reach them. needs raises the thread flag; none clears it."
+	quietDescription = "Show nothing this turn. Call once, then stop."
+	quietNote        = "Stop now; do not call again."
+)
 
 // PostsTools are the schemas of the posts tools.
 func PostsTools() []map[string]any {
@@ -47,11 +67,11 @@ func postSchema() map[string]any {
 		"text":  map[string]any{"type": "string"},
 		"needs": map[string]any{"type": "string", "enum": []string{AttentionDecision, AttentionReview, AttentionProblem, AttentionNone}},
 	}
-	return tool(ToolPost, "Show the user text; all they see of this turn. needs flags the thread; none lowers the flag.", properties, "text")
+	return tool(ToolPost, postDescription, properties, "text")
 }
 
 func quietSchema() map[string]any {
-	return tool(ToolQuiet, "End the turn showing nothing.", map[string]any{})
+	return tool(ToolQuiet, quietDescription, map[string]any{})
 }
 
 // IsPostsTool reports whether name is a posts tool: one that ends a posts
@@ -95,5 +115,5 @@ func (c *session) quiet(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := c.app.EndTurnQuiet(ctx, c.caller); err != nil {
 		return nil, err
 	}
-	return quietResult{Quiet: true}, nil
+	return quietResult{Quiet: true, Note: quietNote}, nil
 }

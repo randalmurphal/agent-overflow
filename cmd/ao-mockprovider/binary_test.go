@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -666,6 +667,16 @@ func TestClaudeBuiltinFallbackWithoutScenario(t *testing.T) {
 		t.Fatalf("fallback was not announced on stderr:\n%s", p.stderr.String())
 	}
 	validateClaudeFrames(t, p.all)
+	// The fallback turn is one the model ended, as the app's parser reads it.
+	var frames []string
+	for _, line := range p.all {
+		if !strings.HasPrefix(line, `{"type":"control_`) {
+			frames = append(frames, line)
+		}
+	}
+	if ends := claudeTurnEnds(t, frames); !slices.Equal(ends, []string{"soft", "model end"}) {
+		t.Fatalf("the fallback's turn ends = %v, want its message's soft close, then the result's model end", ends)
+	}
 }
 
 // TestANamedScenarioThatCannotRunFailsTheStart: a scenario file that is

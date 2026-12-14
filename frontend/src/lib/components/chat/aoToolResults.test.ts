@@ -232,8 +232,21 @@ describe('thread tool results', () => {
     // A one-shot reminder's reply is its request, even beside a loop's input.
     const once = threadResultView('thread_remind', json({ token: 'tok-r', kind: 'remind', state: 'accepted', outcome: 'backgrounded', next_fire: '2026-09-19T13:00:00Z' }), { every_seconds: 3600 }, names)!;
     expect(once.outcome).not.toMatch(/next /);
+    // A reminder's request reads by what follows its token's root, so two
+    // reminders read apart; another request's token reads as it starts.
+    const requestOf = (token: string) => threadResultView('thread_remind', json({ token, kind: 'remind', state: 'accepted', outcome: 'backgrounded' }), {}, names)!
+      .facts.find((fact) => fact.label === 'request')?.value;
+    expect(requestOf('remind-3f2a9c41-0000-4000-8000-000000000000')).toBe('3f2a9c41');
+    expect(requestOf('remind-7b1e0d55-0000-4000-8000-000000000000')).toBe('7b1e0d55');
+    expect(requestOf('9c0d1e2f-0000-4000-8000-000000000000')).toBe('9c0d1e2f');
     expect(threadResultView('thread_group', json({ group: 'Bugs', action: 'deleted', ungrouped: 3 }), {}, names)!.outcome)
       .toBe('deleted Bugs · 3 threads ungrouped');
+  });
+
+  it('reads a quiet end as it ended, without the note that tells the model to stop', () => {
+    const view = threadResultView('thread_quiet', json({ quiet: true, note: 'Stop now; do not call again.' }), {}, names)!;
+    expect(view.note).toBeFalsy();
+    expect(view).toEqual(threadResultView('thread_quiet', json({ quiet: true }), {}, names));
   });
 
   it('reads a reply it has no decoder for as facts, never as JSON', () => {

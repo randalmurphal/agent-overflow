@@ -67,17 +67,30 @@ export const THREAD_TOOL_NAMES = [
   'thread_update',
   'thread_group',
   'thread_remind',
-  'thread_attention',
   'thread_watch',
   'thread_new_assistant',
 ] as const;
+
+/**
+ * The tools a posts session lists beside THREAD_TOOL_NAMES, in its order.
+ *
+ * From `internal/threadtools.PostsToolNames`.
+ */
+export const POSTS_THREAD_TOOL_NAMES = ['thread_post', 'thread_quiet'] as const;
 
 /**
  * Thread tools no longer served whose calls stay in history.
  *
  * From `internal/threadtools.RetiredToolNames`.
  */
-export const RETIRED_THREAD_TOOL_NAMES = ['thread_loop'] as const;
+export const RETIRED_THREAD_TOOL_NAMES = ['thread_loop', 'thread_attention'] as const;
+
+/**
+ * What every one-shot reminder's request token starts with.
+ *
+ * From `internal/usermessage.ReminderTokenRoot`.
+ */
+export const REMINDER_TOKEN_ROOT = 'remind-';
 
 /**
  * Every tool the read-only tools server lists, in its table's order.

@@ -40,7 +40,7 @@ func TestAgentsAreNotOfferedAssistantsWhileOff(t *testing.T) {
 	}
 	toolNames := func() []string {
 		var names []string
-		for _, tool := range a.threadToolsServer().Tools(a.threadToolsShape(f.caller.ID, subThreadPlace{})) {
+		for _, tool := range a.threadToolsServer().Tools(a.threadToolsShape(f.caller.ID, subThreadPlace{}, false)) {
 			names = append(names, tool["name"].(string))
 		}
 		return names
@@ -54,7 +54,7 @@ func TestAgentsAreNotOfferedAssistantsWhileOff(t *testing.T) {
 	if names := toolNames(); slices.Contains(names, "thread_new_assistant") || slices.Contains(names, "thread_watch") {
 		t.Errorf("the tools with assistants off = %v", names)
 	}
-	guide := a.threadToolsServer().Instructions(a.threadToolsShape(f.caller.ID, subThreadPlace{}))
+	guide := a.threadToolsServer().Instructions(a.threadToolsShape(f.caller.ID, subThreadPlace{}, false))
 	for _, word := range []string{"assistant'", "An assistant", "standing agent", "thread_watch"} {
 		if strings.Contains(guide, word) {
 			t.Errorf("the guide with assistants off says %q", word)

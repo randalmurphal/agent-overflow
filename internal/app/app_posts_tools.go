@@ -34,6 +34,22 @@ const (
 	quietNothing = "The turn was not ended"
 )
 
+// What a refused post or quiet end tells its caller after that opening,
+// by why it was refused.
+const (
+	// refusedNoTurn: no turn of the caller's session is open, or the
+	// session is still starting.
+	refusedNoTurn = ". No open turn. Retry only if you're the main assistant still in this turn."
+	// refusedNoIdentity: the call's _meta does not say who made it.
+	refusedNoIdentity = ". Caller identity missing. Do not retry. The user was warned."
+	// refusedUnconfirmed: nothing the session's stream said places the
+	// call yet.
+	refusedUnconfirmed = ". Caller unconfirmed. Main assistant, retry this call. Subagents, report back instead."
+	// refusedNotMain is the whole refusal of a subagent's or a child's
+	// call.
+	refusedNotMain = "Subagents cannot post or end quietly. Report your findings to the main assistant."
+)
+
 // postNoTurnRefusal refuses the posts tool named tool when no turn of the
 // caller's session is open to take it.
 func postNoTurnRefusal(tool string) error {
@@ -45,7 +61,7 @@ func postNoTurnRefusal(tool string) error {
 }
 
 func noTurnRefusal(nothing string) error {
-	return errorsx.Public(postRefusedCode, nothing+": no turn of yours is open right now. If you are in a turn, call this again.", nil)
+	return errorsx.Public(postRefusedCode, nothing+refusedNoTurn, nil)
 }
 
 // Post writes call into the caller's open posts turn, with its flag change.
@@ -63,17 +79,24 @@ func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, cal
 	if err := postRefusal(result.Refusal, postNothing); err != nil {
 		return err
 	}
-	t.app.announceThreadIfChanged(triage.ThreadActionFull, caller.ThreadID, result.FlagChanged)
+	t.app.sayPostFlag(caller.ThreadID, result)
+	return nil
+}
+
+// sayPostFlag announces what a written post did to threadID's flag and
+// says it: a raise moves the thread up the sidebar and notifies at once,
+// and a lower takes back what the raise said.
+func (a *App) sayPostFlag(threadID string, result triage.PostResult) {
+	a.announceThreadIfChanged(triage.ThreadActionFull, threadID, result.FlagChanged)
 	switch {
 	case !result.FlagChanged:
 	case result.Thread.Attention != nil:
-		t.app.queueNotification(func() (notify.Notification, bool) {
-			return notify.MapAttentionRaised(notify.AttentionRaised{Thread: t.app.notificationThreadRef(caller.ThreadID)})
+		a.queueNotification(func() (notify.Notification, bool) {
+			return notify.MapAttentionRaised(notify.AttentionRaised{Thread: a.notificationThreadRef(threadID)})
 		})
 	default:
-		t.app.withdrawAttention(caller.ThreadID)
+		a.withdrawAttention(threadID)
 	}
-	return nil
 }
 
 // EndTurnQuiet ends the caller's open posts turn showing nothing.
@@ -107,7 +130,7 @@ func (t threadToolsApp) postsCaller(ctx context.Context, caller threadtools.Call
 		if warnErr := t.app.triageRouter().WarnPostCaller(caller.ThreadID, caller.Session); warnErr != nil {
 			return provider.ToolCaller{}, fmt.Errorf("posts: warn %s: %w", caller.ThreadID, warnErr)
 		}
-		return provider.ToolCaller{}, errorsx.Public(postRefusedCode, nothing+": this call does not say who made it, so it cannot be accepted. The user has been told.", nil)
+		return provider.ToolCaller{}, errorsx.Public(postRefusedCode, nothing+refusedNoIdentity, nil)
 	}
 	if err != nil {
 		return provider.ToolCaller{}, fmt.Errorf("posts: read %s's caller: %w", caller.ThreadID, err)
@@ -121,9 +144,9 @@ func postRefusal(refusal triage.PostRefusal, nothing string) error {
 	case triage.PostTaken:
 		return nil
 	case triage.PostNotMain:
-		return errorsx.Public(postRefusedCode, "Only the main assistant can post or end the turn quiet. Report this to the assistant instead.", nil)
+		return errorsx.Public(postRefusedCode, refusedNotMain, nil)
 	case triage.PostUnconfirmed:
-		return errorsx.Public(postRefusedCode, nothing+": Agent Overflow could not confirm this call came from the main assistant. If you are the main assistant, call it again.", nil)
+		return errorsx.Public(postRefusedCode, nothing+refusedUnconfirmed, nil)
 	case triage.PostNoTurn:
 	}
 	return noTurnRefusal(nothing)

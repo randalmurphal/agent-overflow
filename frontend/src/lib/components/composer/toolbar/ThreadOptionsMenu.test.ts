@@ -274,6 +274,33 @@ describe('<ModelProviderMenu>', () => {
     expect(openURL).not.toHaveBeenCalled();
   });
 
+  it('says a posts session keeps its thread tools on until it restarts', async () => {
+    setBindingMock('ListThreadMcpServers', async () => [
+      mcpRow({
+        name: 'ao-thread-tools', status: 'disabled', untilRestart: true,
+        toggleDisabledReason: 'Thread tools are disabled in Settings. This session can still post until it restarts.',
+      }),
+      mcpRow({ name: 'blocked-srv', status: 'disabled', toggleDisabledReason: 'Thread tools are disabled in Settings.' }),
+    ]);
+    const pane = await buildPane(makeThread({ id: 'thread-1', provider: 'claude' }));
+    const { getByTestId, findByRole } = render(ModelProviderMenu, {
+      props: { pane, showMode: true, showAccess: true, showMcp: true, hasCurrentPlan: false },
+    });
+    await fireEvent.click(getByTestId('composer-model-menu-trigger'));
+    await fireEvent.click(getByTestId('composer-options-trigger'));
+    await fireEvent.click(getByTestId('composer-options-mcp-row'));
+
+    const kept = await findByRole('menuitem', { name: /ao-thread-tools/ });
+    expect(kept.textContent).toContain('On until restart');
+    expect(kept.textContent).not.toContain('Blocked');
+    expect(kept.getAttribute('title')).toBe('Thread tools are disabled in Settings. This session can still post until it restarts.');
+    expect(kept.getAttribute('aria-disabled')).toBe('true');
+    expect(kept.querySelector('[data-mcp-status]')?.getAttribute('data-mcp-status')).toBe('until-restart');
+
+    const blocked = await findByRole('menuitem', { name: /blocked-srv/ });
+    expect(blocked.textContent).toContain('Blocked');
+  });
+
   it('uses initiating backend when pane switches while TriggerMcpAuth is pending', async () => {
     setRunMode('local');
     stageBackend({ id: 'laptop' });

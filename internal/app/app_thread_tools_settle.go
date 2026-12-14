@@ -73,35 +73,42 @@ func (a *App) installThreadRequestObserver() {
 			if a.lifeCtx().Err() != nil {
 				return
 			}
-			a.goThreadRequestSettling(func() {
-				if sessionEnded {
-					// A stop sent to the session that ended has been read
-					// once its end settled what it cut: a send it cut that
-					// was still waiting never opens its turn there. One the
-					// end failed to settle stays for the next try.
-					stops := a.sessionTurnStops(threadID, evt.SessionToken)
-					if a.settleReceiptsForEndedSession(threadID, evt.SessionToken) {
-						a.retireTurnStops(threadID, stops)
-					}
-					return
-				}
-				a.settleReceiptsForEndedTurn(threadID)
-			})
+			a.goThreadRequestSettling(func() { a.settleThreadEnd(threadID, sessionEnded, evt.SessionToken) })
 		})
 	})
 }
 
+// settleThreadEnd is the settling pass of one end of threadID's turn, or
+// of its session sessionToken when sessionEnded.
+func (a *App) settleThreadEnd(threadID string, sessionEnded bool, sessionToken string) {
+	if sessionEnded {
+		a.settleReceiptsForEndedSession(threadID, sessionToken)
+		return
+	}
+	a.settleReceiptsForEndedTurn(threadID)
+}
+
 // settleReceiptsForEndedTurn settles every receipt whose turn has now
-// completed. The in-memory gate keeps a turn end on a thread with no requests
-// to a single map read.
+// completed, then delivers what it settled. The in-memory gate keeps a
+// turn end on a thread with no requests to a single map read.
 func (a *App) settleReceiptsForEndedTurn(threadID string) {
+	unlock := a.threadRequestEndLock(threadID)
+	works := a.decideReceiptsForEndedTurn(threadID)
+	unlock()
+	a.runThreadSettlementWorks(works)
+}
+
+// decideReceiptsForEndedTurn settles the receipts of threadID's ended
+// turns and retires the stops they read, returning the work their
+// settlements owe. The caller holds threadRequestEndLock.
+func (a *App) decideReceiptsForEndedTurn(threadID string) []threadSettlementWork {
 	// The stops this pass may retire are those whose turn was over before
 	// it read which requests are running: a turn that ends while it runs,
 	// and a request that reaches such a turn meanwhile, are a later pass's.
 	ended := a.endedTurnStops(threadID)
 	tokens, ok := a.runningReceiptTokens(threadID)
 	if !ok {
-		return
+		return nil
 	}
 	// One turn can answer several requests: it consumed several messages.
 	// They are all settled before anything is delivered, so their callers
@@ -115,10 +122,12 @@ func (a *App) settleReceiptsForEndedTurn(threadID string) {
 			log.Printf("thread tools: settle request %s on %s: %v", token, threadID, err)
 			failed = true
 		}
+		if hook := a.receiptSettledOnTurnEndForTest; hook != nil {
+			hook(threadID, token)
+		}
 		works = append(works, work)
 		holds = append(holds, hold)
 	}
-	a.runThreadSettlementWorks(works)
 	if hook := a.turnEndSettledForTest; hook != nil {
 		hook(threadID)
 	}
@@ -130,6 +139,7 @@ func (a *App) settleReceiptsForEndedTurn(threadID string) {
 			return slices.ContainsFunc(holds, func(hold receiptHold) bool { return hold.holds(recorded.turn) })
 		}))
 	}
+	return works
 }
 
 // settleReceiptsForEndedSession settles the receipts on a thread whose
@@ -154,17 +164,33 @@ func (a *App) settleReceiptsForEndedTurn(threadID string) {
 // receipts whose message went to this session (receiptGate). An empty
 // session names none and settles every running receipt.
 //
-// It reports whether every receipt it read settled or was left to its
-// restore; false when a read or a settlement failed.
-func (a *App) settleReceiptsForEndedSession(threadID, session string) bool {
+// A stop sent to the session that ended has been read once its end settled
+// what it cut: a send it cut that was still waiting never opens its turn
+// there. One the end failed to settle stays for the next try. The pass
+// then delivers what it settled.
+func (a *App) settleReceiptsForEndedSession(threadID, session string) {
+	unlock := a.threadRequestEndLock(threadID)
+	stops := a.sessionTurnStops(threadID, session)
+	works, settled := a.decideReceiptsForEndedSession(threadID, session)
+	if settled {
+		a.retireTurnStops(threadID, stops)
+	}
+	unlock()
+	a.runThreadSettlementWorks(works)
+}
+
+// decideReceiptsForEndedSession settles the receipts settleReceiptsForEndedSession
+// names, returning the work their settlements owe and whether all settled.
+// The caller holds threadRequestEndLock.
+func (a *App) decideReceiptsForEndedSession(threadID, session string) ([]threadSettlementWork, bool) {
 	tokens, ok := a.runningReceiptTokens(threadID)
 	if !ok {
-		return true
+		return nil, true
 	}
 	held, err := a.heldSendIDs(threadID)
 	if err != nil {
 		log.Printf("thread tools: read what %s still holds at its session's end: %v", threadID, err)
-		return false
+		return nil, false
 	}
 	// Every receipt settles before anything is delivered, as at a turn's
 	// end, so a caller with several requests the session's end settled is
@@ -179,8 +205,7 @@ func (a *App) settleReceiptsForEndedSession(threadID, session string) bool {
 		}
 		works = append(works, work)
 	}
-	a.runThreadSettlementWorks(works)
-	return settled
+	return works, settled
 }
 
 // heldSendIDs names the messages a thread's queue, dispatch or provider
@@ -669,6 +694,9 @@ func (a *App) runThreadSettlementWork(work threadSettlementWork) {
 // any scratch thread goes, so the ones that say the same thing to the same
 // caller arrive as one message (deliverThreadWakes).
 func (a *App) runThreadSettlementWorks(works []threadSettlementWork) {
+	if hook := a.settlementDeliveryForTest; hook != nil && len(works) > 0 {
+		hook()
+	}
 	wakes := make([]threadWakeRef, 0, len(works))
 	for _, work := range works {
 		if work.token == "" {

@@ -6,11 +6,12 @@
 // the provider, model and effort start as a new thread's, and Create makes
 // the record, the home with its README and the thread outside every
 // project, titled with the name, on the effort chosen, which opens in the
-// pane; the
-// app-written opening message reaches the provider in the home and shows
-// as an agent row from Agent Overflow; its row lists in the Assistants
-// section naming the projects it serves, and its Projects dialog changes
-// them; a name another assistant holds, in any case, is refused inline
+// pane; the app-written opening message reaches the provider in the home
+// and is a member of the first turn's posts run, which renders collapsed
+// beside the assistant's post: its header counts the opening, and the open
+// run shows it as an agent row from Agent Overflow; its row lists in the
+// Assistants section naming the projects it serves, and its Projects
+// dialog changes them; a name another assistant holds, in any case, is refused inline
 // naming it, from the dialog and from an inline rename, and nothing is
 // created or renamed; promotion and demotion are offered nowhere and their
 // bindings are gone.
@@ -19,9 +20,10 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { expandRunHolding } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { assistantsSection, assistantShell, projectRow } from './sidebar-sections-helpers.js';
-import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, plainScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
+import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
 const MODEL: Record<ProviderName, string> = { claude: 'claude-opus-4-7', codex: 'gpt-5.2-codex' };
 
@@ -49,7 +51,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     // A new thread takes the provider and model used last.
     await harness.rpc('CreateThread', { projectId, provider, model: MODEL[provider], mode: 'chat' });
     // The assistant runs in a home that does not exist yet: any workspace.
-    await setScenario(harness, '', plainScenario({ name: `assistant-create-${provider}`, provider, texts: ['I am Ops. What am I responsible for?'], afterTurns: 'repeatLast', echoUserMessage: true }));
+    await setScenario(harness, '', postsScenario({ name: `assistant-create-${provider}`, provider, posts: ['I am Ops. What am I responsible for?'], afterTurns: 'repeatLast', echoUserMessage: true }));
 
     await harness.open(page);
     const assistants = assistantsSection(page);
@@ -99,7 +101,9 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(row.projectId ?? '').toBe('');
     expect(row.workspacePath).toBe(agent.home);
 
-    // The opening reached the provider in the home and shows as an agent row from the app.
+    // The opening reached the provider in the home. It is a member of the
+    // turn's posts run, which shows only the post: the collapsed header
+    // counts it, and the open run shows it as an agent row from the app.
     const { cwd, report } = await opening;
     const input = report.input ?? '';
     expect(cwd).toBe(agent.home);
@@ -108,9 +112,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(input.startsWith(`${aoMessageOpening()}You are "Ops"`), input).toBe(true);
     expect(input.endsWith(AO_MESSAGE_CLOSING), input).toBe(true);
     const openingRow = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="opening"]');
-    await expect(openingRow).toHaveCount(1);
+    await expandRunHolding(page, openingRow, '1 Thread post, 1 agent message');
     await expect(openingRow.getByTestId('agent-message-sender')).toHaveText('Agent Overflow');
-    await expect(page.getByText('I am Ops. What am I responsible for?')).toBeVisible();
+    await expect(openingRow.getByTestId('agent-message-first-line')).toContainText('You are "Ops", a new standing agent the user just created');
+    // The post is the turn's message; the open run's Thread post row previews it too.
+    await expect(page.getByTestId('assistant-message-body').getByText('I am Ops. What am I responsible for?')).toBeVisible();
     await captureAgentMessage(page, `${provider}-assistant-opening.png`, openingRow);
 
     // ---- Its Projects dialog serves every project instead.

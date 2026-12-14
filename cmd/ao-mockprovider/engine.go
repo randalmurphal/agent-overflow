@@ -45,6 +45,10 @@ type protocolAdapter interface {
 	// writeMcpToolResult frames the answer (Claude's tool_result, Codex's
 	// item/completed). Not called for a call the turn's interrupt aborted.
 	writeMcpToolResult(vars scenario.Vars, call mcpCall)
+	// mcpCallMeta is the tools/call `params._meta` the provider's own MCP
+	// client sends with call: what says which agent made it (each
+	// provider's MCPToolCaller in internal/provider).
+	mcpCallMeta(vars scenario.Vars, call mcpCall) map[string]any
 }
 
 // maxPendingAdvances bounds the per-turn buffered-advance backlog. The
@@ -81,6 +85,9 @@ type scenarioTurn struct {
 	abort   chan struct{}
 	done    chan struct{}
 	aborted bool
+	// continuation is the steps the model takes after a Stop hook blocks
+	// the turn's end (scenario.Turn.Continuation), until they run.
+	continuation []scenario.Step
 }
 
 // engine executes scenario steps. One goroutine (run) owns step
@@ -416,11 +423,10 @@ func (e *engine) runTurn(n int) {
 	defer e.finishTurn(n)
 
 	turns := e.sc.Turns
-	var steps []scenario.Step
-	var label string
+	var turn scenario.Turn
 	switch {
 	case n <= len(turns):
-		steps, label = turns[n-1].Steps, turns[n-1].Label
+		turn = turns[n-1]
 	default:
 		switch e.sc.AfterTurns {
 		case "silent":
@@ -440,18 +446,47 @@ func (e *engine) runTurn(n int) {
 				log.Printf("turn %d arrived but scenario %q has no turns; ignoring", n, e.sc.Name)
 				return
 			}
-			steps, label = turns[len(turns)-1].Steps, turns[len(turns)-1].Label
+			turn = turns[len(turns)-1]
 		}
 	}
-	e.rep.report(control.Report{Kind: control.ReportTurnStarted, Turn: n, Detail: label})
+	e.mu.Lock()
+	e.turns[n].continuation = turn.Continuation
+	e.mu.Unlock()
+	e.rep.report(control.Report{Kind: control.ReportTurnStarted, Turn: n, Detail: turn.Label})
 	vars := e.varsForTurn(n)
-	if e.runSteps(vars, n, steps, true) {
+	if e.runSteps(vars, n, turn.Steps, true) {
 		e.adapter.sendInterruptedTurn(vars)
 		return
 	}
 	if n >= len(turns) {
 		e.reportScenarioDone(n)
 	}
+}
+
+// runStopContinuation runs what the active turn's scenario says the model
+// does after a Stop hook blocked the turn's end (scenario.Turn.Continuation),
+// on the goroutine writing the frame the hooks run before. It runs once per
+// turn: a later block continues with nothing of the model's. It reports
+// whether an interrupt ended the turn.
+func (e *engine) runStopContinuation(vars scenario.Vars) (interrupted bool) {
+	e.mu.Lock()
+	n := e.activeTurn
+	var steps []scenario.Step
+	if t := e.turns[n]; t != nil {
+		steps, t.continuation = t.continuation, nil
+	}
+	e.mu.Unlock()
+	if n == 0 {
+		return false
+	}
+	return e.runSteps(vars, n, steps, false) || e.turnAborted(n)
+}
+
+// activeTurnNumber is the turn executing scenario steps, 0 when none is.
+func (e *engine) activeTurnNumber() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.activeTurn
 }
 
 func (e *engine) startTurn(n int) {
@@ -514,7 +549,8 @@ func (e *engine) turnActive() bool {
 // (scenario.ClaudeOptions.HoldQueuedInput). Optional: only the Claude
 // adapter's CLI consumes queued input that way.
 type heldInputHolder interface {
-	// releaseHeldInput picks the held input up once the running turn ended.
+	// releaseHeldInput picks the held input up once the running turn ended,
+	// and drops what the adapter kept about that turn's end.
 	releaseHeldInput()
 	// drainHeldInput consumes the held input into the running turn.
 	drainHeldInput(turn int)

@@ -18,16 +18,17 @@ import (
 // summaries (codex-rs/hooks/src/engine/discovery.rs, rust-v0.162.1).
 const codexSessionFlagsSource = "/<session-flags>/config.toml"
 
-// codexSessionStartHooks reads the SessionStart and the UserPromptSubmit
-// hooks of a thread/start or thread/resume `config.hooks` that Codex would
-// run. A hook of the session-flags layer runs only when `hooks.state` holds,
+// codexSessionStartHooks reads the SessionStart, the UserPromptSubmit and
+// the Stop hooks of a thread/start or thread/resume `config.hooks` that
+// Codex would run. A hook of the session-flags layer runs only when `hooks.state` holds,
 // under its key, the sha256 of its normalized identity; any other is
 // untrusted and skipped (hook_hash and hook_trust_status in discovery.rs).
-func codexSessionStartHooks(params json.RawMessage) (hooks, prompt []sessionStartHook) {
+func codexSessionStartHooks(params json.RawMessage) (hooks, prompt, stop []sessionStartHook) {
 	var config struct {
 		Hooks struct {
 			SessionStart     sessionStartHookGroups `json:"SessionStart"`
 			UserPromptSubmit sessionStartHookGroups `json:"UserPromptSubmit"`
+			Stop             sessionStartHookGroups `json:"Stop"`
 			State            map[string]struct {
 				TrustedHash string `json:"trusted_hash"`
 			} `json:"state"`
@@ -36,7 +37,7 @@ func codexSessionStartHooks(params json.RawMessage) (hooks, prompt []sessionStar
 	if raw := readParamRaw(params, "config"); len(raw) > 0 {
 		if err := json.Unmarshal(raw, &config); err != nil {
 			log.Printf("codex: decode config.hooks: %v (its hooks are ignored)", err)
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 	trusted := func(groups sessionStartHookGroups, event, label string) []sessionStartHook {
@@ -51,9 +52,10 @@ func codexSessionStartHooks(params json.RawMessage) (hooks, prompt []sessionStar
 				if handler.Timeout != nil {
 					timeout = max(*handler.Timeout, 1)
 				}
-				// UserPromptSubmit reads no matcher, and its identity has none.
+				// UserPromptSubmit and Stop read no matcher, and their
+				// identity has none.
 				matcher := group.Matcher
-				if event == "user_prompt_submit" {
+				if event == "user_prompt_submit" || event == "stop" {
 					matcher = ""
 				}
 				key := fmt.Sprintf("%s:%s:%d:%d", codexSessionFlagsSource, event, g, h)
@@ -71,7 +73,9 @@ func codexSessionStartHooks(params json.RawMessage) (hooks, prompt []sessionStar
 		}
 		return out
 	}
-	return trusted(config.Hooks.SessionStart, "session_start", "SessionStart"), trusted(config.Hooks.UserPromptSubmit, "user_prompt_submit", "UserPromptSubmit")
+	return trusted(config.Hooks.SessionStart, "session_start", "SessionStart"),
+		trusted(config.Hooks.UserPromptSubmit, "user_prompt_submit", "UserPromptSubmit"),
+		trusted(config.Hooks.Stop, "stop", "Stop")
 }
 
 // codexHookHash is the trust hash of a command handler of event, the event's
@@ -105,17 +109,43 @@ func codexHookHash(event, matcher, command string, timeout int, limit *int) stri
 // noteSessionStartHooks takes the hooks of a thread/start or thread/resume
 // and queues their run for source, which Codex runs at the next turn start.
 func (a *codexAdapter) noteSessionStartHooks(params json.RawMessage, source string) {
-	var hooks, prompt []sessionStartHook
-	if !a.e.sc.SessionStartHooksOff {
-		hooks, prompt = codexSessionStartHooks(params)
+	hooks, prompt, stop := codexSessionStartHooks(params)
+	if a.e.sc.SessionStartHooksOff {
+		hooks, prompt = nil, nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.sessionStart, a.promptHooks = hooks, prompt
+	a.sessionStart, a.promptHooks, a.stopHooks = hooks, prompt, stop
 	a.pendingSessionStart = source
 }
 
-func (a *codexAdapter) beforeScenarioFrame(scenario.Vars, string) {}
+// beforeScenarioFrame runs the Stop hooks before the `turn/completed` a
+// scenario writes for a turn of the thread the model ended: status
+// `completed` and no error (runStopHooks). They run for the turn the frame
+// completes.
+func (a *codexAdapter) beforeScenarioFrame(vars scenario.Vars, line string) func() {
+	if !strings.Contains(line, `"turn/completed"`) {
+		return nil
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			ThreadID string `json:"threadId"`
+			Turn     struct {
+				ID     string          `json:"id"`
+				Status string          `json:"status"`
+				Error  json.RawMessage `json:"error"`
+			} `json:"turn"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(line), &frame) != nil || frame.Method != "turn/completed" ||
+		frame.Params.ThreadID != vars["THREAD_ID"] || frame.Params.Turn.Status != "completed" ||
+		(len(frame.Params.Turn.Error) > 0 && string(frame.Params.Turn.Error) != "null") {
+		return nil
+	}
+	turnID := frame.Params.Turn.ID
+	return func() { a.runStopHooks(vars, turnID) }
+}
 
 // afterScenarioFrame runs the queued SessionStart hooks where Codex runs
 // them: when the thread's turn starts, before its first model request, and
@@ -123,9 +153,9 @@ func (a *codexAdapter) beforeScenarioFrame(scenario.Vars, string) {}
 // (run_pending_session_start_hooks in codex-rs/core/src/session/turn.rs).
 // A compaction is the contextCompaction item, or thread/compacted from a
 // version older than the item; a scenario writes one of them per compaction.
-func (a *codexAdapter) afterScenarioFrame(vars scenario.Vars, line string) {
+func (a *codexAdapter) afterScenarioFrame(vars scenario.Vars, line string) func() {
 	if !strings.Contains(line, `"turn/started"`) && !strings.Contains(line, `"thread/compacted"`) && !strings.Contains(line, `"contextCompaction"`) {
-		return
+		return nil
 	}
 	var frame struct {
 		Method string `json:"method"`
@@ -137,23 +167,25 @@ func (a *codexAdapter) afterScenarioFrame(vars scenario.Vars, line string) {
 		} `json:"params"`
 	}
 	if json.Unmarshal([]byte(line), &frame) != nil || frame.Params.ThreadID != vars["THREAD_ID"] {
-		return
+		return nil
 	}
 	switch {
 	case frame.Method == "turn/started":
 		// The turn's input runs the UserPromptSubmit hooks after the
 		// pending SessionStart ones (turn.rs).
-		a.runPendingSessionStart(vars)
-		a.runPromptHooks(vars, vars["USER_INPUT"])
-		return
+		return func() {
+			a.runPendingSessionStart(vars)
+			a.runPromptHooks(vars, vars["USER_INPUT"])
+		}
 	case frame.Method == "thread/compacted", frame.Method == "item/completed" && frame.Params.Item.Type == "contextCompaction":
-		a.mu.Lock()
-		a.pendingSessionStart = "compact"
-		a.mu.Unlock()
-	default:
-		return
+		return func() {
+			a.mu.Lock()
+			a.pendingSessionStart = "compact"
+			a.mu.Unlock()
+			a.runPendingSessionStart(vars)
+		}
 	}
-	a.runPendingSessionStart(vars)
+	return nil
 }
 
 // runPromptHooks runs the trusted UserPromptSubmit hooks for prompt, as
@@ -169,7 +201,7 @@ func (a *codexAdapter) runPromptHooks(vars scenario.Vars, prompt string) {
 	threadID, turnID := vars["THREAD_ID"], vars["TURN_ID"]
 	started := time.Now()
 	for _, hook := range hooks {
-		a.writeHookNotification("hook/started", threadID, turnID, codexHookRun("userPromptSubmit", hook, started, nil))
+		a.writeHookNotification("hook/started", threadID, turnID, codexHookRun("userPromptSubmit", "thread", hook, started, nil))
 	}
 	runs := make([]sessionStartRun, len(hooks))
 	for i, hook := range hooks {
@@ -177,7 +209,7 @@ func (a *codexAdapter) runPromptHooks(vars scenario.Vars, prompt string) {
 	}
 	a.e.reportSessionStartRuns(threadID, promptSource, runs)
 	for i, hook := range hooks {
-		a.writeHookNotification("hook/completed", threadID, turnID, codexHookRun("userPromptSubmit", hook, started, &runs[i]))
+		a.writeHookNotification("hook/completed", threadID, turnID, codexHookRun("userPromptSubmit", "thread", hook, started, &runs[i]))
 	}
 }
 
@@ -196,7 +228,7 @@ func (a *codexAdapter) runPendingSessionStart(vars scenario.Vars) {
 	threadID, turnID := vars["THREAD_ID"], vars["TURN_ID"]
 	started := time.Now()
 	for _, hook := range hooks {
-		a.writeHookNotification("hook/started", threadID, turnID, codexHookRun("sessionStart", hook, started, nil))
+		a.writeHookNotification("hook/started", threadID, turnID, codexHookRun("sessionStart", "thread", hook, started, nil))
 	}
 	runs := make([]sessionStartRun, len(hooks))
 	for i, hook := range hooks {
@@ -204,7 +236,7 @@ func (a *codexAdapter) runPendingSessionStart(vars scenario.Vars) {
 	}
 	a.e.reportSessionStartRuns(threadID, source, runs)
 	for i, hook := range hooks {
-		a.writeHookNotification("hook/completed", threadID, turnID, codexHookRun("sessionStart", hook, started, &runs[i]))
+		a.writeHookNotification("hook/completed", threadID, turnID, codexHookRun("sessionStart", "thread", hook, started, &runs[i]))
 	}
 }
 
@@ -216,21 +248,21 @@ func (a *codexAdapter) writeHookNotification(method, threadID, turnID string, ru
 	}), 0, 0)
 }
 
-// codexHookRun is the HookRunSummary of hook, a hook of event: running
-// while run is nil, then its outcome as parse_completed in
-// codex-rs/hooks/src/events/session_start.rs and user_prompt_submit.rs reads
 // codexHookEventWords spell each event as upstream's invalid-output error
 // does.
 var codexHookEventWords = map[string]string{"sessionStart": "session start", "userPromptSubmit": "user prompt submit"}
 
-// it.
-func codexHookRun(event string, hook sessionStartHook, started time.Time, run *sessionStartRun) map[string]any {
+// codexHookRun is the HookRunSummary of hook, a hook of event run at scope
+// ("thread", or "turn" for Stop): running while run is nil, then its
+// outcome as parse_completed in codex-rs/hooks/src/events/session_start.rs
+// and user_prompt_submit.rs reads it.
+func codexHookRun(event, scope string, hook sessionStartHook, started time.Time, run *sessionStartRun) map[string]any {
 	summary := map[string]any{
 		"id":            fmt.Sprintf("%s:%d:%s", event, hook.order, codexSessionFlagsSource),
 		"eventName":     event,
 		"handlerType":   "command",
 		"executionMode": "sync",
-		"scope":         "thread",
+		"scope":         scope,
 		"sourcePath":    codexSessionFlagsSource,
 		"source":        "sessionFlags",
 		"displayOrder":  hook.order,

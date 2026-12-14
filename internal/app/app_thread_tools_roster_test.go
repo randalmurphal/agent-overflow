@@ -220,7 +220,7 @@ func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 	registered := map[string]any{threadMCPName: map[string]any{}}
 	for _, providerName := range []string{string(provider.Claude), string(provider.ClaudeTUI), string(provider.Codex), string(provider.Agy)} {
 		thread := store.Thread{ID: "t-" + providerName, Provider: providerName, Mode: "chat", SpawnInstructions: "ROLE"}
-		prompts, err := app.sessionPromptsFor(thread, registered, "BLOCK", subThreadPlace{})
+		prompts, err := app.sessionPromptsFor(thread, registered, "BLOCK", subThreadPlace{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +242,7 @@ func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 	if _, err := app.settings.Update(map[string]any{"agentGuideEnabled": false}); err != nil {
 		t.Fatal(err)
 	}
-	prompts, err := app.sessionPromptsFor(store.Thread{ID: "off", Provider: string(provider.Claude), Mode: "chat", SpawnInstructions: "ROLE"}, nil, "", subThreadPlace{})
+	prompts, err := app.sessionPromptsFor(store.Thread{ID: "off", Provider: string(provider.Claude), Mode: "chat", SpawnInstructions: "ROLE"}, nil, "", subThreadPlace{}, false)
 	if err != nil || prompts.claudeAppend != "ROLE" {
 		t.Fatalf("guide off: append = %q, %v; want the instructions alone", prompts.claudeAppend, err)
 	}
@@ -386,7 +386,7 @@ func TestTheSpawnShapeNamesProfilesByOfferedProviderAndReadsNoModels(t *testing.
 	shapeNow := func(when string) threadtools.SpawnShape {
 		t.Helper()
 		done := make(chan threadtools.SpawnShape, 1)
-		go func() { done <- f.app.threadToolsShape(caller.ID, subThreadPlace{}).Spawn }()
+		go func() { done <- f.app.threadToolsShape(caller.ID, subThreadPlace{}, false).Spawn }()
 		select {
 		case shape := <-done:
 			return shape

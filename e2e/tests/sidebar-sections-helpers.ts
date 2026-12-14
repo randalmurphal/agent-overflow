@@ -91,3 +91,39 @@ export async function previousThreadIds(dialog: Locator): Promise<string[]> {
     els.map((el) => (el as HTMLElement).dataset.threadId ?? ''),
   );
 }
+
+/** What the sidebar shows of one thread row. */
+export interface RowState {
+  /** Its place among every thread row, top first. */
+  index: number;
+  bold: boolean;
+  /** The status dot's label, or null for no dot. */
+  status: string | null;
+  /** The attention line under the row: the flag's kind and reason, or null for none. */
+  attention: { kind: string; reason: string } | null;
+}
+
+/** What the sidebar shows of each of the rows of ids, in either section. */
+export async function rowStates(page: Page, ids: string[]): Promise<Record<string, RowState>> {
+  return await page.evaluate((ids) => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="thread-row"][data-sidebar-thread-id]')];
+    const out: Record<string, RowState> = {};
+    for (const id of ids) {
+      const index = rows.findIndex((row) => row.dataset.sidebarThreadId === id);
+      const row = rows[index];
+      if (!row) throw new Error(`no sidebar row for ${id}`);
+      const title = row.querySelector<HTMLElement>('[data-testid="thread-row-title"]')!;
+      const dot = row.querySelector<HTMLElement>('[data-testid="thread-row-status-dot"]');
+      const line = row.closest('[data-testid="thread-row-shell"]')?.querySelector<HTMLElement>('[data-testid="thread-row-attention"]');
+      out[id] = {
+        index,
+        bold: Number(getComputedStyle(title).fontWeight) >= 600,
+        status: dot?.getAttribute('aria-label') ?? null,
+        attention: line
+          ? { kind: line.dataset.kind ?? '', reason: line.querySelector('[data-testid="thread-row-attention-reason"]')?.textContent ?? '' }
+          : null,
+      };
+    }
+    return out;
+  }, ids);
+}

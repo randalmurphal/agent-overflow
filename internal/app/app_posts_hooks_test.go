@@ -192,7 +192,6 @@ func readGrantFile(t *testing.T, path string) postshook.Grant {
 func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 
 	if command := stopCommand(t, startHeldTurn(t, f.app, f.caller, argv)); command != "" {
@@ -249,7 +248,6 @@ func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 func TestAPostsSessionWithoutItsCheckIsWarnedWhy(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	// A file where the grants folder goes: no grant can be written.
 	root := postshook.GrantsRoot(f.app.configDir)
@@ -284,7 +282,6 @@ func TestAPostsSessionWithoutItsCheckIsWarnedWhy(t *testing.T) {
 func TestAnAgyConversationIsRemindedInAgysOutput(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	startHeldTurn(t, f.app, target, argv)
@@ -393,7 +390,6 @@ func TestAGrantsFileGoesWithIt(t *testing.T) {
 func TestARetiredRegistrationsCheckCannotSpendItsSuccessorsReminder(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	retired, err := f.app.sessionTurnEndHook(target.ID, "retired", claude.TurnEndReminder, nil)
@@ -418,7 +414,6 @@ func TestARetiredRegistrationsCheckCannotSpendItsSuccessorsReminder(t *testing.T
 func TestACheckItsHookGaveUpOnDecidesNothing(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
@@ -446,7 +441,6 @@ func TestACheckItsHookGaveUpOnDecidesNothing(t *testing.T) {
 func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
@@ -507,7 +501,6 @@ func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
 func TestACheckStopsWaitingWhenItsHookGivesUp(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	// Set before any drain runs: only the request's end, never the stall
 	// bound, can end this test's wait.
 	f.app.providerEvents.drainStall = time.Hour
@@ -603,12 +596,10 @@ func dialedHooksFile(t *testing.T, app *App, readOnly bool) (hooks []byte, index
 	return hooks, index, grants
 }
 
-// With posts sessions off, an agy process's hooks.json is byte for byte
-// the one today's hooks make: the memory hook, and the read-only gate on a
-// read-only process; no grant is written. With them on, the turn-end check
-// is beside them, reading the process's grant, which a process that did
-// not start does not keep.
-func TestAgyProcessesRunTheTurnEndCheckOnlyWithPostsSessions(t *testing.T) {
+// Every agy process runs the turn-end check: its hooks.json is the memory
+// hook, the read-only gate on a read-only process, and the check reading
+// the process's grant, which a process that did not start does not keep.
+func TestEveryAgyProcessRunsTheTurnEndCheck(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
@@ -633,19 +624,6 @@ func TestAgyProcessesRunTheTurnEndCheckOnlyWithPostsSessions(t *testing.T) {
 		}
 
 		hooks, index, grants := dialedHooksFile(t, app, readOnly)
-		want, err := agy.HooksFile(todays(index))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(hooks, want) {
-			t.Fatalf("read-only %v: hooks.json off =\n%s\nwant\n%s", readOnly, hooks, want)
-		}
-		if len(grants) != 0 {
-			t.Fatalf("read-only %v: grants written with posts sessions off: %v", readOnly, grants)
-		}
-
-		app.postsSessionsOn = true
-		hooks, index, grants = dialedHooksFile(t, app, readOnly)
 		if len(grants) != 1 {
 			t.Fatalf("read-only %v: grants while dialing %v, want one", readOnly, grants)
 		}
@@ -653,12 +631,12 @@ func TestAgyProcessesRunTheTurnEndCheckOnlyWithPostsSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err = agy.HooksFile(append(todays(index), agy.TurnEndHook(provider.TurnEndHook{Command: command, TimeoutSeconds: postshook.TimeoutSeconds})))
+		want, err := agy.HooksFile(append(todays(index), agy.TurnEndHook(provider.TurnEndHook{Command: command, TimeoutSeconds: postshook.TimeoutSeconds})))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(hooks, want) {
-			t.Fatalf("read-only %v: hooks.json on =\n%s\nwant\n%s", readOnly, hooks, want)
+			t.Fatalf("read-only %v: hooks.json =\n%s\nwant\n%s", readOnly, hooks, want)
 		}
 		if _, err := os.Stat(grants[0]); !os.IsNotExist(err) {
 			t.Fatalf("read-only %v: the grant outlived a process that did not start: %v", readOnly, err)
@@ -697,7 +675,6 @@ func TestAnAgyProcessWithoutTheCheckSaysWhy(t *testing.T) {
 func startCodexPostsSession(t *testing.T) (*requestFixture, string, *turnEndGrant) {
 	t.Helper()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	requests := filepath.Join(t.TempDir(), "codex.jsonl")
 	inner := testutil.WriteMockCodexSession(t, t.TempDir(), map[string]string{
 		`"method":"initialize"`:   `{"jsonrpc":"2.0","id":%s,"result":{}}`,
@@ -771,7 +748,6 @@ func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
 func TestAnAgyPostsSessionIsRemindedThroughItsProcessesCheck(t *testing.T) {
 	t.Parallel()
 	f := newAgyMemoryFixture(t)
-	f.app.postsSessionsOn = true
 	thread := f.thread(t, provider.RuntimeAuto)
 	testAssistant(t, f.app, thread.ID)
 	session := f.send(t, thread, "hello")
@@ -876,7 +852,6 @@ func requirePostsRegistration(t *testing.T, a *App, threadID, meta string, want 
 func TestACheckWhoseWorkerStallsLetsTheTurnEndUnreminded(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.postsSessionsOn = true
 	f.app.providerEvents.drainStall = 100 * time.Millisecond
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
@@ -912,7 +887,6 @@ func TestAStopThroughTheInterruptDecidesThePostsTurnsCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.postsSessionsOn = true
 			argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 			target, _ := f.assistantTarget(t, "Reviewer.")
 			startHeldTurn(t, f.app, target, argv)

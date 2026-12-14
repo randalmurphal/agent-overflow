@@ -1,15 +1,17 @@
-// MCP server rows, keyed by the configuration they describe.
+// MCP server rows, keyed by what they describe.
 //
 // Doctrine (frontend/CLAUDE.md → State Boundaries): state is keyed by its
-// ENTITY, and the entity a LISTING describes is the WORKSPACE. Claude's
-// membership is walked from the workspace outward (`.mcp.json` files from
-// that cwd up, plus the enabled plugins' manifests), so two worktrees of one
-// project can legitimately list different servers and neither answer is
-// stale. Codex enumerates from ~/.codex/config.toml, which is app-global.
-//
-// So: Codex is one key per computer, Claude is one key per computer and workspace, and
-// every composer menu on that workspace renders the same rows and heals
-// together.
+// ENTITY. A thread's listing (ListThreadMcpServers) describes that THREAD:
+// besides the configured membership it carries the thread's own toggles,
+// its live session's statuses and whether its thread tools stay on until
+// the session restarts, so each thread has its own key and two panes on
+// one workspace never show each other's rows. A draft's listing
+// (ListWorkspaceMcpServers) describes the WORKSPACE: Claude's membership is
+// walked from the workspace outward (`.mcp.json` files from that cwd up,
+// plus the enabled plugins' manifests), so two worktrees of one project can
+// legitimately list different servers; Codex enumerates from
+// ~/.codex/config.toml, which is app-global. So a draft's key is one per
+// computer (Codex) or per computer and workspace (Claude).
 //
 // The TOGGLE is scoped differently from the listing (Claude persists
 // `disabledMcpServers` on the canonical PROJECT entry (a worktree shares the
@@ -17,18 +19,14 @@
 // is global), so a toggle in one workspace changes what a sibling worktree
 // should render. That fan-out is not this key's job: the backend invalidates
 // its status cache for (provider, name), the `mcp:status` sentinel lands
-// here, and `invalidateKeysWithServer` re-lists every workspace carrying the
+// here, and `invalidateKeysWithServer` re-lists every key carrying the
 // server. Which is also why the toggle helpers below do NOT invalidate
 // locally: two invalidation paths meant the acting pane listed twice.
 //
-// The listing RPC still needs a thread or a workspace to run against, so the
-// attaching pane hands one in as ctx. A key sourced from a draft
-// placeholder's ctx gets the config+cache view even when another pane on the
-// same workspace has a live session that could have answered: the entity
-// store hands the source whichever attacher's ctx it has, and that is the
-// price of one shared listing. `mcpRowsSourceThreadId` reports which thread
-// (if any) produced the rows, so a pane cannot offer a session-only action
-// against someone else's session.
+// The listing RPC needs a thread or a workspace to run against, so the
+// attaching pane hands one in as ctx. `mcpRowsSourceThreadId` reports which
+// thread (if any) produced the rows, so a pane offers a session-only action
+// only against its own session.
 
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
@@ -64,10 +62,8 @@ export function mcpRowKey(provider: string, name: string): string {
 
 /**
  * What a source needs from whoever is holding the key. Fields may be
- * declared as GETTERS: an attacher holds one entity key across several
- * thread ids (a thread switch inside one project is the same entity), and a
- * re-list has to run against whichever thread is current when it runs, not
- * the one that happened to be showing at attach time.
+ * declared as GETTERS: a re-list has to run against the holder's pane as it
+ * is when the re-list runs, not as it was at attach time.
  */
 export interface MCPCtx {
   readonly backend: BackendKey;
@@ -113,7 +109,8 @@ export function mcpTargetFor(
   const path = workspacePath.trim();
   const key = mcpEntityKey(provider, path);
   if (key === null) return null;
-  return { key: composeWorkspaceKey(backend, key), backend, provider, threadId, workspacePath: path };
+  const entity = threadId ? `${key}#${threadId}` : key;
+  return { key: composeWorkspaceKey(backend, entity), backend, provider, threadId, workspacePath: path };
 }
 
 // ---------------------------------------------------------------------------
@@ -143,10 +140,8 @@ function bumpLoad(key: string, delta: number): void {
 const statusFetchHolds = store.collection(new Map<string, number>());
 
 // Which thread id produced the rows currently applied to a key, or '' when
-// they came from the workspace (config + status cache) variant. One key is
-// shared by every pane on the workspace, so "these rows came from a live
-// session" alone does not tell a pane that ITS session is the live one; a
-// session-only action (Reconnect) has to compare against this.
+// they came from the workspace (config + status cache) variant. A
+// session-only action (Reconnect) compares against this.
 const sourceThreadIds = store.collection(new SvelteMap<string, string>());
 
 // MCPCtx's fields are GETTERS reading the holder's live pane, so any value

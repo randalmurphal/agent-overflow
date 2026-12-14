@@ -127,25 +127,38 @@ func (m Meta) Agent() agentmeta.Meta {
 	}
 }
 
-// TickSendIDRoot opens the send id of every loop or watch wake, the
-// messages a tick is made of.
+// TickSendIDRoot opens the send id of every loop or watch wake.
 const TickSendIDRoot = "agent-wake:"
 
-// IsTickSendID reports whether id is a loop's or a watch's wake.
-func IsTickSendID(id string) bool { return strings.HasPrefix(id, TickSendIDRoot) }
+// IsWakeSendID reports whether id is a loop's or a watch's wake.
+func IsWakeSendID(id string) bool { return strings.HasPrefix(id, TickSendIDRoot) }
 
-// IsTick reports whether every message a user row holds is a loop or watch
-// wake: its send id, or each one Claude joined into it. Such a row is not
-// the thread's activity, and a turn of only such rows is a tick.
-func IsTick(meta Meta) bool {
-	return AllTicks(MemberSendIDs(meta))
+// ReminderTokenRoot opens the token of every one-shot reminder
+// (thread_remind without every_seconds), so the send id of the wake that
+// delivers it names it: ReminderWakeSendIDRoot, store.ThreadWakeSendID of
+// the reminder's token. A reminder armed before the root existed has a
+// bare token, and its wake counts as a request's answer.
+const ReminderTokenRoot = "remind-"
+
+// ReminderWakeSendIDRoot opens the send id of a one-shot reminder's wake.
+var ReminderWakeSendIDRoot = store.ThreadWakeSendID(ReminderTokenRoot, false)
+
+// IsScheduledSendID reports whether id is a message the agent scheduled
+// for itself: a loop's or a watch's wake, or a one-shot reminder's. A
+// reminder's wake carries reminders only: a wake folds only requests of
+// one kind (threadWakeMessages in internal/app).
+func IsScheduledSendID(id string) bool {
+	return IsWakeSendID(id) || strings.HasPrefix(id, ReminderWakeSendIDRoot)
 }
 
-// AllTicks reports whether members, one send id per message, "" for one
-// without, are all loop or watch wakes, and there is at least one.
-func AllTicks(members []string) bool {
+// AllScheduled reports whether members, one send id per message, "" for
+// one without, are all messages the agent scheduled for itself
+// (IsScheduledSendID), and there is at least one. A turn only they
+// started withdraws no notification at its start, and their rows do not
+// move the thread.
+func AllScheduled(members []string) bool {
 	for _, id := range members {
-		if !IsTickSendID(id) {
+		if !IsScheduledSendID(id) {
 			return false
 		}
 	}

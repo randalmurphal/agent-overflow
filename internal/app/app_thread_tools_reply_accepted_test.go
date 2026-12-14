@@ -141,9 +141,7 @@ func TestASessionEndDropsTheGateOfASettledReceipt(t *testing.T) {
 		t.Fatal("noteReceiptRunning refused the session")
 	}
 
-	if !f.app.settleReceiptsForEndedSession(ack.ThreadID, live.Token) {
-		t.Fatal("the session-end pass reported a failure")
-	}
+	f.app.settleReceiptsForEndedSession(ack.ThreadID, live.Token)
 	if tokens, running := f.app.runningReceiptTokens(ack.ThreadID); running {
 		t.Fatalf("gates after the session ended = %v, want none", tokens)
 	}

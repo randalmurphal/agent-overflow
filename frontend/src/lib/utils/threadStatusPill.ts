@@ -70,7 +70,7 @@ export function hasUnread(thread: Pick<Thread, 'lastReadAt' | 'latestTurnComplet
 
 /**
  * pendingAttention is the attention flag the thread's agent raised that the
- * user has not read since (thread_attention), or null. A read of the thread
+ * user has not read since (a post's needs), or null. A read of the thread
  * clears it the way it clears Completed. Unlike a completion, a flag on a
  * row never tracked is pending: no legacy row carries one.
  */

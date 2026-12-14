@@ -633,14 +633,19 @@ Mechanism in
   its sender and closes with an end mark, and the person's own messages
   are the only turns without them (ruling 2026-10-21). Mechanism:
   [how agent messages appear](specs/agent-thread-tools.md#how-agent-messages-appear).
-- A loop or watch turn that ends cleanly leaves its thread read and in
-  place and notifies nothing; there is no per-assistant switch to make
-  ticks notify. An agent reaches the user from such a turn only with
-  `thread_attention`: its kind and one-line reason show on the row until
-  the user reads the thread, and the raise notifies once, saying the
-  kind, never the agent's reason. Any thread may flag itself (ruling
-  2026-10-22, [standing agents](specs/standing-agents.md) rulings 9 and
-  41, [attention](specs/standing-agents.md#attention)).
+- A turn a loop, a watch or a one-shot reminder started ends like any
+  turn: Completed, the thread unread, and its row moved at the turn's
+  end. Two narrow rules remain, in every thread: such a turn's start
+  withdraws no notification the user has not read, and the wake's own row
+  does not move the thread. The only quiet
+  turn is a posts turn its main agent ended with `thread_quiet`, which
+  leaves its thread read and in place and notifies nothing. A posts
+  session reaches the user only with `thread_post`; its `needs` raises
+  the flag, whose kind and reason (the post's first line) show on the row
+  until the user reads the thread, and the raise notifies once, saying
+  the kind, never the reason. `thread_attention` is retired
+  ([standing agents](specs/standing-agents.md) rulings 9 and 41,
+  [attention](specs/standing-agents.md#attention)).
 - A watch that keeps failing notifies the person once per failure
   episode, at once when its process cannot start and otherwise at a
   failed run five minutes after the episode's first, and its next clean

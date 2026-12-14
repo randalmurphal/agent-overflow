@@ -36,6 +36,7 @@ import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatCalendarDate, formatTimeOfDay } from '../../utils/format';
 import {
   READONLY_TOOLS_SERVER,
+  REMINDER_TOKEN_ROOT,
   REMOTE_TOOLS_SERVER,
   THREAD_TOOLS_SERVER,
   TRACKER_TOOLS_SERVER,
@@ -432,6 +433,14 @@ export function shortId(id: string): string {
 }
 
 /**
+ * A request's token as a person can tell it apart: shortId of what follows
+ * a one-shot reminder's root, so two reminders read apart.
+ */
+export function shortToken(token: string): string {
+  return shortId(token.startsWith(REMINDER_TOKEN_ROOT) ? token.slice(REMINDER_TOKEN_ROOT.length) : token);
+}
+
+/**
  * A thread by the title the reply carried, else the title this client
  * knows it by, else `thread 1a2b3c4d`. `thread_id` accepts an unambiguous
  * prefix, so the input alone is often eight characters of a UUID.
@@ -555,7 +564,7 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
   thread_cancel: {
     label: 'cancel',
     what: (input, names) =>
-      threadRef(input, names) || str(input, 'label') || (str(input, 'token') ? `request ${shortId(str(input, 'token'))}` : ''),
+      threadRef(input, names) || str(input, 'label') || (str(input, 'token') ? `request ${shortToken(str(input, 'token'))}` : ''),
   },
   thread_update: { label: 'update', what: (input, names) => threadListRef(input, names) },
   thread_group: {
@@ -574,17 +583,28 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
     },
   },
   thread_remind: { label: 'remind', what: (input) => remindWhat(input) },
+  // A posts session's (POSTS_THREAD_TOOL_NAMES): the post shows as the
+  // turn's message, so its row names the post by its first line and what
+  // its needs did to the flag; a quiet end takes no arguments.
+  thread_post: { label: 'post', what: (input) => [firstLine(input, 'text'), postNeedsWhat(str(input, 'needs'))].filter(Boolean).join(' · ') },
+  thread_quiet: { label: 'quiet', what: () => '' },
+  // Retired (RETIRED_THREAD_TOOL_NAMES): their calls stay in history.
   thread_attention: {
     label: 'flag',
     what: (input) => (str(input, 'kind') === 'none'
       ? 'lowered'
       : [str(input, 'kind'), firstLine(input, 'reason')].filter(Boolean).join(' · ')),
   },
-  // Retired (RETIRED_THREAD_TOOL_NAMES): its calls stay in history.
   thread_loop: { label: 'loop', what: (input) => wakeWhat(input) },
   thread_watch: { label: 'watch', what: (input) => wakeWhat(input) },
   thread_new_assistant: { label: 'create', what: (input) => str(input, 'name') },
 };
+
+/** What a post's needs did to its thread's flag, or nothing without one. */
+function postNeedsWhat(needs: string): string {
+  if (!needs) return '';
+  return needs === 'none' ? 'clears the flag' : `flags ${needs}`;
+}
 
 /** A loop thread_remind starts: its label and cadence; a one-shot: its note. */
 function remindWhat(input: Input): string {
@@ -972,6 +992,7 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   // (REMIND_LOOP_SHOWN), so its note stays in the list.
   thread_remind: new Set(['note', 'after_seconds', 'at']),
   thread_attention: new Set(['kind', 'reason']),
+  thread_post: new Set(['text', 'needs']),
   thread_new_assistant: new Set(['name']),
   run_start: new Set(['workflow_id', 'goal']),
   browser_open: new Set(['url', 'path']),
@@ -1027,7 +1048,7 @@ export function aoToolFacts(
   const homeFiles = strings(input, 'home_files');
   if (homeFiles.length) facts.push({ label: 'files', value: `${homeFiles.length} file${homeFiles.length === 1 ? '' : 's'} attached` });
   const tokens = [str(input, 'token'), ...strings(input, 'tokens')].filter(Boolean);
-  if (tokens.length) facts.push({ label: tokens.length === 1 ? 'request' : 'requests', value: tokens.map(shortId).join(', ') });
+  if (tokens.length) facts.push({ label: tokens.length === 1 ? 'request' : 'requests', value: tokens.map(shortToken).join(', ') });
   const shown = mcp.tool === 'thread_remind' && startsLoop(input) ? REMIND_LOOP_SHOWN : ALREADY_SHOWN[mcp.tool];
   for (const [key, value] of Object.entries(input)) {
     if (HIDDEN_FACTS.has(key) || value === undefined || value === null || value === '') continue;

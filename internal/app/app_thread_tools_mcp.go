@@ -93,7 +93,7 @@ func (a *App) threadMCPServer() *threadmcp.Server[threadMCPAccess] {
 		// recomputed per handshake: pairing a computer changes what a
 		// running session sees without adding or removing a tool.
 		server.SetInstructionsFunc(func(access threadMCPAccess) string {
-			return a.threadMCP.tools.Instructions(a.threadToolsShape(access.ThreadID, access.Place))
+			return a.threadMCP.tools.Instructions(a.threadToolsShape(access.ThreadID, access.Place, access.Posts))
 		})
 		server.SetKeptTools(postsKeptTools)
 		server.SetDisabledError(errorsx.Public(threadToolsDisabledCode,
@@ -110,11 +110,11 @@ func (a *App) threadToolsServer() *threadtools.Server {
 
 // threadToolsShape is what the schemas and the guide are computed from:
 // the computers this one is paired with, the calling thread's own live
-// provider settings, which a spawn inherits, and what it may spawn: its
-// place when its session started, and the providers and profiles this
-// computer offers.
-func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtools.Shape {
-	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled}
+// provider settings, which a spawn inherits, what it may spawn (its place
+// when its session started, and the providers and profiles this computer
+// offers), and whether its registration is a posts session's.
+func (a *App) threadToolsShape(threadID string, place subThreadPlace, posts bool) threadtools.Shape {
+	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled, Posts: posts}
 	adapter := a.threadToolsAdapter()
 	shape.Computers = a.threadToolsShapeComputers(adapter)
 	thread, err := adapter.Thread(a.lifeCtx(), threadID)
@@ -157,9 +157,7 @@ func (a *App) threadMCPTools(access threadMCPAccess) []map[string]any {
 	if !a.threadToolsEnabledFor(access.ThreadID) {
 		return postsKeptTools(access)
 	}
-	shape := a.threadToolsShape(access.ThreadID, access.Place)
-	shape.Posts = access.Posts
-	return a.threadToolsServer().Tools(shape)
+	return a.threadToolsServer().Tools(a.threadToolsShape(access.ThreadID, access.Place, access.Posts))
 }
 
 // threadToolsEnabledFor is the effective per-thread answer. The settings
@@ -380,6 +378,9 @@ func (a *App) threadToolsCaller(threadID string) (threadtools.Caller, error) {
 	}, nil
 }
 
+// withThreadMCPRow adds or corrects the thread tools row of thread's MCP
+// menu. A posts session whose switches turned the tools off keeps its
+// server on and its row says so (UntilRestart).
 func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live bool) []ThreadMCPServer {
 	if !provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP {
 		return rows
@@ -390,9 +391,14 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 	}
 	enabled := a.threadMCPServer().ThreadEnabled(thread.ID)
 	available := enabled && a.threadToolsEnabledFor(thread.ID)
+	untilRestart := !available && a.threadMCPKeepsPosts(thread.ID)
 	toggleDisabledReason := ""
-	if !a.threadToolsEnabledFor(thread.ID) {
-		toggleDisabledReason = "Thread tools are disabled in Settings."
+	switch {
+	case a.threadToolsEnabledFor(thread.ID):
+	case untilRestart:
+		toggleDisabledReason = threadToolsOffPostsKept
+	default:
+		toggleDisabledReason = threadToolsOff
 	}
 	source := mcpRowSourceConfig
 	if live {
@@ -404,6 +410,7 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 		}
 		rows[i].Source = source
 		rows[i].ToggleDisabledReason = toggleDisabledReason
+		rows[i].UntilRestart = untilRestart
 		rows[i].Disabled = !enabled
 		if !available {
 			rows[i].Status = string(mcpstatus.StatusDisabled)
@@ -415,8 +422,16 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 	if !available {
 		status = mcpstatus.StatusDisabled
 	}
-	return append(rows, ThreadMCPServer{Provider: thread.Provider, Name: threadMCPName, Status: string(status), Disabled: !enabled, Source: source, ToggleDisabledReason: toggleDisabledReason})
+	return append(rows, ThreadMCPServer{Provider: thread.Provider, Name: threadMCPName, Status: string(status), Disabled: !enabled, Source: source, ToggleDisabledReason: toggleDisabledReason, UntilRestart: untilRestart})
 }
+
+// Why the thread tools row's toggle is disabled: the Settings switch is
+// off, and for a posts session, which keeps its posts tools, that it can
+// still post until it restarts.
+const (
+	threadToolsOff          = "Thread tools are disabled in Settings."
+	threadToolsOffPostsKept = "Thread tools are disabled in Settings. This session can still post until it restarts."
+)
 
 // setThreadToolsThreadMCPEnabled is the per-conversation toggle in the MCP
 // menu. It is ANDed with the settings switch: a conversation the user

@@ -1033,19 +1033,16 @@ func turnCountsAsThreadActivity(evt provider.ProviderEvent) bool {
 }
 
 // turnIsQuiet reports whether the top-level turn turnIndex of threadID,
-// ending with meta, is one nobody needs to read: the classifier names it
-// (RouterConfig.QuietTurn) and it ended cleanly, with no error and no
-// interrupt. A turn that failed is the user's to see whoever started it.
-// The classifier reads what the turn took in from its deliveries
-// (RouterConfig.SendDelivered), which are reported before its end.
+// ending with meta, is one nobody needs to read: a posts turn its main
+// agent ended with thread_quiet (postsQuiet) that ended cleanly, with no
+// error and no interrupt. A turn that failed is the user's to see. Any
+// other turn is never quiet.
 func (r *Router) turnIsQuiet(threadID string, turnIndex int, meta turnCompleteMeta) bool {
 	if meta.Error != "" || turnCompleteIsTruncated(meta) || canonicalStopReason(meta) == "error" {
 		return false
 	}
-	if posts, quiet, _ := r.postsQuiet(threadID, turnIndex); posts {
-		return quiet
-	}
-	return r.quietTurn != nil && r.quietTurn(threadID, turnIndex)
+	posts, quiet, _ := r.postsQuiet(threadID, turnIndex)
+	return posts && quiet
 }
 
 // turnFailed reports whether threadID's turn turnIndex is recorded as
