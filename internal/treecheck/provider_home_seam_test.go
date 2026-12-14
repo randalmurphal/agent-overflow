@@ -131,7 +131,7 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/claudeconfig/plugins.go", "Store.enabledPlugins", homeKindDirLiteral}:                {2, "the workspace's project settings, not a provider home"},
 	{"internal/claudeconfig/skills.go", "Store.ListSkills", homeKindDirLiteral}:                     {1, "the workspace's project skills, not a provider home"},
 	{"internal/provider/codex/rollout/import_ledger.go", "externalImportAgent", homeKindDirLiteral}: {1, "a path segment comparison, not a path built"},
-	{"internal/app/app_provider_home.go", "App.threadHome", homeKindCanonicalHome}:                  {1, "the seam: every thread's home is the main home"},
+	{"internal/app/app_provider_home.go", "App.threadHomeFor", homeKindCanonicalHome}:               {1, "the seam: a thread's home is the main home unless it is bound to a dedicated account"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
 	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +

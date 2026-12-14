@@ -1192,6 +1192,10 @@ type App struct {
 	// the developer's real Claude Code login. Set once before Start;
 	// never mutated afterwards.
 	fileKeychainOverride bool
+	// dedicatedAccountsOn turns dedicated accounts on
+	// (app_dedicated_accounts.go). Only tests set it; dedicatedAccounts is
+	// its only reader.
+	dedicatedAccountsOn bool
 	// activation is the ONE gate every subsystem that can take an action of
 	// its own waits behind, so a supervisor trial can boot fully (store,
 	// migrations, transport bind, RPCs answered) without doing anything a

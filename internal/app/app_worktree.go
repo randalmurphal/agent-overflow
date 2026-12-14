@@ -947,7 +947,10 @@ func claudeSessionRefs(t store.Thread) []string {
 // it resumes by thread id from ~/.codex, not a cwd slug, so it has no equivalent
 // failure.
 func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace string) ([]string, error) {
-	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
+	refs := claudeSessionRefs(t)
+	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() || len(refs) == 0 {
+		// Nothing to relocate, so no home is resolved: a draft bound to a
+		// removed account still moves.
 		return nil, nil
 	}
 	home, err := a.threadHome(t.ProviderRef())
@@ -959,7 +962,7 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 		return nil, err
 	}
 	var purge []string
-	for _, ref := range claudeSessionRefs(t) {
+	for _, ref := range refs {
 		src, dest, err := sessionfork.RelocateSession(projectsDir, ref, fromWorkspace, t.WorkspacePath)
 		switch {
 		case err == nil:
