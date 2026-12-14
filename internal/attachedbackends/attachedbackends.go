@@ -640,11 +640,11 @@ func (m *Manager) OpenViewerPreview(ctx context.Context, id string, target *url.
 	if err != nil {
 		return nil, nil, err
 	}
-	pinned, err := held.client.PreviewTransport(target)
+	route, err := held.client.PreviewTransport(target)
 	if err != nil {
 		return nil, nil, err
 	}
-	return transport.OpenViewerPreview(ctx, target, pinned, func() bool { return m.life.Err() == nil && !held.client.Retired() })
+	return transport.OpenViewerPreview(ctx, target, route, func() bool { return m.life.Err() == nil && !held.client.Retired() })
 }
 
 // CheckRoutes verifies every known address of one machine without a

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,13 @@ func TestCarriedViewerUsesPrivateStateAndCannotReadLocalFiles(t *testing.T) {
 	}
 	access := m.Bind(caller)
 	const address = "https://computer.test:5173/demo?ao_preview=secret&x=1#step"
+	m.openViewerPreview = func(_ context.Context, computer string, u *url.URL) (*url.URL, func(), error) {
+		if computer != id.viewerComputer() || u.String() != address {
+			t.Fatalf("unexpected viewer target for %s", computer)
+		}
+		u.Scheme, u.Host = "http", "127.0.0.1:52345"
+		return u, func() {}, nil
+	}
 	var leaked atomic.Bool
 	m.SetEventSink(func(event CompanionEvent) {
 		for _, page := range event.Pages {
@@ -32,13 +40,13 @@ func TestCarriedViewerUsesPrivateStateAndCannotReadLocalFiles(t *testing.T) {
 		}
 	})
 	page, err := m.NewCompanionPage(t.Context(), access, address)
-	if err != nil || page.URL != "https://computer.test:5173/demo?x=1#step" || leaked.Load() {
+	if err != nil || page.URL != "http://127.0.0.1:52345/demo?x=1#step" || leaked.Load() {
 		t.Fatalf("preview page %+v, ticket in event %t, err %v", page, leaked.Load(), err)
 	}
 	m.mu.Lock()
 	p, _ := m.livePageLocked(PageID(page.ID))
 	m.mu.Unlock()
-	for url, want := range map[string]bool{"https://computer.test:5173/app": true, "http://localhost:5555": false, "https://computer.test:443/app": false, "https://other.test": false} {
+	for url, want := range map[string]bool{"http://127.0.0.1:52345/app": true, "http://127.0.0.1:52346": false, "https://computer.test:5173/app": false, "https://other.test": false} {
 		if m.pageHooks(p).Allow(url) != want {
 			t.Errorf("navigation policy for %s", url)
 		}
@@ -63,6 +71,31 @@ func TestCarriedViewerUsesPrivateStateAndCannotReadLocalFiles(t *testing.T) {
 	m.DetachPane(MountID(mounted.ID))
 	if access.End() == nil || len(m.CompanionState(caller).Pages) != 0 {
 		t.Fatal("last mount left the viewer running")
+	}
+}
+
+func TestUnreachablePreviewDoesNotPresentABlankTab(t *testing.T) {
+	m, _ := newDisposeCountingManager(t)
+	caller, err := ViewerCaller(ThreadID("viewer:" + entityid.New() + ":" + entityid.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable := errors.New("cannot reach the paired computer")
+	m.openViewerPreview = func(context.Context, string, *url.URL) (*url.URL, func(), error) {
+		return nil, nil, unreachable
+	}
+	var shown atomic.Bool
+	m.SetEventSink(func(event CompanionEvent) {
+		if len(event.Pages) != 0 {
+			shown.Store(true)
+		}
+	})
+	access := m.Bind(caller)
+	for _, host := range []string{"192.168.1.5", "computer.test"} {
+		_, err := m.NewCompanionPage(t.Context(), access, "https://"+host+":5173/?ao_preview=ticket")
+		if !errors.Is(err, unreachable) || shown.Load() || len(m.CompanionState(caller).Pages) != 0 {
+			t.Errorf("failed preview on %s: tab shown = %v, err = %v", host, shown.Load(), err)
+		}
 	}
 }
 

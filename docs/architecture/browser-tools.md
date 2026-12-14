@@ -633,7 +633,8 @@ background subagents cannot make a visible companion flicker between tabs.
 
 The browser never launches with `--allow-file-access-from-files`. Public page
 JavaScript therefore does not inherit the MCP caller's file authority.
-`browser_open` (`path`) resolves symlinks and permits files inside the thread's
+`browser_open` resolves relative paths from the thread's workspace.
+It resolves symlinks and permits files inside the thread's
 workspace or project root, and the workspace's own finished downloads, which
 the pane's downloads list opens from: under headless Chromium its AO-owned
 directory of finished downloads, apart from where the engine writes running

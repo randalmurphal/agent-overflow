@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import type { Page, WebSocketRoute } from '@playwright/test';
 import type { BuildBoxPair } from './build-box-helpers.js';
 import { nonLoopbackIPv4 } from './offhost-helpers.js';
@@ -215,7 +214,7 @@ async function offerCarriedPage({ home, remote }: BuildBoxPair, page: Page): Pro
   await setScenario(remote, project.path, threadToolsScenario({
     name: 'show-remote-page', provider: 'claude',
     turns: [{ steps: [
-      { call: { server: browserServer, tool: 'browser_open', args: { path: join(project.path, '.evidence/app.html') } } },
+      { call: { server: browserServer, tool: 'browser_open', args: { path: '.evidence/app.html' } } },
       show,
     ], text: 'Preview offered.' },
     { steps: [show], text: 'Shown again.' },

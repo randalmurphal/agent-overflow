@@ -200,10 +200,16 @@ func TestAuthorizeFileStaysWithinGrantedRoots(t *testing.T) {
 	if got, err := manager.authorizeFile(access.Caller(), inside); err != nil || got != wantInside {
 		t.Fatalf("inside = %q, %v", got, err)
 	}
+	if got, err := manager.authorizeFile(access.Caller(), "index.html"); err != nil || got != wantInside {
+		t.Errorf("workspace-relative file = %q, %v", got, err)
+	}
 	if _, err := manager.authorizeFile(access.Caller(), outside); err == nil {
 		t.Fatal("outside file unexpectedly allowed")
 	}
 	manager.config.AllowOutsideWorkspace = true
+	if got, err := manager.authorizeFile(access.Caller(), "index.html"); err != nil || got != wantInside {
+		t.Errorf("workspace-relative file with outside access = %q, %v", got, err)
+	}
 	wantOutside, _ := filepath.EvalSymlinks(outside)
 	if got, err := manager.authorizeFile(access.Caller(), outside); err != nil || got != wantOutside {
 		t.Fatalf("outside with grant = %q, %v", got, err)
@@ -314,6 +320,7 @@ func TestAuthorizeFileFollowsLinksToMissingTargets(t *testing.T) {
 	// looks a path up, existing target or missing.
 	sep := string(filepath.Separator)
 	for _, path := range []string{
+		"to-outside-dir" + sep + ".." + sep + "inside.txt",
 		root + sep + "to-outside-dir" + sep + ".." + sep + "inside.txt",
 		root + sep + "to-missing-parent" + sep + ".." + sep + "inside.txt",
 	} {

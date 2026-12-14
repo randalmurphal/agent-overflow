@@ -3,7 +3,11 @@
 package deviceclient
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,8 +15,70 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/servercert"
 )
+
+func TestPreviewUsesAdvertisedDNSRouteAndVerifiesTLS(t *testing.T) {
+	const host = "preview.example.com" // Covered by httptest's certificate.
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host+":5173" || r.TLS.ServerName != host {
+			t.Errorf("preview lost its authority: host %q, SNI %q", r.Host, r.TLS.ServerName)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+host+":5173/demo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != req.URL.Host {
+			return nil, errors.New("unexpected dial address")
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	paired := func() *Client {
+		c := newClient(t.TempDir(), nil, "https://192.168.1.5:38511", "", Session{
+			Routes: []computerroute.Route{{Endpoint: "https://" + host}},
+		}, []Option{WithDialContext(dial)})
+		c.installRoutes()
+		t.Cleanup(c.Retire)
+		return c
+	}
+	c := paired()
+	app := *req.URL
+	app.Host = host + ":443"
+	if _, err := c.PreviewTransport(&app); err == nil {
+		t.Error("accepted the app's default HTTPS port")
+	}
+	rt, err := c.PreviewTransport(req.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var untrusted *tls.CertificateVerificationError
+	if _, err := rt.RoundTrip(req); !errors.As(err, &untrusted) {
+		t.Fatalf("expected certificate verification after the paired dial, got %v", err)
+	}
+
+	// Trust the fixture CA only on a fresh paired route, without changing system roots.
+	trusted := paired()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	route := trusted.routes.alternatives[0].transport.(*http.Transport)
+	route.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	rt, err = trusted.PreviewTransport(req.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.RoundTrip(req.Clone(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := res.Body.Close(); err != nil || res.StatusCode != http.StatusNoContent {
+		t.Fatalf("preview status %d, close: %v", res.StatusCode, err)
+	}
+}
 
 func TestPreviewTrustIsLimitedToOnePairedOrigin(t *testing.T) {
 	var accepted atomic.Int32
