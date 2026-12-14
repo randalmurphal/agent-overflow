@@ -243,9 +243,17 @@ describe('<ChatHeader>', () => {
     expect(crumb).toHaveTextContent('Alpha');
     expect(crumb.disabled).toBe(true);
     expect(crumb.dataset.locked).toBe('true');
-    // Crumb, then the title: `project / title`.
+    // The project and title precede the workspace controls.
     const title = getByTestId('chat-header-title');
     expect(crumb.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('ends at the title without a dangling slash for a read-only copy', async () => {
+    const pane = await buildPane(makeFixtureThread({ askCopy: true }));
+    const { getByTestId, getAllByText, queryByTestId } = render(ChatHeader, { props: { pane } });
+    expect(getByTestId('chat-header-project')).toBeInTheDocument();
+    expect(getAllByText('/')).toHaveLength(1);
+    expect(queryByTestId('chat-header-facts')).toBeNull();
   });
 
   it('lets a draft change project from the crumb', async () => {

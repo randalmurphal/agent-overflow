@@ -5,11 +5,20 @@
 // other, with the same minimum width as their source, and both pane headers
 // keep their titles readable: a long title truncates with an ellipsis at an
 // 8rem floor, and nothing in the header overflows the pane.
+import type { Locator } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { agentRow, openAgents, seedLeadWithWorker } from './agents-tray-helpers.js';
 import { awaitTurnCompleted, plainScenario, setScenario, type ProviderName } from './thread-tools-helpers.js';
 import { LEAD, WORKER, expectHeadersShareTheWidth, expectPanesShareTheMinimum, pane } from './companion-pane-headers-helpers.js';
+
+async function expectProject(pane: Locator, name: string) {
+  const label = pane.getByTestId('chat-header-project').locator('span');
+  await expect(label).toHaveText(name);
+  await expect(label).toBeVisible();
+  // Even a shortened name has room for several characters beside the ellipsis.
+  expect(await label.evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(3);
+}
 
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
   test(`${provider}: an agent thread companion is as wide as any pane at 1280 with both titles readable`, async ({ harness, page }) => {
@@ -22,7 +31,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect(pane(page, 'agent-thread').getByTestId('chat-header-title')).toHaveText(WORKER);
 
     await expectPanesShareTheMinimum(page);
-    await expectHeadersShareTheWidth([pane(page, 'thread'), pane(page, 'agent-thread')]);
+    const assistant = pane(page, 'thread');
+    const worker = pane(page, 'agent-thread');
+    await expect(assistant.getByTestId('chat-header-project')).toHaveCount(0);
+    await expectProject(worker, `companion-headers-${provider}-worker`);
+    await expectHeadersShareTheWidth([assistant, worker]);
     // Two panes at the minimum are wider than the strip here: the companion is
     // the one revealed.
     await captureAgentMessage(page, `${provider}-companion-headers-1280.png`, pane(page, 'agent-thread'));
@@ -50,7 +63,10 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect(pane(page, 'side-chat').getByTestId('chat-header-title')).toContainText('Side chat');
 
     await expectPanesShareTheMinimum(page);
-    await expectHeadersShareTheWidth([source, pane(page, 'side-chat')]);
+    const side = pane(page, 'side-chat');
+    await expectProject(source, `side-chat-headers-${provider}`);
+    await expectProject(side, `side-chat-headers-${provider}`);
+    await expectHeadersShareTheWidth([source, side]);
     await captureAgentMessage(page, `${provider}-side-chat-headers-1280.png`, pane(page, 'side-chat'));
   });
 }

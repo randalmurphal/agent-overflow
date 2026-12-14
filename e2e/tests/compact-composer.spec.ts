@@ -104,7 +104,7 @@ test('approval and attachment rows share the draft outline with pinned activity'
       }
       for (const width of [390, 900, 1440]) {
         await page.setViewportSize({ width, height: 850 });
-        await expect(page.getByTestId('composer-workspace-strip')).toHaveCount(width === 1440 ? 1 : 0);
+        await expect(page.getByTestId('composer-workspace-strip')).toHaveCount(width === 390 ? 0 : 1);
         await expect.poll(() => row.evaluate(el => {
           const grid = el.closest('.composer-grid');
           if (!grid) return false;

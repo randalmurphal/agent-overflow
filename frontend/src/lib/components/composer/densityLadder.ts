@@ -105,12 +105,16 @@ export function measureDensity<T extends string>(el: HTMLElement, rungs: readonl
  * first observation, or the one a child list change asks for by observing
  * the element again.
  *
+ * With watchLabels, a label hidden by the current rung can also trigger
+ * a new fit when its text changes without resizing a visible child.
+ *
  * Returns the disposer.
  */
 export function watchDensity<T extends string>(
   el: HTMLElement,
   read: () => T,
   apply: (value: T) => void,
+  { watchLabels = false } = {},
 ): () => void {
   let frame = 0;
   // The rung of the last delivered layout, until its frame applies it.
@@ -158,7 +162,7 @@ export function watchDensity<T extends string>(
       sizes?.observe(el);
       observeChildren();
       schedule();
-    }), el, { childList: true });
+    }), el, { childList: true, subtree: watchLabels, characterData: watchLabels });
   }
   return life.dispose;
 }
