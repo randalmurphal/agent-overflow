@@ -20,8 +20,9 @@ const (
 // providerHomeSeamScanRoots are the trees whose production files may not
 // resolve a home directory for themselves: the places a `~/.claude` or
 // `~/.codex` path is built. They are the App layer, the provider packages,
-// the shared-config adapters that write into a provider home, and the MCP
-// service that reads and writes those settings.
+// the shared-config adapters that write into a provider home, the MCP
+// service that reads and writes those settings, and triage, which guards
+// the provider-written files it reads.
 var providerHomeSeamScanRoots = []string{
 	"internal/app/",
 	"internal/provider/",
@@ -29,6 +30,7 @@ var providerHomeSeamScanRoots = []string{
 	"internal/codexconfig/",
 	"internal/agyconfig/",
 	"internal/mcpapp/",
+	"internal/triage/",
 }
 
 // The kinds of provider-home resolution providerHomeSites counts.

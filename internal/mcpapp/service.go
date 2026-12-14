@@ -289,7 +289,8 @@ func (a *Service) claudeConfig() (*claudeconfig.Store, error) {
 			a.claudeConfigErr = err
 			return
 		}
-		a.claudeConfigStore = claudeconfig.New(claudeconfig.PathForHome(home.Dir()))
+		a.claudeConfigStore, a.claudeConfigErr = claudeconfig.New(
+			claudeconfig.PathForHome(home.Dir()), claudeconfig.DirForHome(home.Dir()))
 	})
 	if a.claudeConfigErr != nil {
 		return nil, fmt.Errorf("claude config: %w", a.claudeConfigErr)

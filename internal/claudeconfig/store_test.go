@@ -35,7 +35,17 @@ func newStoreWithFile(t *testing.T, body string) *Store {
 	if body != "" {
 		writeFile(t, path, body)
 	}
-	return New(path)
+	return newStore(t, path, filepath.Join(dir, ".claude"))
+}
+
+// newStore is New for a test, failing it on a refusal.
+func newStore(t *testing.T, configFile, configDir string) *Store {
+	t.Helper()
+	store, err := New(configFile, configDir)
+	if err != nil {
+		t.Fatalf("New(%q, %q): %v", configFile, configDir, err)
+	}
+	return store
 }
 
 func TestListServers_userOnly(t *testing.T) {
@@ -239,7 +249,8 @@ func TestListServers_worktreeSharesMainCheckoutEntry(t *testing.T) {
 }
 
 func TestListServers_missingFile(t *testing.T) {
-	store := New(filepath.Join(t.TempDir(), "does-not-exist.json"))
+	dir := t.TempDir()
+	store := newStore(t, filepath.Join(dir, "does-not-exist.json"), filepath.Join(dir, ".claude"))
 	got, err := store.ListServers("/work")
 	if err != nil {
 		t.Fatalf("ListServers: %v", err)
@@ -390,11 +401,42 @@ func TestModifyNamesAConfigLinkedToAMissingFile(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Skip(err)
 	}
-	err := New(path).modify(func(root *orderedJSON) error {
+	err := newStore(t, path, filepath.Join(dir, ".claude")).modify(func(root *orderedJSON) error {
 		root.set("mine", true)
 		return nil
 	})
 	if err == nil || errors.Is(err, ErrConcurrentWrite) || !strings.Contains(err.Error(), "create "+target+" or remove the link") {
 		t.Fatalf("modify = %v, want the dangling link named", err)
+	}
+}
+
+// TestNewTakesTheConfigDirItIsGiven pins that the settings Store reads come
+// from the config directory New was handed, not one derived from where the
+// global config file sits, and that a missing location is refused.
+func TestNewTakesTheConfigDirItIsGiven(t *testing.T) {
+	t.Parallel()
+	fileHome, configDir := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(DirForHome(fileHome), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(DirForHome(fileHome), "settings.json"), `{"autoMemoryEnabled": true}`)
+	writeFile(t, filepath.Join(configDir, "settings.json"), `{"autoMemoryEnabled": false}`)
+	on, err := newStore(t, PathForHome(fileHome), configDir).AutoMemoryOn("", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on {
+		t.Fatalf("auto memory is on: the settings were read beside the global config file, not from %s", configDir)
+	}
+
+	for _, tc := range []struct{ file, dir string }{
+		{"", configDir},
+		{PathForHome(fileHome), ""},
+		{".claude.json", configDir},
+		{PathForHome(fileHome), ".claude"},
+	} {
+		if _, err := New(tc.file, tc.dir); err == nil {
+			t.Errorf("New(%q, %q) accepted a location that is not absolute", tc.file, tc.dir)
+		}
 	}
 }

@@ -75,7 +75,7 @@ func (s *Store) pluginServers(workspacePath string) ([]Server, error) {
 // (<workspace>/.claude/settings.local.json). A later source overrides
 // per plugin id; `false` means installed-but-disabled.
 func (s *Store) enabledPlugins(workspacePath string) (map[string]bool, error) {
-	paths := []string{filepath.Join(s.home, "settings.json")}
+	paths := []string{filepath.Join(s.configDir, "settings.json")}
 	if workspacePath != "" {
 		paths = append(paths,
 			filepath.Join(workspacePath, ".claude", "settings.json"),
@@ -123,7 +123,7 @@ func (s *Store) installedPlugins() (map[string][]pluginInstallEntry, error) {
 	var file struct {
 		Plugins map[string][]pluginInstallEntry `json:"plugins"`
 	}
-	if _, err := readOptionalJSON(filepath.Join(s.home, "plugins", "installed_plugins.json"), &file); err != nil {
+	if _, err := readOptionalJSON(filepath.Join(s.configDir, "plugins", "installed_plugins.json"), &file); err != nil {
 		return nil, err
 	}
 	return file.Plugins, nil

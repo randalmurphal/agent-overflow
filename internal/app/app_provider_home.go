@@ -135,6 +135,12 @@ func claudeConfigJSONPath(home provider.Home) string {
 	return claudeconfig.PathForHome(home.Dir())
 }
 
+// claudeConfigDir is `<home>/.claude`, Claude's config directory: its
+// settings.json, skills and plugin manifests.
+func claudeConfigDir(home provider.Home) string {
+	return claudeconfig.DirForHome(home.Dir())
+}
+
 // claudeProjectsDir is `<home>/.claude/projects`, where Claude files session
 // transcripts, and therefore where every fork this app writes lands.
 func claudeProjectsDir(home provider.Home) string {

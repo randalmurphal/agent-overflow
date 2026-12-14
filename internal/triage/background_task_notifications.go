@@ -737,15 +737,11 @@ func resolveClaudeTaskOutputPath(path string) (string, os.FileInfo, error) {
 	if !filepath.IsAbs(path) {
 		return "", nil, fmt.Errorf("output_file path must be absolute")
 	}
-	// Resolve symlinks BEFORE the regular-file check. Claude wraps each
-	// task output as `<task_id>.output → <subagent>.jsonl` inside
-	// `~/.claude/projects/...`, so an unconditional symlink rejection
-	// silently drops every Task subagent's payload. EvalSymlinks
+	// Resolve symlinks BEFORE the regular-file check. EvalSymlinks
 	// canonicalises both the link itself and any parent directories
-	// that are symlinks (common on macOS where /tmp → /private/tmp).
-	// The allow-list check then runs against the resolved path so the
-	// containment guard is enforced after symlink resolution rather
-	// than circumvented by it.
+	// that are symlinks (on macOS /tmp → /private/tmp). The allow-list
+	// check then runs against the resolved path so the containment guard
+	// is enforced after symlink resolution rather than circumvented by it.
 	resolvedPath, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", nil, err
@@ -814,10 +810,7 @@ func isAllowedClaudeOutputPath(path string) bool {
 }
 
 // allowedClaudeOutputRootsOnce memoises the resolved-roots list so we
-// don't re-stat the candidate paths on every notification. The roots
-// are stable for the process lifetime: `os.TempDir()` reads from the
-// initial environment, `/tmp` doesn't move, and `~/.claude/projects/`
-// is resolved against `os.UserHomeDir()` once at first use. Tests that
+// don't pay the EvalSymlinks cost on every notification. Tests that
 // need to bypass the memoised list can call
 // `resetAllowedClaudeOutputRootsForTest` to force a recomputation.
 var (
@@ -833,32 +826,26 @@ func allowedClaudeOutputRoots() []string {
 }
 
 // computeAllowedClaudeOutputRoots builds the resolved set of allowed
-// roots for `output_file` payloads. Two surfaces are valid:
+// roots for `output_file` payloads: the temp roots the CLI writes a
+// command's or a Monitor's output under (`os.TempDir()`, `/tmp`, and
+// `/private/tmp` for the macOS `/tmp → /private/tmp` symlink).
 //
-//  1. The standard temp roots (`os.TempDir()`, `/tmp`, `/private/tmp`
-//     to handle the macOS `/tmp → /private/tmp` symlink). This is
-//     where ad-hoc `Bash run_in_background:true` output lands.
-//  2. `~/.claude/projects/`. Claude's Task subagent wraps each
-//     `<task_id>.output` as a symlink into this directory, so the
-//     allow-list MUST include it for the resolved-path check to
-//     accept the canonicalised target. Without it, every Task
-//     subagent's structured output would be silently dropped.
+// A provider home is not a root. The only `output_file` that resolves
+// into one is an agent's, a link to its sidechain transcript under the
+// session's `<config dir>/projects`, and no reader passes an agent's file
+// here:
+// completion never reads a transcript (docs/decisions.md) and the tray's
+// tail refuses an agent launch before it resolves the path.
 //
-// Each candidate is symlink-resolved at startup (via EvalSymlinks) so
-// the comparison in `pathWithinRoot` runs against canonical paths on
-// both sides. A candidate that doesn't exist or isn't absolute after
-// resolution falls back to `filepath.Clean(candidate)` so the root
-// list stays stable even on machines where the directory hasn't been
-// created yet (a fresh user with no Claude subagents: the path will
-// exist by the time the first notification arrives).
+// Each candidate is symlink-resolved (via EvalSymlinks) so the comparison
+// in `pathWithinRoot` runs against canonical paths on both sides. A
+// candidate that doesn't exist falls back to `filepath.Clean(candidate)`
+// so the root list stays stable.
 func computeAllowedClaudeOutputRoots() []string {
 	candidates := []string{
 		os.TempDir(),
 		"/tmp",
 		"/private/tmp",
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		candidates = append(candidates, filepath.Join(home, ".claude", "projects"))
 	}
 	seen := map[string]struct{}{}
 	roots := make([]string, 0, len(candidates))

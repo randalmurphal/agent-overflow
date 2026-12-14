@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workspacepath"
 )
 
 func decodeItemMetaMap(t *testing.T, raw string) map[string]any {
@@ -2063,18 +2064,10 @@ func TestReadClaudeTaskOutputFileRejectsPathsOutsideAllowedTempRoots(t *testing.
 	expectOutsideAllowedRoots(t, target)
 }
 
-// TestReadClaudeTaskOutputFile_AcceptsSymlinkInsideAllowedRoot pins the
-// fix for the silently-dropped Task subagent payloads bug. Claude wraps
-// each task output as a symlink (`<task_id>.output → <subagent>.jsonl`)
-// inside the allowed roots; an unconditional symlink rejection
-// (the previous behaviour) lost every Task subagent's structured
-// output: confirmed in production via launcher.log spam of
-// "output_file path is a symlink".
-//
-// This test creates a regular file inside a temp dir, points a symlink
-// at it from the same temp dir, and asserts the read succeeds: the
-// resolved target lives in an allowed root, so the containment guard
-// is satisfied even when the path entered through a symlink.
+// TestReadClaudeTaskOutputFile_AcceptsSymlinkInsideAllowedRoot pins that
+// a path entering through a symlink is read when its resolved target lives
+// in an allowed root: the containment guard runs on the resolved path, so a
+// link is neither refused for being one nor a way out.
 func TestReadClaudeTaskOutputFile_AcceptsSymlinkInsideAllowedRoot(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "task.jsonl")
@@ -2098,8 +2091,7 @@ func TestReadClaudeTaskOutputFile_AcceptsSymlinkInsideAllowedRoot(t *testing.T) 
 
 // TestReadClaudeTaskOutputFile_RejectsSymlinkOutsideAllowedRoots pins
 // the containment guard: a symlink that resolves to a path OUTSIDE
-// the allowed roots (temp dirs + ~/.claude/projects/) is still
-// rejected. Without this assertion, dropping the unconditional
+// the allowed roots is still rejected. Without this assertion, dropping the unconditional
 // symlink rejection would let an attacker who plants a malicious
 // `output_file` entry escape the allow-list.
 func TestReadClaudeTaskOutputFile_RejectsSymlinkOutsideAllowedRoots(t *testing.T) {
@@ -2115,38 +2107,26 @@ func TestReadClaudeTaskOutputFile_RejectsSymlinkOutsideAllowedRoots(t *testing.T
 	expectOutsideAllowedRoots(t, link)
 }
 
-// TestAllowedClaudeOutputRoots_IncludesClaudeProjectsDir asserts that
-// the resolved-roots list includes ~/.claude/projects/ when the
-// home directory is available. This is the canonical location Claude
-// puts subagent jsonl files; without it, the symlink-resolved target
-// in TestReadClaudeTaskOutputFile_AcceptsSymlinkInsideAllowedRoot
-// passes only because we control both the link and the target inside
-// the same temp dir, but production data points at a path under
-// ~/.claude/projects/ that the temp-only allow-list would reject.
-func TestAllowedClaudeOutputRoots_IncludesClaudeProjectsDir(t *testing.T) {
-	resetAllowedClaudeOutputRootsForTest()
-	t.Cleanup(resetAllowedClaudeOutputRootsForTest)
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skipf("no home dir resolvable: %v", err)
+// TestAllowedClaudeOutputRootsExcludeTheProviderHome pins that the
+// guard admits no path for being under a provider home: the roots are the
+// temp roots alone, whatever HOME names. A root derived from the process
+// home would let an isolated run read beneath the developer's real one.
+func TestAllowedClaudeOutputRootsExcludeTheProviderHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projects := filepath.Join(home, ".claude", "projects")
+	if err := os.MkdirAll(projects, 0o700); err != nil {
+		t.Fatalf("mkdir %s: %v", projects, err)
 	}
-	want := filepath.Join(home, ".claude", "projects")
-	resolved, err := filepath.EvalSymlinks(want)
+	resolved, err := filepath.EvalSymlinks(projects)
 	if err != nil {
-		// Directory may not exist on a clean machine. Cleaned candidate
-		// is still added to the list for stability: verify against
-		// that form instead.
-		resolved = filepath.Clean(want)
+		t.Fatalf("resolve %s: %v", projects, err)
 	}
-
-	roots := allowedClaudeOutputRoots()
-	for _, r := range roots {
-		if r == resolved {
-			return
+	for _, root := range computeAllowedClaudeOutputRoots() {
+		if workspacepath.Within(root, resolved) {
+			t.Fatalf("allowed roots include %q, under the provider home", root)
 		}
 	}
-	t.Errorf("allowedClaudeOutputRoots() did not include %q; got %v", resolved, roots)
 }
 
 // startMonitorLaunch drives the launch half of Claude's Monitor watch

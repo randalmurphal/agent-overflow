@@ -35,7 +35,11 @@ func (c *Credentials) retireProviderIdentity(providerName string) error {
 	if paths.GlobalConfig == "" {
 		return nil
 	}
-	if _, err := claudeconfig.New(paths.GlobalConfig).ClearOAuthAccount(); err != nil {
+	config, err := claudeconfig.New(paths.GlobalConfig, paths.SharedHome)
+	if err != nil {
+		return fmt.Errorf("provideraccounts: retire %s account identity: %w", providerName, err)
+	}
+	if _, err := config.ClearOAuthAccount(); err != nil {
 		return fmt.Errorf(
 			"provideraccounts: retire %s account identity: %w",
 			providerName,
