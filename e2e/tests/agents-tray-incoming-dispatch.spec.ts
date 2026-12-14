@@ -27,6 +27,7 @@ interface Sample {
   count: string | null;
   composer: number;
   toggleX: number;
+  toggleRight: number;
   rowY: number;
   working: boolean;
 }
@@ -106,11 +107,13 @@ async function sampleFrames(page: Page): Promise<{ mark(name: string): Promise<v
     let raf = 0;
     const box = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.getBoundingClientRect();
     const tick = () => {
+      const toggle = box('activity-rail-agents-toggle');
       samples.push({
         incoming: document.querySelectorAll('[data-testid="agent-incoming-row"]').length,
         count: document.querySelector('[data-testid="activity-rail-agents-count"]')?.textContent ?? null,
         composer: box('composer-overlay')?.height ?? -1,
-        toggleX: box('activity-rail-agents-toggle')?.x ?? -1,
+        toggleX: toggle?.x ?? -1,
+        toggleRight: toggle?.right ?? -1,
         rowY: anchor.getBoundingClientRect().top,
         working: !!document.querySelector('[data-testid="activity-rail-working"]'),
       });
@@ -198,18 +201,18 @@ for (const target of ['running', 'idle'] as const) {
     expect(held.map((s) => s.count), 'Agents count').toEqual(held.map(() => base.count));
     expect(held.map((s) => s.composer), 'composer height').toEqual(held.map(() => base.composer));
     expect(held.map((s) => s.rowY), 'transcript row y').toEqual(held.map(() => base.rowY));
+    expect(held.map((s) => s.toggleX), 'Agents toggle x').toEqual(held.map(() => base.toggleX));
     if (target === 'running') {
       expect(held.every((s) => s.working), 'the running turn keeps its chip').toBe(true);
-      expect(held.map((s) => s.toggleX), 'Agents toggle x').toEqual(held.map(() => base.toggleX));
     } else {
       // The chip comes up for the turn the reply opens and stays through the
-      // handoff into that turn: the toggle moves once, never back.
+      // handoff. The right-aligned button shrinks when the worker moves
+      // to Past and its count disappears. Its right edge stays fixed.
       const after = samples.slice(marks.before);
       const first = after.findIndex((s) => s.working);
       expect(first, 'the woken turn shows its chip').toBeGreaterThan(-1);
       expect(after.slice(first).every((s) => s.working), 'the chip stays up through the handoff').toBe(true);
-      expect(new Set(after.slice(0, first).map((s) => s.toggleX)).size).toBeLessThanOrEqual(1);
-      expect(new Set(after.slice(first).map((s) => s.toggleX)).size).toBe(1);
+      expect(after.map((s) => s.toggleRight)).toEqual(after.map(() => base.toggleRight));
     }
     expect(gate.listed, 'each snapshot marks the reply dispatching, none after its queue_flushed')
       .toEqual(gate.listed.map(() => ({ dispatching: true, afterFlush: false })));

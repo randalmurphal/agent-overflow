@@ -9,9 +9,9 @@ import {
 // happy-dom reports zero geometry, so every rect in this suite is stubbed.
 // Rects are the ONLY input the module reads besides the hit test, which
 // makes stubbing them a faithful model rather than a shortcut.
-function stubRect(el: Element, top: number): void {
+function stubRect(el: Element, top: number, width = 800, height = 100): void {
   vi.spyOn(el, 'getBoundingClientRect').mockImplementation(
-    () => ({ top, left: 0, width: 800, height: 100, bottom: top + 100, right: 800, x: 0, y: top, toJSON: () => ({}) }) as DOMRect,
+    () => ({ top, left: 0, width, height, bottom: top + height, right: width, x: 0, y: top, toJSON: () => ({}) }) as DOMRect,
   );
 }
 
@@ -129,8 +129,32 @@ describe('sampleReadingAnchor', () => {
 });
 
 describe('measureReadingAnchorShift', () => {
+  function sample() {
+    const { scroller, row, inner } = makeScroller();
+    stubRect(row, -300, 800, 400);
+    stubRect(inner, -40);
+    hit = inner;
+    const anchor = sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
+    return { row, inner, anchor };
+  }
+
+  it('keeps the same fraction of a rewrapped paragraph even if its last lines disappear', () => {
+    const { row, inner, anchor } = sample();
+    // The reading point is 41% down a paragraph which now ends above it.
+    stubRect(row, -300, 2000, 340);
+    stubRect(inner, -40, 2000, 40);
+    expect(measureReadingAnchorShift(anchor)).toBeCloseTo(-24.6);
+  });
+
+  it('ignores a change below the reading point at the same wrap width', () => {
+    const { row, inner, anchor } = sample();
+    stubRect(row, -300, 800, 450);
+    stubRect(inner, -40, 800, 150);
+    expect(measureReadingAnchorShift(anchor)).toBe(0);
+  });
+
   it('reports intra-row movement, ignoring movement of the row itself', () => {
-    const { row, inner } = makeScroller();
+    const { row, inner, anchor } = sample();
     // Sampled: row at -300, anchor at -40 → intraRowOffset 260.
     // Now the whole row moved down 500px (rows above it grew, already
     // compensated exactly by the engine) AND 30px appeared inside the row
@@ -138,31 +162,28 @@ describe('measureReadingAnchorShift', () => {
     stubRect(row, 200);
     stubRect(inner, 490);
 
-    expect(measureReadingAnchorShift({ rowEl: row, anchorEl: inner, intraRowOffset: 260 })).toBe(30);
+    expect(measureReadingAnchorShift(anchor)).toBe(30);
   });
 
   it('reports zero when nothing moved inside the row', () => {
-    const { row, inner } = makeScroller();
-    stubRect(row, -300);
-    stubRect(inner, -40);
-    expect(measureReadingAnchorShift({ rowEl: row, anchorEl: inner, intraRowOffset: 260 })).toBe(0);
+    const { anchor } = sample();
+    expect(measureReadingAnchorShift(anchor)).toBe(0);
   });
 
   it('reports negative for a shrink above the reading position', () => {
-    const { row, inner } = makeScroller();
-    stubRect(row, -300);
+    const { inner, anchor } = sample();
     stubRect(inner, -90);
-    expect(measureReadingAnchorShift({ rowEl: row, anchorEl: inner, intraRowOffset: 260 })).toBe(-50);
+    expect(measureReadingAnchorShift(anchor)).toBe(-50);
   });
 
   it.each([
     ['returns null once the anchor element leaves the DOM', 'inner'],
     ['returns null once the row element leaves the DOM', 'row'],
   ] as const)('%s', (_, removed) => {
-    const elements = makeScroller();
+    const elements = sample();
     elements[removed].remove();
-    const { row, inner } = elements;
-    expect(measureReadingAnchorShift({ rowEl: row, anchorEl: inner, intraRowOffset: 260 })).toBeNull();
+    const { anchor } = elements;
+    expect(measureReadingAnchorShift(anchor)).toBeNull();
   });
 });
 
