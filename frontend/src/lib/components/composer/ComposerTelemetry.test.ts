@@ -3,7 +3,6 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
 import ComposerTelemetry from './ComposerTelemetry.svelte';
 import {
-  hasCompactRailMeters,
   resolveComposerMeterTarget,
   usageChipVisible,
 } from './composerTelemetry';
@@ -276,14 +275,6 @@ describe('<ComposerTelemetry>', () => {
     expect(target.accountId).toBe('acc-selected');
     expect(target.accountEmail).toBe('selected@example.com');
     expect(target.accountPlan).toBe('Max');
-
-    // Empty 0-token context does not force compact rail open on its own; nonzero tokens do.
-    const draftPane = createThreadPane();
-    draftPane.replaceThread(makeThread({ id: 'draft-1', provider: 'claude' }));
-    draftPane.setContextWindow({ usedTokens: 0, maxTokens: 1_000_000, usedPercentage: 0 });
-    expect(hasCompactRailMeters(draftPane, makeSettings())).toBe(false);
-    draftPane.setContextWindow({ usedTokens: 1200, maxTokens: 1_000_000, usedPercentage: 1 });
-    expect(hasCompactRailMeters(draftPane, makeSettings())).toBe(true);
 
     // usageChipVisible honors tokens/cost toggles and errors consistently.
     const priced = makeStats(500, 1.25);

@@ -23,6 +23,7 @@
      *  controls can migrate to this primitive without losing their test hook. */
     testId?: string;
     onClick?: (e: MouseEvent) => void;
+    onMouseDown?: (e: MouseEvent) => void;
     /** Raw pointerdown passthrough. Close-the-pane affordances use it to
      *  stopPropagation so PaneHost's pointer-focus handler doesn't treat
      *  the click as a focus transition — which would smooth-scroll a pane
@@ -41,6 +42,7 @@
     disabled = false,
     testId,
     onClick,
+    onMouseDown,
     onPointerDown,
     size = 'md',
     variant = 'ghost',
@@ -82,6 +84,7 @@
   aria-expanded={ariaExpanded}
   title={title ?? label}
   onclick={handleClick}
+  onmousedown={onMouseDown}
   onpointerdown={onPointerDown}
   class={[
     `inline-flex shrink-0 items-center justify-center rounded-md${variant === 'tint' ? '' : ' text-text-secondary'}`,

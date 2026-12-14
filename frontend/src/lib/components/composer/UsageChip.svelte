@@ -1,9 +1,5 @@
 <script lang="ts">
-  // Per-thread usage chip: the "what has this cost" counterpart to the
-  // header's "where am I". Two hosts: the composer's workspace strip on
-  // desktop (`strip`), and the right end of the activity rail under
-  // compact (`rail`), where it wears the rail's chip box so the row stays
-  // the height twin of the composer's reservation spacer.
+  // The compact trigger keeps the full breakdown in its popover.
   // Hidden until the lifetime usage bucket has data: a fresh thread with
   // no settled turns has no cost to report. Click opens a popover with the full token/cost
   // breakdown; the per-model split is fetched lazily on first open since
@@ -26,7 +22,6 @@
     usageChipVisible,
   } from './composerTelemetry';
   import { composerTriggerClasses } from './triggerClasses';
-  import { activityRailChipClasses } from './activityRailClasses';
   import Gauge from '@lucide/svelte/icons/gauge';
   import Icon from '../primitives/Icon.svelte';
   import MeterBar from '../chat/MeterBar.svelte';
@@ -34,20 +29,12 @@
 
   interface Props {
     pane: ThreadPane;
-    variant?: 'strip' | 'rail';
-    /** A host-owned lifetime query to render from instead of fetching one
-     *  here (the activity rail host shares its own with its predicate). */
+    /** Include rate limits when the inline meters may be folded away. */
+    includeLimits?: boolean;
     stats?: UsageStats;
   }
 
-  let { pane, variant = 'strip', stats }: Props = $props();
-
-  const railTriggerClasses = [
-    activityRailChipClasses,
-    'shrink-0 text-fg-muted transition-colors cursor-pointer hover:bg-surface-2/45 hover:text-fg',
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35',
-  ].join(' ');
-  let triggerClasses = $derived(variant === 'rail' ? railTriggerClasses : composerTriggerClasses);
+  let { pane, includeLimits = false, stats }: Props = $props();
 
   let triggerEl: HTMLButtonElement | undefined = $state(undefined);
   let open = $state(false);
@@ -107,14 +94,8 @@
   let showCost = $derived(settings.composerShowUsageCost);
   let usageEnabled = $derived(usageChipVisible(lifetime, settings));
 
-  // On compact (`rail`), 5h/7d rate limits live inside this popover (while the
-  // compact Context ring rides inline beside UsageChip on the rail with its own
-  // breakdown popover) so active turns never crowd on phone widths.
-  let railMeterTarget = $derived(variant === 'rail' ? resolveComposerMeterTarget(pane, settings) : null);
-  let hasRailLimitMeters = $derived(
-    variant === 'rail' && (railMeterTarget?.limitWindows.length ?? 0) > 0,
-  );
-  let showPopoverMeters = $derived(hasRailLimitMeters);
+  let meterTarget = $derived(includeLimits ? resolveComposerMeterTarget(pane, settings) : null);
+  let hasLimitMeters = $derived(!!meterTarget?.limitWindows.length);
 
   function clampPercent(value: number | undefined): number {
     return typeof value === 'number' && Number.isFinite(value)
@@ -130,15 +111,15 @@
         : 'bg-fg-subtle';
   }
 
-  let railLimitSections = $derived.by(() => {
-    if (!showPopoverMeters || !open || !railMeterTarget) return [];
+  let limitSections = $derived.by(() => {
+    if (!hasLimitMeters || !open || !meterTarget) return [];
     const nowMs = openedAtMs;
-    return railMeterTarget.limitWindows.map((windowMins) => {
+    return meterTarget.limitWindows.map((windowMins) => {
       const group = getProviderRateLimitsForWindow(
-        railMeterTarget.providerID ?? undefined,
+        meterTarget.providerID ?? undefined,
         windowMins,
-        railMeterTarget.accountId,
-        railMeterTarget.backend,
+        meterTarget.accountId,
+        meterTarget.backend,
       );
       const base =
         windowMins === 300
@@ -170,16 +151,11 @@
     if (!lifetimeBucket || !usageEnabled) return '';
     const tokens = showTokens ? formatTokens(tokenTotal) : '';
     const cost = showCost && chipCost ? chipCost : '';
-    if (variant === 'rail') {
-      // Compact rail prefers tokens only to save horizontal width, falling
-      // back to cost when the user hides tokens but keeps cost enabled.
-      return tokens || cost;
-    }
     if (tokens && cost) return `${tokens} · ${cost}`;
     return tokens || cost;
   });
 
-  let hasTrigger = $derived(Boolean((lifetimeBucket && chipLabel) || hasRailLimitMeters));
+  let hasTrigger = $derived(Boolean((lifetimeBucket && chipLabel) || hasLimitMeters));
 
   let splitRows = $derived.by(() => {
     if (!lifetimeBucket) return [];
@@ -221,12 +197,17 @@
     aria-haspopup="dialog"
     aria-expanded={open}
     aria-label={chipLabel ? undefined : 'Usage and limits'}
+    data-gauge={!chipLabel || undefined}
     data-testid="usage-chip-trigger"
     title={lifetime.error ?? (chipLabel ? undefined : 'Usage and limits')}
-    class="{triggerClasses} tabular-nums"
+    class="{composerTriggerClasses} tabular-nums"
   >
     {#if chipLabel}
-      {chipLabel}
+      {#if includeLimits && showTokens && showCost && chipCost}
+        {formatTokens(tokenTotal)}<span class="usage-cost">{` · ${chipCost}`}</span>
+      {:else}
+        {chipLabel}
+      {/if}
     {:else}
       <Icon icon={Gauge} size={12} strokeWidth={1.85} class="shrink-0 opacity-85" />
     {/if}
@@ -238,12 +219,12 @@
         class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu px-3 py-2 min-w-[230px] max-w-[min(20rem,calc(100vw-1rem))]"
         data-testid="usage-chip-popover"
       >
-        {#if showPopoverMeters}
+        {#if hasLimitMeters}
           <div class="space-y-1" data-testid="usage-chip-meters">
             <p class="text-[0.625rem] font-semibold text-fg-subtle uppercase tracking-wider">
               Rate limits
             </p>
-            {#each railLimitSections as section (section.windowMins)}
+            {#each limitSections as section (section.windowMins)}
               <div class="space-y-0.5 text-xs text-fg-muted" data-testid={`usage-chip-limit-${section.slug}`}>
                 {#if section.entries.length === 0}
                   <div class="flex items-center justify-between gap-3">
@@ -273,7 +254,7 @@
         {/if}
 
         {#if lifetimeBucket}
-          <div class={showPopoverMeters ? 'mt-2 border-t border-border-subtle pt-1.5' : ''}>
+          <div class={hasLimitMeters ? 'mt-2 border-t border-border-subtle pt-1.5' : ''}>
             <p class="mb-1.5 text-[0.625rem] font-semibold text-fg-subtle uppercase tracking-wider">
               Usage
             </p>
@@ -330,5 +311,12 @@
     {/snippet}
   </Popover>
 {:else if lifetime.error && usageEnabled}
-  <span role="status" class="{variant === 'rail' ? `${activityRailChipClasses} shrink-0` : ''} text-xs text-fg-hint" title={lifetime.error}>Usage unavailable</span>
+  <span role="status" class="text-xs text-fg-hint" title={lifetime.error}>Usage unavailable</span>
 {/if}
+
+<style>
+  :global([data-composer-toolbar][data-density='full']) [data-gauge],
+  :global([data-composer-toolbar]:not([data-density='full'])) .usage-cost {
+    display: none;
+  }
+</style>

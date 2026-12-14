@@ -8,5 +8,5 @@
 
 <div data-testid="background-task-tray-row-digest" data-scope-id={scopeId} aria-label="{trayTaskLabel(task)} activity">
   <AgentDigestTimeline {pane} {scopeId} {id} viewKey={`tray:${task.rowId}`}
-    live={task.status === 'running'} maxHeight="min(35vh, 14rem)" />
+    live={task.status === 'running'} maxHeight="min(var(--activity-digest-height, 35vh), 14rem)" />
 </div>

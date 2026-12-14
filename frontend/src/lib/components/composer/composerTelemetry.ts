@@ -87,23 +87,9 @@ export function hasVisibleComposerMeters(target: Pick<ComposerMeterTarget, 'limi
 }
 
 /**
- * Whether compact mode should open the ActivityRail solely to display meters.
- * Account rate-limit windows always warrant the rail; a 0-token context meter
- * on an empty draft does not force the rail open by itself.
- */
-export function hasCompactRailMeters(
-  pane: ThreadPane,
-  settings: Pick<Settings, 'composerShowMeter5h' | 'composerShowMeter7d' | 'composerShowMeterContext'> = getSettings(),
-): boolean {
-  const target = resolveComposerMeterTarget(pane, settings);
-  if (target.limitWindows.length > 0) return true;
-  return target.showContext && (pane.contextWindow?.usedTokens ?? 0) > 0;
-}
-
-/**
  * Single source of truth for whether UsageChip will render a trigger or error
  * status under the current settings, shared by UsageChip, ComposerTelemetry's
- * separator, and ActivityRail's host visibility predicate.
+ * separator.
  */
 export function usageChipVisible(
   stats: Pick<UsageStats, 'buckets' | 'error'>,

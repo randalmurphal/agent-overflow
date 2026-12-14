@@ -10,6 +10,7 @@
 // draft still dematerializes when its text is erased, and text typed while
 // that delete's reply is held (a slow connection) or on another screen is
 // never saved to the deleted row and ends up in a thread of its own.
+import { screenshot } from '../src/screenshot.js';
 import type { Browser, Page } from '@playwright/test';
 import { realpath } from 'node:fs/promises';
 import { test, expect, type HarnessMockEvent, type SeedResult } from './fixtures.js';
@@ -191,6 +192,7 @@ test('a fresh draft binds its materialized row to a new worktree branch', async 
   // PrepareThreadWorktree on the row stageNewWorktree just created.
   await page.getByTestId('new-branch-toggle').click();
   await page.getByTestId('worktree-branch-name-input').fill(NEW_BRANCH);
+  await screenshot(page, { path: test.info().outputPath('naming.png'), scale: 'css' });
   await page.getByTestId('apply-worktree-intent-button').click();
 
   await expect(

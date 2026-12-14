@@ -202,7 +202,7 @@ describe('<ComposerInputSurface>', () => {
     expect(draft.content).toBe('hello');
   });
 
-  it('renders host trailing chrome after the textarea in its input row, and none by default', async () => {
+  it('places host controls after the draft and omits them by default', async () => {
     const bare = await mountSurface();
     expect(bare.queryByTestId('host-trailing')).toBeNull();
     bare.unmount();
@@ -213,14 +213,8 @@ describe('<ComposerInputSurface>', () => {
     const { textarea, getByTestId } = await mountSurface({ trailing });
     const control = getByTestId('host-trailing');
 
-    // A flex sibling of the textarea's box, so the text column ends where
-    // the control begins: nothing typed can run under it.
-    const row = textarea.closest('.flex.items-end');
-    expect(row).not.toBeNull();
-    expect(control.parentElement).toBe(row);
+    expect(control.closest('.composer-grid')?.contains(textarea)).toBe(true);
     expect(textarea.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // After the attachment picker: the mic is the outermost trailing control.
-    expect(getByTestId('composer-attach').compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('inserts dictated text at the caret through the ordinary input path', async () => {

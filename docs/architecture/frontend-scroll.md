@@ -815,6 +815,11 @@ moves the anchor *within* its row is intra-row growth above the reading
 position and nothing else, so the two corrections compose without any
 chance of double-counting.
 
+When the row width changes, keep the same fraction of the way through
+the sampled element. This keeps a rewrapped paragraph under the reader
+when a pane widens and narrows again. At the same width, growth inside
+the element leaves the reading offset alone.
+
 The engine stays DOM-free: `applyMeasurements` takes an optional measurer
 and calls it only for the straddling row, only when that row's height
 actually moved. `boundStraddleShift` then clamps the answer to the row's

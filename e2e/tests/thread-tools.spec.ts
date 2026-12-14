@@ -309,6 +309,7 @@ test('the composer MCP toggle turns the server off for one conversation', async 
 
   await harness.open(page);
   await page.getByText('Composer caller').click();
+  await page.getByTestId('composer-model-menu-trigger').click();
   await page.getByTestId('composer-options-trigger').click();
   await page.getByTestId('composer-options-mcp-row').click();
   const row = page

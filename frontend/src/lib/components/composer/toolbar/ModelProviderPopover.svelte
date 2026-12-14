@@ -57,6 +57,7 @@
 
   interface Props {
     pane: ThreadPane;
+    selection: string;
     backend: BackendKey;
     activeProvider: ProviderID | null;
     currentEffort: Effort;
@@ -79,6 +80,7 @@
 
   let {
     pane,
+    selection,
     backend,
     activeProvider,
     currentEffort,
@@ -410,14 +412,14 @@
   onfocusin={(e) => {
     effortFocused = Boolean((e.target as HTMLElement | null)?.closest('[data-nav-group="effort"]'));
   }}
-  class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[270px] max-w-[min(22rem,calc(100vw-1rem))] overflow-hidden focus-visible:outline-none"
+  class="focus-visible:outline-none"
   data-menu
   data-testid="composer-model-effort-popover"
 >
   <div class="flex items-center justify-between border-b border-border-subtle px-3 py-1.5 text-[0.625rem] font-semibold uppercase tracking-wider text-fg-subtle">
-    <span>Model &amp; Effort</span>
+    <span class="break-words min-w-0 normal-case tracking-normal text-fg" data-testid="composer-selection">{selection}</span>
     {#if headerChordHint}
-      <span class="font-mono font-normal tracking-normal text-fg-hint">{headerChordHint}</span>
+      <span class="hidden shrink-0 pl-1 font-mono font-normal tracking-normal text-fg-hint md:inline">{headerChordHint}</span>
     {/if}
   </div>
 

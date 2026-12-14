@@ -191,7 +191,7 @@
 
   {#if expanded}
     <div class="ml-5 border-l border-border-subtle bg-surface-0/35">
-      <div class="max-h-48 overflow-auto px-3 py-2" use:nestedScroll>
+      <div class="max-h-[min(var(--activity-digest-height,12rem),12rem)] overflow-auto px-3 py-2" use:nestedScroll>
         {#if job.workspace}
           <p class="mb-1 break-all text-[0.6875rem] text-fg-hint" data-testid="remote-job-tray-row-workspace">{job.workspace}</p>
         {/if}

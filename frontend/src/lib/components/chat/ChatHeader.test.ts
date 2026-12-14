@@ -615,7 +615,7 @@ describe('<ChatHeader> under compact', () => {
     setCompactLayoutForTest(false);
   });
 
-  it('shows the facts line: project, branch and a pinned worktree icon, each opening its picker', async () => {
+  it('opens a workspace menu with project, branch and worktree, each opening its picker', async () => {
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
     setBindingMock('GitListBranches', async () => []);
     setBindingMock('GitListWorktrees', async () => []);
@@ -638,20 +638,16 @@ describe('<ChatHeader> under compact', () => {
     const { getByTestId, queryByTestId, findByRole } = render(ChatHeader, { props: { pane } });
     await tick();
     const facts = getByTestId('chat-header-facts');
-    // Its own full-width row under the title row, not squeezed beside it.
-    expect(getByTestId('chat-header-title-row').contains(facts)).toBe(false);
-    expect(getByTestId('chat-header-title-row').compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(getByTestId('chat-header-title-row').contains(facts)).toBe(true);
+    await fireEvent.click(facts);
     // Single backend: no machine segment.
     expect(queryByTestId('chat-header-machine')).toBeNull();
     expect(getByTestId('chat-header-project')).toHaveTextContent('Alpha');
     const branch = getByTestId('chat-header-branch');
     expect(branch).toHaveTextContent('feature/a-very-long-branch-name');
-    // The branch is the one segment that ellipsizes; the worktree icon never shrinks.
-    expect(branch.classList.contains('min-w-0')).toBe(true);
     expect(branch.querySelector('.truncate')).not.toBeNull();
     const worktree = getByTestId('chat-header-worktree');
-    expect(worktree.classList.contains('shrink-0')).toBe(true);
-    expect(worktree.getAttribute('aria-label')).toBe('Worktree: Base');
+    expect(worktree).toHaveTextContent('Base');
     expect(worktree.dataset.atBase).toBe('true');
     // No strip controls anywhere in the header.
     expect(queryByTestId('branch-picker-trigger')).toBeNull();
@@ -660,7 +656,8 @@ describe('<ChatHeader> under compact', () => {
     await fireEvent.click(branch);
     expect(await findByRole('menu', { name: 'Branches' })).toBeInTheDocument();
     await fireEvent.click(getByTestId('chat-header-title'));
-    await fireEvent.click(worktree);
+    await fireEvent.click(facts);
+    await fireEvent.click(getByTestId('chat-header-worktree'));
     expect(await findByRole('menu', { name: 'Workspace' })).toBeInTheDocument();
     setCompactLayoutForTest(false);
   });
@@ -675,21 +672,17 @@ describe('<ChatHeader> under compact', () => {
     setCompactLayoutForTest(false);
   });
 
-  it('marks a linked worktree with the accent git folder', async () => {
+  it('marks a linked worktree with the git folder', async () => {
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
     setBindingMock('GitListBranches', async () => []);
     const pane = await buildPane(makeFixtureThread({ workspacePath: '/tmp/proj/.worktrees/wt-1', projectPath: '/tmp/proj' }));
     const { getByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
+    await fireEvent.click(getByTestId('chat-header-facts'));
     const worktree = getByTestId('chat-header-worktree');
     expect(worktree.dataset.atBase).toBeUndefined();
-    expect(worktree.getAttribute('aria-label')).toBe('Worktree: wt-1');
-    expect(worktree.classList.contains('text-accent')).toBe(true);
-    // The name shows beside the icon and is the segment that gives way
-    // first: it may shrink, while the base-workspace icon never does.
     expect(getByTestId('chat-header-worktree-label')).toHaveTextContent('wt-1');
-    expect(worktree.classList.contains('min-w-0')).toBe(true);
-    expect(worktree.classList.contains('shrink-0')).toBe(false);
+    expect(worktree.querySelector('.lucide-folder-git-2')).not.toBeNull();
     setCompactLayoutForTest(false);
   });
 
@@ -702,8 +695,9 @@ describe('<ChatHeader> under compact', () => {
       const pane = await buildPane(makeFixtureThread());
       const { getByTestId } = render(ChatHeader, { props: { pane } });
       await tick();
+      await fireEvent.click(getByTestId('chat-header-facts'));
       const segments = Array.from(
-        getByTestId('chat-header-facts').querySelectorAll<HTMLElement>(':scope > [data-testid^="chat-header-"]'),
+        getByTestId('workspace-menu').querySelectorAll<HTMLElement>(':scope > [data-testid^="chat-header-"]'),
       ).map((el) => el.dataset.testid);
       expect(segments).toEqual([
         'chat-header-machine',

@@ -285,7 +285,7 @@
       </button>
     {/if}
   </div>
-  <ul class="flex flex-col gap-1 overflow-y-auto {expanded.size > 0 || past.expanded ? 'max-h-[min(70vh,32rem)]' : 'max-h-56'}">
+  <ul class="flex flex-col gap-1">
     {#if agents.error}
       {@render readError('activity-rail-agents-error', `Could not read agents: ${agents.error}`, 'Retry reading agents', () => agents.retry())}
     {/if}

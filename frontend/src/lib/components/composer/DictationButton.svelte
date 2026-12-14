@@ -1,10 +1,9 @@
 <script lang="ts">
   // The composer's mic: starts and stops one DictationSession. Owns only the
   // trigger chrome; the session owns the recording and the composer owns
-  // where the transcript goes. An outlined circle of Send's diameter: on the
-  // desktop it sits in the toolbar immediately left of Send, on the phone in
-  // the input row in Send's column (the host decides; see Composer).
+  // where the transcript goes.
 
+  import { keepInputFocusOnTap } from './keepInputFocusOnTap';
   import Mic from '@lucide/svelte/icons/mic';
   import Square from '@lucide/svelte/icons/square';
   import Icon from '../primitives/Icon.svelte';
@@ -30,12 +29,6 @@
   );
   let title = $derived(session.error ?? label);
 
-  // A tap must not blur the textarea and drop the phone keyboard, for the
-  // same reason as the Send button.
-  function keepInputFocus(event: PointerEvent): void {
-    if (event.pointerType !== 'mouse') event.preventDefault();
-  }
-
   function handleKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && phase !== 'idle') {
       event.preventDefault();
@@ -54,10 +47,10 @@
   aria-pressed={recording}
   {title}
   disabled={busy}
-  onpointerdown={keepInputFocus}
+  {@attach keepInputFocusOnTap}
   onkeydown={handleKeydown}
   onclick={() => session.toggle()}
-  class="dictation-button relative inline-flex size-8 compact:size-10 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default
+  class="dictation-button relative inline-flex size-8 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default
     {recording
       ? 'bg-error text-surface-0 hover:bg-error/85'
       : session.error

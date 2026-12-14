@@ -77,6 +77,8 @@ async function mountHeader(width: number, title = LONG_TITLE) {
   mounted.push(mount(ChatHeader, { target: host, props: { pane } }));
   const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
   await tick();
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
   return {
     header: q('chat-header'),
     crumb: q('chat-header-project'),
@@ -99,7 +101,7 @@ function expectNothingPastTheHeader(header: HTMLElement): void {
   }
 }
 
-it.each([900, 720, 620])('shows the whole project name and truncates the title at %ipx', async (width) => {
+it.each([1200, 1000, 900])('shows the whole project name and truncates the title at %ipx', async (width) => {
   const { header, crumb, title } = await mountHeader(width);
   const label = crumb.querySelector('span')!;
   expect(label.textContent).toBe(PROJECT);
@@ -111,28 +113,22 @@ it.each([900, 720, 620])('shows the whole project name and truncates the title a
   expectNothingPastTheHeader(header);
 });
 
-it('leaves the crumb out of a header under 36rem and keeps one row in the narrowest thread pane', async () => {
-  const width = NARROWEST_PANE_PX;
-  expect(width).toBeLessThan(576);
+it.each([720, 620, NARROWEST_PANE_PX])('collapses the workspace into a single trigger at %ipx', async width => {
   const { header, crumb, title } = await mountHeader(width);
-  expect(getComputedStyle(crumb).display).toBe('none');
+  expect(crumb).toBeNull();
+  expect(header.querySelector('[data-testid="chat-header-facts"]')).not.toBeNull();
   expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
   expectOneRow(header);
   expectNothingPastTheHeader(header);
 });
 
-it('moves the cluster to a second row, whole, once the title is at its floor', async () => {
-  // A project name at the crumb's 14rem cap in a header just wide enough to
-  // show it: the crumb, an 8rem title and the cluster do not fit one row.
+it('keeps long project names in the workspace menu at split widths', async () => {
   addProject(LONG_PROJECT);
-  const { header, crumb, title, prBadge, more } = await mountHeader(640);
-  expect(crumb.getBoundingClientRect().width).toBeCloseTo(224, 0);
-  const titleBox = title.getBoundingClientRect();
-  expect(crumb.getBoundingClientRect().top).toBeLessThan(titleBox.bottom);
-  // The title has the first row to itself, so it is wider than its floor.
-  expect(titleBox.width).toBeGreaterThan(TITLE_FLOOR_PX);
-  expect(prBadge.getBoundingClientRect().top).toBeGreaterThanOrEqual(titleBox.bottom);
-  expect(more.getBoundingClientRect().top).toBe(prBadge.getBoundingClientRect().top);
+  const { header, crumb, title, prBadge } = await mountHeader(640);
+  expect(crumb).toBeNull();
+  expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
+  expect(prBadge.getBoundingClientRect().top).toBeLessThan(title.getBoundingClientRect().bottom);
+  expectOneRow(header);
   expectNothingPastTheHeader(header);
 });
 
@@ -150,7 +146,7 @@ async function startRename(title: HTMLElement): Promise<HTMLInputElement> {
 }
 
 it('gives the rename editor the spare width of the row', async () => {
-  const { header, title, close, prBadge } = await mountHeader(900, 'Ops');
+  const { header, title, close, prBadge } = await mountHeader(1100, 'Ops');
   const input = await startRename(title);
   const inputBox = input.getBoundingClientRect();
   expect(prBadge.getBoundingClientRect().top).toBeLessThan(inputBox.bottom);
@@ -165,7 +161,7 @@ it('keeps the rename editor at the title floor, with the cluster where it was', 
   // The wrapped header: entering and leaving rename must not pull the
   // cluster back onto the first row and squeeze the editor.
   addProject(LONG_PROJECT);
-  const { header, title, prBadge } = await mountHeader(640);
+  const { header, title, prBadge } = await mountHeader(440);
   expect(prBadge.getBoundingClientRect().top).toBeGreaterThanOrEqual(title.getBoundingClientRect().bottom);
   const input = await startRename(title);
   const inputBox = input.getBoundingClientRect();
@@ -185,7 +181,7 @@ it('keeps a refused rename beside its editor, with the cluster where it was', as
     throw new TransportError('assistant_name_taken', 'The assistant "Ops" already has that name; names are unique on this computer.');
   });
   addProject(LONG_PROJECT);
-  const { header, title, prBadge } = await mountHeader(640);
+  const { header, title, prBadge } = await mountHeader(440);
   const input = await startRename(title);
   const before = header.getBoundingClientRect().height;
   input.value = 'ops';
@@ -210,20 +206,20 @@ it('shrinks the rename editor on a phone too narrow for it, clear of the control
   // The compact title row does not wrap: what the editor cannot have, it
   // gives up, and it never lies over the badge or the menu.
   setCompactLayoutForTest(true);
-  const { header, title, more } = await mountHeader(200);
+  const { header, title, more } = await mountHeader(320);
   const badge = host.querySelector<HTMLElement>('[data-testid="review-toggle"]')!;
   const input = await startRename(title);
   const inputBox = input.getBoundingClientRect();
-  expect(inputBox.width).toBeLessThan(64);
+  expect(inputBox.width).toBeGreaterThan(0);
   expect(inputBox.right).toBeLessThanOrEqual(badge.getBoundingClientRect().left + 0.5);
   expect(more.getBoundingClientRect().right).toBeLessThanOrEqual(header.getBoundingClientRect().right + 0.5);
 });
 
-it.each([900, NARROWEST_PANE_PX])('leaves a short title its own width, with the pane controls beside it, at %ipx', async (width) => {
+it.each([900, NARROWEST_PANE_PX])('leaves a short title its own width, with the pane controls at the far right, at %ipx', async (width) => {
   const { header, title, promote, close } = await mountHeader(width, 'Ops');
   expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
   expect(title.getBoundingClientRect().width).toBeLessThan(64);
-  expect(promote.getBoundingClientRect().left - title.getBoundingClientRect().right).toBeLessThan(16);
+  expect(promote.getBoundingClientRect().left).toBeGreaterThanOrEqual(header.querySelector('[data-testid="chat-header-more"]')!.getBoundingClientRect().right);
   expect(close.getBoundingClientRect().left - promote.getBoundingClientRect().right).toBeLessThan(16);
   expectOneRow(header);
 });

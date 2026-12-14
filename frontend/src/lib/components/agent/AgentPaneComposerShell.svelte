@@ -14,6 +14,7 @@
   import { createBackgroundController } from '../composer/activityRailBackground.svelte';
   import ActivityRailSegmentToggle from '../composer/ActivityRailSegmentToggle.svelte';
   import SendToBack from '@lucide/svelte/icons/send-to-back';
+  import ActivityRailDetails from '../composer/ActivityRailDetails.svelte';
   import ActivityRailBackgroundBody from '../composer/ActivityRailBackgroundBody.svelte';
   import { createTrayTaskMemo, scopedTrayTasks } from '../../utils/backgroundTray';
   import { liveSubagentRunState } from '../../stores/subagentRunState.svelte';
@@ -259,7 +260,7 @@
           data-testid="agent-pane-hairline"
         ></span>
       {/if}
-      <div class={activityRailRowClasses}>
+      <div class="{activityRailRowClasses} px-3">
         {#if isRunning && identity}
           <WorkingChip
             labelOverride={runtimeLabel}
@@ -295,7 +296,7 @@
           <span class="{activityRailChipClasses} ml-auto shrink-0 tabular-nums text-fg-muted" data-testid="agent-pane-usage">{tokensLabel}</span>
         {/if}
       </div>
-      {#if trayOpen && trayTasks.length > 0}
+      <ActivityRailDetails {threadId} surface="agent" open={trayOpen && trayTasks.length > 0}>
         <ActivityRailBackgroundBody
           tasks={trayTasks}
           provider={bg.provider}
@@ -305,7 +306,7 @@
           {onOpenAgent}
           idPrefix="agent-pane"
         />
-      {/if}
+      </ActivityRailDetails>
     </div>
     <!-- The input is read-only; the rail's tray and Stop stay live. -->
     <div class="px-4 pt-3 pb-2 text-sm text-fg-hint" aria-disabled="true" data-testid="agent-pane-input">

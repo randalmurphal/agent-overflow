@@ -452,6 +452,7 @@
       />
       <div
         class="absolute inset-x-0 bottom-0 z-20 pointer-events-none"
+        data-composer-overlay
         data-testid="composer-overlay"
         {@attach publishComposerHeight}
       >
@@ -469,7 +470,7 @@
           {/await}
         {/if}
         {#if editSheetSession}
-          <div class="relative px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div class="relative px-6 pb-4 compact:px-2 compact:pb-[max(0.375rem,env(safe-area-inset-bottom))]">
             <div class="pointer-events-auto mx-auto w-full" style={composerColumnStyle} data-testid="composer-edit-sheet">
               <UserMessageEditor
                 {pane}

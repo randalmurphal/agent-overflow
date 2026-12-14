@@ -3,6 +3,7 @@ import {
   getCompactScreen,
   installLayoutMode,
   isCompactLayout,
+  isShortCompactLayout,
   setCompactLayoutForTest,
   showCompactList,
   showCompactThread,
@@ -53,6 +54,29 @@ describe('layoutMode', () => {
     expect(isCompactLayout()).toBe(false);
     expect(document.documentElement.classList.contains('layout-compact')).toBe(false);
     expect(document.documentElement.dataset.compactScreen).toBeUndefined();
+  });
+
+  it('uses the visible height while compact and releases the resize listener on disposal', () => {
+    const media = stubMatchMedia(true);
+    const visual = Object.assign(new EventTarget(), { height: 800, width: 390 });
+    vi.stubGlobal('visualViewport', visual);
+    const dispose = installLayoutMode();
+    expect(isShortCompactLayout()).toBe(false);
+    visual.height = 440;
+    visual.dispatchEvent(new Event('resize'));
+    expect(isShortCompactLayout()).toBe(true);
+    media.flip(false);
+    expect(isShortCompactLayout()).toBe(false);
+    media.flip(true);
+    expect(isShortCompactLayout()).toBe(true);
+    visual.height = 800;
+    visual.dispatchEvent(new Event('resize'));
+    expect(isShortCompactLayout()).toBe(false);
+    dispose();
+    setCompactLayoutForTest(true);
+    visual.height = 440;
+    visual.dispatchEvent(new Event('resize'));
+    expect(isShortCompactLayout()).toBe(false);
   });
 
   it('the screen is stamped only while compact', () => {

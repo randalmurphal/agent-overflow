@@ -57,7 +57,7 @@ test('a many-row agent digest virtualizes, follows its tail and scrolls independ
 
   // Wheel inside the clip scrolls the clip only. The tray list and the
   // thread timeline hold their positions.
-  const list = page.getByTestId('activity-rail-background-body').locator('ul');
+  const list = page.getByTestId('activity-rail-details');
   const timeline = page.getByTestId('message-timeline-scroll');
   const atBottom = (el: Element) => el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
   // The tray's growth resizes the composer; wait for the timeline to

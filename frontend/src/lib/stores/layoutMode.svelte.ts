@@ -23,6 +23,7 @@
 // trip back to the list would reload the thread each time.
 
 import { createStore } from '../utils/store.svelte';
+import { viewportSize } from '../utils/viewportSize';
 import { createLifetime } from '../utils/lifetime';
 
 const COMPACT_QUERY = '(max-width: 640px) and (pointer: coarse)';
@@ -31,6 +32,10 @@ export type CompactScreen = 'list' | 'thread';
 
 const store = createStore();
 const compact = store.state(() => false);
+// Below this height, the full header and a ten-line draft leave less
+// than half the visible viewport for the conversation.
+const SHORT_VIEWPORT_PX = 560;
+const shortViewport = store.state(() => false);
 const screen = store.state<CompactScreen>(() => 'list');
 // The pane the compact strip shows, held reactively so readers need no
 // geometry. A measurement, never an intention: only PaneHost writes it,
@@ -46,6 +51,10 @@ store.onReset(() => {
 
 export function isCompactLayout(): boolean {
   return compact.current;
+}
+
+export function isShortCompactLayout(): boolean {
+  return compact.current && shortViewport.current;
 }
 
 export function getCompactScreen(): CompactScreen {
@@ -109,8 +118,13 @@ function stamp(): void {
 export function installLayoutMode(): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
   const mql = window.matchMedia(COMPACT_QUERY);
+  // A phone keyboard can resize the layout viewport or only the visible one.
+  const measureHeight = () => {
+    shortViewport.current = compact.current && viewportSize().height <= SHORT_VIEWPORT_PX;
+  };
   const apply = (): void => {
     compact.current = mql.matches;
+    measureHeight();
     stamp();
   };
   apply();
@@ -120,6 +134,7 @@ export function installLayoutMode(): () => void {
     stamp();
   });
   life.listen(mql, 'change', apply);
+  life.listen(window.visualViewport ?? window, 'resize', measureHeight, { passive: true });
   return life.dispose;
 }
 

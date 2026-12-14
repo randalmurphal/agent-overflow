@@ -278,6 +278,7 @@ describe('<ActivityRail>', () => {
     await tick();
 
     await fireEvent.click(await findByTestId('activity-rail-todos-toggle'));
+    await fireEvent.click(await findByTestId('pin-todos'));
     await tick();
     expect(queryByTestId('activity-rail-todos-body')).not.toBeNull();
     expect(queryByTestId('activity-rail-background-body')).toBeNull();
@@ -320,6 +321,7 @@ describe('<ActivityRail>', () => {
 
     // Open Todos on thread A.
     await fireEvent.click(await findByTestId('activity-rail-todos-toggle'));
+    await fireEvent.click(await findByTestId('pin-todos'));
     await tick();
     expect(queryByTestId('activity-rail-todos-body')).not.toBeNull();
 
@@ -479,33 +481,7 @@ describe('<ActivityRail>', () => {
     expect((await findByTestId('activity-rail-working-elapsed')).closest('[data-activity-rail-label]')).toBeNull();
   });
 
-  it('carries the usage chip at its right end under compact, and not on desktop', async () => {
-    const pane = await buildPane(makeThread({ isDraft: false }));
-    // After buildPane: its pane mocks default GetUsageStats to no buckets.
-    setBindingMock('GetUsageStats', async () => [new UsageBucket({
-      bucket: '', inputTokens: 1000, outputTokens: 500, cacheReadInputTokens: 0,
-      cacheCreationInputTokens: 0, reasoningOutputTokens: 0, costUsd: 0.32, turnCount: 3, unpricedRows: 0,
-    })]);
-    pane.setLiveTodo([{ step: 'in flight', status: 'inProgress' }]);
-    const desktop = render(ActivityRailHost, { props: { pane } });
-    await tick();
-    expect(desktop.queryByTestId('activity-rail-usage')).toBeNull();
-    desktop.unmount();
-
-    setCompactLayoutForTest(true);
-    const { findByTestId } = render(ActivityRailHost, { props: { pane } });
-    const usage = await findByTestId('activity-rail-usage');
-    expect(usage.classList.contains('ml-auto')).toBe(true);
-    expect(usage.classList.contains('shrink-0')).toBe(true);
-    const chip = await findByTestId('usage-chip-trigger');
-    expect(chip.textContent?.trim()).toBe('500');
-    // The chip wears the rail's chip box so the row stays the height twin
-    // of the composer's reservation spacer.
-    expect(chip.className).toContain('px-1.5 py-0.5');
-    expect(chip.className).not.toContain('py-1 ');
-  });
-
-  it('under compact, a thread with usage shows the rail for its cost even when idle; one without does not', async () => {
+  it('under compact, neither spend nor an empty usage query forces activity open', async () => {
     setCompactLayoutForTest(true);
     const pane = await buildPane(makeThread());
     setBindingMock('GetUsageStats', async () => [new UsageBucket({
@@ -513,7 +489,8 @@ describe('<ActivityRail>', () => {
       cacheCreationInputTokens: 0, reasoningOutputTokens: 0, costUsd: 0.01, turnCount: 1, unpricedRows: 0,
     })]);
     const withSpend = render(ActivityRailHost, { props: { pane } });
-    expect(await withSpend.findByTestId('activity-rail')).toBeInTheDocument();
+    expect(await withSpend.findByTestId('usage-chip-trigger')).toBeInTheDocument();
+    expect(withSpend.queryByTestId('activity-rail')).toBeNull();
     withSpend.unmount();
 
     const fresh = await buildPane(makeThread({ id: 'fresh-thread' }));
@@ -1153,7 +1130,7 @@ describe('<ActivityRail>', () => {
       expect(queryByTestId('activity-rail')).toBeNull();
     });
 
-    it('opens the compact rail with the inline context ring and lean usage trigger (rate limits in popover)', async () => {
+    it('keeps context and rate limits available while the rail is hidden', async () => {
       setCompactLayoutForTest(true);
       setBindingMock('GetUsageStats', async () => []);
       setProviderRateLimits({
@@ -1168,9 +1145,9 @@ describe('<ActivityRail>', () => {
       pane.setContextWindow({ usedTokens: 150_000, maxTokens: 1_000_000, usedPercentage: 15 });
       const { findByTestId, queryByTestId } = render(ActivityRailHost, { props: { pane } });
       await tick();
-      expect(await findByTestId('activity-rail')).toBeInTheDocument();
+      expect(queryByTestId('activity-rail')).toBeNull();
       expect(await findByTestId('composer-context-meter')).toBeInTheDocument();
-      expect(queryByTestId('composer-rate-limit-5h')).toBeNull();
+      expect(queryByTestId('composer-rate-limit-5h')).toBeInTheDocument();
       const trigger = await findByTestId('usage-chip-trigger');
       expect(trigger.getAttribute('aria-label')).toBe('Usage and limits');
       await fireEvent.click(trigger);
@@ -1190,7 +1167,7 @@ describe('<ActivityRail>', () => {
         }),
       ]);
       const { findByTestId, queryByTestId } = render(ActivityRailHost, { props: { pane } });
-      expect(await findByTestId('activity-rail')).toBeInTheDocument();
+      expect(await findByTestId('usage-chip-trigger')).toBeInTheDocument();
 
       setBindingMock('GetSettings', async () =>
         makeSettings({ composerShowUsageTokens: false, composerShowUsageCost: false }),

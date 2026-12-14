@@ -252,9 +252,12 @@ export async function seedLeadWithWorker(
   return { lead, home, workerPath: workerProject.path, token: spawn.value!.token, worker: spawn.value!.thread_id };
 }
 
-/** The Agents body of the visible pane. */
+/** The scroll viewport containing the visible pane's open Agents section. */
 export function agentsBody(page: Page): Locator {
-  return page.getByTestId('activity-rail-agents-body').filter({ visible: true });
+  return page.getByTestId('activity-rail-details').filter({
+    visible: true,
+    has: page.getByTestId('activity-rail-agents-body'),
+  });
 }
 
 /** A row, open or past. */

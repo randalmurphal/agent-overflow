@@ -6,6 +6,7 @@
   // factory, same mount gate), so ActivityRail.test.ts exercises the
   // production visibility predicate rather than a reimplementation.
   import { onDestroy, onMount } from 'svelte';
+  import ComposerTelemetry from '../../lib/components/composer/ComposerTelemetry.svelte';
   import ActivityRail from '../../lib/components/composer/ActivityRail.svelte';
   import { createActivityRailHost } from '../../lib/components/composer/activityRailHost.svelte';
   import type { ThreadPane } from '../../lib/stores/thread.svelte';
@@ -40,9 +41,10 @@
     tray={host.tray}
     agents={host.agents}
     clock={host.clock}
-    usage={host.usage}
     {inputRequest}
     {inputCollapsed}
     {onToggleInput}
   />
 {/if}
+
+<ComposerTelemetry {pane} embedded />

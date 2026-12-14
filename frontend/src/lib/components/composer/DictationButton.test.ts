@@ -66,7 +66,11 @@ describe('<DictationButton>', () => {
     const f = dictationFixture();
     const { getByTestId } = render(DictationButton, { props: { session: f.session } });
     const touch = new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, cancelable: true });
-    getByTestId('composer-dictate').dispatchEvent(touch);
-    expect(touch.defaultPrevented).toBe(true);
+    const btn = getByTestId('composer-dictate');
+    btn.dispatchEvent(touch);
+    expect(touch.defaultPrevented).toBe(false);
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    btn.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
   });
 });

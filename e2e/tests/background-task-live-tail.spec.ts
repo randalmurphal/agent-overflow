@@ -174,8 +174,14 @@ test('an expanded running command shows its live tail, follows the bottom, and y
   // Sixty more lines overflow the clip; a follower sits at its bottom.
   await expect.poll(() => scroll.evaluate((el: HTMLElement) => el.scrollHeight > el.clientHeight + 40)).toBe(true);
   await expect.poll(() => scroll.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(4);
-  // The clip is ten lines of the output tall, measured from the output's
-  // own line height, plus the box's padding.
+  // In a short window, the tail must fit inside the activity area.
+  await expect(scroll).toBeInViewport({ ratio: 0.99 });
+  const shortHeight = await scroll.evaluate(el => el.clientHeight);
+
+  // With room to expand, the clip still shows ten lines of output.
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.getByRole('separator', { name: 'Resize activity' }).press('End');
+  await expect.poll(() => scroll.evaluate(el => el.clientHeight)).toBeGreaterThan(shortHeight);
   const clip = await scroll.evaluate((el: HTMLElement) => {
     const box = getComputedStyle(el);
     const output = el.querySelector('.ansi-body');

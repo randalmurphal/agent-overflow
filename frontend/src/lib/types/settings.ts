@@ -254,16 +254,19 @@ export interface ClientPreferences {
   composerMeterLabel: ComposerMeterLabel;
   /** Whether the context-window meter shows a leading icon. */
   composerMeterContextIcon: boolean;
-  /** Show the 5-hour rate-limit meter in the composer status strip / compact rail. */
+  /** Show the 5-hour rate-limit meter in the composer toolbar. */
   composerShowMeter5h: boolean;
-  /** Show the 7-day rate-limit meter in the composer status strip / compact rail. */
+  /** Show the 7-day rate-limit meter in the composer toolbar. */
   composerShowMeter7d: boolean;
-  /** Show the context-window meter in the composer status strip / compact rail. */
+  /** Show the context-window meter in the composer toolbar. */
   composerShowMeterContext: boolean;
   /** Show thread output token count in the composer usage chip. */
   composerShowUsageTokens: boolean;
   /** Show thread cost in the composer usage chip. */
   composerShowUsageCost: boolean;
+  composerShowTodos: boolean;
+  composerShowAgents: boolean;
+  composerShowJobs: boolean;
   streamingEnabled: boolean;
   lowPowerMode: boolean;
   paneDensity: PaneDensityMode;

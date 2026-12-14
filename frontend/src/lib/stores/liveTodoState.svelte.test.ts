@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  activityRailHeight,
   createLiveTodoState,
+  dropActivityRailUiPrefs,
+  setActivityRailHeight,
   LIVE_TODO_AUTOHIDE_MS,
 } from './liveTodoState.svelte';
 
@@ -93,6 +96,20 @@ describe('liveTodoState', () => {
     expect(state.activityRailTodosOpen).toBe(true);
     expect(state.activityRailBackgroundOpen).toBe(true);
     expect(state.activityRailInputCollapsed).toBe(true);
+  });
+
+  it('clears both activity heights on thread removal and resets each independently', () => {
+    setActivityRailHeight('a', 'thread', 240);
+    setActivityRailHeight('a', 'agent', 100);
+    setActivityRailHeight('b', 'thread', 160);
+    setActivityRailHeight('a', 'agent', null);
+    expect(activityRailHeight('a', 'agent')).toBeUndefined();
+    expect(activityRailHeight('a', 'thread')).toBe(240);
+    setActivityRailHeight('a', 'agent', 120);
+    dropActivityRailUiPrefs('a');
+    expect(activityRailHeight('a', 'thread')).toBeUndefined();
+    expect(activityRailHeight('a', 'agent')).toBeUndefined();
+    expect(activityRailHeight('b', 'thread')).toBe(160);
   });
 
   it('input-collapse defaults to expanded and clears on empty pane', () => {

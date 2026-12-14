@@ -6,8 +6,9 @@
 // The touch events are dispatched in the page, each with the scroll it
 // drives: neither engine's automation can deliver sub-pixel touch moves
 // (Chromium's CDP rounds them, WebKit has no touch-move driver).
-import { waitForScrollSettle } from '../src/scroll.js';
-import { test, expect } from './fixtures.js';
+import { waitForBottomArrival, waitForWebFonts, waitForScrollSettle } from '../src/scroll.js';
+import { emit, startMock, waitForGate, advance, RESULT_LINE } from './agent-visibility-helpers.js';
+import { test, expect, type SeedResult } from './fixtures.js';
 import { openStreamingThread } from './reader-stop-helpers.js';
 
 test('a slow touch drag in sub-pixel steps escapes follow while output streams', async ({ harness, page }) => {
@@ -35,4 +36,56 @@ test('a slow touch drag in sub-pixel steps escapes follow while output streams',
   await waitForScrollSettle(reader.scroll);
   expect(await reader.distance(), 'the drag moved the timeline off the bottom').toBeGreaterThan(1);
   await reader.streamRestAndExpectHeld();
+});
+
+test('the compact activity row preserves follow and a detached reader across turns', async ({ harness, page }) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', { projects: [{
+    name: 'reader', repo: {}, threads: [{ title: 'Reading', provider: 'claude',
+      turns: Array.from({ length: 18 }, (_, i) => ({ userText: `Question ${i}`,
+        items: [{ kind: 'assistant_text', summary: `Answer ${i}` }],
+      })),
+    }],
+  }] });
+  const id = seed.projects[0].threadIds[0];
+  await harness.rpc('HarnessSetScenario', { scenario: {
+    version: 1, name: 'row-visibility', provider: 'claude',
+    turns: ['following', 'reading'].map(label => ({ label, steps: [
+      { waitSignal: { name: label } }, emit([RESULT_LINE]),
+    ] })),
+  } });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const mock = await startMock(harness, id);
+  const scroll = page.getByTestId('message-timeline-scroll');
+  await waitForWebFonts(page);
+  await waitForBottomArrival(scroll);
+  const rail = page.getByTestId('activity-rail');
+  const composer = page.getByTestId('composer-overlay');
+  await expect(rail).toBeHidden();
+  const idleHeight = (await composer.boundingBox())!.height;
+  for (const mode of ['following', 'reading']) {
+    if (mode === 'reading') {
+      await scroll.evaluate(el => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -320, bubbles: true }));
+        el.scrollTop -= 320;
+      });
+    }
+    await waitForScrollSettle(scroll);
+    const top = await scroll.evaluate(el => el.scrollTop);
+    const checkPosition = async () => {
+      if (mode === 'following') await waitForBottomArrival(scroll);
+      await waitForScrollSettle(scroll);
+      if (mode === 'reading') expect(await scroll.evaluate(el => el.scrollTop)).toBeCloseTo(top, 0);
+      else expect(await scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
+    };
+    await harness.send(id, mode);
+    await waitForGate(harness, mode);
+    await expect(rail).toBeVisible();
+    expect((await composer.boundingBox())!.height).toBeGreaterThan(idleHeight + 20);
+    await checkPosition();
+    await advance(harness, mock, mode);
+    await expect(rail).toBeHidden();
+    await checkPosition();
+    expect((await composer.boundingBox())!.height).toBeCloseTo(idleHeight, 0);
+  }
 });

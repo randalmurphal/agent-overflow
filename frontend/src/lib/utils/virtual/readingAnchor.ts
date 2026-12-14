@@ -43,7 +43,8 @@ export interface ReadingAnchor {
   scrollTop: number;
   /** The mounted row element the anchor lives inside. */
   rowEl: HTMLElement;
-  /** Height of the row when the anchor was sampled. */
+  /** Size of the row when the anchor was sampled. */
+  rowWidth: number;
   rowHeight: number;
   /** Deepest element painted at the viewport top. Always a strict
    *  descendant of `rowEl` — an anchor equal to the row carries no
@@ -100,6 +101,7 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   return {
     scrollTop,
     rowEl: row,
+    rowWidth: rowRect.width,
     rowHeight: rowRect.height,
     anchorEl: hit,
     intraRowOffset: hitRect.top - rowRect.top,
@@ -126,11 +128,18 @@ export function readingAnchorContainsOffset(
  * out of the mount window).
  */
 export function measureReadingAnchorShift(
-  anchor: Pick<ReadingAnchor, 'rowEl' | 'anchorEl' | 'intraRowOffset'>,
+  anchor: ReadingAnchor,
 ): number | null {
   if (!anchor.anchorEl.isConnected || !anchor.rowEl.isConnected) return null;
-  const next =
-    anchor.anchorEl.getBoundingClientRect().top - anchor.rowEl.getBoundingClientRect().top;
-  const shift = next - anchor.intraRowOffset;
+  const row = anchor.rowEl.getBoundingClientRect();
+  const hit = anchor.anchorEl.getBoundingClientRect();
+  let shift = hit.top - row.top - anchor.intraRowOffset;
+  // A narrower or wider pane can rewrap the paragraph under the reader.
+  // Preserve progress through it so shortening it cannot hand the anchor
+  // to the next element. At a fixed width, new text can grow below the reader.
+  if (row.width !== anchor.rowWidth && anchor.anchorHeight > 0) {
+    const progress = anchor.offsetWithinAnchor / anchor.anchorHeight;
+    shift += progress * (hit.height - anchor.anchorHeight);
+  }
   return Number.isFinite(shift) ? shift : null;
 }

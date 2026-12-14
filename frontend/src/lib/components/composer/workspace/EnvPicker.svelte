@@ -511,7 +511,7 @@
   anchor={anchor ?? triggerEl}
   {open}
   onClose={closeMenu}
-  placement="top-start"
+  placement="bottom-start"
   role="none"
 >
   <Menu ariaLabel="Workspace" onClose={closeMenu}>

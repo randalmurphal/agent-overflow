@@ -989,23 +989,18 @@ and anti-changes that live only here:
   failed call shows its message and code. Text no decoder reads is
   reported as undecoded and shown only on request. `docs/specs/agent-thread-tools.md`,
   How calls surface in the timeline.
-- Phone chat chrome (2026-09-13): header row one is back, title, diff
-  badge, menu; row two is the full-width `machine · project · branch ·
-  worktree` line with every segment a direct tap into its picker. The
-  title fades and swipes rather than wrapping or truncating; only the
-  branch ellipsizes; the worktree is an icon that never scrolls away
-  (it is the way to New worktree). No workspace strip on the phone; the
-  token count sits right-aligned on the activity rail, with cost in its
-  popover. The rail keeps one fixed-height row: Checklist and SendToBack
-  icons with counts replace disclosure arrows and labels under compact;
-  wide spinner art scales proportionally within its fixed-height slot.
-  The rail shows whenever there is usage to report. Desktop shows the project
-  as `project / title` in the header, and its strip is machine, branch,
-  worktree, cost. The desktop crumb and every segment of the phone's facts
-  line wear the secondary text color, one visible tier under the title in
-  every built-in theme; they are not dimmed to the hint tier, and the
-  title is not enlarged. Opening a thread on the phone never focuses the
-  composer; the keyboard rises only on a tap into the input.
+- Chat chrome (2026-12-14). Keep the workspace in the header. Wide panes
+  show project, title and workspace pickers. Phones and narrow panes open
+  them from one button beside the title. Opening a phone thread leaves the
+  keyboard closed. A short phone viewport shows up to four draft lines.
+  Send and dictation sit inside the draft. Model, effort, status icons,
+  attachments and usage share the row below it. The model picker includes
+  thread options.
+- Working status stays under the timeline. Activity controls sit on its
+  right, with a menu that can hide or restore each group on this device. Preview Todos
+  before pinning. Expanded lists scroll within one resizable section.
+  The height is remembered per thread for the session, separately for
+  the agent pane. A smaller viewport clamps it temporarily.
 - Chat header actions menu (2026-11-19): the drawer terminal, a new
   terminal pane, find in thread, title regeneration and open-in-editor (one
   row per installed editor, the default first) are rows of the Thread
@@ -1037,8 +1032,7 @@ and anti-changes that live only here:
   it; a long press on the terminal no longer pastes, the key row has Paste;
   a remote client sees an inert, labelled control for anything its grants
   refuse, never a live one that fails afterwards. Follow-ups the same day:
-  the facts line shows a linked worktree's name and truncates it before the
-  branch; the compact header menu carries Search messages; pin, multi-select
+  the compact header menu carries Search messages. Pin, multi-select
   and project reorder stay off the phone (hold-only, not offered, not built);
   Settings opens with focus on the card, not the search field; editing a past
   message on the phone happens in the composer's slot with the bubble
@@ -1300,11 +1294,8 @@ and anti-changes that live only here:
   screenshot is reduced once per tier, not once per pane or boot; memory
   holds a derivative only while the directory cannot take it. Deleting the
   directory, even while the app runs, is the whole cleanup.
-- Voice dictation: a mic in Send's grid, an outlined circle of Send's
-  diameter. On the desktop it is in the toolbar immediately left of Send;
-  on the phone it sits in the input row in Send's column, beside the
-  attachment picker, centered on the last text line, so the toolbar keeps
-  the model label's room. It records on the device and
+- Voice dictation uses an outlined circle the same size as Send. It sits
+  immediately left of Send on desktop and phone. It records on the device and
   transcribes on the thread's computer through its Codex sign-in with
   ChatGPT. It inserts at the caret and never sends; Escape or switching
   the pane's thread abandons a recording. Dictation is off until Settings

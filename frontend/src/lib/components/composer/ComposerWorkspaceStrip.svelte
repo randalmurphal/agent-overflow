@@ -1,25 +1,5 @@
 <script lang="ts">
-  // Workspace strip rendered INSIDE the composer card as the bottom-
-  // most row, desktop only. The machine picker leads (mounted only once
-  // a second backend is attached), then the branch picker, the env
-  // (workspace/worktree) picker with its optional worktree branch-name
-  // input when the user has staged a new worktree, and the usage chip
-  // pinned to the right as the opposing "what has this cost" element.
-  // The project is not here: it is the header's crumb before the title
-  // (chat/ChatHeaderProject.svelte), on every platform.
-  //
-  // Under compact the strip does not mount at all. The chat header's
-  // facts line (chat/ChatHeaderFactsLine.svelte) shows and changes the
-  // machine, project, branch and worktree there, and the usage chip
-  // moves to the right end of the activity rail (ActivityRail.svelte).
-  //
-  // Two hosts, one strip: the main composer mounts it live, and the agent
-  // pane's read-only shell mounts it with `readonly` — the same chips
-  // with the same values (a subagent runs in the same thread, so env and
-  // branch are literally this pane's facts), rendered inert (`inert`
-  // kills pointer and focus in one attribute), with the usage slot
-  // showing the SUBAGENT's own spend instead of the thread chip.
-
+  // Live header pickers and the agent pane’s inert workspace summary.
   import type { ThreadPane } from '../../stores/thread.svelte';
   import MonitorIcon from '@lucide/svelte/icons/monitor';
   import Folder from '@lucide/svelte/icons/folder';
@@ -86,7 +66,7 @@
 {#if pane.thread && !isCompactLayout()}
   {#if readonly}
     <div
-      class="flex min-w-0 items-center gap-2 border-t border-border-subtle px-3 py-1.5 text-[0.6875rem] text-fg-muted"
+      class="flex min-w-0 items-center gap-2 border-t border-border-subtle px-3 py-1 text-[0.6875rem] text-fg-muted"
       data-testid="composer-workspace-strip"
       inert
     >

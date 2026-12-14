@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
 import ChatHeaderFactsLine from './ChatHeaderFactsLine.svelte';
@@ -31,6 +31,7 @@ async function renderAt(status: GitStatus | null, branch = '') {
   }));
   const view = render(ChatHeaderFactsLine, { props: { pane } });
   await tick();
+  await fireEvent.click(view.getByTestId('chat-header-facts'));
   return view.getByTestId('chat-header-branch');
 }
 
@@ -66,6 +67,8 @@ describe('<ChatHeaderFactsLine> branch segment', () => {
       const view = render(ChatHeaderFactsLine, { props: { pane } });
       await tick();
       expect(view.getByTestId('chat-header-facts')).toBeInTheDocument();
+      await fireEvent.click(view.getByTestId('chat-header-facts'));
+      expect(view.getByTestId('chat-header-project')).toBeInTheDocument();
       for (const id of ['chat-header-machine', 'chat-header-branch', 'chat-header-worktree']) {
         expect(view.queryByTestId(id), id).toBeNull();
       }

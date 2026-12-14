@@ -46,6 +46,7 @@ for (const compact of [false, true]) {
       await page.getByText('MCP states', { exact: true }).click();
       const mcpBody = page.locator('[data-options-body="mcp"]');
       async function openMenu() {
+        await page.getByTestId('composer-model-menu-trigger').click();
         await page.getByTestId('composer-options-trigger').click();
         const mcpRow = page.getByTestId('composer-options-mcp-row');
         await expect(mcpRow).toBeVisible();

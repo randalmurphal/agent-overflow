@@ -126,7 +126,7 @@ describe('deriveComposerInputState, the page own backend being down', () => {
 describe('deriveComposerInputState, compact layout', () => {
   it('drops the chord hint for a key the on-screen keyboard does not have', () => {
     expect(deriveComposerInputState(input({ compact: true })).placeholder)
-      .toBe('Send a message… (@ to mention a file)');
+      .toBe('Message…');
   });
 
   it('changes nothing else: compact alone never disables the composer', () => {

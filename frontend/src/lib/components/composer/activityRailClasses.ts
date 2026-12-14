@@ -16,12 +16,13 @@
 // box metric, and keeping it in the shared string keeps the spacer and
 // the live row identical by construction.
 export const activityRailRowClasses =
-  'flex items-center gap-1.5 px-3 py-2 text-[0.6875rem] leading-tight compact:[--working-sprite-max-width:2rem]';
+  'flex items-center gap-1 py-1.5 compact:py-1 text-[0.6875rem] leading-tight compact:[--working-sprite-max-width:2rem]';
 
 // Common chip box (padding + line box). Height-determining: every rail
 // segment and the spacer's placeholder chip share these metrics.
+// Reserve both the 13px icon and a full text line, even for icons alone.
 export const activityRailChipClasses =
-  'inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 compact:gap-1 compact:px-1 compact:py-1.5 compact:select-none';
+  'inline-flex box-content min-h-[max(13px,1lh)] items-center gap-1.5 rounded px-1.5 py-0.5 compact:gap-1 compact:px-1 compact:py-1.5 compact:select-none';
 
 // A tray row's icon action (Open in Agent Pane, Show in Sidebar, Retry):
 // Background's Open in Agent Pane with the compact hit target.

@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { TodoStep } from '../types/events';
 import type { ThreadLiveState } from '../../../bindings/agent-overflow/internal/app/models';
 import { createLifetime } from '../utils/lifetime';
@@ -96,9 +97,29 @@ function writeActivityRailUiPrefs(threadID: string | null, prefs: ActivityRailUi
   activityRailUiPrefs.set(threadID, prefs);
 }
 
+// A read-only agent pane can sit beside its source thread. Resizing either
+// one must leave the other alone, even though they share a thread ID.
+const railHeights = {
+  thread: store.collection(new SvelteMap<string, number>()),
+  agent: store.collection(new SvelteMap<string, number>()),
+};
+export type ActivityRailSurface = keyof typeof railHeights;
+
+export function activityRailHeight(threadID: string | null, surface: ActivityRailSurface): number | undefined {
+  return threadID ? railHeights[surface].get(threadID) : undefined;
+}
+
+export function setActivityRailHeight(threadID: string | null, surface: ActivityRailSurface, height: number | null): void {
+  if (!threadID) return;
+  if (height === null) railHeights[surface].delete(threadID);
+  else railHeights[surface].set(threadID, Math.round(height));
+}
+
 export function dropActivityRailUiPrefs(threadID: string | null): void {
   if (!threadID) return;
   activityRailUiPrefs.delete(threadID);
+  railHeights.thread.delete(threadID);
+  railHeights.agent.delete(threadID);
 }
 
 type LiveTodoSnapshot = NonNullable<ThreadLiveState['todo']>;

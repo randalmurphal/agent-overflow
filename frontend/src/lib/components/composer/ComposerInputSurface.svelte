@@ -6,7 +6,8 @@
   // outside. See composerInputSurface.ts for the contract, and its doc
   // comment for what deliberately does NOT live here.
 
-  import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { DESKTOP_MESSAGE_HINT } from './composerInputState';
+  import { isCompactLayout, isShortCompactLayout } from '../../stores/layoutMode.svelte';
   import { flushSync, onDestroy, untrack } from 'svelte';
   import { paneWorkspacePath } from '../../stores/thread.svelte';
   import ComposerAttachmentRow from './ComposerAttachmentRow.svelte';
@@ -52,6 +53,7 @@
     attachmentCache,
     uploadThreadId,
     ensureUploadThreadId,
+    leading,
     trailing,
   }: ComposerInputSurfaceProps = $props();
 
@@ -150,6 +152,15 @@
     if (shellPrefix) return [{ name: '!', start: 0, end: 1 }];
     return [...slash.interceptedRanges(value), ...slashCommandMatches(value)];
   });
+
+  let short = $derived(isShortCompactLayout());
+
+  // A viewport resize can clip the insertion point without an input event.
+  // Leave selections and edits earlier in the draft at their own position.
+  function revealDraftEnd(node: HTMLTextAreaElement): void {
+    if (!short || document.activeElement !== node) return;
+    if (node.selectionStart === node.value.length) node.scrollTop = node.scrollHeight;
+  }
 
   // Re-runs on `value` when the engine lacks native autosize.
   function autosizeOnValue(node: HTMLTextAreaElement): void {
@@ -485,39 +496,54 @@
 
 </script>
 
-{#if showDraftRows}
-  {#if uploads.uploading}
-    <div class="px-4 py-1 text-xs text-fg-muted" role="status">Uploading…</div>
-  {:else if heldPick}
-    <div class="px-4 py-1 text-xs text-fg-muted" role="status" data-testid="composer-attachment-held">Waiting to attach…</div>
+{#snippet extras()}
+  {@render leading?.()}
+  {#if showDraftRows}
+    {#if uploads.uploading}
+      <div class="px-4 py-1 text-xs text-fg-muted" role="status">Uploading…</div>
+    {:else if heldPick}
+      <div class="px-4 py-1 text-xs text-fg-muted" role="status" data-testid="composer-attachment-held">Waiting to attach…</div>
+    {/if}
+    <ComposerAttachmentRow
+      attachments={draft.attachments}
+      onRemove={imagePlaceholders.removeAttachmentFromComposer}
+      dragActive={uploads.dragActive}
+      cache={attachmentCache}
+    />
   {/if}
-  <ComposerAttachmentRow
-    attachments={draft.attachments}
-    onRemove={imagePlaceholders.removeAttachmentFromComposer}
-    dragActive={uploads.dragActive}
-    cache={attachmentCache}
+
+  <!-- Unlike the attachment row above, the chip row is always mounted and
+       told whether to render: chip-expansion state lives inside it, so
+       an {#if} here would drop what the reader opened every time an
+       approval prompt takes the card. -->
+  <ComposerTerminalChipRow
+    chips={draft.terminalChips}
+    onRemove={draft.removeTerminalChip}
+    visible={showDraftRows}
   />
+{/snippet}
+
+{#if !trailing}
+  {@render extras()}
 {/if}
-
-<!-- Unlike the attachment row above, the chip row is always mounted and
-     told whether to render: chip-expansion state lives inside it, so
-     an {#if} here would drop what the reader opened every time an
-     approval prompt takes the card. -->
-<ComposerTerminalChipRow
-  chips={draft.terminalChips}
-  onRemove={draft.removeTerminalChip}
-  visible={showDraftRows}
-/>
-
-<!-- The row's trailing inset is the toolbar's (px-2.5), so a control of
-     Send's size here (the paperclip; on the phone the mic) shares Send's
-     column. The vertical padding gives back what the textarea's own
-     padding took (COMPOSER_TEXT_CLASSES), so the text's top sits where it
-     did. -->
-<div class="flex items-end gap-1 pl-4 pr-2.5 pt-2.5 pb-2 compact:pt-1.5 compact:pb-1">
+<div class={['@container/input', trailing
+  ? 'composer-grid grid grid-cols-[minmax(0,1fr)_auto] items-end'
+  : 'flex items-end gap-1 pl-4 pr-2.5 py-1.5 compact:pl-2 compact:pr-1 compact:py-1']}>
+  {#if trailing}
+    <div class="draft-extras relative col-start-1 col-end-3 row-start-1 min-w-0 overflow-hidden rounded-t-[var(--radius-composer)]">
+      {@render extras()}
+    </div>
+  {/if}
   <!-- A shell command is set in the monospace face, on the wrapper so the
        textarea and its highlight twin inherit the same metrics. -->
-  <div class={['relative min-w-0 flex-1', shellPrefix && 'font-mono']} data-shell-input={shellPrefix ? '' : undefined}>
+  <div
+    class={[
+      'relative min-w-0',
+      trailing ? 'col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
+      shellPrefix && 'font-mono',
+    ]}
+    data-shell-input={shellPrefix ? '' : undefined}
+  >
     <ComposerMentionPopover backend={threadMachine(pane.threadId ?? '', pane.thread?.projectId)}
       anchor={textarea}
       open={mentions.mentionTrigger !== null}
@@ -542,28 +568,33 @@
       onHover={(idx) => slash.setSlashActiveIndex(idx)}
     />
 
-    {#key inputEpoch}
-    <textarea
-      bind:this={textarea}
-      {@attach autosizeOnValue}
-      onbeforeinput={imagePlaceholders.handleBeforeInput}
-      onkeydown={handleKeydown}
-      oninput={handleInput}
-      onselect={handleSelectionChange}
-      onkeyup={handleSelectionChange}
-      onclick={handleSelectionChange}
-      oncompositionstart={handleCompositionStart}
-      oncompositionend={handleCompositionEnd}
-      onscroll={handleTextareaScroll}
-      onpaste={handlePaste}
-      {disabled}
-      {placeholder}
-      aria-label="Message Input"
-      rows={1}
-      {value}
-      class="field-sizing-content max-h-50 w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
-    ></textarea>
-    {/key}
+    <!-- Put the phone's tap padding outside the scrollport so a fifth
+         line cannot peek through. -->
+    <label class="block compact:py-[var(--draft-inset)]">
+      {#key inputEpoch}
+      <textarea
+        bind:this={textarea}
+        {@attach autosizeOnValue}
+        {@attach revealDraftEnd}
+        onbeforeinput={imagePlaceholders.handleBeforeInput}
+        onkeydown={handleKeydown}
+        oninput={handleInput}
+        onselect={handleSelectionChange}
+        onkeyup={handleSelectionChange}
+        onclick={handleSelectionChange}
+        oncompositionstart={handleCompositionStart}
+        oncompositionend={handleCompositionEnd}
+        onscroll={handleTextareaScroll}
+        onpaste={handlePaste}
+        {disabled}
+        {placeholder}
+        aria-label="Message Input"
+        rows={1}
+        {value}
+        class="field-sizing-content {placeholder === DESKTOP_MESSAGE_HINT ? 'placeholder:whitespace-nowrap placeholder:text-ellipsis' : ''} {short ? 'max-h-[4lh]' : 'max-h-50'} w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
+      ></textarea>
+      {/key}
+    </label>
 
     <!-- After the textarea in DOM order as well as above it in paint
          order, so each accent word covers the glyphs it replaces. -->
@@ -574,17 +605,23 @@
       {textarea}
     />
   </div>
-  <!-- An ask's copy (Thread.askCopy) takes no message, so nothing to attach. -->
-  {#if !pane.thread?.askCopy && (attachAccess === 'granted' || attachAccess === 'offline') && providerSupports(pane.thread?.provider, 'attachments')}
-    {#if showDraftRows && editsDraft}
-      <AttachmentPicker disabled={attachmentsOnHold || attachAccess !== 'granted'} blockedReason={grantBlockedTitle(attachAccess)} onChoose={chooseAttachments} />
+  {#snippet attachment()}
+    <!-- An ask's copy (Thread.askCopy) takes no message, so nothing to attach. -->
+    {#if !pane.thread?.askCopy && (attachAccess === 'granted' || attachAccess === 'offline') && providerSupports(pane.thread?.provider, 'attachments')}
+      {#if showDraftRows && editsDraft}
+        <AttachmentPicker disabled={attachmentsOnHold || attachAccess !== 'granted'} blockedReason={grantBlockedTitle(attachAccess)} onChoose={chooseAttachments} />
+      {/if}
+      <!-- Outlives the picker button: a prompt that hides the draft rows
+           while the platform picker is open must not take away the element
+           its selection returns to. -->
+      <input bind:this={fileInput} type="file" multiple hidden aria-label="Choose attachments" onchange={attachSelectedFiles} />
     {/if}
-    <!-- Outlives the picker button: a prompt that hides the draft rows
-         while the platform picker is open must not take away the element
-         its selection returns to. -->
-    <input bind:this={fileInput} type="file" multiple hidden aria-label="Choose attachments" onchange={attachSelectedFiles} />
+  {/snippet}
+  {#if trailing}
+    {@render trailing(attachment)}
+  {:else}
+    {@render attachment()}
   {/if}
-  {@render trailing?.()}
 </div>
 
 {#if showDraftRows && slash.commandError}
@@ -599,3 +636,26 @@
     {slash.commandError}
   </div>
 {/if}
+
+<style>
+  .composer-grid::before {
+    content: '';
+    grid-area: 1 / 1 / 3 / -1;
+    align-self: stretch;
+    pointer-events: none;
+    background: var(--color-card);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-composer);
+  }
+  .composer-grid:focus-within::before {
+    border-color: var(--color-border);
+  }
+  .draft-extras {
+    margin-inline: 1px;
+  }
+  :global([data-activity-expanded]) ~ .composer-grid .draft-extras,
+  :global([data-activity-expanded]) ~ .composer-grid::before {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+</style>

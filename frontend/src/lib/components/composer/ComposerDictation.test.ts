@@ -105,28 +105,26 @@ describe('<Composer> dictation', () => {
     expect(cancel).toHaveBeenCalledWith('rec-1');
   });
 
-  it('keeps the mic in the toolbar on the desktop and moves it into the input row on the phone', async () => {
+  it('keeps one microphone beside Send across phone and desktop layouts', async () => {
     scripted.env = dictationFixture().env;
     setBindingMock('DictationSources', async () => ({ subscription: true }));
-    const { findByTestId, getByLabelText, queryAllByTestId } = await mountComposer();
-    const inputRow = () => getByLabelText('Message Input').closest('.flex.items-end');
+    const { findByTestId, queryAllByTestId } = await mountComposer();
 
     const desktopMic = await findByTestId('composer-dictate');
-    expect(desktopMic.closest('[data-composer-toolbar]')).not.toBeNull();
-    expect(inputRow()?.contains(desktopMic)).toBe(false);
+    expect(desktopMic.closest('[data-testid="composer-actions"]')).not.toBeNull();
 
     setCompactLayoutForTest(true);
     await tick();
     const phoneMic = await findByTestId('composer-dictate');
     expect(queryAllByTestId('composer-dictate')).toHaveLength(1);
-    expect(phoneMic.closest('[data-composer-toolbar]')).toBeNull();
-    expect(phoneMic.parentElement).toBe(inputRow());
+    expect(phoneMic).toBe(desktopMic);
+    expect(phoneMic.closest('[data-testid="composer-actions"]')).not.toBeNull();
 
     setCompactLayoutForTest(false);
     await tick();
     const backMic = await findByTestId('composer-dictate');
     expect(queryAllByTestId('composer-dictate')).toHaveLength(1);
-    expect(backMic.closest('[data-composer-toolbar]')).not.toBeNull();
+    expect(backMic.closest('[data-testid="composer-actions"]')).not.toBeNull();
   });
 
   it('abandons a recording when the connection loses permission to dictate', async () => {

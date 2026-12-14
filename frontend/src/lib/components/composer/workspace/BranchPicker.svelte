@@ -346,7 +346,7 @@
   anchor={anchor ?? triggerEl}
   {open}
   onClose={closeMenu}
-  placement="top-end"
+  placement="bottom-end"
   role="none"
 >
   <Menu ariaLabel="Branches" onClose={closeMenu}>

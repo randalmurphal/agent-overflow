@@ -1,7 +1,4 @@
-// Phone gestures and geometry over the production SPA: the rail stays lean
-// (usage chip only, with 5h/7d rate limits and context inside its tap popover),
-// the header's facts line and rail fit without horizontal overflow down to
-// 320px, a picked file lands in the draft, and a Bash row expands cleanly.
+// Workspace and usage menus, attachments and command details down to 320px.
 import { test, expect } from './fixtures.js';
 import {
   claudeScenario, claudeUsageResult, emit, seedAgentThread, startMock, toolResultLine, toolUseLine,
@@ -37,39 +34,32 @@ test('phone usage popover meters, attachments, workspace and command details rem
     },
   });
 
-  // No workspace strip on the phone: the compact context ring and usage chip
-  // sit at the right end of the activity rail (no inline rate-limit meters on
-  // the rail or toolbar), and workspace facts are the header's own line.
   await expect(page.getByTestId('composer-workspace-strip')).toHaveCount(0);
-  const rail = page.getByTestId('activity-rail');
-  await expect(rail.getByTestId('composer-context-meter')).toBeVisible();
-  await expect(rail.getByTestId('composer-rate-limit-5h')).toHaveCount(0);
-  await expect(rail.getByTestId('composer-rate-limit-7d')).toHaveCount(0);
-  await expect(page.getByTestId('composer-toolbar').locator('[data-composer-meter]')).toHaveCount(0);
-  const usageTrigger = rail.getByTestId('usage-chip-trigger');
-  await expect(usageTrigger).toHaveText('45.7k');
+  await expect(page.getByTestId('activity-rail')).toHaveCount(0);
+  const toolbar = page.getByTestId('composer-toolbar');
+  await expect(toolbar.getByTestId('composer-context-meter')).toBeVisible();
+  const usageTrigger = toolbar.getByTestId('usage-chip-trigger');
+  await expect(usageTrigger).toContainText('45.7k');
 
   for (const width of [412, 360, 320]) {
     await page.setViewportSize({ width, height: 850 });
-    const railRow = rail.locator('[data-activity-rail-row]');
+    const railRow = toolbar;
     await expect.poll(() => railRow.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     const facts = page.getByTestId('chat-header-facts');
     await expect.poll(() => facts.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await facts.tap();
     for (const id of ['chat-header-project', 'chat-header-branch', 'chat-header-worktree', 'composer-context-meter', 'usage-chip-trigger', 'composer-attach']) {
       const box = await page.getByTestId(id).boundingBox();
       expect(box, id).not.toBeNull();
       expect(box!.x, id).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width, id).toBeLessThanOrEqual(width);
     }
-    // The worktree icon keeps its box at the end of the line at every width.
-    const worktree = (await page.getByTestId('chat-header-worktree').boundingBox())!;
-    const branch = (await page.getByTestId('chat-header-branch').boundingBox())!;
-    expect(worktree.width).toBeGreaterThanOrEqual(20);
-    expect(worktree.x).toBeGreaterThanOrEqual(branch.x + branch.width - 1);
+    await facts.tap();
+    await expect(page.getByTestId('workspace-menu')).toBeHidden();
   }
 
   // Tapping the compact context ring opens its own breakdown popover and closes on second tap.
-  const contextRing = rail.getByTestId('composer-context-meter').getByRole('button');
+  const contextRing = toolbar.getByTestId('composer-context-meter').getByRole('button');
   await contextRing.tap();
   const contextTooltip = page.getByRole('tooltip');
   await expect(contextTooltip).toBeVisible();
@@ -95,10 +85,12 @@ test('phone usage popover meters, attachments, workspace and command details rem
   await expect(popover).toHaveCount(0);
 
   await page.setViewportSize({ width: 412, height: 850 });
+  await page.getByTestId('chat-header-facts').tap();
   await page.getByTestId('chat-header-branch').tap();
   await expect(page.getByRole('menu', { name: 'Branches', exact: true })).toBeVisible();
   await page.getByTestId('chat-header-title').tap();
   await expect(page.getByRole('menu', { name: 'Branches', exact: true })).toHaveCount(0);
+  await page.getByTestId('chat-header-facts').tap();
   await page.getByTestId('chat-header-worktree').tap();
   await expect(page.getByRole('menu', { name: 'Workspace', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /New Worktree/i })).toBeVisible();

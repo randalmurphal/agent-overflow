@@ -53,22 +53,25 @@
   aria-haspopup="menu"
   aria-expanded={open}
   title={fullTitle}
+  aria-label={fullTitle}
   data-provider={provider}
   data-composer-toolbar-model
   data-testid="composer-model-menu-trigger"
-  class="{composerTriggerClasses} pl-1 compact:pl-1.5"
+  class="{composerTriggerClasses} pl-1 compact:pl-1 compact:pr-1"
 >
   <ProviderIcon {provider} size={13} />
-  <span class="truncate max-w-[200px] text-fg">{modelLabel}</span>
+  <span data-model-detail class="truncate max-w-[200px] text-fg">{modelLabel}</span>
   {#if effortLabel}
     <span
       class="shrink-0 text-fg-muted"
+      data-model-detail
       data-testid="composer-effort-label"
     >{effortLabel}</span>
   {/if}
   {#if contextChip}
     <span
       class="shrink-0 rounded-[var(--radius-field)] bg-surface-2/80 px-1 py-px text-[0.625rem] font-medium leading-tight text-fg-muted"
+      data-model-detail
       data-testid="composer-context-chip"
     >{contextChip}</span>
   {/if}
@@ -76,3 +79,12 @@
     <Icon icon={ChevronDown} size={12} strokeWidth={2} class="opacity-60" />
   </span>
 </button>
+
+<style>
+  /* Key off the input width so split panes and phones share a layout. */
+  @container input (width < 28rem) {
+    [data-composer-toolbar-model] {
+      gap: 0.25rem;
+    }
+  }
+</style>

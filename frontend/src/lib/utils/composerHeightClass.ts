@@ -1,5 +1,5 @@
 /**
- * Shared stylesheet classes for `--composer-height` on ChatView columns.
+ * Shared stylesheet classes for ChatView columns and activity panels.
  *
  * Why a generated CSS class rather than inline `style="--composer-height: Npx"`:
  * In WebKit, setting a CSS custom property inline on an ancestor allocates a
@@ -12,7 +12,7 @@
  * `MatchedDeclarationsCache` shared across mounts.
  */
 
-const registered = new Map<number, string>();
+const registered = new Map<string, string>();
 let styleRoot: HTMLStyleElement | undefined;
 
 function ensureStyleRoot(): HTMLStyleElement {
@@ -27,21 +27,23 @@ function ensureStyleRoot(): HTMLStyleElement {
   return styleRoot;
 }
 
-/**
- * Register (idempotently, keyed by rounded non-negative px) a `.ao-ch-N`
- * stylesheet rule defining `--composer-height: Npx` and return its class name.
- */
 export function composerHeightClass(heightPx: number): string {
+  return heightClass(heightPx, 'composer');
+}
+
+export function activityHeightClass(heightPx: number): string {
+  return heightClass(heightPx, 'activity');
+}
+
+function heightClass(heightPx: number, target: 'composer' | 'activity'): string {
   const px = Math.max(0, Math.round(heightPx));
-  const className = `ao-ch-${px}`;
+  const className = target === 'composer' ? `ao-ch-${px}` : `ao-ah-${px}`;
   if (typeof document === 'undefined') return className;
-  if (registered.has(px)) {
-    ensureStyleRoot();
-    return className;
-  }
-  const rule = `.${className}{--composer-height:${px}px}`;
   const sheet = ensureStyleRoot();
-  registered.set(px, rule);
-  sheet.appendChild(document.createTextNode(rule));
+  if (!registered.has(className)) {
+    const rule = `.${className}{--${target}-height:${px}px}`;
+    registered.set(className, rule);
+    sheet.appendChild(document.createTextNode(rule));
+  }
   return className;
 }
