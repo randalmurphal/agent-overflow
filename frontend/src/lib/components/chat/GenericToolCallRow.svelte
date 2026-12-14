@@ -409,7 +409,7 @@
       if (!threadId || !previewRouted(threadId)) return { name: '', title: '' };
       const entry = attachedBackendEntry(threadMachine(threadId, null));
       const name = entry ? backendDisplayName(entry) : 'that computer';
-      return { name, title: `Browsing on ${name}. The page is only visible there.` };
+      return { name, title: `Browsing on ${name}. Previews open with separate browser state.` };
     }
     return { name: '', title: '' };
   });

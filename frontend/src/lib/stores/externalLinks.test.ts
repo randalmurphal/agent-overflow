@@ -344,7 +344,7 @@ describe('devServerLabel', () => {
 describe('the delegate’s preview branches', () => {
   let cleanup = () => {};
   let originalOpen: typeof window.open;
-  const actions = { open: vi.fn(async () => {}), allow: vi.fn(async () => {}) };
+  const actions = { routed: () => false, open: vi.fn(async () => {}), allow: vi.fn(async () => {}) };
 
   function previewAnchor(attrs: Record<string, string>): HTMLAnchorElement {
     const link = document.createElement('a');

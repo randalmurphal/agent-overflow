@@ -28,9 +28,7 @@ type lintTarget struct {
 }
 
 // A linter sees only the files a pass compiles, so a file whose build
-// constraint no pass satisfies is never checked. `make go-lint` runs few
-// passes on the strength of one fact about the tree: no file needs one tag
-// on and another off. This test holds that fact.
+// constraint no pass satisfies is never checked.
 // It fails for a file that some combination of build tags compiles on a
 // linted system and that no pass compiles. The Windows passes name only the
 // launcher's packages, so they count only for a file that neither Linux nor

@@ -22,6 +22,7 @@ import (
 // complete Go->TS event contract from one scan.
 const (
 	activityRecordingChannel            = eventchan.Typed[activity.Status](eventchan.ActivityRecording)
+	browserPreviewChannel               = eventchan.Typed[appbrowser.PreviewOffer](eventchan.BrowserPreview)
 	browserCompanionStateChannel        = eventchan.Typed[appbrowser.CompanionEvent](eventchan.BrowserCompanionState)
 	browserHostChannel                  = eventchan.Typed[webview2host.Directive](eventchan.BrowserHost)
 	chatBarNewThreadDefaultsChannel     = eventchan.Typed[NewThreadDefaultsChangedEvent](eventchan.ChatBarNewThreadDefaults)

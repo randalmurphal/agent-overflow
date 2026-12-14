@@ -30,7 +30,7 @@ func TestIdlePreviewRetentionFollowsTicketsAndBrowserGrants(t *testing.T) {
 		t.Fatal("idle gateway without a visitor retained listeners")
 	}
 	gw.SetPorts(httpPorts(5173))
-	if _, err := gw.MintURL("phone", 5173, "/app/"); err != nil {
+	if _, err := gw.MintURL(PreviewDirect, "phone", 5173, "/app/"); err != nil {
 		t.Fatal(err)
 	}
 	gw.ReleaseIdlePorts()
@@ -43,7 +43,7 @@ func TestIdlePreviewRetentionFollowsTicketsAndBrowserGrants(t *testing.T) {
 		t.Fatal("an unspent expired invitation retained listeners")
 	}
 	gw.SetPorts(httpPorts(5173))
-	raw, err := gw.MintURL("phone", 5173, "/app/")
+	raw, err := gw.MintURL(PreviewDirect, "phone", 5173, "/app/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestIdleRetirementCannotSplitATicketToCookieHandoff(t *testing.T) {
 			})
 			t.Cleanup(gw.Close)
 			gw.SetPorts(httpPorts(5173))
-			raw, err := gw.MintURL("phone", 5173, "/")
+			raw, err := gw.MintURL(PreviewDirect, "phone", 5173, "/")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -291,7 +291,7 @@ func TestAPortWithNoAddressAtAllSaysSo(t *testing.T) {
 	if note := gw.Notes()[5173]; !strings.Contains(note, "No tailnet or LAN address") {
 		t.Fatalf("note = %q", note)
 	}
-	if _, err := gw.MintURL("", 5173, "/"); err == nil {
+	if _, err := gw.MintURL(PreviewDirect, "", 5173, "/"); err == nil {
 		t.Fatal("a URL was minted for a port nothing is serving")
 	}
 }
@@ -303,7 +303,7 @@ func TestMintURLNamesTheHostThePortAndThePath(t *testing.T) {
 	gw := newTestGateway(t)
 	gw.SetPorts(httpPorts(5173))
 
-	raw, err := gw.MintURL("session-1", 5173, "/app/index.html?tab=2")
+	raw, err := gw.MintURL(PreviewDirect, "session-1", 5173, "/app/index.html?tab=2")
 	if err != nil {
 		t.Fatalf("MintURL: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestAPreviewTicketIsSpentOnce(t *testing.T) {
 	gw := newTestGateway(t)
 	gw.SetPorts(httpPorts(5173))
 
-	raw, err := gw.MintURL("session-1", 5173, "/")
+	raw, err := gw.MintURL(PreviewDirect, "session-1", 5173, "/")
 	if err != nil {
 		t.Fatalf("MintURL: %v", err)
 	}
@@ -379,11 +379,11 @@ func TestALapsedGrantIsRefusedAndForgotten(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: previewCookiePrefix + "5173", Value: "token"})
 
-	if _, ok := gw.admits(req, 5173, previewCookiePrefix+"5173"); !ok {
+	if _, _, ok := gw.admits(req, 5173, previewCookiePrefix+"5173"); !ok {
 		t.Fatal("a live grant was refused")
 	}
 	now = now.Add(2 * time.Minute)
-	if _, ok := gw.admits(req, 5173, previewCookiePrefix+"5173"); ok {
+	if _, _, ok := gw.admits(req, 5173, previewCookiePrefix+"5173"); ok {
 		t.Fatal("a lapsed grant was admitted")
 	}
 	if _, ok := gw.grant("token"); ok {
@@ -399,7 +399,7 @@ func TestAGrantForAnotherPortIsRefused(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: previewCookiePrefix + "5173", Value: "token"})
-	if _, ok := gw.admits(req, 5173, previewCookiePrefix+"5173"); ok {
+	if _, _, ok := gw.admits(req, 5173, previewCookiePrefix+"5173"); ok {
 		t.Fatal("a grant minted on port 3000 admitted a request to port 5173")
 	}
 }
@@ -457,7 +457,7 @@ func TestARefusedPathSpendsNoTicketSlot(t *testing.T) {
 	gw := newTestGateway(t)
 	gw.SetPorts(httpPorts(5173))
 
-	raw, err := gw.MintURL("session-1", 5173, "/")
+	raw, err := gw.MintURL(PreviewDirect, "session-1", 5173, "/")
 	if err != nil {
 		t.Fatalf("MintURL: %v", err)
 	}
@@ -465,7 +465,7 @@ func TestARefusedPathSpendsNoTicketSlot(t *testing.T) {
 
 	// Enough refusals to evict the whole book, twice over.
 	for i := 0; i < previewTicketMax*2; i++ {
-		if _, err := gw.MintURL("session-1", 5173, "https://elsewhere.test/"); err == nil {
+		if _, err := gw.MintURL(PreviewDirect, "session-1", 5173, "https://elsewhere.test/"); err == nil {
 			t.Fatal("an absolute URL is not a preview path and must be refused")
 		}
 	}

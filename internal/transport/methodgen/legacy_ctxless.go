@@ -24,8 +24,6 @@ var legacyCtxlessMethods = []string{
 	"BookmarkUIRenderTrace",
 	"BrowseDirectory",
 	"BrowserCompanionPaneRect",
-	"BrowserCompanionRecentAddresses",
-	"BrowserCompanionThreadState",
 	"BrowserHostReport",
 	"CancelDevicePairing",
 	"CancelProviderLogin",

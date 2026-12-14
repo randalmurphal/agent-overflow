@@ -242,7 +242,7 @@ func companionPaneConnectionTie(t *testing.T) connectionTie {
 	app.browser.manager = manager
 	t.Cleanup(func() { _ = manager.Close() })
 	thread := makeWorkspaceThread(t, app, "thread-companion-tie")
-	access, err := app.bindBrowser(thread.ID)
+	access, err := app.bindBrowser(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestBrowserCompanionPaneAttachIsTheHostWindowsAlone(t *testing.T) {
 	app.browser.manager = manager
 	t.Cleanup(func() { _ = manager.Close() })
 	thread := makeWorkspaceThread(t, app, "thread-companion-host-window")
-	access, err := app.bindBrowser(thread.ID)
+	access, err := app.bindBrowser(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -825,6 +825,9 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	browserSettings := a.currentSettings()
 	a.refreshBrowserAccelerators()
 	a.browser.manager = a.newBrowserManager(dbDir, browserSettings)
+	a.browser.manager.SetPreviewSink(func(offer appbrowser.PreviewOffer) {
+		a.emit(browserPreviewChannel.With(offer))
+	})
 	a.browser.manager.SetEventSink(func(event appbrowser.CompanionEvent) {
 		a.emit(browserCompanionStateChannel.With(event))
 	})
@@ -837,6 +840,7 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	// browserMCPServer offers it to no thread until then.
 	if a.browser.manager.Available() || a.browser.headlessChromium {
 		a.browser.mcp = appbrowser.NewMCPServer(a.browser.manager, browserSettings.BrowserEnabled)
+		a.browser.mcp.ShareScreenshot = a.shareBrowserScreenshot
 	}
 	a.browser.liveEnabled.Store(browserSettings.BrowserEnabled)
 	a.terminals = terminal.NewManager(a.terminalOutputCallback, a.terminalExitCallback)

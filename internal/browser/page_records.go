@@ -81,7 +81,9 @@ func (m *Manager) writeRecordFilesLocked(threadIDs []ThreadID) error {
 	m.mu.Lock()
 	files := make([]pageRecordFile, 0, len(threadIDs))
 	for _, threadID := range threadIDs {
-		files = append(files, m.recordFileLocked(threadID))
+		if !threadID.IsViewer() {
+			files = append(files, m.recordFileLocked(threadID))
+		}
 	}
 	m.mu.Unlock()
 	var errs []error

@@ -1,7 +1,8 @@
 # Generated HTML previews
 
-Click an HTML file link in a conversation to open the page on the computer that
-owns that conversation. The desktop and compact layouts use the same path-link
+Click an HTML link to view a page served by the computer that owns the
+conversation. A full desktop viewing a carried thread opens its own native
+pane. A connected browser or phone opens the page on a user gesture. The desktop and compact layouts use the same path-link
 parser and click handler. Source files keep their editor behavior on the host;
 on a remote frontend, only HTML paths become actionable. A host advertises
 `preview.files.v1`; older hosts keep the existing link behavior until updated.
@@ -11,6 +12,14 @@ root-relative assets resolve under the thread's workspace. An explicitly linked
 file outside that workspace gets its containing folder as its root. No build or
 dev server is needed for a standalone page. A framework app that needs a server
 continues using the existing dev-server preview gateway.
+
+For a generated deliverable, write `.evidence/index.html` and its assets in
+the workspace and link `[Open preview](.evidence/index.html)`. The preview
+root is that workspace's `.evidence` directory. It must be a real directory.
+Bundle scripts, styles, fonts and images under that directory. Agent-offered
+pages can load same-origin frames and workers. Their network policy blocks
+external dependencies. The grant most recently redeemed on a preview origin
+sets the policy for subsequent requests to that origin.
 
 ## Serving and authorization
 
@@ -30,10 +39,23 @@ app's exact-origin gates; origin isolation alone does not isolate cookies.
 On-host callers use a literal `127.0.0.1` HTTP listener and need no networking
 setup. Host presence comes from transport's kernel-derived caller proof; it is
 not a user-supplied option. Remote callers use the same TLS sources as dev-server
-previews: tailnet HTTPS first, LAN second. A private LAN certificate pinned by
-the Android app is **not automatically trusted by an external browser**. Use
-tailnet HTTPS or install appropriate browser trust for private LAN previews;
-the app does not disable browser certificate verification.
+previews, preferring tailnet HTTPS over LAN.
+
+For a paired LAN preview, the desktop viewer spends the ticket over HTTPS
+using the paired computer's pin for that address. The transport accepts only
+the selected preview port. The native tab receives a separate single-use
+ticket for a loopback gateway. It displays the loopback address. The gateway
+keeps the remote grant and server cookies in memory, forwards WebSocket
+upgrades and preserves the owner's content security policy. Server cookies
+travel with requests. Scripts cannot read or change them through `document.cookie`.
+Apps that read a CSRF token from a cookie need another way to pass it.
+Duplicated tabs share the gateway until the last tab leaves. Removing the
+pairing ends access. No certificate is installed and DNS URLs use ordinary
+browser trust.
+
+An external browser on a phone or another computer still needs browser
+trust for the address it opens. Tailnet HTTPS works without installing a
+private LAN certificate.
 
 The filesystem handler uses `os.Root` for race-resistant containment, refuses
 hidden paths and non-regular files, never lists directories, and serves only

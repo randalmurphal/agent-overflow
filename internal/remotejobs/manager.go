@@ -149,7 +149,7 @@ func Validate(request Request) error {
 	switch {
 	case !entityid.Valid(request.ID):
 		message = "request_id must be a UUID chosen before calling remote_run. Reuse it only for an identical retry."
-	case !entityid.Valid(request.SourceThreadID):
+	case !entityid.ValidThread(request.SourceThreadID):
 		message = "The source conversation identity is invalid. Reopen the conversation before running a command."
 	case request.TimeoutSeconds < 0 || request.TimeoutSeconds > MaxTimeoutSeconds:
 		message = "timeout_seconds must be between 0 (no limit) and 604800 (seven days). It limits the job independently of wait_seconds."

@@ -23,6 +23,7 @@ export class CompanionEvent {
     "pageId"?: string;
     "error"?: string;
     "visible"?: boolean | null;
+    "agentShow"?: boolean;
     "sessionName"?: string;
 
     /**
@@ -137,25 +138,25 @@ export class CompanionEvent {
      */
     static createFrom($$source: any = {}): CompanionEvent {
         const $$createField2_0 = $$createType1;
-        const $$createField13_0 = $$createType3;
-        const $$createField17_0 = $$createType5;
-        const $$createField19_0 = $$createType7;
-        const $$createField20_0 = $$createType8;
+        const $$createField14_0 = $$createType3;
+        const $$createField18_0 = $$createType5;
+        const $$createField20_0 = $$createType7;
+        const $$createField21_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("pages" in $$parsedSource) {
             $$parsedSource["pages"] = $$createField2_0($$parsedSource["pages"]);
         }
         if ("accelerator" in $$parsedSource) {
-            $$parsedSource["accelerator"] = $$createField13_0($$parsedSource["accelerator"]);
+            $$parsedSource["accelerator"] = $$createField14_0($$parsedSource["accelerator"]);
         }
         if ("find" in $$parsedSource) {
-            $$parsedSource["find"] = $$createField17_0($$parsedSource["find"]);
+            $$parsedSource["find"] = $$createField18_0($$parsedSource["find"]);
         }
         if ("downloads" in $$parsedSource) {
-            $$parsedSource["downloads"] = $$createField19_0($$parsedSource["downloads"]);
+            $$parsedSource["downloads"] = $$createField20_0($$parsedSource["downloads"]);
         }
         if ("download" in $$parsedSource) {
-            $$parsedSource["download"] = $$createField20_0($$parsedSource["download"]);
+            $$parsedSource["download"] = $$createField21_0($$parsedSource["download"]);
         }
         return new CompanionEvent($$parsedSource as Partial<CompanionEvent>);
     }
@@ -355,6 +356,12 @@ export class PageInfo {
     "error"?: string;
 
     /**
+     * PrivatePreview requires this viewer's grant. Its visible address
+     * cannot open the page in another browser.
+     */
+    "privatePreview"?: boolean;
+
+    /**
      * Agent is whether an agent's tool call is acting on the page
      * (activity.go).
      */
@@ -495,6 +502,47 @@ export class PaneRect {
     static createFrom($$source: any = {}): PaneRect {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new PaneRect($$parsedSource as Partial<PaneRect>);
+    }
+}
+
+/**
+ * PreviewOffer is the only part of a show request shared with other devices.
+ * The address stays here until a viewer redeems this particular request.
+ */
+export class PreviewOffer {
+    "threadId": string;
+    "seq": number;
+    "id": string;
+    "kind": string;
+    "host": string;
+
+    /** Creates a new PreviewOffer instance. */
+    constructor($$source: Partial<PreviewOffer> = {}) {
+        if (!("threadId" in $$source)) {
+            this["threadId"] = "";
+        }
+        if (!("seq" in $$source)) {
+            this["seq"] = 0;
+        }
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PreviewOffer instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PreviewOffer {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PreviewOffer($$parsedSource as Partial<PreviewOffer>);
     }
 }
 

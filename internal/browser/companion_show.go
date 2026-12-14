@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"agent-overflow/internal/browser/turnorder"
 )
@@ -35,7 +34,7 @@ func (m *Manager) ShowCompanion(ctx context.Context, access Access) (ShowOutcome
 	if err := m.bound(access); err != nil {
 		return ShowPassed, "", err
 	}
-	if strings.TrimSpace(access.Workspace()) == "" {
+	if !access.hasBrowserScope() {
 		return ShowPassed, "", fmt.Errorf("browser: invalid caller scope")
 	}
 	turn, err := m.selectionTurn(ctx, access)

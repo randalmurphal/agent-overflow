@@ -74,7 +74,7 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 		scope, opener = candidate, pageWithHandle(candidate, popup.Opener)
 		break
 	}
-	if opener == nil || m.popupRefusedLocked(scope, opener) {
+	if opener == nil || opener.previewOrigin.Load() != nil || m.popupRefusedLocked(scope, opener) {
 		return popupReservation{}, false
 	}
 	p := newManagedPage(opener.owner, opener.access)

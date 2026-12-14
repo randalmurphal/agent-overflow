@@ -874,10 +874,18 @@ and anti-changes that live only here:
   its own project ([project identity](specs/remote-access.md#7d-project-identity)).
 - Cross-device advisory toasts are not worth fixing; only sticky
   misattributed banners get connection attribution.
-- Browser pane: an embedded real engine per platform, never a streamed
-  simulation, and no remote fallback for it. Clipboard file paste for Teams
+- Each desktop shows browser pages in its own native engine. A remote
+  preview opens independently of the agent's browser state. Focused
+  desktop threads may automatically open generated HTML and shared dev
+  servers. Other websites require a click. Phones always wait for a tap.
+  See [Embedded browser](specs/embedded-browser.md).
+- Agent offers for files and dev servers restrict network requests to the
+  preview origin, even when opened with the preview button. Following a link
+  directly allows the page to load external dependencies and contact
+  services reachable from the viewing computer.
+- Clipboard file paste for Teams
   is impossible (Teams refuses every pasted file object); the toolbar button
-  is "Show in folder". `docs/specs/embedded-browser.md`.
+  is "Show in folder".
 - A browser page fills the pane at 1:1 and reflows with it, like a tab in
   any browser. A fixed page size is an explicit `browser_viewport set`,
   never a default the pane scales down.

@@ -345,9 +345,8 @@ $(GOLANGCI_LINT_BUILT):
 # identifier whose last use a change deleted. CI passes no flags.
 #
 # The passes read every Go file this host compiles and the Windows
-# launcher's packages as Windows compiles them. Two passes reach every file
-# here: one with no build tag and one with every tag that selects files,
-# because no file needs one of those tags on and another off.
+# launcher's packages as Windows compiles them. The manual two-computer
+# test needs a separate pass because it excludes noremote and providersmoke.
 # TestExhaustiveLintPassesReachEveryFile reads the passes from this recipe
 # and fails for a file none of them compiles. Every file only macOS
 # compiles is in the untagged set, which CI's macOS job lints with `make
@@ -368,6 +367,7 @@ GO_LINT = $(GOLANGCI_LINT) run --timeout 20m $(GO_LINT_FLAGS)
 go-lint: $(GOLANGCI_LINT_BUILD)
 	$(GO_LINT) ./...
 	$(GO_LINT) --disable unused --build-tags nogui,noremote,providersmoke,linearlive ./...
+	$(GO_LINT) --disable unused --build-tags physicalpeer ./...
 	@set -e; for tags in "" noremote; do \
 		packages=$$(GOOS=windows CGO_ENABLED=0 go list -deps -tags "$$tags" ./cmd/agent-overflow-windows | sed -n 's|^agent-overflow/|./|p'); \
 		if [ -z "$$packages" ]; then echo "ERROR: no packages found for the Windows launcher"; exit 1; fi; \
@@ -588,6 +588,12 @@ test-race: netns-tool gocache-trim-tool
 	if [ -z "$$packages" ]; then echo "ERROR: no Go packages found"; exit 1; fi; \
 	$(call go-prefetch,$(GO_PACKAGE_ROOTS)); \
 	"$(NETNS)" go test -race -timeout 1800s $(RACE_FLAGS) $$packages
+
+.PHONY: physical-peer-build
+# Compile only. The manual launcher supplies a disposable output path.
+physical-peer-build:
+	@test -n "$(PEER_OUTPUT)" || { echo "Use scripts/physical-peer.sh" >&2; exit 2; }
+	go test -c -tags physicalpeer -o "$(PEER_OUTPUT)" ./internal/app
 
 # provider-smoke is the real-provider gate: it drives one trivial workflow
 # through the REAL `claude` and `codex` binaries (default PATH resolution — no

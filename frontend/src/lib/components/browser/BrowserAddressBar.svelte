@@ -111,6 +111,11 @@
   // field takes the page's address.
   let draft: { pageId: string; text: string } | null = $state(null);
   const thread = browserPaneThread();
+  let local = $derived.by(() => {
+    const id = thread();
+    const owner = id && browserPaneAttachment(id)?.owner;
+    return !owner || owner === id;
+  });
   let mount = $derived.by(() => {
     const threadId = thread();
     return threadId ? browserPaneMountId(threadId) : null;
@@ -314,8 +319,10 @@
           title={SIZE_TITLE}
         >{sizeLabel}</span>
       {/if}
-      <BrowserJarControl bind:this={jarControl} />
-      <IconButton label="Open file" title="Open a file from this workspace" size="sm" testId="browser-open-file" onClick={() => onOpenFile()}><Icon icon={FileSearch} size={14} /></IconButton>
+      {#if local}
+        <BrowserJarControl bind:this={jarControl} />
+        <IconButton label="Open file" title="Open a file from this workspace" size="sm" testId="browser-open-file" onClick={() => onOpenFile()}><Icon icon={FileSearch} size={14} /></IconButton>
+      {/if}
       {#if activeIsLocalFile}
         <IconButton label="Show in folder" size="sm" onClick={() => void onRevealPageFile()}><Icon icon={FolderOpen} size={14} /></IconButton>
       {/if}
@@ -344,7 +351,7 @@
       {#if jarLabel}
         <MenuItem label="Cookie jar" description={jarLabel} testId="browser-more-jar" onSelect={() => pick(() => jarControl?.openMenu(moreAnchor))} />
       {/if}
-      <MenuItem label="Open file" onSelect={() => pick(onOpenFile)} />
+      {#if local}<MenuItem label="Open file" onSelect={() => pick(onOpenFile)} />{/if}
       {#if activeIsLocalFile}
         <MenuItem label="Show in folder" onSelect={() => pick(() => void onRevealPageFile())} />
       {/if}

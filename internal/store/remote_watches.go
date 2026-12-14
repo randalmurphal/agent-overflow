@@ -102,7 +102,7 @@ func (w RemoteWatch) Refused() bool {
 // True permits cleanup on a definite refusal (new or previously refused).
 // False preserves an earlier accepted/uncertain attempt, even if a retry fails.
 func (s *Store) RegisterRemoteWatch(w RemoteWatch) (_ bool, err error) {
-	if !entityid.Valid(w.ComputerID) || !entityid.Valid(w.RequestID) || !entityid.Valid(w.ThreadID) || !validTransferDigest(w.Fingerprint) || len(w.Label) > 1024 || len(w.Command) > 1024 || len(w.ComputerName) > 1024 {
+	if !entityid.Valid(w.ComputerID) || !entityid.Valid(w.RequestID) || !entityid.ValidThread(w.ThreadID) || !validTransferDigest(w.Fingerprint) || len(w.Label) > 1024 || len(w.Command) > 1024 || len(w.ComputerName) > 1024 {
 		return false, errors.New("invalid remote job watch")
 	}
 	tx, release, err := s.beginDurableTx(context.Background())

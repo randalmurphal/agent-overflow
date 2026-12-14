@@ -7,6 +7,7 @@ export {
     FindState,
     PageInfo,
     PaneRect,
+    PreviewOffer,
     RecentAddress,
     ThreadDownload
 } from "./models.js";

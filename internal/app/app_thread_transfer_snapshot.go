@@ -70,6 +70,11 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	if err := a.stopExistingSessionLocked(row.ThreadID); err != nil {
 		return completed, err
 	}
+	// Revocation stops new tool calls. Drain any screenshot upload already
+	// admitted before taking the thread's attachment snapshot.
+	if a.browser.mcp != nil {
+		a.browser.mcp.Retire(row.ThreadID)
+	}
 	if a.triageRouter() != nil {
 		if err := a.triageRouter().FlushThread(row.ThreadID); err != nil {
 			return completed, err

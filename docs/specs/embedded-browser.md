@@ -363,7 +363,28 @@ permission rules. `browser_clipboard` never touches the OS clipboard.
 WSL file paths for `open_file` on Windows resolve through
 `\\wsl.localhost\<distro>\...`, because the engine is a Windows process.
 
-## 9. Windowless deployments
+## 9. Remote previews and windowless deployments
+
+An agent explicitly showing a page offers its current address to devices
+viewing the thread. The owning computer keeps the latest offer in memory
+until replaced, hidden, closed or restarted. Changing tabs or navigating
+on the owner does not silently update the offer. A preview on another
+computer has its own cookies, viewport and document state. Use a shared
+screenshot for an exact visual record.
+
+A desktop with the focused thread and a native engine can open a fresh
+offer for an HTML file or shared dev server beside the conversation.
+A private viewer belongs to that computer and thread pair, has no local
+workspace or agent tools, and closes with its last pane mount.
+Reopening uses a fresh ticket. A dot on the header globe marks an
+available preview. On a phone, connected browser or background thread,
+pressing the globe opens a file or shared server. For other websites
+the globe shows the full host for confirmation. A replacement offer
+dismisses that confirmation. When the pane already holds the preview,
+the globe toggles the pane. Hydration and reconnect never launch a page.
+See [the preview gateway](remote-access.md#dev-server-preview-across-machines-the-port-gateway)
+for authorization and [generated HTML](../architecture/file-previews.md)
+for file boundaries and certificate requirements.
 
 A deployment without a window has no engine and no browser tools, unless
 it asks for headless Chromium:

@@ -165,7 +165,7 @@ func (a *App) peerThreadAgentStop(ctx context.Context, computerID, sourceThreadI
 func (a *App) serveThreadAgentPeer(ctx context.Context, owner string, call ThreadPeerCall) (ThreadPeerReply, error) {
 	source := strings.TrimSpace(call.Source.ThreadID)
 	var args threadAgentPeerArgs
-	if err := json.Unmarshal(call.Args, &args); err != nil || !entityid.Valid(source) || !entityid.Valid(args.ThreadID) {
+	if err := json.Unmarshal(call.Args, &args); err != nil || !entityid.ValidThread(source) || !entityid.ValidThread(args.ThreadID) {
 		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"An agents call must name the thread it came from and the thread it is about.", err)
 	}

@@ -40,7 +40,7 @@ func (a *App) runThreadPeerRequest(ctx context.Context, owner string, call Threa
 	source := call.Source
 	source.ThreadID = strings.TrimSpace(source.ThreadID)
 	source.ComputerID = strings.TrimSpace(source.ComputerID)
-	if !entityid.Valid(source.ThreadID) || !entityid.Valid(source.ComputerID) {
+	if !entityid.ValidThread(source.ThreadID) || !entityid.Valid(source.ComputerID) {
 		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"A forwarded request must name the thread and computer it came from.", nil)
 	}

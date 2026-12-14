@@ -119,10 +119,13 @@ func TestResolveUsesWorkspaceOrContainingFolder(t *testing.T) {
 
 func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 	dir := t.TempDir()
-	file := writePage(t, dir, "a #?.html", "<h1>ready</h1>")
+	file := writePage(t, dir, ".evidence/a #?.html", "<h1>ready</h1>")
+	writePage(t, dir, ".evidence/theme.css", "css")
+	writePage(t, dir, ".evidence/.secret", "private")
+	writePage(t, dir, "other.txt", "outside")
 	m := New(transport.PreviewGatewayConfig{})
 	t.Cleanup(m.Close)
-	link, err := m.Open(file, dir, "", true)
+	link, err := m.Open(transport.PreviewDirect, file, dir, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +152,18 @@ func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 	if response.Request.URL.RawQuery != "" {
 		t.Fatal("ticket remains in address")
 	}
+	for path, status := range map[string]int{"theme.css": 200, ".secret": 404, "other.txt": 404} {
+		res, err := client.Get(response.Request.URL.JoinPath("..", path).String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := res.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != status {
+			t.Errorf("%s: status %d", path, res.StatusCode)
+		}
+	}
 	unauthorized, err := (&http.Client{Timeout: 3 * time.Second}).Get(response.Request.URL.String())
 	if err != nil {
 		t.Fatal(err)
@@ -159,14 +174,14 @@ func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 	if unauthorized.StatusCode != 401 {
 		t.Fatalf("unauthorized status %d", unauthorized.StatusCode)
 	}
-	if _, err := m.Open(file, dir, "remote-session", false); err == nil {
+	if _, err := m.Open(transport.PreviewDirect, file, dir, "remote-session", false); err == nil {
 		t.Fatal("remote session fell back to cleartext loopback")
 	}
 	if len(m.entries) != 1 {
 		t.Fatal("failed remote open leaked an entry")
 	}
 	m.Close()
-	if _, err := m.Open(file, dir, "", true); err == nil {
+	if _, err := m.Open(transport.PreviewDirect, file, dir, "", true); err == nil {
 		t.Fatal("closed manager reopened")
 	}
 }
@@ -178,7 +193,7 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 	for i := 0; i <= maxDirectories; i++ {
 		dir := t.TempDir()
 		file := writePage(t, dir, "index.html", "page")
-		if _, err := m.Open(file, dir, "", true); err != nil {
+		if _, err := m.Open(transport.PreviewDirect, file, dir, "", true); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
@@ -188,10 +203,23 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 	if len(m.entries) != maxDirectories {
 		t.Fatal("directory budget exceeded")
 	}
-	if _, err := oldest.gateway.MintURL("", oldest.port, "/index.html"); err == nil {
+	if _, err := oldest.gateway.MintURL(transport.PreviewDirect, "", oldest.port, "/index.html"); err == nil {
 		t.Fatal("retired directory retained authorization")
 	}
 	if err := oldest.check("index.html"); err == nil {
 		t.Fatal("retired root remained open")
+	}
+}
+
+func TestEvidenceRootCannotPointAtAnotherDirectory(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	writePage(t, other, "page.html", "private")
+	if err := os.Symlink(other, filepath.Join(dir, ".evidence")); err != nil {
+		t.Fatal(err)
+	}
+	m := New(transport.PreviewGatewayConfig{})
+	defer m.Close()
+	if _, err := m.Open(transport.PreviewDirect, ".evidence/page.html", dir, "", true); err == nil {
+		t.Fatal("served a symlinked evidence directory")
 	}
 }

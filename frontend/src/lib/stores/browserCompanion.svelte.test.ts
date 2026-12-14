@@ -23,7 +23,7 @@ import { setBindingMock } from '../../test/mocks/bindings-app';
 import { flushSync } from 'svelte';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
 import { noteThread, forgetBackendEntities } from '../transport/entityIndex';
-import { stageBackend } from '../../test/helpers/backends';
+import { stageBackend, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import * as runMode from '../transport/runMode';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import { setHostWindowFromBootstrap } from '../transport/pageHost';
@@ -470,13 +470,14 @@ describe('browser companion state routing', () => {
     });
   });
 
-  it('does not ask the local host to hydrate another computer’s native browser', () => {
-    const read = setBindingMock('BrowserCompanionThreadState', vi.fn());
-    stageBackend({ id: 'remote', backendId: 'remote' });
-    noteThread('remote-browser', 'remote');
-    hydrateBrowserCompanionState('remote-browser');
-    hydrateBrowserCompanionState('unknown-browser');
-    expect(read).not.toHaveBeenCalled();
+  it('reads the private viewer for a carried thread and refuses an unknown owner', async () => {
+    const read = setBindingMock('BrowserCompanionThreadState', async (threadId: string) => ({ kind: 'state', threadId, pages: [] }));
+    stageBackend({ id: 'remote', backendId: REMOTE_BACKEND_UUID });
+    noteThread('thread-browser', 'remote');
+    await readBrowserCompanionState('thread-browser');
+    await readBrowserCompanionState('unknown-browser');
+    expect(read).toHaveBeenCalledExactlyOnceWith(`viewer:${REMOTE_BACKEND_UUID}:thread-browser`);
+    expect(browserThreadState('thread-browser')?.threadId).toBe('thread-browser');
   });
 
   it('does not treat a frontend controller’s admin grant as a native execution host', () => {

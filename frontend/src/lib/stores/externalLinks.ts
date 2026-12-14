@@ -6,6 +6,7 @@ import { runMode } from '../transport/runMode';
 import type { BackendKey } from '../transport/backendKey';
 import { errString } from '../utils/errors';
 import { isModClick } from '../utils/modClick';
+import { parsePreviewTarget } from '../utils/previewLinkExtension';
 import { PATH_LINK_HREF_PREFIX } from '../utils/pathLinkExtension';
 import { FORGE_ATTACHMENT_HREF_PREFIX } from '../utils/forgeAttachments';
 import { isOpenableScheme, urlScheme } from '../markdown';
@@ -25,6 +26,7 @@ import { createStore } from '../utils/store.svelte';
  */
 export interface PreviewLinkActions {
   open: (threadId: string, port: number, path: string) => Promise<void>;
+  routed: (threadId: string) => boolean;
   allow: (backend: BackendKey, port: number) => Promise<void>;
 }
 
@@ -209,14 +211,17 @@ function handleExternalLinkClick(event: MouseEvent): void {
 
   event.preventDefault();
 
-  // Mod+click opens the link in the thread's companion browser, which is a
-  // NATIVE view of ONE host process — the thread's, since that is where
-  // `browserCompanionAct` routes. So the gesture needs more than `host` in
-  // hand: with the thread on another machine, in a browser tab on the
-  // host, with no browser engine or the browser turned off, or under
-  // compact, which shows no browser pane, it would mint a page nobody sees
-  // or nothing at all. `canPresentNativeBrowser` answers all of it, and
-  // off it the click falls back to the plain behaviour.
+  // A click can precede the dev-server list or a scope grant. Never let a
+  // foreign localhost address fall through to a service on this device.
+  const source = threadIdForTarget(event.target);
+  const server = parsePreviewTarget(safeURL);
+  if (source && server && previewActions.current?.routed(source)) {
+    if (event.button === 0) void previewActions.current.open(source, server.port, server.path);
+    return;
+  }
+
+  // A desktop can present a carried thread in its own private viewer.
+  // Other clients and compact layouts use the plain link behaviour.
   // Middle-click is deliberately not in this branch: it means "somewhere
   // other than here" in every browser, and the system browser is that
   // somewhere.

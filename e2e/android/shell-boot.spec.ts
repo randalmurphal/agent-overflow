@@ -89,6 +89,7 @@ import {
 
 import { prepareEmulatorScreen, tapNode } from './native-controls.js';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
+import { setScenario, threadToolsScenario } from '../tests/thread-tools-helpers.js';
 import { unusedPort } from '../src/ports.js';
 import { compareBundleVersions } from '../../frontend/src/lib/native/bundleVersion.ts';
 import {
@@ -1012,6 +1013,57 @@ test('new pairings preserve a legacy first computer and removing it preserves th
   }
 });
 
+async function pairAndUnlock(harness: HarnessApp, page: Page, device: AndroidDevice): Promise<void> {
+  const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
+  await openPairingFragment(page, fragmentOf(invite));
+  await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pair', exact: true }).click();
+  const shown = page.getByLabel('Verification number');
+  await expect(shown).toBeVisible();
+  await confirmOnHost(harness, ((await shown.textContent()) ?? '').trim());
+  const lock = page.getByTestId('app-lock');
+  await expect(lock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
+  await passCredentialPrompt(device, lock);
+}
+
+test('a remote website waits for confirmation and opens outside the Android shell', async ({ device, harness, page }) => {
+  const { projects: [project] } = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{
+      name: 'shell-preview',
+      repo: { commits: [{ files: { 'README.md': 'ok' } }] },
+      threads: [{ title: 'Website preview', provider: 'claude', turns: [{ userText: 'hi', items: [{ kind: 'assistant_text', summary: 'ok' }] }] }],
+    }],
+  });
+  await pairAndUnlock(harness, page, device);
+  await page.getByTestId('thread-row').filter({ hasText: 'Website preview' }).click();
+  await expect(page.getByTestId('chat-header-title')).toHaveText('Website preview');
+  const server = 'ao-browser-tools';
+  await setScenario(harness, project.path, threadToolsScenario({
+    name: 'shell-website', provider: 'claude',
+    turns: [{ steps: [
+      { call: { server, tool: 'browser_open', args: { url: 'https://example.org/docs' } } },
+      { call: { server, tool: 'browser_pane', args: { action: 'visibility', visible: true } } },
+    ], text: 'Website offered.' }],
+  }));
+  await harness.send(project.threadIds[0], 'Show the website');
+  const globe = page.getByRole('button', { name: 'Open example.org' });
+  await globe.click();
+  const dialog = page.getByRole('dialog', { name: 'Open in browser' });
+  await expect(dialog.getByText('example.org')).toBeVisible();
+  await pressBack(device);
+  await expect(dialog).toHaveCount(0);
+  await expect(globe).toBeVisible();
+  expect(await focusedWindow(device)).toContain(SHELL_PACKAGE);
+  await globe.click();
+  const handler = (await device.shell('cmd package resolve-activity --brief -a android.intent.action.VIEW -d https://example.org/docs'))
+    .toString().trim().split('\n').at(-1)!.split('/')[0];
+  expect(handler).not.toBe(SHELL_PACKAGE);
+  // Chrome can open its first-run screen. Android owns this navigation,
+  // so there is no navigation completion in the original WebView.
+  await dialog.getByRole('button', { name: 'Open' }).click({ noWaitAfter: true });
+  await expect.poll(() => focusedWindow(device)).toContain(handler + '/');
+});
+
 test('ApkUpdate plugin registers, opens install settings, and renders unified phone Updates and Computers', async ({
   device,
   harness,
@@ -1024,16 +1076,7 @@ test('ApkUpdate plugin registers, opens install settings, and renders unified ph
       threads: [{ title: 'ApkUpdate thread', turns: [{ userText: 'hi', items: [{ kind: 'assistant_text', summary: 'ok' }] }] }],
     }],
   });
-  const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
-  await openPairingFragment(page, fragmentOf(invite));
-  await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
-  await page.getByRole('button', { name: 'Pair', exact: true }).click();
-  const shown = page.getByLabel('Verification number');
-  await expect(shown).toBeVisible();
-  await confirmOnHost(harness, ((await shown.textContent()) ?? '').trim());
-  const lock = page.getByTestId('app-lock');
-  await expect(lock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
-  await passCredentialPrompt(device, lock);
+  await pairAndUnlock(harness, page, device);
   await expect(page.getByTestId('thread-row').filter({ hasText: 'ApkUpdate thread' })).toBeVisible({ timeout: PAIRED_MOUNT_MS });
 
   // 1. ApkUpdate plugin is registered and reports real package metadata.

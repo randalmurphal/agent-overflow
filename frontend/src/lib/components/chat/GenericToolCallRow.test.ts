@@ -753,7 +753,7 @@ describe('<GenericToolCallRow> browser tools on another machine', () => {
 
     const where = getByTestId('tool-call-card-where');
     expect(where.getAttribute('title')).toBe(
-      'Browsing on Laptop. The page is only visible there.',
+      'Browsing on Laptop. Previews open with separate browser state.',
     );
     expect(where.dataset.machine).toBe('Laptop');
     expect(where.textContent).toContain('Laptop');

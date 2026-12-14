@@ -4,12 +4,22 @@ package browser
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/entityid"
+	"agent-overflow/internal/servercert"
+	"agent-overflow/internal/transport"
 )
 
 // TestNativeEngineRealPopupsPassTheWorkspacePolicy has a workspace page open
@@ -184,5 +194,85 @@ func assertNativeEvalBridge(ctx context.Context, t *testing.T, manager *Manager,
 		if raw, err := bridge.evalBody(ctx, body); err == nil {
 			t.Errorf("evalBody(%q) = %q, want an error", body, raw)
 		}
+	}
+}
+
+// Exercise the native document policy independently of the gateway's CSP.
+// The parent load event waits for both frame navigation decisions.
+func TestNativeEngineRealCarriedPreview(t *testing.T) {
+	window := smokeWindow(t)
+	var escaped, sibling atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	loaded := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/report", http.StatusFound)
+	})
+	mux.HandleFunc("/report", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := fmt.Fprintf(w, `<!doctype html><body onload="fetch('/ready')"><iframe src="%s"></iframe><iframe src="/asset"></iframe></body>`, other.URL); err != nil {
+			t.Errorf("write preview page: %v", err)
+		}
+	})
+	mux.HandleFunc("/asset", func(w http.ResponseWriter, r *http.Request) {
+		sibling.Store(true)
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		close(loaded)
+	})
+	material, err := servercert.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &transport.PreviewLANSource{LANIP: func() string { return "127.0.0.1" }, TLS: &tls.Config{Certificates: []tls.Certificate{material.Certificate}, MinVersion: tls.VersionTLS12}}
+	gateway, port, err := transport.NewContentPreview(transport.PreviewGatewayConfig{Sources: []transport.PreviewListenerSource{source}}, mux, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gateway.Close()
+	target, err := gateway.MintURL(transport.PreviewDirect, "", port, "/start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := deviceclient.NewPinnedTransport(material.Fingerprint)
+	defer pinned.CloseIdleConnections()
+	computer := entityid.New()
+	var opened atomic.Bool
+	m := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{NativeWindow: window.NativeWindow, OpenViewerPreview: func(ctx context.Context, id string, u *url.URL) (*url.URL, func(), error) {
+		if id != computer {
+			return nil, nil, fmt.Errorf("wrong computer %s", id)
+		}
+		opened.Store(true)
+		return transport.OpenViewerPreview(ctx, u, pinned, func() bool { return true })
+	}})
+	defer func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("close viewer: %v", err)
+		}
+	}()
+	caller, err := ViewerCaller(ThreadID("viewer:" + computer + ":" + entityid.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := m.NewCompanionPage(ctx, m.Bind(caller), target); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-loaded:
+	case <-ctx.Done():
+		t.Fatal("preview never finished loading")
+	}
+	if !opened.Load() {
+		t.Fatal("the pinned gateway was bypassed")
+	}
+	if escaped.Load() || !sibling.Load() {
+		t.Fatalf("other origin loaded = %v, sibling loaded = %v", escaped.Load(), sibling.Load())
 	}
 }

@@ -198,7 +198,7 @@ func (a *App) serveThreadOwnerOp(ctx context.Context, owner string, call ThreadP
 	source := strings.TrimSpace(call.Source.ThreadID)
 	var args threadOwnerOpArgs
 	err := json.Unmarshal(call.Args, &args)
-	if err != nil || !entityid.Valid(source) || !entityid.Valid(args.Spawn) || args.Seq < 1 ||
+	if err != nil || !entityid.ValidThread(source) || !entityid.Valid(args.Spawn) || args.Seq < 1 ||
 		!slices.Contains([]string{store.OwnerOpArchive, store.OwnerOpDelete, store.OwnerOpRelease, store.OwnerOpSupersede}, args.Op) {
 		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"An owner operation must name the thread it came from, its spawn, its sequence and one of archive, delete, release or supersede.", err)

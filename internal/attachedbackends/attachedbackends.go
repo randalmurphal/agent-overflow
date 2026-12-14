@@ -34,6 +34,7 @@ import (
 	"golang.org/x/sync/singleflight"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -630,6 +631,20 @@ func (m *Manager) RepairAddress(ctx context.Context, id, endpoint string) (strin
 		held.markReachable()
 	}
 	return route.Endpoint, err
+}
+
+// OpenViewerPreview uses the carrier for this computer only. A replacement
+// pairing cannot inherit a preview opened through its predecessor.
+func (m *Manager) OpenViewerPreview(ctx context.Context, id string, target *url.URL) (*url.URL, func(), error) {
+	held, err := m.carrier(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	pinned, err := held.client.PreviewTransport(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	return transport.OpenViewerPreview(ctx, target, pinned, func() bool { return m.life.Err() == nil && !held.client.Retired() })
 }
 
 // CheckRoutes verifies every known address of one machine without a

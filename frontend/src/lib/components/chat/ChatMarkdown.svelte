@@ -620,7 +620,7 @@
       {token.text ?? token.raw}
     {/snippet}
     {#snippet image({ token, src })}
-      <StreamdownImageHost {token} {src} backend={threadMachine(threadId, null)} />
+      <StreamdownImageHost {token} {src} {threadId} backend={threadMachine(threadId, null)} />
     {/snippet}
   </Streamdown>
 {/snippet}

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,8 +94,12 @@ type managedPage struct {
 	docEpoch    atomic.Uint64
 	// userNav is the address-bar navigation running under mu, for the stop
 	// button to mark (companion_navigate.go); navMu guards it.
-	navMu   sync.Mutex
-	userNav *userNavigation
+	// A ticketed viewer tab stays on the gateway that served it, including
+	// redirects before the engine reports its first committed address.
+	previewOrigin atomic.Pointer[url.URL]
+	stopPreview   func()
+	navMu         sync.Mutex
+	userNav       *userNavigation
 	// viewport is the size the page last laid out at (packViewport), and
 	// viewportFailed the size it last refused (viewport.go). A pane resize
 	// lays out only the active page, so a hidden page lags its thread's

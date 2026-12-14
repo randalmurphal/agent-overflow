@@ -3,6 +3,9 @@ package app
 import (
 	"errors"
 	"path/filepath"
+	"strings"
+
+	"agent-overflow/internal/entityid"
 
 	"agent-overflow/internal/localimage"
 	"agent-overflow/internal/transport"
@@ -49,6 +52,10 @@ func (a *App) GetLocalImage(path, workspacePath string, maxWidth int) (LocalImag
 	if a.shuttingDown.Load() {
 		return LocalImage{}, ErrShuttingDown
 	}
+	path, err := a.localImagePath(path)
+	if err != nil {
+		return LocalImage{}, err
+	}
 	resolved, err := a.localImages().Resolve(path, workspacePath, maxWidth)
 	if err != nil {
 		return LocalImage{}, err
@@ -82,11 +89,36 @@ func (a *App) GetLocalImage(path, workspacePath string, maxWidth int) (LocalImag
 //ao:scope attachments:write
 //ao:route selected
 func (a *App) SaveLocalImage(path, workspacePath string) (string, error) {
+	path, err := a.localImagePath(path)
+	if err != nil {
+		return "", err
+	}
 	original, err := localimage.ReadOriginal(path, workspacePath)
 	if err != nil {
 		return "", err
 	}
 	return a.saveDownload(filepath.Base(original.Path), original.MimeType, original.Data)
+}
+
+// The markdown renderer qualifies a portable capture with the thread
+// displaying it. Both display and save pass through the ownership check.
+func (a *App) localImagePath(path string) (string, error) {
+	ref, ok := strings.CutPrefix(path, "ao-screenshot:")
+	if !ok {
+		return path, nil
+	}
+	thread, name, ok := strings.Cut(ref, "/")
+	captureID, named := strings.CutPrefix(name, "screenshot-")
+	captureID, jpeg := strings.CutSuffix(captureID, ".jpg")
+	if !ok || !entityid.ValidThread(thread) || !named || !jpeg || !entityid.Valid(captureID) || a.attachments == nil {
+		return "", errors.New("invalid shared screenshot")
+	}
+	id, err := a.store.ThreadImageID(thread, name)
+	if err != nil {
+		return "", err
+	}
+	_, file, err := a.attachments.PathForThread(thread, id)
+	return file, err
 }
 
 // localImages is the lazily constructed service behind both methods and the

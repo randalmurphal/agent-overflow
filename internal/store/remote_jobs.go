@@ -73,7 +73,7 @@ func (s *Store) GetRemoteJob(id string) (RemoteJob, error) {
 // are immutable; a caller cannot reuse another device's receipt.
 func (s *Store) AcceptRemoteJob(job RemoteJob) (accepted RemoteJob, fresh bool, err error) {
 	if !entityid.Valid(job.ID) || job.OwnerID == "" || len(job.OwnerID) > 128 ||
-		!validTransferDigest(job.Fingerprint) || !entityid.Valid(job.SourceThreadID) ||
+		!validTransferDigest(job.Fingerprint) || !entityid.ValidThread(job.SourceThreadID) ||
 		!entityid.Valid(job.ProjectID) || job.Workspace == "" || len(job.Workspace) > 32768 {
 		return RemoteJob{}, false, errors.New("remote command: invalid request")
 	}

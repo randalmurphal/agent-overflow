@@ -600,9 +600,9 @@ it without relying on an optional skill.
 |---|---|
 | `browser_open` | Create a background page for an HTTP(S) `url` or an existing regular local `path` inside the [local-file boundary](#local-file-boundary) (HTML, PDF, image, text, or other browser-renderable file), or intentionally navigate an existing `page_id`. |
 | `browser_page` | Manage thread-owned tabs and history: `list`, `new`, `select` (pin as companion tab without showing), `label` (short case-insensitively unique coordination label), `close`, `back`, `forward`, `reload`, `stop`. AO never inspects another system browser. |
-| `browser_pane` | Session and companion pane controls: `session` (name session and report cookie jar), `visibility` (show a `page_id` or hide the companion without closing pages), `viewport_get` / `viewport_set` / `viewport_reset` (follow pane by default, or pin a bounded size). Hidden companions present nothing and cost nothing. |
+| `browser_pane` | Session and companion pane controls: `session` (name session and report cookie jar), `visibility` (show a `page_id` or hide the companion without closing pages), `viewport_get` / `viewport_set` / `viewport_reset` (follow pane by default, or pin a bounded size). `visibilityRequested` records intent. `presentation` distinguishes `hidden`, `mounted`, `pending`, `offered` and `unavailable`. Only `mounted` confirms a local presentation. |
 | `browser_snapshot` | Return URL/title, bounded visible text, and bounded interactive-element records with CSS selectors and reusable DOM node IDs. |
-| `browser_screenshot` | Return a JPEG of the viewport, a bounded clip, or a height-capped full page. |
+| `browser_screenshot` | Return a JPEG of the viewport, a bounded clip, or a height-capped full page. Set `share=true` to save a thread attachment and receive Markdown for the reply. Use the returned Markdown unchanged. Each viewing thread resolves the generated filename against its own attachments so both moves and copies retain the image. Other captures remain private to the tool call. |
 | `browser_locator` | Stateless Playwright-equivalent locators (CSS, role/name, label, placeholder, text, test ID, scopes, filters, union/intersection, indexes, and nested frames) with strict query/read/action/check/select/wait behavior and optional navigation/download expectations. |
 | `browser_dom` | Visible-DOM snapshot and click/double-click/type/keypress/scroll by snapshot `node_id` or CSS `selector`, plus page-level `keypress` and `scroll`. |
 | `browser_pointer` | Coordinate click/double-click/move/scroll and bounded-path drag. |
@@ -874,9 +874,9 @@ and the operator's copy in [serve-mode.md](serve-mode.md) § Browser tools). A
 backend with no window cannot host a view, so it launches its own browser
 instead: one process per jar profile, started by that profile's first
 page and stopped with it, sandbox on. The tool surface is again identical, for
-the same reason the WSL one is: the operations are the same CDP calls. What
-is absent is the PANE, which is window chrome: an agent on a serve host gets
-the tools, and nobody gets a view of them. Selection is an explicit request
+the same reason the WSL one is: the operations are the same CDP calls. A serve host has no local pane.
+An agent can [offer a preview](../specs/embedded-browser.md#9-remote-previews-and-windowless-deployments)
+to another device. Selection is an explicit request
 that only the serve boot makes, never an inference from the absence of a
 window, or `go test` would start browsers. And nothing is ever downloaded: the
 Chromium has to already be installed, or the host keeps the windowless answer.

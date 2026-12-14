@@ -71,8 +71,8 @@ types a slash command to make the tools discoverable. There is no
 
 ## Addressing threads and computers
 
-- Thread ids are canonical v4 UUIDs minted by `internal/entityid`,
-  unique across computers, and a Move keeps the id
+- Thread ids are canonical UUIDs minted by `internal/entityid`. New threads
+  use v4 and copies use v5 derived from the transfer operation. A Move keeps the id
   ([conversation-transfer.md](conversation-transfer.md)). So a thread id
   is a complete address. Tools accept an unambiguous prefix of six or
   more characters.

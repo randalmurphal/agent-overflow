@@ -1164,6 +1164,13 @@ var channelPolicies = []ChannelPolicy{
 			"other one.",
 	},
 	{
+		Channel:   eventchan.BrowserPreview,
+		Audience:  AudienceAny,
+		Retention: RetentionEphemeral,
+		Scope:     ScopePreviewOpen,
+		Why:       "Explicit agent show or withdrawal. Includes the website host for consent, with no URL, local path or credential. GetBrowserPreview restores the current offer without replaying a show gesture.",
+	},
+	{
 		Channel:   eventchan.BrowserCompanionState,
 		Audience:  AudienceLoopbackOnly,
 		Retention: RetentionEphemeral,

@@ -252,10 +252,8 @@ export function verifiedThreadMachine(threadId: string): BackendKey | null {
  * through the backend that machine is attached to.
  *
  * True in exactly the ordinary desktop case: the thread runs on the page's
- * own machine and this session holds `host` there. Two questions reduce to
- * this one — whether `localhost` in a thread's output means this reader's
- * `localhost`, and whether the thread's companion browser is an engine
- * this window can show — so they share an answer instead of drifting.
+ * own machine and this session holds `host` there. This tells us whether localhost in
+ * the thread's output names the reader's own computer.
  */
 export function threadActsHere(threadId: string): boolean {
   return threadMachine(threadId, null) === HOME_BACKEND && hasScope('host');

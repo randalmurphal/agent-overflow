@@ -225,6 +225,16 @@ func (m *Manager) NameSession(_ context.Context, access Access, name string) (Se
 // cannot be restored still opens the companion, where its refusal shows and
 // the user can navigate or close it. Hiding touches no page.
 func (m *Manager) Visibility(ctx context.Context, access Access, visible *bool, pageID PageID) (SessionInfo, error) {
+	return m.setVisibility(ctx, access, visible, pageID, true)
+}
+
+// SetCompanionVisibility changes the local pane without publishing a new preview.
+func (m *Manager) SetCompanionVisibility(ctx context.Context, access Access, visible bool, pageID PageID) error {
+	_, err := m.setVisibility(ctx, access, &visible, pageID, false)
+	return err
+}
+
+func (m *Manager) setVisibility(ctx context.Context, access Access, visible *bool, pageID PageID, agent bool) (SessionInfo, error) {
 	if err := m.bound(access); err != nil {
 		return SessionInfo{}, err
 	}
@@ -264,8 +274,19 @@ func (m *Manager) Visibility(ctx context.Context, access Access, visible *bool, 
 			tb.session.ActivePageID = string(pageID)
 		}
 	}
-	info := tb.session
+	var send func()
+	if visible != nil && (!*visible || agent) {
+		var next *browserPreview
+		if *visible {
+			next = m.offerLocked(tb, pageID)
+		}
+		send = m.changePreviewLocked(tb, next)
+	}
+	info := m.visibilityLocked(tb)
 	m.mu.Unlock()
+	if send != nil {
+		send()
+	}
 	if visible != nil {
 		m.emitThreadState(access.ThreadID())
 		m.syncPanePresentation(access.ThreadID())

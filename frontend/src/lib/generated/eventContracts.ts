@@ -84,6 +84,7 @@ export interface BrowserCompanionEvent {
   pageId?: string;
   error?: string;
   visible?: boolean | null;
+  agentShow?: boolean;
   sessionName?: string;
   viewportWidth?: number;
   viewportHeight?: number;
@@ -679,6 +680,7 @@ export interface PageInfo {
   creating?: boolean;
   restoring?: boolean;
   error?: string;
+  privatePreview?: boolean;
   agent?: boolean;
   loading?: boolean;
   favicon?: string;
@@ -699,6 +701,14 @@ export interface PipelineUpdatedEvent {
   reserve?: boolean;
   resumeAt?: string;
   seq: number;
+}
+
+export interface PreviewOffer {
+  threadId: string;
+  seq: number;
+  id: string;
+  kind: string;
+  host: string;
 }
 
 export interface Process {
@@ -1237,6 +1247,7 @@ export const EVENT_CHANNELS = [
   'backend:set-changed',
   'browser:companion-state',
   'browser:host',
+  'browser:preview',
   'chatbar:new-thread-defaults',
   'ci:pipeline_updated',
   'computer-routes:changed',
@@ -1394,6 +1405,7 @@ export interface EventPayloadMap {
   'backend:set-changed': BackendSetChangeEvent;
   'browser:companion-state': BrowserCompanionEvent;
   'browser:host': BrowserHostDirective;
+  'browser:preview': PreviewOffer;
   'chatbar:new-thread-defaults': NewThreadDefaultsChangedEvent;
   'ci:pipeline_updated': PipelineUpdatedEvent;
   'computer-routes:changed': Record<string, never>;

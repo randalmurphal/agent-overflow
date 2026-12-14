@@ -1,3 +1,4 @@
+import { browserOwnerId } from './browserOwner';
 import { debounce } from '../utils/debounce';
 import { createLifetime } from '../utils/lifetime';
 // Find in the browser pane (docs/architecture/browser-tools.md, "Find"). The
@@ -272,7 +273,7 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
   }
 
   function call(intent: Intent): Promise<BrowserFindState> {
-    return BrowserCompanionFind(threadId, new BrowserFindAction({
+    return BrowserCompanionFind(browserOwnerId(threadId), new BrowserFindAction({
       kind: intent.kind, pageId: intent.pageId, query: intent.query, mount: intent.mount, seq: intent.seq,
     }));
   }

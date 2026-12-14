@@ -60,8 +60,15 @@ type BrowserCompanionAction struct {
 
 // browserCaller reads the thread's row as the browser's Caller, for a read
 // of the thread's browser as it is now.
-func (a *App) browserCaller(threadID string) (appbrowser.Caller, error) {
-	thread, err := a.browserThread(strings.TrimSpace(threadID))
+func (a *App) browserCaller(ctx context.Context, threadID string) (appbrowser.Caller, error) {
+	id := appbrowser.ThreadID(strings.TrimSpace(threadID))
+	if id.IsViewer() {
+		if !transport.ConnStateFromContext(ctx).HostWindow() {
+			return appbrowser.Caller{}, errBrowserPaneNotHostWindow
+		}
+		return appbrowser.ViewerCaller(id)
+	}
+	thread, err := a.browserThread(string(id))
 	if err != nil {
 		return appbrowser.Caller{}, err
 	}
@@ -75,9 +82,9 @@ func (a *App) browserCaller(threadID string) (appbrowser.Caller, error) {
 // action's Access sees, so the action changes nothing after it and its
 // End answers appbrowser.ErrThreadClosed. A thread whose row cannot be read
 // leaves no lifetime behind (Manager.BindThread).
-func (a *App) bindBrowser(threadID string) (appbrowser.Access, error) {
+func (a *App) bindBrowser(ctx context.Context, threadID string) (appbrowser.Access, error) {
 	return a.browser.manager.BindThread(appbrowser.ThreadID(strings.TrimSpace(threadID)), func() (appbrowser.Caller, error) {
-		return a.browserCaller(threadID)
+		return a.browserCaller(ctx, threadID)
 	})
 }
 
@@ -85,9 +92,9 @@ func (a *App) bindBrowser(threadID string) (appbrowser.Access, error) {
 // attached to (Manager.BindMount), before it reads the thread's row: a
 // mount that is gone is refused with appbrowser.ErrMountGone, and one whose
 // browser was closed changes nothing (appbrowser.ErrThreadClosed).
-func (a *App) bindBrowserOfPane(threadID string, mount appbrowser.MountID) (appbrowser.Access, error) {
+func (a *App) bindBrowserOfPane(ctx context.Context, threadID string, mount appbrowser.MountID) (appbrowser.Access, error) {
 	return a.browser.manager.BindMount(appbrowser.ThreadID(strings.TrimSpace(threadID)), mount, func() (appbrowser.Caller, error) {
-		return a.browserCaller(threadID)
+		return a.browserCaller(ctx, threadID)
 	})
 }
 
@@ -99,11 +106,11 @@ func (a *App) bindBrowserOfPane(threadID string, mount appbrowser.MountID) (appb
 //
 //ao:scope host
 //ao:route home
-func (a *App) BrowserCompanionThreadState(threadID string) (appbrowser.CompanionEvent, error) {
+func (a *App) BrowserCompanionThreadState(ctx context.Context, threadID string) (appbrowser.CompanionEvent, error) {
 	if a.browser.manager == nil {
 		return appbrowser.CompanionEvent{}, fmt.Errorf("browser manager unavailable")
 	}
-	caller, err := a.browserCaller(threadID)
+	caller, err := a.browserCaller(ctx, threadID)
 	if err != nil {
 		return appbrowser.CompanionEvent{}, err
 	}
@@ -136,7 +143,7 @@ func (a *App) BrowserCompanionPaneAttach(ctx context.Context, threadID string) (
 	if !conn.HostWindow() {
 		return appbrowser.CompanionSubscription{}, errBrowserPaneNotHostWindow
 	}
-	caller, err := a.browserCaller(threadID)
+	caller, err := a.browserCaller(ctx, threadID)
 	if err != nil {
 		return appbrowser.CompanionSubscription{}, err
 	}
@@ -190,7 +197,7 @@ func (a *App) BrowserCompanionRevealPageFile(ctx context.Context, threadID, page
 	if a.browser.manager == nil {
 		return fmt.Errorf("browser manager unavailable")
 	}
-	access, err := a.bindBrowser(threadID)
+	access, err := a.bindBrowser(ctx, threadID)
 	if err != nil {
 		return err
 	}
@@ -204,11 +211,11 @@ func (a *App) BrowserCompanionRevealPageFile(ctx context.Context, threadID, page
 //
 //ao:scope host
 //ao:route home
-func (a *App) BrowserCompanionRecentAddresses(threadID string) ([]appbrowser.RecentAddress, error) {
+func (a *App) BrowserCompanionRecentAddresses(ctx context.Context, threadID string) ([]appbrowser.RecentAddress, error) {
 	if a.browser.manager == nil {
 		return nil, fmt.Errorf("browser manager unavailable")
 	}
-	caller, err := a.browserCaller(threadID)
+	caller, err := a.browserCaller(ctx, threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -231,10 +238,10 @@ func (a *App) BrowserCompanionDo(ctx context.Context, threadID string, action Br
 	// there never switches a browser opened after it.
 	var access appbrowser.Access
 	if cmd.kind == kindJar {
-		access, err = a.bindBrowserOfPane(threadID, cmd.mount)
+		access, err = a.bindBrowserOfPane(ctx, threadID, cmd.mount)
 		err = jarSwitchError(err)
 	} else {
-		access, err = a.bindBrowser(threadID)
+		access, err = a.bindBrowser(ctx, threadID)
 	}
 	if err != nil {
 		return appbrowser.CompanionEvent{}, err
@@ -269,11 +276,9 @@ func (a *App) BrowserCompanionDo(ctx context.Context, threadID string, action Br
 	case kindMove:
 		err = m.MoveCompanionPage(ctx, access, cmd.page, appbrowser.TabPlace{Beside: cmd.beside, After: cmd.after})
 	case kindShow:
-		visible := true
-		_, err = m.Visibility(ctx, access, &visible, cmd.page)
+		err = m.SetCompanionVisibility(ctx, access, true, cmd.page)
 	case kindHide:
-		visible := false
-		_, err = m.Visibility(ctx, access, &visible, "")
+		err = m.SetCompanionVisibility(ctx, access, false, "")
 	case kindShowBrowser:
 		// The tab selected at its turn, or one blank tab it opens, which the
 		// answer names.
@@ -372,7 +377,7 @@ func (a *App) BrowserCompanionFind(ctx context.Context, threadID string, action 
 	if a.browser.manager == nil {
 		return appbrowser.FindState{}, fmt.Errorf("browser manager unavailable")
 	}
-	access, err := a.bindBrowser(threadID)
+	access, err := a.bindBrowser(ctx, threadID)
 	if err != nil {
 		return appbrowser.FindState{}, err
 	}

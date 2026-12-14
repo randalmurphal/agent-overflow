@@ -96,6 +96,11 @@ func (m *Manager) buildThreadState(threadID ThreadID, push, ifUnpushed bool) (Co
 	if push && m.pushCopied != nil {
 		m.pushCopied()
 	}
+	var send func()
+	if tb != nil && tb.preview != nil && (!tb.session.Visible || !m.hasTabLocked(tb, tb.preview.page)) {
+		send = m.changePreviewLocked(tb, nil)
+	}
+	agentShow := tb != nil && tb.preview != nil && tb.preview.page == tb.session.activePage()
 	session := newThreadBrowser(threadID).session
 	if tb != nil {
 		session = tb.session
@@ -107,7 +112,10 @@ func (m *Manager) buildThreadState(threadID ThreadID, push, ifUnpushed bool) (Co
 	seq := m.stateSeq
 	recentGen := m.recentGenTokenLocked()
 	m.mu.Unlock()
-	event := CompanionEvent{Kind: "state", ThreadID: string(threadID), Pages: make([]PageInfo, 0, len(tabs)), ClosedTabs: closedTabs, Downloads: downloads, DownloadsGen: downloadsGen, Seq: seq}
+	if send != nil {
+		send()
+	}
+	event := CompanionEvent{AgentShow: agentShow, Kind: "state", ThreadID: string(threadID), Pages: make([]PageInfo, 0, len(tabs)), ClosedTabs: closedTabs, Downloads: downloads, DownloadsGen: downloadsGen, Seq: seq}
 	if active != nil && tb != nil && active.owner == tb {
 		event.FindMode = findModeOf(active)
 	}

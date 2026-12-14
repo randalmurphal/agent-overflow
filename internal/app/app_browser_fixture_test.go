@@ -36,7 +36,7 @@ func newBrowserTestApp(t *testing.T) (*App, *appbrowser.Manager) {
 func browserTestThread(t *testing.T, app *App, id string) (store.Thread, appbrowser.Access) {
 	t.Helper()
 	thread, _ := browserTestCaller(t, app, id)
-	access, err := app.bindBrowser(thread.ID)
+	access, err := app.bindBrowser(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func browserTestCaller(t *testing.T, app *App, id string) (store.Thread, appbrow
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	caller, err := app.browserCaller(thread.ID)
+	caller, err := app.browserCaller(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

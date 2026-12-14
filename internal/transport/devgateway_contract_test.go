@@ -147,7 +147,7 @@ func (r *previewRig) url(path string) string { return "http://" + r.addr + path 
 // open spends a freshly minted ticket and returns the cookie it bought.
 func (r *previewRig) open(t *testing.T, sessionID, path string) *http.Cookie {
 	t.Helper()
-	minted, err := r.gw.MintURL(sessionID, r.port, path)
+	minted, err := r.gw.MintURL(PreviewDirect, sessionID, r.port, path)
 	if err != nil {
 		t.Fatalf("MintURL: %v", err)
 	}
@@ -181,7 +181,7 @@ func helloHandler(w http.ResponseWriter, _ *http.Request) {
 func TestTheTicketExchangeSetsTheCookieAndDropsTheTicket(t *testing.T) {
 	rig := newPreviewRig(t, helloHandler)
 
-	minted, err := rig.gw.MintURL("session-1", rig.port, "/app/?tab=2")
+	minted, err := rig.gw.MintURL(PreviewDirect, "session-1", rig.port, "/app/?tab=2")
 	if err != nil {
 		t.Fatalf("MintURL: %v", err)
 	}

@@ -347,12 +347,12 @@ func TestMintURLRefusesWithNoTransportServer(t *testing.T) {
 	if svc.Gateway() != nil {
 		t.Fatal("a gateway was built with no transport server behind it")
 	}
-	if _, err := svc.MintURL(context.Background(), "thread-a", 5173, "/"); err == nil {
+	if _, err := svc.MintURL(context.Background(), transport.PreviewDirect, "thread-a", 5173, "/"); err == nil {
 		t.Fatal("a preview URL was minted on a backend serving no previews")
 	}
 	// The thread is what routes the call, so a call without one is a bug
 	// in the caller and is named as such.
-	if _, err := svc.MintURL(context.Background(), "", 5173, "/"); err == nil {
+	if _, err := svc.MintURL(context.Background(), transport.PreviewDirect, "", 5173, "/"); err == nil {
 		t.Fatal("a preview URL was minted for no thread")
 	}
 }
@@ -411,7 +411,7 @@ func TestAllowedPortsWithNowhereToServeThemComeBackRefused(t *testing.T) {
 		t.Fatal("a refused row carries no sentence saying why")
 	}
 	// And the mint agrees with the list: one refusal, not two answers.
-	if _, err := svc.MintURL(context.Background(), "thread-a", 5173, "/"); err == nil {
+	if _, err := svc.MintURL(context.Background(), transport.PreviewDirect, "thread-a", 5173, "/"); err == nil {
 		t.Fatal("a URL was minted for a port the list refused")
 	}
 }
@@ -462,7 +462,7 @@ func TestAPortThisBackendHoldsIsNeverShared(t *testing.T) {
 	}
 	// The mint agrees with the list, and says which port and why rather
 	// than the generic sentence for a port nobody shared.
-	_, err = svc.MintURL(context.Background(), "thread-a", 4173, "/")
+	_, err = svc.MintURL(context.Background(), transport.PreviewDirect, "thread-a", 4173, "/")
 	if err == nil {
 		t.Fatal("a URL was minted for a port this backend holds itself")
 	}
@@ -750,7 +750,7 @@ func TestDisallowPortRetiresRemovedPortOnTransientScanFailure(t *testing.T) {
 	if !slices.Contains(gateway.Ports(), 5173) || !slices.Contains(gateway.Ports(), 3000) {
 		t.Fatalf("gateway ports before disallow = %v, want 5173 and 3000", gateway.Ports())
 	}
-	if _, err := svc.MintURL(ctx, "thread-a", 5173, "/"); err != nil {
+	if _, err := svc.MintURL(ctx, transport.PreviewDirect, "thread-a", 5173, "/"); err != nil {
 		t.Fatalf("MintURL(5173) before disallow: %v", err)
 	}
 
@@ -767,14 +767,14 @@ func TestDisallowPortRetiresRemovedPortOnTransientScanFailure(t *testing.T) {
 	if slices.Contains(gateway.Ports(), 5173) {
 		t.Fatalf("gateway still serves disallowed port 5173: %v", gateway.Ports())
 	}
-	if _, err := svc.MintURL(ctx, "thread-a", 5173, "/"); err == nil {
+	if _, err := svc.MintURL(ctx, transport.PreviewDirect, "thread-a", 5173, "/"); err == nil {
 		t.Fatal("MintURL(5173) succeeded after DisallowPort with transient scan failure")
 	}
 	// Unrelated attributed preview must stay live.
 	if !slices.Contains(gateway.Ports(), 3000) {
 		t.Fatalf("unrelated preview port 3000 was dropped: %v", gateway.Ports())
 	}
-	if _, err := svc.MintURL(ctx, "thread-a", 3000, "/"); err != nil {
+	if _, err := svc.MintURL(ctx, transport.PreviewDirect, "thread-a", 3000, "/"); err != nil {
 		t.Fatalf("MintURL(3000) after disallowing 5173: %v", err)
 	}
 	svc.mu.Lock()
@@ -929,7 +929,7 @@ func TestConcurrentAllowPortWinsOverStaleDisallowFailureReconcile(t *testing.T) 
 	if !slices.Contains(gateway.Ports(), 5173) {
 		t.Fatalf("stale disallow retired concurrently re-allowed port 5173: %v", gateway.Ports())
 	}
-	if _, err := svc.MintURL(ctx, "thread-a", 5173, "/"); err != nil {
+	if _, err := svc.MintURL(ctx, transport.PreviewDirect, "thread-a", 5173, "/"); err != nil {
 		t.Fatalf("MintURL(5173) failed after concurrent re-allow: %v", err)
 	}
 }

@@ -45,7 +45,7 @@ func threadPeerExportThread(name string) (string, bool) {
 	}
 	rest := strings.TrimSuffix(strings.TrimPrefix(name, threadPeerExportPrefix), ".txt")
 	threadID, nonce, cut := strings.Cut(rest, ".")
-	if !cut || !entityid.Valid(threadID) || !entityid.Valid(nonce) {
+	if !cut || !entityid.ValidThread(threadID) || !entityid.Valid(nonce) {
 		return "", false
 	}
 	return threadID, true

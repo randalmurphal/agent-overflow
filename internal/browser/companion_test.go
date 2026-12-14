@@ -166,9 +166,23 @@ func TestVisibilityRequiresExplicitPageWhenConcurrentAndPinsSelection(t *testing
 	if err != nil || !info.Visible || PageID(info.ActivePageID) != second.id {
 		t.Fatalf("explicit show = %#v, %v", info, err)
 	}
+	if info.Presentation != "offered" {
+		t.Fatalf("headless show: %+v", info)
+	}
+	offer := m.Preview("thread")
+	target, err := m.PreviewTarget(t.Context(), access.Caller(), offer.ID)
+	if err != nil || target != (WebsitePreview{Address: "https://second.test", Host: "second.test"}) {
+		t.Fatalf("offer target %v: %v", target, err)
+	}
 	m.pageUsed(first)
 	if got := m.threadState("thread").ActivePageID; PageID(got) != second.id {
 		t.Fatalf("background page stole pinned selection: %q", got)
+	}
+	if err := m.SetCompanionVisibility(t.Context(), access, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PreviewTarget(t.Context(), access.Caller(), offer.ID); err == nil {
+		t.Fatal("hidden preview remains redeemable")
 	}
 }
 
