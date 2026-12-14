@@ -52,9 +52,10 @@ type threadBrowser struct {
 	manager *Manager
 	// detached is set when CloseThread took the lifetime out of the
 	// registry; it is never cleared.
-	detached atomic.Bool
-	session  SessionInfo
-	preview  *browserPreview
+	detached      atomic.Bool
+	session       SessionInfo
+	preview       *browserPreview
+	viewerOrigins map[string]*viewerOrigin
 	// browsing is the closed tabs and recent addresses (companion_tabs.go,
 	// recent.go). A forget replaces the object, which voids every claim
 	// taken on the old one (tabClaim).

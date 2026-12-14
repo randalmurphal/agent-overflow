@@ -356,6 +356,12 @@ export class PageInfo {
     "error"?: string;
 
     /**
+     * PrivatePreview requires this viewer's grant. Its visible address
+     * cannot open the page in another browser.
+     */
+    "privatePreview"?: boolean;
+
+    /**
      * Agent is whether an agent's tool call is acting on the page
      * (activity.go).
      */

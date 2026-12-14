@@ -134,12 +134,13 @@ type Manager struct {
 	// thread (page_records.go). persistMu orders its writes: each takes its
 	// snapshot under mu while holding persistMu, so an older snapshot never
 	// replaces a newer one.
-	recordDir   string
-	persistMu   sync.Mutex
-	idleTimer   *time.Timer
-	eventSink   func(CompanionEvent)
-	previewSink func(PreviewOffer)
-	panes       map[MountID]paneMount
+	recordDir         string
+	persistMu         sync.Mutex
+	idleTimer         *time.Timer
+	eventSink         func(CompanionEvent)
+	previewSink       func(PreviewOffer)
+	openViewerPreview ViewerPreviewOpener
+	panes             map[MountID]paneMount
 	// paneSeq numbers pane mounts in attach order (paneMount.seq).
 	paneSeq uint64
 	// recentGen is the forget generation of the threads' recent addresses,
@@ -291,6 +292,8 @@ type Manager struct {
 }
 
 type ManagerOptions struct {
+	OpenViewerPreview ViewerPreviewOpener
+
 	// Accelerators answers the effective bound-chord set, refreshed by the
 	// App whenever the keybindings change. A chord in it pressed while a
 	// page's native view has keyboard focus is taken from the page and
@@ -381,6 +384,7 @@ func NewManager(configDir string, config Config, opts ManagerOptions) *Manager {
 		recentLaunch:            uuid.NewString(),
 	}
 	m.selectionGapTimer = turnorder.NewGapTimer
+	m.openViewerPreview = opts.OpenViewerPreview
 	m.accelerators = opts.Accelerators
 	m.engine = selectEngine(ctx, configDir, opts, engineEvents{
 		PopupOpened:       m.popupOpened,

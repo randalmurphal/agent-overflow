@@ -430,9 +430,11 @@ The launcher builds a separate `physicalpeer` test binary. Each run uses
 temporary state and expires after four minutes. The owner's app and preview
 listeners bind to the selected address and accept only the chosen viewer.
 The viewer checks a transferred thread ID through a paired WebSocket call
-and fetches an offered HTML file, its sibling script and a dev server
-response over certificate-pinned HTTPS. This checks the backend path.
-Native browser rendering and OS trust require separate checks.
+and loads an offered HTML file, its sibling script and a dev server through
+the desktop viewer's loopback gateway. The dev server checks its session
+cookie and sends a WebSocket update. The cross-computer hop uses the
+paired certificate. `TestNativeEngineRealCarriedPreview` separately drives
+the native engine against a self-signed preview on the same machine.
 
 ## 4. Frontend bridge: seeing without screenshots
 

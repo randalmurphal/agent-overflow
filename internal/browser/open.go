@@ -132,19 +132,14 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 		}
 	}
 	if p.access.ThreadID.IsViewer() {
-		u, err := url.Parse(targetURL)
+		targetURL, err = m.viewerNavigation(opCtx, p, targetURL)
 		if err != nil {
-			return PageInfo{}, fmt.Errorf("browser: invalid preview address")
-		}
-		if u.Query().Has("ao_preview") {
-			p.previewOrigin.Store(u.ResolveReference(&url.URL{Path: "/"}))
-		} else {
-			p.previewOrigin.Store(nil)
+			return PageInfo{}, err
 		}
 	}
 	if err := p.driver.Navigate(opCtx, targetURL); err != nil {
 		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
-			err = fmt.Errorf("browser: could not open preview on %s. Check this computer's HTTPS certificate and sharing settings", p.previewOrigin.Load().Host)
+			err = fmt.Errorf("browser: could not load the preview on %s. Reopen the preview from the conversation", p.previewOrigin.Load().Host)
 		}
 		return PageInfo{}, m.heldOr(access, opts, err)
 	}

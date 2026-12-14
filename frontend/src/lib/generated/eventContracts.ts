@@ -680,6 +680,7 @@ export interface PageInfo {
   creating?: boolean;
   restoring?: boolean;
   error?: string;
+  privatePreview?: boolean;
   agent?: boolean;
   loading?: boolean;
   favicon?: string;

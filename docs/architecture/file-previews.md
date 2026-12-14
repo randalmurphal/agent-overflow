@@ -39,10 +39,20 @@ app's exact-origin gates; origin isolation alone does not isolate cookies.
 On-host callers use a literal `127.0.0.1` HTTP listener and need no networking
 setup. Host presence comes from transport's kernel-derived caller proof; it is
 not a user-supplied option. Remote callers use the same TLS sources as dev-server
-previews: tailnet HTTPS first, LAN second. A private LAN certificate pinned by
-the Android app is **not automatically trusted by an external browser**. Use
-tailnet HTTPS or install appropriate browser trust for private LAN previews;
-the app does not disable browser certificate verification.
+previews, preferring tailnet HTTPS over LAN.
+
+For a paired LAN preview, the desktop viewer spends the ticket over HTTPS
+using the paired computer's pin for that address. The transport accepts only
+the selected preview port. The native tab receives a separate single-use
+ticket for a loopback gateway. It displays the loopback address. The gateway
+keeps the remote grant and server cookies in memory, forwards WebSocket
+upgrades and preserves the owner's content security policy. Duplicated tabs
+share the gateway until the last tab leaves. Removing the pairing ends
+access. No certificate is installed and DNS URLs use ordinary browser trust.
+
+An external browser on a phone or another computer still needs browser
+trust for the address it opens. Tailnet HTTPS works without installing a
+private LAN certificate.
 
 The filesystem handler uses `os.Root` for race-resistant containment, refuses
 hidden paths and non-regular files, never lists directories, and serves only

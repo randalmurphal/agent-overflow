@@ -50,12 +50,13 @@ func (a *App) headlessChromiumOptions(current settings.Settings) *appbrowser.Hea
 // (browserThreadKeepsPages).
 func (a *App) newBrowserManager(dbDir string, current settings.Settings) *appbrowser.Manager {
 	return appbrowser.NewManager(dbDir, browserConfigFromSettings(current), appbrowser.ManagerOptions{
-		FakeEngine:       a.browser.mockEngine,
-		PaneHost:         a.paneHostOptions(),
-		HeadlessChromium: a.headlessChromiumOptions(current),
-		NativeWindow:     a.browser.nativeWindow,
-		Accelerators:     a.browserAccelerators,
-		KeepThread:       a.browserThreadKeepsPages,
+		OpenViewerPreview: a.openViewerPreview,
+		FakeEngine:        a.browser.mockEngine,
+		PaneHost:          a.paneHostOptions(),
+		HeadlessChromium:  a.headlessChromiumOptions(current),
+		NativeWindow:      a.browser.nativeWindow,
+		Accelerators:      a.browserAccelerators,
+		KeepThread:        a.browserThreadKeepsPages,
 	})
 }
 

@@ -41,11 +41,13 @@
   // A tab with no page yet has nothing to reload or copy (tabTakesAddress).
   let hasPage = $derived(tabTakesAddress(page));
   let address = $derived(hasPage && page.url && page.url !== 'about:blank' ? page.url : '');
-  let external = $derived(address ? openableExternalURL(address) : null);
+  let external = $derived(address && !page.privatePreview ? openableExternalURL(address) : null);
   let externalTitle = $derived(
-    address.toLowerCase().startsWith('file:')
-      ? 'A file opens from the address row with Show in folder'
-      : undefined,
+    page.privatePreview
+      ? 'This preview opens only in Agent Overflow'
+      : address.toLowerCase().startsWith('file:')
+        ? 'A file opens from the address row with Show in folder'
+        : undefined,
   );
 
   // An action on this tab; a blank id names none, and nothing is sent.

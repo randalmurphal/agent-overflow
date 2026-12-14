@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"time"
 
 	appbrowser "agent-overflow/internal/browser"
@@ -72,4 +73,11 @@ func (a *App) shareBrowserScreenshot(id appbrowser.ThreadID, jpeg []byte) (strin
 		return "", err
 	}
 	return ".ao-screenshots/" + name, nil
+}
+
+func (a *App) openViewerPreview(ctx context.Context, computer string, target *url.URL) (*url.URL, func(), error) {
+	if a.backends == nil {
+		return nil, nil, errors.New("reconnect to this computer to open the preview")
+	}
+	return a.backends.OpenViewerPreview(ctx, computer, target)
 }

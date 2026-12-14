@@ -173,7 +173,12 @@ describe('<BrowserTabStrip>', () => {
     });
 
     it('offers only what applies to the tab', async () => {
-      const { view } = mount([page('a'), page('new', { creating: true, url: 'about:blank', title: '' }), page('f', { url: 'file:///repo/a.html' })]);
+      const { view } = mount([page('a', { privatePreview: true }), page('new', { creating: true, url: 'about:blank', title: '' }), page('f', { url: 'file:///repo/a.html' })]);
+      openMenu(view, 'a');
+      await tick();
+      expect(disabled('browser-tab-menu-external')).toBe(true);
+      expect(disabled('browser-tab-menu-reload')).toBe(false);
+      await fireEvent.keyDown(document, { key: 'Escape' });
       openMenu(view, 'f');
       await tick();
       expect(disabled('browser-tab-menu-close-right')).toBe(true);

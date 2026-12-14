@@ -1,11 +1,14 @@
 package browser
 
 import (
+	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/entityid"
 )
@@ -140,5 +143,55 @@ func TestPreviewOfferFollowsExplicitShowAndEndsWithItsTab(t *testing.T) {
 	}
 	if len(events) != 3 || events[1].Host != "other.test" || events[2].ID != "" || events[2].Seq <= events[1].Seq {
 		t.Fatalf("offers: %+v", events)
+	}
+}
+
+func TestViewerDuplicateKeepsThePreviewAndItsNavigationPolicy(t *testing.T) {
+	m, _ := newDisposeCountingManager(t)
+	closed := make(chan struct{})
+	m.openViewerPreview = func(context.Context, string, *url.URL) (*url.URL, func(), error) {
+		u, err := url.Parse("http://127.0.0.1:51234/report?ao_preview=local")
+		return u, func() { close(closed) }, err
+	}
+	caller, err := ViewerCaller(ThreadID("viewer:" + entityid.New() + ":" + entityid.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := m.Bind(caller)
+	page, err := m.NewCompanionPage(t.Context(), a, "https://192.168.1.5:53210/report?ao_preview=remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.URL != "http://127.0.0.1:51234/report" {
+		t.Fatalf("unexpected preview address %q", page.URL)
+	}
+	if err := m.DuplicateCompanionPage(t.Context(), a, PageID(page.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CloseCompanionPage(t.Context(), a, PageID(page.ID)); err != nil {
+		t.Fatal(err)
+	}
+	tabs := m.CompanionState(caller).Pages
+	if len(tabs) != 1 || tabs[0].URL != page.URL || !tabs[0].PrivatePreview {
+		t.Fatalf("remaining tabs: %+v", tabs)
+	}
+	m.mu.Lock()
+	p, _ := m.livePageLocked(PageID(tabs[0].ID))
+	m.mu.Unlock()
+	if m.pageHooks(p).Allow("https://other.test") {
+		t.Fatal("duplicate lost its origin lock")
+	}
+	select {
+	case <-closed:
+		t.Fatal("relay closed before duplicate")
+	default:
+	}
+	if err := m.CloseCompanionPage(t.Context(), a, p.id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("last tab left relay running")
 	}
 }

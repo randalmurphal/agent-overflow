@@ -4,17 +4,22 @@ package browser
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/entityid"
+	"agent-overflow/internal/servercert"
+	"agent-overflow/internal/transport"
 )
 
 // TestNativeEngineRealPopupsPassTheWorkspacePolicy has a workspace page open
@@ -218,27 +223,52 @@ func TestNativeEngineRealCarriedPreview(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		close(loaded)
 	})
-	origin := httptest.NewServer(mux)
-	defer origin.Close()
-	m := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{NativeWindow: window.NativeWindow})
+	material, err := servercert.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &transport.PreviewLANSource{LANIP: func() string { return "127.0.0.1" }, TLS: &tls.Config{Certificates: []tls.Certificate{material.Certificate}, MinVersion: tls.VersionTLS12}}
+	gateway, port, err := transport.NewContentPreview(transport.PreviewGatewayConfig{Sources: []transport.PreviewListenerSource{source}}, mux, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gateway.Close()
+	target, err := gateway.MintURL(transport.PreviewDirect, "", port, "/start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := deviceclient.NewPinnedTransport(material.Fingerprint)
+	defer pinned.CloseIdleConnections()
+	computer := entityid.New()
+	var opened atomic.Bool
+	m := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{NativeWindow: window.NativeWindow, OpenViewerPreview: func(ctx context.Context, id string, u *url.URL) (*url.URL, func(), error) {
+		if id != computer {
+			return nil, nil, fmt.Errorf("wrong computer %s", id)
+		}
+		opened.Store(true)
+		return transport.OpenViewerPreview(ctx, u, pinned, func() bool { return true })
+	}})
 	defer func() {
 		if err := m.Close(); err != nil {
 			t.Errorf("close viewer: %v", err)
 		}
 	}()
-	caller, err := ViewerCaller(ThreadID("viewer:" + entityid.New() + ":" + entityid.New()))
+	caller, err := ViewerCaller(ThreadID("viewer:" + computer + ":" + entityid.New()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if _, err := m.NewCompanionPage(ctx, m.Bind(caller), origin.URL+"/start?ao_preview=test"); err != nil {
+	if _, err := m.NewCompanionPage(ctx, m.Bind(caller), target); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-loaded:
 	case <-ctx.Done():
 		t.Fatal("preview never finished loading")
+	}
+	if !opened.Load() {
+		t.Fatal("the pinned gateway was bypassed")
 	}
 	if escaped.Load() || !sibling.Load() {
 		t.Fatalf("other origin loaded = %v, sibling loaded = %v", escaped.Load(), sibling.Load())

@@ -260,7 +260,7 @@ test('a focused carried thread opens a generated page in a private local viewer'
     const host = (await home.rpc<Array<{backendId: string}>>('ListBackends'))[0];
     const viewerId = `viewer:${host.backendId}:${threadId}`;
     const viewer = () => home.rpc<BrowserState & { jar: string }>('BrowserCompanionThreadState', viewerId);
-    await expect.poll(async () => (await viewer()).pages?.[0].url).toMatch(/^https:\/\/[^/]+\/app\.html$/);
+    await expect.poll(async () => (await viewer()).pages?.[0].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/app\.html$/);
     const first = await viewer();
     expect(first.jar).toBe('private');
     const button = page.getByTestId('open-browser-preview');
@@ -313,7 +313,7 @@ test('a focused carried thread opens a generated page in a private local viewer'
     await expect(pane).toBeVisible();
     await page.getByRole('link', { name: 'Generated app' }).click();
     await expect(pane.getByTestId('browser-tab')).toHaveCount(2);
-    await expect.poll(async () => (await viewer()).pages?.[1].url).toMatch(/^https:\/\/[^/]+\/app\.html$/);
+    await expect.poll(async () => (await viewer()).pages?.[1].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/app\.html$/);
 
     // Both threads remain on screen. Only the other pane is focused.
     await page.getByTestId('browser-companion-toggle').click();

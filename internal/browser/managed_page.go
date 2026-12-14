@@ -97,6 +97,7 @@ type managedPage struct {
 	// A ticketed viewer tab stays on the gateway that served it, including
 	// redirects before the engine reports its first committed address.
 	previewOrigin atomic.Pointer[url.URL]
+	stopPreview   func()
 	navMu         sync.Mutex
 	userNav       *userNavigation
 	// viewport is the size the page last laid out at (packViewport), and

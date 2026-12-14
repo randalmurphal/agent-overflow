@@ -184,7 +184,32 @@ func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, address s
 	if _, err = m.Visibility(t.Context(), file, &visible, appbrowser.PageID(page.ID)); err != nil {
 		t.Fatal(err)
 	}
-	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, os.DirFS(folder), "app.js") }))
+	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.URL.Path != "/updates" && r.Header.Get("Cookie") != "") || r.Header.Get("Authorization") != "" {
+			http.Error(w, "credential forwarded", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path != "/updates" {
+			http.SetCookie(w, &http.Cookie{Name: "devsession", Value: "private", Path: "/"})
+			http.ServeFileFS(w, r, os.DirFS(folder), "app.js")
+			return
+		}
+		if r.Header.Get("Cookie") != "devsession=private" {
+			http.Error(w, "missing dev session or leaked credential", http.StatusForbidden)
+			return
+		}
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := ws.Write(r.Context(), websocket.MessageText, []byte("reload")); err != nil {
+			t.Error(err)
+		}
+		if err := ws.Close(websocket.StatusNormalClosure, ""); err != nil {
+			t.Error(err)
+		}
+	}))
 	t.Cleanup(dev.Close)
 	port := dev.Listener.Addr().(*net.TCPAddr).Port
 	a.preview.Gateway().SetPorts([]transport.PreviewTarget{{Port: port, Scheme: "http"}})
@@ -267,9 +292,6 @@ func checkPhysicalPeer(t *testing.T, local netip.Addr, address string, compare f
 		t.Fatalf("missing project catalog: %v", err)
 	}
 	t.Log("paired TLS and transferred-thread callback passed")
-	// The preview port has its own cookie and never sees the app credential.
-	previews := deviceclient.NewPinnedTransport(link.CertFingerprint, deviceclient.WithDialContext(dial))
-	defer previews.CloseIdleConnections()
 	for _, kind := range []string{"file", "server"} {
 		id := entityid.CopiedThread(address + "/" + kind)
 		var offer appbrowser.PreviewOffer
@@ -283,23 +305,35 @@ func checkPhysicalPeer(t *testing.T, local netip.Addr, address string, compare f
 		if err := rpc.Call(ctx, "MintBrowserPreviewURL", &raw, id, offer.ID); err != nil {
 			t.Fatal(err)
 		}
-		checkPhysicalPage(t, ctx, previews, dest.Addr(), raw, kind)
+		checkPhysicalPage(t, ctx, client, dest.Addr(), raw, kind)
 		t.Log(kind, "preview passed")
 	}
 }
 
-func checkPhysicalPage(t *testing.T, ctx context.Context, rt http.RoundTripper, peer netip.Addr, raw, kind string) {
+func checkPhysicalPage(t *testing.T, ctx context.Context, client *deviceclient.Client, peer netip.Addr, raw, kind string) {
 	t.Helper()
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() != peer.String() || u.Query().Get("ao_preview") == "" {
 		t.Fatal("unexpected preview target")
 	}
+	pinned, err := client.PreviewTransport(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, closePreview, err := transport.OpenViewerPreview(ctx, u, pinned, func() bool { return !client.Retired() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePreview()
+	if local.Scheme != "http" || local.Hostname() != "127.0.0.1" || local.Query().Get("ao_preview") == u.Query().Get("ao_preview") {
+		t.Fatal("viewer did not receive its own loopback grant")
+	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc := http.Client{Transport: rt, Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
-		if len(via) != 1 || next.URL.Scheme != "https" || next.URL.Host != u.Host || next.URL.Query().Has("ao_preview") {
+	hc := http.Client{Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) != 1 || next.URL.Scheme != local.Scheme || next.URL.Host != local.Host || next.URL.Query().Has("ao_preview") {
 			return errors.New("unexpected redirect")
 		}
 		return nil
@@ -324,15 +358,29 @@ func checkPhysicalPage(t *testing.T, ctx context.Context, rt http.RoundTripper, 
 		}
 		return string(b)
 	}
-	body := get(raw)
+	body := get(local.String())
 	if kind == "file" {
 		if body != "<script src='app.js'></script>" {
 			t.Fatal("unexpected report")
 		}
-		body = get(u.ResolveReference(&url.URL{Path: "app.js"}).String())
+		body = get(local.ResolveReference(&url.URL{Path: "app.js"}).String())
 	}
 	if body != "document.title='ready'" {
 		t.Fatal("preview script failed")
+	}
+	if kind == "server" {
+		ws, _, err := websocket.Dial(ctx, "ws://"+local.Host+"/updates", &websocket.DialOptions{HTTPClient: &hc, HTTPHeader: http.Header{"Origin": {"http://" + local.Host}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, update, err := ws.Read(ctx)
+		if err != nil || string(update) != "reload" {
+			t.Errorf("dev server update %q: %v", update, err)
+		}
+		if err := ws.Close(websocket.StatusNormalClosure, ""); err != nil {
+			t.Error(err)
+		}
+		t.Log("dev server WebSocket passed")
 	}
 }
 

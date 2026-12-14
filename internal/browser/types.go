@@ -185,6 +185,9 @@ type PageInfo struct {
 	Creating  bool   `json:"creating,omitempty"`
 	Restoring bool   `json:"restoring,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// PrivatePreview requires this viewer's grant. Its visible address
+	// cannot open the page in another browser.
+	PrivatePreview bool `json:"privatePreview,omitempty"`
 	// Agent is whether an agent's tool call is acting on the page
 	// (activity.go).
 	Agent bool `json:"agent,omitempty"`
