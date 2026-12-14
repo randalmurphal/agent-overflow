@@ -304,6 +304,7 @@ func TestTurningThreadToolsOffKeepsAPostsSessionsServerOn(t *testing.T) {
 			thread, token, _ := postsToolsThread(t, app)
 			capture := t.TempDir()
 			sess, err := claude.NewSession(ctx, thread.ID, claude.Config{
+				Home:      testHome(t, app),
 				Reaper:    procutiltest.Reaper(),
 				Retention: claude.UserHomeRetention(0),
 				Binary:    writeClaudeMcpToggleCaptureBinary(t, capture), WorkDir: thread.WorkspacePath,
@@ -480,6 +481,7 @@ func TestASettledRequestKeepsAPostsSessionsServerOn(t *testing.T) {
 	thread, token, endpoint := postsToolsThread(t, app)
 	capture := t.TempDir()
 	sess, err := claude.NewSession(ctx, thread.ID, claude.Config{
+		Home:      testHome(t, app),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    writeClaudeMcpToggleCaptureBinary(t, capture), WorkDir: thread.WorkspacePath,

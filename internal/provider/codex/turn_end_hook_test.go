@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 )
 
 const turnEndCommand = "'/opt/a o/ao' __posts-turn-end '/c/posts-hooks/t.json'"
@@ -142,7 +143,7 @@ func TestAColdReloadRegistersTheTurnEndCheckAgain(t *testing.T) {
 	binary := writeInjectAppServer(t, dir, requestLog, "configured", "")
 	recorder := &errorRecorder{}
 	sess, err := NewSession(t.Context(), "thread-1", Config{
-		Reaper: procutiltest.Reaper(),
+		Home: providertest.Home(), Reaper: procutiltest.Reaper(),
 		Binary: binary, WorkDir: dir, SessionStartHook: partsHook(),
 		TurnEndHook: &provider.TurnEndHook{Command: turnEndCommand, TimeoutSeconds: 5},
 	}, recorder.onEvent)

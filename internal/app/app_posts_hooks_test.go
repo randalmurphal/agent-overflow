@@ -897,7 +897,7 @@ func TestAStopThroughTheInterruptDecidesThePostsTurnsCheck(t *testing.T) {
 			// A CLI that acks the interrupt, wired to no router, so the
 			// held turn stays open in the router for the check.
 			acker, err := claude.NewSession(context.Background(), target.ID,
-				claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")), WorkDir: t.TempDir()},
+				claude.Config{Home: testHome(t, f.app), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")), WorkDir: t.TempDir()},
 				func(provider.ProviderEvent) {})
 			if err != nil {
 				t.Fatalf("NewSession: %v", err)

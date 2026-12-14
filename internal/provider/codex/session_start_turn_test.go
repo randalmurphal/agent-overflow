@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil"
 )
 
@@ -39,7 +40,7 @@ func TestATurnCanStartBeforeNewSessionReturns(t *testing.T) {
 		started  []bool
 	)
 	sess, err := NewSession(t.Context(), "thread-1", Config{
-		Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: t.TempDir(),
+		Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: t.TempDir(),
 	}, func(evt provider.ProviderEvent) {
 		if evt.Kind != provider.EventTurnStart {
 			return
