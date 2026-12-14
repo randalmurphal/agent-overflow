@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -298,5 +300,115 @@ func TestStartNextSessionKeepsTheDedicatedAccount(t *testing.T) {
 	}
 	if _, account, err := s.ThreadAccount("T"); err != nil || account != "account-1" {
 		t.Errorf("account after the boundary = %q, %v; want account-1", account, err)
+	}
+}
+
+// A transfer carries the closed sessions as they are, and the receiver
+// holds them to the same continuity as the writer.
+func TestTransferCarriesClosedSessions(t *testing.T) {
+	source, destination := newTestStore(t), newTestStore(t)
+	twoClosedSessions(t, source, "T")
+	thread, err := source.GetThread("T")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot bytes.Buffer
+	if err := source.ExportThreadHistory(context.Background(), "T", &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	target := thread
+	target.ID = "copy"
+	if err := destination.ImportThreadHistory(context.Background(), target, bytes.NewReader(snapshot.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	want := closedSessions(t, source, "T")
+	for i := range want {
+		want[i].ThreadID = "copy"
+	}
+	if got := closedSessions(t, destination, "copy"); len(want) != 2 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("copied sessions = %+v, want %+v", got, want)
+	}
+
+	// A session's first turn is the previous one's end, so the archive
+	// states only the end.
+	if bytes.Contains(snapshot.Bytes(), []byte(`"firstTurn"`)) {
+		t.Error("the archive states a first turn")
+	}
+
+	// An archive whose sessions do not continue each other, or do not fit
+	// the history it carries, is refused whole.
+	for _, edit := range []struct{ name, from, to string }{
+		{"a gap in the sessions", `"seq":1`, `"seq":2`},
+		{"a session past the history", `"endTurn":5`, `"endTurn":7`},
+		{"a session that holds no turn", `"endTurn":5`, `"endTurn":3`},
+		{"a boundary outside the history", `"boundaryItemId":"T-5-0"`, `"boundaryItemId":"T-9-0"`},
+	} {
+		if n := bytes.Count(snapshot.Bytes(), []byte(edit.from)); n != 1 {
+			t.Fatalf("the archive holds %q %d times", edit.from, n)
+		}
+		target.ID = "broken"
+		broken := bytes.Replace(snapshot.Bytes(), []byte(edit.from), []byte(edit.to), 1)
+		if err := destination.ImportThreadHistory(context.Background(), target, bytes.NewReader(broken)); !errors.Is(err, ErrInvalidThreadSession) {
+			t.Errorf("imported %s: %v", edit.name, err)
+		}
+		if n := countRows(t, destination, `SELECT count(*) FROM threads WHERE id = 'broken'`); n != 0 {
+			t.Errorf("the refused import of %s left its thread", edit.name)
+		}
+	}
+}
+
+// A thread's delete removes its sessions; a delete that keeps the thread
+// as a holder for its forks clears them, and the fork keeps its copies.
+func TestDeletedThreadLeavesNoSessions(t *testing.T) {
+	s := newTestStore(t)
+	twoClosedSessions(t, s, "alone")
+	if err := s.DeleteThread("alone"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM thread_sessions WHERE thread_id = 'alone'`); n != 0 {
+		t.Errorf("the deleted thread left %d sessions", n)
+	}
+
+	twoClosedSessions(t, s, "S")
+	mustPointerFork(t, s, "S", "F", ForkCut{})
+	if err := s.DeleteThread("S"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM threads WHERE id = 'S'`); n != 1 {
+		t.Fatal("the source was not kept as a holder")
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM thread_sessions WHERE thread_id = 'S'`); n != 0 {
+		t.Errorf("the holder kept %d sessions", n)
+	}
+	if got := closedSessions(t, s, "F"); len(got) != 2 {
+		t.Errorf("the fork lost its sessions: %+v", got)
+	}
+}
+
+// A fork continues its source's live session with the source's closed
+// sessions; a cut inside a closed session is refused.
+func TestForkCopiesClosedSessions(t *testing.T) {
+	s := newTestStore(t)
+	twoClosedSessions(t, s, "S")
+	mustPointerFork(t, s, "S", "F", throughTurn(5))
+	want := closedSessions(t, s, "S")
+	for i := range want {
+		want[i].ThreadID = "F"
+	}
+	if got := closedSessions(t, s, "F"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fork sessions = %+v, want %+v", got, want)
+	}
+	if ts, err := s.SessionForTurn("F", 4); err != nil {
+		t.Fatal(err)
+	} else if closed, ok := ts.Closed(); !ok || closed.Seq != 1 {
+		t.Errorf("the fork's turn 4 = %+v, want closed session 1", ts)
+	}
+
+	fork := makeThread("G", "claude")
+	if err := s.CreatePointerFork(fork, "S", throughTurn(4), testInterruptedSummary, 999); !errors.Is(err, ErrForkInClosedSession) {
+		t.Fatalf("forked inside a closed session: %v", err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM threads WHERE id = 'G'`); n != 0 {
+		t.Error("the refused fork left its thread")
 	}
 }

@@ -178,6 +178,9 @@ func (s *Store) ExportThreadHistoryWith(ctx context.Context, threadID string, ou
 	if err := exportTransferRows(ctx, s.reader(), output, "turn", `SELECT `+turnColumns+` FROM timeline_turns WHERE thread_id = ? ORDER BY turn_index`, threadID, scanTurnRow); err != nil {
 		return err
 	}
+	if err := exportTransferRows(ctx, s.reader(), output, "session", `SELECT `+storedSessionColumns+` FROM thread_sessions WHERE thread_id = ? ORDER BY seq`, threadID, scanStoredSession); err != nil {
+		return err
+	}
 	if err := exportTransferRows(ctx, s.reader(), output, "anchor", `SELECT `+messageAnchorColumns+` FROM message_anchors WHERE thread_id = ? ORDER BY turn_index, user_item_id`, threadID, scanMessageAnchor); err != nil {
 		return err
 	}

@@ -31,6 +31,10 @@ var ErrInvalidThreadSession = errors.New("store: invalid thread session")
 // has not settled.
 var ErrTurnRunning = errors.New("store: the thread has a turn running")
 
+// ErrForkInClosedSession refuses a fork whose cut falls before the live
+// session's first turn: the fork would continue a closed session.
+var ErrForkInClosedSession = errors.New("store: the fork's cut falls in a closed session")
+
 // LiveSession is the session a thread runs now, as read at one moment.
 // Its fields are unexported so that only the store builds one from the
 // thread row (LiveSession, SessionForTurn, StartNextSession). A write
@@ -275,9 +279,20 @@ type storedSession struct {
 	BoundaryItemID string `json:"boundaryItemId"`
 }
 
+// storedSessionColumns reads a storedSession from thread_sessions.
+const storedSessionColumns = `thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id`
+
+func scanStoredSession(row interface{ Scan(...any) error }) (storedSession, error) {
+	var c storedSession
+	err := row.Scan(&c.ThreadID, &c.Seq, &c.Provider, &c.Model, &c.SessionRef, &c.EndTurn, &c.EndedAt, &c.BoundaryItemID)
+	return c, err
+}
+
 // insertClosedSessionTx appends c to its thread's closed sessions, starting
 // where the previous one ended. It is the table's one insert:
-// StartNextSession closes the live session through it.
+// StartNextSession closes the live session through it, and a transfer
+// installs the sessions its archive carries through it, so both are held
+// to the same continuity.
 func insertClosedSessionTx(tx *sql.Tx, c storedSession) error {
 	prevSeq, prevEnd := -1, 0
 	err := tx.QueryRow(`SELECT seq, end_turn FROM thread_sessions WHERE thread_id = ? ORDER BY seq DESC LIMIT 1`, c.ThreadID).Scan(&prevSeq, &prevEnd)
@@ -295,6 +310,25 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession) error {
 	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ThreadID, c.Seq, c.Provider, c.Model, c.SessionRef, c.EndTurn, c.EndedAt, c.BoundaryItemID); err != nil {
 		return fmt.Errorf("store: record session %d of %s: %w", c.Seq, c.ThreadID, err)
+	}
+	return nil
+}
+
+// copyForkSessionsTx gives a fork its source's closed sessions. A fork
+// continues its source's live session, so its cut must fall in it:
+// cutTurn is the turn of the fork's first position it does not inherit.
+func copyForkSessionsTx(tx *sql.Tx, forkID, sourceID string, cutTurn int) error {
+	live, err := liveSessionQ(tx, sourceID)
+	if err != nil {
+		return err
+	}
+	if cutTurn < live.firstTurn {
+		return fmt.Errorf("%w: %s at turn %d, its live session starts at turn %d", ErrForkInClosedSession, sourceID, cutTurn, live.firstTurn)
+	}
+	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id)
+		SELECT ?, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id FROM thread_sessions WHERE thread_id = ?`,
+		forkID, sourceID); err != nil {
+		return fmt.Errorf("store: copy the sessions of %s to its fork %s: %w", sourceID, forkID, err)
 	}
 	return nil
 }

@@ -110,14 +110,16 @@ type forkCut struct {
 // writer transaction. The fork copies no history: it records its source and
 // cut, and every timeline read resolves the rows before the cut from the
 // source (docs/architecture/sqlite-store.md#pointer-forks). The writes are
-// the thread row, its source's ticket link, one lineage row per level, the rows the fork must own
+// the thread row, its source's ticket link and closed sessions
+// (copyForkSessionsTx), one lineage row per level, the rows the fork must own
 // because they are still running in the source (settled as interrupted)
 // or sit in a cut turn the source is still running, the cut turn's row
 // and the question state of inherited rows. The fork's
 // origin is its thread row (fork_source_thread_id, fork_source_title); no
 // timeline row marks it.
 //
-// A cut that keeps nothing creates an ordinary empty thread.
+// A cut that keeps nothing creates an ordinary empty thread. A cut before
+// the source's live session is refused (ErrForkInClosedSession).
 func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, summarise func(string) string, now int64) (err error) {
 	if summarise == nil {
 		return fmt.Errorf("store: create fork: summarise is required")
@@ -172,6 +174,9 @@ func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID, sourceID string, cut ForkC
 	}
 	plan, err := resolveForkCutTx(tx, sourceID, cut)
 	if err != nil || plan.empty {
+		return err
+	}
+	if err := copyForkSessionsTx(tx, forkID, sourceID, plan.turn); err != nil {
 		return err
 	}
 	if depth >= forkLineageMaxDepth {
