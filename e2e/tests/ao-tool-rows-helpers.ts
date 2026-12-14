@@ -206,7 +206,7 @@ export function jumpChipOf(row: Locator): Locator {
  * timeline's bottom) while elementFromPoint finds the toggle, then gives
  * the row back to its timeline's layout. Whole pixels come from scrolling
  * the timeline, or the row's activity run clip where the timeline stops;
- * the fraction from offsetting the row.
+ * the fraction from offsetting the row and, on touch, the overlay.
  *
  * A tap is hit-tested at the nearest whole pixel, so the center goes a
  * quarter pixel above the first y where elementFromPoint finds the
@@ -228,6 +228,10 @@ export async function atOverlayEdge(row: Locator, overlay: Locator, press: () =>
   // finds the overlay; the overlay floats over the row, so the row's own
   // position does not move it. Only the tap leg aims from it.
   const hitTop = !touch ? null : await overlay.evaluate((el, at) => {
+    // Normalize the fractional edge so a tap a quarter pixel above the
+    // first hit rounds into the overlay at any composer height.
+    const initial = el.getBoundingClientRect().top;
+    el.style.translate = `0 ${Math.round(initial) - 0.125 - initial}px`;
     const top = el.getBoundingClientRect().top;
     for (let y = Math.floor(top) - 2; y <= top + 1; y += 1 / 64) {
       if (el.contains(document.elementFromPoint(at, y))) return y;
@@ -290,6 +294,7 @@ export async function atOverlayEdge(row: Locator, overlay: Locator, press: () =>
     }
     await press();
   } finally {
+    if (touch) await overlay.evaluate((el) => { el.style.translate = ''; });
     await row.evaluate((card) => {
       card.style.position = '';
       card.style.top = '';
@@ -330,6 +335,9 @@ async function placeRow(row: Locator): Promise<void> {
     const viewport = page.viewportSize()!;
     const scrollTop = await timeline.evaluate((el) => el.scrollTop);
     const onScreen = box !== null && box.y >= 0 && box.y + box.height <= viewport.height;
+    // The activity clip can finish following an expanded payload after
+    // the outer timeline has stopped. Recenter if that took the row away.
+    if (box && !onScreen) await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     const at = onScreen ? `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.height)}` : '';
     const still = at !== '' && at === last;
     last = at;
