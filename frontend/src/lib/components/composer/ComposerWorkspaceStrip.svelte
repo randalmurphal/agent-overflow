@@ -6,7 +6,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2';
   import Icon from '../primitives/Icon.svelte';
   import ChatHeaderFactsLine from '../chat/ChatHeaderFactsLine.svelte';
-  import { headerSegmentSeparatorClasses, type HeaderDensity } from '../chat/headerSegmentClasses';
+  import type { HeaderDensity } from '../chat/headerSegmentClasses';
   import { composerTriggerClasses } from './triggerClasses';
   import {
     attachedBackendEntry,
@@ -99,9 +99,6 @@
       </div>
     </div>
   {:else}
-    {#if !askCopy && (pane.workspace || hasMultipleBackends())}
-      <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
-    {/if}
     <div class="header-workspace flex shrink-0 items-center gap-1 text-[0.6875rem] text-fg-muted" data-testid="composer-workspace-strip">
       <ChatHeaderFactsLine {pane} {density} />
     </div>

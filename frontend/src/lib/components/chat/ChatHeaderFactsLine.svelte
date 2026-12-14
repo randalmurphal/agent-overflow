@@ -13,7 +13,7 @@
   import BranchPicker from '../composer/workspace/BranchPicker.svelte';
   import { worktreeIntentForThread } from '../../stores/worktreeIntent.svelte';
   import WorktreeNameInput from '../composer/workspace/WorktreeNameInput.svelte';
-  import { headerSegmentClasses, type HeaderDensity } from './headerSegmentClasses';
+  import { headerSegmentClasses, headerSegmentSeparatorClasses, type HeaderDensity } from './headerSegmentClasses';
   import { createWorkspaceChangeLockState } from '../../stores/workspaceChangeLock.svelte';
   import { hasMultipleBackends } from '../../stores/attachedBackends.svelte';
   import { checkoutDisplay, checkoutIcon, paneCheckout, type CheckoutKind } from '../../utils/checkout';
@@ -63,6 +63,9 @@
 </script>
 
 {#if hasFacts}
+  {#if desktop}
+    <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
+  {/if}
   <button
     bind:this={anchor}
     type="button"

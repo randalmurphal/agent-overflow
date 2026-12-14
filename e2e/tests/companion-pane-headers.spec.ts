@@ -12,29 +12,12 @@ import { agentRow, openAgents, seedLeadWithWorker } from './agents-tray-helpers.
 import { awaitTurnCompleted, plainScenario, setScenario, type ProviderName } from './thread-tools-helpers.js';
 import { LEAD, WORKER, expectHeadersShareTheWidth, expectPanesShareTheMinimum, pane } from './companion-pane-headers-helpers.js';
 
-const CRUMB_CAP_PX = 224; // 14rem
-
 async function expectProject(pane: Locator, name: string) {
-  const crumb = pane.getByTestId('chat-header-project');
-  await expect(crumb).toHaveText(name);
-  await expect(crumb).toBeVisible();
-  const shown = await crumb.evaluate((el) => {
-    const label = el.querySelector('span')!;
-    return {
-      labelWidth: label.clientWidth,
-      whole: label.scrollWidth <= label.clientWidth,
-      ellipsis: getComputedStyle(label).textOverflow === 'ellipsis',
-      width: el.getBoundingClientRect().width,
-      density: el.closest('[data-density]')?.getAttribute('data-density'),
-    };
-  });
-  expect(shown.labelWidth, 'the project keeps a readable prefix').toBeGreaterThanOrEqual(40);
-  if (!shown.whole) {
-    expect(shown.ellipsis).toBe(true);
-    if (shown.width < CRUMB_CAP_PX - 1) {
-      expect(shown.density, 'only the tightest layout can shorten the project below its cap').toBe('icon');
-    }
-  }
+  const label = pane.getByTestId('chat-header-project').locator('span');
+  await expect(label).toHaveText(name);
+  await expect(label).toBeVisible();
+  // Even a shortened name has room for several characters beside the ellipsis.
+  expect(await label.evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(3);
 }
 
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {

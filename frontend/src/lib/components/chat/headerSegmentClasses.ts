@@ -24,4 +24,5 @@ export const headerSegmentClasses = [
 export const headerSegmentSeparatorClasses = 'shrink-0 select-none text-fg-hint/70';
 
 export const headerDensities = ['full', 'checkout', 'branch', 'short', 'icon'] as const;
+export const singleComputerDensities = headerDensities.filter(step => step !== 'checkout');
 export type HeaderDensity = (typeof headerDensities)[number];

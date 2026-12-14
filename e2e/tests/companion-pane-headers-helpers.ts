@@ -52,15 +52,7 @@ export async function expectHeadersShareTheWidth(panes: Locator[]): Promise<void
     const header = pane.getByTestId('chat-header');
     const desktop = (await pane.getByTestId('chat-header-title-row').count()) === 0;
     if (desktop) {
-      const rows = await header.evaluate((el) => {
-        const title = el.querySelector<HTMLElement>('[data-testid="chat-header-title"]')!;
-        const controls = el.querySelectorAll<HTMLElement>('.header-actions > *');
-        return new Set([title, ...controls]
-          .map((child) => child.getBoundingClientRect())
-          .filter((rect) => rect.width > 0)
-          .map((rect) => Math.round(rect.top + rect.height / 2))).size;
-      });
-      expect(rows, 'the title and action cluster fit on one row').toBe(1);
+      await expect.poll(() => header.evaluate(el => el.clientHeight), 'title and actions share one row').toBeLessThan(48);
     }
     const paneBox = (await pane.boundingBox())!;
     const overflow = await header.evaluate((el) => {

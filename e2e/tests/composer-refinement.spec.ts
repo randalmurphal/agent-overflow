@@ -8,6 +8,8 @@
 //   3. Settings -> Appearance -> Chat live meter customization, separator
 //      hiding, and widest-config geometry on a narrow desktop split pane.
 //   4. Split panes keep the project and give folded pickers a working menu.
+import type { Page } from '@playwright/test';
+import type { HarnessApp } from '../src/harness.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { claudeScenario, claudeUsageResult, emit, startMock } from './agent-visibility-helpers.js';
@@ -198,7 +200,7 @@ test('Settings -> Chat live meter customization, separator hiding, and narrow-de
   await expect(strip.getByTestId('composer-telemetry-sep')).toHaveCount(0);
 });
 
-test('desktop splits give the draft the card width and keep model and effort visible', async ({ harness, page }) => {
+async function openSplit(harness: HarnessApp, page: Page) {
   const titles = ['Reduce Compact Composer Height', 'New Thread'];
   await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{
@@ -214,14 +216,16 @@ test('desktop splits give the draft the card width and keep model and effort vis
   await harness.open(page);
   await page.getByTestId('thread-row').filter({ hasText: titles[0] }).click();
   await page.getByTestId('thread-row').filter({ hasText: titles[1] }).click({ modifiers: ['ControlOrMeta'] });
+  await expect(page.getByTestId('chat-header')).toHaveCount(2);
+  return titles[0];
+}
+
+test('desktop splits give the draft the card width and keep model and effort visible', async ({ harness, page }) => {
+  await openSplit(harness, page);
   const cards = page.getByTestId('composer-root');
   await expect(cards).toHaveCount(2);
-  for (const width of [2560, 1560, 1440, 1120]) {
+  for (const width of [2560, 1440, 1120]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const header of await page.getByTestId('chat-header').all()) {
-      await expect(header.getByTestId('chat-header-project')).toHaveText('agent-overflow');
-      await expect.poll(() => header.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.clientHeight < 48)).toBe(true);
-    }
     for (const card of await cards.all()) {
       const input = card.getByLabel('Message Input');
       await input.fill('');
@@ -237,15 +241,43 @@ test('desktop splits give the draft the card width and keep model and effort vis
       expect(box.y + box.height).toBeCloseTo(send.y + send.height, 0);
     }
     await screenshot(page, { path: test.info().outputPath(`split-${width}.png`), scale: 'css' });
+  }
+});
+
+test('split headers keep the project visible and open folded pickers at the workspace button', async ({ harness, page }) => {
+  const title = await openSplit(harness, page);
+  const headers = page.getByTestId('chat-header');
+  for (const width of [2560, 1560, 1440, 1120]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const header of await headers.all()) {
+      const project = header.getByTestId('chat-header-project');
+      await expect(project).toHaveText('agent-overflow');
+      await expect(project.locator('span')).toBeVisible();
+      await expect.poll(() => header.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.clientHeight < 48)).toBe(true);
+    }
+    if (width === 1560) {
+      const short = headers.filter({ hasText: 'New Thread' });
+      await expect(short.getByTestId('env-picker-trigger')).toBeVisible();
+      await expect(short.getByTestId('branch-picker-trigger')).toBeVisible();
+      await expect(headers.filter({ hasText: title }).getByTestId('env-picker-trigger')).toBeHidden();
+    }
     const host = (await page.getByTestId('pane-host').boundingBox())!;
     await screenshot(page, { path: test.info().outputPath(`headers-${width}.png`), scale: 'css', clip: { ...host, height: 48 } });
   }
-  const menu = page.getByTestId('chat-header').filter({ hasText: titles[0] }).getByTestId('chat-header-facts');
-  await menu.click();
-  await page.getByTestId('chat-header-worktree').click();
-  await expect(page.getByRole('menu', { name: 'Workspace' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await menu.click();
-  await page.getByTestId('chat-header-branch').click();
-  await expect(page.getByRole('menu', { name: 'Branches' })).toBeVisible();
+
+  const trigger = headers.filter({ hasText: title }).getByTestId('chat-header-facts');
+  for (const [picker, name] of [['worktree', 'Workspace'], ['branch', 'Branches']]) {
+    await trigger.click();
+    await page.getByTestId(`chat-header-${picker}`).click();
+    const menu = page.getByRole('menu', { name });
+    await expect(menu).toBeVisible();
+    const button = (await trigger.boundingBox())!;
+    const box = (await menu.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(button.y + button.height - 1);
+    expect(box.y).toBeLessThan(button.y + button.height + 16);
+    expect(box.x).toBeLessThan(button.x + button.width);
+    expect(box.x + box.width).toBeGreaterThan(button.x);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+  }
 });

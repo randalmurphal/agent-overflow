@@ -29,8 +29,9 @@
   import { isCompactLayout, showCompactList } from '../../stores/layoutMode.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { titleGenerationPending } from '../../stores/threadTitleGeneration.svelte';
+  import { hasMultipleBackends } from '../../stores/attachedBackends.svelte';
   import { measureDensity, watchDensity } from '../composer/densityLadder';
-  import { headerDensities, headerSegmentSeparatorClasses, type HeaderDensity } from './headerSegmentClasses';
+  import { headerDensities, singleComputerDensities, headerSegmentSeparatorClasses, type HeaderDensity } from './headerSegmentClasses';
 
   interface Props {
     pane: ThreadPane;
@@ -43,7 +44,7 @@
   function fitHeader(row: HTMLElement) {
     return watchDensity(
       row,
-      () => measureDensity(row, headerDensities),
+      () => measureDensity(row, hasMultipleBackends() ? headerDensities : singleComputerDensities),
       next => { density = next; },
       { watchLabels: true },
     );
@@ -96,21 +97,23 @@
         <ChatHeaderActions {pane} />
       </div>
     {:else}
-      <div class="chat-identity flex min-w-0 grow basis-[13rem] items-center gap-1" data-density={density} {@attach fitHeader}>
-        {#if pane.thread.projectId}
-          <ChatHeaderProject {pane} class="project max-w-[14rem] text-text-secondary" />
-          <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
-        {/if}
-        <PaneTitleHandle
-          {pane}
-          {onPaneDragStart}
-          class="thread-title grow basis-[22rem] max-w-max"
-          titleTestId="chat-header-title"
-          inputTestId="chat-header-title-input"
-        />
-        {@render titlePendingMark()}
-        <SideChatKeepButton {pane} />
-        <AgentThreadOpenAsPaneButton {pane} />
+      <div class="chat-identity flex min-w-0 grow basis-[13rem] items-center" data-density={density} {@attach fitHeader}>
+        <div class="title-group contents">
+          {#if pane.thread.projectId}
+            <ChatHeaderProject {pane} class="max-w-[14rem] text-text-secondary" />
+            <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
+          {/if}
+          <PaneTitleHandle
+            {pane}
+            {onPaneDragStart}
+            class="thread-title grow basis-[22rem] max-w-max"
+            titleTestId="chat-header-title"
+            inputTestId="chat-header-title-input"
+          />
+          {@render titlePendingMark()}
+          <SideChatKeepButton {pane} />
+          <AgentThreadOpenAsPaneButton {pane} />
+        </div>
         <ComposerWorkspaceStrip {pane} {density} />
       </div>
       <div class="header-actions ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
@@ -132,13 +135,20 @@
     padding-left: clamp(0px, 5cqi - 2rem, 0.75rem);
     column-gap: clamp(0.25rem, 2cqi - 0.5rem, 0.5rem);
   }
+  .chat-identity :global(.header-workspace) {
+    column-gap: inherit;
+  }
+  .chat-identity :global([data-header-picker]) {
+    gap: 0.25rem;
+    padding-inline: 0.25rem;
+  }
   .header-actions {
     padding-right: clamp(0px, 5cqi - 2rem, 0.75rem);
   }
 
   /* Prefer the title's natural width up to 22rem before folding pickers.
-     Keep the title floor until there is only room for the workspace icon. */
-  .chat-identity:not([data-density='icon']) > :global(:is(.project, span)),
+     Keep the title or its rename editor at its floor until the icon. */
+  .chat-identity:not([data-density='icon']) .title-group > :global(:is(button, span)),
   .chat-identity :global(.thread-title) {
     flex-shrink: 0;
   }
@@ -155,6 +165,15 @@
   /* Keep the same name input and focus as it moves below the pickers. */
   .chat-identity[data-density='icon']:has(:global(.header-naming)) {
     flex-wrap: wrap;
+  }
+  .chat-identity[data-density='icon']:has(:global(.header-naming)) .title-group {
+    /* Wrap only the editor. Let the project shrink inside the first line. */
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: max-content;
+    align-items: center;
+    gap: inherit;
   }
   .chat-identity[data-density='icon']:has(:global(.header-naming)) + .header-actions {
     align-self: flex-start;
