@@ -994,10 +994,13 @@ and anti-changes that live only here:
   failed call shows its message and code. Text no decoder reads is
   reported as undecoded and shown only on request. `docs/specs/agent-thread-tools.md`,
   How calls surface in the timeline.
-- Chat chrome (2026-12-14). Keep the workspace in the header. Wide panes
-  show project, title and workspace pickers. Phones and narrow panes open
-  them from one button beside the title. Opening a phone thread leaves the
-  keyboard closed. A short phone viewport shows up to four draft lines.
+- Chat chrome (2026-12-14). Keep the workspace in the header. Desktop
+  panes always show the project when present. Fit the pickers beside the
+  title in the space before the actions. Fold the computer and then the
+  worktree into the workspace menu. Keep the branch label on its button
+  until only the icon fits. Phones open all pickers from one button beside
+  the title. Opening a phone thread leaves the keyboard closed. A short
+  phone viewport shows up to four draft lines.
   Send and dictation sit inside the draft. Model, effort, status icons,
   attachments and usage share the row below it. The model picker includes
   thread options.
@@ -1020,10 +1023,9 @@ and anti-changes that live only here:
   take-control and browser buttons; the phone keeps the diff badge and the
   assistant button, and its menu also carries review, the PR, take-control
   and git. A regeneration in flight shows a spinner beside the title on
-  both layouts. On desktop the project crumb shows its whole name (to a
-  14rem cap) or is left out under a 36rem header; the title is what
-  truncates, to a floor of 8rem or its own width, and the cluster takes a
-  second row only past that floor.
+  both layouts. On desktop the title truncates before the project. The
+  action cluster stays on the right and wraps only when the pane cannot
+  fit both groups.
 - Phone menus (2026-09-13): every popover and context menu opens where it
   was tapped, anchored to its control or to the pressed point and clamped
   into the viewport. No bottom-sheet menus; the earlier sheet default is

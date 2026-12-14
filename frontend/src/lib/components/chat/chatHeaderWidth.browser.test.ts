@@ -1,7 +1,5 @@
-// How the desktop chat header shares a narrowing row. The project crumb
-// shows its whole name or is not there; the title is what truncates, down
-// to a floor of 8rem or its own width; the cluster stays whole on the
-// title's row until the title is at that floor, then takes a second row.
+// Desktop fits the project, title and inline workspace into the space
+// ahead of the actions. Only panes too small for both groups wrap.
 // Real layout: happy-dom reports no geometry.
 
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -14,6 +12,9 @@ import { listProjectLocal } from '../../stores/projects.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
 import { PANE_DENSITY_MIN_WIDTHS } from '../../utils/paneWidths';
+import { enterCreateBranchMode } from '../../stores/worktreeIntent.svelte';
+import { stageBackend, resetStagedBackends } from '../../../test/helpers/backends';
+import { noteThread } from '../../transport/entityIndex';
 import { TransportError } from '../../transport/wsClient';
 
 const PROJECT = 'agent-overflow';
@@ -69,6 +70,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const app of mounted.splice(0)) await unmount(app);
   host.remove();
+  resetStagedBackends();
 });
 
 async function mountHeader(width: number, title = LONG_TITLE) {
@@ -80,6 +82,7 @@ async function mountHeader(width: number, title = LONG_TITLE) {
   await new Promise(requestAnimationFrame);
   await new Promise(requestAnimationFrame);
   return {
+    pane,
     header: q('chat-header'),
     crumb: q('chat-header-project'),
     title: q('chat-header-title'),
@@ -103,6 +106,7 @@ function expectNothingPastTheHeader(header: HTMLElement): void {
 
 it.each([1200, 1000, 900])('shows the whole project name and truncates the title at %ipx', async (width) => {
   const { header, crumb, title } = await mountHeader(width);
+  expect(Array.from(header.querySelectorAll('span[aria-hidden="true"]')).filter(el => el.textContent === '/')).toHaveLength(2);
   const label = crumb.querySelector('span')!;
   expect(label.textContent).toBe(PROJECT);
   expect(label.scrollWidth, 'the crumb is not truncated').toBeLessThanOrEqual(label.clientWidth);
@@ -115,17 +119,18 @@ it.each([1200, 1000, 900])('shows the whole project name and truncates the title
 
 it.each([720, 620, NARROWEST_PANE_PX])('collapses the workspace into a single trigger at %ipx', async width => {
   const { header, crumb, title } = await mountHeader(width);
-  expect(crumb).toBeNull();
-  expect(header.querySelector('[data-testid="chat-header-facts"]')).not.toBeNull();
+  expect(crumb.textContent?.trim()).toBe(PROJECT);
+  expect(header.querySelector<HTMLElement>('[data-testid="chat-header-facts"]')!.offsetWidth).toBeGreaterThan(0);
   expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
   expectOneRow(header);
   expectNothingPastTheHeader(header);
 });
 
-it('keeps long project names in the workspace menu at split widths', async () => {
+it('retains a truncated project label at split widths', async () => {
   addProject(LONG_PROJECT);
   const { header, crumb, title, prBadge } = await mountHeader(640);
-  expect(crumb).toBeNull();
+  expect(crumb.textContent?.trim()).toBe(LONG_PROJECT);
+  expect(crumb.clientWidth).toBeGreaterThan(35);
   expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
   expect(prBadge.getBoundingClientRect().top).toBeLessThan(title.getBoundingClientRect().bottom);
   expectOneRow(header);
@@ -233,5 +238,70 @@ it('gives the cluster a second row in a header narrower than the pane minimum, w
   expect(titleBox.width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
   expect(prBadge.getBoundingClientRect().top).toBeGreaterThanOrEqual(titleBox.bottom);
   expect(more.getBoundingClientRect().top).toBe(prBadge.getBoundingClientRect().top);
+  expectNothingPastTheHeader(header);
+});
+
+it('fits the pickers to the title and responds to a resize without changing the pane', async () => {
+  const { header, pane } = await mountHeader(720, 'Ops');
+  const visible = (id: string) => (header.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.offsetWidth ?? 0) > 0;
+  expect(visible('env-picker-trigger')).toBe(true);
+  await pane.switchThread(makeThread({ id: 'thread-2', title: LONG_TITLE }));
+  await expect.poll(() => visible('chat-header-facts')).toBe(true);
+  expect(visible('env-picker-trigger')).toBe(false);
+  expect(visible('chat-header-project')).toBe(true);
+  expectOneRow(header);
+  host.style.width = '1200px';
+  await expect.poll(() => visible('env-picker-trigger')).toBe(true);
+  expect(visible('branch-picker-trigger')).toBe(true);
+  expect(visible('chat-header-facts')).toBe(false);
+});
+
+it('keeps the computer accessible when only the branch and worktree fit', async () => {
+  stageBackend();
+  noteThread('thread-1', '');
+  const { header } = await mountHeader(1200, 'Ops');
+  const machine = header.querySelector<HTMLElement>('[data-testid="machine-picker-trigger"]')!;
+  const env = header.querySelector<HTMLElement>('[data-testid="env-picker-trigger"]')!;
+  const menu = header.querySelector<HTMLElement>('[data-testid="chat-header-facts"]')!;
+  expect(machine.offsetWidth).toBeGreaterThan(0);
+  const room = header.querySelector<HTMLElement>('[data-density]')!;
+  host.style.width = `${1200 - (room.getBoundingClientRect().right - env.getBoundingClientRect().right) - 30}px`;
+  await expect.poll(() => machine.offsetWidth).toBe(0);
+  expect(env.offsetWidth).toBeGreaterThan(0);
+  expect(menu.offsetWidth).toBeGreaterThan(0);
+  menu.click();
+  await expect.poll(() => document.querySelector('[data-testid="chat-header-machine"]')).not.toBeNull();
+  expect(document.querySelectorAll('[data-testid="chat-header-project"]')).toHaveLength(1);
+  host.style.width = '1200px';
+  await expect.poll(() => machine.offsetWidth).toBeGreaterThan(0);
+  await expect.poll(() => document.querySelector('[data-testid="workspace-menu"]')).toBeNull();
+});
+
+it('keeps the branch name editor focused and usable when a pane narrows', async () => {
+  const { header, pane } = await mountHeader(1300, 'Ops');
+  enterCreateBranchMode(pane.thread!, 'new-branch');
+  await tick();
+  const input = header.querySelector<HTMLInputElement>('[data-testid="worktree-branch-name-input"]')!;
+  input.focus();
+  host.style.width = '560px';
+  await expect.poll(() => header.querySelector('[data-density]')?.getAttribute('data-density')).toBe('icon');
+  expect(header.querySelectorAll('[data-testid="worktree-branch-name-input"]')).toHaveLength(1);
+  expect(document.activeElement).toBe(input);
+  expect(input.clientWidth).toBeGreaterThan(80);
+  expectNothingPastTheHeader(header);
+});
+
+it('restores the branch label when the checkout gets shorter without a resize', async () => {
+  const { header, pane } = await mountHeader(674);
+  const label = header.querySelector<HTMLElement>('[data-testid="chat-header-facts"] .truncate')!;
+  const checkout = (branch: string) => __seedGitStatusForTest('/tmp/workspace', { ...pane.gitStatus.status!, branch });
+  checkout('feature/a-very-long-branch-that-would-take-up-the-whole-header');
+  await expect.poll(() => label.textContent).toContain('feature/a-very-long-branch');
+  await expect.poll(() => label.offsetWidth).toBe(0);
+  expect(label.parentElement!.querySelector<HTMLElement>('.lucide')!.offsetWidth).toBeGreaterThan(0);
+  checkout('main');
+  await expect.poll(() => label.textContent).toBe('main');
+  await expect.poll(() => label.offsetWidth).toBeGreaterThan(0);
+  expectOneRow(header);
   expectNothingPastTheHeader(header);
 });

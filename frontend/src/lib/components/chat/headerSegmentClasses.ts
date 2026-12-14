@@ -22,3 +22,6 @@ export const headerSegmentClasses = [
 ].join(' ');
 
 export const headerSegmentSeparatorClasses = 'shrink-0 select-none text-fg-hint/70';
+
+export const headerDensities = ['full', 'checkout', 'branch', 'short', 'icon'] as const;
+export type HeaderDensity = (typeof headerDensities)[number];

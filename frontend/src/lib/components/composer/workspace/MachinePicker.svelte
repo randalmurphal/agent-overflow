@@ -169,6 +169,7 @@
     aria-haspopup={selectable ? 'menu' : undefined}
     aria-expanded={selectable ? open : undefined}
     data-workspace-location
+    data-header-picker="machine"
     data-testid="machine-picker-trigger"
     data-locked={!selectable || undefined}
     class={[

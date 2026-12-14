@@ -498,6 +498,7 @@
   aria-haspopup="menu"
   aria-expanded={open}
   data-trigger-icon={triggerIconName}
+  data-header-picker="worktree"
   data-testid="env-picker-trigger"
   class={composerTriggerClasses}
 >

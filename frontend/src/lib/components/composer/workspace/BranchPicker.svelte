@@ -332,6 +332,7 @@
   aria-haspopup="menu"
   aria-expanded={open}
   title={`${triggerDisplay.title}${pickerChordSuffix}`}
+  data-header-picker="branch"
   data-testid="branch-picker-trigger"
   data-checkout-kind={triggerDisplay.kind}
   class={composerTriggerClasses}

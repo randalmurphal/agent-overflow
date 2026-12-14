@@ -80,12 +80,13 @@ owns the cues that read it again.
 
 Use the stepped working indicator. Do not add a continuously animated spinner.
 
-ChatHeader shows workspace pickers directly or in a single workspace menu
-on narrow panes and phones. Keep shortcuts available while that menu is
-closed. The agent pane's workspace summary stays inert.
+ChatHeader keeps the project beside the desktop title and folds workspace
+pickers into a menu as space runs out. Phones use the menu for all pickers.
+Keep shortcuts available while that menu is closed. The agent pane's workspace
+summary stays inert.
 
 `activityRailHost.svelte.ts` owns activity visibility. The working indicator
 and activity controls stay between the timeline and the draft. All expanded
 groups share one scrollable height limit in `ActivityRailDetails.svelte`.
-`densityLadder.ts` measures the toolbar and rail. Keep hidden readings
-available through the usage popover.
+`densityLadder.ts` measures the header, toolbar and rail. Keep hidden
+readings available through the usage popover.

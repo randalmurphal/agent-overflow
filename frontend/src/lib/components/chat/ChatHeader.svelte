@@ -29,7 +29,8 @@
   import { isCompactLayout, showCompactList } from '../../stores/layoutMode.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { titleGenerationPending } from '../../stores/threadTitleGeneration.svelte';
-  import { headerSegmentSeparatorClasses } from './headerSegmentClasses';
+  import { measureDensity, watchDensity } from '../composer/densityLadder';
+  import { headerDensities, headerSegmentSeparatorClasses, type HeaderDensity } from './headerSegmentClasses';
 
   interface Props {
     pane: ThreadPane;
@@ -38,8 +39,15 @@
 
   let { pane, onPaneDragStart }: Props = $props();
   let compact = $derived(isCompactLayout());
-  let width = $state(0);
-  let narrow = $derived(compact || (width > 0 && width < 760));
+  let density = $state<HeaderDensity>('full');
+  function fitHeader(row: HTMLElement) {
+    return watchDensity(
+      row,
+      () => measureDensity(row, headerDensities),
+      next => { density = next; },
+      { watchLabels: true },
+    );
+  }
   const workspaceLock = createWorkspaceChangeLockState(() => pane);
   let intent = $derived(worktreeIntentForThread(pane.thread));
   let naming = $derived(intent.creatingBranch || intent.mode === 'new-worktree');
@@ -65,11 +73,9 @@
        header's existing bottom border (and the status line over it) above
        that overlap. -->
   <div
-    bind:clientWidth={width}
-    data-narrow={narrow || undefined}
     data-testid="chat-header"
     data-transport-tap-hold
-    class="@container/chat-header relative z-10 flex items-center gap-2 border-b border-border-subtle bg-transparent px-5 data-narrow:px-2 data-narrow:gap-1 py-2 shrink-0 min-w-0 flex-wrap compact:gap-y-0 compact:px-2 compact:pb-1 compact:pt-[max(0.25rem,env(safe-area-inset-top))]"
+    class="@container/chat-header relative z-10 flex items-center gap-2 border-b border-border-subtle bg-transparent px-2 py-2 shrink-0 min-w-0 flex-wrap compact:gap-y-0 compact:pb-1 compact:pt-[max(0.25rem,env(safe-area-inset-top))]"
   >
     <PaneHeaderLine paneId={pane.paneId} thread={pane.thread} />
     {#if compact}
@@ -90,35 +96,73 @@
         <ChatHeaderActions {pane} />
       </div>
     {:else}
-      {#if !narrow && pane.thread.projectId}
-        <ChatHeaderProject {pane} class="max-w-[14rem] text-text-secondary" />
-        <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
-      {/if}
-      <PaneTitleHandle
-        {pane}
-        {onPaneDragStart}
-        class="grow basis-[8rem] max-w-max"
-        titleTestId="chat-header-title"
-        inputTestId="chat-header-title-input"
-      />
-      {@render titlePendingMark()}
-      <SideChatKeepButton {pane} />
-      <AgentThreadOpenAsPaneButton {pane} />
-      {#if narrow}
-        <ChatHeaderFactsLine {pane} iconOnly={width < 650} />
-      {:else}
-        <ComposerWorkspaceStrip {pane} />
-      {/if}
-      <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+      <div class="chat-identity flex min-w-0 grow basis-[13rem] items-center gap-1" data-density={density} {@attach fitHeader}>
+        {#if pane.thread.projectId}
+          <ChatHeaderProject {pane} class="project max-w-[14rem] text-text-secondary" />
+          <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
+        {/if}
+        <PaneTitleHandle
+          {pane}
+          {onPaneDragStart}
+          class="thread-title grow basis-[22rem] max-w-max"
+          titleTestId="chat-header-title"
+          inputTestId="chat-header-title-input"
+        />
+        {@render titlePendingMark()}
+        <SideChatKeepButton {pane} />
+        <AgentThreadOpenAsPaneButton {pane} />
+        <ComposerWorkspaceStrip {pane} {density} />
+      </div>
+      <div class="header-actions ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
         <ChatHeaderActions {pane} />
         <PanePromoteButton paneId={pane.paneId} />
         <PaneCloseButton paneId={pane.paneId} testId="pane-close" />
       </div>
     {/if}
-    {#if narrow && naming && pane.workspace && !pane.thread.askCopy}
+    {#if compact && naming && pane.workspace && !pane.thread.askCopy}
       <div class="flex w-full min-w-0 items-center pl-7" data-testid="chat-header-worktree-naming">
         <WorktreeNameInput {pane} {workspaceLock} />
       </div>
     {/if}
   </div>
 {/if}
+
+<style>
+  .chat-identity {
+    padding-left: clamp(0px, 5cqi - 2rem, 0.75rem);
+    column-gap: clamp(0.25rem, 2cqi - 0.5rem, 0.5rem);
+  }
+  .header-actions {
+    padding-right: clamp(0px, 5cqi - 2rem, 0.75rem);
+  }
+
+  /* Prefer the title's natural width up to 22rem before folding pickers.
+     Keep the title floor until there is only room for the workspace icon. */
+  .chat-identity:not([data-density='icon']) > :global(:is(.project, span)),
+  .chat-identity :global(.thread-title) {
+    flex-shrink: 0;
+  }
+  .chat-identity[data-density='short'] :global(.thread-title) {
+    flex-basis: 8rem;
+  }
+  .chat-identity:is([data-density='short'], [data-density='icon']) {
+    gap: 0.125rem;
+  }
+  .chat-identity[data-density='icon'] :global(.thread-title) {
+    flex-basis: min(8rem, 55%);
+  }
+
+  /* Keep the same name input and focus as it moves below the pickers. */
+  .chat-identity[data-density='icon']:has(:global(.header-naming)) {
+    flex-wrap: wrap;
+  }
+  .chat-identity[data-density='icon']:has(:global(.header-naming)) + .header-actions {
+    align-self: flex-start;
+  }
+  .chat-identity[data-density='icon'] :global(.header-workspace:has(.header-naming)) {
+    display: contents;
+  }
+  .chat-identity[data-density='icon'] :global(.header-naming) {
+    flex-basis: 100%;
+  }
+</style>

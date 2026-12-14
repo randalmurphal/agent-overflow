@@ -7,6 +7,7 @@
 //      non-default context chip.
 //   3. Settings -> Appearance -> Chat live meter customization, separator
 //      hiding, and widest-config geometry on a narrow desktop split pane.
+//   4. Split panes keep the project and give folded pickers a working menu.
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { claudeScenario, claudeUsageResult, emit, startMock } from './agent-visibility-helpers.js';
@@ -198,11 +199,12 @@ test('Settings -> Chat live meter customization, separator hiding, and narrow-de
 });
 
 test('desktop splits give the draft the card width and keep model and effort visible', async ({ harness, page }) => {
+  const titles = ['Reduce Compact Composer Height', 'New Thread'];
   await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{
-      name: 'composer-split',
+      name: 'agent-overflow',
       repo: {},
-      threads: ['Left', 'Right'].map((title) => ({
+      threads: titles.map((title) => ({
         title, provider: 'claude',
         turns: [{ userText: title, items: [{ kind: 'assistant_text', summary: 'Ready.' }] }],
       })),
@@ -210,12 +212,16 @@ test('desktop splits give the draft the card width and keep model and effort vis
   });
   await page.setViewportSize({ width: 2560, height: 1440 });
   await harness.open(page);
-  await page.getByTestId('thread-row').filter({ hasText: 'Left' }).click();
-  await page.getByTestId('thread-row').filter({ hasText: 'Right' }).click({ modifiers: ['ControlOrMeta'] });
+  await page.getByTestId('thread-row').filter({ hasText: titles[0] }).click();
+  await page.getByTestId('thread-row').filter({ hasText: titles[1] }).click({ modifiers: ['ControlOrMeta'] });
   const cards = page.getByTestId('composer-root');
   await expect(cards).toHaveCount(2);
-  for (const width of [2560, 1440, 1120]) {
+  for (const width of [2560, 1560, 1440, 1120]) {
     await page.setViewportSize({ width, height: 900 });
+    for (const header of await page.getByTestId('chat-header').all()) {
+      await expect(header.getByTestId('chat-header-project')).toHaveText('agent-overflow');
+      await expect.poll(() => header.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.clientHeight < 48)).toBe(true);
+    }
     for (const card of await cards.all()) {
       const input = card.getByLabel('Message Input');
       await input.fill('');
@@ -229,7 +235,17 @@ test('desktop splits give the draft the card width and keep model and effort vis
       expect(empty.height, 'a placeholder must not add rows').toBeCloseTo(box.height, 0);
       expect(box.x + box.width).toBeLessThanOrEqual(send.x);
       expect(box.y + box.height).toBeCloseTo(send.y + send.height, 0);
-      await screenshot(page, { path: test.info().outputPath(`split-${width}.png`), scale: 'css' });
     }
+    await screenshot(page, { path: test.info().outputPath(`split-${width}.png`), scale: 'css' });
+    const host = (await page.getByTestId('pane-host').boundingBox())!;
+    await screenshot(page, { path: test.info().outputPath(`headers-${width}.png`), scale: 'css', clip: { ...host, height: 48 } });
   }
+  const menu = page.getByTestId('chat-header').filter({ hasText: titles[0] }).getByTestId('chat-header-facts');
+  await menu.click();
+  await page.getByTestId('chat-header-worktree').click();
+  await expect(page.getByRole('menu', { name: 'Workspace' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await menu.click();
+  await page.getByTestId('chat-header-branch').click();
+  await expect(page.getByRole('menu', { name: 'Branches' })).toBeVisible();
 });
