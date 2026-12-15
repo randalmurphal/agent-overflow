@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/store"
 )
 
@@ -40,6 +41,14 @@ func providerSessionMatchesAccount(sess session, selection providerAccountSelect
 // reconciliation could not attribute refuses the send before anything is
 // dispatched.
 func (a *App) ensureProviderAccountReadyForSendLocked(thread store.Thread, extraModels ...string) error {
+	use, err := a.holdThreadAccount(thread.ProviderRef())
+	if err != nil {
+		return err
+	}
+	if use != nil {
+		defer use.Release()
+		return a.ensureProviderAccountSelectionReadyForSendLocked(thread, use.Selection)
+	}
 	if err := a.reconcileProviderAccountBeforeSend(thread.Provider); err != nil {
 		return fmt.Errorf("check %s account before send: %w", thread.Provider, err)
 	}
@@ -161,18 +170,22 @@ func (a *App) lockProviderAccountForSendLocked(thread store.Thread, extraModels 
 			return session{}, nil, err
 		}
 
-		lease := a.providerAccountSelectionLease(thread.Provider)
-		selection := providerAccountSelection{
-			Generation: lease.Selection.Generation,
-			AccountID:  lease.Selection.AccountID,
-			Account:    lease.Selection.Account,
+		use, err := a.holdThreadAccount(thread.ProviderRef())
+		if err != nil {
+			return session{}, nil, err
+		}
+		var lease *provideraccountapp.SelectionLease
+		if use != nil {
+			lease = provideraccountapp.NewSelectionLease(use.Selection, use.Release)
+		} else {
+			lease = a.providerAccountSelectionLease(thread.Provider)
 		}
 		sess, ok := a.sessionManager().get(thread.ID)
 		if !ok {
 			lease.Release()
 			return session{}, nil, fmt.Errorf("no active session for thread %s", thread.ID)
 		}
-		if providerSessionMatchesAccount(sess, selection) {
+		if providerSessionMatchesAccount(sess, lease.Selection) {
 			return sess, lease.Release, nil
 		}
 		// A switch landed between the readiness check and the read lock.

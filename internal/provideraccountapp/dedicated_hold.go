@@ -38,6 +38,8 @@ var errDedicatedAccountChanging = errors.New("this dedicated account is already 
 type dedicatedHold struct {
 	// uses counts the uses in flight.
 	uses int
+	// generation separates app-servers across a new sign-in to the same account.
+	generation uint64
 	// changing is the reason of the change that holds the account, nil
 	// while none does.
 	changing error
@@ -59,6 +61,7 @@ type DedicatedUse struct {
 	Provider  string
 	AccountID string
 	Home      provider.Home
+	Selection Selection
 	once      sync.Once
 	release   func()
 	keep      func() func()
@@ -137,6 +140,7 @@ func (m *Manager) UseDedicatedHome(providerName, accountID string) (*DedicatedUs
 		return nil, fmt.Errorf("%s dedicated account %s: %w", providerName, accountID, reason)
 	}
 	hold.uses++
+	generation := hold.generation
 	m.dedicatedHoldsMu.Unlock()
 	use := &DedicatedUse{Provider: providerName, AccountID: accountID}
 	use.keep = func() func() {
@@ -165,12 +169,13 @@ func (m *Manager) UseDedicatedHome(providerName, accountID string) (*DedicatedUs
 	// Counted first and checked after, so a change that begins after the
 	// count waits for this use, and one that ended before it has marked the
 	// account removed, which the check reads.
-	home, err := m.dedicatedHome(providerName, accountID)
+	home, account, err := m.dedicatedHome(providerName, accountID)
 	if err != nil {
 		use.Release()
 		return nil, err
 	}
 	use.Home = home
+	use.Selection = Selection{AccountID: accountID, Generation: generation, Account: provider.AccountInfo{Email: account.Email, OrgID: account.OrgID}}
 	return use, nil
 }
 

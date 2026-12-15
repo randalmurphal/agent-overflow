@@ -340,7 +340,7 @@ func (m *Manager) UpdateProviderCredentials(providerName string, generation uint
 	defer m.mu.Unlock()
 	var threadIDs []string
 	for threadID, entry := range m.sessions {
-		if entry.Provider != providerName || entry.CredentialGeneration > generation {
+		if entry.Provider != providerName || entry.DedicatedAccount || entry.CredentialGeneration > generation {
 			continue
 		}
 		entry.CredentialGeneration = generation

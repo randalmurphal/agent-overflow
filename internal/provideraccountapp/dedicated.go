@@ -116,11 +116,13 @@ func (m *Manager) liveDedicated(providerName, accountID string) (provideraccount
 // refused when the account does not exist or was removed: the one place the
 // manager resolves a thread's dedicated home, behind DedicatedHome and
 // UseDedicatedHome.
-func (m *Manager) dedicatedHome(providerName, accountID string) (provider.Home, error) {
-	if _, err := m.liveDedicated(providerName, accountID); err != nil {
-		return provider.Home{}, err
+func (m *Manager) dedicatedHome(providerName, accountID string) (provider.Home, provideraccounts.DedicatedAccount, error) {
+	account, err := m.liveDedicated(providerName, accountID)
+	if err != nil {
+		return provider.Home{}, account, err
 	}
-	return m.credentials.DedicatedHome(providerName, accountID)
+	home, err := m.credentials.DedicatedHome(providerName, accountID)
+	return home, account, err
 }
 
 // DedicatedHome is the home a thread bound to providerName's dedicated
@@ -136,7 +138,8 @@ func (m *Manager) DedicatedHome(providerName, accountID string) (provider.Home, 
 	if !m.available() {
 		return provider.Home{}, errors.New("provider account storage is unavailable")
 	}
-	return m.dedicatedHome(providerName, accountID)
+	home, _, err := m.dedicatedHome(providerName, accountID)
+	return home, err
 }
 
 // RetainedDedicatedHome is the home of providerName's dedicated account

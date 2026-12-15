@@ -254,6 +254,9 @@ func (a *App) endDedicatedSessions(providerName, accountID string) ([]string, er
 		}
 		ended = append(ended, threadID)
 	}
+	if providerName == string(provider.Codex) && a.sessionRuntime != nil {
+		a.sessionRuntime.Connections().DrainPrefix(dedicatedCodexPrefix(accountID))
+	}
 	return ended, errors.Join(errs...)
 }
 
@@ -261,7 +264,10 @@ func (a *App) endDedicatedSessions(providerName, accountID string) ([]string, er
 // once its provider process has exited, however it ended and whoever
 // closed it: its output closing is not the end of the process.
 func (a *App) holdAccountUntilExit(sess session, release func()) {
-	conn := sess.ProviderSession().Connection()
+	a.holdConnectionUntilExit(sess.ProviderSession().Connection(), release)
+}
+
+func (a *App) holdConnectionUntilExit(conn provider.Connection, release func()) {
 	if conn == nil {
 		// A session with no process holds nothing.
 		release()

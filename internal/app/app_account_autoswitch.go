@@ -51,7 +51,7 @@ func (a *App) observeUsageLimitRefusal(threadID string, evt provider.ProviderEve
 		return
 	}
 	sess, ok := a.sessionManager().get(threadID)
-	if !ok {
+	if !ok || sess.DedicatedAccount {
 		return
 	}
 	model := strings.TrimSpace(evt.Failure.Model)

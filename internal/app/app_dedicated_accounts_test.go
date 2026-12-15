@@ -938,7 +938,7 @@ func TestARemovalWaitsForAStartThenEndsItsSession(t *testing.T) {
 	// The provider answers nothing until the gate opens, so the start is
 	// held before it registers its session.
 	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "gated-codex.sh"), fmt.Sprintf(
-		"#!/bin/sh\n: > %s\nwhile [ ! -e %s ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.02; done\nexec %s \"$@\"\n",
+		"#!/bin/sh\necho \"$CODEX_HOME\" > %s\nwhile [ ! -e %s ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.02; done\nexec %s \"$@\"\n",
 		stringsx.ShellQuote(spawned), stringsx.ShellQuote(gate), os.Getpid(), stringsx.ShellQuote(mock)))
 	if _, err := app.settings.Update(map[string]any{"codexBinaryPath": binary}); err != nil {
 		t.Fatal(err)
@@ -946,10 +946,11 @@ func TestARemovalWaitsForAStartThenEndsItsSession(t *testing.T) {
 	started := make(chan error, 1)
 	go func() { started <- app.startSessionTakingLock(context.Background(), thread.ID) }()
 	waitfor.Until(t, "the start to spawn its provider", func() bool {
-		_, err := os.Stat(spawned)
-		return err == nil
+		data, err := os.ReadFile(spawned)
+		return err == nil && len(data) > 0
 	})
 
+	rig.checkLaunchHome(t, "codex", rig.codexID, spawned)
 	probe := &removalWaitProbe{Context: t.Context(), waiting: make(chan struct{})}
 	type outcome struct {
 		ended []string
@@ -985,6 +986,9 @@ func TestARemovalWaitsForAStartThenEndsItsSession(t *testing.T) {
 	got := <-removed
 	if got.err != nil || len(got.ended) != 1 || got.ended[0] != thread.ID {
 		t.Fatalf("removal = %v, %v; want the started thread's session ended", got.ended, got.err)
+	}
+	if app.sessionRuntime.Connections().ActiveCount() != 0 {
+		t.Fatal("removed account left an idle app-server")
 	}
 	if app.sessionManager().liveOrStarting(thread.ID) {
 		t.Fatal("the started session survived the removal of its account")
@@ -1128,6 +1132,7 @@ func heldOpenClaude(t *testing.T) (binary, trigger, closed, gate string) {
 	trigger, closed, gate = filepath.Join(dir, "trigger"), filepath.Join(dir, "closed"), filepath.Join(dir, "gate")
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	binary = mockexec.Write(t, filepath.Join(dir, "held-open-claude.sh"), fmt.Sprintf(`#!/bin/bash
+echo "$CLAUDE_CONFIG_DIR" > %[2]s.home
 exec 3<&0
 %[1]s "$@" <&3 &
 cli=$!
@@ -1164,6 +1169,16 @@ func TestAClaudeSessionHoldsItsAccountUntilItsProcessExits(t *testing.T) {
 	}
 	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
 		t.Fatal(err)
+	}
+	rig.checkLaunchHome(t, "claude", rig.claudeID, trigger+".home")
+	app.applyProviderAccountSelectionToSessions("claude", 42, "pool")
+	sess, release, err := app.lockProviderAccountForSendLocked(thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if sess.CredentialAccountID != rig.claudeID {
+		t.Fatal("pool selection changed the bound session")
 	}
 	login := rig.writeAccountLogin(t, "claude", rig.claudeID)
 
@@ -1222,5 +1237,21 @@ func TestAFailedClaudeStartHoldsNoAccount(t *testing.T) {
 	}
 	if loginExists(t, login) {
 		t.Fatal("the removal kept the login")
+	}
+}
+
+func (r *dedicatedRig) checkLaunchHome(t *testing.T, name, id, path string) {
+	t.Helper()
+	want, err := r.credentials.DedicatedHomeDir(name, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	waitfor.Until(t, "provider to report its configuration directory", func() bool {
+		got, err = os.ReadFile(path)
+		return err == nil && len(got) > 0
+	})
+	if strings.TrimSpace(string(got)) != want {
+		t.Errorf("%s launched in %q, want %q", name, got, want)
 	}
 }

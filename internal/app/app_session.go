@@ -20,7 +20,6 @@ import (
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccountapp"
-	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -468,17 +467,12 @@ func (a *App) startSessionNowHolding(threadID string, held *provideraccountapp.D
 	if a.lifeCtx().Err() != nil {
 		return ErrShuttingDown
 	}
-	// A Claude session's process holds its dedicated account from before
-	// the spawn until it exits (holdAccountUntilExit). A Codex session takes
-	// no hold: its app-server is pooled, outlives the session, and is keyed
-	// by the pool's selected account, so a hold per session would claim what
-	// it does not cover. Owed: the pool key names the dedicated account, a
-	// removal drains that key, and each app-server holds its account.
+	// Claude owns a process per session. Codex takes one hold per dial.
 	var releaseHold func()
 	if account != nil && provider.CapabilitiesForProvider(t.Provider).SessionProcessHoldsAccount {
 		releaseHold = account.HoldForSession()
 	}
-	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, home, opts, browserServers, agent, mem, place, posts, onEvent)
+	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, posts, onEvent)
 	if err != nil {
 		if releaseHold != nil {
 			releaseHold()
@@ -729,6 +723,7 @@ func (a *App) spawnProviderSession(
 	threadID, sessionToken string,
 	t store.Thread,
 	home provider.Home,
+	account *provideraccountapp.DedicatedUse,
 	opts provider.SessionOptions,
 	mcpServers map[string]any,
 	agent standingAgentSession,
@@ -746,7 +741,12 @@ func (a *App) spawnProviderSession(
 	if err != nil {
 		return session{}, err
 	}
-	accountSelection := a.captureProviderAccountSelection(t.Provider)
+	var accountSelection providerAccountSelection
+	if account != nil {
+		accountSelection = account.Selection
+	} else {
+		accountSelection = a.captureProviderAccountSelection(t.Provider)
+	}
 	// What the session appends to its system prompt (app_agent_guide.go) is
 	// spawn-only on every provider: it rides the Config, not the options
 	// bundle, so the reconciler never queues a restart for it and a change
@@ -821,6 +821,7 @@ func (a *App) spawnProviderSession(
 		return session{
 			Provider:             string(provider.Claude),
 			Token:                sessionToken,
+			DedicatedAccount:     account != nil,
 			CredentialGeneration: accountSelection.Generation,
 			CredentialAccountID:  accountSelection.AccountID,
 			CredentialAccount:    accountSelection.Account,
@@ -901,6 +902,7 @@ func (a *App) spawnProviderSession(
 			cfg.WorkDir,
 			cfg.Env,
 			&accountSelection,
+			account,
 		)
 		if err != nil {
 			return session{}, err
@@ -914,7 +916,7 @@ func (a *App) spawnProviderSession(
 			log.Printf("codex: shared conn unload failed for %s (%v); spawning dedicated app-server", threadID, err)
 			poolKey = ""
 			conn = nil
-			dedicatedConn, dialErr := codex.Dial(a.lifeCtx(), codex.ConnConfig{
+			dedicatedConn, dialErr := a.dialCodexSession(a.lifeCtx(), codex.ConnConfig{
 				Binary:      cfg.Binary,
 				Home:        cfg.Home,
 				WorkDir:     cfg.WorkDir,
@@ -922,50 +924,10 @@ func (a *App) spawnProviderSession(
 				EventLogger: cfg.EventLogger,
 				Reaper:      cfg.Reaper,
 				ThreadID:    threadID,
-			})
+			}, accountSelection, account)
 			if dialErr != nil {
 				return session{}, dialErr
 			}
-			if accountSelection.AccountID != "" {
-				accountCtx, cancelAccountRead := context.WithTimeout(a.lifeCtx(), codexAccountReadTimeout)
-				accountInfo, accountErr := dedicatedConn.AccountInfo(accountCtx)
-				cancelAccountRead()
-				if accountErr == nil {
-					var observedAccountID string
-					var updatedAccount *provideraccounts.Account
-					observedAccountID, updatedAccount, accountErr = a.accountIDForObservedIdentity(
-						string(provider.Codex),
-						accountSelection.AccountID,
-						accountInfo,
-					)
-					if accountErr == nil && updatedAccount != nil {
-						a.emitProviderAccountIfCurrent(
-							string(provider.Codex),
-							*updatedAccount,
-							providerAccountInfo(*updatedAccount),
-						)
-					}
-					if accountErr == nil && observedAccountID != accountSelection.AccountID {
-						accountErr = fmt.Errorf(
-							"codex app-server authenticated as account %q instead of selected account %q",
-							observedAccountID,
-							accountSelection.AccountID,
-						)
-					}
-				}
-				if accountErr != nil {
-					return session{}, errors.Join(accountErr, dedicatedConn.Close())
-				}
-			}
-			dedicatedConn.SetSkillsChangedHandler(func() {
-				a.handleCodexSkillsChanged()
-			})
-			dedicatedConn.SetMCPStartupUpdateHandler(func(u codex.MCPStartupUpdate) {
-				a.handleCodexMCPStartupUpdate(u)
-			})
-			dedicatedConn.SetMCPOAuthCompletedHandler(func(_ string, serverName string, success bool, errMsg string) {
-				a.handleCodexMCPOAuthCompleted("", serverName, success, errMsg)
-			})
 			sess, err = dedicatedConn.OpenOwned(a.lifeCtx(), threadID, cfg, onEvent)
 			if err != nil {
 				return session{}, errors.Join(err, dedicatedConn.Close())
@@ -983,6 +945,7 @@ func (a *App) spawnProviderSession(
 		return session{
 			Provider:             string(provider.Codex),
 			Token:                sessionToken,
+			DedicatedAccount:     account != nil,
 			CredentialGeneration: accountSelection.Generation,
 			CredentialAccountID:  accountSelection.AccountID,
 			CredentialAccount:    accountSelection.Account,

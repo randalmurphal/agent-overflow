@@ -20,6 +20,7 @@ import (
 type Entry struct {
 	Provider             string
 	Token                string
+	DedicatedAccount     bool
 	CredentialGeneration uint64
 	CredentialAccountID  string
 	CredentialAccount    provider.AccountInfo

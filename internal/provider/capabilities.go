@@ -128,7 +128,7 @@ type Capabilities struct {
 	// SessionProcessHoldsAccount reports whether a session of a thread bound
 	// to a dedicated account runs on a process of its own, which holds the
 	// account until it exits. Claude's does. A Codex session runs on a pooled
-	// app-server that outlives it, so it holds nothing yet.
+	// app-server that holds the account for the connection lifetime.
 	SessionProcessHoldsAccount bool
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.

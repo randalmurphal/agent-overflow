@@ -125,13 +125,14 @@ func ForkThread(ctx context.Context, spec ForkSpec) (string, error) {
 	if strings.TrimSpace(spec.SourceThreadID) == "" {
 		return "", fmt.Errorf("codex: thread/fork: source thread id is required")
 	}
-	if _, err := spec.Home.CodexDir(); err != nil {
+	env, err := sessionEnvironment(spec.Home, spec.Env)
+	if err != nil {
 		return "", fmt.Errorf("codex: thread/fork: %w", err)
 	}
 	client, err := startOneshotClient(ctx, provider.Bounded(spec.Reaper), oneshotSpec{
 		Binary:     spec.Binary,
 		WorkDir:    spec.WorkDir,
-		Env:        spec.Env,
+		Env:        env,
 		ClientName: "agent-overflow-fork",
 		Label:      "thread fork",
 	})
