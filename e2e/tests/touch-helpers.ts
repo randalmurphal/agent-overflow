@@ -15,16 +15,20 @@ export async function longPress(page: Page, target: Locator, opens: Locator): Pr
   // layout, so a box measured while one is up is stale once it leaves.
   await expect(page.getByTestId('transport-status-banner')).toHaveCount(0);
   await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error('long-press target is not visible');
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  // The hit test a tap waits for: nothing (a toast, a strip) is over the
-  // point the finger lands on.
-  await expect.poll(() => target.evaluate((el, point) => {
-    const hit = document.elementFromPoint(point.x, point.y);
-    return hit !== null && (el === hit || el.contains(hit));
-  }, { x, y }), { message: 'the long-press point is covered' }).toBe(true);
+  // A section above the target can still grow after the scroll. Measure
+  // and hit-test together on every attempt, then use that exact point.
+  let point!: { x: number; y: number; clear: boolean };
+  await expect.poll(async () => {
+    point = await target.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return { x, y, clear: hit !== null && el.contains(hit) };
+    });
+    return point.clear;
+  }, { message: 'the long-press point is covered' }).toBe(true);
+  const { x, y } = point;
   const cdp = await page.context().newCDPSession(page);
   try {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
