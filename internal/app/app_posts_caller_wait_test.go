@@ -6,8 +6,11 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 )
 
 // A Claude CLI writes an output call's tool_use frame to its stdout and
@@ -43,12 +46,18 @@ type postAnswer struct {
 	text    string
 }
 
-// postInBackground makes a post under toolUse on endpoint on its own
-// goroutine.
+// postInBackground makes a Claude post under toolUse on endpoint on its
+// own goroutine.
 func postInBackground(t *testing.T, endpoint, toolUse string) <-chan postAnswer {
+	return postWithMetaInBackground(t, endpoint, toolUse, claudeCallMeta(toolUse))
+}
+
+// postWithMetaInBackground makes a post named for toolUse, whose call
+// carries meta, on endpoint on its own goroutine.
+func postWithMetaInBackground(t *testing.T, endpoint, toolUse string, meta map[string]any) <-chan postAnswer {
 	answered := make(chan postAnswer, 1)
 	go func() {
-		refused, text := postsToolCall(t, endpoint, threadtools.ToolPost, map[string]any{"text": "posted under " + toolUse}, claudeCallMeta(toolUse))
+		refused, text := postsToolCall(t, endpoint, threadtools.ToolPost, map[string]any{"text": "posted under " + toolUse}, meta)
 		answered <- postAnswer{refused, text}
 	}()
 	return answered
@@ -180,4 +189,89 @@ func TestACallWaitingOnOneThreadHoldsUpNoOther(t *testing.T) {
 
 	deliverFrame(t, app, outputCallFrame(waiting.ID, waitingToken, "toolu_held"))
 	awaitPosted(t, "the waiting post", held)
+}
+
+// codexPostsToolsThread is postsToolsThread for a Codex session whose
+// init named root and whose turn start named turn-1.
+func codexPostsToolsThread(t *testing.T, app *App) (store.Thread, string, string) {
+	t.Helper()
+	thread, token := remoteMCPThread(t, app, string(provider.Codex))
+	app.sessionManager().put(thread.ID, session{Token: token, Provider: string(provider.Codex), ToolCaller: codex.MCPToolCaller})
+	servers, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token, Posts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := triage.NewRouter(app.triageRouterConfig(app.store))
+	app.setTriageRouter(router)
+	router.MarkThreadActive(thread.ID, token)
+	router.AdmitPostsSession(thread.ID, token)
+	info, err := json.Marshal(provider.SessionInfo{SessionID: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, evt := range []provider.ProviderEvent{
+		{Kind: provider.EventInit, Meta: info},
+		{Kind: provider.EventTurnStart, TurnIndex: 1, TurnID: "turn-1"},
+	} {
+		evt.ThreadID, evt.SessionToken, evt.Timestamp = thread.ID, token, time.Now()
+		if err := router.Handle(evt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return thread, token, servers[threadMCPName].(map[string]any)["url"].(string)
+}
+
+// A Claude or Codex post whose call reaches the app before the frame that
+// writes its tool row is written below that row: the timeline shows the
+// call, then what it posted.
+func TestAPostThatArrivesFirstIsWrittenBelowItsToolRow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		thread func(*testing.T, *App) (store.Thread, string, string)
+		meta   map[string]any
+		row    func(threadID, token string) provider.ProviderEvent
+	}{
+		{"claude", postsToolsThread, claudeCallMeta("toolu_first"), func(threadID, token string) provider.ProviderEvent {
+			return outputCallFrame(threadID, token, "toolu_first")
+		}},
+		{"codex", codexPostsToolsThread, map[string]any{
+			"callId": "toolu_first", "threadId": "root", "x-codex-turn-metadata": map[string]any{"turn_id": "turn-1"},
+		}, func(threadID, token string) provider.ProviderEvent {
+			evt := outputCallFrame(threadID, token, "toolu_first")
+			evt.ItemType, evt.TurnID = "mcpToolCall", "turn-1"
+			return evt
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			app, _, _ := newMCPTestApp(t)
+			t.Cleanup(func() { _ = app.threadMCPServer().Close() })
+			thread, token, endpoint := tc.thread(t, app)
+			waits := postsCallerWaits(app)
+			answered := postWithMetaInBackground(t, endpoint, "toolu_first", tc.meta)
+			awaitWaiting(t, waits, thread.ID, 1, answered)
+			deliverFrame(t, app, tc.row(thread.ID, token))
+			awaitPosted(t, "the post", answered)
+			items, err := app.store.ListItems(thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row, post *store.Item
+			for i := range items {
+				switch {
+				case items[i].ID == "toolu_first":
+					row = &items[i]
+				case items[i].Posts == store.PostsPost:
+					post = &items[i]
+				}
+			}
+			if row == nil || post == nil {
+				t.Fatalf("tool row %v, post %v; want both", row, post)
+			}
+			if post.TurnIndex != row.TurnIndex || post.ItemIndex <= row.ItemIndex {
+				t.Fatalf("post at %d/%d, its tool row at %d/%d; want the post below the row", post.TurnIndex, post.ItemIndex, row.TurnIndex, row.ItemIndex)
+			}
+		})
+	}
 }

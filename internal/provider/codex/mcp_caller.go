@@ -8,12 +8,14 @@ import (
 )
 
 // MCPToolCaller reads who made an MCP tools/call from its params._meta
-// (wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson): threadId is the
-// calling thread, and x-codex-turn-metadata names its turn and, on a
-// spawned child's call, the parent thread. A missing threadId is
-// provider.ErrNoToolCaller.
+// (wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson): callId is the
+// id of the call's mcpToolCall item (codex-wire.md, MCP tool calls),
+// threadId the calling thread, and x-codex-turn-metadata names its turn
+// and, on a spawned child's call, the parent thread. A missing callId or
+// threadId is provider.ErrNoToolCaller.
 func MCPToolCaller(meta json.RawMessage) (provider.ToolCaller, error) {
 	var wire struct {
+		CallID   string `json:"callId"`
 		ThreadID string `json:"threadId"`
 		Turn     struct {
 			TurnID       string `json:"turn_id"`
@@ -25,13 +27,14 @@ func MCPToolCaller(meta json.RawMessage) (provider.ToolCaller, error) {
 			return provider.ToolCaller{}, fmt.Errorf("read the Codex tool call's metadata: %w", err)
 		}
 	}
-	if wire.ThreadID == "" {
+	if wire.CallID == "" || wire.ThreadID == "" {
 		return provider.ToolCaller{}, provider.ErrNoToolCaller
 	}
 	return provider.ToolCaller{
 		Conversation: wire.ThreadID,
 		Parent:       wire.Turn.ParentThread,
 		Turn:         wire.Turn.TurnID,
+		ToolUse:      wire.CallID,
 	}, nil
 }
 

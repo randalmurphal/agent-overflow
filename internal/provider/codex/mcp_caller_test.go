@@ -9,13 +9,13 @@ import (
 	"agent-overflow/internal/provider/providertest"
 )
 
-// A Codex tool call names its thread and turn, and a spawned child's call
-// names its parent thread (codex-cli 0.177.1 capture).
+// A Codex tool call names its mcpToolCall item, thread and turn, and a
+// spawned child's call names its parent thread (codex-cli 0.177.1 capture).
 func TestMCPToolCallerReadsTheThreadAndParent(t *testing.T) {
 	metas := providertest.MCPCallMetas(t, "../wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson")
 	want := []provider.ToolCaller{
-		{Conversation: "019a0000-0000-7000-8000-00000000a001", Turn: "019a0000-0000-7000-8000-00000000b001"},
-		{Conversation: "019a0000-0000-7000-8000-00000000a002", Parent: "019a0000-0000-7000-8000-00000000a001", Turn: "019a0000-0000-7000-8000-00000000b002"},
+		{Conversation: "019a0000-0000-7000-8000-00000000a001", Turn: "019a0000-0000-7000-8000-00000000b001", ToolUse: "exec-00000000-0000-4000-8000-000000000001"},
+		{Conversation: "019a0000-0000-7000-8000-00000000a002", Parent: "019a0000-0000-7000-8000-00000000a001", Turn: "019a0000-0000-7000-8000-00000000b002", ToolUse: "exec-00000000-0000-4000-8000-000000000002"},
 	}
 	if len(metas) != len(want) {
 		t.Fatalf("%d calls, want %d", len(metas), len(want))
@@ -25,7 +25,7 @@ func TestMCPToolCallerReadsTheThreadAndParent(t *testing.T) {
 			t.Errorf("call %d: %+v, %v; want %+v", i, got, err, want[i])
 		}
 	}
-	for _, meta := range []string{``, `{}`, `{"sessionId":"s","x-codex-turn-metadata":{"thread_id":"t"}}`} {
+	for _, meta := range []string{``, `{}`, `{"sessionId":"s","x-codex-turn-metadata":{"thread_id":"t"}}`, `{"callId":"c"}`, `{"threadId":"t"}`} {
 		if _, err := MCPToolCaller(json.RawMessage(meta)); !errors.Is(err, provider.ErrNoToolCaller) {
 			t.Errorf("meta %q: %v, want ErrNoToolCaller", meta, err)
 		}

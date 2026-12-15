@@ -993,14 +993,15 @@ func (a *codexAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 	}), 0, 0)
 }
 
-// mcpCallMeta names the calling thread and its turn, as a root thread's
-// call does (wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson).
+// mcpCallMeta names the call's mcpToolCall item, the calling thread and its
+// turn, as a root thread's call does
+// (wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson).
 func (a *codexAdapter) mcpCallMeta(vars scenario.Vars, call mcpCall) map[string]any {
 	thread := vars["THREAD_ID"]
 	return map[string]any{
 		"threadId":  thread,
 		"sessionId": thread,
-		"itemId":    call.toolUseID,
+		"callId":    call.toolUseID,
 		"x-codex-turn-metadata": map[string]any{
 			"session_id": thread,
 			"thread_id":  thread,

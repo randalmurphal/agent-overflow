@@ -13,13 +13,16 @@ import (
 // post or quietly, and its turn-end check counts only when the main agent
 // ran it. The router decides that from what the call says about its
 // caller (provider.ToolCaller) against what the session's own stream said:
+//   - the output tool rows the stream wrote in the open turn
+//     (postsTurn.outputToolUses), for a call that names its tool call
+//     (Claude, Codex): the frame that writes the row says whether the main
+//     agent made the call, and the post that answers it is written after
+//     that row;
 //   - the conversation the provider named as the session's own at its
 //     init (postsRoot): a Codex root thread, an agy ACP session; a call from
 //     any other conversation, or one naming a parent, is a child's;
 //   - the provider's id of the open turn (postsTurn.providerTurn, Codex),
-//     when the call names its turn (enterPostsTurnLocked);
-//   - the output tool calls the stream opened in the open turn, top-level
-//     or a subagent's (postsTurn.outputToolUses, Claude).
+//     when the call names its turn (enterPostsTurnLocked).
 // Nothing is inferred: a call the stream has not placed is unconfirmed, and
 // waits until the stream places it (admitPostsOutputLocked).
 
@@ -28,8 +31,8 @@ type callerVerdict uint8
 
 const (
 	// callerUnconfirmed: nothing the session's stream said places the
-	// call: no init named the session's conversation, or no frame named
-	// the tool call yet.
+	// call: no init named the session's conversation, no turn start named
+	// the turn, or no frame wrote the call's tool row yet.
 	callerUnconfirmed callerVerdict = iota
 	// callerMain: the session's main agent made the call.
 	callerMain
@@ -39,8 +42,15 @@ const (
 )
 
 // postsCallerLocked is the verdict on caller, a call made in pt, the open
-// posts turn of st.
+// posts turn of st. What the call says against what the stream already
+// said refuses it at once; a call that names its tool call is then placed
+// by that tool's row alone.
 func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCaller) callerVerdict {
+	if caller.Parent != "" ||
+		(caller.Conversation != "" && st.postsRoot != "" && caller.Conversation != st.postsRoot) ||
+		(caller.Turn != "" && pt.providerTurn != "" && caller.Turn != pt.providerTurn) {
+		return callerNotMain
+	}
 	if caller.ToolUse != "" {
 		main, seen := pt.outputToolUses[caller.ToolUse]
 		switch {
@@ -56,19 +66,8 @@ func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCall
 	if caller.Conversation == "" {
 		return callerNotMain
 	}
-	if st.postsRoot == "" {
+	if st.postsRoot == "" || (caller.Turn != "" && pt.providerTurn == "") {
 		return callerUnconfirmed
-	}
-	if caller.Parent != "" || caller.Conversation != st.postsRoot {
-		return callerNotMain
-	}
-	if caller.Turn != "" {
-		if pt.providerTurn == "" {
-			return callerUnconfirmed
-		}
-		if caller.Turn != pt.providerTurn {
-			return callerNotMain
-		}
 	}
 	return callerMain
 }
@@ -90,17 +89,16 @@ func (r *Router) notePostsRoot(evt provider.ProviderEvent, conversation string) 
 	}
 }
 
-// notePostsToolUse records an output tool call evt opens in the open posts
-// turn: a tool_use block's stream start, which is top-level, or the whole
-// message's tool start, which names its parent. A call any frame names a
-// subagent's stays a subagent's.
+// notePostsToolUse records the output tool row evt, a tool start, just
+// wrote in the open posts turn, and whether the main agent made the call:
+// a row with no parent is the main agent's. Called after the row's insert,
+// so a call it places is answered below its own tool row.
 func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if !bytes.Contains(evt.Meta, []byte(threadtools.MCPServerName)) {
 		return
 	}
 	var meta struct {
-		ToolUseID string `json:"toolUseId"`
-		MCP       struct {
+		MCP struct {
 			Server string `json:"server"`
 			Tool   string `json:"tool"`
 		} `json:"mcp"`
@@ -108,10 +106,7 @@ func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if json.Unmarshal(evt.Meta, &meta) != nil || meta.MCP.Server != threadtools.MCPServerName || !threadtools.IsPostsTool(meta.MCP.Tool) {
 		return
 	}
-	id := meta.ToolUseID
-	if evt.Kind == provider.EventToolStart {
-		id = evt.ItemID
-	}
+	id := strings.TrimSpace(evt.ItemID)
 	if id == "" {
 		return
 	}

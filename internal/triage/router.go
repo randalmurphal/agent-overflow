@@ -807,7 +807,6 @@ func (r *Router) settleStreamingBeforeTimelineBoundary(evt provider.ProviderEven
 }
 
 func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
-	r.notePostsToolUse(evt)
 	if isToolStartMetaUpdateOnly(evt.Meta) {
 		_, err := r.persistToolCallLaunch(evt)
 		return err
@@ -846,6 +845,9 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	launch, err := r.persistToolCallLaunch(evt)
 	if err != nil {
 		return err
+	}
+	if launch.found {
+		r.notePostsToolUse(evt)
 	}
 	// Completed history is immutable: a duplicate EventToolStart for an
 	// already-settled row must not overwrite its file-change diff payload,

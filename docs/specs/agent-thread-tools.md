@@ -1040,12 +1040,17 @@ bare result calls it again. A second `thread_quiet` in the same turn is
 taken and answered the same, and a post after it makes the turn the
 person's to read, so the turn is not quiet. Each is taken only from the session's main
 agent, as the call's `_meta` and the session's own stream say, and only
-while the turn is open. A call can reach the app before the stream frame
-that places it; it waits for that frame, and is refused if the turn or
-the session ends first. A subagent's call and one with no turn open are
-refused with what the caller can do. A call
-whose `_meta` does not say who made it is refused, and the session gets
-one standing warning. Never forwarded to another computer.
+while the turn is open. A Claude or Codex call names its own tool call,
+and is taken once the stream has written that tool row, so its post
+shows below the call; the frame that writes the row says whether the
+main agent made it. An agy call names no tool call, so its post can be
+written before its own tool row. A call can reach the app before the
+stream frame that places it; it waits for that frame, and is refused if
+the turn ends, the session is replaced or stopped, or the caller leaves
+first. A subagent's call and one with no turn open are refused with what
+the caller can do. A call whose `_meta` does not say who made it is
+refused, and the session gets one standing warning. Never forwarded to
+another computer.
 
 ### `thread_new_assistant`
 

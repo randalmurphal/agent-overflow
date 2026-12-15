@@ -40,7 +40,8 @@ const (
 )
 
 // Post is one post: the caller, its text, and what it does to the
-// thread's attention flag.
+// thread's attention flag. PublishPost sets a raise's time (Attention.At)
+// to the time it writes the post.
 type Post struct {
 	Caller    provider.ToolCaller
 	Text      string
@@ -66,12 +67,24 @@ type PostResult struct {
 // sleeps: the waiter holds nothing that handling a frame, settling or
 // stopping a turn, or another call needs. What wakes it
 // (wakePostsCallersLocked): a frame that places a call (notePostsToolUse,
-// notePostsRoot), a turn start (setOpenTurn), the turn's settlement claim
-// (claimTurnSettlement; an end, a failure and a stop of the session each claim
-// it), the session's replacement (MarkThreadActive), and ctx ending. It
-// ends taken or refused once the stream places the call; refused as
-// PostNoTurn when the turn ends or the session is replaced first; and
-// PostAbandoned when ctx ends first. A wait that ends unplaced is logged.
+// notePostsRoot), the turn's settlement claim (claimTurnSettlement; an
+// end, a failure and a stop of the session each claim it), a turn closed
+// without a claim (clearOpenTurn), the session's replacement
+// (MarkThreadActive), and ctx ending. It ends taken or refused
+// once the stream places the call; refused as PostNoTurn when the turn
+// ends or the session is replaced first; and PostAbandoned once ctx has
+// ended, checked first, so a caller that left gets nothing written. A wait
+// that ends unplaced is logged.
+//
+// The other writers of the open turn need no wake, since a call waits
+// only in an open turn whose settlement is unclaimed: a turn start or a
+// queued echo that opens a turn over another open one claims that one's
+// settlement (settleQueuedEchoPredecessor), and a turn start of the open
+// turn keeps its posts turn; a queued echo with no turn open and a
+// soft-closed turn's reopen find none open; cleanup claims an open turn's
+// settlement (synthesizeTruncatedTurnComplete) before it marks the session
+// stopped; and ForgetCutHistory runs only for a revert, which is refused
+// while a turn is in progress.
 func (r *Router) admitPostsOutputLocked(ctx context.Context, threadID, sessionToken string, caller provider.ToolCaller) (*postsTurn, int, PostRefusal) {
 	if r.frameRetiredLocked(threadID, sessionToken) {
 		return nil, 0, PostNoTurn
@@ -85,30 +98,38 @@ func (r *Router) admitPostsOutputLocked(ctx context.Context, threadID, sessionTo
 	if pt == nil {
 		return nil, 0, PostNoTurn
 	}
-	stopWake := func() bool { return false }
-	defer func() { stopWake() }()
+	var stopWake func() bool
+	defer func() {
+		if stopWake != nil {
+			stopWake()
+		}
+	}()
 	for {
-		switch st.postsCallerLocked(pt, caller) {
+		verdict := st.postsCallerLocked(pt, caller)
+		if ctx.Err() != nil {
+			if verdict == callerUnconfirmed {
+				log.Printf("triage: the stream of %s/%d never placed output call %+v before its caller left", threadID, turn, caller)
+			}
+			return nil, 0, PostAbandoned
+		}
+		switch verdict {
 		case callerMain:
 			return pt, turn, PostTaken
 		case callerNotMain:
 			return nil, 0, PostNotMain
 		case callerUnconfirmed:
 		}
-		if ctx.Err() != nil {
-			log.Printf("triage: the stream of %s/%d never placed output call %+v before its caller left", threadID, turn, caller)
-			return nil, 0, PostAbandoned
-		}
 		if r.postsCallerWaitHook != nil {
 			r.postsCallerWaitHook(threadID)
 		}
-		stopWake = context.AfterFunc(ctx, func() {
-			r.mu.Lock()
-			r.wakePostsCallersLocked()
-			r.mu.Unlock()
-		})
+		if stopWake == nil {
+			stopWake = context.AfterFunc(ctx, func() {
+				r.mu.Lock()
+				r.wakePostsCallersLocked()
+				r.mu.Unlock()
+			})
+		}
 		r.postsCallerPlaced.Wait()
-		stopWake()
 		if r.frameRetiredLocked(threadID, sessionToken) {
 			log.Printf("triage: the stream of %s/%d never placed output call %+v before its session ended", threadID, turn, caller)
 			return nil, 0, PostNoTurn
@@ -158,6 +179,9 @@ func (r *Router) PublishPost(ctx context.Context, threadID, sessionToken string,
 		gate(threadID)
 	}
 	now := time.Now().UnixMilli()
+	if post.Attention.Kind != "" {
+		post.Attention.At = now
+	}
 	item := store.Item{
 		ID: "post:" + uuid.NewString(), ThreadID: threadID, TurnIndex: turn,
 		Kind: "assistant_text", Role: "assistant", Status: statusCompleted,

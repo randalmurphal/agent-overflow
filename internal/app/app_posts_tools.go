@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -69,7 +68,7 @@ func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, cal
 		return err
 	}
 	result, err := t.app.triageRouter().PublishPost(ctx, caller.ThreadID, caller.Session, triage.Post{
-		Caller: who, Text: call.Text, Attention: postAttention(call, time.Now().UnixMilli()),
+		Caller: who, Text: call.Text, Attention: postAttention(call),
 	})
 	if err != nil {
 		return err
@@ -154,15 +153,16 @@ func postRefusal(ctx context.Context, threadID string, refusal triage.PostRefusa
 }
 
 // postAttention is what call's needs does to the thread's flag: raise it
-// with the post's first line as its reason, lower it, or nothing.
-func postAttention(call threadtools.PostCall, at int64) store.PostAttention {
+// with the post's first line as its reason, lower it, or nothing. The
+// router stamps a raise's time when it writes the post.
+func postAttention(call threadtools.PostCall) store.PostAttention {
 	switch call.Needs {
 	case "":
 		return store.PostAttention{}
 	case threadtools.AttentionNone:
 		return store.PostAttention{Lower: true}
 	}
-	return store.PostAttention{Kind: call.Needs, Reason: postReason(call.Text), At: at}
+	return store.PostAttention{Kind: call.Needs, Reason: postReason(call.Text)}
 }
 
 // postReason is a post's first line that has text, as one plain line of at

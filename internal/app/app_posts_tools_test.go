@@ -656,9 +656,9 @@ func TestADeferredSoftCloseReachesNoTurnObserver(t *testing.T) {
 
 // A Codex or agy posts session's output calls are placed by what their
 // _meta says against the session's own stream: the conversation its init
-// named, and on Codex the turn its start named. A child's call, a call
-// from another conversation or turn, and one that says nothing are
-// refused; the main agent's post is taken.
+// named, on Codex the turn its start named, and on Codex the call's own
+// tool row. A child's call, a call from another conversation or turn, and
+// one that says nothing are refused; the main agent's post is taken.
 func TestCodexAndAgyOutputCallsArePlacedByTheirMeta(t *testing.T) {
 	t.Parallel()
 	notMain := "Subagents cannot post or end quietly. Report your findings to the main assistant."
@@ -668,7 +668,7 @@ func TestCodexAndAgyOutputCallsArePlacedByTheirMeta(t *testing.T) {
 		if parent != "" {
 			turnMeta["parent_thread_id"] = parent
 		}
-		return map[string]any{"threadId": thread, "x-codex-turn-metadata": turnMeta}
+		return map[string]any{"callId": "call-main", "threadId": thread, "x-codex-turn-metadata": turnMeta}
 	}
 	agyMeta := func(conversation, parent string) map[string]any {
 		meta := map[string]any{"antigravity.google/conversation_id": conversation}
@@ -688,7 +688,8 @@ func TestCodexAndAgyOutputCallsArePlacedByTheirMeta(t *testing.T) {
 			"a call naming the root and a parent": codexMeta("root", "turn-1", "root"),
 			"another conversation":                codexMeta("other", "turn-1", ""),
 			"another turn":                        codexMeta("root", "turn-0", ""),
-			"a call that names no thread":         {"x-codex-turn-metadata": map[string]any{"turn_id": "turn-1"}},
+			"a call that names no thread":         {"callId": "call-main", "x-codex-turn-metadata": map[string]any{"turn_id": "turn-1"}},
+			"a call that names no tool call":      {"threadId": "root", "x-codex-turn-metadata": map[string]any{"turn_id": "turn-1"}},
 			"a call with no metadata at all":      nil,
 		}},
 		{provider: string(provider.Agy), caller: agy.MCPToolCaller, main: agyMeta("root", ""), refused: map[string]map[string]any{
@@ -717,9 +718,12 @@ func TestCodexAndAgyOutputCallsArePlacedByTheirMeta(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The main agent's call's tool row, which places a Codex call.
+			row := outputCallFrame(thread.ID, token, "call-main")
 			for _, evt := range []provider.ProviderEvent{
 				{Kind: provider.EventInit, Meta: info},
 				{Kind: provider.EventTurnStart, TurnIndex: 1, TurnID: "turn-1"},
+				{Kind: row.Kind, ItemID: row.ItemID, ItemType: row.ItemType, Meta: row.Meta},
 			} {
 				evt.ThreadID, evt.SessionToken, evt.Timestamp = thread.ID, token, time.Now()
 				if err := router.Handle(evt); err != nil {

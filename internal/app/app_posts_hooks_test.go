@@ -739,7 +739,7 @@ func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
 	if file := readGrantFile(t, grant.path); file.ID == "" {
 		t.Fatalf("grant %+v", file)
 	}
-	requirePostsRegistration(t, f.app, threadID, `{"threadId":"codex-posts"}`, provider.ToolCaller{Conversation: "codex-posts"})
+	requirePostsRegistration(t, f.app, threadID, `{"callId":"call-1","threadId":"codex-posts"}`, provider.ToolCaller{Conversation: "codex-posts", ToolUse: "call-1"})
 }
 
 // An agy posts session's process runs the turn-end check, and the

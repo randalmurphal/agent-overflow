@@ -162,6 +162,9 @@ func TestAPostsTurnIsQuietOnlyWithNothingNewToRead(t *testing.T) {
 	if err := r.Handle(outputBlockStart("t1", "s", "toolu_again", "thread_post")); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.Handle(outputToolStart("t1", "s", "toolu_again", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
 	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_again"}, Text: "One more."}); err != nil || result.Refusal != PostTaken {
 		t.Fatalf("second post %+v %v", result, err)
 	}

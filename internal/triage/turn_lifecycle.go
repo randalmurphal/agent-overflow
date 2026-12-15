@@ -1452,7 +1452,6 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 	st.turnEndChecked = false
 	st.turnEndRefused = false
 	stampPosts := st.enterPostsTurnLocked(turnIndex, providerTurn)
-	r.wakePostsCallersLocked()
 	r.mu.Unlock()
 	if scheduleNotify != nil {
 		scheduleNotify(threadID)
@@ -1994,6 +1993,9 @@ func (r *Router) clearOpenTurn(threadID string, agentScopes map[string]bool) {
 	}
 	st.openTurn = 0
 	st.openTurnSet = false
+	// A fatal error that leaves its result to come closes the turn here
+	// without claiming its settlement.
+	r.wakePostsCallersLocked()
 	bgWakeNotify := r.promoteMidTurnBackgroundCompletionsLocked(threadID, st)
 	// openAPIRetryRows tracks "thread has a running api_retry row that
 	// still needs flipping". By turn-end the row was either flipped

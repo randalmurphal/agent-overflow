@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // waitingCalls counts the output calls that started waiting for the
@@ -59,7 +61,11 @@ func TestAnOutputCallWaitsForTheFrameThatPlacesIt(t *testing.T) {
 			waits := waitingCalls(r)
 			answer := outputCall(t.Context(), r, "s", provider.ToolCaller{ToolUse: "toolu_late"}, tc.post)
 			<-waits
-			if err := r.Handle(outputToolStart("t1", "s", "toolu_late", "thread_post", tc.parent)); err != nil {
+			tool := "thread_post"
+			if !tc.post {
+				tool = "thread_quiet"
+			}
+			if err := r.Handle(outputToolStart("t1", "s", "toolu_late", tool, tc.parent)); err != nil {
 				t.Fatal(err)
 			}
 			if got := <-answer; got != tc.want {
@@ -77,9 +83,9 @@ func TestAnOutputCallWaitsForTheFrameThatPlacesIt(t *testing.T) {
 }
 
 // A waiting call ends refused, writing nothing, when what it waits in
-// ends first: the turn settles, soft-closes or fails, the session is
-// replaced or stopped, or
-// the caller leaves. The log names the call its stream never placed.
+// ends first: the turn settles, soft-closes or fails (its result still to
+// come or not), the session is replaced or stopped, or the caller leaves.
+// The log names the call its stream never placed.
 func TestAWaitingOutputCallEndsWithItsTurnSessionOrCaller(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -105,6 +111,21 @@ func TestAWaitingOutputCallEndsWithItsTurnSessionOrCaller(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, PostNoTurn},
+		{"fatal provider error, its result to come", func(t *testing.T, r *Router, _ context.CancelFunc) {
+			// The turn closes here; its settlement waits for the result,
+			// which this test never sends.
+			if err := r.Handle(provider.ProviderEvent{Kind: provider.EventError, ThreadID: "t1", SessionToken: "s", Content: "boom",
+				Meta: json.RawMessage(`{"fatal":true,"expect_turn_complete":true}`), Timestamp: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			r.mu.Lock()
+			claimed := r.state("t1").settledTurns[0]
+			r.mu.Unlock()
+			if claimed {
+				t.Fatal("the error claimed the turn's settlement; this case is about a close without one")
+			}
+		}, PostNoTurn},
+		{"a new turn started", func(t *testing.T, r *Router, _ context.CancelFunc) { startTurnOf(t, r, "t1", "s", 1) }, PostNoTurn},
 		{"session replaced", func(_ *testing.T, r *Router, _ context.CancelFunc) { r.MarkThreadActive("t1", "s2") }, PostNoTurn},
 		{"session stopped", func(_ *testing.T, r *Router, _ context.CancelFunc) { r.CleanupThread("t1") }, PostNoTurn},
 		{"caller left", func(_ *testing.T, _ *Router, cancel context.CancelFunc) { cancel() }, PostAbandoned},
@@ -134,24 +155,103 @@ func TestAWaitingOutputCallEndsWithItsTurnSessionOrCaller(t *testing.T) {
 	}
 }
 
-// A Codex call that names its turn before the stream named the open turn
-// waits for the turn start that names it.
-func TestACodexCallWaitsForItsTurnStart(t *testing.T) {
+// A Codex call is placed by its own tool row (its callId is the row's
+// item id): the init and the turn start that name its conversation and
+// turn do not place it, and the row with no parent takes it.
+func TestACodexCallWaitsForItsOwnToolRow(t *testing.T) {
 	r, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	r.MarkThreadActive("t1", "s")
 	r.AdmitPostsSession("t1", "s")
 	r.RegisterPendingSendWithExpectation("t1", "user:0:send", 0, PendingSendExpectation{ByClientID: true})
 	initWithRoot(t, r, "t1", "s", "root")
-	if open, ok := r.openTurnIndex("t1"); !ok || open != 0 || providerTurnOf(r, "t1", 0) != "" {
-		t.Fatalf("after the init: open turn %d/%v, provider turn %q; want turn 0 with none yet", open, ok, providerTurnOf(r, "t1", 0))
-	}
 	waits := waitingCalls(r)
-	answer := outputCall(t.Context(), r, "s", provider.ToolCaller{Conversation: "root", Turn: "turn-0"}, true)
+	answer := outputCall(t.Context(), r, "s", provider.ToolCaller{Conversation: "root", Turn: "turn-0", ToolUse: "call_1"}, true)
 	<-waits
 	codexWireTurnStart(t, r, "turn-0")
+	if got := providerTurnOf(r, "t1", 0); got != "turn-0" {
+		t.Fatalf("provider turn %q, want turn-0", got)
+	}
+	pt := postsTurnState(r, 0)
+	r.mu.Lock()
+	verdict := r.state("t1").postsCallerLocked(&pt, provider.ToolCaller{Conversation: "root", Turn: "turn-0", ToolUse: "call_1"})
+	r.mu.Unlock()
+	if verdict != callerUnconfirmed {
+		t.Fatalf("verdict %d after the turn start, want unconfirmed until the row", verdict)
+	}
+	select {
+	case got := <-answer:
+		t.Fatalf("answered %d before its tool row", got)
+	default:
+	}
+	if err := r.Handle(outputToolStart("t1", "s", "call_1", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
 	if got := <-answer; got != PostTaken {
 		t.Fatalf("answer %d, want taken", got)
+	}
+}
+
+// A caller that left is answered abandoned even when the stream placed its
+// call, and nothing is written: the context is read before the verdict.
+func TestACallerThatLeftGetsNothingWrittenThoughItsCallIsPlaced(t *testing.T) {
+	for _, post := range []bool{true, false} {
+		r, st, _ := postsDeferralThread(t, "s", true)
+		if err := r.Handle(outputToolStart("t1", "s", "toolu_placed", "thread_post", "")); err != nil {
+			t.Fatal(err)
+		}
+		ctx, leave := context.WithCancel(t.Context())
+		leave()
+		if got := <-outputCall(ctx, r, "s", provider.ToolCaller{ToolUse: "toolu_placed"}, post); got != PostAbandoned {
+			t.Fatalf("post %v: answer %d, want abandoned", post, got)
+		}
+		if n := len(postRows(t, st)); n != 0 || postsTurnState(r, 0).quiet {
+			t.Fatalf("post %v: posts %d, quiet %v; want nothing taken", post, n, postsTurnState(r, 0).quiet)
+		}
+	}
+}
+
+// A post that waited raises the flag at the time it is written: a read of
+// the thread made while it waited, after another post's flag, leaves its
+// flag unread.
+func TestAWaitingPostsFlagIsTimedAtItsWrite(t *testing.T) {
+	r, st, _ := postsDeferralThread(t, "s", true)
+	raise := func(at int64) store.PostAttention {
+		return store.PostAttention{Kind: store.AttentionDecision, Reason: "Pick a plan.", At: at}
+	}
+	waits := waitingCalls(r)
+	arrived := time.Now().UnixMilli()
+	answer := make(chan PostRefusal, 1)
+	go func() {
+		result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_waits"}, Text: "Pick a plan.", Attention: raise(arrived)})
+		if err != nil {
+			t.Error(err)
+		}
+		answer <- result.Refusal
+	}()
+	<-waits
+	// Another call of the turn, placed, raises the flag after the first
+	// arrived, and the person reads it.
+	waitfor.Until(t, "the clock to pass the first call's arrival", func() bool { return time.Now().UnixMilli() > arrived })
+	if err := r.Handle(outputToolStart("t1", "s", "toolu_placed", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_placed"}, Text: "Pick a plan.", Attention: raise(time.Now().UnixMilli())}); err != nil || result.Refusal != PostTaken {
+		t.Fatalf("the placed post: %+v, %v", result, err)
+	}
+	read, _, flagRead, err := st.MarkThreadReadNow(t.Context(), "t1")
+	if err != nil || read.LastReadAt == nil || !flagRead {
+		t.Fatalf("read %v, flag read %v, %v", read.LastReadAt, flagRead, err)
+	}
+	waitfor.Until(t, "the clock to pass the read", func() bool { return time.Now().UnixMilli() > *read.LastReadAt })
+	if err := r.Handle(outputToolStart("t1", "s", "toolu_waits", "thread_post", "")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answer; got != PostTaken {
+		t.Fatalf("answer %d, want taken", got)
+	}
+	if thread := mustThread(t, st); !thread.AttentionPending() {
+		t.Fatalf("flag %+v, read at %d: the waiting post's flag reads as read", thread.Attention, *thread.LastReadAt)
 	}
 }
 

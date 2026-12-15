@@ -125,12 +125,12 @@ func toolUseVerdict(r *Router, threadID, id string) callerVerdict {
 	return st.postsCallerLocked(pt, provider.ToolCaller{ToolUse: id})
 }
 
-// A Claude call is placed by the stream frames that name its tool call: a
-// block start or a top-level whole message makes it the main agent's, a
-// whole message with a parent a subagent's, whatever came first. A call no
-// frame named, or a tool that is not an output tool, is unconfirmed. The
+// A Claude call is placed by the tool row its stream writes: a row with no
+// parent makes it the main agent's, one with a parent a subagent's, and a
+// call any row named a subagent's stays one. A block start writes no row
+// and places nothing; neither does a tool that is not an output tool. The
 // turn's settlement drops the record.
-func TestAClaudeCallIsPlacedByTheFramesThatNameIt(t *testing.T) {
+func TestAClaudeCallIsPlacedByItsToolRow(t *testing.T) {
 	r, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	r.MarkThreadActive("t1", "posts")
@@ -151,7 +151,7 @@ func TestAClaudeCallIsPlacedByTheFramesThatNameIt(t *testing.T) {
 		}
 	}
 	for id, want := range map[string]callerVerdict{
-		"streamed": callerMain,
+		"streamed": callerUnconfirmed,
 		"whole":    callerMain,
 		"both":     callerMain,
 		"sub":      callerNotMain,
@@ -163,10 +163,10 @@ func TestAClaudeCallIsPlacedByTheFramesThatNameIt(t *testing.T) {
 			t.Errorf("%s: verdict %d, want %d", id, got, want)
 		}
 	}
-	if err := r.Handle(outputToolStart("t1", "posts", "streamed", "thread_post", "toolu_agent")); err != nil {
+	if err := r.Handle(outputToolStart("t1", "posts", "whole", "thread_quiet", "toolu_agent")); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolUseVerdict(r, "t1", "streamed"); got != callerNotMain {
+	if got := toolUseVerdict(r, "t1", "whole"); got != callerNotMain {
 		t.Fatalf("a call a later frame named a subagent's stayed the main agent's: %d", got)
 	}
 
@@ -196,7 +196,8 @@ func TestAClaudeCallIsPlacedByTheFramesThatNameIt(t *testing.T) {
 // places elsewhere: no init named the session's conversation, or the call
 // names its turn when the stream named none, is unconfirmed; a parent,
 // another conversation, another turn or no conversation at all is not the
-// main agent.
+// main agent. A call that names its tool call (Codex) is placed by that
+// tool's row alone, once nothing it names refuses it.
 func TestPostsCallerVerdicts(t *testing.T) {
 	named := &postsTurn{providerTurn: "turn-1"}
 	unnamed := &postsTurn{}
@@ -216,7 +217,17 @@ func TestPostsCallerVerdicts(t *testing.T) {
 		{"parent on the root", "root", named, provider.ToolCaller{Conversation: "root", Parent: "x", Turn: "turn-1"}, callerNotMain},
 		{"another conversation", "root", named, provider.ToolCaller{Conversation: "other", Turn: "turn-1"}, callerNotMain},
 		{"another turn", "root", named, provider.ToolCaller{Conversation: "root", Turn: "turn-0"}, callerNotMain},
+		{"main, row not written", "root", named, provider.ToolCaller{Conversation: "root", Turn: "turn-1", ToolUse: "call-new"}, callerUnconfirmed},
+		{"main, main row", "root", named, provider.ToolCaller{Conversation: "root", Turn: "turn-1", ToolUse: "call-main"}, callerMain},
+		{"main row, no root recorded", "", unnamed, provider.ToolCaller{Conversation: "root", Turn: "turn-1", ToolUse: "call-main"}, callerMain},
+		{"main, subagent row", "root", named, provider.ToolCaller{Conversation: "root", Turn: "turn-1", ToolUse: "call-sub"}, callerNotMain},
+		{"child naming a main row", "root", named, provider.ToolCaller{Conversation: "child", Parent: "root", Turn: "turn-c", ToolUse: "call-main"}, callerNotMain},
+		{"another conversation naming a main row", "root", named, provider.ToolCaller{Conversation: "other", Turn: "turn-1", ToolUse: "call-main"}, callerNotMain},
+		{"another turn naming a main row", "root", named, provider.ToolCaller{Conversation: "root", Turn: "turn-0", ToolUse: "call-main"}, callerNotMain},
 	} {
+		for _, pt := range []*postsTurn{named, unnamed} {
+			pt.outputToolUses = map[string]bool{"call-main": true, "call-sub": false}
+		}
 		st := &threadState{processBound: processBound{postsRoot: tc.root}}
 		if got := st.postsCallerLocked(tc.pt, tc.caller); got != tc.want {
 			t.Errorf("%s: verdict %d, want %d", tc.name, got, tc.want)
@@ -243,9 +254,9 @@ func TestARetiredSessionsFramesRecordNoCaller(t *testing.T) {
 }
 
 // A Claude continuation after a kept soft close can begin with an output
-// tool call's block: the block reopens the turn, and the call is placed
-// as the main agent's before the whole message names it.
-func TestAContinuationsFirstOutputCallIsPlacedByItsBlock(t *testing.T) {
+// tool call's block: the block reopens the turn, and the whole message
+// that writes the call's row places it as the main agent's.
+func TestAContinuationsFirstOutputCallIsPlacedByItsToolRow(t *testing.T) {
 	r, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	r.MarkThreadActive("t1", "posts")
@@ -257,6 +268,12 @@ func TestAContinuationsFirstOutputCallIsPlacedByItsBlock(t *testing.T) {
 	}
 	if open, ok := r.openTurnIndex("t1"); !ok || open != 1 {
 		t.Fatalf("open turn %d/%v, want the reopened turn 1", open, ok)
+	}
+	if got := toolUseVerdict(r, "t1", "continued"); got != callerUnconfirmed {
+		t.Fatalf("verdict %d before the call's row, want unconfirmed", got)
+	}
+	if err := r.Handle(outputToolStart("t1", "posts", "continued", "thread_post", "")); err != nil {
+		t.Fatal(err)
 	}
 	if got := toolUseVerdict(r, "t1", "continued"); got != callerMain {
 		t.Fatalf("verdict %d, want the main agent's", got)
@@ -465,4 +482,23 @@ func TestACodexPostsTurnKeepsItsProviderTurnOnEveryOpening(t *testing.T) {
 			t.Fatalf("post %+v, %v; want it taken", result, err)
 		}
 	})
+}
+
+// A call is placed only by a tool row the store wrote: a frame whose row
+// the store fails to write places nothing.
+func TestAToolRowTheStoreFailedToWritePlacesNoCall(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	startTurnOf(t, r, "t1", "posts", 0)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Handle(outputToolStart("t1", "posts", "toolu_lost", "thread_post", "")); err == nil {
+		t.Fatal("a closed store wrote the tool row")
+	}
+	if got := toolUseVerdict(r, "t1", "toolu_lost"); got != callerUnconfirmed {
+		t.Fatalf("verdict %d, want unconfirmed: no row was written", got)
+	}
 }
