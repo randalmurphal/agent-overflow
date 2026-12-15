@@ -90,6 +90,8 @@ import {
 import { prepareEmulatorScreen, tapNode } from './native-controls.js';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import { setScenario, threadToolsScenario } from '../tests/thread-tools-helpers.js';
+import { waitForBottomArrival } from '../src/scroll.js';
+import { screenshotsOn } from '../src/screenshot.js';
 import { unusedPort } from '../src/ports.js';
 import { compareBundleVersions } from '../../frontend/src/lib/native/bundleVersion.ts';
 import {
@@ -1025,6 +1027,80 @@ async function pairAndUnlock(harness: HarnessApp, page: Page, device: AndroidDev
   await expect(lock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
   await passCredentialPrompt(device, lock);
 }
+
+test('a timeline pull and a successful Send dismiss the system keyboard', async ({ device, harness, page }) => {
+  const { projects: [project] } = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{
+      name: 'keyboard',
+      repo: { commits: [{ files: { 'README.md': 'ok' } }] },
+      threads: [{ title: 'Keyboard thread', provider: 'claude',
+        turns: Array.from({ length: 18 }, (_, i) => ({
+          userText: `Question ${i}`, items: [{ kind: 'assistant_text', summary: `Answer ${i}` }],
+        })),
+      }],
+    }],
+  });
+  const threadId = project.threadIds[0];
+  await harness.rpc('HarnessSetScenario', { scenario: claudeScenario('keyboard', [emit([RESULT_LINE])]) });
+  await pairAndUnlock(harness, page, device);
+  await page.getByTestId('thread-row').filter({ hasText: 'Keyboard thread' }).click();
+  await startMock(harness, threadId);
+  const input = page.getByLabel('Message Input');
+  const bottom = () => page.getByTestId('composer-overlay').evaluate(el => el.getBoundingClientRect().bottom);
+  const closed = await bottom();
+  await input.click();
+  const draft = 'Check that the draft keeps its height through a pull, including when the gesture is cancelled. '.repeat(3).trim();
+  await input.fill(draft);
+  await expect.poll(() => keyboardShown(device)).toBe(true);
+  await expect.poll(bottom).toBeLessThan(closed - 100);
+  const shown = await bottom();
+  const viewport = () => page.evaluate(() => window.innerHeight);
+  const shownViewport = await viewport();
+  const scroll = page.getByTestId('message-timeline-scroll');
+  await waitForBottomArrival(scroll);
+  const position = () => scroll.evaluate(el => el.scrollTop);
+  const initial = await position();
+  expect(initial).toBeGreaterThan(closed);
+  const draftHeight = () => input.evaluate(el => el.clientHeight);
+  const typingHeight = await draftHeight();
+  // Hold midway. A blur on release alone leaves the draft stationary,
+  // and an unadjusted overlay jumps behind the still-visible keyboard.
+  const cdp = await page.context().newCDPSession(page);
+  const move = (y: number) => cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 130, y }] });
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 130, y: 130 }] });
+    await move(160);
+    await move(200);
+    await expect.poll(bottom).toBeGreaterThan(shown + 25);
+    expect(await bottom()).toBeLessThan(closed - 25);
+    // The keyboard is taller than this drag. A premature full-height
+    // viewport clamps the scroll position by the entire keyboard height.
+    expect(initial - await position()).toBeLessThan(120);
+    if (screenshotsOn) await device.screenshot({ path: test.info().outputPath('keyboard-pull.png') });
+    expect(await draftHeight()).toBe(typingHeight);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expect.poll(viewport).toBe(shownViewport);
+    await expect.poll(() => input.evaluate(el => el.closest<HTMLElement>('[data-chat-column]')?.style.marginBottom)).toBe('');
+    await expect.poll(bottom).toBeCloseTo(shown, 0);
+    await expect(input).toBeFocused();
+    expect(initial - await position()).toBeLessThan(120);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 130, y: 130 }] });
+    await move(170);
+    await move(270);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
+  await expect.poll(bottom).toBeCloseTo(closed, 0);
+  await expect.poll(() => keyboardShown(device)).toBe(false);
+  await expect.poll(draftHeight).toBeGreaterThan(typingHeight);
+  await expect(input).toHaveValue(draft);
+  await input.click();
+  await expect.poll(() => keyboardShown(device)).toBe(true);
+  await page.getByTestId('composer-send').click();
+  await expect(page.getByText(draft, { exact: true })).toHaveCount(1);
+  await expect.poll(() => keyboardShown(device)).toBe(false);
+});
 
 test('a remote website waits for confirmation and opens outside the Android shell', async ({ device, harness, page }) => {
   const { projects: [project] } = await harness.rpc<SeedResult>('HarnessSeed', {

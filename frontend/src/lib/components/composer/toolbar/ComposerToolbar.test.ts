@@ -129,6 +129,19 @@ describe('<ComposerToolbar>', () => {
     });
   });
 
+  it('preserves input focus through a touch click and allows mouse focus', () => {
+    const { getByTestId } = renderToolbar();
+    const send = getByTestId('composer-send');
+    for (const pointerType of ['touch', 'mouse']) {
+      const pointer = new PointerEvent('pointerdown', { pointerType, bubbles: true, cancelable: true });
+      send.dispatchEvent(pointer);
+      expect(pointer.defaultPrevented).toBe(false);
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      send.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(pointerType === 'touch');
+    }
+  });
+
   it('offers options in the model picker for claude, omitting them for claude-tui', async () => {
     restoreAnimationFrame?.();
     const claude = renderToolbar(makeFixtureThread({ provider: 'claude', mode: 'chat' }));

@@ -140,6 +140,7 @@ export interface ComposerInputSurfaceProps {
 export interface ComposerInputSurfaceHandle {
   /** False until the textarea is in the DOM. */
   inputMounted(): boolean;
+  blurInput(): void;
   focusInputAtEnd(): void;
   /** Focus with the caret at offset 0 — history recall's up-walk parks
    * the caret there so the next ArrowUp passes the caret gate again. */
@@ -207,4 +208,4 @@ export interface ComposerInputSurfaceHandle {
  * descender space under itself, which put every control 7px low.
  */
 export const COMPOSER_TEXT_CLASSES =
-  'block px-1 py-[calc((2rem_-_1.55_*_0.8125rem)_/_2)] compact:py-0 text-[0.8125rem] leading-[1.55]';
+  'block px-1 py-[calc((2rem_-_1.55_*_0.8125rem)_/_2)] compact:py-0 compact:pr-0 text-[0.8125rem] leading-[1.55]';

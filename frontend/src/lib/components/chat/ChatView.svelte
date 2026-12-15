@@ -417,6 +417,7 @@
 {#snippet chatColumnBody()}
   <div
     bind:this={chatColumn}
+    data-chat-column
     class="relative flex flex-col min-h-0 flex-1 min-w-0 {composerHeightClass(composerHeight)}"
   >
     <ChatHeader {pane} {onPaneDragStart} />

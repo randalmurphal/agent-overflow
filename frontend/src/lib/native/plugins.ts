@@ -489,3 +489,20 @@ export async function apkUpdatePlugin(): Promise<ApkUpdatePlugin | null> {
     return null;
   }
 }
+
+export interface KeyboardPullPlugin {
+  move(options: { pixels: number }): Promise<void>;
+  finish(options: { hide: boolean; duration: number }): Promise<void>;
+}
+
+export async function keyboardPullPlugin(): Promise<KeyboardPullPlugin | null> {
+  const mod = await loadModule(() => import('@capacitor/core'));
+  const cap = mod?.Capacitor as { isPluginAvailable?: (name: string) => boolean } | undefined;
+  if (!cap?.isPluginAvailable?.('KeyboardPull') || typeof mod?.registerPlugin !== 'function') return null;
+  try {
+    return registerCachedPlugin('KeyboardPull', mod.registerPlugin as (name: string) => KeyboardPullPlugin);
+  } catch (err) {
+    console.warn('native: the keyboard plugin did not register', err);
+    return null;
+  }
+}

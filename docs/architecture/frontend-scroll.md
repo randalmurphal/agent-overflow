@@ -1191,6 +1191,10 @@ content wrapper pins it to `0px`: a composer resize restyles the scroller,
 the nav rail and the scroll-to-bottom button, which read it, and none of
 the mounted rows.
 
+During an Android keyboard pull, the entire chat column tracks the
+keyboard edge so the WebView's temporary full height cannot clamp the
+reader's scroll position.
+
 The composer ResizeObserver writes `--composer-height` directly before
 observing `'composer-geometry'` on the scroll controller. Waiting for
 Svelte's microtask flush would pin against stale layout. Idle composer

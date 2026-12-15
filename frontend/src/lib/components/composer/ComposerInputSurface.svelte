@@ -381,6 +381,10 @@
     return textarea !== undefined;
   }
 
+  export function blurInput(): void {
+    textarea?.blur();
+  }
+
   export function focusInputAtEnd(): void {
     if (textarea) focusTextareaAtEnd(textarea);
   }
@@ -539,7 +543,7 @@
   <div
     class={[
       'relative min-w-0',
-      trailing ? 'col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
+      trailing ? 'col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:mr-0 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
       shellPrefix && 'font-mono',
     ]}
     data-shell-input={shellPrefix ? '' : undefined}
@@ -589,6 +593,7 @@
         {disabled}
         {placeholder}
         aria-label="Message Input"
+        data-composer-input
         rows={1}
         {value}
         class="field-sizing-content {placeholder === DESKTOP_MESSAGE_HINT ? 'placeholder:whitespace-nowrap placeholder:text-ellipsis' : ''} {short ? 'max-h-[4lh]' : 'max-h-50'} w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
@@ -629,7 +634,7 @@
        looking at the text they just typed, which is where the answer to
        "that command did not work" belongs. Cleared by the next edit. -->
   <div
-    class="px-4 pb-1 text-[0.6875rem] text-error"
+    class="bg-surface-0 px-4 pb-1 text-[0.6875rem] text-error"
     role="alert"
     data-testid="composer-command-error"
   >
@@ -643,7 +648,7 @@
     grid-area: 1 / 1 / 3 / -1;
     align-self: stretch;
     pointer-events: none;
-    background: var(--color-card);
+    background: linear-gradient(var(--color-card), var(--color-card)) var(--color-surface-0);
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-composer);
   }

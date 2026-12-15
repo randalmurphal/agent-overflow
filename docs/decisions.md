@@ -1008,7 +1008,10 @@ and anti-changes that live only here:
   worktree into the workspace menu. Keep the branch label on its button
   until only the icon fits. Phones open all pickers from one button beside
   the title. Opening a phone thread leaves the keyboard closed. A short
-  phone viewport shows up to four draft lines.
+  phone viewport shows up to four draft lines. The gaps between phone
+  controls let the timeline show through. Pulling down on the timeline
+  dismisses the keyboard without discarding the draft. The Android shell
+  tracks the finger when the system grants control of the keyboard.
   Send and dictation sit inside the draft. Model, effort, status icons,
   attachments and usage share the row below it. The model picker includes
   thread options.
@@ -1052,8 +1055,8 @@ and anti-changes that live only here:
   Settings opens with focus on the card, not the search field; editing a past
   message on the phone happens in the composer's slot with the bubble
   outlined, because the timeline row sits behind the keyboard; a touch tap
-  on Send keeps the input focused, so the keyboard's relayout cannot swallow
-  the tap and the keyboard stays up for the next message.
+  on Send keeps the input focused through the click so a keyboard resize
+  cannot swallow the tap. Consuming the compact draft dismisses the keyboard.
 - Android hardware biometric step-up key (2026-12-04): the Capacitor Android
   shell satisfies `//ao:stepup` gates using a per-backend Android Keystore EC
   P-256 key (`BiometricKeyPlugin`, hardware backing verified via `KeyInfo`,

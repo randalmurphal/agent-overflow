@@ -679,8 +679,7 @@
       // Consume the TEXT only. Attachments and terminal chips are the user's
       // uploads, not part of the command, so they stay in the draft.
       draft.setContent('');
-      resetTextareaHeight();
-      surface?.recreateInput();
+      resetSubmittedInput();
       return;
     }
     // Dropping a file and pressing Enter is ONE gesture. Every branch below
@@ -787,8 +786,7 @@
       if (!midTurnThreadId) return;
       const draftReady = draft.prepareForSend();
       draft.clearLocalForSend();
-      resetTextareaHeight();
-      surface?.recreateInput();
+      resetSubmittedInput();
       try {
         // Show the pending submission during draft preparation and RPC
         // admission too. Release typing admission once preparation succeeds.
@@ -824,11 +822,7 @@
     pane.setSendInFlight(true);
     const draftReady = draft.prepareForSend();
     draft.clearLocalForSend();
-    resetTextareaHeight();
-    // Release the element's per-character Blink edit-command retention (see
-    // recreateInput's contract in composerInputSurface.ts). After the clear,
-    // so the fresh element mounts empty.
-    surface?.recreateInput();
+    resetSubmittedInput();
 
     // The pane this send belongs to, captured alongside `threadId`: the
     // settle below runs after an await, and the pane binding can have
@@ -880,8 +874,7 @@
   ): Promise<void> {
     const typed = draft.content;
     draft.setContent('');
-    resetTextareaHeight();
-    surface?.recreateInput();
+    resetSubmittedInput();
     try {
       await runShellCommand(threadId, command);
     } catch (err) {
@@ -926,6 +919,14 @@
     // confirms (stores/threadInterrupt.svelte.ts).
     if (access.send !== 'granted') return;
     runInterrupt(pane);
+  }
+
+  // The tap must reach Send before blur can resize the viewport. Only
+  // dismiss when the draft is consumed, never on a refused send or Stop.
+  function resetSubmittedInput() {
+    if (compactLayout) surface?.blurInput();
+    resetTextareaHeight();
+    surface?.recreateInput();
   }
 
   function resetTextareaHeight() {
@@ -1158,7 +1159,7 @@
     bind:this={composerRoot}
     inert={draft.moving}
     aria-busy={draft.moving}
-    class="pointer-events-auto w-full bg-surface-0"
+    class="composer-root pointer-events-auto w-full bg-surface-0 compact:bg-transparent"
     role="region"
     aria-label="Message Composer"
     data-testid="composer-root"
@@ -1275,7 +1276,7 @@
       <!-- One fixed-height line, so entering and leaving shell mode moves
            the card by exactly this row and nothing reflows inside it. -->
       <div
-        class="flex h-5 items-center gap-1.5 px-4 text-[0.6875rem] leading-none text-fg-subtle"
+        class="flex h-5 items-center gap-1.5 bg-surface-0 px-4 text-[0.6875rem] leading-none text-fg-subtle"
         aria-live="polite"
         data-testid="composer-shell-hint"
       >
@@ -1296,7 +1297,7 @@
     {/if}
     {#if !hasInteractivePrompt && preparingWorktree}
       <div
-        class="px-4 pb-1 text-[0.6875rem] text-text-secondary/70"
+        class="bg-surface-0 px-4 pb-1 text-[0.6875rem] text-text-secondary/70"
         aria-live="polite"
         data-testid="composer-worktree-preparing"
       >
@@ -1307,3 +1308,15 @@
   </div>
   </div>
 </div>
+
+<style>
+  /* Keep the gaps over the timeline clear without filtering the scrolling
+     layer. Active controls need an opaque backing even under a tinted fill. */
+  :global(.layout-compact .composer-root .composer-control) {
+    background-color: var(--color-surface-0);
+    box-shadow: 0 0 4px 2px var(--color-surface-0);
+  }
+  :global(.layout-compact .composer-root .composer-control[aria-expanded="true"]) {
+    background-color: color-mix(in oklab, var(--color-accent) 10%, var(--color-surface-0));
+  }
+</style>
