@@ -19,6 +19,7 @@ import {
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
+  expectOutputTaken,
   setScenario,
   threadToolsScenario,
   type ProviderName,
@@ -186,8 +187,10 @@ for (const provider of ['claude', 'codex'] as const) {
     await harness.send(ticker, 'watch the board');
     const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: tickerHome, timeoutMs: 60_000 });
     expect(loop.isError, loop.text).toBe(false);
+    await expectOutputTaken(harness, { cwd: tickerHome });
     await awaitTurnCompleted(harness, ticker);
     await harness.send(neighbor, 'hi');
+    await expectOutputTaken(harness, { cwd: neighborHome });
     await awaitTurnCompleted(harness, neighbor);
     await harness.rpc('MarkThreadsRead', [ticker, neighbor]);
 
@@ -198,6 +201,7 @@ for (const provider of ['claude', 'codex'] as const) {
 
     // ---- A loop turn that ends quiet changes nothing the sidebar shows.
     await wakeLoopNow(harness, ticker, 'tick');
+    await expectOutputTaken(harness, { cwd: tickerHome, tool: 'thread_quiet' });
     await harness.waitForEvent<{ threadId?: string; quiet?: boolean }>(
       'provider:turn_completed', (data) => data.threadId === ticker && data.quiet === true, 60_000);
     await caughtUp();
@@ -205,6 +209,7 @@ for (const provider of ['claude', 'codex'] as const) {
 
     // ---- A loop turn that posts with needs review lifts the row and marks it.
     await wakeLoopNow(harness, ticker, 'tick');
+    await expectOutputTaken(harness, { cwd: tickerHome });
     await awaitTurnCompleted(harness, ticker);
     await caughtUp();
     const row = assistantShell(page, ticker);

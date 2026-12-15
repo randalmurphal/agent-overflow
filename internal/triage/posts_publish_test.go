@@ -53,7 +53,7 @@ func TestThePostOfTheMainAgentIsWrittenIntoItsTurn(t *testing.T) {
 	createTestThread(t, st, "t1")
 	caller := postsTurnWithCall(t, r, "posts", 1, "toolu_post")
 
-	result, err := r.PublishPost("t1", "posts", Post{Caller: caller, Text: "Done: the plan is ready.",
+	result, err := r.PublishPost(t.Context(), "t1", "posts", Post{Caller: caller, Text: "Done: the plan is ready.",
 		Attention: store.PostAttention{Kind: store.AttentionReview, Reason: "Done: the plan is ready.", At: time.Now().UnixMilli()}})
 	if err != nil || result.Refusal != PostTaken {
 		t.Fatalf("publish: %+v, %v", result, err)
@@ -77,7 +77,7 @@ func TestThePostOfTheMainAgentIsWrittenIntoItsTurn(t *testing.T) {
 
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 	quietCall := postsTurnWithCall(t, r, "quiet", 2, "toolu_quiet")
-	if refusal := r.EndTurnQuiet("t1", "quiet", quietCall); refusal != PostTaken {
+	if refusal := r.EndTurnQuiet(t.Context(), "t1", "quiet", quietCall); refusal != PostTaken {
 		t.Fatalf("quiet: %d", refusal)
 	}
 	if pt := postsTurnState(r, 2); !pt.quiet || pt.committed != 0 {
@@ -99,7 +99,7 @@ func TestAPostIsRefusedUnlessTheMainAgentsOpenTurnTakesIt(t *testing.T) {
 	createTestThread(t, st, "t1")
 	r.MarkThreadActive("t1", "codex")
 	r.AdmitPostsSession("t1", "codex")
-	if refusal := r.EndTurnQuiet("t1", "codex", provider.ToolCaller{Conversation: "root"}); refusal != PostNoTurn {
+	if refusal := r.EndTurnQuiet(t.Context(), "t1", "codex", provider.ToolCaller{Conversation: "root"}); refusal != PostNoTurn {
 		t.Fatalf("quiet with no turn open: %d", refusal)
 	}
 	initWithRoot(t, r, "t1", "codex", "root")
@@ -115,15 +115,14 @@ func TestAPostIsRefusedUnlessTheMainAgentsOpenTurnTakesIt(t *testing.T) {
 		"a child":           {"codex", provider.ToolCaller{Conversation: "child", Parent: "root", Turn: "turn-c"}, PostNotMain},
 		"another turn":      {"codex", provider.ToolCaller{Conversation: "root", Turn: "turn-0"}, PostNotMain},
 		"a subagent's call": {"codex", provider.ToolCaller{ToolUse: "toolu_sub"}, PostNotMain},
-		"an unseen call":    {"codex", provider.ToolCaller{ToolUse: "toolu_unseen"}, PostUnconfirmed},
-		"no caller":         {"codex", provider.ToolCaller{}, PostUnconfirmed},
+		"no caller":         {"codex", provider.ToolCaller{}, PostNotMain},
 		"a retired session": {"retired", provider.ToolCaller{Conversation: "root", Turn: "turn-1"}, PostNoTurn},
 	} {
-		result, err := r.PublishPost("t1", tc.token, Post{Caller: tc.caller, Text: "x"})
+		result, err := r.PublishPost(t.Context(), "t1", tc.token, Post{Caller: tc.caller, Text: "x"})
 		if err != nil || result.Refusal != tc.want {
 			t.Errorf("%s: post %+v, %v; want refusal %d", name, result, err, tc.want)
 		}
-		if refusal := r.EndTurnQuiet("t1", tc.token, tc.caller); refusal != tc.want {
+		if refusal := r.EndTurnQuiet(t.Context(), "t1", tc.token, tc.caller); refusal != tc.want {
 			t.Errorf("%s: quiet %d, want %d", name, refusal, tc.want)
 		}
 	}
@@ -137,8 +136,8 @@ func TestAPostIsRefusedUnlessTheMainAgentsOpenTurnTakesIt(t *testing.T) {
 	var late PostResult
 	var lateQuiet PostRefusal
 	r.SetTurnSettleGate(func(string) {
-		late, _ = r.PublishPost("t1", "codex", Post{Caller: main, Text: "late"})
-		lateQuiet = r.EndTurnQuiet("t1", "codex", main)
+		late, _ = r.PublishPost(t.Context(), "t1", "codex", Post{Caller: main, Text: "late"})
+		lateQuiet = r.EndTurnQuiet(t.Context(), "t1", "codex", main)
 	})
 	endTurnOf(t, r, "t1", "codex", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 	if late.Refusal != PostNoTurn || lateQuiet != PostNoTurn {
@@ -204,7 +203,7 @@ func TestATurnsClaimWaitsForItsPostsInFlight(t *testing.T) {
 				}
 				published := make(chan error, 1)
 				go func() {
-					_, err := r.PublishPost("t1", "posts", post)
+					_, err := r.PublishPost(t.Context(), "t1", "posts", post)
 					published <- err
 				}()
 				<-admitted
@@ -261,7 +260,7 @@ func TestAPostWrittenAcrossAReplacementStaysInItsTurn(t *testing.T) {
 	admitted, _, release := gatePosts(r)
 	published := make(chan error, 1)
 	go func() {
-		_, err := r.PublishPost("t1", "posts", Post{Caller: caller, Text: "posted"})
+		_, err := r.PublishPost(t.Context(), "t1", "posts", Post{Caller: caller, Text: "posted"})
 		published <- err
 	}()
 	<-admitted
@@ -289,7 +288,7 @@ func TestAPostIsStampedAsAnAssistantMessage(t *testing.T) {
 	createWorkspaceThread(t, st, "t1", "internal/app/app.go")
 	caller := postsTurnWithCall(t, r, "posts", 0, "toolu_post")
 	const text = "Changed `internal/app/app.go`.\n```go\npackage app\n```"
-	if result, err := r.PublishPost("t1", "posts", Post{Caller: caller, Text: text}); err != nil || result.Refusal != PostTaken {
+	if result, err := r.PublishPost(t.Context(), "t1", "posts", Post{Caller: caller, Text: text}); err != nil || result.Refusal != PostTaken {
 		t.Fatalf("publish: %+v, %v", result, err)
 	}
 	rows := postRows(t, st)

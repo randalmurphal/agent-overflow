@@ -13,22 +13,28 @@ import (
 // post or quietly, and its turn-end check counts only when the main agent
 // ran it. The router decides that from what the call says about its
 // caller (provider.ToolCaller) against what the session's own stream said:
+//   - the output tool starts the router handled in the open turn
+//     (postsTurn.outputToolUses), for a call that names its tool call
+//     (Claude, Codex): the call is placed once the frame that writes its
+//     tool row has been handled, that frame says whether the main agent
+//     made the call, and when the row was written, the post that answers
+//     the call sorts below it;
 //   - the conversation the provider named as the session's own at its
 //     init (postsRoot): a Codex root thread, an agy ACP session; a call from
 //     any other conversation, or one naming a parent, is a child's;
 //   - the provider's id of the open turn (postsTurn.providerTurn, Codex),
-//     when the call names its turn (enterPostsTurnLocked);
-//   - the output tool calls the stream opened in the open turn, top-level
-//     or a subagent's (postsTurn.outputToolUses, Claude).
-// Nothing is inferred: a call the stream has not placed is unconfirmed.
+//     when the call names its turn (enterPostsTurnLocked).
+// Nothing is inferred: a call the stream has not placed is unconfirmed, and
+// waits until the stream places it (admitPostsOutputLocked).
 
 // callerVerdict is what the stream says about a call's caller.
 type callerVerdict uint8
 
 const (
 	// callerUnconfirmed: nothing the session's stream said places the
-	// call: no init named the session's conversation, or no frame named
-	// the tool call yet.
+	// call: no init named the session's conversation, no turn start named
+	// the turn, or the frame that writes the call's tool row has not been
+	// handled yet.
 	callerUnconfirmed callerVerdict = iota
 	// callerMain: the session's main agent made the call.
 	callerMain
@@ -38,8 +44,15 @@ const (
 )
 
 // postsCallerLocked is the verdict on caller, a call made in pt, the open
-// posts turn of st.
+// posts turn of st. What the call says against what the stream already
+// said refuses it at once; a call that names its tool call is then placed
+// by that tool's row alone.
 func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCaller) callerVerdict {
+	if caller.Parent != "" ||
+		(caller.Conversation != "" && st.postsRoot != "" && caller.Conversation != st.postsRoot) ||
+		(caller.Turn != "" && pt.providerTurn != "" && caller.Turn != pt.providerTurn) {
+		return callerNotMain
+	}
 	if caller.ToolUse != "" {
 		main, seen := pt.outputToolUses[caller.ToolUse]
 		switch {
@@ -50,19 +63,13 @@ func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCall
 		}
 		return callerNotMain
 	}
-	if caller.Conversation == "" || st.postsRoot == "" {
-		return callerUnconfirmed
-	}
-	if caller.Parent != "" || caller.Conversation != st.postsRoot {
+	// A call that names neither its tool call nor its conversation is
+	// one no frame can place.
+	if caller.Conversation == "" {
 		return callerNotMain
 	}
-	if caller.Turn != "" {
-		if pt.providerTurn == "" {
-			return callerUnconfirmed
-		}
-		if caller.Turn != pt.providerTurn {
-			return callerNotMain
-		}
+	if st.postsRoot == "" || (caller.Turn != "" && pt.providerTurn == "") {
+		return callerUnconfirmed
 	}
 	return callerMain
 }
@@ -80,20 +87,21 @@ func (r *Router) notePostsRoot(evt provider.ProviderEvent, conversation string) 
 	}
 	if st := r.threadStateIfPresent(evt.ThreadID); st != nil && st.postsSession {
 		st.postsRoot = conversation
+		r.wakePostsCallersLocked()
 	}
 }
 
-// notePostsToolUse records an output tool call evt opens in the open posts
-// turn: a tool_use block's stream start, which is top-level, or the whole
-// message's tool start, which names its parent. A call any frame names a
-// subagent's stays a subagent's.
+// notePostsToolUse records the output tool call evt, a tool start the
+// router has handled, names in the open posts turn, by the id its row's
+// write uses, and whether the main agent made the call: a start with no
+// parent is the main agent's. Called once the start is handled, after its
+// row's write, so a call it places is answered below a written row.
 func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if !bytes.Contains(evt.Meta, []byte(threadtools.MCPServerName)) {
 		return
 	}
 	var meta struct {
-		ToolUseID string `json:"toolUseId"`
-		MCP       struct {
+		MCP struct {
 			Server string `json:"server"`
 			Tool   string `json:"tool"`
 		} `json:"mcp"`
@@ -101,10 +109,7 @@ func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if json.Unmarshal(evt.Meta, &meta) != nil || meta.MCP.Server != threadtools.MCPServerName || !threadtools.IsPostsTool(meta.MCP.Tool) {
 		return
 	}
-	id := meta.ToolUseID
-	if evt.Kind == provider.EventToolStart {
-		id = evt.ItemID
-	}
+	id := eventItemID(evt)
 	if id == "" {
 		return
 	}
@@ -129,4 +134,5 @@ func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 		return
 	}
 	pt.outputToolUses[id] = main
+	r.wakePostsCallersLocked()
 }

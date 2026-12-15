@@ -77,6 +77,7 @@ import {
   bigItemFixture,
   bigThreadFixture,
   expectEffortsPerModel,
+  expectOutputTaken,
   parkedOn,
   plainScenario,
   postTurn,
@@ -454,6 +455,7 @@ test('a standing agent on the other computer is named on its wake as a local one
   for (const [app, cwd] of [[home, homes[0]], [remote, homes[1]]] as const) {
     const sent = await awaitToolAnswer<{ outcome: string }>(home, { tool: 'thread_send', cwd: caller.path, timeoutMs: 120_000 });
     await releaseAfterBackgrounded(sent, { harness: app, gate: 'review-answer', cwd });
+    await expectOutputTaken(app, { cwd });
   }
 
   // Each wake names its agent on the line after its status line. The two

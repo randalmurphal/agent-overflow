@@ -645,6 +645,32 @@ its stamp's time is not before that start or compaction
 (`claudetui/session_start.go`). A claude-tui session closed before that
 request forgets the records.
 
+## MCP tool call order (verified 2.1.335)
+
+An MCP `tools/call` names its tool call in `params._meta`
+(`claudecode/toolUseId`,
+`internal/provider/wirecaptures/claude/mcp_tool_call_meta_20261211.ndjson`).
+The CLI writes the stdout frames that name that id before it sends the
+request, measured on one clock:
+
+| Caller | Frame | Before the request |
+| --- | --- | --- |
+| Main agent | `stream_event` `content_block_start` | 95 to 286 ms |
+| Main agent | whole `assistant` message | 5 to 17 ms |
+| Foreground subagent | whole `assistant` message with `parent_tool_use_id` | 13 ms |
+| Background subagent | whole `assistant` message with `parent_tool_use_id` | 6 ms |
+
+A subagent writes no partial-stream frames. The whole `assistant`
+message is the frame that writes the call's tool row, and its
+`parent_tool_use_id` says whether the main agent made the call. The
+frame and the request reach the app on separate channels, so the request
+can arrive first; a `thread_post` or `thread_quiet` waits until the app
+has handled that frame (`triage.Router.admitPostsOutputLocked`), and when
+the row was written, the post sorts below it. A frame that arrives after the
+request still wakes the call; the risk is a provider that withholds the
+frame until the tool result, and then the call waits until the turn or
+the session ends, and the log line `never placed output call` names it.
+
 ## Stop hook (verified 2.1.335)
 
 Captured on Linux, claude 2.1.335 in print mode with Agent Overflow's

@@ -5,10 +5,9 @@ import {
   seedAgentThread,
   startMock,
   textLines,
-  toolUseLine,
 } from './agent-visibility-helpers.js';
 import { rowIn, shellIn } from './sidebar-sections-helpers.js';
-import { advanceGate, awaitGate, awaitToolAnswer, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
+import { advanceGate, awaitGate, expectOutputTaken, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 /**
  * The pipe under test is: `notifyOS` -> the transport sender -> the
@@ -274,16 +273,12 @@ for (const [where, screen] of Object.entries(away)) {
     const threadId = seed.projects[0].threadIds[0];
     await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', threadId);
-    const toolUseId = 'post-schema-choice';
-    const args = { text: 'Pick a schema\nEither fits the data.', needs: 'decision' };
     await setScenario(harness, home, threadToolsScenario({
       name: `notify-away-${tag}`,
       provider: 'claude',
       turns: [{
         steps: [
-          { emitLines: [toolUseLine('msg-' + toolUseId, toolUseId, 'mcp__ao-thread-tools__thread_post', args)] },
-          { gate: 'posting' },
-          { call: { tool: 'thread_post', toolUseId, args } },
+          { call: { tool: 'thread_post', args: { text: 'Pick a schema\nEither fits the data.', needs: 'decision' } } },
           { gate: 'flagged' },
         ],
       }],
@@ -298,14 +293,8 @@ for (const [where, screen] of Object.entries(away)) {
     await page.evaluate(screen.leave);
 
     await harness.send(threadId, 'Choose for me');
-    // The caller must be known before the HTTP call. The mock's stdout
-    // and HTTP travel independently, so wait for the matching tool row.
-    const { mockId } = await awaitGate(harness, 'posting', home);
-    await expect(page.getByTestId('activity-run-header')).toContainText('Thread post');
-    await advanceGate(harness, mockId, 'posting');
-    const post = await awaitToolAnswer(harness, { tool: 'thread_post', mockId });
-    expect(post.isError, post.text).toBe(false);
-    await awaitGate(harness, 'flagged', home);
+    const { mockId } = await awaitGate(harness, 'flagged', home);
+    await expectOutputTaken(harness, { cwd: home });
     // Barrier: the page has applied every frame sent before this rename,
     // the flag's among them, and has had its chance to read it.
     await harness.rpc('RenameThread', threadId, 'Schema choice, flagged');

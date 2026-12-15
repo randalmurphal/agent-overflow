@@ -127,8 +127,8 @@ control channel aligned with verified provider behavior.
   runs the same session's `tools/list` and reports `mcp_tools`, writing
   no wire frame: a CLI reads a tool list at handshake, off the
   transcript. A call carries the `_meta` its provider's client sends
-  (`claudecode/toolUseId`, Codex's `threadId` and turn metadata, agy's
-  conversation id), which is how the app tells the main agent's call
+  (`claudecode/toolUseId`, Codex's `callId`, `threadId` and turn
+  metadata, agy's conversation id), which is how the app tells the main agent's call
   from a subagent's. A call without `toolUseId` is numbered per process
   (`mcp-<turn>-<seq>`), so a test that calls tools from two processes of
   one thread gives the later calls their own `toolUseId`; otherwise a

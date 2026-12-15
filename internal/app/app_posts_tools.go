@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,8 +21,9 @@ import (
 // into which turn (triage.Router.PublishPost, EndTurnQuiet) from what the
 // call's _meta says about its caller, read by the session's provider
 // (sessionruntime.Entry.ToolCaller), once every provider event queued
-// before the call is handled. A call whose _meta does not say who made it
-// is refused, and the session is warned once (Router.WarnPostCaller).
+// before the call is handled. A call the stream has not placed yet waits
+// for it in the router. A call whose _meta does not say who made it is
+// refused, and the session is warned once (Router.WarnPostCaller).
 
 // postRefusedCode is the public code of a refused post or quiet end.
 const postRefusedCode = "post_refused"
@@ -42,9 +42,6 @@ const (
 	refusedNoTurn = ". No open turn. Retry only if you're the main assistant still in this turn."
 	// refusedNoIdentity: the call's _meta does not say who made it.
 	refusedNoIdentity = ". Caller identity missing. Do not retry. The user was warned."
-	// refusedUnconfirmed: nothing the session's stream said places the
-	// call yet.
-	refusedUnconfirmed = ". Caller unconfirmed. Main assistant, retry this call. Subagents, report back instead."
 	// refusedNotMain is the whole refusal of a subagent's or a child's
 	// call.
 	refusedNotMain = "Subagents cannot post or end quietly. Report your findings to the main assistant."
@@ -70,13 +67,13 @@ func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, cal
 	if err != nil {
 		return err
 	}
-	result, err := t.app.triageRouter().PublishPost(caller.ThreadID, caller.Session, triage.Post{
-		Caller: who, Text: call.Text, Attention: postAttention(call, time.Now().UnixMilli()),
+	result, err := t.app.triageRouter().PublishPost(ctx, caller.ThreadID, caller.Session, triage.Post{
+		Caller: who, Text: call.Text, Attention: postAttention(call),
 	})
 	if err != nil {
 		return err
 	}
-	if err := postRefusal(result.Refusal, postNothing); err != nil {
+	if err := postRefusal(ctx, caller.ThreadID, result.Refusal, postNothing); err != nil {
 		return err
 	}
 	t.app.sayPostFlag(caller.ThreadID, result)
@@ -105,14 +102,16 @@ func (t threadToolsApp) EndTurnQuiet(ctx context.Context, caller threadtools.Cal
 	if err != nil {
 		return err
 	}
-	return postRefusal(t.app.triageRouter().EndTurnQuiet(caller.ThreadID, caller.Session, who), quietNothing)
+	return postRefusal(ctx, caller.ThreadID, t.app.triageRouter().EndTurnQuiet(ctx, caller.ThreadID, caller.Session, who), quietNothing)
 }
 
 // postsCaller is who made caller's call, as its session's provider reads
 // the call's _meta, once the provider events queued before the call are
-// handled: the router's record of the session's stream then holds what
-// preceded the call. A call whose context ended by then is refused.
-// nothing opens the refusal of a call whose _meta does not say.
+// handled. That drain opens the turn the call ran in when its start is
+// still queued: the router answers a call with no open turn at once,
+// since a turn may never open, and waits only to place a call inside an
+// open turn. A call whose context ended by then is refused. nothing opens
+// the refusal of a call whose _meta does not say.
 func (t threadToolsApp) postsCaller(ctx context.Context, caller threadtools.Caller, nothing string) (provider.ToolCaller, error) {
 	live, ok := t.app.sessionManager().get(caller.ThreadID)
 	if !ok || live.Token != caller.Session || live.ToolCaller == nil {
@@ -138,30 +137,32 @@ func (t threadToolsApp) postsCaller(ctx context.Context, caller threadtools.Call
 	return who, nil
 }
 
-// postRefusal is the public refusal of refusal; nil when the call was taken.
-func postRefusal(refusal triage.PostRefusal, nothing string) error {
+// postRefusal is the public refusal of refusal; nil when the call was
+// taken. A call abandoned while it waited (ctx ended) gets ctx's error.
+func postRefusal(ctx context.Context, threadID string, refusal triage.PostRefusal, nothing string) error {
 	switch refusal {
 	case triage.PostTaken:
 		return nil
 	case triage.PostNotMain:
 		return errorsx.Public(postRefusedCode, refusedNotMain, nil)
-	case triage.PostUnconfirmed:
-		return errorsx.Public(postRefusedCode, nothing+refusedUnconfirmed, nil)
+	case triage.PostAbandoned:
+		return fmt.Errorf("posts: %s's call was abandoned: %w", threadID, context.Cause(ctx))
 	case triage.PostNoTurn:
 	}
 	return noTurnRefusal(nothing)
 }
 
 // postAttention is what call's needs does to the thread's flag: raise it
-// with the post's first line as its reason, lower it, or nothing.
-func postAttention(call threadtools.PostCall, at int64) store.PostAttention {
+// with the post's first line as its reason, lower it, or nothing. The
+// router stamps a raise's time when it writes the post.
+func postAttention(call threadtools.PostCall) store.PostAttention {
 	switch call.Needs {
 	case "":
 		return store.PostAttention{}
 	case threadtools.AttentionNone:
 		return store.PostAttention{Lower: true}
 	}
-	return store.PostAttention{Kind: call.Needs, Reason: postReason(call.Text), At: at}
+	return store.PostAttention{Kind: call.Needs, Reason: postReason(call.Text)}
 }
 
 // postReason is a post's first line that has text, as one plain line of at

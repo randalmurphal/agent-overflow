@@ -1522,7 +1522,7 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 // queued message is steered into the running provider turn, which sends no
 // turn/started of its own, so the echo is the frame that names the turn
 // this opens; a posts turn records it, as a turn start does
-// (enterPostsTurnLocked), and a call naming that turn is placed by it.
+// (enterPostsTurnLocked), so a call naming another turn is refused.
 func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken, providerTurn string, reopen bool) {
 	r.mu.Lock()
 	if r.frameRefusalLocked(provider.ProviderEvent{ThreadID: threadID, SessionToken: sessionToken}) != "" {
@@ -1761,6 +1761,7 @@ func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToke
 	if pt := st.postsTurns[turnIndex]; pt != nil {
 		pt.outputToolUses = nil
 	}
+	r.wakePostsCallersLocked()
 	stop, owed = st.settleWaitingStopLocked(turnIndex, cut, soft)
 	return settlementClaimed, stop, owed
 }
@@ -1992,6 +1993,9 @@ func (r *Router) clearOpenTurn(threadID string, agentScopes map[string]bool) {
 	}
 	st.openTurn = 0
 	st.openTurnSet = false
+	// A fatal error that leaves its result to come closes the turn here
+	// without claiming its settlement.
+	r.wakePostsCallersLocked()
 	bgWakeNotify := r.promoteMidTurnBackgroundCompletionsLocked(threadID, st)
 	// openAPIRetryRows tracks "thread has a running api_retry row that
 	// still needs flipping". By turn-end the row was either flipped
@@ -2655,6 +2659,7 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	identity.closing = false
 	identity.stopped = false
 	identity.sessionToken = sessionToken
+	r.wakePostsCallersLocked()
 	identity.epoch++
 	// This is NOT the cleanup sweep: a start that replaces a live session
 	// reaches here without CleanupThread, so the thread's state entry can be fully

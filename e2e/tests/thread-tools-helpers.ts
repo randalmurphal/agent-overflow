@@ -386,6 +386,22 @@ export async function awaitToolAnswer<T = Record<string, unknown>>(
 }
 
 /**
+ * Await the answer to a posts session's next `thread_post` (or
+ * `thread_quiet`) from the mock in `cwd` (any, when omitted), and fail with
+ * the refusal's text unless it was taken. A refused post otherwise shows only later, as the
+ * "ended without posting" problem flag, so a spec that relies on a post
+ * checks it here.
+ */
+export async function expectOutputTaken(
+  harness: HarnessApp,
+  filter: { cwd?: string; tool?: 'thread_post' | 'thread_quiet'; timeoutMs?: number } = {},
+): Promise<void> {
+  const tool = filter.tool ?? 'thread_post';
+  const answer = await awaitToolAnswer(harness, { tool, cwd: filter.cwd, timeoutMs: filter.timeoutMs ?? 60_000 });
+  if (answer.isError) throw new Error(`${tool} in ${filter.cwd ?? 'a posts session'} was refused: ${answer.text}`);
+}
+
+/**
  * What a posts turn that ends with neither a post nor a quiet end is told,
  * once, through its provider's Stop hook (postsReminder in
  * internal/app/app_posts_hooks.go).

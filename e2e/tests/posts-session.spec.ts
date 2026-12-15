@@ -21,6 +21,7 @@ import {
   advanceGate,
   awaitGate,
   awaitToolAnswer,
+  expectOutputTaken,
   isStopHookRun,
   setScenario,
   threadToolsScenario,
@@ -83,10 +84,7 @@ for (const provider of ['claude', 'codex'] as const) {
     const sends = (kind: string) => (data: NotificationSend) => !data.retract && data.kind === kind && data.target.threadId === agent;
     const count = (predicate: (data: NotificationSend) => boolean) => harness.countEvents<NotificationSend>('notification:send', predicate);
     const runs = (decision: 'block' | 'allow') => harness.countEvents<HarnessMockEventData>('harness:mock', isStopHookRun(home, decision));
-    const posted = async () => {
-      const answer = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: 60_000 });
-      expect(answer.isError, answer.text).toBe(false);
-    };
+    const posted = () => expectOutputTaken(harness, { cwd: home });
     // Each turn's settlement, by turn index; a turn settles once.
     type TurnCompleted = { threadId?: string; turnIndex?: number; quiet?: boolean };
     const settlements = harness.watchEvents<TurnCompleted>('provider:turn_completed', (data) => data.threadId === agent);
@@ -198,6 +196,7 @@ for (const provider of ['claude', 'codex'] as const) {
     // would arrive before a later turn's, which is the barrier.
     await settlements.expectExactlyThrough(7, async () => {
       await harness.send(agent, 'anything else?');
+      await expectOutputTaken(harness, { cwd: home, tool: 'thread_quiet' });
       await settled((data) => data.quiet === true);
     }, 'settlements of the seven turns');
     expect(new Set(settledTurns).size).toBe(7);
@@ -257,8 +256,7 @@ test('claude: a message drained inside the reminded continuation splits the turn
     return live.flushedItems?.length ?? 0;
   }, { message: 'the message never reached the running session' }).toBe(1);
   await advanceGate(harness, parked.mockId, 'continuing');
-  const answer = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: 60_000 });
-  expect(answer.isError, answer.text).toBe(false);
+  await expectOutputTaken(harness, { cwd: home });
 
   // The drained message's row lands in the reminded turn, after its post,
   // and its delivery split that turn rather than opening one of its own.

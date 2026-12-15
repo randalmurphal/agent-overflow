@@ -474,6 +474,23 @@ Every `ThreadItem` subtype has its own shape
 | `collabAgentToolCall` | `collab_agent` | Subagent spawn/wait/control. |
 | `error` | `error` | Runtime error row. |
 
+### `mcpToolCall` and its MCP request's `_meta`
+
+An MCP `tools/call` that Codex sends names its `mcpToolCall` item in
+`params._meta.callId`, beside `threadId` and `x-codex-turn-metadata`
+(`turn_id`, and `parent_thread_id` on a spawned child's call;
+`internal/provider/wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson`).
+In Codex source (`main` at `34eea345e066522630127a1fa7ce9e2fa549871e`),
+`handle_mcp_tool_call` in `codex-rs/core/src/mcp_tool_call.rs` takes one
+`call_id`: `build_mcp_tool_call_request_meta` writes it as `callId`, and
+`notify_mcp_tool_call_started` builds the item with `id: call_id` before
+the request is sent. The app server passes the id through unchanged
+(`codex-rs/app-server-protocol/src/protocol/v2/item.rs`). A call made from
+code mode's `exec` gets a fresh `exec-<uuid>` id
+(`codex-rs/core/src/tools/code_mode/delegate.rs`), still one value for both.
+`codex.MCPToolCaller` reads `callId` as the call's tool call; a call
+without it does not name its caller.
+
 ### `imageGeneration`: the picture is a top-level row
 
 `imageGeneration` (also spelled `image_generation`) is not in the table

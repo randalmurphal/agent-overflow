@@ -102,6 +102,14 @@ type Router struct {
 	// postsPublished is broadcast on mu whenever a post admitted into a
 	// posts turn is written or has failed (PublishPost).
 	postsPublished *sync.Cond
+	// postsCallerPlaced is broadcast on mu whenever something an output
+	// call waiting to be placed depends on changes
+	// (wakePostsCallersLocked).
+	postsCallerPlaced *sync.Cond
+	// postsCallerWaitHook is a test-only hook (same-package tests set it
+	// under mu) called, holding mu, each time an output call is about to
+	// wait for the stream to place it. Nil in production.
+	postsCallerWaitHook func(threadID string)
 	// delays holds the router's debounce and throttle intervals, the
 	// production values from NewRouter. A same-package test lengthens
 	// one so its timer cannot fire inside a window that asserts what a
@@ -414,6 +422,7 @@ func NewRouter(cfg RouterConfig) *Router {
 		},
 	}
 	r.postsPublished = sync.NewCond(&r.mu)
+	r.postsCallerPlaced = sync.NewCond(&r.mu)
 	if r.announcer == nil {
 		r.announcer = NewThreadAnnouncer(
 			func(threadID string) (store.Thread, error) { return r.store.GetThread(threadID) },
@@ -472,6 +481,16 @@ func (r *Router) SetTurnRowWrittenGate(gate func(threadID string)) {
 func (r *Router) SetTurnSettleGate(gate func(threadID string)) {
 	r.mu.Lock()
 	r.turnSettleGate = gate
+	r.mu.Unlock()
+}
+
+// SetPostsCallerWaitHook installs a test-only hook that an output call
+// (PublishPost, EndTurnQuiet) calls, holding r.mu, each time it is about
+// to wait for the stream to place it. A test makes the call, waits for
+// the hook, and only then delivers the frame. Nil in production.
+func (r *Router) SetPostsCallerWaitHook(hook func(threadID string)) {
+	r.mu.Lock()
+	r.postsCallerWaitHook = hook
 	r.mu.Unlock()
 }
 
@@ -787,8 +806,19 @@ func (r *Router) settleStreamingBeforeTimelineBoundary(evt provider.ProviderEven
 	}
 }
 
+// handleToolStart handles a tool start, then places the output call it
+// names, by whichever path the start left: on the path that writes the
+// call's tool row, a post that answers the call sorts below that row, and
+// a start that failed before or at the write does not leave the call
+// waiting for a row that will not come. A meta-update-only start names no
+// output tool, so it places nothing.
 func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
+	err := r.writeToolStart(evt)
 	r.notePostsToolUse(evt)
+	return err
+}
+
+func (r *Router) writeToolStart(evt provider.ProviderEvent) error {
 	if isToolStartMetaUpdateOnly(evt.Meta) {
 		_, err := r.persistToolCallLaunch(evt)
 		return err
