@@ -124,14 +124,20 @@ func (s *Store) CreateThreadTransfer(request ThreadTransfer) (_ ThreadTransfer, 
 	if request.Direction == "outgoing" && accessErr == nil {
 		// A conversation whose delete has begun is gone to a transfer too:
 		// with no transfer in the way, a row owned_threads leaves out is one
-		// being deleted.
+		// being deleted. A conversation bound to a dedicated account stays
+		// here with its account.
 		var gone bool
+		var accountID string
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM threads WHERE id = ?1)
-		    AND NOT EXISTS(SELECT 1 FROM owned_threads WHERE id = ?1)`, request.ThreadID).Scan(&gone); err != nil {
+		    AND NOT EXISTS(SELECT 1 FROM owned_threads WHERE id = ?1),
+		    COALESCE((SELECT account_id FROM threads WHERE id = ?1), '')`, request.ThreadID).Scan(&gone, &accountID); err != nil {
 			return ThreadTransfer{}, err
 		}
 		if gone {
 			return ThreadTransfer{}, fmt.Errorf("transfer: conversation %s: %w", request.ThreadID, sql.ErrNoRows)
+		}
+		if accountID != "" {
+			return ThreadTransfer{}, ErrThreadAccountStaysHere
 		}
 		// A delete's claim fences it as well: the delete verifies no
 		// transfer is under way before it commits.

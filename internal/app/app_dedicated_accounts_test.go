@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/attachment"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
@@ -29,7 +28,7 @@ import (
 // dedicated home: dedicatedAccountsOn, the one place "off" lives, is
 // assigned nowhere in the package's production code, so it keeps its zero
 // value outside tests; dedicatedAccounts is its only reader, and the
-// account read the resolver and transfers use, the bind and the removal are
+// account read the resolver uses, the bind and the removal are
 // dedicatedAccounts' only callers.
 func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 	t.Parallel()
@@ -288,77 +287,6 @@ func TestTheBootSettlesRemovedDedicatedHomes(t *testing.T) {
 		if got := statErr == nil; got != want {
 			t.Errorf("%s dedicated home exists = %t, want %t (%v)", providerName, got, want, statErr)
 		}
-	}
-}
-
-// With dedicated accounts on, a copy to a new destination installs into the
-// canonical home, and a returning target keeps its own binding: the plan
-// records it, its home is the account's, and activation refuses it once the
-// binding changed. An account removed after the plan keeps its home while
-// the target names it, so the move still lands there, and a session on the
-// thread is refused with the reason.
-func TestATransferTargetRunsOnItsLocalAccount(t *testing.T) {
-	t.Parallel()
-	rig := newDedicatedRig(t)
-	app := rig.app
-	app.dedicatedAccountsOn = true
-	attachments, err := attachment.NewStore(attachment.Config{RootDir: filepath.Join(t.TempDir(), "attachments")}, app.store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	app.attachments = attachments
-
-	fresh := testThread("fresh-copy")
-	if choice, err := app.transferAccountChoice(fresh); err != nil || choice != "" {
-		t.Fatalf("account of a new target = %q, %v; want the pool", choice, err)
-	}
-	roots, err := app.transferInstallRoots(fresh, "")
-	if err != nil {
-		t.Fatalf("install roots of a new target: %v", err)
-	}
-	canonical := rig.canonical(t)
-	if want := mustPath(t)(canonical.CodexDir()); roots["codex"] != want {
-		t.Fatalf("codex root of a new target = %q, want the canonical %q", roots["codex"], want)
-	}
-
-	returning := testThread("returning")
-	rig.thread(t, returning.ID, "codex")
-	if err := app.bindThreadAccount(t.Context(), returning.ID, rig.codexID); err != nil {
-		t.Fatal(err)
-	}
-	choice, err := app.transferAccountChoice(returning)
-	if err != nil || choice != rig.codexID {
-		t.Fatalf("account of a returning bound target = %q, %v; want %s", choice, err, rig.codexID)
-	}
-	roots, err = app.transferInstallRoots(returning, choice)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want, _ := rig.credentials.DedicatedHomeDir("codex", rig.codexID); roots["codex"] != want {
-		t.Fatalf("codex root of a returning bound target = %q, want its account's home %q", roots["codex"], want)
-	}
-	if err := app.checkTransferAccount(transferInstallPlan{Thread: returning, AccountID: choice}); err != nil {
-		t.Fatalf("activating on the account it was prepared on: %v", err)
-	}
-	if err := app.checkTransferAccount(transferInstallPlan{Thread: returning}); err == nil {
-		t.Fatal("activation took a target whose account changed since its plan")
-	}
-	named := func() (bool, error) { return app.store.AccountNamedByThreads(rig.codexID) }
-	if _, err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", rig.codexID, provideraccountapp.DedicatedRemovalPorts{Named: named, EndSessions: noDedicatedSessions}); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.checkTransferAccount(transferInstallPlan{Thread: returning, AccountID: choice}); err != nil {
-		t.Fatalf("activating after the account was removed: %v", err)
-	}
-	roots, err = app.transferInstallRoots(returning, choice)
-	if err != nil {
-		t.Fatalf("install roots after the account was removed: %v", err)
-	}
-	if want, _ := rig.credentials.DedicatedHomeDir("codex", rig.codexID); roots["codex"] != want {
-		t.Fatalf("codex root after the account was removed = %q, want its retained home %q", roots["codex"], want)
-	}
-	if err := app.startSession(t.Context(), returning.ID); err == nil || !strings.Contains(err.Error(), "which was removed") {
-		t.Fatalf("a session start on a thread of a removed account = %v, want the refusal", err)
 	}
 }
 

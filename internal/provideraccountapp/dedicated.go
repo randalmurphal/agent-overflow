@@ -139,25 +139,6 @@ func (m *Manager) DedicatedHome(providerName, accountID string) (provider.Home, 
 	return m.dedicatedHome(providerName, accountID)
 }
 
-// RetainedDedicatedHome is the home of providerName's dedicated account
-// accountID, removed or not, for writing a thread's history only: a transfer
-// that installs a returning thread whose account was removed after its plan
-// was made. A removed account's home stays while a thread names it, and the
-// thread being installed does. Nothing starts a session in it: DedicatedHome
-// refuses a removed account.
-func (m *Manager) RetainedDedicatedHome(providerName, accountID string) (provider.Home, error) {
-	if !provider.CapabilitiesForProvider(providerName).DedicatedAccounts {
-		return provider.Home{}, fmt.Errorf("%s: %w", providerName, provideraccounts.ErrNoDedicatedAccounts)
-	}
-	if !m.available() {
-		return provider.Home{}, errors.New("provider account storage is unavailable")
-	}
-	if _, ok := m.store.Dedicated(providerName, accountID); !ok {
-		return provider.Home{}, fmt.Errorf("%s dedicated account %s: %w", providerName, accountID, ErrDedicatedAccountMissing)
-	}
-	return m.credentials.DedicatedHome(providerName, accountID)
-}
-
 // BindThreadAccount runs bind, the caller's write of a thread's binding to
 // providerName's dedicated account accountID, or of its return to the pool
 // when accountID is empty, under the dedicated lock. A dedicated account is

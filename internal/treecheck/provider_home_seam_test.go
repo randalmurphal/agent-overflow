@@ -65,7 +65,7 @@ const (
 
 // dedicatedHomeMethods are the account manager's methods that resolve the
 // home of a dedicated account.
-var dedicatedHomeMethods = map[string]bool{"DedicatedHome": true, "UseDedicatedHome": true, "RetainedDedicatedHome": true}
+var dedicatedHomeMethods = map[string]bool{"DedicatedHome": true, "UseDedicatedHome": true}
 
 // dedicatedHomeOwners are the packages that own a dedicated account's home.
 var dedicatedHomeOwners = []string{"internal/provideraccountapp/", "internal/provideraccounts/"}
@@ -150,7 +150,6 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/app/app_provider_home.go", "App.threadHomeFor", homeKindCanonicalHome}:               {1, "the seam: a thread's home is the main home unless it is bound to a dedicated account"},
 	{"internal/app/app_dedicated_accounts.go", "App.dedicatedThreadHome", homeKindDedicatedHome}:    {1, "the seam: a bound thread's home for work that runs no provider on its login"},
 	{"internal/app/app_dedicated_accounts.go", "App.useThreadAccount", homeKindDedicatedHome}:       {1, "the seam: a bound thread's home with its account held, for a session start"},
-	{"internal/app/app_dedicated_accounts.go", "App.transferHistoryHome", homeKindDedicatedHome}:    {1, "the seam: a removed account's retained home, for a transfer's history only"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
 	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +
@@ -550,8 +549,8 @@ func TestProviderHomeRefs(t *testing.T) {
 			`package app; const dir = ".claude-plugin"`,
 			nil},
 		{"the account manager's dedicated homes", "internal/app/a.go",
-			`package app; type App struct{ m M }; func (a *App) f() { a.m.DedicatedHome("codex", "x"); a.m.UseDedicatedHome("codex", "x"); g := a.m.RetainedDedicatedHome; _ = g }`,
-			[]string{"App.f|dedicated home", "App.f|dedicated home", "App.f|dedicated home"}},
+			`package app; type App struct{ m M }; func (a *App) f() { a.m.DedicatedHome("codex", "x"); g := a.m.UseDedicatedHome; _ = g }`,
+			[]string{"App.f|dedicated home", "App.f|dedicated home"}},
 		{"a dedicated home inside the account packages", "internal/provideraccountapp/a.go",
 			`package provideraccountapp; func (m *Manager) f() { m.credentials.DedicatedHome("codex", "x") }`,
 			nil},
