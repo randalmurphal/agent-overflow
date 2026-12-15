@@ -843,11 +843,12 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	// evt.ItemID and trip the UNIQUE id constraint. The launch row is
 	// carried to them rather than read again.
 	launch, err := r.persistToolCallLaunch(evt)
+	// An output call is placed once its row's write was tried: a post
+	// that answers it sorts below a written row, and a failed write does
+	// not leave the call waiting for a row that will not come.
+	r.notePostsToolUse(evt)
 	if err != nil {
 		return err
-	}
-	if launch.found {
-		r.notePostsToolUse(evt)
 	}
 	// Completed history is immutable: a duplicate EventToolStart for an
 	// already-settled row must not overwrite its file-change diff payload,

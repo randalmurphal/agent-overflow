@@ -89,10 +89,11 @@ func (r *Router) notePostsRoot(evt provider.ProviderEvent, conversation string) 
 	}
 }
 
-// notePostsToolUse records the output tool row evt, a tool start, just
-// wrote in the open posts turn, and whether the main agent made the call:
-// a row with no parent is the main agent's. Called after the row's insert,
-// so a call it places is answered below its own tool row.
+// notePostsToolUse records the output tool row evt, a tool start, wrote
+// or tried to write in the open posts turn, by the id the write used, and
+// whether the main agent made the call: a row with no parent is the main
+// agent's. Called after the row's write, so a call it places is answered
+// below its own tool row.
 func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if !bytes.Contains(evt.Meta, []byte(threadtools.MCPServerName)) {
 		return
@@ -106,7 +107,7 @@ func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if json.Unmarshal(evt.Meta, &meta) != nil || meta.MCP.Server != threadtools.MCPServerName || !threadtools.IsPostsTool(meta.MCP.Tool) {
 		return
 	}
-	id := strings.TrimSpace(evt.ItemID)
+	id := eventItemID(evt)
 	if id == "" {
 		return
 	}

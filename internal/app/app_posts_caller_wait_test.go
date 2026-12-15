@@ -114,23 +114,6 @@ func postsCallerWaits(app *App) <-chan string {
 	return waits
 }
 
-// A post whose frame is still in the pipe waits for it, the event queue
-// handles the frame meanwhile, and the post is then written.
-func TestAPostWaitsForTheFrameStillInThePipe(t *testing.T) {
-	t.Parallel()
-	app, _, _ := newMCPTestApp(t)
-	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
-	thread, token, endpoint := postsToolsThread(t, app)
-	waits := postsCallerWaits(app)
-	answered := postInBackground(t, endpoint, "toolu_in_pipe")
-	awaitWaiting(t, waits, thread.ID, 1, answered)
-	deliverFrame(t, app, outputCallFrame(thread.ID, token, "toolu_in_pipe"))
-	awaitPosted(t, "the post", answered)
-	if n := len(postsOf(t, app, thread.ID)); n != 1 {
-		t.Fatalf("posts %d, want 1", n)
-	}
-}
-
 // Two calls of one session wait at once, and each is answered by its own
 // frame, in the order the frames arrive.
 func TestTwoCallsOfOneSessionWaitAtOnce(t *testing.T) {
@@ -268,6 +251,9 @@ func TestAPostThatArrivesFirstIsWrittenBelowItsToolRow(t *testing.T) {
 			}
 			if row == nil || post == nil {
 				t.Fatalf("tool row %v, post %v; want both", row, post)
+			}
+			if n := len(postsOf(t, app, thread.ID)); n != 1 {
+				t.Fatalf("posts %d, want 1", n)
 			}
 			if post.TurnIndex != row.TurnIndex || post.ItemIndex <= row.ItemIndex {
 				t.Fatalf("post at %d/%d, its tool row at %d/%d; want the post below the row", post.TurnIndex, post.ItemIndex, row.TurnIndex, row.ItemIndex)

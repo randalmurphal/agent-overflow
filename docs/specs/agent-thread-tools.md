@@ -1041,8 +1041,8 @@ taken and answered the same, and a post after it makes the turn the
 person's to read, so the turn is not quiet. Each is taken only from the session's main
 agent, as the call's `_meta` and the session's own stream say, and only
 while the turn is open. A Claude or Codex call names its own tool call,
-and is taken once the stream has written that tool row, so its post
-shows below the call; the frame that writes the row says whether the
+and is taken once the app has handled the frame that writes that tool
+row, so its post shows below the call; the frame that writes the row says whether the
 main agent made it. An agy call names no tool call, so its post can be
 written before its own tool row. A call can reach the app before the
 stream frame that places it; it waits for that frame, and is refused if

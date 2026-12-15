@@ -61,8 +61,8 @@ type PostResult struct {
 // or quietly, with its index, or why it may not.
 //
 // The call reaches the app on another channel than the frame that places
-// it (a Claude tool_use, a Codex turn start, an init), so it can arrive
-// first. A call the stream has not placed waits in the turn open when it
+// it (the frame that writes its tool row; for an agy call, the init), so it
+// can arrive first. A call the stream has not placed waits in the turn open when it
 // arrived, in r.postsCallerPlaced.Wait, which releases r.mu while it
 // sleeps: the waiter holds nothing that handling a frame, settling or
 // stopping a turn, or another call needs. What wakes it
@@ -83,8 +83,9 @@ type PostResult struct {
 // turn keeps its posts turn; a queued echo with no turn open and a
 // soft-closed turn's reopen find none open; cleanup claims an open turn's
 // settlement (synthesizeTruncatedTurnComplete) before it marks the session
-// stopped; and ForgetCutHistory runs only for a revert, which is refused
-// while a turn is in progress.
+// stopped. ForgetCutHistory, which deletes posts turns, wakes the calls
+// waiting in them: a turn can start between a revert's idle check and its
+// cut.
 func (r *Router) admitPostsOutputLocked(ctx context.Context, threadID, sessionToken string, caller provider.ToolCaller) (*postsTurn, int, PostRefusal) {
 	if r.frameRetiredLocked(threadID, sessionToken) {
 		return nil, 0, PostNoTurn

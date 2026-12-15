@@ -71,12 +71,16 @@ func TestAnOutputCallWaitsForTheFrameThatPlacesIt(t *testing.T) {
 			if got := <-answer; got != tc.want {
 				t.Fatalf("answer %d, want %d", got, tc.want)
 			}
+			taken := tc.want == PostTaken
 			wantPosts := 0
-			if tc.post && tc.want == PostTaken {
+			if tc.post && taken {
 				wantPosts = 1
 			}
 			if n := len(postRows(t, st)); n != wantPosts {
 				t.Fatalf("posts %d, want %d", n, wantPosts)
+			}
+			if quiet := postsTurnState(r, 0).quiet; quiet != (!tc.post && taken) {
+				t.Fatalf("quiet %v, want %v", quiet, !tc.post && taken)
 			}
 		})
 	}
@@ -84,7 +88,8 @@ func TestAnOutputCallWaitsForTheFrameThatPlacesIt(t *testing.T) {
 
 // A waiting call ends refused, writing nothing, when what it waits in
 // ends first: the turn settles, soft-closes or fails (its result still to
-// come or not), the session is replaced or stopped, or the caller leaves.
+// come or not), another turn starts, a cut forgets its posts turn, the
+// session is replaced or stopped, or the caller leaves.
 // The log names the call its stream never placed.
 func TestAWaitingOutputCallEndsWithItsTurnSessionOrCaller(t *testing.T) {
 	for _, tc := range []struct {
@@ -126,6 +131,7 @@ func TestAWaitingOutputCallEndsWithItsTurnSessionOrCaller(t *testing.T) {
 			}
 		}, PostNoTurn},
 		{"a new turn started", func(t *testing.T, r *Router, _ context.CancelFunc) { startTurnOf(t, r, "t1", "s", 1) }, PostNoTurn},
+		{"posts turn forgotten by a cut", func(_ *testing.T, r *Router, _ context.CancelFunc) { r.ForgetCutHistory("t1", 0) }, PostNoTurn},
 		{"session replaced", func(_ *testing.T, r *Router, _ context.CancelFunc) { r.MarkThreadActive("t1", "s2") }, PostNoTurn},
 		{"session stopped", func(_ *testing.T, r *Router, _ context.CancelFunc) { r.CleanupThread("t1") }, PostNoTurn},
 		{"caller left", func(_ *testing.T, _ *Router, cancel context.CancelFunc) { cancel() }, PostAbandoned},
@@ -255,8 +261,9 @@ func TestAWaitingPostsFlagIsTimedAtItsWrite(t *testing.T) {
 	}
 }
 
-// A Codex or agy call that reaches the router before the init that names
-// the session's conversation waits for that init.
+// An agy call, which names only its conversation, that reaches the router
+// before the init that names the session's conversation waits for that
+// init.
 func TestACallWaitsForTheInitThatNamesItsConversation(t *testing.T) {
 	r, _, _ := postsDeferralThread(t, "s", true)
 	waits := waitingCalls(r)

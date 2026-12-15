@@ -1,13 +1,16 @@
 package triage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // initWithRoot is a session's top-level init naming root as its own
@@ -484,21 +487,76 @@ func TestACodexPostsTurnKeepsItsProviderTurnOnEveryOpening(t *testing.T) {
 	})
 }
 
-// A call is placed only by a tool row the store wrote: a frame whose row
-// the store fails to write places nothing.
-func TestAToolRowTheStoreFailedToWritePlacesNoCall(t *testing.T) {
-	r, st, _ := newTestRouter(t)
+// A call is placed only after its tool row's write: when the row's own
+// upsert goes out, which follows the write, the call is not placed yet.
+func TestAnOutputCallIsPlacedAfterItsRowIsWritten(t *testing.T) {
+	st := storetest.Clone(t)
 	createTestThread(t, st, "t1")
+	var (
+		r          *Router
+		atRow      callerVerdict
+		rowWentOut bool
+	)
+	r = NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) {
+		data, err := json.Marshal(evt.Data())
+		if err == nil && !rowWentOut && bytes.Contains(data, []byte(`"toolu_order"`)) {
+			rowWentOut = true
+			atRow = toolUseVerdict(r, "t1", "toolu_order")
+		}
+	}})
+	holdWireRefresh(r)
 	r.MarkThreadActive("t1", "posts")
 	r.AdmitPostsSession("t1", "posts")
 	startTurnOf(t, r, "t1", "posts", 0)
-	if err := st.Close(); err != nil {
+	if err := r.Handle(outputToolStart("t1", "posts", "toolu_order", "thread_post", "")); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Handle(outputToolStart("t1", "posts", "toolu_lost", "thread_post", "")); err == nil {
-		t.Fatal("a closed store wrote the tool row")
+	if !rowWentOut || atRow != callerUnconfirmed {
+		t.Fatalf("verdict when the row went out %d (went out %v), want unconfirmed", atRow, rowWentOut)
 	}
-	if got := toolUseVerdict(r, "t1", "toolu_lost"); got != callerUnconfirmed {
-		t.Fatalf("verdict %d, want unconfirmed: no row was written", got)
+	if got := toolUseVerdict(r, "t1", "toolu_order"); got != callerMain {
+		t.Fatalf("verdict after the frame %d, want the main agent's", got)
+	}
+}
+
+// A frame whose row the store fails to write still places its call, so
+// the call does not wait for a row that will not come: a quiet end is
+// taken, and a post returns the store's error from its own write.
+func TestAFailedToolRowWriteStillPlacesItsCall(t *testing.T) {
+	for _, post := range []bool{false, true} {
+		r, st, _ := postsDeferralThread(t, "s", true)
+		waits := waitingCalls(r)
+		answer := outputCall(t.Context(), r, "s", provider.ToolCaller{ToolUse: "toolu_lost"}, post)
+		<-waits
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Handle(outputToolStart("t1", "s", "toolu_lost", "thread_post", "")); err == nil {
+			t.Fatal("a closed store wrote the tool row")
+		}
+		want := PostTaken
+		if post {
+			want = PostRefusal(255) // outputCall's mark for PublishPost's error
+		}
+		if got := <-answer; got != want {
+			t.Fatalf("post %v: answer %d, want %d", post, got, want)
+		}
+	}
+}
+
+// A tool start that names its item only in its metadata writes its row
+// under that id, and the call is placed by the same id.
+func TestACallIsPlacedByTheIDItsRowWasWrittenUnder(t *testing.T) {
+	r, st, _ := postsDeferralThread(t, "s", true)
+	evt := outputToolStart("t1", "s", "", "thread_post", "")
+	evt.Meta = json.RawMessage(`{"itemId":"toolu_meta","toolName":"MCP/thread_post","input":{},"mcp":{"server":"ao-thread-tools","tool":"thread_post"}}`)
+	if err := r.Handle(evt); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := st.GetThreadItem("t1", "toolu_meta"); err != nil || !found {
+		t.Fatalf("row toolu_meta found %v, %v", found, err)
+	}
+	if got := toolUseVerdict(r, "t1", "toolu_meta"); got != callerMain {
+		t.Fatalf("verdict %d, want the main agent's", got)
 	}
 }

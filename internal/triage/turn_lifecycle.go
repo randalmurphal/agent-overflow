@@ -1522,7 +1522,7 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 // queued message is steered into the running provider turn, which sends no
 // turn/started of its own, so the echo is the frame that names the turn
 // this opens; a posts turn records it, as a turn start does
-// (enterPostsTurnLocked), and a call naming that turn is placed by it.
+// (enterPostsTurnLocked), so a call naming another turn is refused.
 func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken, providerTurn string, reopen bool) {
 	r.mu.Lock()
 	if r.frameRefusalLocked(provider.ProviderEvent{ThreadID: threadID, SessionToken: sessionToken}) != "" {
