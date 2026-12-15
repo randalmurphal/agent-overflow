@@ -543,7 +543,7 @@
   <div
     class={[
       'relative min-w-0',
-      trailing ? 'col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
+      trailing ? 'col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:mr-0 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
       shellPrefix && 'font-mono',
     ]}
     data-shell-input={shellPrefix ? '' : undefined}

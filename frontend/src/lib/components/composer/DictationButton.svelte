@@ -3,7 +3,7 @@
   // trigger chrome; the session owns the recording and the composer owns
   // where the transcript goes.
 
-  import { singleTarget } from './composerActions';
+  import { actionTarget } from './composerActions';
   import Mic from '@lucide/svelte/icons/mic';
   import Square from '@lucide/svelte/icons/square';
   import Icon from '../primitives/Icon.svelte';
@@ -49,7 +49,7 @@
   disabled={busy}
   onkeydown={handleKeydown}
   onclick={() => session.toggle()}
-  class="dictation-button {singleTarget} inline-flex size-8 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default
+  class="dictation-button {actionTarget} compact:ml-1.5 compact:before:-left-1.5 compact:before:right-0 inline-flex size-8 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default
     {recording
       ? 'bg-error text-surface-0 hover:bg-error/85'
       : session.error
