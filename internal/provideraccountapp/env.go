@@ -109,31 +109,43 @@ func (m *Manager) providerLoginEnv(providerName string, pins map[provider.Reserv
 	return probeEnvWith(m.providerCustomEnv(providerName), merged)
 }
 
-// claudeProbeConfig is the ONE constructor for a Claude probe invocation:
-// binary, the pinned probe workdir, and the user's custom environment merged
-// under whatever config-home pin the caller needs. Callers that need a
+// claudeProbeConfig is the ONE constructor for a Claude probe invocation of
+// the canonical home: binary, the pinned probe workdir, and the user's custom
+// environment (claudeProbeConfigIn probes another home). Callers that need a
 // non-default timeout or an OnSnapshot hook set those on the returned value.
 //
 // Constructing ProbeConfig literals at call sites is what let the custom
 // environment reach the session but not the probe — which is precisely the
 // failure this feature must not have, because an ANTHROPIC_BASE_URL that
 // changes which backend answers must change who the probe reports.
-func (m *Manager) claudeProbeConfig(binary string, pins map[provider.ReservedEnv]string) claude.ProbeConfig {
-	return m.claudeProbeConfigWith(binary, m.providerCustomEnv(string(provider.Claude)), pins)
+func (m *Manager) claudeProbeConfig(binary string) claude.ProbeConfig {
+	return m.claudeProbeConfigWith(binary, m.providerCustomEnv(string(provider.Claude)), nil)
+}
+
+// claudeProbeConfigIn is claudeProbeConfig for a probe that runs in home, a
+// home that names its configuration directory (a sign-in's): the launch's
+// retention names it (claude.HomeRetention), and the rotation reader reads
+// its credential.
+func (m *Manager) claudeProbeConfigIn(binary string, home provider.Home) claude.ProbeConfig {
+	return m.claudeProbeConfigWith(binary, m.providerCustomEnv(string(provider.Claude)), &home)
 }
 
 // claudeProbeConfigWith is claudeProbeConfig for a custom environment
-// already read.
-func (m *Manager) claudeProbeConfigWith(binary string, custom map[string]string, pins map[provider.ReservedEnv]string) claude.ProbeConfig {
+// already read, in home, or in the canonical home when home is nil.
+func (m *Manager) claudeProbeConfigWith(binary string, custom map[string]string, home *provider.Home) claude.ProbeConfig {
+	// The canonical period is sent to a probe of another home too, where it
+	// has nothing to keep: one rule for every probe.
+	retention := m.claudeRetention(providerProbeWorkDir())
+	if home != nil && retention != (claude.Retention{}) {
+		retention = claude.HomeRetention(*home, retention.CleanupPeriodDays())
+	}
 	return claude.ProbeConfig{
 		Binary:         binary,
 		WorkDir:        providerProbeWorkDir(),
-		Env:            probeEnvWith(custom, pins),
+		Env:            probeEnvWith(custom, nil),
 		Reaper:         m.deps.Reaper,
-		ReadCredential: m.claudeProbeCredentialReader(pins),
-		// Sent to a probe of an isolated home too, where it has nothing to
-		// keep: one rule for every probe.
-		Retention: m.claudeRetention(providerProbeWorkDir()),
+		ReadCredential: m.claudeProbeCredentialReader(home),
+		Retention:      retention,
 	}
 }
 
@@ -144,11 +156,6 @@ func (m *Manager) claudeRetention(workDir string) claude.Retention {
 		return claude.Retention{}
 	}
 	return m.deps.ClaudeRetention(workDir)
-}
-
-// ClaudeProbeConfig constructs the canonical account probe configuration.
-func (m *Manager) ClaudeProbeConfig(binary string, pins map[provider.ReservedEnv]string) claude.ProbeConfig {
-	return m.claudeProbeConfig(binary, pins)
 }
 
 // ClaudeAccountProbe is a canonical Claude account probe of accountID: the
@@ -166,8 +173,10 @@ func (m *Manager) ClaudeAccountProbe(binary, accountID string) (provider.ProbeCa
 // open until a token rotation it triggered is durable rather than killing the
 // CLI mid-refresh — see claude.ProbeConfig.ReadCredential.
 //
-// It follows the same home the Env pins do, because that is the home whose
-// credential the CLI reads and rotates: an ephemeral probe home's rotation is
+// It follows the login the probe's launch runs on, the canonical one unless
+// home names its directory, because that is the credential the CLI reads
+// and rotates: an ephemeral
+// probe home's rotation is
 // exactly as unrecoverable as the canonical one's, and its slot is the only
 // holder of that chain.
 //
@@ -178,7 +187,7 @@ func (m *Manager) ClaudeAccountProbe(binary, accountID string) (provider.ProbeCa
 // "nothing to rotate". The macOS Keychain reports absence as
 // ErrCredentialMissing, which the probe would otherwise treat as unreadable
 // and hold every CLI open for the full rotation settle window.
-func (m *Manager) claudeProbeCredentialReader(pins map[provider.ReservedEnv]string) func() ([]byte, error) {
+func (m *Manager) claudeProbeCredentialReader(home *provider.Home) func() ([]byte, error) {
 	credentials := m.credentials
 	if credentials == nil {
 		return nil
@@ -186,9 +195,20 @@ func (m *Manager) claudeProbeCredentialReader(pins map[provider.ReservedEnv]stri
 	read := func() (provideraccounts.CredentialSnapshot, error) {
 		return credentials.ReadCredentialSnapshot(string(provider.Claude), "", true)
 	}
-	if home := pins[provider.ClaudeConfigDirEnv]; home != "" {
-		read = func() (provideraccounts.CredentialSnapshot, error) {
-			return credentials.ReadCredentialAtHome(string(provider.Claude), home)
+	if home != nil {
+		// The launch's own answer (claude.HomeRetention): a home that names
+		// its directory runs on that directory's login, any other on the
+		// canonical one.
+		dir, named, err := home.ClaudeLaunchConfigDir()
+		switch {
+		case err != nil:
+			read = func() (provideraccounts.CredentialSnapshot, error) {
+				return provideraccounts.CredentialSnapshot{}, err
+			}
+		case named:
+			read = func() (provideraccounts.CredentialSnapshot, error) {
+				return credentials.ReadCredentialAtHome(string(provider.Claude), dir)
+			}
 		}
 	}
 	return func() ([]byte, error) {

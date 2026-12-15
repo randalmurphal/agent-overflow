@@ -151,7 +151,7 @@ func (m *Manager) probeSelectedClaudeRateLimits(
 	// home", and on macOS a non-default home hashes into a different
 	// Keychain service. Setting it to the default path would send the
 	// rotated credential somewhere Agent Overflow never reads.
-	refreshCfg := m.claudeProbeConfig(m.providerBinaryPath(string(provider.Claude)), nil)
+	refreshCfg := m.claudeProbeConfig(m.providerBinaryPath(string(provider.Claude)))
 	// The server just rejected this bearer, which is what brought us here.
 	// That makes the CLI force a refresh regardless of the stored expiry, so
 	// the probe must hold its process for the rotation even when the bytes on

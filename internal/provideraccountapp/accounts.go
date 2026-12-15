@@ -708,10 +708,11 @@ func describeLoginExpiry(providerName string, credential []byte) string {
 func (m *Manager) probeProviderAccountAtHome(ctx context.Context, providerName, binary, home string) (provider.AccountInfo, error) {
 	switch providerName {
 	case string(provider.Claude):
-		return claude.ProbeAccount(ctx, m.claudeProbeConfig(
-			binary,
-			map[provider.ReservedEnv]string{provider.ClaudeConfigDirEnv: home},
-		))
+		claudeHome, err := provider.DedicatedHome(provider.Claude, home)
+		if err != nil {
+			return provider.AccountInfo{}, err
+		}
+		return claude.ProbeAccount(ctx, m.claudeProbeConfigIn(binary, claudeHome))
 	case string(provider.Codex):
 		return codex.ProbeAccount(ctx, m.codexProbeConfig(
 			binary,

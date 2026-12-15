@@ -45,6 +45,7 @@ func TestEveryGoFile(t *testing.T) {
 		homeFromEnvironmentCheck(),
 		surfacesGateCheck(),
 		keychainSeamCheck(),
+		claudeConfigDirCheck(),
 		gitSpawnCheck(),
 		forksTripwireCheck(reporoot.Dir(t)),
 		providerHomeSeamCheck(),

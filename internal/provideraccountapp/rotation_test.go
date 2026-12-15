@@ -47,7 +47,7 @@ func TestClaudeProbeConfigAlwaysWiresTheRotationReader(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unpinned := manager.claudeProbeConfig("claude", nil)
+	unpinned := manager.claudeProbeConfig("claude")
 	if unpinned.ReadCredential == nil {
 		t.Fatal("an unpinned Claude probe was built with no rotation reader")
 	}
@@ -67,7 +67,7 @@ func TestClaudeProbeConfigAlwaysWiresTheRotationReader(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pinnedHome, ".credentials.json"), pinned, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := manager.claudeProbeConfig("claude", map[provider.ReservedEnv]string{provider.ClaudeConfigDirEnv: pinnedHome})
+	cfg := manager.claudeProbeConfigIn("claude", claudeHomeAt(t, pinnedHome))
 	if cfg.ReadCredential == nil {
 		t.Fatal("a pinned Claude probe was built with no rotation reader")
 	}
@@ -77,6 +77,27 @@ func TestClaudeProbeConfigAlwaysWiresTheRotationReader(t *testing.T) {
 	}
 	if string(data) != string(pinned) {
 		t.Fatalf("pinned reader read %q, want the pinned home's credential", data)
+	}
+
+	// A home that does not name its directory launches on the canonical
+	// login, so its reader watches that one and not the home's files.
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, ".claude", ".credentials.json"), pinned, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unnamed, err := provider.CanonicalHome(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = manager.claudeProbeConfigIn("claude", unnamed).ReadCredential()
+	if err != nil {
+		t.Fatalf("unnamed home's reader: %v", err)
+	}
+	if string(data) != string(canonical) {
+		t.Fatalf("a home that names no directory read %q, want the canonical credential its launch runs on", data)
 	}
 }
 
@@ -94,12 +115,12 @@ func TestClaudeProbeReaderReportsAnAbsentCredentialAsNotExist(t *testing.T) {
 	if err := manager.Attach(accounts, credentials, ""); err != nil {
 		t.Fatal(err)
 	}
-	for name, pins := range map[string]map[provider.ReservedEnv]string{
-		"unpinned": nil,
-		"pinned":   {provider.ClaudeConfigDirEnv: t.TempDir()},
-	} {
-		_, err := manager.claudeProbeConfig("claude", pins).ReadCredential()
-		if !errors.Is(err, fs.ErrNotExist) {
+	readers := map[string]func() ([]byte, error){
+		"unpinned": manager.claudeProbeConfig("claude").ReadCredential,
+		"pinned":   manager.claudeProbeConfigIn("claude", claudeHomeAt(t, t.TempDir())).ReadCredential,
+	}
+	for name, read := range readers {
+		if _, err := read(); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s reader on an absent credential: %v, want fs.ErrNotExist", name, err)
 		}
 	}
@@ -170,4 +191,15 @@ func TestProviderCredentialChainPositionReadsOnlyClaudeOAuth(t *testing.T) {
 			}
 		})
 	}
+}
+
+// claudeHomeAt is the Claude home whose configuration directory is dir, as
+// a sign-in's home is.
+func claudeHomeAt(t *testing.T, dir string) provider.Home {
+	t.Helper()
+	home, err := provider.DedicatedHome(provider.Claude, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
 }

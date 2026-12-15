@@ -18,8 +18,8 @@ type Retention struct {
 	home retentionHome
 	// days is the `cleanupPeriodDays` the process carries, 0 for none.
 	days int
-	// configDir is the isolated config home.
-	configDir string
+	// in is the provider home a HomeRetention launch runs in.
+	in provider.Home
 }
 
 type retentionHome int
@@ -31,9 +31,9 @@ const (
 	// retentionUserHomeNoSweep runs against the user's home and is proven
 	// never to start the sweep.
 	retentionUserHomeNoSweep
-	// retentionIsolatedHome runs in a config home that holds no
-	// transcripts.
-	retentionIsolatedHome
+	// retentionInHome runs in a provider home, and names its configuration
+	// directory when the home says so (provider.Home.ClaudeLaunchConfigDir).
+	retentionInHome
 )
 
 // UserHomeRetention answers for a launch against the user's home that can
@@ -49,10 +49,14 @@ func NoSweepRetention() Retention {
 	return Retention{home: retentionUserHomeNoSweep}
 }
 
-// IsolatedHomeRetention answers for a launch whose config home is configDir,
-// a directory that holds no transcripts (a sign-in). It carries nothing.
-func IsolatedHomeRetention(configDir string) Retention {
-	return Retention{home: retentionIsolatedHome, configDir: configDir}
+// HomeRetention answers for a launch in home, carrying days as
+// UserHomeRetention does. The launch names home's configuration directory
+// as CLAUDE_CONFIG_DIR exactly when home says it does
+// (provider.Home.ClaudeLaunchConfigDir); this is the one way a Claude launch
+// sets that variable. A sign-in's temporary home holds no transcripts and
+// takes 0.
+func HomeRetention(home provider.Home, days int) Retention {
+	return Retention{home: retentionInHome, days: max(days, 0), in: home}
 }
 
 // CleanupPeriodDays is the `cleanupPeriodDays` the launch carries, 0 for
@@ -81,8 +85,13 @@ func NewCommandLine(retention Retention, settings string, args ...string) (Comma
 	if retention.home == retentionUnanswered {
 		return CommandLine{}, errNoRetention
 	}
-	if retention.home == retentionIsolatedHome && strings.TrimSpace(retention.configDir) == "" {
-		return CommandLine{}, errors.New("claude: an isolated launch needs its config directory")
+	var configDir string
+	var named bool
+	if retention.home == retentionInHome {
+		var err error
+		if configDir, named, err = retention.in.ClaudeLaunchConfigDir(); err != nil {
+			return CommandLine{}, fmt.Errorf("claude: the launch's home: %w", err)
+		}
 	}
 	block, err := settingsWithCleanupPeriod(settings, retention.days)
 	if err != nil {
@@ -93,8 +102,8 @@ func NewCommandLine(retention Retention, settings string, args ...string) (Comma
 		line.args = append(line.args, "--settings", block)
 	}
 	line.args = append(line.args, args...)
-	if retention.home == retentionIsolatedHome {
-		line.pins = map[provider.ReservedEnv]string{provider.ClaudeConfigDirEnv: retention.configDir}
+	if named {
+		line.pins = map[provider.ReservedEnv]string{provider.ClaudeConfigDirEnv: configDir}
 	}
 	return line, nil
 }
@@ -112,9 +121,9 @@ func (c CommandLine) Env(in provider.EnvInput) provider.EnvInput {
 }
 
 // launchClears is what every Claude child is cleared of: the config-home
-// variables (pinned instead for an isolated home), the cross-session
-// variables and the task-list key. A launch that owns one of them pins it,
-// which applies after the removal.
+// variables (pinned instead for a home that names its configuration
+// directory), the cross-session variables and the task-list key. A launch
+// that owns one of them pins it, which applies after the removal.
 func launchClears() []provider.ReservedEnv {
 	clears := configHomeClears()
 	clears = append(clears, crossSessionClears()...)

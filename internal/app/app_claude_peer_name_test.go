@@ -42,7 +42,7 @@ func newPeerRenameTarget(t *testing.T) *peerRenameTarget {
 	sess, err := claude.NewSession(context.Background(), thread.ID, claude.Config{
 		Home:      testHome(t, app),
 		Reaper:    procutiltest.Reaper(),
-		Retention: claude.IsolatedHomeRetention(filepath.Join(testProviderHome(t, app), ".claude")),
+		Retention: claude.HomeRetention(mustClaudeConfigHome(t, filepath.Join(testProviderHome(t, app), ".claude")), 0),
 		Binary:    writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: t.TempDir(),
 		CrossSessionEnabled: true, PeerSessionName: "old-name",
 	}, func(provider.ProviderEvent) {})
@@ -190,4 +190,15 @@ func TestADeferredSoftCloseSendsNoPeerRename(t *testing.T) {
 	if got, want := p.sent(t), []string{"sentinel", "/rename Release notes", "sentinel"}; !slices.Equal(got, want) {
 		t.Fatalf("session was sent %q, want the rename at the result: %q", got, want)
 	}
+}
+
+// mustClaudeConfigHome is the Claude home whose configuration directory is
+// dir.
+func mustClaudeConfigHome(t *testing.T, dir string) provider.Home {
+	t.Helper()
+	home, err := provider.DedicatedHome(provider.Claude, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
 }

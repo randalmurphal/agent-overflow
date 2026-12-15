@@ -116,7 +116,7 @@ func TestProbeConfigsCarryCustomEnvWithPinsWinning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	claudeCfg := app.ensureProviderAccountManager().ClaudeProbeConfig("claude", nil)
+	_, claudeCfg := app.ensureProviderAccountManager().ClaudeAccountProbe("claude", "")
 	if claudeCfg.Env.Custom["ANTHROPIC_BASE_URL"] != "https://gw.test" {
 		t.Fatalf("claude probe env = %#v, want the custom base URL", claudeCfg.Env)
 	}
@@ -142,7 +142,8 @@ func TestProbeConfigsCarryCustomEnvWithPinsWinning(t *testing.T) {
 	// With nothing configured and nothing pinned, probes keep inheriting the
 	// process environment with nothing added.
 	clean := newTestAppWithStore(t)
-	if env := clean.ensureProviderAccountManager().ClaudeProbeConfig("claude", nil).Env; env.Custom != nil || env.Pins != nil {
+	if _, cfg := clean.ensureProviderAccountManager().ClaudeAccountProbe("claude", ""); cfg.Env.Custom != nil || cfg.Env.Pins != nil {
+		env := cfg.Env
 		t.Fatalf("probe env = %#v, want nothing set when nothing is configured", env)
 	}
 }
