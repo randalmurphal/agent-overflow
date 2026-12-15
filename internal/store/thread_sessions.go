@@ -12,11 +12,16 @@ import (
 
 // A thread runs one provider session at a time. The live session is the
 // thread row's provider, model and session_ref; the sessions before it
-// are closed and live in thread_sessions (migration v189), each holding
-// the turns [FirstTurn, EndTurn). A closed session is history only: the
-// app shows and searches its rows, and never resumes, forks or cuts its
-// native files. Code that acts on a provider session takes a LiveSession,
-// which only this file builds, so it cannot be handed a closed one.
+// are closed and live in thread_sessions (migration v190), each holding
+// the turns [FirstTurn, EndTurn). A closed session ends with its boundary
+// turn, EndTurn-1, which holds only the rows the switch writes: the
+// boundary row (boundary_item_id, the divider) and the brief, and no row
+// a provider wrote. So the live session's own turns start at EndTurn, and
+// a cut at or past them never reaches the boundary turn. A closed session
+// is history only: the app shows and searches its rows, and never
+// resumes, forks or cuts its native files. Code that acts on a provider
+// session takes a LiveSession, which only this file builds, so it cannot
+// be handed a closed one.
 
 // ErrLiveSessionChanged refuses a write made against a live session the
 // thread no longer runs: another session started since it was read.
@@ -156,14 +161,17 @@ func (s *Store) SessionForTurn(threadID string, turnIndex int) (_ TurnSession, e
 }
 
 // StartNextSession closes live and makes next the thread's session, in one
-// transaction: live becomes a closed session that ends before the thread's
-// next turn, and the thread row takes next's settings and loses what
-// belonged to live: its session ref, the lazy-fork pin and the last token
-// usage. The next session starts with no ref, so its first turn starts a
-// new provider session. boundaryItemID names the row that marks the
-// change in the timeline. It refuses a thread that runs no session here
-// (checkSessionWritableTx), a live session the thread no longer runs, and
-// a thread with a turn running (ErrTurnRunning). A thread bound to a
+// transaction: live becomes a closed session whose boundary turn is the
+// turn after the thread's last, and the thread row takes next's settings
+// and loses what belonged to live: its session ref, the lazy-fork pin and
+// the last token usage. The next session starts with no ref, so its first
+// turn, the one after the boundary turn, starts a new provider session.
+// boundaryItemID names the row that marks the change in the timeline; the
+// caller writes it, and the brief, in the boundary turn. It refuses a
+// thread that runs no session here (checkSessionWritableTx), a live
+// session the thread no longer runs, one that ran no turn of its own
+// (ErrInvalidThreadSession), and a thread with a turn running
+// (ErrTurnRunning). A thread bound to a
 // dedicated account keeps it: its next session runs on the same provider
 // and account, and one on another provider is refused
 // (ErrThreadAccountBound).
@@ -217,10 +225,10 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 	if err != nil {
 		return LiveSession{}, err
 	}
-	end := 0
-	if last.Valid {
-		end = int(last.Int64) + 1
+	if !last.Valid {
+		return LiveSession{}, fmt.Errorf("%w: %s session %d ran no turn", ErrInvalidThreadSession, id, live.seq)
 	}
+	end := int(last.Int64) + 2
 	if err := insertClosedSessionTx(tx, storedSession{
 		ThreadID: id, Seq: live.seq, Provider: live.provider, Model: live.model, SessionRef: live.sessionRef,
 		EndTurn: end, EndedAt: time.Now().UnixMilli(), BoundaryItemID: boundaryItemID,
@@ -302,8 +310,8 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession) error {
 	switch {
 	case c.Seq != prevSeq+1:
 		return fmt.Errorf("%w: %s session %d follows session %d", ErrInvalidThreadSession, c.ThreadID, c.Seq, prevSeq)
-	case c.EndTurn <= prevEnd:
-		return fmt.Errorf("%w: %s session %d ends at turn %d and holds no turn after %d", ErrInvalidThreadSession, c.ThreadID, c.Seq, c.EndTurn, prevEnd)
+	case c.EndTurn < prevEnd+2:
+		return fmt.Errorf("%w: %s session %d ends at turn %d and holds no turn from %d before its boundary turn", ErrInvalidThreadSession, c.ThreadID, c.Seq, c.EndTurn, prevEnd)
 	case strings.TrimSpace(c.Provider) == "" || strings.TrimSpace(c.BoundaryItemID) == "":
 		return fmt.Errorf("%w: %s session %d has no provider or boundary row", ErrInvalidThreadSession, c.ThreadID, c.Seq)
 	}
