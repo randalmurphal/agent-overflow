@@ -27,18 +27,30 @@ type loginAttempt struct {
 	binary    string
 	home      *provideraccounts.EphemeralHome
 	canonical bool
+	// dedicated, when set, is the dedicated account the login is installed
+	// into (installDedicatedLogin); adoptLogin refuses such an attempt.
+	dedicated *dedicatedLogin
 }
 
 // beginLogin prepares a sign-in. Multi-account providers preserve the current
 // canonical login and cut a temporary home; single-account providers (agy)
 // verify that no valid native login is already active and run the CLI sign-in
-// directly against the canonical home with no temporary copy.
-func (m *Manager) beginLogin(providerName string) (*loginAttempt, error) {
+// directly against the canonical home with no temporary copy. A dedicated
+// account's sign-in only cuts the temporary home: the pool is not its
+// concern.
+func (m *Manager) beginLogin(providerName string, dedicated *dedicatedLogin) (*loginAttempt, error) {
 	if m.store == nil || m.credentials == nil {
 		return nil, errors.New("provider account storage is unavailable")
 	}
 
 	binary := m.providerBinaryPath(providerName)
+	if dedicated != nil {
+		home, err := m.credentials.NewEphemeralHome(providerName)
+		if err != nil {
+			return nil, fmt.Errorf("prepare %s login: %w", providerName, err)
+		}
+		return &loginAttempt{provider: providerName, binary: binary, home: home, dedicated: dedicated}, nil
+	}
 	if IsSingleAccountProvider(providerName) {
 		return m.beginSingleAccountLogin(providerName, binary)
 	}
@@ -160,12 +172,14 @@ func (m *Manager) adoptCanonicalSingleAccountLogin(ctx context.Context, attempt 
 // written, the commit point: a sign-in that ended before it saves nothing,
 // and one past it is saved whole.
 func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ ManagedAccount, retErr error) {
+	if attempt.dedicated != nil {
+		return ManagedAccount{}, errDedicatedAttemptAdopted
+	}
 	if attempt.canonical {
 		return m.adoptCanonicalSingleAccountLogin(ctx, attempt)
 	}
 	providerName := attempt.provider
 	binary := attempt.binary
-	loginHome := attempt.home
 	reconcileMu := m.reconcileMutex(providerName)
 	verifyFailed := func(err error) (ManagedAccount, error) {
 		if ctx.Err() != nil {
@@ -174,29 +188,17 @@ func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ Mana
 		return ManagedAccount{}, err
 	}
 
-	info, err := m.probeProviderAccountAtHome(ctx, providerName, binary, loginHome.Path)
+	info, err := m.probeSignInHome(ctx, attempt)
 	if err != nil {
-		return verifyFailed(fmt.Errorf("verify %s login: %w", providerName, err))
+		return verifyFailed(err)
 	}
-	if providerName == string(provider.Claude) && providerstatus.ClaudeUnauthenticated(info) {
-		return verifyFailed(errors.New("Claude login completed without an authenticated account")) //nolint:staticcheck // ST1005: the user sees this sentence as written.
-	}
-	loginCredential, err := m.credentials.ReadEphemeralCredential(loginHome)
+	loginCredential, err := m.credentials.ReadEphemeralCredential(attempt.home)
 	if err != nil {
 		return ManagedAccount{}, fmt.Errorf("capture %s login credentials: %w", providerName, err)
 	}
-	// Identity is read from the captured credential itself: Codex carries
-	// the workspace id inside the bytes, and Claude's comes from the API for
-	// the credential's own access token.
-	info = EnrichCodexIdentity(providerName, info, loginCredential.Bytes())
-	if providerName == string(provider.Claude) {
-		info, err = m.identifyClaudeCredential(ctx, info, loginCredential.Bytes())
-		if err != nil {
-			return verifyFailed(fmt.Errorf("verify %s login: %w", providerName, err))
-		}
-	}
-	if providerName == string(provider.Agy) {
-		info = enrichAgyIdentity(info, loginCredential.Bytes())
+	info, err = m.signInIdentity(ctx, providerName, info, loginCredential.Bytes())
+	if err != nil {
+		return verifyFailed(fmt.Errorf("verify %s login: %w", providerName, err))
 	}
 	if err := attempt.cleanup(); err != nil {
 		return ManagedAccount{}, err
@@ -393,6 +395,36 @@ func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ Mana
 		Generation: generation,
 		AutoSwitch: m.store.AutoSwitch(providerName, account.ID),
 	}, nil
+}
+
+// probeSignInHome is the account the provider reports in a finished
+// sign-in's temporary home, refused when it is no signed-in account.
+func (m *Manager) probeSignInHome(ctx context.Context, attempt *loginAttempt) (provider.AccountInfo, error) {
+	providerName := attempt.provider
+	info, err := m.probeProviderAccountAtHome(ctx, providerName, attempt.binary, attempt.home.Path)
+	if err != nil {
+		return info, fmt.Errorf("verify %s login: %w", providerName, err)
+	}
+	if providerName == string(provider.Claude) && providerstatus.ClaudeUnauthenticated(info) {
+		return info, errors.New("Claude login completed without an authenticated account") //nolint:staticcheck // ST1005: the user sees this sentence as written.
+	}
+	return info, nil
+}
+
+// signInIdentity is the account a finished sign-in's login belongs to: info,
+// what the provider reported in the sign-in's temporary home, read from the
+// captured credential itself. Codex carries the workspace id inside the
+// bytes, Antigravity its email, and Claude's identity comes from the API for
+// the credential's own access token.
+func (m *Manager) signInIdentity(ctx context.Context, providerName string, info provider.AccountInfo, credential []byte) (provider.AccountInfo, error) {
+	info = EnrichCodexIdentity(providerName, info, credential)
+	if providerName == string(provider.Claude) {
+		return m.identifyClaudeCredential(ctx, info, credential)
+	}
+	if providerName == string(provider.Agy) {
+		info = enrichAgyIdentity(info, credential)
+	}
+	return info, nil
 }
 
 // saveLoginBesideActiveLocked lands a login for an account other than the

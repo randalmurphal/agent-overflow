@@ -131,7 +131,13 @@ names the dedicated account, a removal drains that key, and each
 app-server holds its account. While a process may still run on the login,
 the login stays and the removal reports it. A removed account's home is deleted only when no thread names
 it; removing it again, or the boot settle, finishes a removal that stopped
-after its mark.
+after its mark. A dedicated sign-in runs the same driver and temporary home
+as a pooled one; `landLogin` sends it to `installDedicatedLogin`
+(`dedicated_login.go`), never to `adoptLogin`. Its identity comes from the
+login's own bytes (the Claude profile, the Codex id token) and needs both
+email and organization or workspace. A new account is reserved, created, written and read back, then
+saved; signing in again holds the account and takes only a login of the
+same identity.
 
 Tests use `kerneltest.IsolateSpawns`, temporary provider homes, and explicit
 mock executables for native login flows.
