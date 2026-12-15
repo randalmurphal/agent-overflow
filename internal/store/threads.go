@@ -1074,8 +1074,8 @@ func (t Thread) ModelSettings() ThreadModelSettings {
 
 // UpdateThreadModelSettings writes a thread's model configuration, provided
 // its provider is still previousProvider. A change of provider is allowed
-// only while the thread has no history (ErrThreadProviderLocked), and
-// discards the previous provider's resume wiring, the session ref and the
+// only while the thread has no history (ErrThreadProviderLocked) and no
+// dedicated account (ErrThreadAccountBound), and discards the previous provider's resume wiring, the session ref and the
 // lazy-fork pin, in the same UPDATE: a second statement would leave a crash
 // window where the switch committed and a pin into the old provider's
 // session files survived it.
@@ -1095,7 +1095,7 @@ func (s *Store) UpdateThreadModelSettings(threadID, previousProvider string, set
 	guard := ` WHERE id = ? AND provider = ?`
 	if settings.Provider != previousProvider {
 		query += `, session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = ''`
-		guard += ` AND NOT EXISTS (SELECT 1 FROM timeline_items WHERE thread_id = threads.id LIMIT 1)`
+		guard += ` AND NOT EXISTS (SELECT 1 FROM timeline_items WHERE thread_id = threads.id LIMIT 1) AND account_id = ''`
 	}
 	result, err := s.db.Exec(query+guard,
 		settings.Provider, settings.Model, settings.ReasoningEffort, boolToInt(settings.FastMode), settings.ContextWindow,
@@ -1115,15 +1115,16 @@ func (s *Store) UpdateThreadModelSettings(threadID, previousProvider string, set
 }
 
 func (s *Store) explainProviderSwitchNoRows(threadID, previousProvider string) error {
-	var currentProvider string
+	var currentProvider, accountID string
 	var hasItems int
 	err := s.reader().QueryRow(
 		`SELECT provider,
-		        EXISTS(SELECT 1 FROM timeline_items WHERE thread_id = threads.id LIMIT 1)
+		        EXISTS(SELECT 1 FROM timeline_items WHERE thread_id = threads.id LIMIT 1),
+		        account_id
 		   FROM threads
 		  WHERE id = ?`,
 		threadID,
-	).Scan(&currentProvider, &hasItems)
+	).Scan(&currentProvider, &hasItems, &accountID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("store: guarded provider switch for thread %s: %w", threadID, sql.ErrNoRows)
@@ -1132,6 +1133,9 @@ func (s *Store) explainProviderSwitchNoRows(threadID, previousProvider string) e
 	}
 	if hasItems != 0 {
 		return fmt.Errorf("%w: %s", ErrThreadProviderLocked, currentProvider)
+	}
+	if accountID != "" {
+		return fmt.Errorf("thread %s: %w", threadID, ErrThreadAccountBound)
 	}
 	return fmt.Errorf("store: guarded provider switch for thread %s: %w", threadID, sql.ErrNoRows)
 }

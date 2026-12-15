@@ -118,6 +118,9 @@ type Manager struct {
 
 	reconcileLocksMu sync.Mutex
 	reconcileLocks   map[string]*reconcileLock
+	// dedicatedLocks holds each provider's dedicated lock (dedicated.go).
+	dedicatedLocksMu sync.Mutex
+	dedicatedLocks   map[string]chan struct{}
 	auditPath        string
 
 	// The sign-in registry (loginsession.go). Its lock is a leaf: no other

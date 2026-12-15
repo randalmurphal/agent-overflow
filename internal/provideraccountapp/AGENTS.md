@@ -116,5 +116,11 @@ alive. Rate-limit persistence and emission enter through narrow
   lock. Display caches never prove that the destination can accept ownership.
   Successful probes adopt credential rotation through the normal transaction.
 
+A dedicated account's bind, removal and boot settle hold the provider's
+dedicated lock (`dedicated.go`), taken after `BeginWork` and never with the
+reconcile lock or `mu`; the caller's thread locks come before it, and
+nothing under it takes one. A removed account's home is deleted only when no
+thread names it.
+
 Tests use `kerneltest.IsolateSpawns`, temporary provider homes, and explicit
 mock executables for native login flows.

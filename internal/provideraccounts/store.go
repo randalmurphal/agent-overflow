@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +140,15 @@ type ProviderState struct {
 	// exist yet, each with the data root and provider home it was reserved
 	// under (reserved_slots.go). Inserting the row clears its id.
 	ReservedSlots map[string]ReservedSlot `json:"reservedSlots,omitempty"`
+	// Dedicated holds the provider's dedicated accounts (dedicated.go):
+	// logins only the threads bound to them use, each in its own home. A
+	// different type in a different field from Accounts, so no reader of the
+	// pool can return one.
+	Dedicated []DedicatedAccount `json:"dedicated,omitempty"`
+	// DedicatedReservations holds the dedicated account ids
+	// ReserveDedicatedHome minted whose record does not exist yet, each with
+	// the data root and the home it was reserved under.
+	DedicatedReservations map[string]ReservedSlot `json:"dedicatedReservations,omitempty"`
 }
 
 // selectAccount makes accountID the selection. Re-selecting the selected
@@ -1070,6 +1080,8 @@ func cloneProviderState(state ProviderState) ProviderState {
 	state.AutoSwitchOff = maps.Clone(state.AutoSwitchOff)
 	state.PendingResets = clonePendingResets(state.PendingResets)
 	state.ReservedSlots = maps.Clone(state.ReservedSlots)
+	state.Dedicated = slices.Clone(state.Dedicated)
+	state.DedicatedReservations = maps.Clone(state.DedicatedReservations)
 	return state
 }
 

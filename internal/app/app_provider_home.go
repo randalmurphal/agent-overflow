@@ -112,14 +112,28 @@ func providerHasThreadHome(providerName string) bool {
 }
 
 // threadHome is the provider home an admitted operation runs the provider
-// work of thread in. It is resolved once, where the operation is admitted,
+// work of thread in: threadHomeFor the account the thread runs on
+// (threadAccountID). It is resolved once, where the operation is admitted,
 // and passed to everything below it; nothing below resolves a home for
-// itself. Every thread's home is the canonical one. A thread of a provider
-// without thread homes is refused (errNoThreadHome), so it never yields a
-// path. The store builds the reference, so its provider is the thread's.
+// itself. The store builds the reference, so its provider is the thread's.
 func (a *App) threadHome(thread store.ThreadProviderRef) (provider.Home, error) {
+	accountID, err := a.threadAccountID(thread)
+	if err != nil {
+		return provider.Home{}, err
+	}
+	return a.threadHomeFor(thread, accountID)
+}
+
+// threadHomeFor is the provider home thread runs in on accountID: that
+// dedicated account's home (dedicatedThreadHome), or the canonical home for
+// the pool (empty). A thread of a provider without thread homes is refused
+// (errNoThreadHome), so it never yields a path.
+func (a *App) threadHomeFor(thread store.ThreadProviderRef, accountID string) (provider.Home, error) {
 	if !providerHasThreadHome(thread.Provider()) {
 		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", thread.ID(), errNoThreadHome)
+	}
+	if accountID != "" {
+		return a.dedicatedThreadHome(thread, accountID)
 	}
 	home, err := a.canonicalHome()
 	if err != nil {

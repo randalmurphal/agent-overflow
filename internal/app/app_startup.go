@@ -242,12 +242,15 @@ func (a *App) startBeforeClients() []bootStep {
 // homes, before any session or probe reads them. First the credential slots
 // of sign-ins this data root started that never saved their account: a slot
 // that cannot be removed is reported and stays reserved for the next boot,
-// and nothing after it depends on it. Then the account metadata is stamped
-// with its provider home, which fails the boot when it cannot be written,
-// and the ephemeral homes a crash left are swept.
+// and nothing after it depends on it. Then, by the same rule, the dedicated
+// homes of sign-ins never saved and of removed accounts no thread names.
+// Then the account metadata is stamped with its provider home, which fails
+// the boot when it cannot be written, and the ephemeral homes a crash left
+// are swept.
 func (a *App) providerAccountBootSteps() []bootStep {
 	return []bootStep{
 		a.reportedBootStep("", "", func() error { return a.providerAccounts.SettleReservedSlots() }),
+		a.reportedBootStep("", "", a.settleDedicatedHomes),
 		a.reconcileProviderHome,
 	}
 }

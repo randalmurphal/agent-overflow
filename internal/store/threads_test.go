@@ -2845,6 +2845,7 @@ var threadColumnsNotWrittenByUpdateThread = map[string]string{
 	"deleting":                 "the committed-delete mark (v122), set by CommitDeleteClaim or DeleteThreadPaced's first transaction and gone with the row; a stale struct must not revive a thread whose delete went ahead",
 	"delete_claim":             "a delete's claim (v155), written only by the claim, release and commit of a family delete; a stale struct must not take or drop another operation's claim",
 	"archived":                 "the archive flag, written only by setThreadArchivedTx, which withdraws the archives a reopen undoes; a stale struct must not archive or reopen a thread around it",
+	"account_id":               "the thread's dedicated account (v189), written only by BindThreadAccount while the thread has no history; a stale struct must not bind or unbind it",
 }
 
 // TestUpdateThreadColumnGate is the standing version of the six

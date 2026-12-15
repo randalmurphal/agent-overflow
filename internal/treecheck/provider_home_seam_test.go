@@ -116,6 +116,9 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHome}: {1, "the seam: the main home is the user's home, made absolute"},
 	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:  {1, "the seam: the one place a production provider home is built"},
 	{"internal/provider/home.go", "CanonicalHome", homeKindNewHome}:              {1, "the canonical home of a user's home directory"},
+	{"internal/provider/home.go", "UserHome.DedicatedHomeOf", homeKindNewHome}:   {1, "a dedicated account's home inside its provider's main home"},
+	{"internal/provideraccounts/dedicated.go", "Credentials.dedicatedUserHome", homeKindNewHome}: {1, "the one place a dedicated account's home is resolved, " +
+		"under the user's home the account credentials run against"},
 
 	{"internal/provider/home.go", "UserHome.Home", homeKindDirLiteral}:                              {3, "the canonical layout: every provider's main home under the user's home"},
 	{"internal/provider/home.go", "DedicatedHome", homeKindDirLiteral}:                              {1, "Claude's .claude.json inside a dedicated configuration directory"},
@@ -128,7 +131,7 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/claudeconfig/plugins.go", "Store.enabledPlugins", homeKindDirLiteral}:                {2, "the workspace's project settings, not a provider home"},
 	{"internal/claudeconfig/skills.go", "Store.ListSkills", homeKindDirLiteral}:                     {1, "the workspace's project skills, not a provider home"},
 	{"internal/provider/codex/rollout/import_ledger.go", "externalImportAgent", homeKindDirLiteral}: {1, "a path segment comparison, not a path built"},
-	{"internal/app/app_provider_home.go", "App.threadHome", homeKindCanonicalHome}:                  {1, "the seam: every thread's home is the main home"},
+	{"internal/app/app_provider_home.go", "App.threadHomeFor", homeKindCanonicalHome}:               {1, "the seam: a thread's home is the main home unless it is bound to a dedicated account"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
 	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +

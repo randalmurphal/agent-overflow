@@ -119,6 +119,12 @@ type Capabilities struct {
 	// provider home of their own. claude-tui shares Claude's login, so it
 	// answers as Claude does.
 	OwnThreadHomes bool
+	// DedicatedAccounts reports whether a thread of the provider can be bound
+	// to a dedicated account: a login of its own, in a provider home of its
+	// own, outside the account pool. Only Claude and Codex threads can. A
+	// claude-tui thread cannot, though it shares Claude's login, and
+	// Antigravity is single-account and never can.
+	DedicatedAccounts bool
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.
 	UsageFamily ProviderKind
@@ -229,6 +235,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ImageIngestion:             PathImageIngestion,
 			EnforcesRuntimeMode:        true,
 			OwnThreadHomes:             true,
+			DedicatedAccounts:          true,
 			UsageFamily:                Codex,
 			StandardContextWindow:      CodexStandardContextWindow,
 			ExtendedContextWindow:      CodexExtendedContextWindow,
@@ -271,6 +278,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			EnforcesRuntimeMode:              true,
 			ResumeTranscript:                 ClaudeProjectsTranscript,
 			OwnThreadHomes:                   true,
+			DedicatedAccounts:                true,
 			UsageFamily:                      Claude,
 			StandardContextWindow:            ClaudeStandardContextWindow,
 			ExtendedContextWindow:            ClaudeExtendedContextWindow,

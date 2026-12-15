@@ -52,9 +52,13 @@ func (installer appTransferInstaller) Discard(ctx context.Context, row store.Thr
 }
 
 type transferInstallPlan struct {
-	DraftMCP  *draftMCPPreferences         `json:"draftMcp,omitempty"`
-	Version   int                          `json:"version"`
-	Thread    store.Thread                 `json:"thread"`
+	DraftMCP *draftMCPPreferences `json:"draftMcp,omitempty"`
+	Version  int                  `json:"version"`
+	Thread   store.Thread         `json:"thread"`
+	// AccountID is the dedicated account the target runs on here, empty for
+	// the pool (transferAccountChoice); activation refuses a target whose
+	// account changed since.
+	AccountID string                       `json:"accountId,omitempty"`
 	Native    []store.TransferSession      `json:"native"`
 	Roots     map[string]string            `json:"roots"`
 	Files     []transferfiles.Installation `json:"files"`
@@ -128,7 +132,11 @@ func (installer appTransferInstaller) Prepare(ctx context.Context, row store.Thr
 	if row.Kind == "copy" {
 		target.Archived = false
 	}
-	plan := transferInstallPlan{Version: transferManifestVersion, Thread: target, Native: manifest.Native, DraftMCP: manifest.DraftMCP}
+	accountID, err := a.transferAccountChoice(target)
+	if err != nil {
+		return nil, err
+	}
+	plan := transferInstallPlan{Version: transferManifestVersion, Thread: target, AccountID: accountID, Native: manifest.Native, DraftMCP: manifest.DraftMCP}
 	if manifest.Workspace != nil {
 		if err := os.MkdirAll(filepath.Dir(target.WorkspacePath), 0o700); err != nil {
 			return nil, err
@@ -139,7 +147,7 @@ func (installer appTransferInstaller) Prepare(ctx context.Context, row store.Thr
 	if err := validateTransferredHistory(ctx, stage, target, manifest.Attachments, a.store); err != nil {
 		return nil, err
 	}
-	roots, err := a.transferInstallRoots(target)
+	roots, err := a.transferInstallRoots(target, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +230,10 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	if !gitops.SameFilesystemPath(project.Path, plan.Thread.ProjectPath) {
 		return errors.New("The destination project moved while the conversation was transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	roots, err := a.transferInstallRoots(plan.Thread)
+	if err := a.checkTransferAccount(plan); err != nil {
+		return err
+	}
+	roots, err := a.transferInstallRoots(plan.Thread, plan.AccountID)
 	if err != nil {
 		return err
 	}
@@ -259,12 +270,14 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 // transferInstallRoots are the directories an incoming thread's files are
 // installed under (transferRoots), with the attachments root, each created.
 // The activation rechecks them as a fence.
-func (a *App) transferInstallRoots(thread store.Thread) (map[string]string, error) {
+func (a *App) transferInstallRoots(thread store.Thread, accountID string) (map[string]string, error) {
 	mainHome, err := a.canonicalHome()
 	if err != nil {
 		return nil, err
 	}
-	roots, err := transferRoots(thread.ProviderRef(), mainHome, a.threadHome)
+	roots, err := transferRoots(thread.ProviderRef(), mainHome, func(ref store.ThreadProviderRef) (provider.Home, error) {
+		return a.transferHistoryHome(ref, accountID)
+	})
 	if err != nil {
 		return nil, err
 	}
