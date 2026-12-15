@@ -509,12 +509,12 @@ func keyedLookups(th string) []keyedLookup {
 			}
 		}},
 		{name: "DeleteConversationFromItem", turn: true, run: func(t *testing.T, s *Store) {
-			if _, _, err := s.DeleteConversationFromItem(th, "note-3"); err != nil {
+			if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, th), "note-3"); err != nil {
 				t.Error(err)
 			}
 		}},
 		{name: "DeleteConversationFromTurn", turn: true, run: func(t *testing.T, s *Store) {
-			if _, _, err := s.DeleteConversationFromTurn(th, 2); err != nil {
+			if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, th), 2); err != nil {
 				t.Error(err)
 			}
 		}},

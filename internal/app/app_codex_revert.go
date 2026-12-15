@@ -91,7 +91,7 @@ type codexHistoryCut struct {
 // Every provider call of the cut runs detached from the app context: a cut,
 // fork or restore abandoned half-way by shutdown leaves the provider's
 // history in a state no retry has asked about.
-func (a *App) cutCodexThreadHistory(source store.Thread, home provider.Home, lastKeptTurnID, firstDroppedTurnID string) (codexHistoryCut, error) {
+func (a *App) cutCodexThreadHistory(source store.Thread, live store.LiveSession, home provider.Home, lastKeptTurnID, firstDroppedTurnID string) (codexHistoryCut, error) {
 	cut := codexHistoryCut{}
 	// The pre-resume hook cannot return: it is also codex.Config.BeforeResume,
 	// which the session constructor calls with nowhere to report to. So its
@@ -99,7 +99,7 @@ func (a *App) cutCodexThreadHistory(source store.Thread, home provider.Home, las
 	// which is the earliest point that can still refuse — before the revert,
 	// before the fork, and before provider history changes.
 	var purgeErr error
-	err := a.withCodexThreadSessionPreparedBy(source, home, func(session *codex.Session) {
+	err := a.withCodexThreadSessionPreparedBy(source, live, home, func(session *codex.Session) {
 		// The provider's own message queue, over whichever connection this
 		// bracket produced, and BEFORE the resume that would load the thread.
 		// The rollback purges through a LIVE session before stopping it; a
@@ -215,10 +215,10 @@ func (a *App) restoreCodexSessionAfterCut(session *codex.Session, threadID strin
 // separate from cutCodexThreadHistory so a live mid-turn revert refusal can
 // stop that runtime before opening the cold fork connection, without issuing
 // thread/revert a second time.
-func (a *App) forkCodexThreadHistory(source store.Thread, home provider.Home, lastKeptTurnID string) (codexHistoryCut, error) {
+func (a *App) forkCodexThreadHistory(source store.Thread, live store.LiveSession, home provider.Home, lastKeptTurnID string) (codexHistoryCut, error) {
 	cut := codexHistoryCut{}
 	var purgeErr error
-	err := a.withCodexThreadSessionPreparedBy(source, home, func(session *codex.Session) {
+	err := a.withCodexThreadSessionPreparedBy(source, live, home, func(session *codex.Session) {
 		purgeErr = a.purgeCodexQueueBeforeCut(source.ID, session)
 	}, func(session *codex.Session) error {
 		if purgeErr != nil {
@@ -278,10 +278,12 @@ func (a *App) codexRevertBoundaryApplied(session *codex.Session, threadID, lastK
 // by the revert's exclusive one. AO's turn rows cover every user send and
 // every adopted external turn, so this needs a provider-side turn AO
 // never observed at all.
-func (a *App) resolveCodexRevertAnchor(threadID string, firstDroppedTurnIndex int) (string, bool, error) {
-	if firstDroppedTurnIndex < 0 {
-		firstDroppedTurnIndex = 0
-	}
+//
+// The walk reads live's turns only: a closed session's provider turns are
+// another provider thread's.
+func (a *App) resolveCodexRevertAnchor(live store.LiveSession, firstDroppedTurnIndex int) (string, bool, error) {
+	threadID := live.ThreadID()
+	firstDroppedTurnIndex = max(firstDroppedTurnIndex, live.FirstTurn())
 	// One query for the ceiling instead of probing upward until the gaps
 	// look convincing: turn indexes can skip (a failed send never opens a
 	// row), so "the first miss ends the walk" would stop early.

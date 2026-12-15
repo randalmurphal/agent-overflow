@@ -327,7 +327,7 @@ func TestCachedStatementCheckFindsBoundPlans(t *testing.T) {
 func TestStatementsCompileOnce(t *testing.T) {
 	s := newTestStore(t)
 	seedKeyedLookupThread(t, s)
-	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), keyedThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), mustLiveSession(t, s, keyedThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	before, runs := len(recompilingStatements()), cachedStmtRuns.Load()
@@ -370,7 +370,7 @@ func TestStatementsCompileOnce(t *testing.T) {
 func TestTurnReadsCompileOnceAcrossTurns(t *testing.T) {
 	s := newTestStore(t)
 	seedKeyedLookupThread(t, s)
-	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), keyedThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), mustLiveSession(t, s, keyedThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex

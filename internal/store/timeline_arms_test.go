@@ -134,10 +134,10 @@ func seedTimelineParityForks(t *testing.T, s *Store) []string {
 		Item{ID: "loc-agent-ask-3", ThreadID: timelineParityThreadID, TurnIndex: 3, Kind: "user_text", ParentID: "loc-child-2"},
 		Item{ID: "loc-agent-reply-3", ThreadID: timelineParityThreadID, TurnIndex: 3, Kind: "assistant_text", ParentID: "loc-child-2"},
 	)
-	if err := s.CreatePointerFork(makeThread(wholeFork, "claude"), timelineParityThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(wholeFork, "claude"), mustLiveSession(t, s, timelineParityThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreatePointerFork(makeThread(cutFork, "claude"), timelineParityThreadID, ForkCut{BeforeItemID: "loc-answer-2"}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(cutFork, "claude"), mustLiveSession(t, s, timelineParityThreadID), ForkCut{BeforeItemID: "loc-answer-2"}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	appendRows(
@@ -676,7 +676,7 @@ func TestMainTimelineArmsWalkTopLevelIndexes(t *testing.T) {
 	}
 	threads := []string{timelineParityThreadID, "runs"}
 	for _, source := range threads {
-		if err := s.CreatePointerFork(makeThread(source+"-fork", "claude"), source, ForkCut{}, testInterruptedSummary, 1); err != nil {
+		if err := s.CreatePointerFork(makeThread(source+"-fork", "claude"), mustLiveSession(t, s, source), ForkCut{}, testInterruptedSummary, 1); err != nil {
 			t.Fatal(err)
 		}
 		threads = append(threads, source+"-fork")
@@ -1056,7 +1056,7 @@ func TestTimelineItemsViewJoinPushesDown(t *testing.T) {
 func TestTurnItemIndexQueryTakesEachArmsBound(t *testing.T) {
 	s := newTestStore(t)
 	seedKeyedLookupThread(t, s)
-	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), keyedThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), mustLiveSession(t, s, keyedThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := appendCarded(s, Item{ID: "fork-appended", ThreadID: keyedForkID, TurnIndex: 4, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "late"}); err != nil {

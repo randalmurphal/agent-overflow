@@ -823,13 +823,13 @@ func TestSearchGlobalItemHitsParityAcrossAllArms(t *testing.T) {
 
 	// Arm 3: pointer fork of local thread cut before turn 2, plus a nested fork
 	// that deletes loc-1 so nearer-ancestor hiding is exercised too.
-	if err := s.CreatePointerFork(makeThread("local-fork-1", "claude"), "local", ForkCut{ThroughTurn: new(1)}, testInterruptedSummary, 400); err != nil {
+	if err := s.CreatePointerFork(makeThread("local-fork-1", "claude"), mustLiveSession(t, s, "local"), ForkCut{ThroughTurn: new(1)}, testInterruptedSummary, 400); err != nil {
 		t.Fatalf("create local-fork-1: %v", err)
 	}
 	if err := s.DeleteThreadItem("local-fork-1", "loc-1"); err != nil {
 		t.Fatalf("delete loc-1 in local-fork-1: %v", err)
 	}
-	if err := s.CreatePointerFork(makeThread("local-fork-2", "claude"), "local-fork-1", ForkCut{}, testInterruptedSummary, 450); err != nil {
+	if err := s.CreatePointerFork(makeThread("local-fork-2", "claude"), mustLiveSession(t, s, "local-fork-1"), ForkCut{}, testInterruptedSummary, 450); err != nil {
 		t.Fatalf("create local-fork-2: %v", err)
 	}
 
@@ -846,7 +846,7 @@ func TestSearchGlobalItemHitsParityAcrossAllArms(t *testing.T) {
 	}
 
 	// Arm 4: pointer fork of the imported thread cut before turn 2.
-	if err := s.CreatePointerFork(makeThread("imported-fork", "claude"), "imported", ForkCut{ThroughTurn: new(1)}, testInterruptedSummary, 500); err != nil {
+	if err := s.CreatePointerFork(makeThread("imported-fork", "claude"), mustLiveSession(t, s, "imported"), ForkCut{ThroughTurn: new(1)}, testInterruptedSummary, 500); err != nil {
 		t.Fatalf("create imported-fork: %v", err)
 	}
 

@@ -682,7 +682,7 @@ func TestHeldWindowRowsAreThePagesRows(t *testing.T) {
 	s := newTestStore(t)
 	seedTimelineParityThread(t, s)
 	const forkID = timelineParityThreadID + "-fork"
-	if err := s.CreatePointerFork(makeThread(forkID, "claude"), timelineParityThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(forkID, "claude"), mustLiveSession(t, s, timelineParityThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := appendCarded(s, Item{ID: "fork-own", ThreadID: forkID, TurnIndex: 4, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "fork", Meta: "{}"}); err != nil {
@@ -741,10 +741,10 @@ func TestHeldWindowRowsMatchTheView(t *testing.T) {
 	s := newTestStore(t)
 	seedTimelineParityThread(t, s)
 	const wholeFork, cutFork = timelineParityThreadID + "-whole", timelineParityThreadID + "-cut"
-	if err := s.CreatePointerFork(makeThread(wholeFork, "claude"), timelineParityThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(wholeFork, "claude"), mustLiveSession(t, s, timelineParityThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreatePointerFork(makeThread(cutFork, "claude"), timelineParityThreadID, ForkCut{BeforeItemID: "loc-answer-2"}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(cutFork, "claude"), mustLiveSession(t, s, timelineParityThreadID), ForkCut{BeforeItemID: "loc-answer-2"}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []Item{

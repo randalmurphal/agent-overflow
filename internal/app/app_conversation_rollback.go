@@ -20,8 +20,11 @@ type rollbackConversationLockedArgs struct {
 	// it from cancellation: its history reads run after irreversible
 	// effects such as the confirmed background-task kill, so a canceled
 	// caller must not strand the rollback half done.
-	ctx      context.Context
-	thread   store.Thread
+	ctx    context.Context
+	thread store.Thread
+	// live is the session the rollback cuts, read with thread under the
+	// thread lock; userItem is one of its turns.
+	live     store.LiveSession
 	userItem store.Item
 	anchor   store.MessageAnchor
 	// errorPrefix scopes wrapped errors so the calling surface is
@@ -154,7 +157,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, home, args.anchor); err != nil {
+		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, args.live, home, args.anchor); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Claude):
@@ -175,7 +178,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
-		if err := a.rollbackClaudeThreadToMessage(args.thread, home, args.anchor, args.userItem); err != nil {
+		if err := a.rollbackClaudeThreadToMessage(args.thread, args.live, home, args.anchor, args.userItem); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Agy):
@@ -187,7 +190,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
-		if err := a.rollbackAgyThreadToMessage(args.thread, args.anchor, args.userItem); err != nil {
+		if err := a.rollbackAgyThreadToMessage(args.thread, args.live, args.anchor, args.userItem); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	default:
@@ -207,7 +210,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	// Truncation granularity must match the provider rollback above.
 	switch caps.RollbackGranularity {
 	case provider.RollbackTurn:
-		_, stamp, err := a.store.DeleteConversationFromTurn(args.thread.ID, args.userItem.TurnIndex)
+		_, stamp, err := a.store.DeleteConversationFromTurn(args.live, args.userItem.TurnIndex)
 		if err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
 		}
@@ -220,7 +223,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		// A background launch the cut keeps stays settled when the cut deletes
 		// its ending sibling: it has no result card and nothing writes it one
 		// (internal/store/background_settle_triggers.go).
-		keptAnchorTurnItemIDs, stamp, err := a.store.DeleteConversationFromItem(args.thread.ID, args.userItem.ID)
+		keptAnchorTurnItemIDs, stamp, err := a.store.DeleteConversationFromItem(args.live, args.userItem.ID)
 		if err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
 		}
@@ -248,22 +251,23 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 // before forking. Either way the next send sees provider history ending at the
 // kept prefix.
 //
-// Rolling back to turn 0 — or to a prefix with no provider-backed turns —
-// needs neither cut: SessionRef clears and the next send starts a fresh
-// Codex thread, mirroring rollbackClaudeThreadToMessage's turn-0 branch.
+// Rolling back to turn 0 — or to a prefix with no provider-backed turns of
+// the live session, such as its opening prompt — needs neither cut:
+// SessionRef clears and the next send starts a fresh Codex thread,
+// mirroring rollbackClaudeThreadToMessage's first-turn branch.
 // Deliberately NOT routed through a revert-to-empty even where one would
 // work: that branch spawns no app-server today, and paying for a process
 // to preserve a provider thread whose history would be empty buys
 // nothing AO can observe.
-func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thread, home provider.Home, anchor store.MessageAnchor) error {
+func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thread, live store.LiveSession, home provider.Home, anchor store.MessageAnchor) error {
 	// Which provider thread this AO thread WAS, sampled before any cut can
 	// change it — see the forget below.
-	previousRef := thread.SessionRef
+	previousRef := live.SessionRef()
 	forkAnchor := ""
 	anchorFound := false
 	if anchor.TurnIndex > 0 {
 		var err error
-		forkAnchor, anchorFound, err = a.resolveCodexForkAnchor(ctx, thread.ID, anchor.TurnIndex-1)
+		forkAnchor, anchorFound, err = a.resolveCodexForkAnchor(ctx, live, anchor.TurnIndex-1)
 		if err != nil {
 			return fmt.Errorf("codex rollback: %w", err)
 		}
@@ -271,7 +275,7 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 		// needed. A kept prefix of local-only failed sends resolves to
 		// no anchor and takes the fresh-thread path below even on a
 		// thread that never obtained a SessionRef.
-		if anchorFound && thread.SessionRef == "" {
+		if anchorFound && live.SessionRef() == "" {
 			return fmt.Errorf("codex rollback: turn %d has provider-backed history but thread %s has no Codex thread reference", anchor.TurnIndex, thread.ID)
 		}
 	}
@@ -297,21 +301,21 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 		// rather than inside the cut so a lookup failure aborts before
 		// any app-server is spawned; not finding one is not a failure
 		// (see resolveCodexRevertAnchor) and simply leaves the fork.
-		revertAnchor, _, err := a.resolveCodexRevertAnchor(thread.ID, anchor.TurnIndex)
+		revertAnchor, _, err := a.resolveCodexRevertAnchor(live, anchor.TurnIndex)
 		if err != nil {
 			return fmt.Errorf("codex rollback: %w", err)
 		}
 
 		cut := codexHistoryCut{}
 		needsColdCut := true
-		if live, ok := a.activeCodexSession(thread.ID); ok &&
-			revertAnchor != "" && live.SupportsThreadRevert() {
+		if running, ok := a.activeCodexSession(thread.ID); ok &&
+			revertAnchor != "" && running.SupportsThreadRevert() {
 			// thread/revert is the only Codex cut that owns active-turn
 			// shutdown, persistence and runtime reload as one operation. Keep
 			// this connection so upstream can enforce that ordering itself.
 			var needsFork bool
 			cut, needsFork, err = a.tryCodexThreadRevert(
-				live, thread.ID, forkAnchor, revertAnchor,
+				running, thread.ID, forkAnchor, revertAnchor,
 			)
 			if err != nil {
 				return fmt.Errorf("codex rollback: cut history through %s: %w", forkAnchor, err)
@@ -324,7 +328,7 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 				if err := a.stopSessionLocked(thread.ID); err != nil {
 					return fmt.Errorf("codex rollback: stop session for fork fallback: %w", err)
 				}
-				cut, err = a.forkCodexThreadHistory(thread, home, forkAnchor)
+				cut, err = a.forkCodexThreadHistory(thread, live, home, forkAnchor)
 				if err != nil {
 					return fmt.Errorf("codex rollback: fork history through %s: %w", forkAnchor, err)
 				}
@@ -338,7 +342,7 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 			if err := a.stopSessionLocked(thread.ID); err != nil {
 				return fmt.Errorf("codex rollback: stop session: %w", err)
 			}
-			cut, err = a.cutCodexThreadHistory(thread, home, forkAnchor, revertAnchor)
+			cut, err = a.cutCodexThreadHistory(thread, live, home, forkAnchor, revertAnchor)
 			if err != nil {
 				return fmt.Errorf("codex rollback: cut history through %s: %w", forkAnchor, err)
 			}
@@ -350,10 +354,10 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 		// rather than trust it — the provider layer validates the
 		// response echo, and this validates that nothing between here
 		// and there swapped the thread out from under the rollback.
-		if cut.Reverted && cut.ThreadRef != thread.SessionRef {
+		if cut.Reverted && cut.ThreadRef != live.SessionRef() {
 			return fmt.Errorf(
 				"codex rollback: in-place revert of %s answered for thread %q — refusing to repoint a thread that was reverted in place",
-				thread.SessionRef, cut.ThreadRef,
+				live.SessionRef(), cut.ThreadRef,
 			)
 		}
 		newRef = cut.ThreadRef
@@ -386,13 +390,13 @@ func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thr
 }
 
 // knownCodexProviderTurnCountBefore counts the distinct AO turn
-// indexes below beforeTurnIndex whose user message provably reached
-// the provider (a stamped provider_item_id on a non-wire-only user
-// row). resolveCodexForkAnchor uses it as the cross-check that an
-// anchor miss really means "empty provider prefix" and not a
-// legacy-data hole.
-func (a *App) knownCodexProviderTurnCountBefore(ctx context.Context, threadID string, beforeTurnIndex int) (int, error) {
-	rows, err := a.store.ListUserTextMetaBefore(ctx, threadID, beforeTurnIndex)
+// indexes of live's session below beforeTurnIndex whose user message
+// provably reached the provider (a stamped provider_item_id on a
+// non-wire-only user row). resolveCodexForkAnchor uses it as the
+// cross-check that an anchor miss really means "empty provider prefix"
+// and not a legacy-data hole.
+func (a *App) knownCodexProviderTurnCountBefore(ctx context.Context, live store.LiveSession, beforeTurnIndex int) (int, error) {
+	rows, err := a.store.ListUserTextMetaBefore(ctx, live, beforeTurnIndex)
 	if err != nil {
 		return 0, err
 	}
@@ -404,4 +408,19 @@ func (a *App) knownCodexProviderTurnCountBefore(ctx context.Context, threadID st
 		turns[row.TurnIndex] = struct{}{}
 	}
 	return len(turns), nil
+}
+
+// rereadLiveSession reads live's thread again after a step that may have
+// written its resume state (a stopped process's last frames). The thread
+// must still run the same session: a cut acts on the session the caller
+// checked its target against.
+func (a *App) rereadLiveSession(live store.LiveSession) (store.LiveSession, error) {
+	latest, err := a.store.LiveSession(live.ThreadID())
+	if err != nil {
+		return store.LiveSession{}, err
+	}
+	if latest.Seq() != live.Seq() {
+		return store.LiveSession{}, fmt.Errorf("thread %s: %w", live.ThreadID(), store.ErrLiveSessionChanged)
+	}
+	return latest, nil
 }

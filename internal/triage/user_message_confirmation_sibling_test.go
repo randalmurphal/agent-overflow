@@ -73,7 +73,7 @@ func TestConfirmationRetryPreservesLaterConfirmedSibling(t *testing.T) {
 			t.Fatalf("%s lost its own consumption boundary: %+v, %v (want %d)", pair[0].ID, state, err, pair[1].ItemIndex)
 		}
 	}
-	if _, _, err := st.DeleteConversationFromItem("t1", second.ID); err != nil {
+	if _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), second.ID); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{first.ID, tailA.ID, tailB.ID} {
@@ -81,7 +81,7 @@ func TestConfirmationRetryPreservesLaterConfirmedSibling(t *testing.T) {
 			t.Fatalf("B revert lost preceding item %s: %v", id, err)
 		}
 	}
-	if _, _, err := st.DeleteConversationFromItem("t1", first.ID); err != nil {
+	if _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := st.GetThreadItem("t1", tailA.ID); err != nil || !found {

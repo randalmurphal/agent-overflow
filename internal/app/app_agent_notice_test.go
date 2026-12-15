@@ -356,7 +356,7 @@ func TestAClearedQueueTellsTheThreadItsSendWasNotDelivered(t *testing.T) {
 		unlock()
 		t.Fatalf("cleared queue kept %+v, want only the two sends waiting for their notices", rows)
 	}
-	if _, _, err := a.store.DeleteConversationFromTurn(thread.ID, 0); err != nil {
+	if _, _, err := a.store.DeleteConversationFromTurn(mustLiveSession(t, a.store, thread.ID), 0); err != nil {
 		unlock()
 		t.Fatalf("DeleteConversationFromTurn: %v", err)
 	}

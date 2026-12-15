@@ -145,7 +145,7 @@ func (a *App) RevertConversationAndResendMessage(
 	if err != nil {
 		return result, err
 	}
-	thread, item, err := a.resolveRevertAndResendTarget(threadID, userItemID, opts.KillRunningBackgroundTasks)
+	thread, live, item, err := a.resolveRevertAndResendTarget(threadID, userItemID, opts.KillRunningBackgroundTasks)
 	if err != nil {
 		return result, err
 	}
@@ -187,6 +187,7 @@ func (a *App) RevertConversationAndResendMessage(
 	cut, err := a.rollbackConversationLocked(rollbackConversationLockedArgs{
 		ctx:                         ctx,
 		thread:                      thread,
+		live:                        live,
 		userItem:                    item,
 		anchor:                      anchor,
 		errorPrefix:                 "revert and resend",
@@ -256,23 +257,25 @@ func (a *App) RevertConversationAndResendMessage(
 // background task appearing).
 //
 // Every rejection here means "the revert never happened": nothing has
-// been staged, cut, or emitted at this point.
+// been staged, cut, or emitted at this point. That includes a message of
+// a closed session (store.ErrCutInClosedSession): only the live session
+// can be cut, so the live session it returns owns the message.
 func (a *App) resolveRevertAndResendTarget(
 	threadID, userItemID string, killRunningBackgroundTasks bool,
-) (store.Thread, store.Item, error) {
+) (store.Thread, store.LiveSession, store.Item, error) {
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
-		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: %w", err)
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: %w", err)
 	}
 
 	// A known provider without rollback is refused before anything is
 	// staged. An unrecognized one is refused by the rollback itself, after
 	// staging, so the edit returns to the composer.
 	if provider.IsKnownProvider(thread.Provider) && !provider.CapabilitiesForProvider(thread.Provider).SupportsConversationRollback() {
-		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: provider %q does not support in-place revert", thread.Provider)
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: provider %q does not support in-place revert", thread.Provider)
 	}
 	if thread.Mode == threadmode.ModeWorkflow {
-		return store.Thread{}, store.Item{}, errors.New("revert and resend: workflow threads cannot edit and resend a past message")
+		return store.Thread{}, store.LiveSession{}, store.Item{}, errors.New("revert and resend: workflow threads cannot edit and resend a past message")
 	}
 
 	// Reject an in-place revert while a turn is live: truncating a
@@ -282,9 +285,9 @@ func (a *App) resolveRevertAndResendTarget(
 	// defense-in-depth for script callers and races, mirroring
 	// ForkThreadFromMessage.
 	if _, active, err := a.store.GetActiveTurn(threadID); err != nil {
-		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: active turn check: %w", err)
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: active turn check: %w", err)
 	} else if active {
-		return store.Thread{}, store.Item{}, errors.New("revert and resend: cannot revert while a turn is in progress; interrupt or wait first")
+		return store.Thread{}, store.LiveSession{}, store.Item{}, errors.New("revert and resend: cannot revert while a turn is in progress; interrupt or wait first")
 	}
 
 	// GetActiveTurn only sees turns whose wire turn-start already landed
@@ -296,25 +299,32 @@ func (a *App) resolveRevertAndResendTarget(
 	// without this check a revert clicked in the echo gap would kill the
 	// in-flight send and truncate its just-persisted message.
 	if a.triageRouter() != nil && a.triageRouter().HasPendingSendForThread(threadID) {
-		return store.Thread{}, store.Item{}, errors.New("revert and resend: cannot revert while a send is awaiting provider confirmation; wait for the turn to start")
+		return store.Thread{}, store.LiveSession{}, store.Item{}, errors.New("revert and resend: cannot revert while a send is awaiting provider confirmation; wait for the turn to start")
 	}
 
 	if !killRunningBackgroundTasks {
 		if running, err := a.hasRunningBackgroundTasks(threadID); err != nil {
-			return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: check background tasks: %w", err)
+			return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: check background tasks: %w", err)
 		} else if running {
-			return store.Thread{}, store.Item{}, errors.New("revert and resend: running background tasks must be killed before reverting")
+			return store.Thread{}, store.LiveSession{}, store.Item{}, errors.New("revert and resend: running background tasks must be killed before reverting")
 		}
 	}
 
 	item, found, err := a.store.GetThreadItem(threadID, userItemID)
 	if err != nil {
-		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: load user item: %w", err)
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: load user item: %w", err)
 	}
 	if !found || item.Kind != "user_text" || item.Role != "user" || store.IsWireOnlyUserItem(item) {
-		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: %q is not a user message", userItemID)
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: %q is not a user message", userItemID)
 	}
-	return thread, item, nil
+	live, err := a.store.LiveSession(threadID)
+	if err != nil {
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: %w", err)
+	}
+	if item.TurnIndex < live.FirstTurn() {
+		return store.Thread{}, store.LiveSession{}, store.Item{}, fmt.Errorf("revert and resend: %q: %w", userItemID, store.ErrCutInClosedSession)
+	}
+	return thread, live, item, nil
 }
 
 func (a *App) recoverReplacementDraft(who transport.ClientIdentity, recovery store.ThreadDraftRecovery) error {

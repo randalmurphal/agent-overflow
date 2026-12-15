@@ -140,7 +140,7 @@ func TestCodexAgentCommandCompletionWritesNothingOnceACutRemovedItsAgent(t *test
 			endRootTurn(t, r, "t1", 1)
 
 			cut := func() {
-				if _, _, err := st.DeleteConversationFromTurn("t1", 1); err != nil {
+				if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
 					t.Errorf("cut: %v", err)
 				}
 				r.ForgetCutHistory("t1", 1)
@@ -283,7 +283,7 @@ func TestCodexAgentTerminalInteractionLandsOnAgentTurn(t *testing.T) {
 			startAgentCommand(t, r, "t1", "spawn-agent", "child-cmd", "pid-child", "child-turn")
 			endRootTurn(t, r, "t1", 0)
 			cut := func() {
-				if _, _, err := st.DeleteConversationFromTurn("t1", 0); err != nil {
+				if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 0); err != nil {
 					t.Errorf("cut: %v", err)
 				}
 				r.ForgetCutHistory("t1", 0)

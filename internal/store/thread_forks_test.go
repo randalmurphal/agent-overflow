@@ -13,7 +13,7 @@ func mustPointerFork(t *testing.T, s *Store, src, dst string, cut ForkCut) {
 	t.Helper()
 	fork := makeThread(dst, "claude")
 	fork.ForkedFromThreadID = src
-	if err := s.CreatePointerFork(fork, src, cut, testInterruptedSummary, 999); err != nil {
+	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, src), cut, testInterruptedSummary, 999); err != nil {
 		t.Fatalf("fork %s from %s: %v", dst, src, err)
 	}
 }
@@ -715,7 +715,7 @@ func TestPointerForkBeforeTurnOpeningAnchor(t *testing.T) {
 	assertTurnsRemaining(t, s, "empty", nil)
 
 	fork := makeThread("missing", "claude")
-	if err := s.CreatePointerFork(fork, "src", ForkCut{BeforeItemID: "no-such-item"}, testInterruptedSummary, 1); err == nil {
+	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, "src"), ForkCut{BeforeItemID: "no-such-item"}, testInterruptedSummary, 1); err == nil {
 		t.Fatal("expected error for missing anchor")
 	}
 	if _, err := s.GetThread("missing"); err == nil {
@@ -799,13 +799,13 @@ func TestCreatePointerForkRefusesMalformedRequests(t *testing.T) {
 	turn := 0
 	for name, call := range map[string]func() error{
 		"nil summarise": func() error {
-			return s.CreatePointerFork(makeThread("a", "claude"), "src", ForkCut{}, nil, 1)
+			return s.CreatePointerFork(makeThread("a", "claude"), mustLiveSession(t, s, "src"), ForkCut{}, nil, 1)
 		},
 		"both cuts": func() error {
-			return s.CreatePointerFork(makeThread("b", "claude"), "src", ForkCut{ThroughTurn: &turn, BeforeItemID: "u"}, testInterruptedSummary, 1)
+			return s.CreatePointerFork(makeThread("b", "claude"), mustLiveSession(t, s, "src"), ForkCut{ThroughTurn: &turn, BeforeItemID: "u"}, testInterruptedSummary, 1)
 		},
 		"missing source": func() error {
-			return s.CreatePointerFork(makeThread("c", "claude"), "nope", ForkCut{}, testInterruptedSummary, 1)
+			return s.CreatePointerFork(makeThread("c", "claude"), LiveSession{threadID: "nope"}, ForkCut{}, testInterruptedSummary, 1)
 		},
 	} {
 		if err := call(); err == nil {
@@ -817,7 +817,7 @@ func TestCreatePointerForkRefusesMalformedRequests(t *testing.T) {
 			t.Errorf("refused fork %s left a thread row", id)
 		}
 	}
-	if err := s.CreatePointerFork(makeThread("d", "claude"), "src", ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread("d", "claude"), mustLiveSession(t, s, "src"), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetThread("d"); err != nil {

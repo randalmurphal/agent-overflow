@@ -610,7 +610,7 @@ func TestSubagentAggregateStatementPlans(t *testing.T) {
 	// each imported arm probes the parent lookup, as the descendant walk
 	// does, and sorts that launch's imported children, the only sorts the
 	// plan holds.
-	if err := s.CreatePointerFork(makeThread(thread+"-fork", "claude"), thread, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(thread+"-fork", "claude"), mustLiveSession(t, s, thread), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	for depth, viewer := range []string{thread, thread + "-fork"} {
@@ -713,11 +713,11 @@ func TestSubagentAggregateRollbackRecomputesSurvivors(t *testing.T) {
 	}
 	genBefore, _ := subagentStampStateForTest(t, s, thread, "L")
 
-	if _, _, err := s.DeleteConversationFromTurn(thread, 4); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), 4); err != nil {
 		t.Fatalf("delete from turn: %v", err)
 	}
 	assertSubagentStampParity(t, s, thread, "cut from turn", true)
-	if _, _, err := s.DeleteConversationFromItem(thread, "L-t3"); err != nil {
+	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, thread), "L-t3"); err != nil {
 		t.Fatalf("delete from item: %v", err)
 	}
 	assertSubagentStampParity(t, s, thread, "cut from item", true)

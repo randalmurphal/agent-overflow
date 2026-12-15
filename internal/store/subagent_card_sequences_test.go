@@ -1152,7 +1152,7 @@ func (q *cardSequence) opCut([]seqRow) (cardSequenceOp, bool) {
 	}
 	from := q.turn - q.rng.Intn(2)
 	return cardSequenceOp{fmt.Sprintf("DeleteConversationFromTurn %d", from), func() error {
-		if _, _, err := q.s.DeleteConversationFromTurn(q.thread, from); err != nil {
+		if _, _, err := q.s.DeleteConversationFromTurn(mustLiveSession(q.t, q.s, q.thread), from); err != nil {
 			return err
 		}
 		q.openTurn(from)
@@ -1209,7 +1209,7 @@ func (q *cardSequence) opFork(rows []seqRow) (cardSequenceOp, bool) {
 		provider = "codex"
 	}
 	return cardSequenceOp{fmt.Sprintf("CreatePointerFork %s of %s, %s", fork, source, how), func() error {
-		if err := q.s.CreatePointerFork(makeThread(fork, provider), source, cut, func(string) string { return "stopped" }, q.now()); err != nil {
+		if err := q.s.CreatePointerFork(makeThread(fork, provider), mustLiveSession(q.t, q.s, source), cut, func(string) string { return "stopped" }, q.now()); err != nil {
 			return err
 		}
 		q.forks = append(q.forks, fork)

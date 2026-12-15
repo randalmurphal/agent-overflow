@@ -12,11 +12,17 @@ var settledLaunchCuts = []struct {
 	cut  func(*Store, string) error
 }{
 	{"item cut", func(s *Store, thread string) error {
-		_, _, err := s.DeleteConversationFromItem(thread, "u1")
+		live, err := s.LiveSession(thread)
+		if err == nil {
+			_, _, err = s.DeleteConversationFromItem(live, "u1")
+		}
 		return err
 	}},
 	{"turn cut", func(s *Store, thread string) error {
-		_, _, err := s.DeleteConversationFromTurn(thread, 1)
+		live, err := s.LiveSession(thread)
+		if err == nil {
+			_, _, err = s.DeleteConversationFromTurn(live, 1)
+		}
 		return err
 	}},
 }

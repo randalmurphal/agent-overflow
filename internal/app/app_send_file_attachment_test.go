@@ -414,13 +414,13 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 			forkThread := source
 			forkThread.ID = "fork-" + uuid.NewString()
 			forkThread.ForkedFromThreadID = source.ID
-			if err := app.store.CreatePointerFork(forkThread, source.ID, store.ForkCut{}, func(s string) string { return s }, 2); err != nil {
+			if err := app.store.CreatePointerFork(forkThread, mustLiveSession(t, app.store, source.ID), store.ForkCut{}, func(s string) string { return s }, 2); err != nil {
 				t.Fatalf("CreatePointerFork(fork): %v", err)
 			}
 			grandchild := forkThread
 			grandchild.ID = "grandchild-" + uuid.NewString()
 			grandchild.ForkedFromThreadID = forkThread.ID
-			if err := app.store.CreatePointerFork(grandchild, forkThread.ID, store.ForkCut{}, func(s string) string { return s }, 3); err != nil {
+			if err := app.store.CreatePointerFork(grandchild, mustLiveSession(t, app.store, forkThread.ID), store.ForkCut{}, func(s string) string { return s }, 3); err != nil {
 				t.Fatalf("CreatePointerFork(grandchild): %v", err)
 			}
 
@@ -524,7 +524,7 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 			legacyFork := source
 			legacyFork.ID = "legacy-fork-" + uuid.NewString()
 			legacyFork.ForkedFromThreadID = source.ID
-			if err := app.store.CreatePointerFork(legacyFork, source.ID, store.ForkCut{}, func(s string) string { return s }, 4); err != nil {
+			if err := app.store.CreatePointerFork(legacyFork, mustLiveSession(t, app.store, source.ID), store.ForkCut{}, func(s string) string { return s }, 4); err != nil {
 				t.Fatalf("CreatePointerFork(legacyFork): %v", err)
 			}
 

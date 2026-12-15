@@ -69,7 +69,7 @@ func TestSourceDeleteKeepsItAsAHolder(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT fork_source_title FROM threads WHERE id = 'F'`).Scan(&origin); err != nil || origin != "Thread S" {
 		t.Fatalf("F's origin title = %q, %v", origin, err)
 	}
-	err = s.CreatePointerFork(makeThread("late", "claude"), "S", ForkCut{}, testInterruptedSummary, 999)
+	err = s.CreatePointerFork(makeThread("late", "claude"), mustLiveSession(t, s, "S"), ForkCut{}, testInterruptedSummary, 999)
 	if !errors.Is(err, ErrForkSourceDeleted) {
 		t.Fatalf("a fork of a holder = %v, want ErrForkSourceDeleted", err)
 	}
@@ -192,9 +192,11 @@ func TestPointerForkOfADeletingSourceIsRefused(t *testing.T) {
 	mustExec(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1199)
 		INSERT INTO items(thread_id,id,turn_index,item_index,kind,role,status,summary,meta,created_at,updated_at)
 		SELECT 'S', 'r' || i, i / 10, i % 10, 'assistant_text', 'assistant', 'completed', 'row', '{}', 1, 1 FROM n`)
+	// The session a fork's caller read before the delete began.
+	source := mustLiveSession(t, s, "S")
 	refused := func(fork string, cut ForkCut) {
 		t.Helper()
-		err := s.CreatePointerFork(makeThread(fork, "claude"), "S", cut, testInterruptedSummary, 999)
+		err := s.CreatePointerFork(makeThread(fork, "claude"), source, cut, testInterruptedSummary, 999)
 		if !errors.Is(err, ErrForkSourceDeleted) {
 			t.Errorf("fork %s of a deleting source = %v, want ErrForkSourceDeleted", fork, err)
 		}
@@ -243,7 +245,7 @@ func TestPointerForkAdmittedAsTheDeleteBeginsIsKept(t *testing.T) {
 		}
 		return testInterruptedSummary(summary)
 	}
-	if err := s.CreatePointerFork(makeThread("N", "claude"), "S", ForkCut{}, summarise, 999); err != nil {
+	if err := s.CreatePointerFork(makeThread("N", "claude"), mustLiveSession(t, s, "S"), ForkCut{}, summarise, 999); err != nil {
 		t.Fatalf("a fork admitted before the delete = %v", err)
 	}
 	if !started {
@@ -266,7 +268,7 @@ func TestPointerForkSourceEmptiedThenCleanedUp(t *testing.T) {
 	s := newTestStore(t)
 	seedLinearSource(t, s, "S", 1)
 	mustPointerFork(t, s, "S", "F", ForkCut{})
-	if _, _, err := s.DeleteConversationFromTurn("S", 0); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 0); err != nil {
 		t.Fatal(err)
 	}
 	requireIDs(t, "F rows", itemIDs(forkRows(t, s, "F")), []string{"u0", "a0"})

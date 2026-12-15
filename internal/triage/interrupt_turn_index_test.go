@@ -238,7 +238,7 @@ func TestSampleInterrupt_LiveRevertReusedIndexIsCut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("turn complete: %v", err)
 	}
-	if _, _, err := st.DeleteConversationFromTurn("t1", 1); err != nil {
+	if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
 		t.Fatal(err)
 	}
 

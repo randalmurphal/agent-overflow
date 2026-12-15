@@ -468,7 +468,7 @@ func TestATurnCutTwiceCarriesOneStopRow(t *testing.T) {
 	}
 
 	router.MarkThreadActive("t1", "session-b")
-	if _, _, err := st.DeleteConversationFromTurn("t1", 2); err != nil {
+	if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 2); err != nil {
 		t.Fatalf("revert turn 2: %v", err)
 	}
 	seedOpenTurn(t, router, st, "t1", 2)

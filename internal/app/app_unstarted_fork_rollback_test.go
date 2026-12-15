@@ -146,6 +146,7 @@ func TestRollbackOfUnstartedForkUsesTheSessionCommittedDuringTheStop(t *testing.
 	t.Parallel()
 	x := newUnstartedForkFixture(t)
 	stale := x.fork
+	staleLive := mustLiveSession(t, x.app.store, x.fork.ID)
 	item, found, err := x.app.store.GetThreadItem(x.fork.ID, "fork:u2")
 	if err != nil || !found {
 		t.Fatalf("GetThreadItem: found=%v err=%v", found, err)
@@ -155,7 +156,7 @@ func TestRollbackOfUnstartedForkUsesTheSessionCommittedDuringTheStop(t *testing.
 	}
 
 	unlock := x.app.threadLocks().Lock(x.fork.ID)
-	err = x.app.rollbackClaudeThreadToMessage(stale, testHome(t, x.app), x.app.resolveMessageAnchor("test", x.fork.ID, item), item)
+	err = x.app.rollbackClaudeThreadToMessage(stale, staleLive, testHome(t, x.app), x.app.resolveMessageAnchor("test", x.fork.ID, item), item)
 	unlock()
 	if err != nil {
 		t.Fatalf("rollback: %v", err)

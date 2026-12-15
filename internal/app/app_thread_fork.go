@@ -151,6 +151,13 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	if err != nil {
 		return store.Thread{}, err
 	}
+	// The session the fork continues: every native step below reads its
+	// refs and counts its turns, and the pointer fork refuses a source
+	// that runs another one by the time it links.
+	session, err := a.store.LiveSession(source.ID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("fork thread: %w", err)
+	}
 	var home provider.Home
 	if providerHasThreadHome(source.Provider) {
 		if home, err = a.threadHome(source.ProviderRef()); err != nil {
@@ -241,19 +248,29 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	timing.next("checkpoint")
 	var agyCutMaxIdx *int
 	if atTurnIndex == nil && source.Provider == string(provider.Claude) {
-		cut, err := a.captureClaudeMidTurnCut(source, home)
+		cut, err := a.captureClaudeMidTurnCut(source, session, home)
 		if err != nil {
 			return store.Thread{}, err
 		}
 		if !live && cut.degenerate() {
-			return store.Thread{}, fmt.Errorf("fork thread: source thread %q has no resumable Claude session", source.ID)
+			// A session a switch started that holds no turn yet (none
+			// started, or its opening prompt was reverted) has nothing to
+			// resume: the fork starts fresh, as a Codex or Antigravity fork
+			// does there.
+			fresh, err := a.switchedSessionHoldsNoTurn(session)
+			if err != nil {
+				return store.Thread{}, fmt.Errorf("fork thread: %w", err)
+			}
+			if !fresh {
+				return store.Thread{}, fmt.Errorf("fork thread: source thread %q has no resumable Claude session", source.ID)
+			}
 		}
 		midTurnCut = &cut
-	} else if atTurnIndex == nil && source.Provider == string(provider.Agy) && source.SessionRef != "" {
+	} else if atTurnIndex == nil && source.Provider == string(provider.Agy) && session.SessionRef() != "" {
 		// Pin the native Antigravity step ceiling BEFORE CreatePointerFork so a
 		// streaming turn completing between pointer commit and DB clone cannot
 		// hand the fork an assistant answer absent from its visible timeline.
-		maxIdx, err := agy.ReadForkCheckpoint(a.agyAppDataDir(), source.SessionRef)
+		maxIdx, err := agy.ReadForkCheckpoint(a.agyAppDataDir(), session.SessionRef())
 		if err != nil {
 			return store.Thread{}, fmt.Errorf("fork thread: capture agy checkpoint: %w", err)
 		}
@@ -312,7 +329,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	var cleanups cleanupStack
 
 	timing.next("create")
-	if err := a.threadApplication().CreatePointerFork(fork, source.ID, store.ForkCut{ThroughTurn: atTurnIndex}); err != nil {
+	if err := a.threadApplication().CreatePointerFork(fork, session, store.ForkCut{ThroughTurn: atTurnIndex}); err != nil {
 		return store.Thread{}, forkRefusal(fmt.Errorf("fork thread: create fork thread: %w", err))
 	}
 	cleanups.Add(func() error { return a.cleanupForkThread(fork.ID) })
@@ -324,7 +341,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
 	timing.next("provider")
-	resume, err := a.resolveForkResumeState(ctx, source, home, fork.ID, atTurnIndex, midTurnCut, agyCutMaxIdx, opts.Lineage)
+	resume, err := a.resolveForkResumeState(ctx, source, session, home, fork.ID, atTurnIndex, midTurnCut, agyCutMaxIdx, opts.Lineage)
 	if err != nil {
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
@@ -332,16 +349,13 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 		cleanups.Add(resume.Cleanup)
 	}
 	timing.next("publish")
-	fork.SessionRef = resume.SessionRef
-	fork.PendingForkRef = resume.PendingForkRef
-	fork.PendingForkResumeAt = resume.PinnedResumeAt
 
 	// The pin is one-shot state no whole-row UpdateThread may carry (see
 	// SetThreadForkResume): and the rest of the fork row was already
 	// written by CreateThread above, so the resume wiring is all that is
 	// left to persist.
 	if err := a.store.SetThreadForkResume(
-		fork.ID, fork.SessionRef, fork.PendingForkRef, fork.PendingForkResumeAt,
+		fork.ID, resume.SessionRef, resume.PendingForkRef, resume.PinnedResumeAt,
 	); err != nil {
 		return store.Thread{}, errors.Join(
 			fmt.Errorf("fork thread: persist fork state: %w", err),
@@ -403,6 +417,10 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	source, err := a.forkSource("fork thread from message", sourceThreadID)
 	if err != nil {
 		return store.Thread{}, err
+	}
+	session, err := a.store.LiveSession(source.ID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("fork thread from message: %w", err)
 	}
 	var home provider.Home
 	if providerHasThreadHome(source.Provider) {
@@ -471,7 +489,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 		cut = store.ForkCut{ThroughTurn: &lastKeptTurn}
 	}
 	timing.next("create")
-	if err := a.threadApplication().CreatePointerFork(fork, source.ID, cut); err != nil {
+	if err := a.threadApplication().CreatePointerFork(fork, session, cut); err != nil {
 		return store.Thread{}, forkRefusal(fmt.Errorf("fork thread from message: create fork thread: %w", err))
 	}
 	cleanups.Add(func() error { return a.cleanupForkThread(fork.ID) })
@@ -489,7 +507,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
 	timing.next("provider")
-	resume, err := a.resolveMessageForkResumeState(ctx, source, home, anchor, item)
+	resume, err := a.resolveMessageForkResumeState(ctx, source, session, home, anchor, item)
 	if err != nil {
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
@@ -497,14 +515,11 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 		cleanups.Add(resume.Cleanup)
 	}
 	timing.next("publish")
-	fork.SessionRef = resume.SessionRef
-	fork.PendingForkRef = resume.PendingForkRef
-	fork.PendingForkResumeAt = resume.PinnedResumeAt
 
 	// Same narrow write as ForkThread: CreateThread already wrote the row,
 	// and the pin may not ride a whole-row update.
 	if err := a.store.SetThreadForkResume(
-		fork.ID, fork.SessionRef, fork.PendingForkRef, fork.PendingForkResumeAt,
+		fork.ID, resume.SessionRef, resume.PendingForkRef, resume.PinnedResumeAt,
 	); err != nil {
 		return store.Thread{}, errors.Join(
 			fmt.Errorf("fork thread from message: persist fork state: %w", err),
@@ -553,4 +568,19 @@ func (a *App) cleanupForkThread(threadID string) error {
 		a.broadcastThreadDeleted(threadID)
 	}
 	return errors.Join(errs...)
+}
+
+// switchedSessionHoldsNoTurn reports whether a switch started live and no
+// turn of it has run yet, or its opening prompt was reverted. That
+// session has no provider session to fork: a tail fork of it starts
+// fresh. A thread that never switched is never such a session.
+func (a *App) switchedSessionHoldsNoTurn(live store.LiveSession) (bool, error) {
+	if live.Seq() == 0 {
+		return false, nil
+	}
+	lastTurn, err := a.store.LastTurnIndex(live.ThreadID())
+	if err != nil {
+		return false, fmt.Errorf("load the last turn index of %s: %w", live.ThreadID(), err)
+	}
+	return lastTurn < live.FirstTurn(), nil
 }

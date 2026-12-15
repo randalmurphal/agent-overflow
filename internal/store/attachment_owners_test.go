@@ -91,7 +91,7 @@ func TestForkAttachmentOwnersFollowCutAndRollback(t *testing.T) {
 	mustExec(t, s.db, `INSERT INTO turns(turn_id,thread_id,turn_index,started_at,completed_at) VALUES('source:1','source',1,1,2)`)
 	mustExec(t, s.db, `CREATE TRIGGER fail_fork_turn BEFORE INSERT ON turns WHEN NEW.thread_id='failed' BEGIN SELECT RAISE(ABORT,'fail after linking'); END`)
 	failed := makeThread("failed", "claude")
-	if err := s.CreatePointerFork(failed, "source", ForkCut{}, testInterruptedSummary, 1); err == nil {
+	if err := s.CreatePointerFork(failed, mustLiveSession(t, s, "source"), ForkCut{}, testInterruptedSummary, 1); err == nil {
 		t.Fatal("failed fork succeeded")
 	}
 	requireOwnership("failed fork", "failed", map[string]bool{"early": false, "late": false})

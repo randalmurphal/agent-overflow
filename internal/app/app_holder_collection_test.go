@@ -26,7 +26,7 @@ func seedHeldSource(t *testing.T, app *App, forks int) (string, []string) {
 	ids := make([]string, forks)
 	for i := range ids {
 		fork := store.BuildForkedThread(source)
-		if err := app.store.CreatePointerFork(fork, id, store.ForkCut{}, func(s string) string { return s }, 1); err != nil {
+		if err := app.store.CreatePointerFork(fork, mustLiveSession(t, app.store, id), store.ForkCut{}, func(s string) string { return s }, 1); err != nil {
 			t.Fatal(err)
 		}
 		ids[i] = fork.ID

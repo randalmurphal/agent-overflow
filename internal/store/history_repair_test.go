@@ -915,7 +915,7 @@ func TestUnsealThreadHistoryKeepsPointerForkViews(t *testing.T) {
 			sealItemsForTest(t, s, "src", ids[20:]...)
 			through := 1
 			for fork, cut := range map[string]ForkCut{"whole": {}, "cut": {ThroughTurn: &through}} {
-				if err := s.CreatePointerFork(makeThread(fork, "claude"), "src", cut, testInterruptedSummary, 999); err != nil {
+				if err := s.CreatePointerFork(makeThread(fork, "claude"), mustLiveSession(t, s, "src"), cut, testInterruptedSummary, 999); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1033,7 +1033,7 @@ func TestPruneOrphanPayloadsDeletesOnlyUnreferenced(t *testing.T) {
 	if err := s.ReplacePayloadData("imported", "item-000", []byte("overlay"), "{}", 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreatePointerFork(makeThread("fork", "claude"), "local", ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread("fork", "claude"), mustLiveSession(t, s, "local"), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	storedBytes := func(thread, id string) int64 {
@@ -1150,7 +1150,7 @@ func TestItemWritesLeaveNoOrphanPayloads(t *testing.T) {
 	}
 	upsert("local", "b", 0, "pb", "pa-in")
 	upsert("local", "c", 0, "pc", "c-in")
-	if err := s.CreatePointerFork(makeThread("fork", "claude"), "local", ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread("fork", "claude"), mustLiveSession(t, s, "local"), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 

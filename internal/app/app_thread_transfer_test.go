@@ -561,7 +561,7 @@ func TestPointerForkTransferReadsThroughItsDeletedSource(t *testing.T) {
 	}
 	fork := origin
 	fork.ID, fork.Title, fork.ForkedFromThreadID, fork.SessionRef, fork.CreatedAt, fork.UpdatedAt = uuid.NewString(), "Fork", origin.ID, uuid.NewString(), 2, 2
-	if err := source.store.CreatePointerFork(fork, origin.ID, store.ForkCut{}, func(s string) string { return s }, 1); err != nil {
+	if err := source.store.CreatePointerFork(fork, mustLiveSession(t, source.store, origin.ID), store.ForkCut{}, func(s string) string { return s }, 1); err != nil {
 		t.Fatal(err)
 	}
 	projects := testProviderProjectsDir(t, source)

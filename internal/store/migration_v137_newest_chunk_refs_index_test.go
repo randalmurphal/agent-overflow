@@ -131,7 +131,7 @@ func TestImportedPagesReadTheirOwnChunks(t *testing.T) {
 	seedImportedChunks(t, s, "few", few)
 	seedImportedChunks(t, s, "many", many)
 	for _, source := range []string{"few", "many"} {
-		if err := s.CreatePointerFork(makeThread(source+"-fork", "claude"), source, ForkCut{}, testInterruptedSummary, 1); err != nil {
+		if err := s.CreatePointerFork(makeThread(source+"-fork", "claude"), mustLiveSession(t, s, source), ForkCut{}, testInterruptedSummary, 1); err != nil {
 			t.Fatal(err)
 		}
 	}

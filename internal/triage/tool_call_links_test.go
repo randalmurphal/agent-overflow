@@ -283,7 +283,7 @@ func TestForgetCutHistoryDropsToolCallLinks(t *testing.T) {
 	if turn, err := router.turnIndexForScope("t1", "agent-1"); err != nil || turn != 2 {
 		t.Fatalf("scope turn = %d err=%v, want 2", turn, err)
 	}
-	if _, _, err := st.DeleteConversationFromTurn("t1", 2); err != nil {
+	if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 2); err != nil {
 		t.Fatalf("cut: %v", err)
 	}
 	router.ForgetCutHistory("t1", 2)

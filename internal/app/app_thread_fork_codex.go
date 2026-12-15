@@ -35,7 +35,7 @@ import (
 // a fork whose provider history disagrees with the items it shows.
 //
 // lineage is the thread the fork works for (forkOptions.Lineage).
-func (a *App) forkCodexThread(ctx context.Context, source store.Thread, home provider.Home, atTurnIndex *int, lineage string) (string, error) {
+func (a *App) forkCodexThread(ctx context.Context, source store.Thread, live store.LiveSession, home provider.Home, atTurnIndex *int, lineage string) (string, error) {
 	const op = "fork codex thread"
 	lastTurnID := ""
 	if atTurnIndex != nil {
@@ -49,7 +49,7 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, home pro
 				op, *atTurnIndex, source.ID, activeTurn.TurnIndex,
 			)
 		}
-		anchor, found, err := a.resolveCodexForkAnchor(ctx, source.ID, *atTurnIndex)
+		anchor, found, err := a.resolveCodexForkAnchor(ctx, live, *atTurnIndex)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", op, err)
 		}
@@ -63,11 +63,22 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, home pro
 	// anchored fork of a local-only prefix returned fresh above, so
 	// reaching here with no thread reference is an inconsistent row
 	// (tail fork of a never-connected thread, or provider-backed turns
-	// on a thread that lost its ref).
-	if source.SessionRef == "" {
+	// on a thread that lost its ref). A tail fork of a session a switch
+	// started that holds no turn forks nothing: it has no provider thread
+	// yet, and the fork starts fresh.
+	if live.SessionRef() == "" {
+		if atTurnIndex == nil {
+			fresh, err := a.switchedSessionHoldsNoTurn(live)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", op, err)
+			}
+			if fresh {
+				return "", nil
+			}
+		}
 		return "", fmt.Errorf("%s: source thread %q is missing a Codex thread reference", op, source.ID)
 	}
-	forkedID, err := a.forkCodexThreadAt(ctx, source, home, lastTurnID, lineage)
+	forkedID, err := a.forkCodexThreadAt(ctx, source, live, home, lastTurnID, lineage)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", op, err)
 	}
@@ -87,10 +98,14 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, home pro
 // provider-confirmed user messages but no provider turn ids is a
 // legacy-data hole (a fork made before forks carried turn rows), and
 // silently discarding its provider history would be worse than failing.
-func (a *App) resolveCodexForkAnchor(ctx context.Context, threadID string, lastKeptTurnIndex int) (string, bool, error) {
+//
+// Only live's turns are read: a closed session's turn ids name another
+// Codex thread, so a kept prefix with no provider-backed turn of its own
+// starts fresh.
+func (a *App) resolveCodexForkAnchor(ctx context.Context, live store.LiveSession, lastKeptTurnIndex int) (string, bool, error) {
 	return a.threadApplication().ResolveCodexForkAnchor(
-		threadID, lastKeptTurnIndex, func(threadID string, beforeTurnIndex int) (int, error) {
-			return a.knownCodexProviderTurnCountBefore(ctx, threadID, beforeTurnIndex)
+		live, lastKeptTurnIndex, func(live store.LiveSession, beforeTurnIndex int) (int, error) {
+			return a.knownCodexProviderTurnCountBefore(ctx, live, beforeTurnIndex)
 		},
 	)
 }
@@ -127,7 +142,7 @@ func (a *App) codexForkTimeout() time.Duration {
 // The child is created with Codex's own memory as its sessions will run
 // it, the fork working for lineage: a child created with it off would stay
 // out of mining after a start that leaves it on.
-func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, home provider.Home, lastTurnID, lineage string) (string, error) {
+func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, live store.LiveSession, home provider.Home, lastTurnID, lineage string) (string, error) {
 	memoryOff, err := a.lineageOwnMemoryOff(source.Provider, lineage)
 	if err != nil {
 		return "", err
@@ -139,7 +154,7 @@ func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, home p
 		Home:            home,
 		WorkDir:         source.WorkspacePath,
 		Env:             a.sessionProcessEnv(source.Provider),
-		SourceThreadID:  source.SessionRef,
+		SourceThreadID:  live.SessionRef(),
 		LastTurnID:      lastTurnID,
 		NativeMemoryOff: memoryOff,
 		Reaper:          a.groupReaper("codex fork"),
@@ -167,7 +182,7 @@ func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, home p
 // the thread has been loaded for as long as the session has existed and the
 // purge is racing the idle hook either way.
 func (a *App) withCodexThreadSessionPreparedBy(
-	source store.Thread, home provider.Home, prepare func(*codex.Session), fn func(*codex.Session) error,
+	source store.Thread, live store.LiveSession, home provider.Home, prepare func(*codex.Session), fn func(*codex.Session) error,
 ) error {
 	if activeSession, ok := a.activeCodexSession(source.ID); ok {
 		if prepare != nil {
@@ -189,7 +204,7 @@ func (a *App) withCodexThreadSessionPreparedBy(
 		Home:           home,
 		Model:          source.Model,
 		WorkDir:        source.WorkspacePath,
-		ResumeThreadID: source.SessionRef,
+		ResumeThreadID: live.SessionRef(),
 		BeforeResume:   prepare,
 		// Boot-mode overrides only, deliberately no `ao` credential: this is a
 		// throwaway app-server used to issue one fork request, not a session an

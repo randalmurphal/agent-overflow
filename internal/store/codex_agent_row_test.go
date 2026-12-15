@@ -53,7 +53,7 @@ func TestAppendCodexAgentRowFollowsItsParent(t *testing.T) {
 		t.Fatalf("interaction: %+v written=%v err=%v, want a terminal_interaction on turn 0", interaction, written, err)
 	}
 
-	if _, _, err := s.DeleteConversationFromTurn("t", 0); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t"), 0); err != nil {
 		t.Fatal(err)
 	}
 	command.ID = "cmd-late"
@@ -176,7 +176,7 @@ func TestAppendCodexAgentRowUnderAnInheritedParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.CreatePointerFork(makeThread("fork", "codex"), "source", ForkCut{}, testInterruptedSummary, base); err != nil {
+	if err := s.CreatePointerFork(makeThread("fork", "codex"), mustLiveSession(t, s, "source"), ForkCut{}, testInterruptedSummary, base); err != nil {
 		t.Fatal(err)
 	}
 	persisted, written, err := appendCodexAgentRowForTest(t, s, CodexAgentRow{ThreadID: "fork", ParentID: "spawn-1", ID: "cmd-last", Status: "completed", Summary: "Bash: ls", CreatedAt: base})
@@ -272,7 +272,7 @@ func TestAppendCodexAgentRowRefusesAnOutputIDHeldElsewhere(t *testing.T) {
 		if err := insertWithPayloadCarded(s, done, original); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.CreatePointerFork(makeThread("fork", "codex"), "source", ForkCut{}, testInterruptedSummary, base); err != nil {
+		if err := s.CreatePointerFork(makeThread("fork", "codex"), mustLiveSession(t, s, "source"), ForkCut{}, testInterruptedSummary, base); err != nil {
 			t.Fatal(err)
 		}
 		assertRefused(t, s, "fork", "fork", "source")

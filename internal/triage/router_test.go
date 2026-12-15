@@ -4796,3 +4796,13 @@ func TestCompactBoundaryPersistedTwiceKeepsOnePayload(t *testing.T) {
 		t.Fatalf("compaction payloads after two persists = %d, want 1", payloads)
 	}
 }
+
+// mustLiveSession reads the session threadID runs now.
+func mustLiveSession(t testing.TB, s *store.Store, threadID string) store.LiveSession {
+	t.Helper()
+	live, err := s.LiveSession(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
+}

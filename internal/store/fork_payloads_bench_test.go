@@ -34,7 +34,7 @@ func BenchmarkForkPayloadLength(b *testing.B) {
 	}
 	fork := source
 	fork.ID = "fork"
-	if err := s.CreatePointerFork(fork, "source", ForkCut{}, func(summary string) string { return summary }, 1); err != nil {
+	if err := s.CreatePointerFork(fork, mustLiveSession(b, s, "source"), ForkCut{}, func(summary string) string { return summary }, 1); err != nil {
 		b.Fatal(err)
 	}
 	for _, mode := range []string{"physical", "source", "fork"} {

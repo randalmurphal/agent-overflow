@@ -158,7 +158,7 @@ func TestSubagentCardCopiesTheInheritedAnchorsOnItsChain(t *testing.T) {
 	)
 	f.session.closeAll()
 	const fork = "t-rules-fork"
-	if err := f.s.CreatePointerFork(makeThread(fork, "claude"), f.thread, ForkCut{}, func(string) string { return "stopped" }, 9_000); err != nil {
+	if err := f.s.CreatePointerFork(makeThread(fork, "claude"), mustLiveSession(t, f.s, f.thread), ForkCut{}, func(string) string { return "stopped" }, 9_000); err != nil {
 		t.Fatal(err)
 	}
 	g := &cardRulesFixture{t: t, s: f.s, thread: fork, session: newCardSessionForTest(t, f.s, fork)}

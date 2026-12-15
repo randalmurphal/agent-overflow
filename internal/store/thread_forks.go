@@ -118,9 +118,13 @@ type forkCut struct {
 // origin is its thread row (fork_source_thread_id, fork_source_title); no
 // timeline row marks it.
 //
-// A cut that keeps nothing creates an ordinary empty thread. A cut before
-// the source's live session is refused (ErrForkInClosedSession).
-func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, summarise func(string) string, now int64) (err error) {
+// A cut that keeps nothing creates an ordinary empty thread. The fork
+// continues source, the session the caller read and acts on natively: a
+// source that runs another session by now is refused
+// (ErrLiveSessionChanged), and so is a cut before the live session's own
+// turns (ErrForkInClosedSession).
+func (s *Store) CreatePointerFork(fork Thread, source LiveSession, cut ForkCut, summarise func(string) string, now int64) (err error) {
+	sourceID := source.threadID
 	if summarise == nil {
 		return fmt.Errorf("store: create fork: summarise is required")
 	}
@@ -142,7 +146,7 @@ func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, sum
 	if err := recordAgentHelperTx(tx, prepared); err != nil {
 		return fmt.Errorf("store: create fork thread: %w", err)
 	}
-	if err := s.linkPointerForkTx(tx, prepared.ID, sourceID, cut, summarise, now); err != nil {
+	if err := s.linkPointerForkTx(tx, prepared.ID, source, cut, summarise, now); err != nil {
 		return err
 	}
 	// A fork starts with its source's ticket link, whatever its cut.
@@ -155,7 +159,8 @@ func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, sum
 	return nil
 }
 
-func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID, sourceID string, cut ForkCut, summarise func(string) string, now int64) error {
+func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID string, source LiveSession, cut ForkCut, summarise func(string) string, now int64) error {
+	sourceID := source.threadID
 	var title string
 	var depth int
 	if err := tx.QueryRow(
@@ -173,10 +178,10 @@ func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID, sourceID string, cut ForkC
 		return fmt.Errorf("store: fork %s: %w", sourceID, ErrForkSourceDeleted)
 	}
 	plan, err := resolveForkCutTx(tx, sourceID, cut)
-	if err != nil || plan.empty {
+	if err != nil {
 		return err
 	}
-	if err := copyForkSessionsTx(tx, forkID, sourceID, plan.turn); err != nil {
+	if err := copyForkSessionsTx(tx, forkID, source, plan); err != nil || plan.empty {
 		return err
 	}
 	if depth >= forkLineageMaxDepth {

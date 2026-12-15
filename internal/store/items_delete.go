@@ -107,17 +107,22 @@ func deleteItemRowsTx(tx *sql.Tx, w *cardWrite, predicate string, args []any, ac
 	return int64(len(deleted)), nil
 }
 
-// DeleteConversationFromTurn removes items and turn rows with
-// turn_index >= fromTurnIndex. Rolling back to a user message deletes
+// DeleteConversationFromTurn removes items and turn rows of live's thread
+// with turn_index >= fromTurnIndex. Rolling back to a user message deletes
 // that selected prompt too, so the predicate is inclusive. Message
 // anchors follow their ITEMS via the FK cascade, never their own
 // cached turn_index, which can drift from the item's (R8-3).
 // Everything runs in ONE transaction so a failure rolls back the whole
-// truncation.
-func (s *Store) DeleteConversationFromTurn(threadID string, fromTurnIndex int) (int, HistoryStamp, error) {
+// truncation. A cut is a cut of the live session, so it refuses a
+// fromTurnIndex in a closed session (checkLiveCutTx).
+func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) (int, HistoryStamp, error) {
 	var deleted int
 	var stamp HistoryStamp
+	threadID := live.threadID
 	err := s.writeItems(threadID, nil, "delete conversation from turn", func(tx *sql.Tx, w *cardWrite) error {
+		if err := checkLiveCutTx(tx, live, fromTurnIndex); err != nil {
+			return err
+		}
 		if err := cutAsyncQuestionsTx(tx, threadID, fromTurnIndex, "turn_index >= "+boundInt, []any{fromTurnIndex}); err != nil {
 			return err
 		}
@@ -208,12 +213,15 @@ func (s *Store) DeleteConversationFromTurn(threadID string, fromTurnIndex int) (
 // "everything in the anchor turn NOT in this list" is a complete
 // removal instruction even for pane-only rows SQLite never saw. Empty
 // when the anchor opened its turn (the common case: whole turn gone).
-func (s *Store) DeleteConversationFromItem(threadID, itemID string) ([]string, HistoryStamp, error) {
+//
+// Like DeleteConversationFromTurn, it cuts only live's session: an anchor
+// in a closed session is refused (checkLiveCutTx).
+func (s *Store) DeleteConversationFromItem(live LiveSession, itemID string) ([]string, HistoryStamp, error) {
 	var kept []string
 	var stamp HistoryStamp
-	err := s.writeItems(threadID, nil, "delete conversation from item", func(tx *sql.Tx, w *cardWrite) error {
+	err := s.writeItems(live.threadID, nil, "delete conversation from item", func(tx *sql.Tx, w *cardWrite) error {
 		var err error
-		kept, stamp, err = deleteConversationFromItemTx(tx, w, threadID, itemID)
+		kept, stamp, err = deleteConversationFromItemTx(tx, w, live, itemID)
 		return err
 	})
 	if err != nil {
@@ -222,7 +230,8 @@ func (s *Store) DeleteConversationFromItem(threadID, itemID string) ([]string, H
 	return kept, stamp, nil
 }
 
-func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, threadID, itemID string) ([]string, HistoryStamp, error) {
+func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, itemID string) ([]string, HistoryStamp, error) {
+	threadID := live.threadID
 	var turnIndex, itemIndex int
 	var meta string
 	anchorQuery, anchorArgs, err := timelineArms(tx, threadID, timelineSelection{
@@ -235,6 +244,9 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, threadID, itemID str
 	}
 	if err := tx.QueryRow(anchorQuery, anchorArgs...).Scan(&turnIndex, &itemIndex, &meta); err != nil {
 		return nil, HistoryStamp{}, fmt.Errorf("store: delete conversation from item lookup %s/%s: %w", threadID, itemID, err)
+	}
+	if err := checkLiveCutTx(tx, live, turnIndex); err != nil {
+		return nil, HistoryStamp{}, err
 	}
 	promotion, err := itemmeta.DecodePromotionState(meta)
 	if err != nil {

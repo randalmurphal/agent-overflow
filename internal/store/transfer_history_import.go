@@ -315,34 +315,39 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 }
 
 // checkTransferredSessionsTx refuses closed sessions the installed history
-// does not hold: one that ends past the turn after the history's last, or
-// whose boundary is not one of its rows. The installed history is the
-// thread's own items: a transfer target reads through no lineage or
-// import chunk.
-func checkTransferredSessionsTx(tx *sql.Tx, threadID string) error {
-	last, err := lastTurnIndexQ(tx, threadID)
+// does not hold as a switch leaves them: each session's boundary turn, its
+// end_turn-1, holds the session's boundary row, no user message and no
+// provider turn. The installed history is the thread's own items: a
+// transfer target reads through no lineage or import chunk.
+func checkTransferredSessionsTx(tx *sql.Tx, threadID string) (err error) {
+	rows, err := tx.Query(`SELECT s.seq, s.boundary_item_id,
+		  NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
+		    AND items.id = s.boundary_item_id AND items.turn_index = s.end_turn - 1),
+		  EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
+		    AND items.turn_index = s.end_turn - 1 AND items.kind = 'user_text'),
+		  EXISTS (SELECT 1 FROM turns WHERE turns.thread_id = s.thread_id AND turns.turn_index = s.end_turn - 1)
+		FROM thread_sessions AS s WHERE s.thread_id = ? ORDER BY s.seq`, threadID)
 	if err != nil {
-		return err
-	}
-	next := 0
-	if last.Valid {
-		next = int(last.Int64) + 1
-	}
-	var end int
-	var orphan string
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(end_turn), 0),
-		COALESCE((SELECT s.boundary_item_id FROM thread_sessions AS s WHERE s.thread_id = ?1
-		   AND NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id AND items.id = s.boundary_item_id) LIMIT 1), '')
-		FROM thread_sessions WHERE thread_id = ?1`, threadID).Scan(&end, &orphan); err != nil {
 		return fmt.Errorf("transfer: read the sessions of %s: %w", threadID, err)
 	}
-	if end > next {
-		return fmt.Errorf("%w: %s session ends at turn %d, past the history's next turn %d", ErrInvalidThreadSession, threadID, end, next)
+	defer closeRows(rows, "transfer: read the sessions", &err)
+	for rows.Next() {
+		var seq int
+		var boundary string
+		var misplaced, userRow, providerTurn bool
+		if err := rows.Scan(&seq, &boundary, &misplaced, &userRow, &providerTurn); err != nil {
+			return fmt.Errorf("transfer: read the sessions of %s: %w", threadID, err)
+		}
+		switch {
+		case misplaced:
+			return fmt.Errorf("%w: %s session %d's boundary %s is not in its boundary turn", ErrInvalidThreadSession, threadID, seq, boundary)
+		case userRow:
+			return fmt.Errorf("%w: %s session %d's boundary turn holds a user message", ErrInvalidThreadSession, threadID, seq)
+		case providerTurn:
+			return fmt.Errorf("%w: %s session %d's boundary turn is a provider turn", ErrInvalidThreadSession, threadID, seq)
+		}
 	}
-	if orphan != "" {
-		return fmt.Errorf("%w: %s session boundary %s is not in the history", ErrInvalidThreadSession, threadID, orphan)
-	}
-	return nil
+	return rows.Err()
 }
 
 // A turn's durable ID is global in SQLite, but its provider ID is local to
