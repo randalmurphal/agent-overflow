@@ -415,12 +415,19 @@ func TestSecurityMovesSplitLogin(t *testing.T) {
 	home := t.TempDir()
 	log := filepath.Join(home, "calls")
 	t.Setenv("FAKE_SECURITY_LOG", log)
-	primary := `{"organizationUuid":"org","keychainOverflow":{"slot":"a","key":"RtpeCz0F6YE3UTO6N1W660AnrGBw04czPvxH0RsLKF8=","organizationUuid":"org","login":"1d8fc6ceb1f94c63"}}`
-	t.Setenv("FAKE_SECURITY_READ_PAYLOAD", hex.EncodeToString([]byte(primary+"\n")))
+	primary, err := os.ReadFile("testdata/keychain/primary.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_SECURITY_READ_PAYLOAD", hex.EncodeToString(primary))
 	if _, err := kc.read(home, true); err == nil || IsCredentialMissing(err) {
 		t.Error("missing overflow accepted as a complete or absent login")
 	}
-	const sealed = "tNGAw0Gzk5HMRLI4sWiZLf0owE9HAdKnZY/JJiOZ+fnAetHQ2yVAHxGVjCkFVdvyB8/Vq9s2vydPC/0zFePb1PT5BeWxl6JcV3UQ8rW0AQPEh/T/JTvhm7Ld/wL+ObnXhJyHciDbIWX4GEcNN3VHI0Lg2R2wfIoHbN8qeQT9qzuD3++S0j43rvHZ//vG1POkKkg="
+	companion, err := os.ReadFile("testdata/keychain/sealed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := strings.TrimSpace(string(companion))
 	t.Setenv("FAKE_SECURITY_OVERFLOW", sealed)
 	data, err := kc.read(home, true)
 	if err != nil {

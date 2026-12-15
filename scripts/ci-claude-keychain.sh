@@ -32,4 +32,10 @@ security list-keychains -d user -s "$keychain"
 security default-keychain -d user -s "$keychain"
 [[ `security default-keychain -d user | cut -d '"' -f 2` == "$keychain" ]]
 [[ `security list-keychains -d user | cut -d '"' -f 2` == "$keychain" ]]
+# Seed a native split login independently of the adapter under test.
+fixtures=internal/provideraccounts/testdata/keychain
+read -r sealed < "$fixtures/sealed.txt"
+read -r primary < "$fixtures/primary.json"
+security add-generic-password -a "$username" -s "Claude Code-credentials-overflow-a" -w "$sealed"
+security add-generic-password -a "$username" -s "Claude Code-credentials" -w "$primary"$'\n'
 USER="$username" bin/ao-netns go run -trimpath ./internal/provideraccounts/testdata/keychain

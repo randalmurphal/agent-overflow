@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccounts"
 )
 
@@ -38,18 +39,33 @@ func exercise() (retErr error) {
 	if err := c.CreateDedicatedHome(name, "scope"); err != nil {
 		return err
 	}
-	var current provideraccounts.CredentialSnapshot
+	split, err := c.ReadCredentialSnapshot(name, "", true)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(split.Bytes(), []byte("test-login")) {
+		return errors.New("split login missing from the native credential")
+	}
+	current := split
+	preserve := "split"
 	for _, value := range []string{`quotes " and \`, "café 😀", strings.Repeat("x", 4096)} {
 		data, err := json.MarshalIndent(map[string]string{"fixture": value}, "", "  ")
 		if err != nil {
 			return err
 		}
-		if err := c.WriteDedicatedCredential(name, "scope", data); err != nil {
+		login, err := capture(c, data)
+		if err != nil {
+			return err
+		}
+		if err := c.WriteDedicatedCredential(name, "scope", login.Bytes()); err != nil {
 			return err
 		}
 		got, err := c.ReadDedicatedCredential(name, "scope")
 		if err != nil {
 			return err
+		}
+		if !bytes.Equal(login.Bytes(), got.Bytes()) {
+			return errors.New("dedicated login differs from captured login")
 		}
 		var parsed map[string]string
 		if err := json.Unmarshal(got.Bytes(), &parsed); err != nil || parsed["fixture"] != value {
@@ -58,10 +74,11 @@ func exercise() (retErr error) {
 		if err := c.WriteAccountCredential(name, "saved", got.Bytes()); err != nil {
 			return err
 		}
-		change := provideraccounts.Activation{Current: current, TargetID: "saved", Target: got}
+		change := provideraccounts.Activation{Current: current, PreserveID: preserve, TargetID: "saved", Target: got}
 		if err := c.ApplyActivation(name, change); err != nil {
 			return err
 		}
+		preserve = ""
 		current, err = c.ReadCredentialSnapshot(name, "", true)
 		if err != nil {
 			return err
@@ -70,7 +87,12 @@ func exercise() (retErr error) {
 			return errors.New("activated login differs from source")
 		}
 	}
-	if err := c.ApplyActivation(name, provideraccounts.Activation{Current: current}); err != nil {
+	restore := provideraccounts.Activation{Current: current, TargetID: "split", Target: split}
+	if err := c.ApplyActivation(name, restore); err != nil {
+		return err
+	}
+	// Sign-out compares both reassembled items with the original snapshot.
+	if err := c.ApplyActivation(name, provideraccounts.Activation{Current: split}); err != nil {
 		return err
 	}
 	if _, err := c.ReadCredential(name, "", true); !provideraccounts.IsCredentialMissing(err) {
@@ -82,5 +104,27 @@ func exercise() (retErr error) {
 	if _, err := c.ReadDedicatedCredential(name, "scope"); !provideraccounts.IsCredentialMissing(err) {
 		return fmt.Errorf("removed home still has a login: %v", err)
 	}
-	return c.RemoveAccount(name, "saved")
+	return errors.Join(c.RemoveAccount(name, "saved"), c.RemoveAccount(name, "split"))
+}
+
+// Capture the same bytes a sign-in would install, including normalization
+// at the Keychain boundary. The launch must see the same temporary home.
+func capture(c *provideraccounts.Credentials, data []byte) (login provideraccounts.CredentialSnapshot, retErr error) {
+	home, err := c.NewEphemeralHomeWithCredential("claude", data, provideraccounts.EphemeralOwner{})
+	if err != nil {
+		return login, err
+	}
+	defer func() { retErr = errors.Join(retErr, home.Cleanup()) }()
+	h, err := provider.DedicatedHome(provider.Claude, home.Path)
+	if err != nil {
+		return login, err
+	}
+	dir, named, err := h.ClaudeLaunchConfigDir()
+	if err != nil {
+		return login, err
+	}
+	if !named || dir != home.Path {
+		return login, errors.New("sign-in and capture use different configuration directories")
+	}
+	return c.ReadEphemeralCredential(home)
 }
