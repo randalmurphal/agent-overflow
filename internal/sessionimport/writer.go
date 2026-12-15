@@ -180,10 +180,14 @@ func newBuilder(s *store.Store, thread store.Thread) (*builder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sessionimport: read existing turns of %s: %w", thread.ID, err)
 	}
+	live, err := s.LiveSession(thread.ID)
+	if err != nil {
+		return nil, fmt.Errorf("sessionimport: read the live session of %s: %w", thread.ID, err)
+	}
 	return &builder{
 		thread:         thread,
 		byID:           map[string]*row{},
-		turns:          newTurnState(thread, next, takenTurnIDs),
+		turns:          newTurnState(thread, live.UsageSession(), next, takenTurnIDs),
 		itemIndex:      map[int]int{},
 		segmentSeq:     map[string]int{},
 		blockSeq:       map[string]int{},

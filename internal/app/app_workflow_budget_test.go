@@ -27,10 +27,10 @@ import (
 const codexPhaseModel = "gpt-5.6-sol"
 
 // codexUsageRow is one settled Codex phase turn as triage persists it.
-func codexUsageRow(itemID, threadID string, createdAt int64, input, output, cacheRead int) store.UsageLedgerRow {
+func codexUsageRow(t *testing.T, app *App, itemID, threadID string, createdAt int64, input, output, cacheRead int) store.UsageLedgerRow {
 	return store.UsageLedgerRow{
 		CreatedAt: createdAt, ProjectID: defaultTestProjectID, WorkItemID: itemID,
-		ThreadID: threadID, TurnID: threadID + "-turn", Provider: "codex", Model: codexPhaseModel,
+		ThreadID: threadID, Session: usageSessionOf(t, app.store, threadID), TurnID: threadID + "-turn", Provider: "codex", Model: codexPhaseModel,
 		InputTokens: input, OutputTokens: output, CacheReadInputTokens: cacheRead,
 		CostSource: "none",
 	}
@@ -59,7 +59,7 @@ func TestWorkflowTreeSpendPricesCodexTokenOnlyRows(t *testing.T) {
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
 		// 1M input + 1M output + 1M cache read at gpt-5.6-sol rates:
 		// $4.00 + $20.00 + $0.40.
-		codexUsageRow(item.ID, "phase-1", 2, 1_000_000, 1_000_000, 1_000_000),
+		codexUsageRow(t, app, item.ID, "phase-1", 2, 1_000_000, 1_000_000, 1_000_000),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestWorkflowTreeSpendReportsUnpricedRowsRatherThanFailing(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	item := createBudgetTestRun(t, app, "future-model", nil)
-	row := codexUsageRow(item.ID, "phase-1", 2, 1_000, 500, 0)
+	row := codexUsageRow(t, app, item.ID, "phase-1", 2, 1_000, 500, 0)
 	row.Model = "gpt-7-unreleased"
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{row}); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestWorkflowUSDBudgetIsCrossedByEstimatedCodexSpend(t *testing.T) {
 	app := newTestAppWithStore(t)
 	item := createBudgetTestRun(t, app, "budgeted", json.RawMessage(`{"usd":10}`))
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		codexUsageRow(item.ID, "phase-1", 2, 1_000_000, 1_000_000, 0),
+		codexUsageRow(t, app, item.ID, "phase-1", 2, 1_000_000, 1_000_000, 0),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +144,8 @@ func TestWorkflowRunBudgetSurvivesAnUnpriceableModel(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	item := createBudgetTestRun(t, app, "unjudgeable", json.RawMessage(`{"usd":25}`))
-	known := codexUsageRow(item.ID, "phase-1", 2, 200_000, 0, 0)
-	unknown := codexUsageRow(item.ID, "phase-2", 3, 1_000, 500, 0)
+	known := codexUsageRow(t, app, item.ID, "phase-1", 2, 200_000, 0, 0)
+	unknown := codexUsageRow(t, app, item.ID, "phase-2", 3, 1_000, 500, 0)
 	unknown.Model = "gpt-7-unreleased"
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{known, unknown}); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestWorkflowRunBudgetIsAbsentWithoutACeiling(t *testing.T) {
 	app := newTestAppWithStore(t)
 	item := createBudgetTestRun(t, app, "unbounded", nil)
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		codexUsageRow(item.ID, "phase-1", 2, 5_000_000, 5_000_000, 0),
+		codexUsageRow(t, app, item.ID, "phase-1", 2, 5_000_000, 5_000_000, 0),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +206,8 @@ func TestWorkflowRunBudgetNamesTheAncestorWhoseCeilingItSpends(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		codexUsageRow(root.ID, "root-phase", 2, 100, 0, 0),
-		codexUsageRow(child.ID, "child-phase", 3, 300, 0, 0),
+		codexUsageRow(t, app, root.ID, "root-phase", 2, 100, 0, 0),
+		codexUsageRow(t, app, child.ID, "child-phase", 3, 300, 0, 0),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +235,8 @@ func TestWorkflowRunStatusCarriesTheBudget(t *testing.T) {
 	budgeted := createBudgetTestRun(t, app, "with-budget", json.RawMessage(`{"tokens":1000}`))
 	unbudgeted := createBudgetTestRun(t, app, "no-budget", nil)
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		codexUsageRow(budgeted.ID, "phase-1", 2, 200, 50, 0),
-		codexUsageRow(unbudgeted.ID, "phase-1", 3, 900, 100, 0),
+		codexUsageRow(t, app, budgeted.ID, "phase-1", 2, 200, 50, 0),
+		codexUsageRow(t, app, unbudgeted.ID, "phase-1", 3, 900, 100, 0),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -283,11 +283,11 @@ func TestWorkflowItemDetailAndCostsPriceCodexSpend(t *testing.T) {
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
 		// One Claude turn that priced itself, one Codex turn that could not.
 		{
-			CreatedAt: 2, ProjectID: defaultTestProjectID, WorkItemID: item.ID, ThreadID: "claude-phase",
+			CreatedAt: 2, ProjectID: defaultTestProjectID, WorkItemID: item.ID, ThreadID: "claude-phase", Session: usageSessionOf(t, app.store, "claude-phase"),
 			Provider: "claude", Model: "claude-opus-5", InputTokens: 10, OutputTokens: 5,
 			CostUSD: 1.25, CostSource: "wire",
 		},
-		codexUsageRow(item.ID, "codex-phase", 3, 1_000_000, 0, 0),
+		codexUsageRow(t, app, item.ID, "codex-phase", 3, 1_000_000, 0, 0),
 	}); err != nil {
 		t.Fatal(err)
 	}

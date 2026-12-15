@@ -31,19 +31,19 @@ func seedGetUsageStatsRows(t *testing.T, app *App) (day1, day2 int64) {
 
 	rows := []store.UsageLedgerRow{
 		{
-			CreatedAt: day1, ThreadID: "t1", ProjectID: "p1", TurnID: "turn-1",
+			CreatedAt: day1, ThreadID: "t1", Session: usageSessionOf(t, app.store, "t1"), ProjectID: "p1", TurnID: "turn-1",
 			Provider: "claude", Model: "claude-sonnet-4-6",
 			InputTokens: 100, OutputTokens: 50,
 			CostUSD: 0.05, CostSource: "wire",
 		},
 		{
-			CreatedAt: day1, ThreadID: "t2", ProjectID: "p2", TurnID: "turn-2",
+			CreatedAt: day1, ThreadID: "t2", Session: usageSessionOf(t, app.store, "t2"), ProjectID: "p2", TurnID: "turn-2",
 			Provider: "codex", Model: "gpt-5.2-codex",
 			InputTokens: 2_000_000, OutputTokens: 1_000_000, CacheReadInputTokens: 1_000_000,
 			CostSource: "none",
 		},
 		{
-			CreatedAt: day2, ThreadID: "t2", ProjectID: "p2", TurnID: "turn-3",
+			CreatedAt: day2, ThreadID: "t2", Session: usageSessionOf(t, app.store, "t2"), ProjectID: "p2", TurnID: "turn-3",
 			Provider: "codex", Model: "totally-unknown-model",
 			InputTokens: 100, OutputTokens: 50,
 			CostSource: "none",
@@ -252,7 +252,7 @@ func TestGetUsageStats_NilStoreReturnsError(t *testing.T) {
 func TestGetUsageStatsReportedTokensAreEstimatedUntilFinalCost(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	row := store.UsageLedgerRow{ThreadID: "live-usage", TurnID: "turn", Provider: "claude", Model: "claude-haiku-4-5", CreatedAt: 100, OutputTokens: 50}
+	row := store.UsageLedgerRow{ThreadID: "live-usage", Session: usageSessionOf(t, app.store, "live-usage"), TurnID: "turn", Provider: "claude", Model: "claude-haiku-4-5", CreatedAt: 100, OutputTokens: 50}
 	if _, err := app.store.PutUsageProgress("scope", "0", []store.UsageLedgerRow{row}); err != nil {
 		t.Fatal(err)
 	}

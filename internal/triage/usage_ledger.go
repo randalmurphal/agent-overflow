@@ -19,8 +19,9 @@ const (
 	maxSeenSubagentUsageKeys   = 2048
 )
 
-// appendUsageLedger exchanges reported progress for final provider accounting.
-func (r *Router) appendUsageLedger(evt provider.ProviderEvent, turnID string, meta turnCompleteMeta, now int64) (err error) {
+// appendUsageLedger exchanges reported progress for final provider accounting
+// of the turn at turnIndex.
+func (r *Router) appendUsageLedger(evt provider.ProviderEvent, turnID string, turnIndex int, meta turnCompleteMeta, now int64) (err error) {
 	defer func() {
 		if err != nil {
 			r.emitUsageFailure(evt.ThreadID, err)
@@ -33,7 +34,11 @@ func (r *Router) appendUsageLedger(evt provider.ProviderEvent, turnID string, me
 	if (len(meta.ModelUsage) == 0 && own == 0) || evt.ParentToolUseID != "" {
 		return nil
 	}
-	rows := r.usageLedgerRows(evt, turnID, meta.ModelUsage, now)
+	attribution, err := r.store.UsageAttributionForTurn(evt.ThreadID, turnIndex)
+	if err != nil {
+		return fmt.Errorf("usage accounting for %s: %w", evt.ThreadID, err)
+	}
+	rows := r.usageLedgerRows(evt, turnID, attribution, meta.ModelUsage, now)
 	// The thread's own spend counts in its tally with the settlement that
 	// accounts it.
 	if err := r.store.AppendUsageAndReconcile(meta.UsageScope, rows, store.OwnSpend{ThreadID: evt.ThreadID, Tokens: own}); err != nil {
@@ -60,7 +65,11 @@ func (r *Router) handleUsageProgress(evt provider.ProviderEvent) (err error) {
 		return fmt.Errorf("usage progress turn: %w", err)
 	}
 	progress := evt.UsageProgress
-	rows := r.usageLedgerRows(evt, r.persistedTurnID(evt, turnIndex), progress.ModelUsage, eventTimestampMillis(evt))
+	attribution, err := r.store.UsageAttributionForTurn(evt.ThreadID, turnIndex)
+	if err != nil {
+		return fmt.Errorf("usage progress attribution: %w", err)
+	}
+	rows := r.usageLedgerRows(evt, r.persistedTurnID(evt, turnIndex), attribution, progress.ModelUsage, eventTimestampMillis(evt))
 	changed, err := r.store.PutUsageProgress(progress.Scope, progress.Segment, rows)
 	if err != nil {
 		return err
@@ -93,7 +102,7 @@ func (r *Router) handleSubagentUsage(evt provider.ProviderEvent) (err error) {
 		return nil
 	}
 
-	turnID, err := r.resolveSubagentUsageTurnID(evt)
+	turnID, attribution, err := r.resolveSubagentUsageTurn(evt)
 	if err != nil {
 		r.unclaimSubagentUsageBatchKey(evt.ThreadID, batchKey)
 		return fmt.Errorf("subagent usage turn: %w", err)
@@ -102,7 +111,7 @@ func (r *Router) handleSubagentUsage(evt provider.ProviderEvent) (err error) {
 	if !ok {
 		workItemID = r.resolveUsageWorkItem(evt.ThreadID)
 	}
-	rows := r.usageLedgerRowsForWorkItem(evt, turnID, workItemID, batch.Models, eventTimestampMillis(evt))
+	rows := r.usageLedgerRowsForWorkItem(evt, turnID, attribution, workItemID, batch.Models, eventTimestampMillis(evt))
 	if err := r.store.AppendUsage(rows); err != nil {
 		r.unclaimSubagentUsageBatchKey(evt.ThreadID, batchKey)
 		return fmt.Errorf("subagent usage accounting for %s: %w", evt.ThreadID, err)
@@ -111,7 +120,13 @@ func (r *Router) handleSubagentUsage(evt provider.ProviderEvent) (err error) {
 	return nil
 }
 
-func (r *Router) resolveSubagentUsageTurnID(evt provider.ProviderEvent) (string, error) {
+// resolveSubagentUsageTurn names the turn that launched the subagent and
+// its attribution, which places the spend in the session that holds it.
+func (r *Router) resolveSubagentUsageTurn(evt provider.ProviderEvent) (string, store.UsageAttribution, error) {
+	at := func(turnID string, turnIndex int) (string, store.UsageAttribution, error) {
+		attribution, err := r.store.UsageAttributionForTurn(evt.ThreadID, turnIndex)
+		return turnID, attribution, err
+	}
 	if itemID := strings.TrimSpace(evt.ItemID); itemID != "" {
 		item, found, err := r.store.GetThreadItem(evt.ThreadID, itemID)
 		if err != nil {
@@ -121,22 +136,26 @@ func (r *Router) resolveSubagentUsageTurnID(evt provider.ProviderEvent) (string,
 			if turnErr != nil {
 				log.Printf("triage: lookup turn %s/%d for subagent usage: %v", evt.ThreadID, item.TurnIndex, turnErr)
 			} else if turnFound && strings.TrimSpace(turn.TurnID) != "" {
-				return turn.TurnID, nil
+				return at(turn.TurnID, item.TurnIndex)
 			}
 			if tid := strings.TrimSpace(evt.TurnID); tid != "" {
-				return tid, nil
+				return at(tid, item.TurnIndex)
 			}
-			return resolveTurnID(evt, item.TurnIndex), nil
+			return at(resolveTurnID(evt, item.TurnIndex), item.TurnIndex)
 		}
 	}
 	if tid := strings.TrimSpace(evt.TurnID); tid != "" {
-		return tid, nil
+		// Spend for a turn a revert deleted counts in the live session: a
+		// revert runs only there, and only after it kills the running
+		// background tasks.
+		attribution, err := r.store.UsageAttributionForTurnID(evt.ThreadID, tid)
+		return tid, attribution, err
 	}
 	turnIndex, err := r.currentTurnIndex(evt.ThreadID)
 	if err != nil {
-		return "", err
+		return "", store.UsageAttribution{}, err
 	}
-	return r.persistedTurnID(evt, turnIndex), nil
+	return at(r.persistedTurnID(evt, turnIndex), turnIndex)
 }
 
 func (r *Router) resolveUsageWorkItem(threadID string) string {
@@ -222,18 +241,14 @@ func (r *Router) unclaimSubagentUsageBatchKey(threadID, batchKey string) {
 	delete(st.seenSubagentUsageKeys, batchKey)
 }
 
-func (r *Router) usageLedgerRows(evt provider.ProviderEvent, turnID string, models []provider.ModelTokenUsage, now int64) []store.UsageLedgerRow {
-	return r.usageLedgerRowsForWorkItem(evt, turnID, r.resolveUsageWorkItem(evt.ThreadID), models, now)
+func (r *Router) usageLedgerRows(evt provider.ProviderEvent, turnID string, attribution store.UsageAttribution, models []provider.ModelTokenUsage, now int64) []store.UsageLedgerRow {
+	return r.usageLedgerRowsForWorkItem(evt, turnID, attribution, r.resolveUsageWorkItem(evt.ThreadID), models, now)
 }
 
-func (r *Router) usageLedgerRowsForWorkItem(evt provider.ProviderEvent, turnID, workItemID string, models []provider.ModelTokenUsage, now int64) []store.UsageLedgerRow {
-	attribution, err := r.store.GetThreadContextSettings(evt.ThreadID)
-	if err != nil {
-		// Thread row unavailable (already deleted mid-settle). Persist
-		// unattributed rather than dropping spend.
-		log.Printf("triage: usage ledger attribution for %s: %v", evt.ThreadID, err)
-	}
-
+// usageLedgerRowsForWorkItem builds the rows of a turn's usage. A row's
+// session and provider both come from the session that holds the turn, so
+// usage that lands after a switch keeps the provider that spent it.
+func (r *Router) usageLedgerRowsForWorkItem(evt provider.ProviderEvent, turnID string, attribution store.UsageAttribution, workItemID string, models []provider.ModelTokenUsage, now int64) []store.UsageLedgerRow {
 	rows := make([]store.UsageLedgerRow, 0, len(models))
 	for _, m := range models {
 		source := ""
@@ -246,7 +261,8 @@ func (r *Router) usageLedgerRowsForWorkItem(evt provider.ProviderEvent, turnID, 
 			ProjectID:                attribution.ProjectID,
 			WorkItemID:               workItemID,
 			TurnID:                   turnID,
-			Provider:                 provider.UsageProviderFamily(attribution.Provider),
+			Session:                  attribution.Session,
+			Provider:                 provider.UsageProviderFamily(attribution.Session.Provider()),
 			Model:                    m.Model,
 			AccountingModel:          m.AccountingModel,
 			InputTokens:              m.InputTokens,

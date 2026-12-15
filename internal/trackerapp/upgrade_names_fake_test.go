@@ -80,6 +80,27 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v193 rebuilds usage_records over the two session_seq columns it
+		// adds, and adds the closed sessions' figure columns; the view as
+		// it was keeps its drop valid on the reopen.
+		s.sqlOnStore(t, `DROP VIEW usage_records`)
+		s.sqlOnStore(t, `ALTER TABLE usage_ledger DROP COLUMN session_seq`)
+		s.sqlOnStore(t, `ALTER TABLE usage_pending DROP COLUMN session_seq`)
+		s.sqlOnStore(t, `ALTER TABLE thread_sessions DROP COLUMN cost_usd_micros`)
+		s.sqlOnStore(t, `ALTER TABLE thread_sessions DROP COLUMN cost_source`)
+		s.sqlOnStore(t, `CREATE VIEW usage_records AS
+    SELECT created_at, thread_id, project_id, work_item_id, turn_id, provider, model,
+           input_tokens, output_tokens, cache_read_input_tokens,
+           cache_creation_input_tokens, reasoning_output_tokens, cost_usd, cost_source,
+           0 AS pending
+    FROM usage_ledger
+    UNION ALL
+    SELECT created_at, thread_id, project_id, work_item_id, turn_id, provider, model,
+           input_tokens, output_tokens, cache_read_input_tokens,
+           cache_creation_input_tokens, reasoning_output_tokens, 0 AS cost_usd,
+           'pending' AS cost_source, 1 AS pending
+    FROM usage_pending`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 193`)
 		for _, trigger := range []string{"trg_items_boundary_turn_insert", "trg_items_boundary_turn_update", "trg_turns_boundary_turn_insert"} {
 			s.sqlOnStore(t, `DROP TRIGGER `+trigger)
 		}

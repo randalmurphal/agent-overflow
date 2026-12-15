@@ -23,6 +23,9 @@ import (
 // sweep would flip an imported thread's history to "interrupted".
 type turnState struct {
 	thread store.Thread
+	// session is the thread's live session, which holds every turn an
+	// import adds: the import continues past the thread's last turn.
+	session store.UsageSession
 
 	turns       []store.Turn
 	completions []store.TurnCompletion
@@ -52,13 +55,14 @@ type turnState struct {
 	err error
 }
 
-func newTurnState(thread store.Thread, firstIndex int, taken map[string]struct{}) turnState {
+func newTurnState(thread store.Thread, session store.UsageSession, firstIndex int, taken map[string]struct{}) turnState {
 	claimed := make(map[string]struct{}, len(taken))
 	for id := range taken {
 		claimed[id] = struct{}{}
 	}
 	return turnState{
 		thread:       thread,
+		session:      session,
 		nextIndex:    firstIndex,
 		lastActivity: map[int]int64{},
 		turnIDByIdx:  map[int]string{},
@@ -229,7 +233,7 @@ func (t *turnState) settle(evt importir.Event, now int64, meta turnCompletion) {
 		TokenUsageJSON:     meta.tokenUsageJSON,
 		ErrorMessage:       meta.errorMessage,
 	})
-	t.usage = append(t.usage, usageRows(t.thread, t.openTurnID, completedAt, meta.modelUsage)...)
+	t.usage = append(t.usage, usageRows(t.thread, t.session, t.openTurnID, completedAt, meta.modelUsage)...)
 	t.openSettled = true
 	t.openIndex = 0
 }

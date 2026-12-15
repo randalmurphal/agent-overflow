@@ -56,7 +56,7 @@ func importBatchFixture(threadID string) ImportBatch {
 			},
 		},
 		Usage: []UsageLedgerRow{{
-			CreatedAt: importTurnComplete, ThreadID: threadID, ProjectID: defaultTestProjectID,
+			CreatedAt: importTurnComplete, ThreadID: threadID, Session: testUsageSession(threadID), ProjectID: defaultTestProjectID,
 			TurnID: threadID + ":1", Provider: "claude", Model: "claude-opus-4-8",
 			InputTokens: 10, OutputTokens: 4, CostSource: "none",
 		}},

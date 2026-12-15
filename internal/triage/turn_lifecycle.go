@@ -970,7 +970,7 @@ func (r *Router) settleTurnRow(evt provider.ProviderEvent, turnIndex int, now in
 		gate(evt.ThreadID)
 	}
 	ended = r.writeTurnEnd(evt.ThreadID, fields.logicalTurnID, now, fields.stopReason, fields.assistantMessageID, usageJSON, fields.errorMessage, "update turn "+fields.logicalTurnID) == nil
-	usageErr := r.appendUsageLedger(evt, fields.logicalTurnID, meta, now)
+	usageErr := r.appendUsageLedger(evt, fields.logicalTurnID, turnIndex, meta, now)
 	if quiet {
 		if ended {
 			r.keepThreadReadPast(evt.ThreadID, fields.logicalTurnID, now)
@@ -1147,7 +1147,7 @@ func (r *Router) persistLateTurnPayload(evt provider.ProviderEvent, turnIndex in
 	// Ledger rows append on every settle event: the provider emits
 	// per-turn DELTAS, so a late fold's usage is new spend the first
 	// settle could not have carried (a synthetic complete has none).
-	usageErr := r.appendUsageLedger(evt, turnID, meta, eventTimestampMillis(evt))
+	usageErr := r.appendUsageLedger(evt, turnID, turnIndex, meta, eventTimestampMillis(evt))
 	usageJSON := ""
 	if len(meta.Usage) > 0 {
 		usageJSON = string(meta.Usage)

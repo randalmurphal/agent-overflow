@@ -717,7 +717,7 @@ func TestWorkflowItemDetailAndListCostsIncludeUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		{CreatedAt: 2, ProjectID: defaultTestProjectID, WorkItemID: item.ID, ThreadID: "phase", Provider: "claude", Model: "m", InputTokens: 8, OutputTokens: 5, CostUSD: 1.25},
+		{CreatedAt: 2, ProjectID: defaultTestProjectID, WorkItemID: item.ID, ThreadID: "phase", Session: usageSessionOf(t, app.store, "phase"), Provider: "claude", Model: "m", InputTokens: 8, OutputTokens: 5, CostUSD: 1.25},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -796,7 +796,7 @@ func TestWorkflowListItemCostsRollUpRunTrees(t *testing.T) {
 	}
 	claudeRow := func(itemID, threadID string, costUSD float64) store.UsageLedgerRow {
 		return store.UsageLedgerRow{
-			CreatedAt: 2, ProjectID: defaultTestProjectID, WorkItemID: itemID, ThreadID: threadID,
+			CreatedAt: 2, ProjectID: defaultTestProjectID, WorkItemID: itemID, ThreadID: threadID, Session: usageSessionOf(t, app.store, threadID),
 			Provider: "claude", Model: "claude-opus-5", InputTokens: 10, OutputTokens: 5,
 			CostUSD: costUSD, CostSource: "wire",
 		}

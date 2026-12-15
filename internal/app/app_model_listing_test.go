@@ -47,8 +47,8 @@ func TestGetModelsForProviderKeepsRecentlyUsedModelsListed(t *testing.T) {
 	})
 	now := time.Now()
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		{CreatedAt: now.UnixMilli(), ThreadID: "t-recent", TurnID: "1", Provider: "claude", Model: "claude-opus-4-7[1m]"},
-		{CreatedAt: now.Add(-recentModelUseWindow - time.Hour).UnixMilli(), ThreadID: "t-old", TurnID: "1", Provider: "claude", Model: "claude-opus-4-6"},
+		{CreatedAt: now.UnixMilli(), ThreadID: "t-recent", Session: usageSessionOf(t, app.store, "t-recent"), TurnID: "1", Provider: "claude", Model: "claude-opus-4-7[1m]"},
+		{CreatedAt: now.Add(-recentModelUseWindow - time.Hour).UnixMilli(), ThreadID: "t-old", Session: usageSessionOf(t, app.store, "t-old"), TurnID: "1", Provider: "claude", Model: "claude-opus-4-6"},
 	}); err != nil {
 		t.Fatalf("AppendUsage: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestAFamilyNeverRunsAModelOnlyThePickerKeeps(t *testing.T) {
 		{Value: "haiku", ResolvedModel: "claude-haiku-4-5"},
 	})
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{
-		{CreatedAt: time.Now().Add(-24 * time.Hour).UnixMilli(), ThreadID: "t-recent", TurnID: "1", Provider: "claude", Model: "claude-haiku-5-5"},
+		{CreatedAt: time.Now().Add(-24 * time.Hour).UnixMilli(), ThreadID: "t-recent", Session: usageSessionOf(t, app.store, "t-recent"), TurnID: "1", Provider: "claude", Model: "claude-haiku-5-5"},
 	}); err != nil {
 		t.Fatalf("AppendUsage: %v", err)
 	}

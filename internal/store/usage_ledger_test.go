@@ -16,24 +16,24 @@ func seedUsageRows(t *testing.T, s *Store) {
 	)
 	rows := []UsageLedgerRow{
 		{
-			CreatedAt: jul1_2330, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-1",
+			CreatedAt: jul1_2330, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-1",
 			Provider: "claude", Model: "claude-haiku-4-5",
 			InputTokens: 10, OutputTokens: 42, CacheReadInputTokens: 100,
 			CacheCreationInputTokens: 50, CostUSD: 0.02,
 		},
 		{
-			CreatedAt: jul2_0100, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-2",
+			CreatedAt: jul2_0100, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-2",
 			Provider: "claude", Model: "claude-haiku-4-5",
 			InputTokens: 5, OutputTokens: 20, CostUSD: 0.01,
 		},
 		{
-			CreatedAt: jul2_0100, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-2",
+			CreatedAt: jul2_0100, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-2",
 			Provider: "claude", Model: "claude-sonnet-4-6",
 			InputTokens: 3, OutputTokens: 500, CacheCreationInputTokens: 9000,
 			CostUSD: 0.05,
 		},
 		{
-			CreatedAt: jul2_0100, ThreadID: "tb", ProjectID: "p2", TurnID: "turn-3",
+			CreatedAt: jul2_0100, ThreadID: "tb", Session: testUsageSession("tb"), ProjectID: "p2", TurnID: "turn-3",
 			Provider: "codex", Model: "gpt-5.2-codex",
 			InputTokens: 600, OutputTokens: 1000, CacheReadInputTokens: 8000,
 			ReasoningOutputTokens: 400,
@@ -116,13 +116,13 @@ func TestUsageLedger_WeekBucketingIsSundayStart(t *testing.T) {
 		jan3_2027  = 1798934400000 // 2027-01-03T00:00:00Z (Sunday, NEXT week)
 	)
 	rows := []UsageLedgerRow{
-		{CreatedAt: dec27_2026, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-1",
+		{CreatedAt: dec27_2026, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-1",
 			Provider: "claude", Model: "claude-haiku-4-5", InputTokens: 1, OutputTokens: 1},
-		{CreatedAt: jan1_2027, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-2",
+		{CreatedAt: jan1_2027, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-2",
 			Provider: "claude", Model: "claude-haiku-4-5", InputTokens: 7, OutputTokens: 3},
-		{CreatedAt: jan2_2027, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-3",
+		{CreatedAt: jan2_2027, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-3",
 			Provider: "claude", Model: "claude-haiku-4-5", InputTokens: 2, OutputTokens: 2},
-		{CreatedAt: jan3_2027, ThreadID: "ta", ProjectID: "p1", TurnID: "turn-4",
+		{CreatedAt: jan3_2027, ThreadID: "ta", Session: testUsageSession("ta"), ProjectID: "p1", TurnID: "turn-4",
 			Provider: "claude", Model: "claude-haiku-4-5", InputTokens: 5, OutputTokens: 5},
 	}
 	if err := s.AppendUsage(rows); err != nil {
@@ -320,9 +320,9 @@ func TestUsageLedger_SurvivesThreadDeletion(t *testing.T) {
 func TestQueryWorkItemUsage(t *testing.T) {
 	s := newTestStore(t)
 	rows := []UsageLedgerRow{
-		{CreatedAt: 1, ThreadID: "t1", WorkItemID: "item-1", Provider: "claude", Model: "m", InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3, CacheCreationInputTokens: 2, ReasoningOutputTokens: 1, CostUSD: 0.25},
-		{CreatedAt: 2, ThreadID: "t2", WorkItemID: "item-1", Provider: "codex", Model: "m", InputTokens: 20, OutputTokens: 7, CostUSD: 0.5},
-		{CreatedAt: 3, ThreadID: "t3", WorkItemID: "item-2", Provider: "claude", Model: "m", InputTokens: 100, OutputTokens: 100, CostUSD: 10},
+		{CreatedAt: 1, ThreadID: "t1", Session: testUsageSession("t1"), WorkItemID: "item-1", Provider: "claude", Model: "m", InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3, CacheCreationInputTokens: 2, ReasoningOutputTokens: 1, CostUSD: 0.25},
+		{CreatedAt: 2, ThreadID: "t2", Session: testUsageSession("t2"), WorkItemID: "item-1", Provider: "codex", Model: "m", InputTokens: 20, OutputTokens: 7, CostUSD: 0.5},
+		{CreatedAt: 3, ThreadID: "t3", Session: testUsageSession("t3"), WorkItemID: "item-2", Provider: "claude", Model: "m", InputTokens: 100, OutputTokens: 100, CostUSD: 10},
 	}
 	if err := s.AppendUsage(rows); err != nil {
 		t.Fatalf("append: %v", err)
@@ -351,15 +351,15 @@ func TestQueryWorkItemUsage(t *testing.T) {
 func TestQueryWorkItemCostsGroupsByProjectAndItem(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.AppendUsage([]UsageLedgerRow{
-		{CreatedAt: 1, ProjectID: "project-a", WorkItemID: "item-1", ThreadID: "t1", Provider: "claude", Model: "m", CostUSD: 0.25},
-		{CreatedAt: 2, ProjectID: "project-a", WorkItemID: "item-1", ThreadID: "t2", Provider: "claude", Model: "m", CostUSD: 0.75},
+		{CreatedAt: 1, ProjectID: "project-a", WorkItemID: "item-1", ThreadID: "t1", Session: testUsageSession("t1"), Provider: "claude", Model: "m", CostUSD: 0.25},
+		{CreatedAt: 2, ProjectID: "project-a", WorkItemID: "item-1", ThreadID: "t2", Session: testUsageSession("t2"), Provider: "claude", Model: "m", CostUSD: 0.75},
 		// A Codex turn on the same run: tokens, no dollars anywhere on its wire.
 		// It is a group of its own so the caller can price it, which is the whole
 		// reason this read does not sum.
-		{CreatedAt: 3, ProjectID: "project-a", WorkItemID: "item-1", ThreadID: "t6", Provider: "codex", Model: "c", InputTokens: 400, OutputTokens: 100},
-		{CreatedAt: 4, ProjectID: "project-a", WorkItemID: "item-2", ThreadID: "t3", Provider: "claude", Model: "m", CostUSD: 2},
-		{CreatedAt: 5, ProjectID: "project-b", WorkItemID: "item-1", ThreadID: "t4", Provider: "claude", Model: "m", CostUSD: 10},
-		{CreatedAt: 6, ProjectID: "project-a", WorkItemID: "", ThreadID: "t5", Provider: "claude", Model: "m", CostUSD: 20},
+		{CreatedAt: 3, ProjectID: "project-a", WorkItemID: "item-1", ThreadID: "t6", Session: testUsageSession("t6"), Provider: "codex", Model: "c", InputTokens: 400, OutputTokens: 100},
+		{CreatedAt: 4, ProjectID: "project-a", WorkItemID: "item-2", ThreadID: "t3", Session: testUsageSession("t3"), Provider: "claude", Model: "m", CostUSD: 2},
+		{CreatedAt: 5, ProjectID: "project-b", WorkItemID: "item-1", ThreadID: "t4", Session: testUsageSession("t4"), Provider: "claude", Model: "m", CostUSD: 10},
+		{CreatedAt: 6, ProjectID: "project-a", WorkItemID: "", ThreadID: "t5", Session: testUsageSession("t5"), Provider: "claude", Model: "m", CostUSD: 20},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -409,10 +409,10 @@ func TestQueryWorkItemCostsUsesProjectWorkItemIndex(t *testing.T) {
 func TestQueryWorkItemUsageDetail(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.AppendUsage([]UsageLedgerRow{
-		{CreatedAt: 1, ThreadID: "t1", WorkItemID: "item-1", TurnID: "turn-1", Provider: "codex", Model: "gpt-5.2-codex", InputTokens: 10, OutputTokens: 2, CostSource: "none"},
-		{CreatedAt: 2, ThreadID: "t1", WorkItemID: "item-1", TurnID: "turn-2", Provider: "codex", Model: "gpt-5.2-codex", InputTokens: 20, CacheReadInputTokens: 4, CostSource: "none"},
-		{CreatedAt: 3, ThreadID: "t2", WorkItemID: "item-1", TurnID: "turn-3", Provider: "claude", Model: "claude-opus-4-7", OutputTokens: 5, CostUSD: 0.25, CostSource: "wire"},
-		{CreatedAt: 4, ThreadID: "t3", WorkItemID: "other", TurnID: "turn-4", Provider: "codex", Model: "gpt-5.2-codex", InputTokens: 999, CostSource: "none"},
+		{CreatedAt: 1, ThreadID: "t1", Session: testUsageSession("t1"), WorkItemID: "item-1", TurnID: "turn-1", Provider: "codex", Model: "gpt-5.2-codex", InputTokens: 10, OutputTokens: 2, CostSource: "none"},
+		{CreatedAt: 2, ThreadID: "t1", Session: testUsageSession("t1"), WorkItemID: "item-1", TurnID: "turn-2", Provider: "codex", Model: "gpt-5.2-codex", InputTokens: 20, CacheReadInputTokens: 4, CostSource: "none"},
+		{CreatedAt: 3, ThreadID: "t2", Session: testUsageSession("t2"), WorkItemID: "item-1", TurnID: "turn-3", Provider: "claude", Model: "claude-opus-4-7", OutputTokens: 5, CostUSD: 0.25, CostSource: "wire"},
+		{CreatedAt: 4, ThreadID: "t3", Session: testUsageSession("t3"), WorkItemID: "other", TurnID: "turn-4", Provider: "codex", Model: "gpt-5.2-codex", InputTokens: 999, CostSource: "none"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -447,10 +447,10 @@ func TestQueryWorkItemTreeUsageAggregatesCalledRuns(t *testing.T) {
 		}
 	}
 	rows := []UsageLedgerRow{
-		{CreatedAt: 1, ThreadID: "t1", WorkItemID: "root", Provider: "claude", Model: "m", InputTokens: 10, OutputTokens: 5, CostUSD: 0.25, CostSource: "wire"},
-		{CreatedAt: 2, ThreadID: "t2", WorkItemID: "child", Provider: "claude", Model: "m", InputTokens: 20, OutputTokens: 7, CostUSD: 0.5, CostSource: "wire"},
-		{CreatedAt: 3, ThreadID: "t3", WorkItemID: "grandchild", Provider: "codex", Model: "n", InputTokens: 100, CostSource: "none"},
-		{CreatedAt: 4, ThreadID: "t4", WorkItemID: "other-child", Provider: "claude", Model: "m", InputTokens: 1000, CostUSD: 9, CostSource: "wire"},
+		{CreatedAt: 1, ThreadID: "t1", Session: testUsageSession("t1"), WorkItemID: "root", Provider: "claude", Model: "m", InputTokens: 10, OutputTokens: 5, CostUSD: 0.25, CostSource: "wire"},
+		{CreatedAt: 2, ThreadID: "t2", Session: testUsageSession("t2"), WorkItemID: "child", Provider: "claude", Model: "m", InputTokens: 20, OutputTokens: 7, CostUSD: 0.5, CostSource: "wire"},
+		{CreatedAt: 3, ThreadID: "t3", Session: testUsageSession("t3"), WorkItemID: "grandchild", Provider: "codex", Model: "n", InputTokens: 100, CostSource: "none"},
+		{CreatedAt: 4, ThreadID: "t4", Session: testUsageSession("t4"), WorkItemID: "other-child", Provider: "claude", Model: "m", InputTokens: 1000, CostUSD: 9, CostSource: "wire"},
 	}
 	if err := s.AppendUsage(rows); err != nil {
 		t.Fatalf("append: %v", err)
@@ -487,7 +487,7 @@ func TestQueryWorkItemTreeUsageAggregatesCalledRuns(t *testing.T) {
 	// is anchored on the id rather than on a work_items lookup — so an id with no
 	// run record still prices its own rows instead of silently reporting zero.
 	if err := s.AppendUsage([]UsageLedgerRow{
-		{CreatedAt: 5, ThreadID: "t5", WorkItemID: "ghost", Provider: "claude", Model: "m", InputTokens: 7, CostUSD: 0.1, CostSource: "wire"},
+		{CreatedAt: 5, ThreadID: "t5", Session: testUsageSession("t5"), WorkItemID: "ghost", Provider: "claude", Model: "m", InputTokens: 7, CostUSD: 0.1, CostSource: "wire"},
 	}); err != nil {
 		t.Fatal(err)
 	}

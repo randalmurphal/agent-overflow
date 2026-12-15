@@ -156,6 +156,16 @@ func (s *Store) replaceTransferredHistoryTx(ctx context.Context, tx *sql.Tx, tar
 	if err != nil {
 		return false, fmt.Errorf("store: unlink returning thread %s: %w", target.ID, err)
 	}
+	// The local usage rows stay, so the sessions keep the figures that
+	// cover them (restoreSessionFiguresTx), the live session's included.
+	figures, err := closedSessionFiguresTx(tx, target.ID)
+	if err != nil {
+		return false, err
+	}
+	liveFigure, hasLiveFigure, err := liveSessionFigureTx(tx, target.ID)
+	if err != nil {
+		return false, err
+	}
 	// Preserve the parent row: deleting/recreating it would silently null
 	// other local threads' fork links and cascade unrelated host records.
 	// Attachments also remain: a local fork may still reference an old upload.
@@ -194,6 +204,9 @@ func (s *Store) replaceTransferredHistoryTx(ctx context.Context, tx *sql.Tx, tar
 	}
 	tallies, err := readTransferHistoryTx(ctx, tx, target, history)
 	if err != nil {
+		return false, err
+	}
+	if err := restoreSessionFiguresTx(tx, target.ID, figures, liveFigure, hasLiveFigure); err != nil {
 		return false, err
 	}
 	// The rows were loaded with the triggers' aggregate work suspended and

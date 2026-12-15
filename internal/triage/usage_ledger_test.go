@@ -322,7 +322,11 @@ func createCodexTestThread(t *testing.T, st *store.Store, id string) {
 func TestUsageReportedZeroSurvivesPersistence(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
-	rows := router.usageLedgerRows(provider.ProviderEvent{ThreadID: "t1"}, "turn", []provider.ModelTokenUsage{
+	attribution, err := st.UsageAttributionForTurn("t1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := router.usageLedgerRows(provider.ProviderEvent{ThreadID: "t1"}, "turn", attribution, []provider.ModelTokenUsage{
 		{Model: "claude-sonnet-5", CostReported: true, TokenUsage: provider.TokenUsage{InputTokens: 100}},
 		{Model: "gpt-6-astra", TokenUsage: provider.TokenUsage{InputTokens: 100}},
 	}, 100)

@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/usageledger"
 )
 
 // Thread estimates are optional cumulative backend values, separate from the
@@ -365,29 +366,50 @@ const UsageThreadCostChannel = eventchan.Typed[UsageThreadCostEvent](eventchan.U
 // EventThreadID reports the event's thread id without reflection.
 func (e UsageThreadCostEvent) EventThreadID() string { return e.ThreadID }
 
-// OverlayProviderThreadCost replaces exactly one ungrouped lifetime-thread
-// bucket with Codex's cumulative estimate when the stored provider-thread
-// identity still matches the thread.
+// OverlayProviderThreadCost composes exactly one ungrouped lifetime-thread
+// bucket session by session, from one snapshot of the thread's figures
+// and usage: each session that has the provider's own figure for its
+// provider thread counts that figure, and every other session counts its
+// ledger spend. Every part is nonnegative, so a row that lands while the
+// bucket is read cannot pull the total below a figure. A closed session
+// keeps the figure it had when it closed, so the total does not move when
+// a session closes. With no figure the bucket stays the ledger sum it is.
 func (a *Service) OverlayProviderThreadCost(query store.UsageQuery, buckets []store.UsageBucket) []store.UsageBucket {
-	if query.ThreadID == "" || query.GroupBy != "" || query.Model != "" {
+	if query.ThreadID == "" || query.ProjectID != "" || query.GroupBy != "" || query.Model != "" {
 		return buckets
 	}
 	if query.FromMillis != 0 || query.ToMillis != 0 || len(buckets) > 1 || a.store == nil {
 		return buckets
 	}
-	cost, found, err := a.store.GetProviderThreadCost(query.ThreadID)
+	spend, err := a.store.ReadThreadSpend(query.ThreadID, query.Provider)
 	if err != nil {
-		log.Printf("usage stats: provider thread cost for %s: %v", query.ThreadID, err)
+		log.Printf("usage stats: spend of %s: %v", query.ThreadID, err)
 		return buckets
 	}
-	if !found || (query.Provider != "" && query.Provider != cost.Provider) {
+	if len(spend.Figures) == 0 {
 		return buckets
+	}
+	figured := make(map[int]bool, len(spend.Figures))
+	var figures float64
+	for _, figure := range spend.Figures {
+		figured[figure.Seq] = true
+		figures += figure.CostUSD()
+	}
+	var ledger usageledger.Spend
+	for _, group := range spend.Usage {
+		if figured[group.Seq] {
+			continue
+		}
+		if err := ledger.Add(group.UsageDetailRow); err != nil {
+			log.Printf("usage stats: session %d of %s: %v", group.Seq, query.ThreadID, err)
+			return buckets
+		}
 	}
 	if len(buckets) == 0 {
 		buckets = append(buckets, store.UsageBucket{})
 	}
-	buckets[0].CostUSD = cost.CostUSD()
-	buckets[0].UnpricedRows = 0
-	buckets[0].CostSource = cost.CostSource
+	buckets[0].CostUSD = figures + ledger.TotalUSD()
+	buckets[0].UnpricedRows = ledger.UnpricedRows
+	buckets[0].CostSource = store.ProviderThreadCostSourceEstimate
 	return buckets
 }

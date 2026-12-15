@@ -7,7 +7,7 @@ import (
 )
 
 func progressRow(output int) UsageLedgerRow {
-	return UsageLedgerRow{ThreadID: "thread", TurnID: "turn", Provider: "claude", Model: "claude-haiku-4-5", CreatedAt: 100,
+	return UsageLedgerRow{ThreadID: "thread", Session: testUsageSession("thread"), TurnID: "turn", Provider: "claude", Model: "claude-haiku-4-5", CreatedAt: 100,
 		ProjectID: "project", WorkItemID: "run", InputTokens: 10, OutputTokens: output, CacheReadInputTokens: 20}
 }
 

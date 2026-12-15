@@ -51,7 +51,7 @@ func TestAWorkerRowCountsWhatItsThreadDid(t *testing.T) {
 	idle := f.settledSpawn(t, "idle-spawn", f.caller.ID)
 	worker := f.settledSpawn(t, "facts-spawn", f.caller.ID)
 	// A settled turn's usage, its own spend as its settlement reports it.
-	settled := store.UsageLedgerRow{CreatedAt: 1, ThreadID: worker.ID, TurnID: "t0", Provider: "claude", Model: "m",
+	settled := store.UsageLedgerRow{CreatedAt: 1, ThreadID: worker.ID, Session: usageSessionOf(t, f.app.store, worker.ID), TurnID: "t0", Provider: "claude", Model: "m",
 		InputTokens: 1000, OutputTokens: 200, CacheReadInputTokens: 15000, CacheCreationInputTokens: 2000}
 	if err := f.app.store.AppendUsageAndReconcile("t0", []store.UsageLedgerRow{settled}, store.OwnSpend{ThreadID: worker.ID, Tokens: 3200}); err != nil {
 		t.Fatalf("append usage: %v", err)
@@ -62,7 +62,7 @@ func TestAWorkerRowCountsWhatItsThreadDid(t *testing.T) {
 	f.awaitWorker(t, f.caller.ID, "facts-spawn", workerRunning)
 	workerToolCall(t, f.app, worker.ID, "grep-call", "grep -rn deploy scripts")
 	workerToolCall(t, f.app, worker.ID, "make-call", "make deploy-check")
-	if _, err := f.app.store.PutUsageProgress(worker.ID, "t1", []store.UsageLedgerRow{{CreatedAt: 2, ThreadID: worker.ID, TurnID: "t1",
+	if _, err := f.app.store.PutUsageProgress(worker.ID, "t1", []store.UsageLedgerRow{{CreatedAt: 2, ThreadID: worker.ID, Session: usageSessionOf(t, f.app.store, worker.ID), TurnID: "t1",
 		Provider: "claude", Model: "m", InputTokens: 30, OutputTokens: 10}}); err != nil {
 		t.Fatalf("put usage progress: %v", err)
 	}

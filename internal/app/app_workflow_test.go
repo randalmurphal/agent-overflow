@@ -1716,7 +1716,7 @@ func seedRunMapCampaign(t *testing.T, app *App) map[string]string {
 	// Spend lands on a CHILD, which is the whole reason the root's number is the
 	// tree's: a campaign's dollars are almost never on the run that started it.
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{{
-		CreatedAt: 47, ThreadID: "thread-port-0", ProjectID: defaultTestProjectID,
+		CreatedAt: 47, ThreadID: "thread-port-0", Session: usageSessionOf(t, app.store, "thread-port-0"), ProjectID: defaultTestProjectID,
 		WorkItemID: "lane-child", TurnID: "turn-1", Provider: "claude", Model: "claude-opus-4-7",
 		InputTokens: 100, OutputTokens: 200, CostUSD: 1.5, CostSource: "wire",
 	}}); err != nil {
@@ -1948,7 +1948,7 @@ func TestWorkflowGetRunMapBudgetResolvesTheProjectProfileDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{{
-		CreatedAt: 47, ThreadID: "thread-plan", ProjectID: defaultTestProjectID,
+		CreatedAt: 47, ThreadID: "thread-plan", Session: usageSessionOf(t, app.store, "thread-plan"), ProjectID: defaultTestProjectID,
 		WorkItemID: "solo", TurnID: "turn-1", Provider: "claude", Model: "claude-opus-4-7",
 		InputTokens: 100, OutputTokens: 200, CostUSD: 1.5, CostSource: "wire",
 	}}); err != nil {
@@ -2002,7 +2002,7 @@ func TestWorkflowGetRunMapSpendSaysWhatItCouldNotPrice(t *testing.T) {
 	app := newTestAppWithStore(t)
 	seedRunMapCampaign(t, app)
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{{
-		CreatedAt: 48, ThreadID: "thread-port-1", ProjectID: defaultTestProjectID,
+		CreatedAt: 48, ThreadID: "thread-port-1", Session: usageSessionOf(t, app.store, "thread-port-1"), ProjectID: defaultTestProjectID,
 		WorkItemID: "wave-2", TurnID: "turn-2", Provider: "codex", Model: "not-a-model-anybody-prices",
 		InputTokens: 1_000, OutputTokens: 2_000, CostSource: "none",
 	}}); err != nil {

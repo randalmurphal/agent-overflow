@@ -71,6 +71,92 @@ func (l LiveSession) FirstTurn() int { return l.firstTurn }
 
 func (l LiveSession) Provider() string { return l.provider }
 
+// UsageSession is the live session as the session a usage row of one of
+// its turns was spent in.
+func (l LiveSession) UsageSession() UsageSession {
+	return UsageSession{threadID: l.threadID, seq: l.seq, provider: l.provider}
+}
+
+// UsageSession is the session a usage row was spent in: the session of its
+// thread that holds its turn. The zero value is no session, which a usage
+// row of a thread refuses, so a writer cannot stamp a row of a thread
+// without resolving the session of its turn.
+type UsageSession struct {
+	threadID string
+	seq      int
+	provider string
+}
+
+// Provider is the provider that ran the session.
+func (u UsageSession) Provider() string { return u.provider }
+
+// UsageAttribution is what a usage row of one turn takes from its thread:
+// the thread's project and the session that holds the turn.
+type UsageAttribution struct {
+	ProjectID string
+	Session   UsageSession
+}
+
+// usageAttributionSQL reads a turn's attribution in one statement. The
+// turn is held by the first closed session that ends past it, else by the
+// live session (the thread row), a turn not yet run included. The turn
+// expression's parameter comes before the thread's.
+func usageAttributionSQL(turn string) string {
+	return `SELECT COALESCE(t.project_id, ''),
+	COALESCE(c.seq, (SELECT seq + 1 FROM thread_sessions WHERE thread_id = t.id ORDER BY seq DESC LIMIT 1), 0),
+	COALESCE(c.provider, t.provider)
+	FROM threads AS t
+	LEFT JOIN thread_sessions AS c ON c.thread_id = t.id AND c.seq =
+		(SELECT seq FROM thread_sessions WHERE thread_id = t.id AND end_turn > ` + turn + ` ORDER BY seq LIMIT 1)
+	WHERE t.id = ?`
+}
+
+var (
+	usageAttributionAtSQL = usageAttributionSQL(`?`)
+	// A turn id no turn row holds any more (a revert deleted it) names no
+	// index, so no closed session holds it: a revert runs only in the
+	// live session.
+	usageAttributionOfSQL = usageAttributionSQL(`(SELECT turn_index FROM turns WHERE turn_id = ?)`)
+)
+
+// UsageAttributionForTurn is the attribution of a usage row of threadID's
+// turn at turnIndex. The session that holds a turn never changes: a
+// closed session keeps its turns, and the live session keeps its seq and
+// provider when it closes. A thread deleted before its usage landed has
+// no row left; its usage rows keep the thread, name no project, count as
+// its first session and name no provider, and no session read reaches
+// them.
+func (s *Store) UsageAttributionForTurn(threadID string, turnIndex int) (UsageAttribution, error) {
+	if turnIndex < 0 {
+		return UsageAttribution{}, fmt.Errorf("store: usage attribution of turn %d of %s: negative turn", turnIndex, threadID)
+	}
+	return s.usageAttribution(threadID, usageAttributionAtSQL, turnIndex)
+}
+
+// UsageAttributionForTurnID is UsageAttributionForTurn for the turn the
+// provider names providerTurnID.
+func (s *Store) UsageAttributionForTurnID(threadID, providerTurnID string) (UsageAttribution, error) {
+	if strings.TrimSpace(providerTurnID) == "" {
+		return UsageAttribution{}, fmt.Errorf("store: usage attribution of %s: no turn id", threadID)
+	}
+	return s.usageAttribution(threadID, usageAttributionOfSQL, ScopedTurnID(threadID, providerTurnID, 0))
+}
+
+func (s *Store) usageAttribution(threadID, query string, turn any) (UsageAttribution, error) {
+	if threadID == "" {
+		return UsageAttribution{}, errors.New("store: usage attribution of no thread")
+	}
+	a := UsageAttribution{Session: UsageSession{threadID: threadID}}
+	err := s.reader().QueryRow(query, turn, threadID).Scan(&a.ProjectID, &a.Session.seq, &a.Session.provider)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UsageAttribution{Session: UsageSession{threadID: threadID}}, nil
+	}
+	if err != nil {
+		return UsageAttribution{}, fmt.Errorf("store: usage attribution of %s: %w", threadID, err)
+	}
+	return a, nil
+}
+
 func (l LiveSession) Model() string { return l.model }
 
 // SessionRef is the provider's session id, empty before the session's
@@ -211,7 +297,9 @@ func checkLiveCutTx(tx *sql.Tx, live LiveSession, turn int) error {
 // transaction: live becomes a closed session whose boundary turn is the
 // turn after the thread's last, and the thread row takes next's settings
 // and loses what belonged to live: its session ref, the lazy-fork pin and
-// the last token usage. The next session starts with no ref, so its first
+// the last token usage. The closed session takes the provider's figure for
+// its provider thread from provider_thread_cost. The next session starts
+// with no ref, so its first
 // turn, the one after the boundary turn, starts a new provider session.
 // boundaryItemID names the row that marks the change in the timeline; the
 // caller writes it, and the brief, in the boundary turn. It refuses a
@@ -276,11 +364,22 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 		return LiveSession{}, fmt.Errorf("%w: %s session %d ran no turn", ErrInvalidThreadSession, id, live.seq)
 	}
 	end := int(last.Int64) + 2
+	// The closed session takes the provider's figure for its provider
+	// thread, read under GetProviderThreadCost's identity rule, and the
+	// thread's row goes: a figure has one owner, and provider_thread_cost
+	// holds only the live session's.
+	figure, _, err := providerThreadCostQ(tx, id)
+	if err != nil {
+		return LiveSession{}, err
+	}
 	if err := insertClosedSessionTx(tx, storedSession{
 		ThreadID: id, Seq: live.seq, Provider: live.provider, Model: live.model, SessionRef: live.sessionRef,
 		EndTurn: end, EndedAt: time.Now().UnixMilli(), BoundaryItemID: boundaryItemID,
-	}); err != nil {
+	}, figure); err != nil {
 		return LiveSession{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM provider_thread_cost WHERE thread_id = ?`, id); err != nil {
+		return LiveSession{}, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
 	}
 	if _, err := tx.Exec(`UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
 	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, runtime_mode = ?,
@@ -344,11 +443,13 @@ func scanStoredSession(row interface{ Scan(...any) error }) (storedSession, erro
 }
 
 // insertClosedSessionTx appends c to its thread's closed sessions, starting
-// where the previous one ended. It is the table's one insert:
-// StartNextSession closes the live session through it, and a transfer
-// installs the sessions its archive carries through it, so both are held
-// to the same continuity.
-func insertClosedSessionTx(tx *sql.Tx, c storedSession) error {
+// where the previous one ended. It is the table's one insert of a session
+// of the thread's own: StartNextSession closes the live session through
+// it, and a transfer installs the sessions its archive carries through it,
+// so both are held to the same continuity. figure is the provider's own
+// figure for the session's provider thread, which the session keeps; the
+// zero value is none.
+func insertClosedSessionTx(tx *sql.Tx, c storedSession, figure ProviderThreadCost) error {
 	prevSeq, prevEnd := -1, 0
 	err := tx.QueryRow(`SELECT seq, end_turn FROM thread_sessions WHERE thread_id = ? ORDER BY seq DESC LIMIT 1`, c.ThreadID).Scan(&prevSeq, &prevEnd)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -362,8 +463,10 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession) error {
 	case strings.TrimSpace(c.Provider) == "" || strings.TrimSpace(c.BoundaryItemID) == "":
 		return fmt.Errorf("%w: %s session %d has no provider or boundary row", ErrInvalidThreadSession, c.ThreadID, c.Seq)
 	}
-	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ThreadID, c.Seq, c.Provider, c.Model, c.SessionRef, c.EndTurn, c.EndedAt, c.BoundaryItemID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id,
+		cost_usd_micros, cost_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ThreadID, c.Seq, c.Provider, c.Model, c.SessionRef, c.EndTurn, c.EndedAt, c.BoundaryItemID,
+		figure.CostUSDMicros, figure.CostSource); err != nil {
 		return fmt.Errorf("store: record session %d of %s: %w", c.Seq, c.ThreadID, err)
 	}
 	return nil
@@ -404,6 +507,8 @@ func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkC
 			return fmt.Errorf("%w: %s at turn %d, its live session starts at turn %d", ErrForkInClosedSession, source.threadID, cut.turn, live.firstTurn)
 		}
 	}
+	// The copies keep no provider figure: a fork copies none of its
+	// source's usage rows, so the spend of these sessions is the source's.
 	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id)
 		SELECT ?, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id FROM thread_sessions WHERE thread_id = ?`,
 		forkID, source.threadID); err != nil {
@@ -421,4 +526,152 @@ func turnProviderSQL(alias, threadsAlias string) string {
 	return `COALESCE((SELECT s.provider FROM thread_sessions AS s
 	           WHERE s.thread_id = ` + alias + `.thread_id AND s.end_turn > ` + alias + `.turn_index
 	           ORDER BY s.end_turn LIMIT 1), ` + threadsAlias + `.provider)`
+}
+
+// SessionFigure is the provider's own figure for the provider thread of
+// one session of a thread: a closed session's, which it kept when it
+// closed, or the live session's.
+type SessionFigure struct {
+	Seq           int
+	Provider      string
+	CostUSDMicros int64
+}
+
+// CostUSD converts the figure's micros to dollars.
+func (f SessionFigure) CostUSD() float64 { return float64(f.CostUSDMicros) / 1e6 }
+
+// sessionFiguresQ reads the figures of threadID's sessions that have one:
+// each closed session that kept one, and the live session while
+// provider_thread_cost holds one for its provider thread. A nonempty
+// providerName keeps the figures of that provider's sessions. A thread
+// that no longer exists has no sessions; its usage rows outlive it.
+func sessionFiguresQ(tx *sql.Tx, threadID, providerName string) (_ []SessionFigure, err error) {
+	live, err := liveSessionQ(tx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT seq, provider, cost_usd_micros FROM thread_sessions
+		WHERE thread_id = ? AND cost_source <> '' ORDER BY seq`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("store: read the session figures of %s: %w", threadID, err)
+	}
+	defer closeRows(rows, "store: session figures", &err)
+	var figures []SessionFigure
+	for rows.Next() {
+		var f SessionFigure
+		if err := rows.Scan(&f.Seq, &f.Provider, &f.CostUSDMicros); err != nil {
+			return nil, fmt.Errorf("store: scan a session figure of %s: %w", threadID, err)
+		}
+		figures = append(figures, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read the session figures of %s: %w", threadID, err)
+	}
+	cost, found, err := providerThreadCostQ(tx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		figures = append(figures, SessionFigure{Seq: live.seq, Provider: cost.Provider, CostUSDMicros: cost.CostUSDMicros})
+	}
+	kept := figures[:0]
+	for _, f := range figures {
+		if providerName == "" || f.Provider == providerName {
+			kept = append(kept, f)
+		}
+	}
+	return kept, nil
+}
+
+// keptSessionFigure is a closed session's figure with the session it
+// describes: its seq, provider and provider thread.
+type keptSessionFigure struct {
+	seq        int
+	provider   string
+	sessionRef string
+	usdMicros  int64
+	source     string
+}
+
+// closedSessionFiguresTx reads the figures threadID's closed sessions kept.
+func closedSessionFiguresTx(tx *sql.Tx, threadID string) (_ []keptSessionFigure, err error) {
+	rows, err := tx.Query(`SELECT seq, provider, session_ref, cost_usd_micros, cost_source FROM thread_sessions
+		WHERE thread_id = ? AND cost_source <> ''`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("store: read the session figures of %s: %w", threadID, err)
+	}
+	defer closeRows(rows, "store: session figures", &err)
+	var figures []keptSessionFigure
+	for rows.Next() {
+		var f keptSessionFigure
+		if err := rows.Scan(&f.seq, &f.provider, &f.sessionRef, &f.usdMicros, &f.source); err != nil {
+			return nil, fmt.Errorf("store: scan a session figure of %s: %w", threadID, err)
+		}
+		figures = append(figures, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read the session figures of %s: %w", threadID, err)
+	}
+	return figures, nil
+}
+
+// liveSessionFigureTx reads the figure provider_thread_cost holds for
+// threadID's live session, with that session: a returning transfer can
+// bring the session back closed.
+func liveSessionFigureTx(tx *sql.Tx, threadID string) (keptSessionFigure, bool, error) {
+	live, err := liveSessionQ(tx, threadID)
+	if err != nil {
+		return keptSessionFigure{}, false, err
+	}
+	figure, found, err := providerThreadCostQ(tx, threadID)
+	if err != nil || !found {
+		return keptSessionFigure{}, false, err
+	}
+	return keptSessionFigure{seq: live.seq, provider: live.provider, sessionRef: live.sessionRef,
+		usdMicros: figure.CostUSDMicros, source: figure.CostSource}, true, nil
+}
+
+// restoreSessionFiguresTx gives a returning thread's closed sessions back
+// the figures they kept here, and the figure its live session had here
+// when the archive brings that session back closed, which then leaves
+// provider_thread_cost: a figure has one owner. A figure follows its usage
+// rows, and a returning transfer keeps the local rows, so a session keeps
+// its figure while the archive's session is the same one: the same seq,
+// provider and provider thread.
+func restoreSessionFiguresTx(tx *sql.Tx, threadID string, closed []keptSessionFigure, live keptSessionFigure, hasLive bool) error {
+	for _, f := range closed {
+		if _, err := restoreSessionFigureTx(tx, threadID, f); err != nil {
+			return err
+		}
+	}
+	if !hasLive {
+		return nil
+	}
+	restored, err := restoreSessionFigureTx(tx, threadID, live)
+	if err != nil || !restored {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM provider_thread_cost WHERE thread_id = ?`, threadID); err != nil {
+		return fmt.Errorf("store: move the live figure of %s to its closed session: %w", threadID, err)
+	}
+	return nil
+}
+
+// restoreSessionFigureTx gives f to threadID's closed session when that
+// session is f's, and reports whether it did.
+func restoreSessionFigureTx(tx *sql.Tx, threadID string, f keptSessionFigure) (bool, error) {
+	result, err := tx.Exec(`UPDATE thread_sessions SET cost_usd_micros = ?, cost_source = ?
+		WHERE thread_id = ? AND seq = ? AND provider = ? AND session_ref = ?`,
+		f.usdMicros, f.source, threadID, f.seq, f.provider, f.sessionRef)
+	if err != nil {
+		return false, fmt.Errorf("store: restore the figure of session %d of %s: %w", f.seq, threadID, err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: restore the figure of session %d of %s: %w", f.seq, threadID, err)
+	}
+	return n == 1, nil
 }

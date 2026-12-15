@@ -23,6 +23,7 @@ import (
 //     time instead of reading a zero as a real total.
 func usageRows(
 	thread store.Thread,
+	session store.UsageSession,
 	turnID string,
 	completedAt int64,
 	modelUsage []provider.ModelTokenUsage,
@@ -40,7 +41,8 @@ func usageRows(
 			ThreadID:                 thread.ID,
 			ProjectID:                thread.ProjectID,
 			TurnID:                   turnID,
-			Provider:                 provider.UsageProviderFamily(thread.Provider),
+			Session:                  session,
+			Provider:                 provider.UsageProviderFamily(session.Provider()),
 			Model:                    usage.Model,
 			InputTokens:              usage.InputTokens,
 			OutputTokens:             usage.OutputTokens,
