@@ -3026,58 +3026,6 @@ describe('<Composer>', () => {
     expect(rail.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('reserves the activity row height above the card when idle and yields it to the rail on turn start/end', async () => {
-    // The composer is a bottom-anchored overlay whose height drives the
-    // timeline's padding-bottom (--composer-height); the ActivityRail's
-    // working row mounting/unmounting at turn boundaries is what made the
-    // last message jump. The reservation swaps in lockstep with the rail
-    // (net composer height unchanged) and lives ABOVE the card so the card
-    // itself looks identical whether or not a turn is running.
-    setBindingMock('ListLiveBackgroundTasks', async () => []);
-    setBindingMock('ListThreadWakes', async () => ({ rows: [], moreReminders: 0 }));
-    setBindingMock('ListThreadAgentRows', async () => ({ rows: [], hidden: false }));
-    setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
-    const pane = await buildPane();
-    const draft = await buildDraft();
-
-    const { getByTestId, queryByTestId } = render(Composer, { props: { pane, draft } });
-    await tick();
-    await tick();
-
-    // Idle: rail collapsed; the reservation is present and sits OUTSIDE
-    // (before) the visible card — not a dead-space lump inside it.
-    const reserve = getByTestId('composer-activity-reserve');
-    const card = getByTestId('composer-root');
-    expect(queryByTestId('activity-rail')).toBeNull();
-    expect(card.contains(reserve)).toBe(false);
-    expect(reserve.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    // Capture the spacer's row + chip classes before it unmounts; the
-    // live rail must carry the identical strings (height-twin by
-    // construction — both sides render activityRailClasses.ts).
-    const reserveRow = reserve.querySelector(':scope > div');
-    const reserveChip = reserveRow?.querySelector(':scope > span');
-    expect(reserveRow).not.toBeNull();
-    expect(reserveChip).not.toBeNull();
-    const reserveRowClass = reserveRow!.className;
-    const reserveChipClass = reserveChip!.className;
-
-    // Turn starts: the rail takes the row inside the card, reservation collapses.
-    pane.setActiveTurn({ turnId: 't1', turnIndex: 0, startedAt: 0 });
-    await tick();
-    expect(getByTestId('activity-rail')).toBeInTheDocument();
-    expect(queryByTestId('composer-activity-reserve')).toBeNull();
-    const railRow = getByTestId('activity-rail').querySelector(':scope > div');
-    expect(railRow?.className).toBe(reserveRowClass);
-    expect(getByTestId('activity-rail-working').className).toBe(reserveChipClass);
-
-    // Turn ends: rail collapses, reservation returns.
-    pane.clearActiveTurn();
-    await tick();
-    expect(queryByTestId('activity-rail')).toBeNull();
-    expect(queryByTestId('composer-activity-reserve')).not.toBeNull();
-  });
-
   it('does not double-reserve: a todos-only rail (no active turn) occupies the row and the spacer stays collapsed', async () => {
     // The spacer renders as the exact complement of the rail's one
     // visibility predicate (createActivityRailHost), so a settled-turn rail

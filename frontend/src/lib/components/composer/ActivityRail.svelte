@@ -255,7 +255,7 @@
       />
     {/if}
 
-    <span class="ml-auto"></span>
+    <span class="composer-gap ml-auto" aria-hidden="true"></span>
     {#if liveTodo && settings.composerShowTodos}
       <!-- Protect the icon and count so the density measurement sees
            insufficient width. Only the optional preview may truncate. -->

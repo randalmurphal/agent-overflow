@@ -40,7 +40,7 @@
 </script>
 
 <div
-  class="composer-control composer-telemetry rounded ml-auto flex shrink-0 items-center gap-1.5 compact:gap-0 whitespace-nowrap"
+  class="composer-telemetry rounded ml-auto flex shrink-0 items-center gap-1.5 compact:gap-0 whitespace-nowrap"
   data-testid="composer-telemetry"
   data-meter-style={meterStyle}
 >

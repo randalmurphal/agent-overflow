@@ -22,7 +22,7 @@ export const activityRailRowClasses =
 // segment and the spacer's placeholder chip share these metrics.
 // Reserve both the 13px icon and a full text line, even for icons alone.
 export const activityRailChipClasses =
-  'composer-control inline-flex box-content min-h-[max(13px,1lh)] items-center gap-1.5 rounded px-1.5 py-0.5 compact:gap-1 compact:px-1 compact:py-1.5 compact:select-none';
+  'inline-flex box-content min-h-[max(13px,1lh)] items-center gap-1.5 rounded px-1.5 py-0.5 compact:gap-1 compact:px-1 compact:py-1.5 compact:select-none';
 
 // A tray row's icon action (Open in Agent Pane, Show in Sidebar, Retry):
 // Background's Open in Agent Pane with the compact hit target.

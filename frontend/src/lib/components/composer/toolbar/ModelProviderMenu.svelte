@@ -326,7 +326,7 @@
   onPreload={preloadPopover}
 />
 
-<div class="composer-control flex shrink-0 items-center rounded" data-testid="composer-icon-cluster">
+<div class="flex shrink-0 items-center rounded" data-testid="composer-icon-cluster">
   {#if currentFast}
     <button
       type="button"
