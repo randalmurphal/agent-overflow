@@ -82,38 +82,14 @@ func (s *Store) ListSkills(workspacePath string) ([]Skill, error) {
 // its installation's skills/ directory, using the same enablement and
 // relevance rules as pluginServers.
 func (s *Store) pluginSkills(workspacePath string) ([]Skill, error) {
-	enabled, err := s.enabledPlugins(workspacePath)
-	if err != nil {
-		return nil, err
-	}
-	if len(enabled) == 0 {
-		return nil, nil
-	}
-	installs, err := s.installedPlugins()
+	installs, err := s.loadedPlugins(workspacePath)
 	if err != nil {
 		return nil, err
 	}
 	var out []Skill
-	for pluginID, entries := range installs {
-		if !enabled[pluginID] {
-			continue
-		}
-		pluginName, _, ok := strings.Cut(pluginID, "@")
-		if !ok || pluginName == "" {
-			continue
-		}
-		installPath := ""
-		for _, entry := range entries {
-			if entry.relevantTo(workspacePath) {
-				installPath = entry.InstallPath
-				break
-			}
-		}
-		if installPath == "" {
-			continue
-		}
+	for _, install := range installs {
 		byName := make(map[string]Skill)
-		if err := collectSkillDir(filepath.Join(installPath, "skills"), SkillScopePlugin, pluginName, byName); err != nil {
+		if err := collectSkillDir(filepath.Join(install.path, "skills"), SkillScopePlugin, install.name, byName); err != nil {
 			return nil, err
 		}
 		for _, skill := range byName {
