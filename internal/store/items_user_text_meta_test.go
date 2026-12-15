@@ -33,7 +33,7 @@ func TestListUserTextMetaBeforeMatchesListItems(t *testing.T) {
 					want = append(want, UserTextMeta{TurnIndex: item.TurnIndex, Meta: item.Meta})
 				}
 			}
-			got, err := s.ListUserTextMetaBefore(t.Context(), threadID, before)
+			got, err := s.ListUserTextMetaBefore(t.Context(), mustLiveSession(t, s, threadID), before)
 			if err != nil {
 				t.Fatalf("%s before %d: %v", threadID, before, err)
 			}
@@ -61,7 +61,7 @@ func TestListUserTextMetaBeforeSearchesIndexes(t *testing.T) {
 	rec := recordStatements(t, s)
 	for _, threadID := range threads {
 		stmts := rec.capture(func() {
-			if _, err := s.ListUserTextMetaBefore(t.Context(), threadID, 3); err != nil {
+			if _, err := s.ListUserTextMetaBefore(t.Context(), mustLiveSession(t, s, threadID), 3); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -109,7 +109,7 @@ func BenchmarkListUserTextMetaBefore(b *testing.B) {
 	b.Run("ListUserTextMetaBefore", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := s.ListUserTextMetaBefore(b.Context(), threadID, 50); err != nil {
+			if _, err := s.ListUserTextMetaBefore(b.Context(), mustLiveSession(b, s, threadID), 50); err != nil {
 				b.Fatal(err)
 			}
 		}

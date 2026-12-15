@@ -143,7 +143,7 @@ func TestSyncThreadWindowBindingAnswersOverASequence(t *testing.T) {
 		t.Fatalf("an in-place write moved epoch: %d -> %d", held.Epoch, got.Epoch)
 	}
 
-	if _, _, err := app.store.DeleteConversationFromItem(thread.ID, "user:1"); err != nil {
+	if _, _, err := app.store.DeleteConversationFromItem(mustLiveSession(t, app.store, thread.ID), "user:1"); err != nil {
 		t.Fatalf("delete conversation from item: %v", err)
 	}
 	got, err = app.SyncThreadWindow(context.Background(), thread.ID, current)

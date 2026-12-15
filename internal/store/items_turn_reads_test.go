@@ -41,7 +41,7 @@ func seedNarrowTurnReads(t *testing.T, s *Store) {
 	} {
 		insert(2+i, item)
 	}
-	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), keyedThreadID, ForkCut{BeforeItemID: "running-tool"}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), mustLiveSession(t, s, keyedThreadID), ForkCut{BeforeItemID: "running-tool"}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []Item{
@@ -350,7 +350,7 @@ func TestSummaryOnlyDiffItemsAreTheTurnsCandidates(t *testing.T) {
 	if err := insertCarded(s, Item{ID: "answer-1", ThreadID: threadID, TurnIndex: 1, ItemIndex: 5, Kind: "assistant_text", Role: "assistant", Status: "completed", Meta: "{}"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreatePointerFork(makeThread(forkID, "claude"), threadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(forkID, "claude"), mustLiveSession(t, s, threadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	edit(forkID, "fork-summary-2", 2, 0, "tool_result", summaryOnly)

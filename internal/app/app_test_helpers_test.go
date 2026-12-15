@@ -224,3 +224,13 @@ func NewApp() *App { return NewAppWithVersion("dev") }
 func (a *App) claudeProbeModelKey() provider.ProbeCacheKey {
 	return a.providerDiscoveryService().ClaudeProbeKey()
 }
+
+// mustLiveSession reads the session threadID runs now.
+func mustLiveSession(t testing.TB, s *store.Store, threadID string) store.LiveSession {
+	t.Helper()
+	live, err := s.LiveSession(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
+}

@@ -36,7 +36,7 @@ import (
 // strictly below the in-flight turn (the caller normalizes anything
 // higher to a tail fork), so its anchor rows are old and already on
 // disk, and ParseTranscript tolerates the source's torn final line.
-func (a *App) forkClaudeThread(source store.Thread, home provider.Home, atTurnIndex *int, midTurnCut *claudeMidTurnCut) (forkResumeState, error) {
+func (a *App) forkClaudeThread(source store.Thread, live store.LiveSession, home provider.Home, atTurnIndex *int, midTurnCut *claudeMidTurnCut) (forkResumeState, error) {
 	// The mid-turn cut is decided BEFORE the missing-session-ref
 	// refusal: mid-turn, a tail fork of a thread whose session has not
 	// landed yet is the sanctioned degenerate case (fresh provider
@@ -60,9 +60,14 @@ func (a *App) forkClaudeThread(source store.Thread, home provider.Home, atTurnIn
 		}
 		// Forking at or past the last turn is equivalent to fork-at-tail.
 		tail = *atTurnIndex >= lastTurn
+		// A cut through the boundary turn keeps none of the live
+		// session's turns: the fork starts a fresh provider session.
+		if !tail && *atTurnIndex < live.FirstTurn() {
+			return forkResumeState{}, nil
+		}
 	}
 
-	if source.SessionRef == "" {
+	if live.SessionRef() == "" {
 		return forkResumeState{}, fmt.Errorf("fork thread: source thread %q is missing a Claude session reference", source.ID)
 	}
 
@@ -87,7 +92,7 @@ func (a *App) forkClaudeThread(source store.Thread, home provider.Home, atTurnIn
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread: locate claude session: %w", err)
 	}
-	srcPath, err := sessionfork.LocateSessionFile(projectsDir, source.SessionRef, source.WorkspacePath)
+	srcPath, err := sessionfork.LocateSessionFile(projectsDir, live.SessionRef(), source.WorkspacePath)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread: locate claude session: %w", err)
 	}
@@ -97,7 +102,7 @@ func (a *App) forkClaudeThread(source store.Thread, home provider.Home, atTurnIn
 	// immune to synthetic-entry ordinal drift (e.g. /compact). Falls
 	// back to the ordinal walk for legacy rows that pre-date the
 	// stamp.
-	newID, newPath, err := a.writeForkedClaudeSession(srcPath, source.ID, *atTurnIndex)
+	newID, newPath, err := a.writeForkedClaudeSession(srcPath, live, *atTurnIndex)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread: write forked session: %w", err)
 	}
@@ -160,10 +165,10 @@ func (c claudeMidTurnCut) degenerate() bool {
 // context-less fork with a fully-populated timeline would hand the user
 // a thread that silently lost its history (core principle 5), while the
 // idle and anchored sibling paths hard-error on the very same class.
-func (a *App) captureClaudeMidTurnCut(source store.Thread, home provider.Home) (claudeMidTurnCut, error) {
+func (a *App) captureClaudeMidTurnCut(source store.Thread, live store.LiveSession, home provider.Home) (claudeMidTurnCut, error) {
 	const op = "fork thread mid-turn"
 
-	sourceRef := source.ResolvedSessionRef()
+	sourceRef := live.ResolvedSessionRef()
 	if sourceRef == "" {
 		log.Printf("%s: thread %s has no Claude session reference yet — fork starts a fresh provider thread", op, source.ID)
 		return claudeMidTurnCut{}, nil
@@ -184,8 +189,8 @@ func (a *App) captureClaudeMidTurnCut(source store.Thread, home provider.Home) (
 	cut := claudeMidTurnCut{SessionRef: sourceRef, WorkspacePath: source.WorkspacePath, SourcePath: srcPath, ProjectsDir: projectsDir}
 	// A fork of an unstarted fork inherits its saved cut, even if the
 	// original source has gained more messages since that cut was taken.
-	if source.PendingForkRef != "" && source.PendingForkResumeAt != "" {
-		cut.Leaf = source.PendingForkResumeAt
+	if live.PendingForkRef() != "" && live.PendingForkResumeAt() != "" {
+		cut.Leaf = live.PendingForkResumeAt()
 		return cut, nil
 	}
 	if sess, ok := a.activeClaudeSession(source.ID); ok {
@@ -219,28 +224,29 @@ func (a *App) scanClaudeSessionLeaf(op string, cut claudeMidTurnCut) (string, er
 	return state.CanonicalLeafUUID, nil
 }
 
-func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, home provider.Home, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
+func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, live store.LiveSession, home provider.Home, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
 	// The source's pending resume state already ends before a message the
 	// unstarted fork sent itself, so the new fork takes that state as is.
-	ownMessage, err := a.unstartedForkOwnsMessage(source, anchorItem)
+	ownMessage, err := a.unstartedForkOwnsMessage(live, anchorItem)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: %w", err)
 	}
 	if ownMessage {
-		return forkResumeState{PendingForkRef: source.PendingForkRef, PinnedResumeAt: source.PendingForkResumeAt}, nil
+		return forkResumeState{PendingForkRef: live.PendingForkRef(), PinnedResumeAt: live.PendingForkResumeAt()}, nil
 	}
 	midTurn, err := claudeMidTurnAnchor(anchorItem)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: %w", err)
 	}
-	// Only an anchor that OPENS turn 0 keeps nothing — the fork then
-	// starts a fresh provider session. A mid-turn-0 anchor (a message
-	// queued during the very first turn) keeps that turn's prefix and
-	// needs the session slice like any later anchor.
-	if anchor.TurnIndex == 0 && !midTurn {
+	// Only an anchor that OPENS the live session's first turn keeps
+	// nothing — the fork then starts a fresh provider session. A mid-turn
+	// anchor there (a message queued during the session's first turn)
+	// keeps that turn's prefix and needs the session slice like any later
+	// anchor.
+	if anchor.TurnIndex == live.FirstTurn() && !midTurn {
 		return forkResumeState{}, nil
 	}
-	sourceSessionRef := source.ResolvedSessionRef()
+	sourceSessionRef := live.ResolvedSessionRef()
 	if sourceSessionRef == "" {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: source thread %q is missing a Claude session reference", source.ID)
 	}
@@ -252,7 +258,7 @@ func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, home provider.H
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: locate claude session: %w", err)
 	}
-	newID, newPath, err := a.writeMessageForkedClaudeSession(srcPath, anchor, anchorItem, midTurn)
+	newID, newPath, err := a.writeMessageForkedClaudeSession(srcPath, live, anchor, anchorItem, midTurn)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: write forked session: %w", err)
 	}
@@ -271,22 +277,22 @@ func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, home provider.H
 // writeClaudeSessionSlice. The slice anchor is the user_text at
 // turn `atTurnIndex+1` — that is the first turn dropped from the
 // fork, so its parent is the end of the last kept turn.
-func (a *App) writeForkedClaudeSession(srcPath, sourceThreadID string, atTurnIndex int) (string, string, error) {
-	anchorUUID := a.lookupTurnAnchorClaudeUUID(sourceThreadID, atTurnIndex+1)
+func (a *App) writeForkedClaudeSession(srcPath string, live store.LiveSession, atTurnIndex int) (string, string, error) {
+	anchorUUID := a.lookupTurnAnchorClaudeUUID(live.ThreadID(), atTurnIndex+1)
 	logCtx := fmt.Sprintf("fork thread (turn %d)", atTurnIndex+1)
 	// Turn-keyed forks anchor at a turn boundary by construction, so the
 	// ordinal fallback's whole-turn granularity is exact here, and the
 	// already-cut parent retry never applies (there is no parent).
-	return writeClaudeSessionSlice(srcPath, anchorUUID, "", atTurnIndex, false, logCtx)
+	return writeClaudeSessionSlice(srcPath, live, anchorUUID, "", atTurnIndex, false, logCtx)
 }
 
 // writeMessageForkedClaudeSession is the message-keyed-fork call
 // into writeClaudeSessionSlice. The slice anchor is the dropped user
 // message's wire uuid (claudeSliceAnchorUUID); midTurnAnchor comes from
 // the anchor item's position, same as the edit-and-resend rollback.
-func (a *App) writeMessageForkedClaudeSession(srcPath string, anchor store.MessageAnchor, anchorItem store.Item, midTurnAnchor bool) (string, string, error) {
+func (a *App) writeMessageForkedClaudeSession(srcPath string, live store.LiveSession, anchor store.MessageAnchor, anchorItem store.Item, midTurnAnchor bool) (string, string, error) {
 	return writeClaudeSessionSlice(
-		srcPath, claudeSliceAnchorUUID(anchor, anchorItem), claudeSliceParentUUID(anchor, anchorItem),
+		srcPath, live, claudeSliceAnchorUUID(anchor, anchorItem), claudeSliceParentUUID(anchor, anchorItem),
 		anchor.TurnIndex-1, midTurnAnchor, "fork thread from message",
 	)
 }

@@ -166,13 +166,17 @@ func (s *Store) ListTurnSummaryOnlyDiffItems(threadID string, turnIndex int) ([]
 	return items, nil
 }
 
-// ListTopLevelAgyPromptItems returns top-level user_text and AskUserQuestion
-// rows for threadID in timeline order without hydrating assistant text,
-// thinking, tool outputs, or subagent child rows. Used by Antigravity fork and
-// rollback slicing so long threads do not hydrate tens of thousands of
-// non-prompt rows.
-func (s *Store) ListTopLevelAgyPromptItems(threadID string) ([]Item, error) {
+// ListTopLevelAgyPromptItems returns the top-level user_text and
+// AskUserQuestion rows of live's session in timeline order without
+// hydrating assistant text, thinking, tool outputs, or subagent child rows.
+// Used by Antigravity fork and rollback slicing so long threads do not
+// hydrate tens of thousands of non-prompt rows. The rows are the live
+// session's, from its first turn: a closed session's prompts are in no
+// native conversation the live one holds.
+func (s *Store) ListTopLevelAgyPromptItems(live LiveSession) ([]Item, error) {
+	threadID := live.threadID
 	selection, err := timelineIDSelection(s.reader(), threadID, timelineSelection{
+		Turn: boundInt, TurnArgs: []any{live.firstTurn}, FromTurn: true,
 		Where: mainTimelineFilterFor("items.") + ` AND (
 			(items.kind = 'user_text' AND items.role = 'user')
 			OR (items.kind = 'tool_call' AND items.tool_name = 'AskUserQuestion')
@@ -189,13 +193,15 @@ func (s *Store) ListTopLevelAgyPromptItems(threadID string) ([]Item, error) {
 	return items, nil
 }
 
-// HasTopLevelAgyPromptBefore reports whether threadID contains at least one
-// completed top-level visible user_text row or prompt-dispatched
+// HasTopLevelAgyPromptBefore reports whether live's session contains at
+// least one completed top-level visible user_text row or prompt-dispatched
 // AskUserQuestion strictly before (beforeTurn, beforeItem) in timeline order.
 // Uses Limit 1 on the top-level timeline indexes so anchored Antigravity
 // rollbacks and forks avoid scanning thread history.
-func (s *Store) HasTopLevelAgyPromptBefore(threadID string, beforeTurn, beforeItem int) (bool, error) {
+func (s *Store) HasTopLevelAgyPromptBefore(live LiveSession, beforeTurn, beforeItem int) (bool, error) {
+	threadID := live.threadID
 	selection, err := timelineIDSelection(s.reader(), threadID, timelineSelection{
+		Turn: boundInt, TurnArgs: []any{live.firstTurn}, FromTurn: true,
 		Where: mainTimelineFilterFor("items.") + ` AND (
 			(items.kind = 'user_text' AND items.role = 'user'
 				AND (items.status = '' OR items.status = 'completed')
@@ -236,15 +242,17 @@ type UserTextMeta struct {
 }
 
 // ListUserTextMetaBefore returns the turn and meta of every logical
-// user_text row with role user in turns below beforeTurnIndex, nested rows
-// included, in no particular order. It reads two columns of those rows
-// instead of hydrating the whole thread.
-func (s *Store) ListUserTextMetaBefore(ctx context.Context, threadID string, beforeTurnIndex int) ([]UserTextMeta, error) {
+// user_text row with role user of live's session in turns below
+// beforeTurnIndex, nested rows included, in no particular order. It reads
+// two columns of those rows instead of hydrating the whole thread.
+func (s *Store) ListUserTextMetaBefore(ctx context.Context, live LiveSession, beforeTurnIndex int) ([]UserTextMeta, error) {
+	threadID := live.threadID
 	if beforeTurnIndex <= 0 {
 		return nil, nil
 	}
 	return historyReadSnapshot(ctx, s, "list user text meta", func(q sqlQueryer) ([]UserTextMeta, error) {
 		query, args, err := timelineArms(q, threadID, timelineSelection{
+			Turn: boundInt, TurnArgs: []any{live.firstTurn}, FromTurn: true,
 			Columns:   func(string, string) string { return `items.turn_index AS turn_index, items.meta AS meta` },
 			Where:     `items.kind = 'user_text' AND items.role = 'user' AND items.turn_index < ` + boundInt,
 			WhereArgs: []any{beforeTurnIndex},

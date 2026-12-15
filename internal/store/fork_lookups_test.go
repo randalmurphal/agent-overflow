@@ -140,7 +140,7 @@ func forkLookups(fork string) []keyedLookup {
 func TestPointerForkLookupsProbeTheLineage(t *testing.T) {
 	s := newTestStore(t)
 	seedKeyedLookupThread(t, s)
-	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), keyedThreadID, ForkCut{}, testInterruptedSummary, 1); err != nil {
+	if err := s.CreatePointerFork(makeThread(keyedForkID, "claude"), mustLiveSession(t, s, keyedThreadID), ForkCut{}, testInterruptedSummary, 1); err != nil {
 		t.Fatal(err)
 	}
 	if got := forkLineage(t, s, keyedForkID); len(got) != 1 {

@@ -253,7 +253,7 @@ func TestAgyNativeSQLiteForkClonesConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forkState, err := app.resolveForkResumeState(context.Background(), source, provider.Home{}, "", nil, nil, nil, "")
+	forkState, err := app.resolveForkResumeState(context.Background(), source, mustLiveSession(t, app.store, source.ID), provider.Home{}, "", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("resolveForkResumeState(agy): %v", err)
 	}
@@ -775,7 +775,7 @@ func TestForkAgyThreadBeforeMessageErrorsWithoutSessionRefWhenHistoryExists(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.forkAgyThreadBeforeMessage(thread, store.MessageAnchor{}, anchorItem); err == nil {
+	if _, err := app.forkAgyThreadBeforeMessage(thread, mustLiveSession(t, app.store, thread.ID), store.MessageAnchor{}, anchorItem); err == nil {
 		t.Fatal("expected error when forking before Turn 2 with empty SessionRef")
 	}
 }
@@ -919,7 +919,7 @@ func TestAgyRevertAndForkImmuneToOrdinalDrift(t *testing.T) {
 
 	// 1. forkAgyThread(atTurnIndex=0) cuts before turn 1 ("Ok now go" via stored anchor -> u1Idx-1 = 15, NOT ordinal 1 -> step 1).
 	turn0 := 0
-	forkedTurn, err := app.forkAgyThread(thread, "", &turn0, nil)
+	forkedTurn, err := app.forkAgyThread(thread, mustLiveSession(t, app.store, thread.ID), "", &turn0, nil)
 	if err != nil {
 		t.Fatalf("forkAgyThread(atTurnIndex=0): %v", err)
 	}
@@ -933,7 +933,7 @@ func TestAgyRevertAndForkImmuneToOrdinalDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forkedMsg, err := app.forkAgyThreadBeforeMessage(thread, store.MessageAnchor{UserItemID: "u2"}, u2Item)
+	forkedMsg, err := app.forkAgyThreadBeforeMessage(thread, mustLiveSession(t, app.store, thread.ID), store.MessageAnchor{UserItemID: "u2"}, u2Item)
 	if err != nil {
 		t.Fatalf("forkAgyThreadBeforeMessage(u2): %v", err)
 	}
@@ -943,7 +943,7 @@ func TestAgyRevertAndForkImmuneToOrdinalDrift(t *testing.T) {
 	}
 
 	// 3. rollbackAgyThreadToMessage on unstamped u2 repoints SessionRef to a DB cut at u2Idx-1 = 17.
-	if err := app.rollbackAgyThreadToMessage(thread, store.MessageAnchor{UserItemID: "u2"}, u2Item); err != nil {
+	if err := app.rollbackAgyThreadToMessage(thread, mustLiveSession(t, app.store, thread.ID), store.MessageAnchor{UserItemID: "u2"}, u2Item); err != nil {
 		t.Fatalf("rollbackAgyThreadToMessage(u2): %v", err)
 	}
 	afterRollback, err := app.store.GetThread(thread.ID)

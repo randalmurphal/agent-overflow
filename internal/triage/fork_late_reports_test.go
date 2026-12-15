@@ -26,7 +26,7 @@ func forkIdleSource(t *testing.T, st *store.Store, sourceID string) string {
 		t.Fatalf("read fork source %s: %v", sourceID, err)
 	}
 	fork := store.BuildForkedThread(source)
-	if err := st.CreatePointerFork(fork, sourceID, store.ForkCut{}, func(s string) string { return s }, time.Now().UnixMilli()); err != nil {
+	if err := st.CreatePointerFork(fork, mustLiveSession(t, st, sourceID), store.ForkCut{}, func(s string) string { return s }, time.Now().UnixMilli()); err != nil {
 		t.Fatalf("fork %s: %v", sourceID, err)
 	}
 	return fork.ID
@@ -139,7 +139,7 @@ func forkChainToTheCap(t *testing.T, st *store.Store, sourceID string) string {
 			t.Fatalf("read fork source %s: %v", deepest, err)
 		}
 		fork := store.BuildForkedThread(source)
-		err = st.CreatePointerFork(fork, deepest, store.ForkCut{}, func(s string) string { return s }, time.Now().UnixMilli())
+		err = st.CreatePointerFork(fork, mustLiveSession(t, st, deepest), store.ForkCut{}, func(s string) string { return s }, time.Now().UnixMilli())
 		if errors.Is(err, store.ErrForkChainTooDeep) {
 			return deepest
 		}

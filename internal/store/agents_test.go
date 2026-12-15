@@ -782,7 +782,7 @@ func TestHelpersLiveUnderTheirAssistant(t *testing.T) {
 	}
 	fork := BuildForkedThread(helper)
 	fork.ID = "helper-fork"
-	if err := s.CreatePointerFork(fork, helper.ID, ForkCut{}, testInterruptedSummary, 2); err != nil {
+	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, helper.ID), ForkCut{}, testInterruptedSummary, 2); err != nil {
 		t.Fatal(err)
 	}
 

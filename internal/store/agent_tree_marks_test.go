@@ -172,7 +172,7 @@ func (r *agentTreeMarksRun) step(check func(what string)) {
 			return
 		}
 		if r.random.IntN(4) == 0 {
-			if err := s.CreatePointerFork(makeThread(r.name("fork"), "claude"), victim, ForkCut{}, testInterruptedSummary, r.now()); err != nil {
+			if err := s.CreatePointerFork(makeThread(r.name("fork"), "claude"), mustLiveSession(t, s, victim), ForkCut{}, testInterruptedSummary, r.now()); err != nil {
 				t.Fatal(err)
 			}
 		}

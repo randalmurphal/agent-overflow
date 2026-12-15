@@ -558,7 +558,7 @@ func TestForkThreadCodexAnchoredForkRefusesTheInFlightTurn(t *testing.T) {
 	}
 
 	atTurn := 1
-	if _, err := app.forkCodexThread(t.Context(), source, testHome(t, app), &atTurn, ""); err == nil ||
+	if _, err := app.forkCodexThread(t.Context(), source, mustLiveSession(t, app.store, source.ID), testHome(t, app), &atTurn, ""); err == nil ||
 		!strings.Contains(err.Error(), "in-flight turn") {
 		t.Fatalf("forkCodexThread(anchor = in-flight turn) = %v, want a refusal", err)
 	}
@@ -864,7 +864,7 @@ func TestForkClaudeThreadLazyPathRefusedWithLiveSession(t *testing.T) {
 
 	// Direct call with no captured cut — the caller mistake the tripwire
 	// exists for.
-	_, err := app.forkClaudeThread(source, testHome(t, app), nil, nil)
+	_, err := app.forkClaudeThread(source, mustLiveSession(t, app.store, source.ID), testHome(t, app), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "refusing the unpinned lazy --fork-session path") {
 		t.Fatalf("forkClaudeThread(live session, no cut) = %v, want the unpinned-lazy refusal", err)
 	}

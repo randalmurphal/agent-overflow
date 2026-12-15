@@ -17,15 +17,16 @@ import (
 )
 
 // rollbackClaudeThreadToMessage runs after the thread's session stopped. The
-// caller read thread before that stop, and the stopped process's last frames
+// caller read live before that stop, and the stopped process's last frames
 // can still commit a lazy fork's own session ref, so the resume state is
-// re-read here: the cut must act on the session the next start resumes.
-func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, home provider.Home, anchor store.MessageAnchor, userItem store.Item) error {
-	thread, err := a.store.GetThread(thread.ID)
+// re-read here: the cut must act on the session the next start resumes,
+// which is still the session the caller read.
+func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, live store.LiveSession, home provider.Home, anchor store.MessageAnchor, userItem store.Item) error {
+	live, err := a.rereadLiveSession(live)
 	if err != nil {
-		return fmt.Errorf("claude rollback: reload thread: %w", err)
+		return fmt.Errorf("claude rollback: %w", err)
 	}
-	ownMessage, err := a.unstartedForkOwnsMessage(thread, userItem)
+	ownMessage, err := a.unstartedForkOwnsMessage(live, userItem)
 	if err != nil {
 		return fmt.Errorf("claude rollback: %w", err)
 	}
@@ -38,14 +39,15 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, home provider.H
 	if err != nil {
 		return fmt.Errorf("claude rollback: %w", err)
 	}
-	// A rollback to the row that opens turn 0 keeps nothing: drop the session
-	// reference and let the next send start fresh. An anchor deeper in turn
-	// 0 (a flush message queued during the very first turn) keeps that
-	// turn's prefix, so it needs the session slice like any later turn.
-	if anchor.TurnIndex == 0 && !midTurn {
+	// A rollback to the row that opens the live session's first turn keeps
+	// nothing: drop the session reference and let the next send start
+	// fresh. An anchor deeper in that turn (a flush message queued during
+	// the session's first turn) keeps the turn's prefix, so it needs the
+	// session slice like any later turn.
+	if anchor.TurnIndex == live.FirstTurn() && !midTurn {
 		return a.writeSessionRef(thread.ID, "")
 	}
-	sourceSessionRef := thread.ResolvedSessionRef()
+	sourceSessionRef := live.ResolvedSessionRef()
 	if sourceSessionRef == "" {
 		return fmt.Errorf("claude rollback: anchor for turn %d requires Claude session reference", anchor.TurnIndex)
 	}
@@ -68,7 +70,7 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, home provider.H
 	// synthetic entries (boolean flags, content sentinels, injected XML)
 	// so the fallback is correct as long as the wire shape stays in its
 	// documented set.
-	newID, newPath, err := a.writeRolledBackClaudeSession(srcPath, anchor, userItem, midTurn)
+	newID, newPath, err := a.writeRolledBackClaudeSession(srcPath, live, anchor, userItem, midTurn)
 	if err != nil {
 		return fmt.Errorf("write rolled-back session: %w", err)
 	}
@@ -123,11 +125,11 @@ func claudeMidTurnAnchor(userItem store.Item) (bool, error) {
 // cut, so that history holds nothing past the fork's timeline cut: a
 // message the fork sent is in no session the thread will resume, even when
 // the CLI wrote it to a forked session the stopped process never reported.
-func (a *App) unstartedForkOwnsMessage(thread store.Thread, userItem store.Item) (bool, error) {
-	if thread.SessionRef != "" || thread.PendingForkRef == "" {
+func (a *App) unstartedForkOwnsMessage(live store.LiveSession, userItem store.Item) (bool, error) {
+	if live.SessionRef() != "" || live.PendingForkRef() == "" {
 		return false, nil
 	}
-	cutTurn, cutItem, found, err := a.store.ForkCutPosition(thread.ID)
+	cutTurn, cutItem, found, err := a.store.ForkCutPosition(live.ThreadID())
 	if err != nil || !found {
 		return false, err
 	}
@@ -138,9 +140,9 @@ func (a *App) unstartedForkOwnsMessage(thread store.Thread, userItem store.Item)
 // writeClaudeSessionSlice. midTurnAnchor comes from claudeMidTurnAnchor:
 // a queued flush row sharing its turn with content that precedes it in
 // provider order.
-func (a *App) writeRolledBackClaudeSession(srcPath string, anchor store.MessageAnchor, userItem store.Item, midTurnAnchor bool) (string, string, error) {
+func (a *App) writeRolledBackClaudeSession(srcPath string, live store.LiveSession, anchor store.MessageAnchor, userItem store.Item, midTurnAnchor bool) (string, string, error) {
 	return writeClaudeSessionSlice(
-		srcPath, claudeSliceAnchorUUID(anchor, userItem), claudeSliceParentUUID(anchor, userItem),
+		srcPath, live, claudeSliceAnchorUUID(anchor, userItem), claudeSliceParentUUID(anchor, userItem),
 		anchor.TurnIndex-1, midTurnAnchor, "claude rollback",
 	)
 }
@@ -222,6 +224,10 @@ func claudeSliceParentUUID(anchor store.MessageAnchor, userItem store.Item) stri
 //     rehydration completes. It is probed, not sliced, so the refusal
 //     above leaves no orphan file.
 //
+// fallbackLastKeptTurn is the thread's turn index; the ordinal walk and the
+// end-of-transcript probe count the live session's prompts, which start at
+// its first turn, so the slice counts from there.
+//
 // midTurnAnchor still changes the NO-uuid handling. The ordinal walk keeps
 // whole turns, so for an anchor that does not open its turn (a queued flush
 // row sharing turn N with an earlier prompt) it would slice at
@@ -233,12 +239,14 @@ func claudeSliceParentUUID(anchor store.MessageAnchor, userItem store.Item) stri
 // wire-id stamp and keeps the ordinal walk.
 func writeClaudeSessionSlice(
 	srcPath string,
+	live store.LiveSession,
 	anchorUUID string,
 	anchorParentUUID string,
 	fallbackLastKeptTurn int,
 	midTurnAnchor bool,
 	logCtx string,
 ) (string, string, error) {
+	lastKeptPrompt := fallbackLastKeptTurn - live.FirstTurn()
 	anchorUUID = strings.TrimSpace(anchorUUID)
 	if anchorUUID != "" {
 		newID, newPath, err := sessionfork.WriteForkFileForUserMessageUUID(srcPath, anchorUUID, "")
@@ -272,7 +280,7 @@ func writeClaudeSessionSlice(
 			// before writing this prompt and its own file is already at
 			// the right cut. Probed rather than sliced so the refusal
 			// below leaves no orphan file behind.
-			if _, probeErr := sessionfork.SliceUUIDForLastKeptTurn(srcPath, fallbackLastKeptTurn); errors.Is(probeErr, sessionfork.ErrUserTurnAtTranscriptEnd) {
+			if _, probeErr := sessionfork.SliceUUIDForLastKeptTurn(srcPath, lastKeptPrompt); errors.Is(probeErr, sessionfork.ErrUserTurnAtTranscriptEnd) {
 				log.Printf("%s: anchor uuid %q absent and the transcript ends before turn %d (%v); the CLI never persisted this prompt, cloning full transcript", logCtx, anchorUUID, fallbackLastKeptTurn+1, probeErr)
 				return sessionfork.WriteForkFileFullTranscript(srcPath, "")
 			}
@@ -285,7 +293,7 @@ func writeClaudeSessionSlice(
 	if midTurnAnchor {
 		return sessionfork.WriteForkFileFullTranscript(srcPath, "")
 	}
-	newID, newPath, err := sessionfork.WriteForkFileForLastKeptTurn(srcPath, fallbackLastKeptTurn, "")
+	newID, newPath, err := sessionfork.WriteForkFileForLastKeptTurn(srcPath, lastKeptPrompt, "")
 	if err == nil {
 		return newID, newPath, nil
 	}

@@ -36,10 +36,15 @@ func rollbackToMessage(app *App, threadID, userItemID string) error {
 	if !found {
 		return fmt.Errorf("user item %s not found", userItemID)
 	}
+	live, err := app.store.LiveSession(threadID)
+	if err != nil {
+		return err
+	}
 	anchor := app.resolveMessageAnchor("test rollback", threadID, item)
 	_, err = app.rollbackConversationLocked(rollbackConversationLockedArgs{
 		ctx:         context.Background(),
 		thread:      thread,
+		live:        live,
 		userItem:    item,
 		anchor:      anchor,
 		errorPrefix: "test rollback",
@@ -107,6 +112,7 @@ func TestConversationRollbackRefusesAnUnsupportedProviderUpFront(t *testing.T) {
 	_, err = app.rollbackConversationLocked(rollbackConversationLockedArgs{
 		ctx:                         t.Context(),
 		thread:                      thread,
+		live:                        mustLiveSession(t, app.store, thread.ID),
 		userItem:                    item,
 		anchor:                      app.resolveMessageAnchor("test rollback", thread.ID, item),
 		errorPrefix:                 "test rollback",
@@ -1152,9 +1158,9 @@ func TestRollbackPreservesConcurrentEffortChange(t *testing.T) {
 			}
 			switch providerName {
 			case "claude":
-				err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, testHome(t, app), anchor, userItem)
+				err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor, userItem)
 			case "codex":
-				err = app.rollbackCodexThreadToMessage(t.Context(), rollbackSnapshot, testHome(t, app), anchor)
+				err = app.rollbackCodexThreadToMessage(t.Context(), rollbackSnapshot, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor)
 			}
 			if err != nil {
 				t.Fatalf("finish rollback: %v", err)

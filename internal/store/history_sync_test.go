@@ -102,7 +102,7 @@ func TestSyncThreadWindowStatuses(t *testing.T) {
 
 	// rewritten — a cut moves epoch, and the old stamp can no longer be
 	// graded as merely stale.
-	if _, _, err := s.DeleteConversationFromItem("t", "t-i3"); err != nil {
+	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "t"), "t-i3"); err != nil {
 		t.Fatalf("delete conversation from item: %v", err)
 	}
 	got, err = s.SyncThreadWindow(ctx, "t", "", 200, testRunWindowRows, held, nil, TimelineSelection{})

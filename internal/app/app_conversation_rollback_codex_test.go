@@ -51,7 +51,7 @@ func TestResolveCodexForkAnchorPicksLatestProviderBackedTurn(t *testing.T) {
 		{lastKept: 0, wantAnchor: "turn-a"},
 	}
 	for _, c := range cases {
-		anchor, found, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, c.lastKept)
+		anchor, found, err := app.resolveCodexForkAnchor(t.Context(), mustLiveSession(t, app.store, thread.ID), c.lastKept)
 		if err != nil {
 			t.Fatalf("resolveCodexForkAnchor(%d): %v", c.lastKept, err)
 		}
@@ -77,7 +77,7 @@ func TestResolveCodexForkAnchorSkipsTurnsWithoutProviderID(t *testing.T) {
 	// Turn 1 failed before the wire — no turns row at all.
 	insertCodexTurn(t, app.store, thread.ID, 2, "turn-c")
 
-	anchor, found, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, 1)
+	anchor, found, err := app.resolveCodexForkAnchor(t.Context(), mustLiveSession(t, app.store, thread.ID), 1)
 	if err != nil {
 		t.Fatalf("resolveCodexForkAnchor(1): %v", err)
 	}
@@ -99,7 +99,7 @@ func TestResolveCodexForkAnchorFreshWhenNoProviderTurns(t *testing.T) {
 	insertUserItem(t, app.store, thread.ID, "u:0-failed", 0, "failed before provider")
 	insertUserItemWithMeta(t, app.store, thread.ID, "u:0-wire", 0, "injected", `{"wire_only":true,"provider_item_id":"provider-wire-0"}`)
 
-	anchor, found, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, 0)
+	anchor, found, err := app.resolveCodexForkAnchor(t.Context(), mustLiveSession(t, app.store, thread.ID), 0)
 	if err != nil {
 		t.Fatalf("resolveCodexForkAnchor(0): %v", err)
 	}
@@ -120,7 +120,7 @@ func TestResolveCodexForkAnchorRejectsLegacyDataHole(t *testing.T) {
 
 	insertUserItemWithMeta(t, app.store, thread.ID, "user:0", 0, "first", `{"provider_item_id":"provider-user-0"}`)
 
-	_, _, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, 0)
+	_, _, err := app.resolveCodexForkAnchor(t.Context(), mustLiveSession(t, app.store, thread.ID), 0)
 	if err == nil || !strings.Contains(err.Error(), "no recorded provider turn id") {
 		t.Fatalf("resolveCodexForkAnchor error = %v, want legacy-data-hole error", err)
 	}
@@ -522,6 +522,7 @@ func TestConversationRollbackCodexIgnoresCallerCancellation(t *testing.T) {
 	_, err = app.rollbackConversationLocked(rollbackConversationLockedArgs{
 		ctx:         ctx,
 		thread:      thread,
+		live:        mustLiveSession(t, app.store, thread.ID),
 		userItem:    item,
 		anchor:      app.resolveMessageAnchor("test rollback", thread.ID, item),
 		errorPrefix: "test rollback",
@@ -1296,7 +1297,7 @@ func TestResolveCodexRevertAnchorPicksEarliestDroppedProviderTurn(t *testing.T) 
 		{firstDropped: 1, wantAnchor: "turn-b"},
 		{firstDropped: 2, wantAnchor: "turn-c"},
 	} {
-		anchor, found, err := app.resolveCodexRevertAnchor(thread.ID, c.firstDropped)
+		anchor, found, err := app.resolveCodexRevertAnchor(mustLiveSession(t, app.store, thread.ID), c.firstDropped)
 		if err != nil {
 			t.Fatalf("resolveCodexRevertAnchor(%d): %v", c.firstDropped, err)
 		}
@@ -1319,7 +1320,7 @@ func TestResolveCodexRevertAnchorSkipsTurnsWithoutProviderID(t *testing.T) {
 	// Turn 1 failed before the wire — no turns row at all.
 	insertCodexTurn(t, app.store, thread.ID, 2, "turn-c")
 
-	anchor, found, err := app.resolveCodexRevertAnchor(thread.ID, 1)
+	anchor, found, err := app.resolveCodexRevertAnchor(mustLiveSession(t, app.store, thread.ID), 1)
 	if err != nil {
 		t.Fatalf("resolveCodexRevertAnchor(1): %v", err)
 	}
@@ -1339,7 +1340,7 @@ func TestResolveCodexRevertAnchorMissesPastTheTail(t *testing.T) {
 
 	insertCodexTurn(t, app.store, thread.ID, 0, "turn-a")
 
-	anchor, found, err := app.resolveCodexRevertAnchor(thread.ID, 1)
+	anchor, found, err := app.resolveCodexRevertAnchor(mustLiveSession(t, app.store, thread.ID), 1)
 	if err != nil {
 		t.Fatalf("resolveCodexRevertAnchor(1): %v", err)
 	}
@@ -1357,7 +1358,7 @@ func TestResolveCodexRevertAnchorMissesPastTheTail(t *testing.T) {
 	if err := app.store.CreateThread(empty); err != nil {
 		t.Fatalf("create empty thread: %v", err)
 	}
-	if anchor, found, err := app.resolveCodexRevertAnchor(empty.ID, 0); err != nil || found || anchor != "" {
+	if anchor, found, err := app.resolveCodexRevertAnchor(mustLiveSession(t, app.store, empty.ID), 0); err != nil || found || anchor != "" {
 		t.Fatalf("resolveCodexRevertAnchor on an empty thread = (%q, %v, %v), want a clean miss", anchor, found, err)
 	}
 }

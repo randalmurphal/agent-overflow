@@ -444,7 +444,7 @@ func TestTransferHistoryCarriesEmptyPayloads(t *testing.T) {
 	if err := source.InsertItemWithPayload(item, Payload{ID: "pe", Kind: "command_output", Meta: "{}", CreatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := source.CreatePointerFork(makeThread("fork", "claude"), "src", ForkCut{}, testInterruptedSummary, 999); err != nil {
+	if err := source.CreatePointerFork(makeThread("fork", "claude"), mustLiveSession(t, source, "src"), ForkCut{}, testInterruptedSummary, 999); err != nil {
 		t.Fatal(err)
 	}
 	for _, exported := range []string{"src", "fork"} {

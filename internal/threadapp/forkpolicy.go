@@ -42,27 +42,29 @@ func (s *Service) EnsureCanFork(source store.Thread, atTurnIndex *int) error {
 // settled in the fork's own copy with the standard interrupted treatment,
 // the same shapes as the boot crash sweep and a user interrupt; the source
 // is not touched.
-func (s *Service) CreatePointerFork(fork store.Thread, sourceID string, cut store.ForkCut) error {
+func (s *Service) CreatePointerFork(fork store.Thread, source store.LiveSession, cut store.ForkCut) error {
 	database, err := s.database("fork thread")
 	if err != nil {
 		return err
 	}
-	return database.CreatePointerFork(fork, sourceID, cut, triage.InterruptedSummary, s.deps.Now().UnixMilli())
+	return database.CreatePointerFork(fork, source, cut, triage.InterruptedSummary, s.deps.Now().UnixMilli())
 }
 
-// ResolveCodexForkAnchor picks the latest provider-backed turn at or before
-// lastKeptTurnIndex. knownProviderTurns is injected because its store query is
-// shared with rollback policy outside this package.
+// ResolveCodexForkAnchor picks the latest provider-backed turn of live's
+// session at or before lastKeptTurnIndex: a closed session's turn ids
+// belong to another Codex thread. knownProviderTurns is injected because
+// its store query is shared with rollback policy outside this package.
 func (s *Service) ResolveCodexForkAnchor(
-	threadID string,
+	live store.LiveSession,
 	lastKeptTurnIndex int,
-	knownProviderTurns func(threadID string, beforeTurnIndex int) (int, error),
+	knownProviderTurns func(live store.LiveSession, beforeTurnIndex int) (int, error),
 ) (string, bool, error) {
+	threadID := live.ThreadID()
 	database, err := s.database("resolve codex fork anchor")
 	if err != nil {
 		return "", false, err
 	}
-	for index := lastKeptTurnIndex; index >= 0; index-- {
+	for index := lastKeptTurnIndex; index >= live.FirstTurn(); index-- {
 		turn, found, err := database.GetTurnByThreadIndex(threadID, index)
 		if err != nil {
 			return "", false, fmt.Errorf("resolve codex fork anchor: %w", err)
@@ -71,7 +73,7 @@ func (s *Service) ResolveCodexForkAnchor(
 			return turn.ProviderTurnID, true, nil
 		}
 	}
-	providerBacked, err := knownProviderTurns(threadID, lastKeptTurnIndex+1)
+	providerBacked, err := knownProviderTurns(live, lastKeptTurnIndex+1)
 	if err != nil {
 		return "", false, fmt.Errorf("resolve codex fork anchor: %w", err)
 	}

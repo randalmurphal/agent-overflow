@@ -116,7 +116,7 @@ func requireFoundOnlyAt(t *testing.T, s *Store, want []string) {
 		return
 	}
 	for fork, cut := range map[string]ForkCut{"turn": throughTurn(3), "item": {BeforeItemID: "r905"}} {
-		err := s.CreatePointerFork(makeThread(fork, "claude"), "S", cut, testInterruptedSummary, 999)
+		err := s.CreatePointerFork(makeThread(fork, "claude"), mustLiveSession(t, s, "S"), cut, testInterruptedSummary, 999)
 		if !errors.Is(err, ErrForkSourceDeleted) {
 			t.Errorf("%s fork of a pending delete = %v, want ErrForkSourceDeleted", fork, err)
 		}
@@ -235,7 +235,7 @@ func TestPointerForkOfAMovedSourceSaysItMoved(t *testing.T) {
 	s := newTestStore(t)
 	seedLinearSource(t, s, "S", 1)
 	seedTransfer(t, s, "S", "outgoing", "move", "complete", 128)
-	err := s.CreatePointerFork(makeThread("F", "claude"), "S", ForkCut{}, testInterruptedSummary, 999)
+	err := s.CreatePointerFork(makeThread("F", "claude"), mustLiveSession(t, s, "S"), ForkCut{}, testInterruptedSummary, 999)
 	var moved *ThreadTransferError
 	if !errors.As(err, &moved) || !moved.Moved || errors.Is(err, ErrForkSourceDeleted) {
 		t.Fatalf("fork of a moved source = %v, want the move", err)

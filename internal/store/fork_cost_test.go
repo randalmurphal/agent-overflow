@@ -49,7 +49,7 @@ func readersFixture(tb testing.TB, rows, readers int) *Store {
 	for i := range readers {
 		fork := makeThread(fmt.Sprintf("F%d", i), "claude")
 		fork.ForkedFromThreadID = "S"
-		if err := s.CreatePointerFork(fork, "S", ForkCut{}, testInterruptedSummary, 999); err != nil {
+		if err := s.CreatePointerFork(fork, mustLiveSession(tb, s, "S"), ForkCut{}, testInterruptedSummary, 999); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -104,7 +104,7 @@ func TestSourceRevertCostsTheRowsItMoves(t *testing.T) {
 		t.Helper()
 		s := readersFixture(t, prefix+moved, readers)
 		cost := measureWrite(t, s, func() error {
-			_, _, err := s.DeleteConversationFromTurn("S", prefix/10)
+			_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), prefix/10)
 			return err
 		})
 		var held int
@@ -169,7 +169,7 @@ func BenchmarkSourceRevertWithReaders(b *testing.B) {
 				b.StopTimer()
 				s := readersFixture(b, rows, readers)
 				b.StartTimer()
-				if _, _, err := s.DeleteConversationFromTurn("S", 0); err != nil {
+				if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(b, s, "S"), 0); err != nil {
 					b.Fatal(err)
 				}
 			}

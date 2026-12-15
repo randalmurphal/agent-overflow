@@ -56,7 +56,7 @@ func TestForkAttachmentsFollowTheHistoryThatShowsThem(t *testing.T) {
 						t.Fatal(err)
 					}
 					fork.ID, fork.ForkedFromThreadID = pair[1], pair[0]
-					if err := meta.CreatePointerFork(fork, pair[0], store.ForkCut{}, func(summary string) string { return summary }, 2); err != nil {
+					if err := meta.CreatePointerFork(fork, mustLiveSession(t, meta, pair[0]), store.ForkCut{}, func(summary string) string { return summary }, 2); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -221,7 +221,7 @@ func TestReadableDirsForThreadNeverGrantsAncestorTopLevelDirForLegacyFlatImage(t
 		t.Fatal(err)
 	}
 	fork.ID, fork.ForkedFromThreadID = "fork", "source"
-	if err := meta.CreatePointerFork(fork, "source", store.ForkCut{}, func(summary string) string { return summary }, 2); err != nil {
+	if err := meta.CreatePointerFork(fork, mustLiveSession(t, meta, "source"), store.ForkCut{}, func(summary string) string { return summary }, 2); err != nil {
 		t.Fatal(err)
 	}
 	dirs, files, err := s.ReadableAccessForThread("fork")
@@ -235,4 +235,14 @@ func TestReadableDirsForThreadNeverGrantsAncestorTopLevelDirForLegacyFlatImage(t
 	if !slices.Equal(files, []string{wantLegacyPath}) {
 		t.Fatalf("ReadableAccessForThread(fork) files = %v, want [%s]", files, wantLegacyPath)
 	}
+}
+
+// mustLiveSession reads the session threadID runs now.
+func mustLiveSession(t testing.TB, s *store.Store, threadID string) store.LiveSession {
+	t.Helper()
+	live, err := s.LiveSession(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
 }

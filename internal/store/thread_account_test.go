@@ -259,7 +259,7 @@ func TestCopiesOfABoundThreadAreInThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	fork := makeThread("thread-bound-fork", "claude")
-	if err := s.CreatePointerFork(fork, source.ID, ForkCut{}, testInterruptedSummary, 2); err != nil {
+	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, source.ID), ForkCut{}, testInterruptedSummary, 2); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.db.Begin()

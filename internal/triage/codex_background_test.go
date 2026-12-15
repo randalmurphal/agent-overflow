@@ -2485,13 +2485,13 @@ func TestCodexUnifiedExecAgentCommandCompletionLandsOnAgentTurn(t *testing.T) {
 				t.Fatalf("completion kept the command's tracker")
 			}
 
-			if _, _, err := st.DeleteConversationFromTurn("t1", 1); err != nil {
+			if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
 				t.Fatalf("revert later turn: %v", err)
 			}
 			if _, found, err := st.GetThreadItem("t1", "child-cmd"); err != nil || !found {
 				t.Fatalf("revert of the later turn removed the agent's command: found=%v err=%v", found, err)
 			}
-			if _, _, err := st.DeleteConversationFromTurn("t1", 0); err != nil {
+			if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 0); err != nil {
 				t.Fatalf("revert agent turn: %v", err)
 			}
 			for _, id := range []string{"spawn-agent", "child-cmd"} {

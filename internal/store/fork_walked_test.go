@@ -347,12 +347,12 @@ func TestPointerForkRevertBelowAnAnchorWalksIt(t *testing.T) {
 	})
 	mustPointerFork(t, s, "S", "F", ForkCut{})
 	requireServed(t, s, "F", "A")
-	if _, _, err := s.DeleteConversationFromTurn("F", 2); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2); err != nil {
 		t.Fatal(err)
 	}
 	requireServed(t, s, "F", "A")
 	assertForkWalkParity(t, s, "F", "a revert past the anchor's rows")
-	if _, _, err := s.DeleteConversationFromItem("F", "q1"); err != nil {
+	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "q1"); err != nil {
 		t.Fatal(err)
 	}
 	requireServed(t, s, "F")
@@ -400,7 +400,7 @@ func TestPointerForkRevertUnderItsReader(t *testing.T) {
 	}
 	revert := func(t *testing.T, s *Store) {
 		t.Helper()
-		if _, _, err := s.DeleteConversationFromItem("F", "q1"); err != nil {
+		if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "q1"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -492,7 +492,7 @@ func TestHolderSplitsKeepServableStamps(t *testing.T) {
 		s := newTestStore(t)
 		seedMoved(t, s)
 		before := subagentStampRowsForTest(t, s, "S")
-		if _, _, err := s.DeleteConversationFromTurn("S", 1); err != nil {
+		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
 			t.Fatal(err)
 		}
 		holder := holderOf(t, s, "F")
@@ -508,7 +508,7 @@ func TestHolderSplitsKeepServableStamps(t *testing.T) {
 		s := newTestStore(t)
 		seedMoved(t, s)
 		setSubagentStampStateForTest(t, s, "S", "A", aggStateDirty)
-		if _, _, err := s.DeleteConversationFromTurn("S", 1); err != nil {
+		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
 			t.Fatal(err)
 		}
 		holder := holderOf(t, s, "F")
@@ -530,7 +530,7 @@ func TestHolderSplitsKeepServableStamps(t *testing.T) {
 			{id: "a2", kind: "assistant_text", summary: "reply 2", turn: 2, index: 2},
 		})
 		mustPointerFork(t, s, "S", "F", ForkCut{})
-		if _, _, err := s.DeleteConversationFromTurn("S", 2); err != nil {
+		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 2); err != nil {
 			t.Fatal(err)
 		}
 		holder := holderOf(t, s, "F")
@@ -956,7 +956,7 @@ func TestHolderStampsAreFrozen(t *testing.T) {
 		{id: "B-c1", kind: "assistant_text", summary: "B one", parent: "B", turn: 1, index: 4},
 	})
 	mustPointerFork(t, s, "S", "F", ForkCut{})
-	if _, _, err := s.DeleteConversationFromTurn("S", 1); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
 		t.Fatal(err)
 	}
 	holder := holderOf(t, s, "F")
@@ -1158,7 +1158,7 @@ func TestHolderSettledLaunchCopyMarksItsAnchor(t *testing.T) {
 	})
 	mustPointerFork(t, s, "S", "F", ForkCut{})
 	requireServed(t, s, "F", "A")
-	if _, _, err := s.DeleteConversationFromTurn("S", 2); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 2); err != nil {
 		t.Fatal(err)
 	}
 	holder := holderOf(t, s, "F")

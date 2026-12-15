@@ -15,6 +15,16 @@ import (
 var codexSession = ThreadModelSettings{Provider: "codex", Model: "gpt-test", ReasoningEffort: "medium", FastMode: true, ContextWindow: 400_000,
 	AutoCompactStandardPercent: 40, AutoCompactExtendedPercent: 60, RuntimeMode: "auto-accept-edits"}
 
+// mustLiveSession reads the session threadID runs now.
+func mustLiveSession(t testing.TB, s *Store, threadID string) LiveSession {
+	t.Helper()
+	live, err := s.LiveSession(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
+}
+
 // mustStartNextSession closes threadID's live session at its next turn.
 func mustStartNextSession(t *testing.T, s *Store, threadID string, next ThreadModelSettings, boundary string) LiveSession {
 	t.Helper()
@@ -474,10 +484,163 @@ func TestForkCopiesClosedSessions(t *testing.T) {
 	}
 
 	fork := makeThread("G", "claude")
-	if err := s.CreatePointerFork(fork, "S", throughTurn(5), testInterruptedSummary, 999); !errors.Is(err, ErrForkInClosedSession) {
+	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, "S"), throughTurn(5), testInterruptedSummary, 999); !errors.Is(err, ErrForkInClosedSession) {
 		t.Fatalf("forked inside a closed session: %v", err)
 	}
 	if n := countRows(t, s, `SELECT count(*) FROM threads WHERE id = 'G'`); n != 0 {
 		t.Error("the refused fork left its thread")
+	}
+
+	// A fork that keeps nothing keeps no closed turn either.
+	if err := s.CreatePointerFork(makeThread("H", "claude"), mustLiveSession(t, s, "S"), throughTurn(-1), testInterruptedSummary, 999); !errors.Is(err, ErrForkInClosedSession) {
+		t.Fatalf("forked keeping nothing of a thread with closed sessions: %v", err)
+	}
+	mustCreateThread(t, s, "plain")
+	appendTurns(t, s, "plain", 0, 1)
+	mustPointerFork(t, s, "plain", "plain-fork", throughTurn(-1))
+}
+
+// A conversation cut is a cut of the live session: one from a closed
+// session's turn, its boundary turn included, is refused whole, and so is
+// one made against a session the thread no longer runs. Cutting the live
+// session's opening prompt keeps the boundary turn, and the next turn
+// opens the live session again.
+func TestCutsStayInTheLiveSession(t *testing.T) {
+	s := newTestStore(t)
+	twoClosedSessions(t, s, "T")
+	live := mustLiveSession(t, s, "T")
+	before := itemIDs(forkRows(t, s, "T"))
+	for _, turn := range []int{0, 5, 6} {
+		if _, _, err := s.DeleteConversationFromTurn(live, turn); !errors.Is(err, ErrCutInClosedSession) {
+			t.Errorf("cut from closed turn %d: %v", turn, err)
+		}
+	}
+	for _, item := range []string{"T-4-0", "T-boundary-6"} {
+		if _, _, err := s.DeleteConversationFromItem(live, item); !errors.Is(err, ErrCutInClosedSession) {
+			t.Errorf("cut from closed row %s: %v", item, err)
+		}
+	}
+	stale := live
+	stale.seq = 1
+	if _, _, err := s.DeleteConversationFromTurn(stale, 7); !errors.Is(err, ErrLiveSessionChanged) {
+		t.Errorf("a cut of a session the thread no longer runs: %v", err)
+	}
+	if _, _, err := s.DeleteConversationFromItem(stale, "T-7-0"); !errors.Is(err, ErrLiveSessionChanged) {
+		t.Errorf("an item cut of a session the thread no longer runs: %v", err)
+	}
+	requireIDs(t, "rows after refused cuts", itemIDs(forkRows(t, s, "T")), before)
+
+	if _, _, err := s.DeleteConversationFromTurn(live, 7); err != nil {
+		t.Fatalf("cut the live session's opening prompt: %v", err)
+	}
+	requireIDs(t, "rows after the opening prompt's cut", itemIDs(forkRows(t, s, "T")), before[:len(before)-2])
+	if next, err := s.NextTurnIndex("T"); err != nil || next != 7 {
+		t.Errorf("next turn after the cut = %d, %v; want the live session's first turn 7", next, err)
+	}
+	if got := closedSessions(t, s, "T"); len(got) != 2 || got[1].EndTurn != 7 {
+		t.Errorf("sessions after the cut = %+v", got)
+	}
+}
+
+// A fork continues its source's live session, so it inherits every closed
+// turn whole: a cut through the newest boundary turn starts the fork's
+// live session with no turn of its own, and a cut inside the boundary
+// turn or before it is refused, as is a fork of a session the source no
+// longer runs.
+func TestForkInheritsTheClosedTurnsWhole(t *testing.T) {
+	s := newTestStore(t)
+	twoClosedSessions(t, s, "S")
+	if err := insertCarded(s, Item{ID: "S-brief-6", ThreadID: "S", TurnIndex: 6, ItemIndex: 1, Kind: "notification", Role: "system",
+		Status: "completed", Summary: "brief", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	live := mustLiveSession(t, s, "S")
+	for name, cut := range map[string]ForkCut{
+		"through the boundary turn": throughTurn(6),
+		"before the opening prompt": {BeforeItemID: "S-7-0"},
+	} {
+		fork := makeThread("F-"+name, "claude")
+		if err := s.CreatePointerFork(fork, live, cut, testInterruptedSummary, 999); err != nil {
+			t.Fatalf("fork %s: %v", name, err)
+		}
+		if got := mustLiveSession(t, s, fork.ID); got.Seq() != 2 || got.FirstTurn() != 7 || got.SessionRef() != "" {
+			t.Errorf("fork %s live session = %+v, want session 2 from turn 7 with no ref", name, got)
+		}
+		requireIDs(t, "fork "+name+" rows", itemIDs(forkRows(t, s, fork.ID)), itemIDs(forkRows(t, s, "S"))[:13])
+	}
+	for name, cut := range map[string]ForkCut{
+		"inside the boundary turn": {BeforeItemID: "S-brief-6"},
+		"through a closed turn":    throughTurn(5),
+	} {
+		if err := s.CreatePointerFork(makeThread("G", "claude"), live, cut, testInterruptedSummary, 999); !errors.Is(err, ErrForkInClosedSession) {
+			t.Errorf("fork %s: %v", name, err)
+		}
+	}
+	stale := live
+	stale.seq = 1
+	if err := s.CreatePointerFork(makeThread("G", "claude"), stale, ForkCut{}, testInterruptedSummary, 999); !errors.Is(err, ErrLiveSessionChanged) {
+		t.Errorf("a fork of a session the source no longer runs: %v", err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM threads WHERE id = 'G'`); n != 0 {
+		t.Error("a refused fork left its thread")
+	}
+}
+
+// The readers that place a native cut count the live session's rows only;
+// with no closed session they read the whole thread, as before.
+func TestNativeCutReadersReadTheLiveSession(t *testing.T) {
+	s := newTestStore(t)
+	twoClosedSessions(t, s, "T")
+	live := mustLiveSession(t, s, "T")
+	meta, err := s.ListUserTextMetaBefore(t.Context(), live, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta) != 1 || meta[0].TurnIndex != 7 {
+		t.Errorf("user rows before turn 9 = %+v, want only turn 7's", meta)
+	}
+	if meta, err := s.ListUserTextMetaBefore(t.Context(), live, 7); err != nil || len(meta) != 0 {
+		t.Errorf("user rows before the live session = %+v, %v; want none", meta, err)
+	}
+	prompts, err := s.ListTopLevelAgyPromptItems(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireIDs(t, "live prompts", itemIDs(prompts), []string{"T-7-0"})
+	if prior, err := s.HasTopLevelAgyPromptBefore(live, 7, 0); err != nil || prior {
+		t.Errorf("a prompt before the live session's first = %v, %v; want none", prior, err)
+	}
+	if prior, err := s.HasTopLevelAgyPromptBefore(live, 8, 0); err != nil || !prior {
+		t.Errorf("a prompt before turn 8 = %v, %v; want the live session's first", prior, err)
+	}
+
+	mustCreateThread(t, s, "plain")
+	appendTurns(t, s, "plain", 0, 3)
+	plain := mustLiveSession(t, s, "plain")
+	if meta, err := s.ListUserTextMetaBefore(t.Context(), plain, 3); err != nil || len(meta) != 3 {
+		t.Errorf("a thread with no closed session: user rows = %+v, %v; want all 3", meta, err)
+	}
+	if prompts, err := s.ListTopLevelAgyPromptItems(plain); err != nil || len(prompts) != 3 {
+		t.Errorf("a thread with no closed session: prompts = %d, %v; want all 3", len(prompts), err)
+	}
+}
+
+// A lazy fork's pin is its own live session: its source starting another
+// session leaves the fork's pending ref and cut as they were.
+func TestLazyForkKeepsItsPinWhenItsSourceSwitches(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "S")
+	appendTurns(t, s, "S", 0, 2)
+	if _, err := s.UpdateSessionRef("S", "source-ref"); err != nil {
+		t.Fatal(err)
+	}
+	mustPointerFork(t, s, "S", "F", ForkCut{})
+	if err := s.SetThreadForkResume("F", "", "source-ref", "leaf-1"); err != nil {
+		t.Fatal(err)
+	}
+	mustStartNextSession(t, s, "S", codexSession, "S-boundary-2")
+	fork := mustLiveSession(t, s, "F")
+	if fork.PendingForkRef() != "source-ref" || fork.PendingForkResumeAt() != "leaf-1" || fork.ResolvedSessionRef() != "source-ref" {
+		t.Errorf("the fork's session after its source switched = %+v", fork)
 	}
 }

@@ -135,7 +135,11 @@ func (a *App) buildAgyCutTargetFromPrompts(threadID string, candidates []store.I
 // When targetItem already has a stored native step anchor ("agy-step:<idx>:<hash>"),
 // it performs only an O(1) EXISTS query to check whether any prior prompt
 // exists instead of loading the thread's full prompt history.
-func (a *App) buildAgyCutTargetForItem(threadID string, anchor store.MessageAnchor, targetItem store.Item) (agy.UserPromptCutTarget, error) {
+//
+// Only live's prompts count: a closed session's prompts are in another
+// conversation, so the live session's first prompt has none before it.
+func (a *App) buildAgyCutTargetForItem(live store.LiveSession, anchor store.MessageAnchor, targetItem store.Item) (agy.UserPromptCutTarget, error) {
+	threadID := live.ThreadID()
 	// Re-read the target item in case stopSession drained a late confirmation
 	// stamping provider_parent_uuid onto item.Meta after the caller read it.
 	if fresh, found, err := a.store.GetThreadItem(threadID, targetItem.ID); err != nil {
@@ -148,7 +152,7 @@ func (a *App) buildAgyCutTargetForItem(threadID string, anchor store.MessageAnch
 		return agy.UserPromptCutTarget{}, err
 	}
 	if storedAnchor != "" {
-		hasPrior, err := a.store.HasTopLevelAgyPromptBefore(threadID, targetItem.TurnIndex, targetItem.ItemIndex)
+		hasPrior, err := a.store.HasTopLevelAgyPromptBefore(live, targetItem.TurnIndex, targetItem.ItemIndex)
 		if err != nil {
 			return agy.UserPromptCutTarget{}, err
 		}
@@ -163,7 +167,7 @@ func (a *App) buildAgyCutTargetForItem(threadID string, anchor store.MessageAnch
 			PromptsAfter:  -1,
 		}, nil
 	}
-	candidates, err := a.store.ListTopLevelAgyPromptItems(threadID)
+	candidates, err := a.store.ListTopLevelAgyPromptItems(live)
 	if err != nil {
 		return agy.UserPromptCutTarget{}, fmt.Errorf("list prompt items: %w", err)
 	}
@@ -187,9 +191,11 @@ func hasAnyAgyNativePrompt(items []store.Item) bool {
 // (atTurnIndex == nil), preCutMaxIdx (captured before CreatePointerFork) pins
 // the native step ceiling so output appended while committing the pointer fork
 // cannot leak into the cloned DB.
-func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int, preCutMaxIdx *int) (forkResumeState, error) {
-	if source.SessionRef == "" {
-		items, err := a.store.ListTopLevelAgyPromptItems(source.ID)
+//
+// Prompts are counted in live's session only (ListTopLevelAgyPromptItems).
+func (a *App) forkAgyThread(source store.Thread, live store.LiveSession, forkID string, atTurnIndex *int, preCutMaxIdx *int) (forkResumeState, error) {
+	if live.SessionRef() == "" {
+		items, err := a.store.ListTopLevelAgyPromptItems(live)
 		if err != nil {
 			return forkResumeState{}, fmt.Errorf("fork agy thread: list prompts: %w", err)
 		}
@@ -201,7 +207,7 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 	appDataDir := a.agyAppDataDir()
 	var cachedSourcePrompts []store.Item
 	if atTurnIndex != nil {
-		items, err := a.store.ListTopLevelAgyPromptItems(source.ID)
+		items, err := a.store.ListTopLevelAgyPromptItems(live)
 		if err != nil {
 			return forkResumeState{}, fmt.Errorf("fork agy thread: list prompts: %w", err)
 		}
@@ -224,7 +230,7 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 			if target.PromptsBefore == 0 {
 				return forkResumeState{}, nil
 			}
-			newSessionID, cleanup, err := agy.ForkConversationBeforeTarget(appDataDir, source.SessionRef, target)
+			newSessionID, cleanup, err := agy.ForkConversationBeforeTarget(appDataDir, live.SessionRef(), target)
 			if err != nil {
 				return forkResumeState{}, fmt.Errorf("fork agy thread: %w", err)
 			}
@@ -241,11 +247,15 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 			// empty SessionRef: if the thread already has history, a missing
 			// conversation DB on disk must fail rather than silently wiping
 			// conversation context on the fork.
-			checkThreadID := source.ID
+			check := live
 			if strings.TrimSpace(forkID) != "" {
-				checkThreadID = forkID
+				forkLive, err := a.store.LiveSession(forkID)
+				if err != nil {
+					return forkResumeState{}, fmt.Errorf("fork agy thread: %w", err)
+				}
+				check = forkLive
 			}
-			items, listErr := a.store.ListTopLevelAgyPromptItems(checkThreadID)
+			items, listErr := a.store.ListTopLevelAgyPromptItems(check)
 			if listErr != nil {
 				return forkResumeState{}, fmt.Errorf("fork agy thread: list prompts: %w", listErr)
 			}
@@ -260,7 +270,11 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 		// Fallback when no pre-cut max step index was provided: check whether
 		// the committed pointer fork has any native prompts and whether source
 		// grew past the fork's last prompt.
-		forkPrompts, err := a.store.ListTopLevelAgyPromptItems(forkID)
+		forkLive, err := a.store.LiveSession(forkID)
+		if err != nil {
+			return forkResumeState{}, fmt.Errorf("fork agy thread: %w", err)
+		}
+		forkPrompts, err := a.store.ListTopLevelAgyPromptItems(forkLive)
 		if err != nil {
 			return forkResumeState{}, fmt.Errorf("fork agy thread: list committed fork prompts: %w", err)
 		}
@@ -275,7 +289,7 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 		}
 		sourcePrompts := cachedSourcePrompts
 		if sourcePrompts == nil {
-			sourcePrompts, err = a.store.ListTopLevelAgyPromptItems(source.ID)
+			sourcePrompts, err = a.store.ListTopLevelAgyPromptItems(live)
 			if err != nil {
 				return forkResumeState{}, fmt.Errorf("fork agy thread: list source prompts: %w", err)
 			}
@@ -289,7 +303,7 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 				if targetErr != nil {
 					return forkResumeState{}, fmt.Errorf("fork agy thread: %w", targetErr)
 				}
-				newSessionID, cleanup, forkErr := agy.ForkConversationBeforeTarget(appDataDir, source.SessionRef, target)
+				newSessionID, cleanup, forkErr := agy.ForkConversationBeforeTarget(appDataDir, live.SessionRef(), target)
 				if forkErr != nil {
 					return forkResumeState{}, fmt.Errorf("fork agy thread: %w", forkErr)
 				}
@@ -300,7 +314,7 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 			}
 		}
 	}
-	newSessionID, cleanup, err := agy.ForkConversation(appDataDir, source.SessionRef, cutIdx)
+	newSessionID, cleanup, err := agy.ForkConversation(appDataDir, live.SessionRef(), cutIdx)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork agy thread: %w", err)
 	}
@@ -314,19 +328,19 @@ func (a *App) forkAgyThread(source store.Thread, forkID string, atTurnIndex *int
 // before the anchored user message item (resolving the cut inside the cloned
 // snapshot in a single transaction by stored native step anchor or exact
 // content/neighbor matching).
-func (a *App) forkAgyThreadBeforeMessage(source store.Thread, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
-	target, err := a.buildAgyCutTargetForItem(source.ID, anchor, anchorItem)
+func (a *App) forkAgyThreadBeforeMessage(source store.Thread, live store.LiveSession, anchor store.MessageAnchor, anchorItem store.Item) (forkResumeState, error) {
+	target, err := a.buildAgyCutTargetForItem(live, anchor, anchorItem)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork agy thread from message: %w", err)
 	}
 	if target.PromptsBefore == 0 {
 		return forkResumeState{}, nil
 	}
-	if source.SessionRef == "" {
+	if live.SessionRef() == "" {
 		return forkResumeState{}, fmt.Errorf("fork agy thread from message: source thread %q has prior history but no Antigravity session ref", source.ID)
 	}
 	appDataDir := a.agyAppDataDir()
-	newSessionID, cleanup, err := agy.ForkConversationBeforeTarget(appDataDir, source.SessionRef, target)
+	newSessionID, cleanup, err := agy.ForkConversationBeforeTarget(appDataDir, live.SessionRef(), target)
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork agy thread from message: %w", err)
 	}
@@ -338,25 +352,24 @@ func (a *App) forkAgyThreadBeforeMessage(source store.Thread, anchor store.Messa
 
 // rollbackAgyThreadToMessage cuts an Antigravity thread's conversation before
 // userItem by cloning and slicing the conversation DB and repointing SessionRef.
-func (a *App) rollbackAgyThreadToMessage(thread store.Thread, anchor store.MessageAnchor, userItem store.Item) error {
+func (a *App) rollbackAgyThreadToMessage(thread store.Thread, live store.LiveSession, anchor store.MessageAnchor, userItem store.Item) error {
 	a.dropFlushQueue(thread.ID)
-	latest, err := a.store.GetThread(thread.ID)
+	live, err := a.rereadLiveSession(live)
 	if err != nil {
-		return fmt.Errorf("agy rollback: reload thread %s: %w", thread.ID, err)
+		return fmt.Errorf("agy rollback: %w", err)
 	}
-	thread = latest
-	target, err := a.buildAgyCutTargetForItem(thread.ID, anchor, userItem)
+	target, err := a.buildAgyCutTargetForItem(live, anchor, userItem)
 	if err != nil {
 		return fmt.Errorf("agy rollback: %w", err)
 	}
 	if target.PromptsBefore == 0 {
 		return a.writeSessionRef(thread.ID, "")
 	}
-	if thread.SessionRef == "" {
+	if live.SessionRef() == "" {
 		return fmt.Errorf("agy rollback: thread %s has prior history but no Antigravity session ref", thread.ID)
 	}
 	appDataDir := a.agyAppDataDir()
-	newSessionID, cleanup, err := agy.ForkConversationBeforeTarget(appDataDir, thread.SessionRef, target)
+	newSessionID, cleanup, err := agy.ForkConversationBeforeTarget(appDataDir, live.SessionRef(), target)
 	if err != nil {
 		return fmt.Errorf("agy rollback: clone sliced conversation: %w", err)
 	}

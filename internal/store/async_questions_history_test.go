@@ -44,14 +44,14 @@ func TestAsyncQuestionHistoryTransferCloneAndCut(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].State != "unanswered" || rows[0].SendID != "" || rows[1].State != "dismissed" {
 		t.Fatalf("fork=%+v %v", rows, err)
 	}
-	if _, _, err := s.DeleteConversationFromItem("q", "answer"); err != nil {
+	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "q"), "answer"); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = s.ListAsyncQuestions("q", item.ID)
 	if err != nil || rows[0].State != "unanswered" || rows[0].Answer != "" {
 		t.Fatalf("answer cut=%+v %v", rows, err)
 	}
-	if _, _, err := s.DeleteConversationFromTurn("q", 0); err != nil {
+	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "q"), 0); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = s.ListAsyncQuestions("q", item.ID)
