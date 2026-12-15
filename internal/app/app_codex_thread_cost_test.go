@@ -287,7 +287,7 @@ func TestProviderThreadCostOverlayIsScopedToTheLifetimeThreadQuery(t *testing.T)
 	}
 	now := time.Now().UnixMilli()
 	if err := app.store.AppendUsage([]store.UsageLedgerRow{{
-		CreatedAt: now, ProjectID: defaultTestProjectID, ThreadID: thread.ID, TurnID: "t1",
+		CreatedAt: now, ProjectID: defaultTestProjectID, ThreadID: thread.ID, Session: usageSessionOf(t, app.store, thread.ID), TurnID: "t1",
 		Provider: "codex", Model: "gpt-5.4", InputTokens: 1000, OutputTokens: 500,
 	}}); err != nil {
 		t.Fatalf("AppendUsage() error = %v", err)

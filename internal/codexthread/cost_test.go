@@ -405,6 +405,7 @@ func TestProviderThreadCostSynthesizesNothingForOtherQueryShapes(t *testing.T) {
 		"other-thread":   {ThreadID: "thread-without-a-figure"},
 		"cross-thread":   {},
 		"wrong-provider": {ThreadID: id, Provider: string(provider.Claude)},
+		"project-filter": {ThreadID: id, ProjectID: costTestProjectID},
 	} {
 		if got := app.overlayProviderThreadCost(query, nil); len(got) != 0 {
 			t.Errorf("%s: buckets = %+v, want none synthesized", name, got)
@@ -587,6 +588,10 @@ func TestProviderCostReplacesPendingEstimatesWithoutALowerBoundMarker(t *testing
 	if err := h.store.PutProviderThreadCost(store.ProviderThreadCost{ThreadID: thread.ID, Provider: "codex", SessionRef: thread.SessionRef, CostSource: "provider-estimate", CostUSDMicros: 1_000_000, UpdatedAt: 100}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := h.store.PutUsageProgress("scope", "segment", []store.UsageLedgerRow{{ThreadID: thread.ID, TurnID: "t",
+		Session: usageSession(t, h.store, thread.ID, 0), Provider: "codex", Model: "no-such-model", OutputTokens: 50, CreatedAt: 1}}); err != nil {
+		t.Fatal(err)
+	}
 	b := h.OverlayProviderThreadCost(store.UsageQuery{ThreadID: thread.ID}, []store.UsageBucket{{OutputTokens: 50, PendingRows: 1, UnpricedRows: 1}})
 	if len(b) != 1 || b[0].CostUSD != 1 || b[0].UnpricedRows != 0 || b[0].PendingRows != 1 || b[0].OutputTokens != 50 {
 		t.Fatalf("pending provider cost: %+v", b)
@@ -744,4 +749,169 @@ func (a *Service) threadCostReadIsCurrent(threadID string, epoch uint64) bool {
 	a.costMu.Lock()
 	defer a.costMu.Unlock()
 	return a.threadCostReadIsCurrentLocked(threadID, epoch)
+}
+
+func usageSession(t *testing.T, st *store.Store, threadID string, turnIndex int) store.UsageSession {
+	t.Helper()
+	attribution, err := st.UsageAttributionForTurn(threadID, turnIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return attribution.Session
+}
+
+// A row that lands between the ledger bucket's read and the overlay cannot
+// pull the total below a figure or the unpriced count below zero: the
+// overlay composes the total from one snapshot of its own, in nonnegative
+// parts. The row that lands in a closed session without a figure counts,
+// which shows the overlay's own read is the one that saw the write.
+func TestAWriteDuringTheBucketReadCannotPullTheTotalBelowAFigure(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		closed bool
+		want   float64
+	}{{"a first session", false, 1}, {"a closed session without a figure", true, 3}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newCostTestHarness(t)
+			thread := codexCostThread("write-during-read", "codex-a")
+			if err := h.store.CreateThread(thread); err != nil {
+				t.Fatal(err)
+			}
+			if c.closed {
+				for _, item := range []store.Item{
+					{ID: "u0", TurnIndex: 0, Kind: "user_text", Role: "user"},
+					{ID: "boundary", TurnIndex: 1, Kind: "notification", Role: "system"},
+				} {
+					if item.ID == "boundary" {
+						live, err := h.store.LiveSession(thread.ID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, "boundary"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					item.ThreadID, item.Status, item.Meta, item.CreatedAt, item.UpdatedAt = thread.ID, "completed", "{}", 1, 1
+					if _, err := h.store.AppendItem(item); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := h.store.UpdateSessionRef(thread.ID, "codex-b"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			live, err := h.store.LiveSession(thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := h.store.GetThread(thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.store.PutProviderThreadCost(store.ProviderThreadCost{ThreadID: thread.ID, Provider: "codex", SessionRef: current.SessionRef,
+				CostSource: store.ProviderThreadCostSourceEstimate, CostUSDMicros: 1_000_000, UpdatedAt: 1}); err != nil {
+				t.Fatal(err)
+			}
+			query := store.UsageQuery{ThreadID: thread.ID}
+			before, _, err := h.store.ReadUsageStats(query)
+			if err != nil || len(before) != 0 {
+				t.Fatalf("the ledger read before the write = %+v, %v; want no rows", before, err)
+			}
+			liveSession := usageSession(t, h.store, thread.ID, live.FirstTurn())
+			rows := []store.UsageLedgerRow{
+				{CreatedAt: 1, ThreadID: thread.ID, TurnID: "live", Session: liveSession, Provider: "codex", Model: "m", OutputTokens: 1, CostUSD: 10, CostSource: "wire"},
+				{CreatedAt: 1, ThreadID: thread.ID, TurnID: "live", Session: liveSession, Provider: "codex", Model: "no-such-model", OutputTokens: 1, CostSource: "none"},
+			}
+			if c.closed {
+				rows = append(rows, store.UsageLedgerRow{CreatedAt: 1, ThreadID: thread.ID, TurnID: "closed", Session: usageSession(t, h.store, thread.ID, 0),
+					Provider: "codex", Model: "m", OutputTokens: 1, CostUSD: 2, CostSource: "wire"})
+			}
+			if err := h.store.AppendUsage(rows); err != nil {
+				t.Fatal(err)
+			}
+			if after, _, err := h.store.ReadUsageStats(query); err != nil || len(after) != 1 {
+				t.Fatalf("the ledger read after the write = %+v, %v; want the written rows", after, err)
+			}
+			b := h.OverlayProviderThreadCost(query, before)
+			if len(b) != 1 || b[0].CostUSD != c.want || b[0].UnpricedRows != 0 {
+				t.Fatalf("overlay of the bucket read before the write = %+v, want $%v with no unpriced row", b, c.want)
+			}
+		})
+	}
+}
+
+// A figure read that fails leaves the bucket the ledger total it is.
+func TestAFailedFigureReadKeepsTheLedgerTotal(t *testing.T) {
+	h := newCostTestHarness(t)
+	thread := codexCostThread("failed-read", "provider-failed")
+	if err := h.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.PutProviderThreadCost(store.ProviderThreadCost{ThreadID: thread.ID, Provider: "codex", SessionRef: thread.SessionRef,
+		CostSource: store.ProviderThreadCostSourceEstimate, CostUSDMicros: 1_000_000, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := store.UsageBucket{OutputTokens: 3, CostUSD: 7, UnpricedRows: 1}
+	if b := h.OverlayProviderThreadCost(store.UsageQuery{ThreadID: thread.ID}, []store.UsageBucket{want}); len(b) != 1 || b[0] != want {
+		t.Fatalf("overlay after a failed read = %+v, want the ledger bucket %+v", b, want)
+	}
+}
+
+// Codex's figure covers the live session's provider thread only, so a
+// thread past its first session keeps the ledger spend of its closed
+// sessions that have no figure beside it, missing prices included, and a
+// provider filter keeps the spend of that provider only.
+func TestProviderCostKeepsTheClosedSessionsSpend(t *testing.T) {
+	h := newCostTestHarness(t)
+	thread := testCostThread("closed-cost")
+	thread.Provider = string(provider.Claude)
+	if err := h.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.AppendItem(store.Item{ID: "u0", ThreadID: thread.ID, Kind: "user_text", Role: "user", Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.store.LiveSession(thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, "boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.UpdateSessionRef(thread.ID, "codex-live"); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []store.Turn{{TurnID: "closed", TurnIndex: 0}, {TurnID: "live", TurnIndex: live.FirstTurn()}} {
+		turn.ThreadID, turn.StartedAt = thread.ID, 1
+		if err := h.store.InsertTurn(turn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closedSession, liveSession := usageSession(t, h.store, thread.ID, 0), usageSession(t, h.store, thread.ID, live.FirstTurn())
+	if err := h.store.AppendUsage([]store.UsageLedgerRow{
+		{CreatedAt: 1, ThreadID: thread.ID, TurnID: "closed", Session: closedSession, Provider: "claude", Model: "m", OutputTokens: 1, CostUSD: 1.25, CostSource: "wire"},
+		{CreatedAt: 1, ThreadID: thread.ID, TurnID: "closed", Session: closedSession, Provider: "claude", Model: "no-such-model", OutputTokens: 1, CostSource: "none"},
+		{CreatedAt: 1, ThreadID: thread.ID, TurnID: "live", Session: liveSession, Provider: "codex", Model: "m", OutputTokens: 1, CostUSD: 10, CostSource: "wire"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.PutProviderThreadCost(store.ProviderThreadCost{ThreadID: thread.ID, Provider: "codex", SessionRef: "codex-live",
+		CostSource: store.ProviderThreadCostSourceEstimate, CostUSDMicros: 2_500_000, UpdatedAt: 100}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each incoming bucket carries the ledger's own figure, which the
+	// overlay replaces.
+	b := h.OverlayProviderThreadCost(store.UsageQuery{ThreadID: thread.ID}, []store.UsageBucket{{OutputTokens: 3, CostUSD: 11.25, UnpricedRows: 1}})
+	if len(b) != 1 || b[0].CostUSD != 3.75 || b[0].UnpricedRows != 1 || b[0].CostSource != store.ProviderThreadCostSourceEstimate {
+		t.Fatalf("overlay = %+v, want 2.5 + the closed session's 1.25, its unpriced row kept", b)
+	}
+	b = h.OverlayProviderThreadCost(store.UsageQuery{ThreadID: thread.ID, Provider: "codex"}, []store.UsageBucket{{OutputTokens: 1, CostUSD: 10}})
+	if len(b) != 1 || b[0].CostUSD != 2.5 || b[0].UnpricedRows != 0 {
+		t.Fatalf("Codex overlay = %+v, want the provider figure alone", b)
+	}
 }

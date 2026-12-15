@@ -218,7 +218,9 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 				return nil, errors.New("transfer: session belongs to another conversation")
 			}
 			session.ThreadID = target.ID
-			if err := insertClosedSessionTx(tx, session); err != nil {
+			// A transfer carries no usage rows, so the sessions it installs
+			// carry no provider figure: their spend stays the source's.
+			if err := insertClosedSessionTx(tx, session, ProviderThreadCost{}); err != nil {
 				return nil, err
 			}
 		case "anchor":

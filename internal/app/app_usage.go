@@ -77,11 +77,11 @@ func (a *App) GetUsageStats(query store.UsageQuery) ([]store.UsageBucket, error)
 // internal/codexthread), and labels the bucket so a surface can say whose
 // number it is showing.
 //
-// It applies to exactly one query shape: one thread, no time bounds, no
-// grouping, no model filter — the composer usage chip's lifetime query, and
-// the only question a cumulative per-thread total actually answers. Every
-// other shape keeps the rate-table arithmetic, because the provider figure
-// cannot be decomposed into it:
+// It applies to exactly one query shape: one thread, no project filter, no
+// time bounds, no grouping, no model filter — the composer usage chip's
+// lifetime query, and the only question a cumulative per-thread total
+// actually answers. Every other shape keeps the rate-table arithmetic,
+// because the provider figure cannot be decomposed into it:
 //
 //   - a day/week/month bucket would need the estimate split across time, and
 //     the provider states one number for the thread's whole life;
@@ -98,6 +98,11 @@ func (a *App) GetUsageStats(query store.UsageQuery) ([]store.UsageBucket, error)
 // Reporting "no usage" beside a provider figure already on disk would hide the
 // better answer, so the bucket is synthesized — with zero tokens and zero
 // turns, which is the truth about the LEDGER, and the provider's dollars.
+//
+// A figure covers one session's provider thread, so the total is composed
+// session by session: a session with a figure counts it in place of its
+// ledger spend, a closed session keeps the figure it had when it closed,
+// and every other session counts its ledger spend.
 //
 // Failure to read is not failure to answer: the ledger total is already in the
 // bucket, so an error logs and leaves it.

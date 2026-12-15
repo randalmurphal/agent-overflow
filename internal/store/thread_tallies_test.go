@@ -168,9 +168,9 @@ func TestThreadTalliesFollowEveryWrite(t *testing.T) {
 			t.Fatalf("append %s: %v", row.id, err)
 		}
 	}
-	usage := UsageLedgerRow{CreatedAt: 1, ThreadID: "worker", TurnID: "t0", Provider: "claude", Model: "m",
+	usage := UsageLedgerRow{CreatedAt: 1, ThreadID: "worker", Session: testUsageSession("worker"), TurnID: "t0", Provider: "claude", Model: "m",
 		InputTokens: 100, OutputTokens: 50, CacheReadInputTokens: 1000, CacheCreationInputTokens: 10, ReasoningOutputTokens: 5}
-	if err := s.AppendUsage([]UsageLedgerRow{usage, {CreatedAt: 1, ThreadID: "gone", Model: "m", InputTokens: 9}}); err != nil {
+	if err := s.AppendUsage([]UsageLedgerRow{usage, {CreatedAt: 1, ThreadID: "gone", Session: testUsageSession("gone"), Model: "m", InputTokens: 9}}); err != nil {
 		t.Fatalf("append usage: %v", err)
 	}
 	pending := usage
@@ -442,7 +442,7 @@ func TestThreadTalliesSurviveARestore(t *testing.T) {
 		Status: "completed", CreatedAt: 1, UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AppendUsageAndReconcile("scope", []UsageLedgerRow{{CreatedAt: 1, ThreadID: "t1", TurnID: "t", Provider: "claude", Model: "m", InputTokens: 40}},
+	if err := st.AppendUsageAndReconcile("scope", []UsageLedgerRow{{CreatedAt: 1, ThreadID: "t1", Session: testUsageSession("t1"), TurnID: "t", Provider: "claude", Model: "m", InputTokens: 40}},
 		OwnSpend{ThreadID: "t1", Tokens: 40}); err != nil {
 		t.Fatal(err)
 	}

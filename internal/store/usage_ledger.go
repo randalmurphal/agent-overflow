@@ -42,7 +42,22 @@ type UsageLedgerRow struct {
 	// rows whose model has no rate surface as UnpricedRows so a $ total
 	// can be labeled "partial" instead of silently reading as complete.
 	CostSource string `json:"costSource"`
+	// Session is the session of the row's thread that holds the turn that
+	// spent it (UsageAttributionForTurn); the insert stamps the row with its seq
+	// (session_seq), so a row that lands after its session closed still
+	// counts as that session's spend. A row of a thread must name a session
+	// of that thread, and a row of no thread names none.
+	Session UsageSession `json:"-"`
 }
+
+// usageLedgerInsertSQL inserts one settled usage row, stamped with its
+// turn's session. Each row runs through the connection's statement cache.
+var usageLedgerInsertSQL = `INSERT INTO usage_ledger (
+        created_at, thread_id, project_id, work_item_id, turn_id, provider, model,
+        input_tokens, output_tokens, cache_read_input_tokens,
+        cache_creation_input_tokens, reasoning_output_tokens,
+        cost_usd, cost_source, session_seq)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // AppendUsage inserts the rows in one transaction. Empty input is a no-op.
 // Rows with an empty CostSource are stamped 'wire' when CostUSD > 0 and
@@ -76,17 +91,6 @@ func appendUsageTx(tx *sql.Tx, rows []UsageLedgerRow) (err error) {
 	if len(rows) == 0 {
 		return nil
 	}
-	stmt, err := tx.Prepare(`INSERT INTO usage_ledger (
-        created_at, thread_id, project_id, work_item_id, turn_id, provider, model,
-        input_tokens, output_tokens, cache_read_input_tokens,
-        cache_creation_input_tokens, reasoning_output_tokens,
-        cost_usd, cost_source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("store: usage append prepare: %w", err)
-	}
-	defer func() { err = errors.Join(err, stmt.Close()) }()
-
 	for _, row := range rows {
 		source := row.CostSource
 		if source == "" {
@@ -96,12 +100,12 @@ func appendUsageTx(tx *sql.Tx, rows []UsageLedgerRow) (err error) {
 				source = "none"
 			}
 		}
-		if _, err := stmt.Exec(
+		if _, err := tx.Exec(usageLedgerInsertSQL,
 			row.CreatedAt, row.ThreadID, row.ProjectID, row.WorkItemID, row.TurnID,
 			row.Provider, row.Model,
 			row.InputTokens, row.OutputTokens, row.CacheReadInputTokens,
 			row.CacheCreationInputTokens, row.ReasoningOutputTokens,
-			row.CostUSD, source,
+			row.CostUSD, source, row.Session.seq,
 		); err != nil {
 			return fmt.Errorf("store: usage append insert: %w", err)
 		}
@@ -589,8 +593,82 @@ func queryUsageDetail(db sqlQueryer, q UsageQuery) (_ []UsageDetailRow, err erro
 	if err != nil {
 		return nil, fmt.Errorf("store: usage detail query: %w", err)
 	}
-	defer closeRows(rows, "store: usage detail query", &err)
+	return scanUsageDetailRows(rows)
+}
 
+// SessionUsageDetail is one group of a thread's usage: the rows stamped
+// with session Seq, grouped like one ungrouped QueryUsageDetail bucket.
+type SessionUsageDetail struct {
+	Seq int
+	UsageDetailRow
+}
+
+// ThreadSpend is what a thread's lifetime total is composed from, read in
+// one snapshot: the provider's figures for those of its sessions that have
+// one, and, when any does, its usage grouped by session.
+type ThreadSpend struct {
+	Figures []SessionFigure
+	Usage   []SessionUsageDetail
+}
+
+// ReadThreadSpend reads threadID's lifetime spend, its figures and usage, in
+// one snapshot, so a row that lands meanwhile counts in both or neither. A
+// nonempty providerName keeps that provider's sessions and usage. With no
+// figure there is nothing to compose, and the usage is not read.
+func (s *Store) ReadThreadSpend(threadID, providerName string) (_ ThreadSpend, err error) {
+	if threadID == "" {
+		return ThreadSpend{}, errors.New("store: thread spend of no thread")
+	}
+	tx, err := s.reader().Begin()
+	if err != nil {
+		return ThreadSpend{}, fmt.Errorf("store: begin the spend read of %s: %w", threadID, err)
+	}
+	defer rollbackTx(tx, "store: thread spend", &err)
+	figures, err := sessionFiguresQ(tx, threadID, providerName)
+	if err != nil || len(figures) == 0 {
+		return ThreadSpend{}, err
+	}
+	usage, err := sessionUsageQ(tx, threadID, providerName)
+	if err != nil {
+		return ThreadSpend{}, err
+	}
+	return ThreadSpend{Figures: figures, Usage: usage}, nil
+}
+
+// sessionUsageQ groups threadID's usage, of providerName's sessions when it
+// is nonempty, by session like one ungrouped QueryUsageDetail bucket. It
+// takes the transaction that read the figures, so both reads see one
+// snapshot.
+func sessionUsageQ(tx *sql.Tx, threadID, providerName string) (_ []SessionUsageDetail, err error) {
+	where, args := usageWhereFilters(UsageQuery{ThreadID: threadID, Provider: providerName})
+	rows, err := tx.Query(`SELECT session_seq, model, cost_source, `+usageDayExpr+`,
+        SUM(input_tokens), SUM(output_tokens),
+        SUM(cache_read_input_tokens), SUM(cache_creation_input_tokens),
+        SUM(reasoning_output_tokens), SUM(cost_usd), COUNT(*)
+        FROM usage_records WHERE `+strings.Join(where, " AND ")+`
+        GROUP BY session_seq, model, cost_source, `+usageDayExpr+` ORDER BY session_seq, model`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: usage of the sessions of %s: %w", threadID, err)
+	}
+	defer closeRows(rows, "store: usage of the sessions", &err)
+	var usage []SessionUsageDetail
+	for rows.Next() {
+		var d SessionUsageDetail
+		if err := rows.Scan(&d.Seq, &d.Model, &d.CostSource, &d.Day,
+			&d.InputTokens, &d.OutputTokens, &d.CacheReadInputTokens, &d.CacheCreationInputTokens,
+			&d.ReasoningOutputTokens, &d.CostUSD, &d.Rows); err != nil {
+			return nil, fmt.Errorf("store: scan the usage of the sessions of %s: %w", threadID, err)
+		}
+		usage = append(usage, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: usage of the sessions of %s: %w", threadID, err)
+	}
+	return usage, nil
+}
+
+func scanUsageDetailRows(rows *sql.Rows) (_ []UsageDetailRow, err error) {
+	defer closeRows(rows, "store: usage detail query", &err)
 	details := make([]UsageDetailRow, 0, 16)
 	for rows.Next() {
 		var d UsageDetailRow
@@ -633,6 +711,9 @@ func (s *Store) ReadUsageStats(q UsageQuery) (buckets []UsageBucket, details []U
 
 // validateUsageRow keeps invalid accounting out of every writer, including imports.
 func validateUsageRow(row UsageLedgerRow) error {
+	if err := validateUsageSession(row); err != nil {
+		return err
+	}
 	for _, n := range usageTokens(row) {
 		if n < 0 {
 			return fmt.Errorf("store: usage tokens must be nonnegative")
@@ -646,6 +727,15 @@ func validateUsageRow(row UsageLedgerRow) error {
 	}
 	if row.CostSource == "none" && row.CostUSD != 0 {
 		return fmt.Errorf("store: unpriced usage cannot carry cost")
+	}
+	return nil
+}
+
+// validateUsageSession refuses a row of a thread that names no session of
+// that thread, and a row of no thread that names one.
+func validateUsageSession(row UsageLedgerRow) error {
+	if row.Session.threadID != row.ThreadID {
+		return fmt.Errorf("store: a usage row of thread %q names a session of thread %q", row.ThreadID, row.Session.threadID)
 	}
 	return nil
 }

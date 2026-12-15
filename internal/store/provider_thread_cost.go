@@ -139,12 +139,18 @@ func (s *Store) PutProviderThreadCost(cost ProviderThreadCost) error {
 // The join also covers the deleted-thread case for free: no thread row, no
 // match, no answer to give.
 func (s *Store) GetProviderThreadCost(threadID string) (ProviderThreadCost, bool, error) {
+	return providerThreadCostQ(s.reader(), threadID)
+}
+
+// providerThreadCostQ is GetProviderThreadCost on q, for a caller that
+// reads the figure inside its own transaction.
+func providerThreadCostQ(q sqlQueryer, threadID string) (ProviderThreadCost, bool, error) {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
 		return ProviderThreadCost{}, false, nil
 	}
 	var cost ProviderThreadCost
-	err := s.reader().QueryRow(
+	err := q.QueryRow(
 		`SELECT c.thread_id, c.session_ref, c.provider, c.cost_source,
 		        c.cost_usd_micros, c.credits_micros, c.updated_at
 		 FROM provider_thread_cost c

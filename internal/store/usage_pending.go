@@ -6,6 +6,24 @@ import (
 	"fmt"
 )
 
+// usagePendingPutSQL writes one model's progress for a segment, stamped
+// with its turn's session on insert; an update keeps the stamp.
+var usagePendingPutSQL = `INSERT INTO usage_pending
+		(thread_id, scope, segment, model, created_at, project_id, work_item_id, turn_id, provider,
+		 input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, reasoning_output_tokens,
+		 session_seq)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(thread_id, scope, segment, model) DO UPDATE SET
+		 input_tokens = MAX(input_tokens, excluded.input_tokens),
+		 output_tokens = MAX(output_tokens, excluded.output_tokens),
+		 cache_read_input_tokens = MAX(cache_read_input_tokens, excluded.cache_read_input_tokens),
+		 cache_creation_input_tokens = MAX(cache_creation_input_tokens, excluded.cache_creation_input_tokens),
+		 reasoning_output_tokens = MAX(reasoning_output_tokens, excluded.reasoning_output_tokens)
+		WHERE input_tokens < excluded.input_tokens OR output_tokens < excluded.output_tokens
+		 OR cache_read_input_tokens < excluded.cache_read_input_tokens
+		 OR cache_creation_input_tokens < excluded.cache_creation_input_tokens
+		 OR reasoning_output_tokens < excluded.reasoning_output_tokens`
+
 // PutUsageProgress replaces reported token snapshots in one provider segment.
 // Pending usage is a cache of provider facts, not an estimate. It deliberately
 // survives interrupted turns, process teardown, and thread deletion, just like
@@ -28,22 +46,10 @@ func (s *Store) PutUsageProgress(scope, segment string, rows []UsageLedgerRow) (
 		if usageTokens(row) == [5]int{} {
 			continue
 		}
-		result, writeErr := tx.Exec(`INSERT INTO usage_pending
-		(thread_id, scope, segment, model, created_at, project_id, work_item_id, turn_id, provider,
-		 input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, reasoning_output_tokens)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(thread_id, scope, segment, model) DO UPDATE SET
-		 input_tokens = MAX(input_tokens, excluded.input_tokens),
-		 output_tokens = MAX(output_tokens, excluded.output_tokens),
-		 cache_read_input_tokens = MAX(cache_read_input_tokens, excluded.cache_read_input_tokens),
-		 cache_creation_input_tokens = MAX(cache_creation_input_tokens, excluded.cache_creation_input_tokens),
-		 reasoning_output_tokens = MAX(reasoning_output_tokens, excluded.reasoning_output_tokens)
-		WHERE input_tokens < excluded.input_tokens OR output_tokens < excluded.output_tokens
-		 OR cache_read_input_tokens < excluded.cache_read_input_tokens
-		 OR cache_creation_input_tokens < excluded.cache_creation_input_tokens
-		 OR reasoning_output_tokens < excluded.reasoning_output_tokens`,
+		result, writeErr := tx.Exec(usagePendingPutSQL,
 			row.ThreadID, scope, segment, row.Model, row.CreatedAt, row.ProjectID, row.WorkItemID, row.TurnID, row.Provider,
-			row.InputTokens, row.OutputTokens, row.CacheReadInputTokens, row.CacheCreationInputTokens, row.ReasoningOutputTokens)
+			row.InputTokens, row.OutputTokens, row.CacheReadInputTokens, row.CacheCreationInputTokens, row.ReasoningOutputTokens,
+			row.Session.seq)
 		if writeErr != nil {
 			return false, fmt.Errorf("store: usage progress write: %w", writeErr)
 		}
@@ -65,6 +71,9 @@ func validateProgressRow(row UsageLedgerRow) error {
 	}
 	if row.CostUSD != 0 || row.CostSource != "" {
 		return fmt.Errorf("store: usage progress cannot supply cost")
+	}
+	if err := validateUsageSession(row); err != nil {
+		return err
 	}
 	for _, n := range usageTokens(row) {
 		if n < 0 {
