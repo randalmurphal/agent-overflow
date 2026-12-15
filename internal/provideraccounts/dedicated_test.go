@@ -435,3 +435,43 @@ func TestWritingADedicatedClaudeLoginTakesTheCLIsLocks(t *testing.T) {
 		t.Fatalf("home mode = %v, %v; want 0700", info.Mode().Perm(), err)
 	}
 }
+
+func TestDedicatedHomeRefusesSymlinkInManagedPath(t *testing.T) {
+	for _, component := range []string{"parent", "home"} {
+		t.Run(component, func(t *testing.T) {
+			_, c := newDedicatedFixture(t)
+			dir, err := c.DedicatedHomeDir("codex", "one")
+			if err != nil {
+				t.Fatal(err)
+			}
+			link, outside := dir, t.TempDir()
+			victim := outside
+			if component == "parent" {
+				link = filepath.Dir(dir)
+				victim = filepath.Join(outside, "one")
+			}
+			for _, p := range []string{filepath.Dir(link), victim} {
+				if err := os.MkdirAll(p, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(victim, "auth.json")
+			if err := os.WriteFile(file, []byte("private"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.CreateDedicatedHome("codex", "one"); err == nil {
+				t.Error("created through symlink")
+			}
+			if _, err := c.ReadDedicatedCredential("codex", "one"); err == nil {
+				t.Error("read through symlink")
+			}
+			if err := c.RemoveDedicatedHome("codex", "one"); err == nil {
+				t.Error("removed through symlink")
+			}
+			assertFileContents(t, file, "private")
+		})
+	}
+}

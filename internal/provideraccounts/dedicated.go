@@ -79,7 +79,20 @@ func (c *Credentials) dedicatedUserHome(providerName, accountID string) (provide
 		return provider.UserHome{}, "", fmt.Errorf("provideraccounts: invalid dedicated account id %q", accountID)
 	}
 	user, err := provider.NewUserHome(c.userHome)
-	return user, kind, err
+	if err != nil {
+		return provider.UserHome{}, "", err
+	}
+	dir, err := user.DedicatedHomeDir(kind, accountID)
+	if err != nil {
+		return provider.UserHome{}, "", err
+	}
+	if err := validateDirectoryIfPresent(filepath.Dir(dir), "dedicated homes directory"); err != nil {
+		return provider.UserHome{}, "", err
+	}
+	if err := validateDirectoryIfPresent(dir, "dedicated account directory"); err != nil {
+		return provider.UserHome{}, "", err
+	}
+	return user, kind, nil
 }
 
 // DedicatedHome is the home of providerName's dedicated account accountID
