@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provideraccounts"
 )
 
 // This file owns one live sign-in per provider.
@@ -212,11 +213,21 @@ type loginPaste struct {
 // user asking again is the user saying the link they were looking at is not
 // the one they want.
 func (m *Manager) StartProviderLogin(providerName string, method LoginMethod) (LoginState, error) {
+	return m.startLogin(providerName, method, nil)
+}
+
+// startLogin is StartProviderLogin for a login landing in the pool
+// (dedicated nil) or in a dedicated account. A provider whose threads take
+// no dedicated account is refused one before anything runs.
+func (m *Manager) startLogin(providerName string, method LoginMethod, dedicated *dedicatedLogin) (LoginState, error) {
 	if m.shuttingDown() {
 		return IdleLoginState(providerName), m.shutdownError()
 	}
 	if err := ValidateProvider(providerName); err != nil {
 		return IdleLoginState(providerName), err
+	}
+	if dedicated != nil && !provider.CapabilitiesForProvider(providerName).DedicatedAccounts {
+		return IdleLoginState(providerName), fmt.Errorf("%s: %w", providerName, provideraccounts.ErrNoDedicatedAccounts)
 	}
 	if !m.available() {
 		return IdleLoginState(providerName), errors.New("provider account storage is unavailable")
@@ -272,7 +283,7 @@ func (m *Manager) StartProviderLogin(providerName string, method LoginMethod) (L
 	flow, notice := loginFlow{}, ""
 	err = ctx.Err()
 	if err == nil {
-		run.attempt, err = m.beginLogin(providerName)
+		run.attempt, err = m.beginLogin(providerName, dedicated)
 	}
 	if err == nil {
 		flow, notice, err = m.openLoginFlow(ctx, run, method, "")
@@ -462,8 +473,7 @@ func (m *Manager) runLogin(ctx context.Context, run *loginRun) error {
 		}
 		if notice == "" {
 			m.publishLoginPhase(run, LoginPhaseVerifying, "")
-			_, err := m.adoptLogin(ctx, run.attempt)
-			return err
+			return m.landLogin(ctx, run.attempt)
 		}
 		next, carried, err := m.openLoginFlow(ctx, run, flow.method, notice)
 		if err != nil {

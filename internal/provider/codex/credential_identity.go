@@ -45,6 +45,28 @@ func CredentialOrgID(data []byte) (string, bool) {
 	return "", false
 }
 
+// CredentialEmail extracts the email the `tokens.id_token` of a Codex
+// `auth.json` names: the login's own claim, decoded and never verified, as
+// CredentialOrgID decodes it. Bytes without one report ("", false).
+func CredentialEmail(data []byte) (string, bool) {
+	var authFile struct {
+		Tokens *struct {
+			IDToken string `json:"id_token"`
+		} `json:"tokens"`
+	}
+	if err := json.Unmarshal(data, &authFile); err != nil || authFile.Tokens == nil {
+		return "", false
+	}
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if !idTokenClaims(authFile.Tokens.IDToken, &claims) {
+		return "", false
+	}
+	email := strings.TrimSpace(claims.Email)
+	return email, email != ""
+}
+
 // idTokenChatGPTAccountID decodes the payload segment of a JWT and returns
 // the `chatgpt_account_id` claim from the `https://api.openai.com/auth`
 // namespace, or "" when the token, payload, or claim is absent/malformed.
@@ -54,27 +76,33 @@ func CredentialOrgID(data []byte) (string, bool) {
 const maxIDTokenBytes = 64 << 10
 
 func idTokenChatGPTAccountID(jwt string) string {
-	if len(jwt) > maxIDTokenBytes {
+	var claims struct {
+		Auth struct {
+			ChatGPTAccountID string `json:"chatgpt_account_id"`
+		} `json:"https://api.openai.com/auth"`
+	}
+	if !idTokenClaims(jwt, &claims) {
 		return ""
+	}
+	return strings.TrimSpace(claims.Auth.ChatGPTAccountID)
+}
+
+// idTokenClaims decodes the payload segment of jwt into claims, and reports
+// whether it could.
+func idTokenClaims(jwt string, claims any) bool {
+	if len(jwt) > maxIDTokenBytes {
+		return false
 	}
 	// SplitN with one spare slot: a well-formed JWT has exactly 3 segments,
 	// and anything with more is malformed — no need to allocate a slice
 	// entry per dot to find that out.
 	parts := strings.SplitN(jwt, ".", 4)
 	if len(parts) != 3 {
-		return ""
+		return false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return ""
+		return false
 	}
-	var claims struct {
-		Auth struct {
-			ChatGPTAccountID string `json:"chatgpt_account_id"`
-		} `json:"https://api.openai.com/auth"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(claims.Auth.ChatGPTAccountID)
+	return json.Unmarshal(payload, claims) == nil
 }

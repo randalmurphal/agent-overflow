@@ -384,3 +384,54 @@ func TestAHomeNamesTheProvidersCredentialFile(t *testing.T) {
 		t.Errorf("an Antigravity credential file = %v, want ErrNotInHome", err)
 	}
 }
+
+// A dedicated Claude login is written under the CLI's own credential locks
+// for its home, and reads back as written; a signed-out credential is
+// refused.
+func TestWritingADedicatedClaudeLoginTakesTheCLIsLocks(t *testing.T) {
+	store, _ := newDedicatedFixture(t)
+	credentials := newHuskAwareCredentials(t)
+	homeOf := func(id string) (string, error) { return credentials.DedicatedHomeDir("claude", id) }
+	id, err := store.ReserveDedicatedHome("claude", homeOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := credentials.WriteDedicatedCredential("claude", id, []byte(`{"claudeAiOauth":{}}`)); err == nil {
+		t.Fatal("a login was written into a home that does not exist")
+	}
+	if err := credentials.CreateDedicatedHome("claude", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := credentials.WriteDedicatedCredential("claude", id, []byte("husk")); !errors.Is(err, ErrSignedOutCredential) {
+		t.Fatalf("writing a signed-out credential = %v, want ErrSignedOutCredential", err)
+	}
+	dir, _ := homeOf(id)
+	_, _, storageLock := lockPaths(t, dir)
+	takeLockLikeTheCLI(t, storageLock, 0)
+	waited := false
+	lockHeldForTest = func(path string) {
+		if path == storageLock && !waited {
+			waited = true
+			if err := os.Remove(storageLock); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { lockHeldForTest = nil })
+	login := []byte(`{"claudeAiOauth":{"accessToken":"a"}}`)
+	if err := credentials.WriteDedicatedCredential("claude", id, login); err != nil {
+		t.Fatal(err)
+	}
+	if !waited {
+		t.Fatal("the login was written without taking the CLI's credential locks for its home")
+	}
+	assertLocksReleased(t, dir)
+	got, err := credentials.ReadDedicatedCredential("claude", id)
+	if err != nil || string(got.Bytes()) != string(login) {
+		t.Fatalf("read back %v, want the login written", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("home mode = %v, %v; want 0700", info.Mode().Perm(), err)
+	}
+}

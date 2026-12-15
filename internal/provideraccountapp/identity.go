@@ -29,14 +29,30 @@ func credentialIdentity(providerName string, credential []byte) provideraccounts
 	}
 }
 
+// codexLoginIdentity is the identity a Codex login's own id token names:
+// its email and its workspace. ok is false for every other provider.
+func codexLoginIdentity(providerName string, credential []byte) (info provider.AccountInfo, ok bool) {
+	if providerName != string(provider.Codex) {
+		return info, false
+	}
+	info.Email, _ = codex.CredentialEmail(credential)
+	info.OrgID, _ = codex.CredentialOrgID(credential)
+	return info, true
+}
+
 // EnrichCodexIdentity reads the workspace id carried by verified credential
-// bytes into an otherwise incomplete Codex identity.
+// bytes into an otherwise incomplete Codex identity. The email stays the
+// one info has.
 func EnrichCodexIdentity(providerName string, info provider.AccountInfo, credential []byte) provider.AccountInfo {
-	if providerName != string(provider.Codex) || strings.TrimSpace(info.OrgID) != "" {
+	if strings.TrimSpace(info.OrgID) != "" {
 		return info
 	}
-	if orgID, ok := codex.CredentialOrgID(credential); ok {
-		info.OrgID = orgID
+	carried, ok := codexLoginIdentity(providerName, credential)
+	if !ok {
+		return info
+	}
+	if carried.OrgID != "" {
+		info.OrgID = carried.OrgID
 	}
 	return info
 }
@@ -52,6 +68,15 @@ func DescribeObservedAccount(info provider.AccountInfo) string {
 		return email
 	}
 	return fmt.Sprintf("%s (%s)", email, org)
+}
+
+// loginOrgUnit is what providerName calls the organization a login belongs
+// to.
+func loginOrgUnit(providerName string) string {
+	if providerName == string(provider.Codex) {
+		return "workspace"
+	}
+	return "organization"
 }
 
 // providerLabel is a provider's name as a person reads it.
@@ -92,10 +117,7 @@ const replaceUnresolvedLogin = "Sign in from the app, or switch to another saved
 // errAmbiguousLogin is the unresolved verdict for a login whose email more
 // than one saved account uses, naming no organization to tell them apart.
 func errAmbiguousLogin(providerName string, info provider.AccountInfo) error {
-	unit := "organization"
-	if providerName == string(provider.Codex) {
-		unit = "workspace"
-	}
+	unit := loginOrgUnit(providerName)
 	return unresolvedLoginError{sentence: fmt.Sprintf(
 		"The %s login in use is %s, an email more than one saved account uses, and it names no %s, so the app can't tell which account it is. %s",
 		providerLabel(providerName), strings.TrimSpace(info.Email), unit, replaceUnresolvedLogin,

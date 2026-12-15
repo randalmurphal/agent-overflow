@@ -208,7 +208,7 @@ func TestStartingASignInAdoptsTheNativeLoginByItsToken(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		attempt, err := manager.beginLogin(claudeName)
+		attempt, err := manager.beginLogin(claudeName, nil)
 		if err == nil {
 			err = attempt.cleanup()
 		}

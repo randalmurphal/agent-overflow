@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -345,5 +347,40 @@ func TestACancelAfterTheCommitPointStillSavesAndReportsTheSignIn(t *testing.T) {
 	}
 	if len(sink.signIns) != 1 || sink.signIns[0].Account.Email != "new@example.com" {
 		t.Fatalf("sign-ins reported = %+v, want the one sign-in", sink.signIns)
+	}
+}
+
+// endsOnceGone is a context that reports itself cancelled once path no
+// longer exists, and whose Done never closes, so nothing it starts is
+// killed: it ends a sign-in between two steps.
+type endsOnceGone struct {
+	context.Context
+	path string
+}
+
+func (c endsOnceGone) Err() error {
+	if _, err := os.Stat(c.path); os.IsNotExist(err) {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A pool sign-in whose login cannot be captured reports the capture
+// failure, even when the sign-in ended before it.
+func TestAPoolSignInThatCannotCaptureItsLoginSaysSo(t *testing.T) {
+	manager, _, credentials := dedicatedSignInManager(t, "pool@example.com")
+	codexName := string(provider.Codex)
+	login := codexWorkspaceLogin(t, "pool@example.com", "ws-p", "rt-p1", time.Now())
+	attempt := dedicatedAttempt(t, manager, credentials, codexName, login, nil)
+	// The probe succeeds and takes the login with it: the capture fails,
+	// and the sign-in has ended by then.
+	probe := attempt.binary
+	attempt.binary = mockexec.Write(t, filepath.Join(t.TempDir(), "mock-codex"),
+		"#!/bin/bash\nrm -f \"$CODEX_HOME/auth.json\"\nexec "+stringsx.ShellQuote(probe)+"\n")
+	ctx := endsOnceGone{Context: t.Context(), path: filepath.Join(attempt.home.Path, "auth.json")}
+
+	_, err := manager.adoptLogin(ctx, attempt)
+	if err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "capture codex login credentials") {
+		t.Fatalf("adoptLogin = %v, want the capture failure", err)
 	}
 }

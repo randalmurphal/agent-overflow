@@ -183,7 +183,7 @@ func TestEveryChangeOfTheSelectedAccountEndsTheRunningUsesFirst(t *testing.T) {
 		}},
 		{"a probe with nothing selected", emptyClaudeRig, "", probeCanonical},
 		{"a sign-in starting with nothing selected", emptyClaudeRig, "", func(t *testing.T, manager *Manager) {
-			attempt, err := manager.beginLogin(claudeName)
+			attempt, err := manager.beginLogin(claudeName, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

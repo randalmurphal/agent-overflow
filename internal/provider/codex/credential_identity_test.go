@@ -76,3 +76,22 @@ func TestCredentialOrgIDAbsentForNonChatGPTModes(t *testing.T) {
 		}
 	}
 }
+
+// A login's email is its id token's own claim; bytes without one name none.
+func TestCredentialEmailReadsTheIDTokenClaim(t *testing.T) {
+	t.Parallel()
+	token := encodeIDToken(t, map[string]any{"email": " user@example.com "})
+	data, _ := json.Marshal(map[string]any{"tokens": map[string]any{"id_token": token}})
+	if email, ok := CredentialEmail(data); !ok || email != "user@example.com" {
+		t.Fatalf("CredentialEmail = %q, %v; want the claim", email, ok)
+	}
+	for name, data := range map[string][]byte{
+		"no tokens":   []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk"}`),
+		"no claim":    []byte(`{"tokens":{"id_token":"` + encodeIDToken(t, map[string]any{"sub": "x"}) + `"}}`),
+		"not a token": []byte(`{"tokens":{"id_token":"not.a"}}`),
+	} {
+		if email, ok := CredentialEmail(data); ok || email != "" {
+			t.Errorf("%s: CredentialEmail = %q, %v; want none", name, email, ok)
+		}
+	}
+}
