@@ -121,6 +121,10 @@ type Manager struct {
 	// dedicatedLocks holds each provider's dedicated lock (dedicated.go).
 	dedicatedLocksMu sync.Mutex
 	dedicatedLocks   map[string]chan struct{}
+	// dedicatedHolds holds each dedicated account's hold
+	// (dedicated_hold.go), under its leaf mutex.
+	dedicatedHoldsMu sync.Mutex
+	dedicatedHolds   map[dedicatedHoldKey]*dedicatedHold
 	auditPath        string
 
 	// The sign-in registry (loginsession.go). Its lock is a leaf: no other

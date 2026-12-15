@@ -119,8 +119,16 @@ alive. Rate-limit persistence and emission enter through narrow
 A dedicated account's bind, removal and boot settle hold the provider's
 dedicated lock (`dedicated.go`), taken after `BeginWork` and never with the
 reconcile lock or `mu`; the caller's thread locks come before it, and
-nothing under it takes one. A removed account's home is deleted only when no
-thread names it.
+nothing under it takes one. Work that runs on a dedicated login holds a use
+of the account (`UseDedicatedHome`, `dedicated_hold.go`); a removal holds
+the account, refusing new uses and waiting for those in flight, marks it
+removed, ends its sessions through its caller, waits for the ones another
+path is closing, and deletes its login. A registered session holds its
+account (`HoldForSession`) until its process is closed or has exited. While
+a session may still run on the login, the login stays and the removal
+reports it. A removed account's home is deleted only when no thread names
+it; removing it again, or the boot settle, finishes a removal that stopped
+after its mark.
 
 Tests use `kerneltest.IsolateSpawns`, temporary provider homes, and explicit
 mock executables for native login flows.

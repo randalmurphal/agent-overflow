@@ -83,6 +83,10 @@ func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 	}
 }
 
+// noDedicatedSessions is a removal's session port for an account no session
+// runs on.
+func noDedicatedSessions(context.Context) ([]string, error) { return nil, nil }
+
 // dedicatedRig is an App with an account manager over its own provider home
 // and one dedicated account each for Claude and Codex.
 type dedicatedRig struct {
@@ -195,7 +199,7 @@ func TestABoundThreadWithNoUsableAccountIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	named := func() (bool, error) { return app.store.AccountNamedByThreads(rig.codexID) }
-	if err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", rig.codexID, named); err != nil {
+	if _, err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", rig.codexID, provideraccountapp.DedicatedRemovalPorts{Named: named, EndSessions: noDedicatedSessions}); err != nil {
 		t.Fatal(err)
 	}
 	crossed := rig.thread(t, "crossed", "codex")
@@ -261,7 +265,7 @@ func TestTheBootSettlesRemovedDedicatedHomes(t *testing.T) {
 	}
 	keepNamed := func() (bool, error) { return true, nil }
 	for providerName, id := range map[string]string{"claude": rig.claudeID, "codex": rig.codexID} {
-		if err := app.providerAccounts.RemoveDedicatedAccount(context.WithoutCancel(t.Context()), providerName, id, keepNamed); err != nil {
+		if _, err := app.providerAccounts.RemoveDedicatedAccount(context.WithoutCancel(t.Context()), providerName, id, provideraccountapp.DedicatedRemovalPorts{Named: keepNamed, EndSessions: noDedicatedSessions}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,7 +338,7 @@ func TestATransferTargetRunsOnItsLocalAccount(t *testing.T) {
 		t.Fatal("activation took a target whose account changed since its plan")
 	}
 	named := func() (bool, error) { return app.store.AccountNamedByThreads(rig.codexID) }
-	if err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", rig.codexID, named); err != nil {
+	if _, err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", rig.codexID, provideraccountapp.DedicatedRemovalPorts{Named: named, EndSessions: noDedicatedSessions}); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.checkTransferAccount(transferInstallPlan{Thread: returning, AccountID: choice}); err != nil {
@@ -371,7 +375,7 @@ func TestADraftOfARemovedAccountChangesCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	named := func() (bool, error) { return app.store.AccountNamedByThreads(rig.claudeID) }
-	if err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "claude", rig.claudeID, named); err != nil {
+	if _, err := app.providerAccounts.RemoveDedicatedAccount(t.Context(), "claude", rig.claudeID, provideraccountapp.DedicatedRemovalPorts{Named: named, EndSessions: noDedicatedSessions}); err != nil {
 		t.Fatal(err)
 	}
 	move := threadCheckoutMove{previousWorkspace: "/tmp/workspace", label: "attach worktree"}
@@ -461,7 +465,7 @@ func (r *dedicatedRig) orphanAccount(t *testing.T) (started, draft store.ThreadP
 		t.Fatal(err)
 	}
 	unnamed := func() (bool, error) { return false, nil }
-	if err := r.app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", accountID, unnamed); err != nil {
+	if _, err := r.app.providerAccounts.RemoveDedicatedAccount(t.Context(), "codex", accountID, provideraccountapp.DedicatedRemovalPorts{Named: unnamed, EndSessions: noDedicatedSessions}); err != nil {
 		t.Fatal(err)
 	}
 	dir, err := r.credentials.DedicatedHomeDir("codex", accountID)

@@ -19,10 +19,14 @@ import (
 // removal sees every bind that landed before it, and a bind sees every
 // removal, so no thread is bound to an account whose home is deleted.
 //
-// Lock order: the caller's thread locks, then BeginWork, then the dedicated
-// lock, then the metadata store's lock and the SQLite writer, which the
-// caller's callbacks take. The dedicated lock is never held with the
-// reconcile lock or Manager.mu, and nothing under it takes a thread lock.
+// Lock order: the caller's thread locks, then BeginWork, then the account's
+// hold (dedicated_hold.go), then the dedicated lock, then the CLI's own
+// credential locks, then the metadata store's lock and the SQLite writer,
+// which the caller's callbacks take. The dedicated lock is never held with
+// the reconcile lock or Manager.mu, and nothing under it takes a thread lock.
+// A removal takes thread locks while it holds the account, never under the
+// dedicated lock: no holder of a thread lock waits for the hold, since asking
+// for a use never waits.
 
 // ErrDedicatedAccountRemoved refuses a dedicated account that was removed.
 var ErrDedicatedAccountRemoved = errors.New("this dedicated account was removed")
@@ -46,28 +50,51 @@ func (m *Manager) dedicatedMutex(providerName string) chan struct{} {
 	return lock
 }
 
-// lockDedicated begins work and takes providerName's dedicated lock, or
-// returns ctx's error. The release ends both.
-func (m *Manager) lockDedicated(ctx context.Context, providerName string) (func(), error) {
+// beginDedicatedWork checks that providerName's threads take dedicated
+// accounts and begins work, or returns ctx's error.
+func (m *Manager) beginDedicatedWork(ctx context.Context, providerName string) (func(), error) {
 	if !provider.CapabilitiesForProvider(providerName).DedicatedAccounts {
 		return nil, fmt.Errorf("%s: %w", providerName, provideraccounts.ErrNoDedicatedAccounts)
 	}
 	if !m.available() {
 		return nil, errors.New("provider account storage is unavailable")
 	}
-	endWork, err := m.beginWork(ctx)
-	if err != nil {
-		return nil, err
-	}
+	return m.beginWork(ctx)
+}
+
+// takeDedicatedLock takes providerName's dedicated lock, or returns ctx's
+// error if it ends while the lock is held elsewhere. A free lock is taken
+// whatever ctx says, so a caller whose work commits under the lock checks
+// ctx there. The caller has begun work.
+func (m *Manager) takeDedicatedLock(ctx context.Context, providerName string) (func(), error) {
 	lock := m.dedicatedMutex(providerName)
 	select {
 	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	default:
+	}
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
 	case <-ctx.Done():
-		endWork()
 		return nil, ctx.Err()
 	}
+}
+
+// lockDedicated begins work and takes providerName's dedicated lock, or
+// returns ctx's error. The release ends both.
+func (m *Manager) lockDedicated(ctx context.Context, providerName string) (func(), error) {
+	endWork, err := m.beginDedicatedWork(ctx, providerName)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := m.takeDedicatedLock(ctx, providerName)
+	if err != nil {
+		endWork()
+		return nil, err
+	}
 	return func() {
-		<-lock
+		unlock()
 		endWork()
 	}, nil
 }
@@ -85,11 +112,23 @@ func (m *Manager) liveDedicated(providerName, accountID string) (provideraccount
 	return account, nil
 }
 
+// dedicatedHome is the home of providerName's dedicated account accountID,
+// refused when the account does not exist or was removed: the one place the
+// manager resolves a thread's dedicated home, behind DedicatedHome and
+// UseDedicatedHome.
+func (m *Manager) dedicatedHome(providerName, accountID string) (provider.Home, error) {
+	if _, err := m.liveDedicated(providerName, accountID); err != nil {
+		return provider.Home{}, err
+	}
+	return m.credentials.DedicatedHome(providerName, accountID)
+}
+
 // DedicatedHome is the home a thread bound to providerName's dedicated
-// account accountID runs in. An account that does not exist or was removed
-// is refused; nothing falls back to the pool. It takes no lock: a home is
-// deleted only when no thread names its account, and the asking thread
-// does.
+// account accountID keeps its files in, for work that runs no provider on
+// the account's login (UseDedicatedHome is that). An account that does not
+// exist or was removed is refused; nothing falls back to the pool. It takes
+// no lock: a home is deleted only when no thread names its account, and the
+// asking thread does.
 func (m *Manager) DedicatedHome(providerName, accountID string) (provider.Home, error) {
 	if !provider.CapabilitiesForProvider(providerName).DedicatedAccounts {
 		return provider.Home{}, fmt.Errorf("%s: %w", providerName, provideraccounts.ErrNoDedicatedAccounts)
@@ -97,10 +136,7 @@ func (m *Manager) DedicatedHome(providerName, accountID string) (provider.Home, 
 	if !m.available() {
 		return provider.Home{}, errors.New("provider account storage is unavailable")
 	}
-	if _, err := m.liveDedicated(providerName, accountID); err != nil {
-		return provider.Home{}, err
-	}
-	return m.credentials.DedicatedHome(providerName, accountID)
+	return m.dedicatedHome(providerName, accountID)
 }
 
 // RetainedDedicatedHome is the home of providerName's dedicated account
@@ -141,21 +177,87 @@ func (m *Manager) BindThreadAccount(ctx context.Context, providerName, accountID
 	return bind()
 }
 
-// RemoveDedicatedAccount removes providerName's dedicated account accountID.
-// The record is marked removed first; when named reports that no thread
-// names the account, its home is deleted and the record dropped. Otherwise
-// the record stays, marked removed, so the threads that name it say why
-// they refuse, and a later boot settle deletes the home once none does.
-func (m *Manager) RemoveDedicatedAccount(ctx context.Context, providerName, accountID string, named func() (bool, error)) error {
-	unlock, err := m.lockDedicated(ctx, providerName)
+// DedicatedRemovalPorts are what removing a dedicated account needs from
+// the owner of threads and sessions.
+type DedicatedRemovalPorts struct {
+	// EndSessions ends the session of every thread bound to the account
+	// and returns the ids of the threads whose sessions it ended. It runs
+	// while the removal holds the account, after the account is marked
+	// removed, so no session of the account is starting and none starts;
+	// it may take thread locks. An error means a session may still run on
+	// the login.
+	EndSessions func(ctx context.Context) ([]string, error)
+	// Named reports whether a thread names the account.
+	Named func() (bool, error)
+}
+
+// RemoveDedicatedAccount removes providerName's dedicated account accountID
+// and returns the threads whose sessions it ended. It holds the account,
+// waiting for the uses in flight, and marks it removed, so nothing starts on
+// it again and every thread that names it says why it refuses. Then it ends
+// the bound threads' sessions, a running turn included, waits for any of the
+// account's sessions still closing (HoldForSession), deletes the login,
+// and, when no thread names the account, its home and record. The removal
+// commits at the mark. If a session may not have ended, the login stays and
+// the failure is returned; calling the removal again, or the boot settle
+// (SettleDedicatedHomes), finishes it.
+func (m *Manager) RemoveDedicatedAccount(ctx context.Context, providerName, accountID string, ports DedicatedRemovalPorts) ([]string, error) {
+	endWork, err := m.beginDedicatedWork(ctx, providerName)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer unlock()
-	if err := m.store.MarkDedicatedRemoved(providerName, accountID, time.Now()); err != nil {
-		return err
+	defer endWork()
+	endChange, err := m.beginDedicatedChange(ctx, providerName, accountID, ErrDedicatedAccountRemoving)
+	if err != nil {
+		return nil, err
+	}
+	defer endChange()
+	unlock, err := m.takeDedicatedLock(ctx, providerName)
+	if err != nil {
+		return nil, err
+	}
+	err = ctx.Err()
+	if err == nil {
+		err = m.store.MarkDedicatedRemoved(providerName, accountID, time.Now())
+	}
+	unlock()
+	if err != nil {
+		return nil, err
 	}
 	m.audit("marked %s dedicated account %s removed", providerName, accountID)
+
+	// Committed: the rest runs whatever becomes of ctx, but for the wait
+	// on sessions that are closing.
+	waitCtx := ctx
+	ctx = context.WithoutCancel(ctx)
+	ended, err := ports.EndSessions(ctx)
+	if err == nil {
+		// A session another path took out to close (a reconnect) is not
+		// among the ones ended; it holds the account until its close
+		// returns.
+		err = m.awaitDedicatedSessions(waitCtx, providerName, accountID)
+	}
+	if err != nil {
+		err = fmt.Errorf("end the sessions on %s dedicated account %s: %w", providerName, accountID, err)
+		m.audit("%v; its login stays", err)
+		return ended, err
+	}
+	unlock, err = m.takeDedicatedLock(ctx, providerName)
+	if err != nil {
+		return ended, err
+	}
+	defer unlock()
+	return ended, m.forgetRemovedDedicated(providerName, accountID, ports.Named)
+}
+
+// forgetRemovedDedicated deletes the login of a removed account, then, when
+// no thread names it, its home and record. The caller holds the dedicated
+// lock.
+func (m *Manager) forgetRemovedDedicated(providerName, accountID string, named func() (bool, error)) error {
+	if err := m.credentials.RemoveDedicatedCredential(providerName, accountID); err != nil {
+		return fmt.Errorf("delete the login of removed %s dedicated account %s: %w", providerName, accountID, err)
+	}
+	m.audit("deleted the login of removed %s dedicated account %s", providerName, accountID)
 	return m.dropUnnamedDedicated(providerName, accountID, named)
 }
 
@@ -185,9 +287,10 @@ func (m *Manager) dropUnnamedDedicated(providerName, accountID string, named fun
 }
 
 // SettleDedicatedHomes settles, for each provider with dedicated accounts,
-// the dedicated homes this data root reserved and never saved, and deletes
-// the home of each removed account that named reports no thread names. Every
-// provider is settled whatever another reports; the error joins every
+// the dedicated homes this data root reserved and never saved, deletes the
+// login of each removed account, and deletes the home of each one that named
+// reports no thread names: what a removal that stopped after its mark left.
+// Every provider is settled whatever another reports; the error joins every
 // failure.
 func (m *Manager) SettleDedicatedHomes(ctx context.Context, named func(providerName, accountID string) (bool, error)) error {
 	var errs []error
@@ -216,7 +319,7 @@ func (m *Manager) settleDedicatedHomes(ctx context.Context, providerName string,
 	}
 	errs := []error{err}
 	for _, account := range m.store.RemovedDedicated(providerName) {
-		errs = append(errs, m.dropUnnamedDedicated(providerName, account.ID, func() (bool, error) {
+		errs = append(errs, m.forgetRemovedDedicated(providerName, account.ID, func() (bool, error) {
 			return named(providerName, account.ID)
 		}))
 	}
