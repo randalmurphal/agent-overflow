@@ -132,9 +132,10 @@ type postsTurn struct {
 	// quiet is true once the main agent ended the turn quietly
 	// (EndTurnQuiet).
 	quiet bool
-	// outputToolUses are the output tool rows (a post, a quiet end) the
-	// stream persisted, or tried to, in the turn, by tool call id: true
-	// for the main agent's, false for a subagent's (notePostsToolUse). The turn's
+	// outputToolUses are the output tool calls (a post, a quiet end)
+	// whose tool start the router handled in the turn, by tool call id:
+	// true for the main agent's, false for a subagent's
+	// (notePostsToolUse). The turn's
 	// settlement claim drops them: no call is accepted after it.
 	outputToolUses map[string]bool
 }

@@ -806,7 +806,19 @@ func (r *Router) settleStreamingBeforeTimelineBoundary(evt provider.ProviderEven
 	}
 }
 
+// handleToolStart handles a tool start, then places the output call it
+// names, by whichever path the start left: on the path that writes the
+// call's tool row, a post that answers the call sorts below that row, and
+// a start that failed before or at the write does not leave the call
+// waiting for a row that will not come. A meta-update-only start names no
+// output tool, so it places nothing.
 func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
+	err := r.writeToolStart(evt)
+	r.notePostsToolUse(evt)
+	return err
+}
+
+func (r *Router) writeToolStart(evt provider.ProviderEvent) error {
 	if isToolStartMetaUpdateOnly(evt.Meta) {
 		_, err := r.persistToolCallLaunch(evt)
 		return err
@@ -843,10 +855,6 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	// evt.ItemID and trip the UNIQUE id constraint. The launch row is
 	// carried to them rather than read again.
 	launch, err := r.persistToolCallLaunch(evt)
-	// An output call is placed once its row's write was tried: a post
-	// that answers it sorts below a written row, and a failed write does
-	// not leave the call waiting for a row that will not come.
-	r.notePostsToolUse(evt)
 	if err != nil {
 		return err
 	}

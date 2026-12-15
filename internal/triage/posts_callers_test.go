@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -558,5 +559,35 @@ func TestACallIsPlacedByTheIDItsRowWasWrittenUnder(t *testing.T) {
 	}
 	if got := toolUseVerdict(r, "t1", "toolu_meta"); got != callerMain {
 		t.Fatalf("verdict %d, want the main agent's", got)
+	}
+}
+
+// A tool start the handler leaves early still places its call: with text
+// streaming, the start looks the thread's provider up first, and a failed
+// lookup returns before the row's write; the call is placed all the same,
+// so a parked quiet end is taken.
+func TestAToolStartThatFailsBeforeItsRowStillPlacesItsCall(t *testing.T) {
+	r, st, _ := postsDeferralThread(t, "s", true)
+	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: "t1", SessionToken: "s", Content: "streaming", Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	cached := r.state("t1").providerSet
+	r.mu.Unlock()
+	if !r.hasActiveStreamingItem("t1") || cached {
+		t.Fatalf("streaming %v, provider cached %v; want streaming and no cached provider", r.hasActiveStreamingItem("t1"), cached)
+	}
+	waits := waitingCalls(r)
+	answer := outputCall(t.Context(), r, "s", provider.ToolCaller{ToolUse: "toolu_early"}, false)
+	<-waits
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Handle(outputToolStart("t1", "s", "toolu_early", "thread_quiet", ""))
+	if err == nil || !strings.Contains(err.Error(), "lookup thread provider") {
+		t.Fatalf("handle: %v; want the provider lookup's error", err)
+	}
+	if got := <-answer; got != PostTaken {
+		t.Fatalf("answer %d, want taken", got)
 	}
 }

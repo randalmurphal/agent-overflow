@@ -89,11 +89,11 @@ func (r *Router) notePostsRoot(evt provider.ProviderEvent, conversation string) 
 	}
 }
 
-// notePostsToolUse records the output tool row evt, a tool start, wrote
-// or tried to write in the open posts turn, by the id the write used, and
-// whether the main agent made the call: a row with no parent is the main
-// agent's. Called after the row's write, so a call it places is answered
-// below its own tool row.
+// notePostsToolUse records the output tool call evt, a tool start the
+// router has handled, names in the open posts turn, by the id its row's
+// write uses, and whether the main agent made the call: a start with no
+// parent is the main agent's. Called once the start is handled, after its
+// row's write, so a call it places is answered below a written row.
 func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 	if !bytes.Contains(evt.Meta, []byte(threadtools.MCPServerName)) {
 		return
