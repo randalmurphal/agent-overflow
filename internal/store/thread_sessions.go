@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,8 +16,11 @@ import (
 // are closed and live in thread_sessions (migration v190), each holding
 // the turns [FirstTurn, EndTurn). A closed session ends with its boundary
 // turn, EndTurn-1, which holds only the rows the switch writes: the
-// boundary row (boundary_item_id, the divider) and the brief, and no row
-// a provider wrote. So the live session's own turns start at EndTurn, and
+// boundary row (boundary_item_id, the divider), and no row a provider
+// wrote. A closed session holds at least its boundary turn: one that kept
+// no turn of its own (a revert cut them, or the thread switched again
+// before a send) holds only that turn, EndTurn = FirstTurn+1
+// (insertClosedSessionTx). So the live session's own turns start at EndTurn, and
 // a cut at or past them never reaches the boundary turn. A closed session
 // is history only: the app shows and searches its rows, and never
 // resumes, forks or cuts its native files. Code that acts on a provider
@@ -293,26 +297,88 @@ func checkLiveCutTx(tx *sql.Tx, live LiveSession, turn int) error {
 	return nil
 }
 
+// SessionBoundary is what a switch writes about itself: the id of its
+// boundary row, and the facts the app read at the switch, which the store
+// keeps as written in the row's payload (PayloadKindSessionFacts).
+type SessionBoundary struct {
+	ItemID string
+	Facts  json.RawMessage
+}
+
+// PayloadKindSessionFacts is the kind of a boundary row's payload: the
+// facts of its switch, as written. They live in the payload, which is read
+// only on demand, so no window or item event carries them.
+const PayloadKindSessionFacts = "session_facts"
+
+// SessionBoundaryMeta is a session boundary row's meta: the session the
+// switch ended and the one it started.
+type SessionBoundaryMeta struct {
+	From SessionSettings `json:"from"`
+	To   SessionSettings `json:"to"`
+}
+
+// SessionSettings names one side of a switch.
+type SessionSettings struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+func (s SessionSettings) String() string {
+	if s.Model == "" {
+		return s.Provider
+	}
+	return s.Provider + " " + s.Model
+}
+
+// summary is the boundary row's summary, its text where a row's text is
+// read (thread_show).
+func (m SessionBoundaryMeta) summary() string {
+	return "New session: " + m.From.String() + " -> " + m.To.String()
+}
+
+// BoundaryTurns returns the boundary turns of threadID's closed sessions,
+// oldest first: each session's end_turn - 1.
+func (s *Store) BoundaryTurns(threadID string) (_ []int, err error) {
+	rows, err := s.reader().Query(`SELECT end_turn - 1 FROM thread_sessions WHERE thread_id = ? ORDER BY seq`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("store: read the boundary turns of %s: %w", threadID, err)
+	}
+	defer closeRows(rows, "store: boundary turns", &err)
+	var turns []int
+	for rows.Next() {
+		var turn int
+		if err := rows.Scan(&turn); err != nil {
+			return nil, fmt.Errorf("store: scan a boundary turn of %s: %w", threadID, err)
+		}
+		turns = append(turns, turn)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read the boundary turns of %s: %w", threadID, err)
+	}
+	return turns, nil
+}
+
 // StartNextSession closes live and makes next the thread's session, in one
 // transaction: live becomes a closed session whose boundary turn is the
 // turn after the thread's last, and the thread row takes next's settings
-// and loses what belonged to live: its session ref, the lazy-fork pin and
-// the last token usage. The closed session takes the provider's figure for
-// its provider thread from provider_thread_cost. The next session starts
-// with no ref, so its first
-// turn, the one after the boundary turn, starts a new provider session.
-// boundaryItemID names the row that marks the change in the timeline; the
-// caller writes it, and the brief, in the boundary turn. It refuses a
-// thread that runs no session here (checkSessionWritableTx), a live
-// session the thread no longer runs, one that ran no turn of its own
-// (ErrInvalidThreadSession), and a thread with a turn running
-// (ErrTurnRunning). A thread bound to a
-// dedicated account keeps it: its next session runs on the same provider
-// and account, and one on another provider is refused
-// (ErrThreadAccountBound).
-func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, boundaryItemID string) (_ LiveSession, err error) {
+// and loses what belonged to live: its session ref, the lazy-fork pin, the
+// last token usage and the task list (live_todo). The closed session takes
+// the provider's figure for its provider thread from provider_thread_cost.
+// The next session starts with no ref, so its first turn, the one after
+// the boundary turn, starts a new provider session. The boundary row, kind
+// session, is written in the boundary turn in the same transaction and
+// returned, with the facts in its payload. Every switch closes the live
+// session, one that kept no turn of its own included, so a closed session
+// keeps its seq, its usage rows and its figure, and a boundary row is
+// never rewritten.
+//
+// It refuses what CheckStartNextSession refuses, in the same transaction.
+func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (_ LiveSession, _ Item, err error) {
 	if live.threadID == "" {
-		return LiveSession{}, errors.New("store: start next session: no live session")
+		return LiveSession{}, Item{}, errors.New("store: start next session: no live session")
+	}
+	if strings.TrimSpace(boundary.ItemID) == "" {
+		return LiveSession{}, Item{}, errors.New("store: start next session: no boundary row id")
 	}
 	normalized, err := normalizeThreadForUpdate(Thread{
 		Provider: next.Provider, Model: next.Model, ReasoningEffort: next.ReasoningEffort,
@@ -321,82 +387,151 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 		AutoCompactExtendedPercent: next.AutoCompactExtendedPercent, RuntimeMode: next.RuntimeMode,
 	})
 	if err != nil {
-		return LiveSession{}, err
+		return LiveSession{}, Item{}, err
 	}
 	next = normalized.ModelSettings()
 	id := live.threadID
-	tx, err := s.db.Begin()
+	var started LiveSession
+	var row Item
+	err = s.writeItems(id, nil, "store: start next session", func(tx *sql.Tx, w *cardWrite) error {
+		var err error
+		started, row, err = startNextSessionTx(tx, w, live, next, boundary)
+		return err
+	})
 	if err != nil {
-		return LiveSession{}, fmt.Errorf("store: begin the next session of %s: %w", id, err)
+		return LiveSession{}, Item{}, err
 	}
-	defer rollbackTx(tx, "store: start next session", &err)
+	return started, row, nil
+}
+
+// CheckStartNextSession reports whether StartNextSession would refuse to
+// close live for next, reading in one snapshot and writing nothing, so a
+// switch can refuse before it changes anything. StartNextSession runs the
+// same checks again in its transaction. It refuses a thread that runs no
+// session here (checkSessionWritableTx), a live session the thread no
+// longer runs (ErrLiveSessionChanged), a thread that never ran a turn
+// (ErrInvalidThreadSession), a thread with a turn running
+// (ErrTurnRunning), and a thread bound to a dedicated account moving to
+// another provider (ErrThreadAccountBound): a bound thread keeps its
+// account, and its next session runs on the same provider.
+func (s *Store) CheckStartNextSession(live LiveSession, next ThreadModelSettings) (err error) {
+	tx, err := s.reader().Begin()
+	if err != nil {
+		return fmt.Errorf("store: begin the session check of %s: %w", live.threadID, err)
+	}
+	defer rollbackTx(tx, "store: check start next session", &err)
+	_, err = checkStartNextSessionTx(tx, live, next)
+	return err
+}
+
+// checkStartNextSessionTx is CheckStartNextSession's checks, and returns
+// the thread's last turn.
+func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSettings) (int, error) {
+	id := live.threadID
+	if id == "" {
+		return 0, errors.New("store: start next session: no live session")
+	}
 	if err := checkSessionWritableTx(tx, id); err != nil {
-		return LiveSession{}, err
+		return 0, err
 	}
 	current, err := liveSessionQ(tx, id)
 	if err != nil {
-		return LiveSession{}, err
+		return 0, err
 	}
 	if current != live {
-		return LiveSession{}, fmt.Errorf("%w: %s", ErrLiveSessionChanged, id)
+		return 0, fmt.Errorf("%w: %s", ErrLiveSessionChanged, id)
 	}
 	if next.Provider != live.provider {
 		var account string
 		if err := tx.QueryRow(`SELECT account_id FROM threads WHERE id = ?`, id).Scan(&account); err != nil {
-			return LiveSession{}, fmt.Errorf("store: read the account of thread %s: %w", id, err)
+			return 0, fmt.Errorf("store: read the account of thread %s: %w", id, err)
 		}
 		if account != "" {
-			return LiveSession{}, fmt.Errorf("thread %s: %w", id, ErrThreadAccountBound)
+			return 0, fmt.Errorf("thread %s: %w", id, ErrThreadAccountBound)
 		}
 	}
 	var running bool
 	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM turns WHERE thread_id = ? AND completed_at IS NULL)`, id).Scan(&running); err != nil {
-		return LiveSession{}, fmt.Errorf("store: read the running turn of %s: %w", id, err)
+		return 0, fmt.Errorf("store: read the running turn of %s: %w", id, err)
 	}
 	if running {
-		return LiveSession{}, fmt.Errorf("%w: %s", ErrTurnRunning, id)
+		return 0, fmt.Errorf("%w: %s", ErrTurnRunning, id)
 	}
 	last, err := lastTurnIndexQ(tx, id)
 	if err != nil {
-		return LiveSession{}, err
+		return 0, err
 	}
 	if !last.Valid {
-		return LiveSession{}, fmt.Errorf("%w: %s session %d ran no turn", ErrInvalidThreadSession, id, live.seq)
+		return 0, fmt.Errorf("%w: %s session %d ran no turn", ErrInvalidThreadSession, id, live.seq)
 	}
-	end := int(last.Int64) + 2
+	return int(last.Int64), nil
+}
+
+func startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (LiveSession, Item, error) {
+	id := live.threadID
+	last, err := checkStartNextSessionTx(tx, live, next)
+	if err != nil {
+		return LiveSession{}, Item{}, err
+	}
+	now := time.Now().UnixMilli()
+	// The boundary turn is the one after the thread's last. A session that
+	// kept no turn of its own has the previous boundary turn as the last,
+	// so it closes holding only its own boundary turn.
+	end := last + 2
 	// The closed session takes the provider's figure for its provider
 	// thread, read under GetProviderThreadCost's identity rule, and the
 	// thread's row goes: a figure has one owner, and provider_thread_cost
 	// holds only the live session's.
 	figure, _, err := providerThreadCostQ(tx, id)
 	if err != nil {
-		return LiveSession{}, err
+		return LiveSession{}, Item{}, err
 	}
 	if err := insertClosedSessionTx(tx, storedSession{
 		ThreadID: id, Seq: live.seq, Provider: live.provider, Model: live.model, SessionRef: live.sessionRef,
-		EndTurn: end, EndedAt: time.Now().UnixMilli(), BoundaryItemID: boundaryItemID,
+		EndTurn: end, EndedAt: now, BoundaryItemID: boundary.ItemID,
 	}, figure); err != nil {
-		return LiveSession{}, err
+		return LiveSession{}, Item{}, err
+	}
+	meta := SessionBoundaryMeta{From: SessionSettings{Provider: live.provider, Model: live.model}, To: SessionSettings{Provider: next.Provider, Model: next.Model}}
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return LiveSession{}, Item{}, fmt.Errorf("store: encode the boundary row of %s: %w", id, err)
+	}
+	if err := insertPayloadTx(tx, id, sessionFactsPayload(boundary.ItemID, boundary.Facts, now), "store: write the facts of the boundary row of "+id); err != nil {
+		return LiveSession{}, Item{}, err
+	}
+	if err := insertItemTx(tx, w, Item{
+		ID: boundary.ItemID, ThreadID: id, TurnIndex: end - 1, Kind: ItemKindSession, Role: "system",
+		Status: "completed", Summary: meta.summary(), PayloadID: boundary.ItemID, Meta: string(encoded), CreatedAt: now, UpdatedAt: now,
+	}, "store: write the boundary row of "+id); err != nil {
+		return LiveSession{}, Item{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM provider_thread_cost WHERE thread_id = ?`, id); err != nil {
-		return LiveSession{}, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
+		return LiveSession{}, Item{}, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
 	}
 	if _, err := tx.Exec(`UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
 	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, runtime_mode = ?,
-	    session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = '', last_token_usage = ''
+	    session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = '', last_token_usage = '', live_todo = ''
 	  WHERE id = ?`,
 		next.Provider, next.Model, next.ReasoningEffort, boolToInt(next.FastMode), next.ContextWindow,
 		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, next.RuntimeMode, id); err != nil {
-		return LiveSession{}, fmt.Errorf("store: start the next session of %s: %w", id, err)
+		return LiveSession{}, Item{}, fmt.Errorf("store: start the next session of %s: %w", id, err)
 	}
 	started, err := liveSessionQ(tx, id)
 	if err != nil {
-		return LiveSession{}, err
+		return LiveSession{}, Item{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return LiveSession{}, fmt.Errorf("store: commit the next session of %s: %w", id, err)
+	row, err := readBackItemTx(tx, id, boundary.ItemID)
+	if err != nil {
+		return LiveSession{}, Item{}, fmt.Errorf("store: read back the boundary row of %s: %w", id, err)
 	}
-	return started, nil
+	return started, row, nil
+}
+
+// sessionFactsPayload is the payload of boundary row rowID, which shares
+// its id: the facts of its switch.
+func sessionFactsPayload(rowID string, facts json.RawMessage, now int64) Payload {
+	return Payload{ID: rowID, Kind: PayloadKindSessionFacts, Meta: "{}", Data: facts, CreatedAt: now}
 }
 
 // checkSessionWritableTx refuses a thread that runs no session on this
@@ -446,7 +581,9 @@ func scanStoredSession(row interface{ Scan(...any) error }) (storedSession, erro
 // where the previous one ended. It is the table's one insert of a session
 // of the thread's own: StartNextSession closes the live session through
 // it, and a transfer installs the sessions its archive carries through it,
-// so both are held to the same continuity. figure is the provider's own
+// so both are held to the same continuity: the next seq, and an end at
+// least one turn past the previous session's, since a session holds at
+// least its boundary turn. figure is the provider's own
 // figure for the session's provider thread, which the session keeps; the
 // zero value is none.
 func insertClosedSessionTx(tx *sql.Tx, c storedSession, figure ProviderThreadCost) error {
@@ -458,8 +595,8 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession, figure ProviderThreadCos
 	switch {
 	case c.Seq != prevSeq+1:
 		return fmt.Errorf("%w: %s session %d follows session %d", ErrInvalidThreadSession, c.ThreadID, c.Seq, prevSeq)
-	case c.EndTurn < prevEnd+2:
-		return fmt.Errorf("%w: %s session %d ends at turn %d and holds no turn from %d before its boundary turn", ErrInvalidThreadSession, c.ThreadID, c.Seq, c.EndTurn, prevEnd)
+	case c.EndTurn < prevEnd+1:
+		return fmt.Errorf("%w: %s session %d ends at turn %d and holds no boundary turn from %d", ErrInvalidThreadSession, c.ThreadID, c.Seq, c.EndTurn, prevEnd)
 	case strings.TrimSpace(c.Provider) == "" || strings.TrimSpace(c.BoundaryItemID) == "":
 		return fmt.Errorf("%w: %s session %d has no provider or boundary row", ErrInvalidThreadSession, c.ThreadID, c.Seq)
 	}

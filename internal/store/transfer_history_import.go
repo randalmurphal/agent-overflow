@@ -324,8 +324,21 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 // migration SQL is frozen, so the predicate is restated here). The import
 // writes the items before the session records, so the triggers do not see
 // them. The installed history is the thread's own items: a transfer target
-// reads through no lineage or import chunk.
+// reads through no lineage or import chunk. Every boundary row (kind
+// session) carries its facts, a payload of kind session_facts: the first
+// send of the session it started builds its opening block from them.
 func checkTransferredSessionsTx(tx *sql.Tx, threadID string) (err error) {
+	var factless string
+	switch err := tx.QueryRow(`SELECT i.id FROM items AS i
+		LEFT JOIN payloads AS p ON p.thread_id = i.thread_id AND p.id = i.payload_id
+		WHERE i.thread_id = ? AND i.kind = `+sqlTextLiteral(ItemKindSession)+`
+		  AND (p.id IS NULL OR p.kind <> `+sqlTextLiteral(PayloadKindSessionFacts)+`)
+		LIMIT 1`, threadID).Scan(&factless); {
+	case err == nil:
+		return fmt.Errorf("%w: %s boundary row %s carries no facts", ErrInvalidThreadSession, threadID, factless)
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("transfer: read the boundary rows of %s: %w", threadID, err)
+	}
 	rows, err := tx.Query(`SELECT s.seq, s.boundary_item_id,
 		  NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
 		    AND items.id = s.boundary_item_id AND items.turn_index = s.end_turn - 1),

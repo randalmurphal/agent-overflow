@@ -1808,6 +1808,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: importClaimsClosedSessionsMigrationVersion, Name: "import_claims_closed_sessions", SQL: importClaimsClosedSessionsV191SQL},
 	{Version: boundaryTurnMigrationVersion, Name: "boundary_turn", SQL: boundaryTurnV192SQL},
 	{Version: sessionSpendMigrationVersion, Name: "session_spend", SQL: sessionSpendV193SQL},
+	{Version: sessionItemKindMigrationVersion, Name: "session_item_kind", Fix: widenItemsKindCheck},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

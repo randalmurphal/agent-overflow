@@ -778,23 +778,14 @@ func TestAWriteDuringTheBucketReadCannotPullTheTotalBelowAFigure(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.closed {
-				for _, item := range []store.Item{
-					{ID: "u0", TurnIndex: 0, Kind: "user_text", Role: "user"},
-					{ID: "boundary", TurnIndex: 1, Kind: "notification", Role: "system"},
-				} {
-					if item.ID == "boundary" {
-						live, err := h.store.LiveSession(thread.ID)
-						if err != nil {
-							t.Fatal(err)
-						}
-						if _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, "boundary"); err != nil {
-							t.Fatal(err)
-						}
-					}
-					item.ThreadID, item.Status, item.Meta, item.CreatedAt, item.UpdatedAt = thread.ID, "completed", "{}", 1, 1
-					if _, err := h.store.AppendItem(item); err != nil {
-						t.Fatal(err)
-					}
+				if _, err := h.store.AppendItem(store.Item{ID: "u0", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user",
+					Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+					t.Fatal(err)
+				}
+				if live, err := h.store.LiveSession(thread.ID); err != nil {
+					t.Fatal(err)
+				} else if _, _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
+					t.Fatal(err)
 				}
 				if _, err := h.store.UpdateSessionRef(thread.ID, "codex-b"); err != nil {
 					t.Fatal(err)
@@ -878,7 +869,7 @@ func TestProviderCostKeepsTheClosedSessionsSpend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, "boundary")
+	live, _, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"})
 	if err != nil {
 		t.Fatal(err)
 	}

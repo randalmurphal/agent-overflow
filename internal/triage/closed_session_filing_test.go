@@ -17,7 +17,7 @@ func switchSessions(t *testing.T, st *store.Store, threadID, nextProvider string
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: nextProvider, Model: "m"}, threadID+"-boundary")
+	next, _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: nextProvider, Model: "m"}, store.SessionBoundary{ItemID: threadID + "-boundary"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func appendRow(t *testing.T, st *store.Store, item store.Item) {
 }
 
 // With no turn open, a provider event files into the live session: an
-// error right after a switch, before the boundary row or any live turn,
+// error right after a switch, before any live turn,
 // lands on the live session's first turn, not in the closed session.
 func TestErrorWithNoOpenTurnFilesIntoTheLiveSession(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -75,7 +75,6 @@ func TestFirstExternalTurnAfterASwitchOpensTheLiveSession(t *testing.T) {
 	createTestThreadWithProvider(t, st, "t1", "codex")
 	appendRow(t, st, store.Item{ID: "u0", ThreadID: "t1", TurnIndex: 0, Kind: "user_text", Role: "user"})
 	live := switchSessions(t, st, "t1", "codex")
-	appendRow(t, st, store.Item{ID: "t1-boundary", ThreadID: "t1", TurnIndex: live.FirstTurn() - 1, Kind: "notification", Role: "system"})
 
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: "t1", TurnID: "codex-turn-foreign",

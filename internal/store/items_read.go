@@ -338,15 +338,22 @@ func (s *Store) LastTurnIndex(threadID string) (int, error) {
 // session's boundary turn is never a provider turn, and a switch can close
 // a session before its boundary turn holds a row.
 func (s *Store) NextTurnIndex(threadID string) (int, error) {
+	next, _, err := s.NextTurn(threadID)
+	return next, err
+}
+
+// NextTurn is NextTurnIndex with the live session's first turn, which the
+// same read finds: 0 for a thread that never switched.
+func (s *Store) NextTurn(threadID string) (next, liveFirst int, err error) {
 	index, err := s.lastTurnIndex(threadID)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	first, err := liveFirstTurnQ(s.reader(), threadID)
 	if err != nil || !index.Valid {
-		return first, err
+		return first, first, err
 	}
-	return max(int(index.Int64)+1, first), nil
+	return max(int(index.Int64)+1, first), first, nil
 }
 
 // LiveTurnIndex is the turn a provider event files into when no turn is

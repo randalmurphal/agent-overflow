@@ -90,9 +90,6 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 		t.Fatal(err)
 	}
 	mustStartNextSession(t, s, "returning", ThreadModelSettings{Provider: "claude", Model: "left-model"}, "next")
-	if err := s.InsertItem(Item{ID: "next", ThreadID: "returning", TurnIndex: 1, Kind: "notification", Role: "system", Summary: "next session"}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := s.db.Exec(`UPDATE thread_sessions SET ended_at = 1111 WHERE thread_id = 'returning'`); err != nil {
 		t.Fatal(err)
 	}
@@ -135,9 +132,6 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 		t.Fatal(err)
 	}
 	mustStartNextSession(t, remote, target.ID, ThreadModelSettings{Provider: "claude", Model: "away-model"}, "away-next")
-	if err := remote.InsertItem(Item{ID: "away-next", ThreadID: target.ID, TurnIndex: 1, Kind: "notification", Role: "system", Summary: "away session"}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := remote.db.Exec(`UPDATE thread_sessions SET ended_at = 2222 WHERE thread_id = ?`, target.ID); err != nil {
 		t.Fatal(err)
 	}

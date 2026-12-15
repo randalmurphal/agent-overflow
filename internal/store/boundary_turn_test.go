@@ -79,9 +79,7 @@ func TestFilingTurnsSkipTheBoundaryTurn(t *testing.T) {
 	}
 	check("before the switch", 2, 2, 3)
 	mustStartNextSession(t, s, "T", codexSession, "T-boundary-3")
-	check("switched, no boundary row yet", 2, 4, 4)
-	writeBoundary(t, s, "T", 3)
-	check("with the boundary row", 3, 4, 4)
+	check("switched, with the boundary row", 3, 4, 4)
 	appendTurns(t, s, "T", 4, 5)
 	check("after the live session's first turn", 4, 4, 5)
 
