@@ -118,13 +118,7 @@ func servePhysicalPeer(t *testing.T, local, peer netip.Addr) physicalHost {
 	}
 	t.Cleanup(func() { closeChecked(t, "peer listener", aux) })
 	address := ln.Addr().String()
-	deps := a.previewDeps()
-	deps.Sources = func(*transport.Server) []transport.PreviewListenerSource {
-		return []transport.PreviewListenerSource{source}
-	}
-	a.previewOnce.Do(func() { a.preview = previewapp.New(deps) })
-	t.Cleanup(func() { closeChecked(t, "previews", a.preview) })
-	seedPhysicalPreviews(t, a, browser, address)
+	installPeerPreviews(t, a, browser, address, source)
 
 	book := pairbootstrap.NewBook(a.cancelComputerPairingLink, time.Second)
 	a.computerPairing.book = book
@@ -162,9 +156,20 @@ func (h physicalHost) confirm(t *testing.T, code string) {
 	}
 }
 
-func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, address string) {
+func installPeerPreviews(t *testing.T, a *App, browser *appbrowser.Manager, seed string, source transport.PreviewListenerSource) {
 	t.Helper()
-	thread, file := browserTestThread(t, a, entityid.CopiedThread(address+"/file"))
+	deps := a.previewDeps()
+	deps.Sources = func(*transport.Server) []transport.PreviewListenerSource {
+		return []transport.PreviewListenerSource{source}
+	}
+	a.previewOnce.Do(func() { a.preview = previewapp.New(deps) })
+	t.Cleanup(func() { closeChecked(t, "previews", a.preview) })
+	seedPhysicalPreviews(t, a, browser, seed)
+}
+
+func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, seed string) {
+	t.Helper()
+	thread, file := browserTestThread(t, a, entityid.CopiedThread(seed+"/file"))
 	folder := filepath.Join(thread.WorkspacePath, ".evidence")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
@@ -217,7 +222,7 @@ func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, address s
 	t.Cleanup(dev.Close)
 	port := dev.Listener.Addr().(*net.TCPAddr).Port
 	a.preview.Gateway().SetPorts([]transport.PreviewTarget{{Port: port, Scheme: "http"}})
-	_, server := browserTestThread(t, a, entityid.CopiedThread(address+"/server"))
+	_, server := browserTestThread(t, a, entityid.CopiedThread(seed+"/server"))
 	page, err = m.Open(t.Context(), server, dev.URL+"/app.js", appbrowser.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +271,11 @@ func checkPhysicalPeer(t *testing.T, local netip.Addr, address string, compare f
 	if err := client.AwaitActivation(ctx); err != nil {
 		t.Fatal(err)
 	}
+	checkPairedSession(t, ctx, client, address, dest.Addr().String())
+}
+
+func checkPairedSession(t *testing.T, ctx context.Context, client *deviceclient.Client, seed, previewHost string) {
+	t.Helper()
 	ticket, err := client.Ticket(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +295,7 @@ func checkPhysicalPeer(t *testing.T, local netip.Addr, address string, compare f
 	rpc := rpcclient.New(conn)
 	defer rpc.Close()
 	var reply ThreadPeerReply
-	call := ThreadPeerCall{Source: threadtools.Caller{ThreadID: entityid.CopiedThread(address + "/caller")}, Tool: "thread_options", Args: json.RawMessage(`{"what":"projects"}`)}
+	call := ThreadPeerCall{Source: threadtools.Caller{ThreadID: entityid.CopiedThread(seed + "/caller")}, Tool: "thread_options", Args: json.RawMessage(`{"what":"projects"}`)}
 	if err := rpc.Call(ctx, "ThreadToolQuery", &reply, call); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +307,7 @@ func checkPhysicalPeer(t *testing.T, local netip.Addr, address string, compare f
 	}
 	t.Log("paired TLS and transferred-thread callback passed")
 	for _, kind := range []string{"file", "server"} {
-		id := entityid.CopiedThread(address + "/" + kind)
+		id := entityid.CopiedThread(seed + "/" + kind)
 		var offer appbrowser.PreviewOffer
 		if err := rpc.Call(ctx, "GetBrowserPreview", &offer, id); err != nil {
 			t.Fatal(err)
@@ -309,15 +319,15 @@ func checkPhysicalPeer(t *testing.T, local netip.Addr, address string, compare f
 		if err := rpc.Call(ctx, "MintBrowserPreviewURL", &raw, id, offer.ID); err != nil {
 			t.Fatal(err)
 		}
-		checkPhysicalPage(t, ctx, client, dest.Addr(), raw, kind)
+		checkPhysicalPage(t, ctx, client, previewHost, raw, kind)
 		t.Log(kind, "preview passed")
 	}
 }
 
-func checkPhysicalPage(t *testing.T, ctx context.Context, client *deviceclient.Client, peer netip.Addr, raw, kind string) {
+func checkPhysicalPage(t *testing.T, ctx context.Context, client *deviceclient.Client, host, raw, kind string) {
 	t.Helper()
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() != peer.String() || u.Query().Get("ao_preview") == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() != host || u.Query().Get("ao_preview") == "" {
 		t.Fatal("unexpected preview target")
 	}
 	pinned, err := client.PreviewTransport(u)
