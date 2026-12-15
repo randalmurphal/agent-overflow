@@ -143,38 +143,28 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	// tray rows flip inactive immediately after provider-owned work is
 	// terminated so killed work never stays advertised as running if a
 	// later step fails.
+	//
+	// On Claude the mark also runs BEFORE the stop: the stop's teardown
+	// settles still-running background launches with session_died
+	// completion siblings (SettleBackgroundLaunchesForSessionEnd), and a
+	// consented revert wants these rows flipped inactive silently instead —
+	// the history tail they'd annotate is about to be truncated. An
+	// inactive row is excluded from the settle's query, so the mark
+	// doubles as the opt-out. The tasks themselves die with the stop's
+	// process-group close one step later.
 	ctx := context.WithoutCancel(args.ctx)
 	if args.clearRunningBackgroundTasks {
-		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(args.thread, args.errorPrefix); err != nil {
+		if err := a.killRunningBackgroundTasks(args.thread, args.errorPrefix); err != nil {
 			return revertedConversationCut{}, err
 		}
 	}
 
 	switch args.thread.Provider {
 	case string(provider.Codex):
-		if args.clearRunningBackgroundTasks {
-			if err := a.markConfirmedBackgroundTasksInactiveAfterProviderCleanup(args.thread.ID, args.errorPrefix); err != nil {
-				return revertedConversationCut{}, err
-			}
-		}
 		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, args.live, home, args.anchor); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Claude):
-		// Mark BEFORE the stop, mirroring the Codex branch: the stop's
-		// teardown settles still-running background launches with
-		// session_died completion siblings
-		// (SettleBackgroundLaunchesForSessionEnd), and a consented
-		// revert wants these rows flipped inactive silently instead —
-		// the history tail they'd annotate is about to be truncated. An
-		// inactive row is excluded from the settle's query, so the mark
-		// doubles as the opt-out. The tasks themselves die with the
-		// stop's process-group close one step later.
-		if args.clearRunningBackgroundTasks {
-			if err := a.markConfirmedBackgroundTasksInactiveAfterProviderCleanup(args.thread.ID, args.errorPrefix); err != nil {
-				return revertedConversationCut{}, err
-			}
-		}
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
@@ -182,11 +172,6 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Agy):
-		if args.clearRunningBackgroundTasks {
-			if err := a.markConfirmedBackgroundTasksInactiveAfterProviderCleanup(args.thread.ID, args.errorPrefix); err != nil {
-				return revertedConversationCut{}, err
-			}
-		}
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
