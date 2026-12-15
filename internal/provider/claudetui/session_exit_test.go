@@ -277,15 +277,6 @@ func waitDone(t *testing.T, s *Session) {
 	}
 }
 
-// waitPID polls until the session has a non-zero PID (the PTY child has
-// started), bounded by a 2s deadline.
-func waitPID(t *testing.T, s *Session) {
-	t.Helper()
-	waitfor.Within(t, 2*time.Second, "PTY child to start", func() bool {
-		return s.PID() != 0
-	})
-}
-
 // waitWriteBlocked waits for the write goroutine to have entered its
 // blocking write on the full PTY buffer, using the goroutine stack as the
 // observable since a kernel write has no channel-based notification.
