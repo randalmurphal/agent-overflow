@@ -122,6 +122,7 @@ var providerHomeSites = map[providerHomeSite]struct {
 
 	{"internal/provider/home.go", "UserHome.Home", homeKindDirLiteral}:                              {3, "the canonical layout: every provider's main home under the user's home"},
 	{"internal/provider/home.go", "DedicatedHome", homeKindDirLiteral}:                              {1, "Claude's .claude.json inside a dedicated configuration directory"},
+	{"internal/provider/home.go", "Home.CredentialFile", homeKindDirLiteral}:                        {1, "Claude's credential file inside the home's configuration directory"},
 	{"internal/app/app_provider_home.go", "agyAppDataDirIn", homeKindDirLiteral}:                    {1, "Antigravity is single-account and has only the canonical location under the user's home"},
 	{"internal/agyconfig/store.go", "PathForHome", homeKindDirLiteral}:                              {1, "Antigravity's MCP config under the user's home; Antigravity has no other home"},
 	{"internal/provider/agy/usage.go", "stagePrintHome", homeKindDirLiteral}:                        {1, "the Antigravity usage probe's temporary home"},

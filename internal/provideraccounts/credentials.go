@@ -796,7 +796,7 @@ func (c *Credentials) storeActiveCredential(providerName string, data []byte) er
 	if err != nil {
 		return err
 	}
-	release, err := c.lockCanonicalCredentialWrite(providerName, paths.SharedHome)
+	release, err := c.lockCredentialWrite(providerName, paths.SharedHome)
 	if err != nil {
 		return err
 	}
@@ -820,7 +820,7 @@ func (c *Credentials) replaceActiveCredentialHolding(providerName, token string,
 	if err != nil {
 		return false, err
 	}
-	release, err := c.lockCanonicalCredentialWrite(providerName, paths.SharedHome)
+	release, err := c.lockCredentialWrite(providerName, paths.SharedHome)
 	if err != nil {
 		return false, err
 	}

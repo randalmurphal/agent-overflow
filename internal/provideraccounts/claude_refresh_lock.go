@@ -70,8 +70,9 @@ const (
 // recoverable outcome and overwriting is not.
 var ErrCredentialLockBusy = errors.New("provideraccounts: the Claude CLI is writing its credentials; try again")
 
-// lockCanonicalCredentialWrite takes the provider's own write locks for
-// configHome, in the CLI's order, and returns the release. Only Claude has
+// lockCredentialWrite takes the provider's own write locks for
+// configHome, the canonical home or a dedicated one, in the CLI's order, and
+// returns the release. Only Claude has
 // them; every other provider gets a no-op release so callers stay uniform.
 //
 // The locks are held across the credential write and nothing else — never a
@@ -79,7 +80,7 @@ var ErrCredentialLockBusy = errors.New("provideraccounts: the Claude CLI is writ
 // holds while waiting on a CLI is a lock the CLI needs to make progress.
 // (The darwin write is a `security(1)` call, which is the write itself and is
 // bounded by it.)
-func (c *Credentials) lockCanonicalCredentialWrite(providerName, configHome string) (func(), error) {
+func (c *Credentials) lockCredentialWrite(providerName, configHome string) (func(), error) {
 	if providerName != "claude" {
 		return func() {}, nil
 	}

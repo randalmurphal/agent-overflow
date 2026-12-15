@@ -194,6 +194,35 @@ func (h Home) CodexDir() (string, error) {
 	return h.path(h.codexDir, Codex)
 }
 
+// ConfigDir is the directory kind keeps its configuration and its login in:
+// ClaudeConfigDir for Claude, CodexDir for Codex.
+func (h Home) ConfigDir(kind ProviderKind) (string, error) {
+	switch kind {
+	case Claude:
+		return h.ClaudeConfigDir()
+	case Codex:
+		return h.CodexDir()
+	case ClaudeTUI, Agy:
+		return "", fmt.Errorf("%s configuration in %s: %w", kind, h.root, ErrNotInHome)
+	default:
+		return "", fmt.Errorf("unknown provider %q has no configuration in %s: %w", kind, h.root, ErrNotInHome)
+	}
+}
+
+// CredentialFile is the file kind keeps its login in, inside ConfigDir:
+// `.credentials.json` for Claude, `auth.json` for Codex. On macOS Claude
+// keeps it in a Keychain item named from ConfigDir instead.
+func (h Home) CredentialFile(kind ProviderKind) (string, error) {
+	dir, err := h.ConfigDir(kind)
+	if err != nil {
+		return "", err
+	}
+	if kind == Claude {
+		return filepath.Join(dir, ".credentials.json"), nil
+	}
+	return filepath.Join(dir, "auth.json"), nil
+}
+
 func (h Home) path(path string, kind ProviderKind) (string, error) {
 	if err := h.Require(); err != nil {
 		return "", err
