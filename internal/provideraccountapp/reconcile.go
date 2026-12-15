@@ -48,8 +48,7 @@ func (m *Manager) reconcileExternalProviderAccount(ctx context.Context, provider
 
 // ReconcileExternalProviderAccount adopts a provider-native login completed
 // outside Agent Overflow under the provider-specific reconcile transaction.
-// A login it cannot attribute is not an error here (see
-// reconcileExternalProviderAccountWithMutexHeld).
+// A login it cannot attribute leaves the selection alone.
 func (m *Manager) ReconcileExternalProviderAccount(providerName string) error {
 	_, err := m.reconcileExternalProviderAccount(m.context(), providerName)
 	return err
@@ -77,21 +76,6 @@ func (m *Manager) ReconcileBeforeSend(providerName string) error {
 		return state.refusal
 	}
 	return nil
-}
-
-// reconcileExternalProviderAccountWithMutexHeld is the reconciliation body for
-// managed account mutations that must keep provider identity probes and usage
-// refreshes ordered through their canonical credential write. The caller holds
-// reconcileMutex(providerName). ctx bounds the start of the identity probe.
-// A login it cannot attribute is not an error here: the selection stays, and
-// the verdict is kept for the readings that refuse under it, so a switch,
-// removal or sign-in that replaces it still goes through.
-func (m *Manager) reconcileExternalProviderAccountWithMutexHeld(
-	ctx context.Context,
-	providerName string,
-) error {
-	_, err := m.reconcileSelectedLoginWithMutexHeld(ctx, providerName)
-	return err
 }
 
 // reconcileSelectedLoginWithMutexHeld reconciles the canonical credential as
@@ -132,6 +116,17 @@ type canonicalState struct {
 	// refusal is why credential is not the selected account's login, the
 	// sentence a reading under it answers with; nil when it is.
 	refusal error
+}
+
+// activation keeps the exact credential reconciliation judged, even
+// when no saved account owns it. Such a login can be replaced but must
+// never be copied to the selected account's slot.
+func (s canonicalState) activation(currentID, targetID string, target provideraccounts.CredentialSnapshot) provideraccounts.Activation {
+	a := provideraccounts.Activation{Current: s.credential, TargetID: targetID, Target: target}
+	if s.refusal == nil && len(s.credential.Bytes()) != 0 {
+		a.PreserveID = currentID
+	}
+	return a
 }
 
 // reconcileCanonicalWithMutexHeld reconciles the canonical credential before,

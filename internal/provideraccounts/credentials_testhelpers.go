@@ -69,3 +69,25 @@ func (c *Credentials) CommitSelectedCredentialForTest(providerName, accountID st
 	_, err := c.ReplaceAccountCredential(providerName, accountID, expectedSlot, data)
 	return err
 }
+
+// ActivateForTest seeds a selection without running the manager's identity probe.
+func (c *Credentials) ActivateForTest(providerName, currentID, targetID string) error {
+	if !testing.Testing() {
+		return errors.New("provideraccounts: ActivateForTest outside a test")
+	}
+	if !supportsMultiAccountSlots(providerName) {
+		return ErrSingleAccountProvider
+	}
+	current, err := c.ReadCredentialSnapshot(providerName, "", true)
+	if err != nil && !IsCredentialMissing(err) {
+		return err
+	}
+	a := Activation{Current: current, PreserveID: currentID, TargetID: targetID}
+	if targetID != "" {
+		a.Target, err = c.ReadCredentialSnapshot(providerName, targetID, false)
+		if err != nil {
+			return err
+		}
+	}
+	return c.ApplyActivation(providerName, a)
+}

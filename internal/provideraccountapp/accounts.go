@@ -382,8 +382,10 @@ func (m *Manager) switchProviderAccount(
 	// replaces the canonical credential. Only selection writers hold the
 	// reconcile lock, so nothing else moves the selection in between.
 	var plan switchPlan
-	for drained := false; ; drained = true {
-		if err := m.reconcileExternalProviderAccountWithMutexHeld(m.context(), providerName); err != nil {
+	var change provideraccounts.Activation
+	for attempt := 0; ; attempt++ {
+		state, err := m.reconcileSelectedLoginWithMutexHeld(m.context(), providerName)
+		if err != nil {
 			return ManagedAccount{}, fmt.Errorf("check current %s account before switch: %w", providerName, err)
 		}
 		m.mu.Lock()
@@ -395,11 +397,21 @@ func (m *Manager) switchProviderAccount(
 			}
 			return *plan.answer, nil
 		}
-		if drained {
+		if attempt == 0 {
+			m.mu.Unlock()
+			m.selectionChanging(providerName)
+			continue
+		}
+		change = state.activation(plan.current.ID, accountID, plan.targetCredential)
+		err = m.credentials.ApplyActivation(providerName, change)
+		if err == nil {
 			break
 		}
 		m.mu.Unlock()
-		m.selectionChanging(providerName)
+		// Reconcile one intervening refresh outside the credential locks.
+		if attempt != 1 || !errors.Is(err, provideraccounts.ErrCredentialChanged) {
+			return ManagedAccount{}, fmt.Errorf("switch %s account: %w", providerName, err)
+		}
 	}
 	accountLocked := true
 	defer func() {
@@ -407,34 +419,8 @@ func (m *Manager) switchProviderAccount(
 			m.mu.Unlock()
 		}
 	}()
-	current, hasCurrent := plan.current, plan.hasCurrent
-	target, targetCredential := plan.target, plan.targetCredential
-	currentID := ""
-	if hasCurrent {
-		currentID = current.ID
-	}
-	preserveID, currentCredential, err := m.reconciledActiveCredentialLocked(
-		providerName,
-		currentID,
-		accountID,
-	)
-	if err != nil {
-		return ManagedAccount{}, err
-	}
-	if err := m.credentials.ActivateWithSnapshot(
-		providerName,
-		preserveID,
-		accountID,
-		currentCredential,
-	); err != nil {
-		// The write layer re-reads the target slot, so it can meet a husk the
-		// pre-check above did not see. Same verdict, same instruction — not a
-		// raw internal error.
-		if errors.Is(err, provideraccounts.ErrSignedOutCredential) {
-			return ManagedAccount{}, errProviderAccountNeedsLogin(providerName, target)
-		}
-		return ManagedAccount{}, fmt.Errorf("switch %s account: %w", providerName, err)
-	}
+	currentID := plan.current.ID
+	targetCredential := plan.targetCredential
 	if err := m.verifyCanonicalProviderCredentialLocked(
 		providerName,
 		targetCredential.Bytes(),
@@ -443,7 +429,7 @@ func (m *Manager) switchProviderAccount(
 	}
 	account, err := m.store.Activate(providerName, accountID)
 	if err != nil {
-		if rollbackErr := m.rollbackProviderAccountActivation(providerName, accountID, currentID); rollbackErr != nil {
+		if rollbackErr := m.rollbackProviderAccountActivation(providerName, change); rollbackErr != nil {
 			return ManagedAccount{}, fmt.Errorf("%w (credential rollback also failed: %v)", err, rollbackErr)
 		}
 		return ManagedAccount{}, err
@@ -452,8 +438,8 @@ func (m *Manager) switchProviderAccount(
 	// one into the canonical store, the outgoing one into its slot. Record
 	// what each says about its session deadline while the bytes are in hand.
 	account = m.withRecordedLoginExpiry(account, targetCredential.Bytes())
-	if currentCredential != nil {
-		m.recordLoginExpiry(providerName, preserveID, currentCredential.Bytes())
+	if change.PreserveID != "" {
+		m.recordLoginExpiry(providerName, change.PreserveID, change.Current.Bytes())
 	}
 	binary := m.providerBinaryPath(providerName)
 	m.recordCanonicalLocked(providerName, targetCredential.Bytes())
@@ -489,8 +475,6 @@ func (m *Manager) switchProviderAccount(
 type switchPlan struct {
 	answer           *ManagedAccount
 	current          provideraccounts.Account
-	hasCurrent       bool
-	target           provideraccounts.Account
 	targetCredential provideraccounts.CredentialSnapshot
 }
 
@@ -565,87 +549,8 @@ func (m *Manager) planSwitchLocked(providerName, accountID string, kind switchKi
 		}}, nil
 	}
 	return switchPlan{
-		current: current, hasCurrent: hasCurrent,
-		target: target, targetCredential: targetCredential,
+		current: current, targetCredential: targetCredential,
 	}, nil
-}
-
-// reconciledActiveCredentialLocked captures the credential value already
-// associated with currentAccountID so activation can preserve it into that
-// account's slot. Returns the account ID to preserve under — "" when there is
-// nothing to preserve — paired with the snapshot, so callers thread both
-// straight into ActivateWithSnapshot and cannot pass an ID without its value.
-// The caller holds mu after a successful external-login
-// reconciliation. Passing this exact snapshot into activation prevents a
-// concurrent native login from being preserved under the stale account ID.
-//
-// A canonical credential the CLI blanked after a failed refresh reports
-// errActiveCredentialSignedOut from the verify below and is mapped to
-// "nothing to preserve" here: the outgoing slot already holds its last saved
-// pair, and the husk must not overwrite it. Refusing the mutation instead
-// locks the user out of every switch and delete until an external login
-// replaces the file (incident 2026-08-03).
-func (m *Manager) reconciledActiveCredentialLocked(
-	providerName string,
-	currentAccountID string,
-	targetAccountID string,
-) (string, *provideraccounts.CredentialSnapshot, error) {
-	if currentAccountID == "" || currentAccountID == targetAccountID {
-		return "", nil, nil
-	}
-	snapshot, err := m.verifiedActiveCredentialLocked(providerName)
-	if errors.Is(err, errActiveCredentialSignedOut) || errors.Is(err, errActiveCredentialUnattributed) {
-		return "", nil, nil
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	return currentAccountID, &snapshot, nil
-}
-
-// errActiveCredentialSignedOut reports that the canonical credential is the
-// blank husk claude >= 2.1.219 leaves behind after a failed token refresh — a
-// sign-out by the provider, not a concurrent login. Account mutations treat
-// it as "no credential worth preserving" and proceed; treating it as
-// interference would refuse every switch and delete forever, because nothing
-// inside the app ever replaces the husk.
-var errActiveCredentialSignedOut = errors.New("active provider credential was signed out by the provider")
-
-// errActiveCredentialUnattributed reports that the canonical credential is an
-// outside login reconciliation could not attribute to one saved account
-// (unresolvedLoginError). Like a sign-out, it is nothing to preserve into the
-// outgoing account's slot, and the account change proceeds over it.
-var errActiveCredentialUnattributed = errors.New("active provider credential is an outside login no saved account is known to own")
-
-func (m *Manager) verifiedActiveCredentialLocked(
-	providerName string,
-) (provideraccounts.CredentialSnapshot, error) {
-	snapshot, err := m.credentials.ReadCredentialSnapshot(providerName, "", true)
-	if err != nil {
-		return provideraccounts.CredentialSnapshot{}, fmt.Errorf(
-			"capture current %s credentials before account change: %w",
-			providerName,
-			err,
-		)
-	}
-	// Checked before the record: a husk can never be the recorded credential,
-	// and "changed; retry" would misdiagnose a sign-out as a concurrent login.
-	if providerName == string(provider.Claude) && claude.CredentialsSignedOut(snapshot.Bytes()) {
-		return provideraccounts.CredentialSnapshot{}, errActiveCredentialSignedOut
-	}
-	if m.canonicalRecordedLocked(providerName, snapshot.Bytes()) {
-		return snapshot, nil
-	}
-	// An outside login reconciliation could not attribute is no account's to
-	// preserve; the change installs a saved login over it, which is what the
-	// unresolved verdict tells the person to do.
-	if m.unresolvedLocked(providerName, snapshot.Bytes()) != nil {
-		return provideraccounts.CredentialSnapshot{}, errActiveCredentialUnattributed
-	}
-	return provideraccounts.CredentialSnapshot{}, fmt.Errorf(
-		"%s credentials changed while updating accounts; retry",
-		providerName,
-	)
 }
 
 // recordLoginExpiry keeps one account's stored OAuth session deadline equal to
@@ -854,7 +759,7 @@ func (m *Manager) adoptCanonicalProviderAccountLocked(providerName, binary strin
 	// the credential. There is nothing here worth adopting anyway — whatever
 	// is in the canonical store needs a fresh sign-in, which is what the
 	// caller is on its way to running. Same shape as the husk case in
-	// reconcileExternalProviderAccountWithMutexHeld: not an error, because
+	// reconcileSelectedLoginWithMutexHeld: not an error, because
 	// refusing here would lock the user out of the very sign-in that repairs
 	// it.
 	if expired, err := m.canonicalLoginExpired(providerName); err != nil {
@@ -939,17 +844,22 @@ func (m *Manager) adoptCanonicalProviderAccountLocked(providerName, binary strin
 	return SignIn{Provider: providerName, Account: account, Added: !found, Active: true}, nil
 }
 
-// rollbackProviderAccountActivation reinstates currentID's credential as
-// canonical after a failed activation. canonicalHolderID names the account
-// whose credential the canonical store holds at this moment (the activation
-// that is being unwound), so Activate can preserve those bytes — including
-// any rotation a live CLI performed since — into that account's slot instead
-// of destroying them. Pass "" when canonical holds nothing attributable.
-func (m *Manager) rollbackProviderAccountActivation(providerName, canonicalHolderID, currentID string) error {
-	if currentID != "" {
-		return m.credentials.Activate(providerName, canonicalHolderID, currentID)
+// Undo only our own write. A new canonical login needs reconciliation,
+// even when it arrived during a failed metadata commit.
+func (m *Manager) rollbackProviderAccountActivation(providerName string, change provideraccounts.Activation) error {
+	undo := provideraccounts.Activation{Current: change.Target}
+	if change.PreserveID != "" {
+		if change.PreserveID == change.TargetID {
+			// A renewed login for the same account supersedes its old tokens.
+			return nil
+		}
+		undo.TargetID, undo.Target = change.PreserveID, change.Current
 	}
-	return m.credentials.RemoveActive(providerName)
+	if err := m.credentials.ApplyActivation(providerName, undo); err != nil {
+		m.forgetCanonicalLocked(providerName)
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) publishUsageError(providerName, accountID string, err error) {

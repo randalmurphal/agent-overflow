@@ -131,6 +131,7 @@ func TestRawCredentialWritesStayBehindTheSignOutRefusal(t *testing.T) {
 		},
 		"storeActiveCredentialLocked": {
 			"storeActiveCredential": true,
+			"ApplyActivation":       true,
 			// Refuses a sign-out itself before taking the write locks.
 			"replaceActiveCredentialHolding": true,
 		},
@@ -209,7 +210,7 @@ func TestActivateRefusesToInstallAHuskedSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := credentials.Activate("claude", "", "dead"); !errors.Is(err, ErrSignedOutCredential) {
+	if err := credentials.ActivateForTest("claude", "", "dead"); !errors.Is(err, ErrSignedOutCredential) {
 		t.Fatalf("Activate(husked slot) = %v, want ErrSignedOutCredential", err)
 	}
 }
@@ -218,7 +219,7 @@ func TestActivateRefusesToInstallAHuskedSlot(t *testing.T) {
 // must hold for a caller-supplied snapshot too — and the switch must still
 // complete, because refusing it is what locked users out of every switch and
 // delete in the 2026-08-03 incident.
-func TestActivateWithSnapshotSkipsAHuskSnapshotAndStillSwitches(t *testing.T) {
+func TestApplyActivationSkipsAHuskSnapshotAndStillSwitches(t *testing.T) {
 	credentials := newHuskAwareCredentials(t)
 	if err := credentials.WriteAccountCredential("claude", "outgoing", []byte("outgoing-saved")); err != nil {
 		t.Fatal(err)
@@ -231,8 +232,8 @@ func TestActivateWithSnapshotSkipsAHuskSnapshotAndStillSwitches(t *testing.T) {
 	}
 
 	husk := NewCredentialSnapshot([]byte("husk"))
-	if err := credentials.ActivateWithSnapshot("claude", "outgoing", "incoming", &husk); err != nil {
-		t.Fatalf("ActivateWithSnapshot() error = %v", err)
+	if err := credentials.ApplyActivation("claude", Activation{Current: husk, PreserveID: "outgoing", TargetID: "incoming", Target: NewCredentialSnapshot([]byte("incoming-token"))}); err != nil {
+		t.Fatalf("ApplyActivation() error = %v", err)
 	}
 	outgoing, err := credentials.ReadCredential("claude", "outgoing", false)
 	if err != nil {

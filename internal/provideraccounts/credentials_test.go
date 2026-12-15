@@ -148,9 +148,6 @@ func keychainService(configHome string) string {
 }
 
 func TestReadEphemeralCredentialCapturesProviderLogin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("Claude uses the native Keychain on macOS")
-	}
 	credentials, err := NewCredentials(t.TempDir(), Policy{})
 	if err != nil {
 		t.Fatal(err)
@@ -182,9 +179,6 @@ func TestReadEphemeralCredentialCapturesProviderLogin(t *testing.T) {
 }
 
 func TestActivatePreservesRotatedCurrentCredential(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("Claude uses the native Keychain on macOS")
-	}
 	userHome := t.TempDir()
 	credentials, err := NewCredentials(userHome, Policy{})
 	if err != nil {
@@ -204,7 +198,7 @@ func TestActivatePreservesRotatedCurrentCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := credentials.Activate("claude", "first", "second"); err != nil {
+	if err := credentials.ActivateForTest("claude", "first", "second"); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := credentials.AccountCredentialPath("claude", "first")
@@ -212,85 +206,51 @@ func TestActivatePreservesRotatedCurrentCredential(t *testing.T) {
 	assertFileContents(t, active, "second-token")
 }
 
-// A canonical credential that moves between the caller's verified snapshot
-// and the activation write is, in practice, the provider rotating the
-// outgoing account's single-use chain (a live session, the user's own CLI in
-// a terminal). The pre-rotation snapshot is worthless the moment that
-// happens, so activation must preserve the NEWER bytes into the outgoing
-// slot — preserving the snapshot instead was a guaranteed bricked login. The
-// theoretical alternative (an external login as a different account landing
-// inside this same instant) mislabels one slot and self-corrects through the
-// identity reconcile on that slot's next activation; a lost rotation never
-// self-heals.
-func TestActivateWithSnapshotPreservesRotationRacingActivation(t *testing.T) {
-	credentials, err := NewCredentials(t.TempDir(), Policy{})
-	if err != nil {
-		t.Fatal(err)
+func TestActivationChecksBothCredentialsUnderCLILock(t *testing.T) {
+	for _, changed := range []string{"canonical", "selected"} {
+		t.Run(changed, func(t *testing.T) {
+			c, home := lockTestCredentials(t)
+			if err := c.WriteNativeCredentialForTest("claude", []byte("verified")); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.WriteAccountCredential("claude", "first", []byte("saved")); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.WriteAccountCredential("claude", "second", []byte("selected")); err != nil {
+				t.Fatal(err)
+			}
+			current := NewCredentialSnapshot([]byte("verified"))
+			lock, _, _ := lockPaths(t, home)
+			takeLockLikeTheCLI(t, lock, 0)
+			want := "verified"
+			lockHeldForTest = func(string) {
+				lockHeldForTest = nil
+				var err error
+				if changed == "canonical" {
+					want = "outside-login"
+					err = c.storeCredentialAt("claude", home, true, []byte(want))
+				} else {
+					err = c.WriteAccountCredential("claude", "second", []byte("new-login"))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(lock); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { lockHeldForTest = nil })
+			if err := c.ApplyActivation("claude", Activation{Current: current, PreserveID: "first", TargetID: "second", Target: NewCredentialSnapshot([]byte("selected"))}); !errors.Is(err, ErrCredentialChanged) {
+				t.Error("activated over a concurrent change")
+			}
+			if got, err := c.ReadCredential("claude", "", true); err != nil || string(got) != want {
+				t.Errorf("canonical = %q, %v, want %q", got, err, want)
+			}
+			if got, err := c.ReadCredential("claude", "first", false); err != nil || string(got) != "verified" {
+				t.Errorf("outgoing = %q, %v, want verified", got, err)
+			}
+		})
 	}
-	if err := credentials.WriteAccountCredential("claude", "first", []byte("first-old")); err != nil {
-		t.Fatal(err)
-	}
-	if err := credentials.WriteAccountCredential("claude", "second", []byte("second-token")); err != nil {
-		t.Fatal(err)
-	}
-	active, _ := credentials.ActiveCredentialPath("claude")
-	if err := os.MkdirAll(filepath.Dir(active), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(active, []byte("verified-first"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := credentials.ReadCredentialSnapshot("claude", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(active, []byte("first-rotated-mid-switch"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := credentials.ActivateWithSnapshot("claude", "first", "second", &snapshot); err != nil {
-		t.Fatal(err)
-	}
-	first, _ := credentials.AccountCredentialPath("claude", "first")
-	assertFileContents(t, first, "first-rotated-mid-switch")
-	assertFileContents(t, active, "second-token")
-}
-
-// The provider's sign-out husk is the one racing write that must NOT be
-// preserved: it is not a credential, and overwriting the outgoing slot with
-// it would destroy the slot's last saved pair for nothing.
-func TestActivateWithSnapshotDoesNotPreserveRacingSignedOutHusk(t *testing.T) {
-	credentials, err := NewCredentials(t.TempDir(), Policy{SignedOut: literalHuskDetector})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := credentials.WriteAccountCredential("claude", "first", []byte("first-old")); err != nil {
-		t.Fatal(err)
-	}
-	if err := credentials.WriteAccountCredential("claude", "second", []byte("second-token")); err != nil {
-		t.Fatal(err)
-	}
-	active, _ := credentials.ActiveCredentialPath("claude")
-	if err := os.MkdirAll(filepath.Dir(active), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(active, []byte("verified-first"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := credentials.ReadCredentialSnapshot("claude", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(active, []byte("husk"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := credentials.ActivateWithSnapshot("claude", "first", "second", &snapshot); err != nil {
-		t.Fatal(err)
-	}
-	first, _ := credentials.AccountCredentialPath("claude", "first")
-	assertFileContents(t, first, "verified-first")
-	assertFileContents(t, active, "second-token")
 }
 
 // Activate called with a canonical-holder ID (the rollback shape) treats a
@@ -315,7 +275,7 @@ func TestActivateTreatsSignedOutCanonicalAsNothingToPreserve(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := credentials.Activate("claude", "holder", "target"); err != nil {
+	if err := credentials.ActivateForTest("claude", "holder", "target"); err != nil {
 		t.Fatal(err)
 	}
 	holder, _ := credentials.AccountCredentialPath("claude", "holder")
@@ -345,7 +305,7 @@ func TestActivateRejectsSavedCredentialSymlink(t *testing.T) {
 	if err := os.Symlink(outside, target); err != nil {
 		t.Fatal(err)
 	}
-	if err := credentials.Activate("codex", "", "target"); err == nil {
+	if err := credentials.ActivateForTest("codex", "", "target"); err == nil {
 		t.Fatal("Activate() accepted a symlink credential file")
 	}
 }
@@ -417,7 +377,7 @@ func TestCredentialPresentMatchesWhatActivationWouldAccept(t *testing.T) {
 	// Nothing has been activated yet, so the canonical store is empty.
 	assertCredentialPresent(t, credentials, "", true, false)
 
-	if err := credentials.Activate("codex", "", "saved"); err != nil {
+	if err := credentials.ActivateForTest("codex", "", "saved"); err != nil {
 		t.Fatal(err)
 	}
 	assertCredentialPresent(t, credentials, "", true, true)

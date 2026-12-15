@@ -675,8 +675,8 @@ func (s *Store) AdvanceActiveCredential(providerName, accountID string) (Account
 }
 
 // Remove deletes one saved account and, when that account is active, moves the
-// selection to replacementAccountID. An empty replacement is valid only when
-// the removed account is the provider's final saved account. Credential
+// selection to replacementAccountID. An empty replacement clears the
+// selection when there is no usable login. Credential
 // activation/deletion is owned by the caller and must complete first.
 func (s *Store) Remove(providerName, accountID, replacementAccountID string) error {
 	s.mu.Lock()
@@ -710,7 +710,7 @@ func (s *Store) Remove(providerName, accountID, replacementAccountID string) err
 		switch {
 		case len(state.Accounts) == 1 && replacementAccountID != "":
 			return errors.New("provideraccounts: final account cannot have a replacement")
-		case len(state.Accounts) > 1 && (replacementIndex < 0 || replacementIndex == index):
+		case replacementAccountID != "" && (replacementIndex < 0 || replacementIndex == index):
 			return fmt.Errorf(
 				"provideraccounts: replacement account %q not found for %s",
 				replacementAccountID,

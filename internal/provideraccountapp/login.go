@@ -219,7 +219,8 @@ func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ Mana
 	if _, hasCurrent := m.store.Active(providerName, time.Now()); !hasCurrent {
 		m.selectionChanging(providerName)
 	}
-	if err := m.reconcileExternalProviderAccountWithMutexHeld(m.context(), providerName); err != nil {
+	state, err := m.reconcileSelectedLoginWithMutexHeld(m.context(), providerName)
+	if err != nil {
 		return ManagedAccount{}, fmt.Errorf(
 			"check current %s account before activation: %w",
 			providerName,
@@ -305,27 +306,8 @@ func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ Mana
 		return m.credentials.RestoreAccountCredential(savedTarget, loginCredential.Bytes())
 	}
 
-	preserveID, currentCredential, err := m.reconciledActiveCredentialLocked(
-		providerName,
-		currentID,
-		targetID,
-	)
-	if err != nil {
-		if restoreErr := restoreTarget(); restoreErr != nil {
-			return ManagedAccount{}, fmt.Errorf(
-				"%w (saved credential rollback also failed: %v)",
-				err,
-				restoreErr,
-			)
-		}
-		return ManagedAccount{}, err
-	}
-	if err := m.credentials.ActivateWithSnapshot(
-		providerName,
-		preserveID,
-		targetID,
-		currentCredential,
-	); err != nil {
+	change := state.activation(currentID, targetID, loginCredential)
+	if err := m.credentials.ApplyActivation(providerName, change); err != nil {
 		if restoreErr := restoreTarget(); restoreErr != nil {
 			return ManagedAccount{}, fmt.Errorf(
 				"activate %s account: %w (saved credential rollback also failed: %v)",
@@ -354,7 +336,7 @@ func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ Mana
 		if restoreErr := restoreTarget(); restoreErr != nil {
 			rollbackErrs = append(rollbackErrs, restoreErr)
 		}
-		if rollbackErr := m.rollbackProviderAccountActivation(providerName, targetID, currentID); rollbackErr != nil {
+		if rollbackErr := m.rollbackProviderAccountActivation(providerName, change); rollbackErr != nil {
 			rollbackErrs = append(rollbackErrs, rollbackErr)
 		}
 		if len(rollbackErrs) > 0 {

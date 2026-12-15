@@ -59,7 +59,7 @@ func newAutoSwitchRig(t *testing.T, app *App, providerName string, ids ...string
 		}
 		activeCredential = credential
 	}
-	if err := credentials.Activate(providerName, "", ids[len(ids)-1]); err != nil {
+	if err := credentials.ActivateForTest(providerName, "", ids[len(ids)-1]); err != nil {
 		t.Fatal(err)
 	}
 	app.providerAccounts = newProviderAccountManager(app)
