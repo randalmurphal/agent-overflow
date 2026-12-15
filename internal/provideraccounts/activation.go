@@ -135,7 +135,7 @@ func (c *Credentials) RemoveActive(providerName string) error {
 	// Deleting the canonical credential is a write to it: a CLI refresh that
 	// lands either side of the removal is fine, one that lands inside it
 	// rewrites the file this just deleted. Same locks as the write path.
-	release, err := c.lockCanonicalCredentialWrite(providerName, paths.SharedHome)
+	release, err := c.lockCredentialWrite(providerName, paths.SharedHome)
 	if err != nil {
 		return err
 	}

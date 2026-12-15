@@ -28,8 +28,9 @@ func newFakeConn(pid int) *fakeConn {
 	}
 }
 
-func (c *fakeConn) PID() int              { return c.pid }
-func (c *fakeConn) Done() <-chan struct{} { return c.done }
+func (c *fakeConn) PID() int                { return c.pid }
+func (c *fakeConn) Done() <-chan struct{}   { return c.done }
+func (c *fakeConn) Exited() <-chan struct{} { return c.done }
 func (c *fakeConn) Close() error {
 	c.closed.Store(true)
 	c.doneOnce.Do(func() {
@@ -286,8 +287,9 @@ type reentrantCloseConn struct {
 	onClose func()
 }
 
-func (c *reentrantCloseConn) PID() int              { return c.pid }
-func (c *reentrantCloseConn) Done() <-chan struct{} { return c.done }
+func (c *reentrantCloseConn) PID() int                { return c.pid }
+func (c *reentrantCloseConn) Done() <-chan struct{}   { return c.done }
+func (c *reentrantCloseConn) Exited() <-chan struct{} { return c.done }
 func (c *reentrantCloseConn) Close() error {
 	if c.onClose != nil {
 		c.onClose()

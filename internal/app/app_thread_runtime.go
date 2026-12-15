@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/keyedlock"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
 )
@@ -207,7 +208,7 @@ func (a *App) configApplyLocks() *keyedlock.Registry {
 
 var sessionAffectingFields = map[string]struct{}{
 	"provider": {}, "model": {}, "mode": {}, "effort": {}, "fastMode": {},
-	"contextWindow": {}, "contextSettings": {}, "workspace": {},
+	"contextWindow": {}, "contextSettings": {},
 }
 
 func (a *App) restartSessionIfAffected(threadID, changedField string) (store.Thread, error) {
@@ -218,25 +219,21 @@ func (a *App) restartSessionIfAffected(threadID, changedField string) (store.Thr
 	if _, ok := sessionAffectingFields[changedField]; !ok {
 		return refreshed, nil
 	}
-	if changedField == "workspace" {
-		if err := a.restartWorkspaceSession(threadID); err != nil {
-			log.Printf("thread %s: workspace change reconnect failed: %v", threadID, err)
-			a.emitErrorToThread(threadID, fmt.Sprintf("workspace change failed to reconnect: %v", err))
-		}
-		return a.store.GetThread(threadID)
-	}
 	a.reconcileSessionConfig(threadID, false)
 	return refreshed, nil
 }
 
-func (a *App) restartWorkspaceSession(threadID string) error {
+// restartWorkspaceSession restarts the thread's live session in its new
+// checkout. held is the use of the thread's dedicated account the checkout
+// holds, or nil (reconnectSessionHolding).
+func (a *App) restartWorkspaceSession(threadID string, held *provideraccountapp.DedicatedUse) error {
 	if startState, ok := a.sessionManager().startState(threadID); ok {
 		<-startState.Done
 	}
 	if !a.hasActiveSession(threadID) {
 		return nil
 	}
-	return a.reconnectSessionLocked(a.lifeCtx(), threadID)
+	return a.reconnectSessionHolding(a.lifeCtx(), threadID, held)
 }
 
 // threadDeletePorts are the ports of one thread's delete

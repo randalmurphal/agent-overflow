@@ -103,10 +103,60 @@ func (c *Credentials) DedicatedHomeDir(providerName, accountID string) (string, 
 	return user.DedicatedHomeDir(kind, accountID)
 }
 
+// RemoveDedicatedCredential deletes the login of providerName's dedicated
+// account accountID: its credential file, and on macOS its Keychain item,
+// which lives outside the home and is named from the home's configuration
+// directory (claudeKeychainIdentity), the directory the provider is started
+// with. A Claude login is deleted under the CLI's own credential locks for
+// that home, as every write of a Claude credential is. A login that does not
+// exist is deleted.
+func (c *Credentials) RemoveDedicatedCredential(providerName, accountID string) error {
+	home, err := c.DedicatedHome(providerName, accountID)
+	if err != nil {
+		return err
+	}
+	kind := provider.ProviderKind(providerName)
+	dir, err := home.ConfigDir(kind)
+	if err != nil {
+		return err
+	}
+	file, err := home.CredentialFile(kind)
+	if err != nil {
+		return err
+	}
+	kc, keychain := c.keychainFor(providerName)
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		// Nothing in the home to lock or delete; a Keychain item can
+		// outlive it.
+		if keychain {
+			return kc.remove(dir, false)
+		}
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("provideraccounts: inspect the %s dedicated home %s: %w", providerName, accountID, err)
+	}
+	release, err := c.lockCredentialWrite(providerName, dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if keychain {
+		return kc.remove(dir, false)
+	}
+	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("provideraccounts: remove the %s dedicated login %s: %w", providerName, accountID, err)
+	}
+	return nil
+}
+
 // RemoveDedicatedHome deletes the home of providerName's dedicated account
-// accountID, and makes the removal durable before it returns, so the caller
-// may then clear the record of it. A home that does not exist is removed.
+// accountID, its login first (RemoveDedicatedCredential), and makes the
+// removal durable before it returns, so the caller may then clear the record
+// of it. A home that does not exist is removed.
 func (c *Credentials) RemoveDedicatedHome(providerName, accountID string) (retErr error) {
+	if err := c.RemoveDedicatedCredential(providerName, accountID); err != nil {
+		return err
+	}
 	dir, err := c.DedicatedHomeDir(providerName, accountID)
 	if err != nil {
 		return err

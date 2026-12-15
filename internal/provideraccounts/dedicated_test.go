@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/provider"
 )
 
 func newDedicatedFixture(t *testing.T) (*Store, *Credentials) {
@@ -275,5 +277,110 @@ func TestDedicatedHomesAndRecords(t *testing.T) {
 	clone.Dedicated[0].Label = "changed"
 	if got, _ := store.Dedicated("codex", account.ID); got.Label != "" {
 		t.Fatal("cloneProviderState shares the dedicated records")
+	}
+}
+
+// Deleting a dedicated Claude home deletes its login first, under the CLI's
+// own credential locks for that home: a CLI holding them is waited for, and
+// the home is gone, its login with it, once it lets go.
+func TestRemovingADedicatedClaudeHomeDeletesItsLoginUnderTheCLIsLocks(t *testing.T) {
+	store, credentials := newDedicatedFixture(t)
+	account := addDedicated(t, store, credentials, "claude", "dedicated@example.com")
+	dir, err := credentials.DedicatedHomeDir("claude", account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, claudeCredentialFileName), []byte(`{"claudeAiOauth":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, storageLock := lockPaths(t, dir)
+	takeLockLikeTheCLI(t, storageLock, 0)
+	waited := false
+	lockHeldForTest = func(path string) {
+		if path == storageLock && !waited {
+			waited = true
+			if err := os.Remove(storageLock); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { lockHeldForTest = nil })
+
+	if err := credentials.RemoveDedicatedHome("claude", account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !waited {
+		t.Fatal("the home was deleted without taking the CLI's credential locks for it")
+	}
+	if dirExists(t, dir) {
+		t.Fatal("the home survived its removal")
+	}
+	assertLocksReleased(t, dir)
+}
+
+// A dedicated login is deleted whether or not its home still exists, and
+// deleting one that is gone succeeds.
+func TestRemovingADedicatedLoginIsIdempotent(t *testing.T) {
+	store, credentials := newDedicatedFixture(t)
+	for _, providerName := range []string{"claude", "codex"} {
+		account := addDedicated(t, store, credentials, providerName, providerName+"@example.com")
+		dir, err := credentials.DedicatedHomeDir(providerName, account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home, err := credentials.DedicatedHome(providerName, account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		login, err := home.CredentialFile(provider.ProviderKind(providerName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(login, []byte(`{"login":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := credentials.RemoveDedicatedCredential(providerName, account.ID); err != nil {
+				t.Fatalf("%s: %v", providerName, err)
+			}
+		}
+		if _, err := os.Lstat(login); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s login survived its removal: %v", providerName, err)
+		}
+		if !dirExists(t, dir) {
+			t.Fatalf("removing the %s login deleted its home", providerName)
+		}
+		if err := credentials.RemoveDedicatedHome(providerName, account.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := credentials.RemoveDedicatedCredential(providerName, account.ID); err != nil {
+			t.Fatalf("%s: removing the login of a deleted home: %v", providerName, err)
+		}
+	}
+}
+
+// A home names the credential file the canonical store uses, so a dedicated
+// home's login is the file its provider reads.
+func TestAHomeNamesTheProvidersCredentialFile(t *testing.T) {
+	_, credentials := newDedicatedFixture(t)
+	canonical, err := provider.CanonicalHome(credentials.userHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, providerName := range []string{"claude", "codex"} {
+		got, err := canonical.CredentialFile(provider.ProviderKind(providerName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := credentials.ActiveCredentialPath(providerName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s credential file = %s, want %s", providerName, got, want)
+		}
+	}
+	if _, err := canonical.CredentialFile(provider.Agy); !errors.Is(err, provider.ErrNotInHome) {
+		t.Errorf("an Antigravity credential file = %v, want ErrNotInHome", err)
 	}
 }

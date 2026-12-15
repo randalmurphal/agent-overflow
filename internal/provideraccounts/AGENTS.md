@@ -163,6 +163,8 @@ resolved, under `<config dir>/agent-overflow-homes/<id>`). Its record is a
 `DedicatedAccount` in `ProviderState.Dedicated`, never an `Account`, so no
 reader of the pool returns one. Its home is reserved before it exists
 (`ReserveDedicatedHome`) and settled by the slot rules; a home whose record
-exists, removed or not, is never deleted by a settle. A removed account
+exists, removed or not, is never deleted by a settle. A home is deleted
+login first (`RemoveDedicatedCredential`, under the CLI's locks for that
+home), since a macOS Keychain item lives outside it. A removed account
 keeps its record, marked removed, while a thread names it, and only Claude
 and Codex have dedicated accounts.

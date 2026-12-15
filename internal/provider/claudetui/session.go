@@ -568,10 +568,13 @@ func (s *Session) Connection() provider.Connection {
 	if s == nil {
 		return nil
 	}
+	// completed follows the PTY process's exit (onPTYExit) or a launch the
+	// terminal never accepted, so it is also Exited.
 	return provider.FuncConnection{
-		PIDFn:   s.PID,
-		DoneCh:  s.completed,
-		CloseFn: s.Close,
+		PIDFn:    s.PID,
+		DoneCh:   s.completed,
+		ExitedCh: s.completed,
+		CloseFn:  s.Close,
 	}
 }
 

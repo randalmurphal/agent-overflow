@@ -57,7 +57,18 @@ const (
 	// home's own accessors (provider.Home.ClaudeConfigDir and its siblings)
 	// would otherwise derive for its layout.
 	homeKindDirLiteral = "provider directory literal"
+	// homeKindDedicatedHome is a call of the account manager's resolution
+	// of a dedicated account's home (dedicatedHomeMethods) outside the
+	// account packages, which own it.
+	homeKindDedicatedHome = "dedicated home"
 )
+
+// dedicatedHomeMethods are the account manager's methods that resolve the
+// home of a dedicated account.
+var dedicatedHomeMethods = map[string]bool{"DedicatedHome": true, "UseDedicatedHome": true, "RetainedDedicatedHome": true}
+
+// dedicatedHomeOwners are the packages that own a dedicated account's home.
+var dedicatedHomeOwners = []string{"internal/provideraccountapp/", "internal/provideraccounts/"}
 
 // providerHomeConstructors are the functions of internal/provider that build
 // a home.
@@ -122,6 +133,7 @@ var providerHomeSites = map[providerHomeSite]struct {
 
 	{"internal/provider/home.go", "UserHome.Home", homeKindDirLiteral}:                              {3, "the canonical layout: every provider's main home under the user's home"},
 	{"internal/provider/home.go", "DedicatedHome", homeKindDirLiteral}:                              {1, "Claude's .claude.json inside a dedicated configuration directory"},
+	{"internal/provider/home.go", "Home.CredentialFile", homeKindDirLiteral}:                        {1, "Claude's credential file inside the home's configuration directory"},
 	{"internal/app/app_provider_home.go", "agyAppDataDirIn", homeKindDirLiteral}:                    {1, "Antigravity is single-account and has only the canonical location under the user's home"},
 	{"internal/agyconfig/store.go", "PathForHome", homeKindDirLiteral}:                              {1, "Antigravity's MCP config under the user's home; Antigravity has no other home"},
 	{"internal/provider/agy/usage.go", "stagePrintHome", homeKindDirLiteral}:                        {1, "the Antigravity usage probe's temporary home"},
@@ -132,6 +144,9 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/claudeconfig/skills.go", "Store.ListSkills", homeKindDirLiteral}:                     {1, "the workspace's project skills, not a provider home"},
 	{"internal/provider/codex/rollout/import_ledger.go", "externalImportAgent", homeKindDirLiteral}: {1, "a path segment comparison, not a path built"},
 	{"internal/app/app_provider_home.go", "App.threadHomeFor", homeKindCanonicalHome}:               {1, "the seam: a thread's home is the main home unless it is bound to a dedicated account"},
+	{"internal/app/app_dedicated_accounts.go", "App.dedicatedThreadHome", homeKindDedicatedHome}:    {1, "the seam: a bound thread's home for work that runs no provider on its login"},
+	{"internal/app/app_dedicated_accounts.go", "App.useThreadAccount", homeKindDedicatedHome}:       {1, "the seam: a bound thread's home with its account held, for a session start"},
+	{"internal/app/app_dedicated_accounts.go", "App.transferHistoryHome", homeKindDedicatedHome}:    {1, "the seam: a removed account's retained home, for a transfer's history only"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
 	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +
@@ -338,6 +353,7 @@ func providerHomeRefs(rel string, file *ast.File) map[providerHomeSite][]token.P
 	providerName := importAlias(file, providerPkgPath)
 	inProvider := path.Dir(rel) == "internal/provider"
 	inApp := path.Dir(rel) == "internal/app"
+	ownsDedicatedHomes := slices.ContainsFunc(dedicatedHomeOwners, func(owner string) bool { return strings.HasPrefix(rel, owner) })
 	inScanRoot := slices.ContainsFunc(providerHomeSeamScanRoots, func(root string) bool {
 		return strings.HasPrefix(rel, root)
 	})
@@ -411,6 +427,8 @@ func providerHomeRefs(rel string, file *ast.File) map[providerHomeSite][]token.P
 					add(homeKindCanonicalHome, n.Pos())
 				case inApp && n.Sel.Name == "userHome":
 					add(homeKindUserHome, n.Pos())
+				case !ownsDedicatedHomes && dedicatedHomeMethods[n.Sel.Name] && !isPkgSel(n, providerName, n.Sel.Name):
+					add(homeKindDedicatedHome, n.Pos())
 				}
 			case *ast.Ident:
 				if inProvider && providerHomeConstructors[n.Name] {
@@ -526,6 +544,12 @@ func TestProviderHomeRefs(t *testing.T) {
 			nil},
 		{"a name that only starts like one", "internal/app/a.go",
 			`package app; const dir = ".claude-plugin"`,
+			nil},
+		{"the account manager's dedicated homes", "internal/app/a.go",
+			`package app; type App struct{ m M }; func (a *App) f() { a.m.DedicatedHome("codex", "x"); a.m.UseDedicatedHome("codex", "x"); g := a.m.RetainedDedicatedHome; _ = g }`,
+			[]string{"App.f|dedicated home", "App.f|dedicated home", "App.f|dedicated home"}},
+		{"a dedicated home inside the account packages", "internal/provideraccountapp/a.go",
+			`package provideraccountapp; func (m *Manager) f() { m.credentials.DedicatedHome("codex", "x") }`,
 			nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

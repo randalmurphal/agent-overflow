@@ -359,9 +359,10 @@ func (s *Session) Connection() provider.Connection {
 		return nil
 	}
 	return provider.FuncConnection{
-		PIDFn:   s.PID,
-		DoneCh:  s.readDone,
-		CloseFn: s.Close,
+		PIDFn:    s.PID,
+		DoneCh:   s.readDone,
+		ExitedCh: s.proc.Done(),
+		CloseFn:  s.Close,
 	}
 }
 

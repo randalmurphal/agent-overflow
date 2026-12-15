@@ -342,6 +342,11 @@ func (c *Conn) Done() <-chan struct{} {
 	return c.done
 }
 
+// Exited closes once the agent process has exited.
+func (c *Conn) Exited() <-chan struct{} {
+	return c.proc.Done()
+}
+
 func (c *Conn) Binary() string                  { return c.binary }
 func (c *Conn) Capabilities() AgentCapabilities { return c.caps }
 func (c *Conn) AgentInfo() AgentInfo            { return c.agentInfo }

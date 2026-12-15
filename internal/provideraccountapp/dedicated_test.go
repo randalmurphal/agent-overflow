@@ -37,6 +37,12 @@ func addDedicatedAccount(t *testing.T, store *provideraccounts.Store, credential
 	return account, dir
 }
 
+// removal is the ports of a removal whose account named reports on and
+// which has no session to end.
+func removal(named func() (bool, error)) DedicatedRemovalPorts {
+	return DedicatedRemovalPorts{Named: named, EndSessions: func(context.Context) ([]string, error) { return nil, nil }}
+}
+
 func homeExists(t *testing.T, dir string) bool {
 	t.Helper()
 	_, err := os.Stat(dir)
@@ -85,11 +91,12 @@ func TestARemovalWaitsForABindInFlight(t *testing.T) {
 	probe := &waitProbe{Context: t.Context(), waiting: make(chan struct{})}
 	removeDone := make(chan error, 1)
 	go func() {
-		removeDone <- manager.RemoveDedicatedAccount(probe, providerName, account.ID, func() (bool, error) {
+		_, err := manager.RemoveDedicatedAccount(probe, providerName, account.ID, removal(func() (bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			return bound, nil
-		})
+		}))
+		removeDone <- err
 	}()
 	select {
 	case <-probe.waiting:
@@ -128,10 +135,10 @@ func TestARemovedDedicatedAccountIsRefused(t *testing.T) {
 		t.Fatalf("DedicatedHome = %v, %v; want %v", home, err, want)
 	}
 
-	if err := manager.RemoveDedicatedAccount(t.Context(), providerName, named.ID, func() (bool, error) { return true, nil }); err != nil {
+	if _, err := manager.RemoveDedicatedAccount(t.Context(), providerName, named.ID, removal(func() (bool, error) { return true, nil })); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RemoveDedicatedAccount(t.Context(), providerName, unnamed.ID, func() (bool, error) { return false, nil }); err != nil {
+	if _, err := manager.RemoveDedicatedAccount(t.Context(), providerName, unnamed.ID, removal(func() (bool, error) { return false, nil })); err != nil {
 		t.Fatal(err)
 	}
 	if homeExists(t, unnamedDir) {
@@ -187,7 +194,7 @@ func TestSettleDedicatedHomes(t *testing.T) {
 	stillNamed, stillNamedDir := addDedicatedAccount(t, store, credentials, "codex")
 	released, releasedDir := addDedicatedAccount(t, store, credentials, "codex")
 	for _, id := range []string{stillNamed.ID, released.ID} {
-		if err := manager.RemoveDedicatedAccount(t.Context(), "codex", id, func() (bool, error) { return true, nil }); err != nil {
+		if _, err := manager.RemoveDedicatedAccount(t.Context(), "codex", id, removal(func() (bool, error) { return true, nil })); err != nil {
 			t.Fatal(err)
 		}
 	}
