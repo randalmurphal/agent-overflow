@@ -295,10 +295,11 @@ func TestStopBackgroundTasksFailsACodexCommandWithNoProcessID(t *testing.T) {
 	}
 }
 
-// A revert and a thread delete end every command the thread runs. The
-// root's clean reaches only the root's, so each agent thread that runs one
-// is cleaned too, and one thread's refusal does not skip the others. The
-// revert stops on the refusal; the delete goes on.
+// A revert, the kill a session switch runs with consent, and a thread
+// delete end every command the thread runs. The root's clean reaches only
+// the root's, so each agent thread that runs one is cleaned too, and one
+// thread's refusal does not skip the others. The revert and the kill stop
+// on the refusal; the delete goes on.
 func TestRevertAndDeleteCleanEachCodexThreadThatRunsACommand(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("child-1 clean refused")
@@ -306,6 +307,12 @@ func TestRevertAndDeleteCleanEachCodexThreadThatRunsACommand(t *testing.T) {
 		"revert": func(app *App, thread store.Thread) error {
 			if err := app.cleanRunningBackgroundTasksBeforeProviderRevert(thread, "revert"); !errors.Is(err, refused) {
 				return fmt.Errorf("the revert's clean = %v, want the refusal", err)
+			}
+			return nil
+		},
+		"kill": func(app *App, thread store.Thread) error {
+			if err := app.killRunningBackgroundTasks(thread, "start a new session"); !errors.Is(err, refused) {
+				return fmt.Errorf("the kill = %v, want the refusal", err)
 			}
 			return nil
 		},

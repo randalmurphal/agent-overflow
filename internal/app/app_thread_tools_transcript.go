@@ -57,6 +57,41 @@ func decodePosition(position int64) (turnIndex, itemIndex int) {
 func turnFloor(turnIndex int) int64 { return int64(turnIndex) * turnPositionSpan }
 func turnCeil(turnIndex int) int64  { return int64(turnIndex)*turnPositionSpan + turnPositionSpan - 1 }
 
+// tailStart is the first turn of a tail of turns turns ending at last. A
+// session switch's boundary turn (boundaries) holds only the switch's rows,
+// so it is not counted: one inside the window, or right before it, comes
+// with it, and a tail of one turn after a switch shows the closed
+// session's last turn and the switch.
+func tailStart(last, turns int, boundaries []int) int {
+	start := last - turns + 1
+	for i := len(boundaries) - 1; i >= 0; i-- {
+		if boundaries[i] > last {
+			continue
+		}
+		if boundaries[i] < start-1 {
+			break
+		}
+		start--
+	}
+	return start
+}
+
+// headEnd is tailStart's mirror: the last turn of a head of turns turns
+// starting at first.
+func headEnd(first, turns int, boundaries []int) int {
+	end := first + turns - 1
+	for _, boundary := range boundaries {
+		if boundary < first {
+			continue
+		}
+		if boundary > end+1 {
+			break
+		}
+		end++
+	}
+	return end
+}
+
 func itemPosition(item store.Item) int64 { return encodePosition(item.TurnIndex, item.ItemIndex) }
 
 func cursorPosition(cursor store.TimelineCursor) int64 {
@@ -101,14 +136,22 @@ func (t threadToolsApp) ResolveWindow(_ context.Context, q threadtools.WindowQue
 		if turns <= 0 {
 			turns = threadtools.DefaultTailTurns
 		}
-		if start := lastTurn - turns + 1; start > firstTurn {
+		boundaries, err := t.app.store.BoundaryTurns(q.ThreadID)
+		if err != nil {
+			return threadtools.WindowBounds{}, err
+		}
+		if start := tailStart(lastTurn, turns, boundaries); start > firstTurn {
 			bounds.From = turnFloor(start)
 		}
 	case threadtools.WindowHead:
 		if turns <= 0 {
 			turns = threadtools.DefaultTailTurns
 		}
-		if end := firstTurn + turns - 1; end < lastTurn {
+		boundaries, err := t.app.store.BoundaryTurns(q.ThreadID)
+		if err != nil {
+			return threadtools.WindowBounds{}, err
+		}
+		if end := headEnd(firstTurn, turns, boundaries); end < lastTurn {
 			bounds.To = turnCeil(end)
 		}
 	case threadtools.WindowSince:
@@ -415,7 +458,8 @@ func (t threadToolsApp) itemBody(row store.Item, maxBytes int) (string, int64, e
 
 // itemBodyRange reads a byte range of a row a caller already holds, and
 // reports the whole stored size. An offset at or past the end is an empty
-// read with the size, never an error.
+// read with the size, never an error. A session row's body is its summary:
+// its payload is the facts the app builds the next session's block from.
 func (t threadToolsApp) itemBodyRange(row store.Item, offset int64, maxBytes int) ([]byte, int64, error) {
 	if offset < 0 {
 		offset = 0
@@ -423,7 +467,7 @@ func (t threadToolsApp) itemBodyRange(row store.Item, offset int64, maxBytes int
 	if maxBytes < 0 {
 		maxBytes = 0
 	}
-	if row.PayloadID == "" {
+	if row.PayloadID == "" || row.Kind == store.ItemKindSession {
 		size := int64(len(row.Summary))
 		if maxBytes == 0 || offset >= size {
 			return nil, size, nil

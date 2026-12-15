@@ -1841,6 +1841,9 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if err != nil {
 		return nil, false, requeue, "", fmt.Errorf("join queued messages: %w", err)
 	}
+	if err := a.openSessionTurn(thread, placement, &joined); err != nil {
+		return nil, false, requeue, "", err
+	}
 
 	flushItemID, err := a.userMessageItemID(threadID, joined.sendID, persistTurnIndex, messageFlush)
 	if err != nil {
@@ -2014,6 +2017,15 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				return nil, eagerPersist, requeue, "", unclaim(allocErr)
 			}
 			responseTurnIndex = fallback.responseTurn
+			// The message was to join a turn and now opens one, which may
+			// be the turn that opens the session.
+			if placement.joinsActiveTurn {
+				if err := a.openSessionTurn(thread, fallback, &joined); err != nil {
+					a.persistFlushDispatchError(threadID, responseTurnIndex, err)
+					return nil, eagerPersist, requeue, "", unclaim(err)
+				}
+				userItem.Meta = joined.meta
+			}
 			a.noteAgentWakeDispatch(threadID, allWakes, true)
 			freshFlushItemID, allocErr := a.userMessageItemID(threadID, joined.sendID, responseTurnIndex, messageFlushFallback)
 			if allocErr != nil {

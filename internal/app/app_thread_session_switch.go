@@ -1,0 +1,505 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+
+	"agent-overflow/internal/agentmeta"
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/sessionswitch"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
+	"agent-overflow/internal/usermessage"
+
+	"github.com/google/uuid"
+)
+
+// Sessions in sequence (docs/specs/thread-sessions.md): a thread whose turn
+// has ended closes its live provider session and starts the next one, on
+// the provider and model the person picked, in the same thread. Everything
+// that belongs to the thread stays: the queue, loops and watches,
+// reminders, workers and requests. The next session's first message opens
+// with a block built from the boundary row the switch stored
+// (sessionOpeningBlock).
+
+// nextThreadSession is the session a switch starts: a provider and model,
+// resolved the way the composer's model picker resolves one, with the
+// thread's own runtime mode (threadapp.ModelSettingsForSwitch), and the
+// person's consent to kill the thread's running background work.
+type nextThreadSession struct {
+	Provider                   string
+	Model                      string
+	KillRunningBackgroundTasks bool
+}
+
+// errSwitchRefused wraps every refusal of a switch that changed nothing.
+var errSwitchRefused = errors.New("start a new session")
+
+// startNextThreadSession ends threadID's live provider session and makes
+// next its session, in the same thread. Nothing a person or another thread
+// can see changes until every check and every read that can fail has
+// passed; after the first step that cannot be undone, each step either
+// cannot fail or leaves the thread sendable with its queue moving. The
+// thread action lock is held throughout.
+//
+// Checks and reads, which change nothing:
+//  1. Admission (admitSessionSwitch) and autonomy, against the runtime mode
+//     the thread keeps.
+//  2. The turn has ended (requireTurnEndedForSwitch), and running background
+//     work has the person's consent to be killed.
+//  3. The store's refusals (store.CheckStartNextSession), which the commit
+//     checks again.
+//  4. The requests the session read and did not answer, which settle after
+//     the commit (readRequestsToSettle).
+//  5. The facts (readSwitchFacts), with the one-time facts of an opening no
+//     kept turn took (Facts.Carry).
+//  6. A Codex session's final cost read (SettleThreadCost); a failed read
+//     refuses. Its slot is the switch's until it returns.
+//  7. The thread mutation lock, held through the commit.
+//
+// Effects:
+//  8. A Codex session's background terminals are cleaned while it is
+//     live. A failure refuses: the session is live and nothing else
+//     changed.
+//  9. The session ends, keeping the thread's queue (keepQueue); its
+//     process close ends Claude's background work. From here every exit
+//     sends the queue on: to the next session, or after a failed commit to
+//     the old one, which its next start resumes.
+//  10. One transaction closes the session and writes the boundary row with
+//     the facts and the next session's settings (store.StartNextSession).
+//     A failure returns with the thread on its old session and no
+//     process, its requests unsettled.
+//  11. The requests of step 4 settle, and the background rows still marked
+//     running are marked ended. A failure is reported in the thread; the
+//     switch happened.
+//
+// The session ends before the commit so that no frame of it can file into
+// the next session's turns. The next session starts with the thread's
+// next send or queued message.
+func (a *App) startNextThreadSession(ctx context.Context, threadID string, next nextThreadSession) (store.Thread, error) {
+	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
+		return store.Thread{}, err
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	settings, err := a.threadApplication().ModelSettingsForSwitch(thread, next.Provider, next.Model)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	if err := a.admitSessionSwitch(thread, settings); err != nil {
+		return store.Thread{}, err
+	}
+	endWork, err := a.workAdmission.begin(ctx)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	defer endWork()
+
+	unlock, err := a.threadLocks().LockCtx(ctx, threadID)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	defer unlock()
+	if thread, err = a.store.GetThread(threadID); err != nil {
+		return store.Thread{}, err
+	}
+	if settings, err = a.threadApplication().ModelSettingsForSwitch(thread, next.Provider, next.Model); err != nil {
+		return store.Thread{}, err
+	}
+	if err := a.admitSessionSwitch(thread, settings); err != nil {
+		return store.Thread{}, err
+	}
+	if err := a.requireTurnEndedForSwitch(threadID); err != nil {
+		return store.Thread{}, err
+	}
+	live, err := a.store.LiveSession(threadID)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	running, err := a.countRunningBackgroundTasks(threadID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("%w: check background tasks: %w", errSwitchRefused, err)
+	}
+	if running > 0 && !next.KillRunningBackgroundTasks {
+		return store.Thread{}, fmt.Errorf("%w: running background tasks must be killed first", errSwitchRefused)
+	}
+	if err := a.store.CheckStartNextSession(live, settings); err != nil {
+		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
+	}
+	toSettle, err := a.readRequestsToSettle(threadID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("%w: read the requests the session read: %w", errSwitchRefused, err)
+	}
+	facts := sessionswitch.Facts{BackgroundEnded: running}
+	if err := a.readSwitchFacts(thread, toSettle, &facts); err != nil {
+		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
+	}
+	if untaken, found, err := a.untakenOpening(threadID, live.FirstTurn()); err != nil {
+		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
+	} else if found {
+		facts.Carry(untaken)
+	}
+	facts.Bound()
+	encoded, err := json.Marshal(facts)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("%w: encode the facts: %w", errSwitchRefused, err)
+	}
+	sess, hasSession := a.sessionManager().get(threadID)
+	if hasSession && sess.Codex != nil {
+		release, err := a.codexThreadService().SettleThreadCost(ctx, threadID, sess.Token)
+		if err != nil {
+			return store.Thread{}, fmt.Errorf("%w: the final cost read: %w", errSwitchRefused, err)
+		}
+		defer release()
+	}
+	unlockMutable, err := a.threadApplication().LockMutable(ctx, threadID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
+	}
+	defer unlockMutable()
+
+	if running > 0 {
+		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(thread, "start a new session"); err != nil {
+			return store.Thread{}, err
+		}
+	}
+	// A message the thread had queued goes on whichever way the switch
+	// ends: to the next session, or to the old one, which a failed commit
+	// left the thread on.
+	defer func() {
+		if a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
+			a.triageRouter().FlushQueuedItems(threadID)
+		}
+	}()
+	if sess, ok := a.sessionManager().take(threadID); ok {
+		// The session is out of the manager and its frames are refused,
+		// so a close that failed ends the switch no less.
+		if err := a.teardownSession(threadID, sess, true, keepQueue); err != nil {
+			a.reportSwitchStep(threadID, "end the session", err)
+		}
+	}
+	if running > 0 {
+		if err := a.markConfirmedBackgroundTasksInactiveAfterProviderCleanup(threadID, "start a new session"); err != nil {
+			a.reportSwitchStep(threadID, "mark the background tasks ended", err)
+		}
+	}
+	_, boundary, err := a.store.StartNextSession(live, settings, store.SessionBoundary{ItemID: "session-" + uuid.NewString(), Facts: encoded})
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
+	}
+	if _, err := a.settleRequestsRead(toSettle, interruptedSettlement(threadtools.Cause{Code: threadtools.CauseSessionEndedUnanswered}, "")); err != nil {
+		a.reportSwitchStep(threadID, "settle the requests the session read", err)
+	}
+	a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(boundary)))
+	a.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "reset", ThreadID: threadID}))
+	a.announceThread(triage.ThreadActionFull, threadID)
+	return a.store.GetThread(threadID)
+}
+
+// reportSwitchStep reports a step of a switch that failed after the
+// switch could no longer be refused: in the log and as an error row in the
+// thread.
+func (a *App) reportSwitchStep(threadID, step string, err error) {
+	log.Printf("start a new session of %s: %s: %v", threadID, step, err)
+	a.emitErrorToThread(threadID, "Starting a new session: could not "+step+": "+err.Error())
+}
+
+// admitSessionSwitch refuses a switch of thread to settings that this piece
+// cannot run: Claude terminal mode on either side, a workflow thread, an
+// archived one, a thread under an assistant while assistants are off, and
+// a thread bound to a dedicated account changing provider.
+func (a *App) admitSessionSwitch(thread store.Thread, settings store.ThreadModelSettings) error {
+	if !provider.CapabilitiesForProvider(thread.Provider).SwitchesSessions || !provider.CapabilitiesForProvider(settings.Provider).SwitchesSessions {
+		return fmt.Errorf("%w: Claude terminal mode cannot switch sessions", errSwitchRefused)
+	}
+	if thread.Mode == threadmode.ModeWorkflow {
+		return fmt.Errorf("%w: a workflow thread's sessions belong to its run", errSwitchRefused)
+	}
+	if thread.Archived {
+		return fmt.Errorf("%w: the thread is archived", errSwitchRefused)
+	}
+	if err := a.refusePausedAssistantThread(thread.ID); err != nil {
+		return err
+	}
+	if settings.Provider != thread.Provider {
+		if _, account, err := a.store.ThreadAccount(thread.ID); err != nil {
+			return err
+		} else if account != "" {
+			return fmt.Errorf("%w: the thread runs on a dedicated account of %s, so its next session stays on %s", errSwitchRefused, thread.Provider, thread.Provider)
+		}
+	}
+	return nil
+}
+
+// requireTurnEndedForSwitch refuses a switch while the thread's turn has
+// not ended: a turn running, a send awaiting its confirmation, a queued
+// batch the dispatcher holds, or a prompt waiting for an answer. Caller
+// holds the thread action lock.
+func (a *App) requireTurnEndedForSwitch(threadID string) error {
+	if _, active, err := a.store.GetActiveTurn(threadID); err != nil {
+		return err
+	} else if active {
+		return fmt.Errorf("%w: a turn is running; wait for it to end", errSwitchRefused)
+	}
+	if a.triageRouter() == nil {
+		return nil
+	}
+	snapshot := a.triageRouter().LiveStateSnapshotForThread(threadID)
+	switch {
+	case snapshot.ActiveTurn != nil || snapshot.TurnOwed:
+		return fmt.Errorf("%w: a turn is running; wait for it to end", errSwitchRefused)
+	case a.triageRouter().HasPendingSendForThread(threadID) || len(snapshot.FlushedItems) > 0 || a.flushDispatchItemCount(threadID) > 0:
+		return fmt.Errorf("%w: a message is on its way to the provider; wait for its turn to end", errSwitchRefused)
+	case len(snapshot.Interactive.Approvals)+len(snapshot.Interactive.UserInputs) > 0:
+		return fmt.Errorf("%w: the session is waiting for an answer", errSwitchRefused)
+	}
+	return nil
+}
+
+// readSwitchFacts reads what the next session is told about the thread's
+// work into facts. It only reads. settling names the requests to the
+// thread the switch settles unanswered once it commits.
+func (a *App) readSwitchFacts(thread store.Thread, settling []string, facts *sessionswitch.Facts) error {
+	threadID := thread.ID
+	workers, err := a.store.ListSpawnedThreadIDs(threadID)
+	if err != nil {
+		return fmt.Errorf("read the workers: %w", err)
+	}
+	for _, id := range workers {
+		if len(facts.Workers) == sessionswitch.MaxListed {
+			break
+		}
+		worker, err := a.store.GetThread(id)
+		if err != nil {
+			return fmt.Errorf("read worker %s: %w", id, err)
+		}
+		if !worker.Archived {
+			facts.Workers = append(facts.Workers, sessionswitch.Thread{ID: id, Title: worker.Title})
+		}
+	}
+	wakes, err := a.store.ListAgentWakes(threadID)
+	if err != nil {
+		return fmt.Errorf("read the loops and watches: %w", err)
+	}
+	for _, wake := range wakes[:min(len(wakes), sessionswitch.MaxListed)] {
+		facts.Wakes = append(facts.Wakes, sessionswitch.Wake{Label: wake.Label, Kind: wake.Kind})
+	}
+	made, err := a.store.ListThreadRequestsByCaller(threadID, 2*sessionswitch.MaxListed, 0)
+	if err != nil {
+		return fmt.Errorf("read the requests the thread made: %w", err)
+	}
+	for _, request := range made {
+		if !slices.Contains([]string{"unconfirmed", "accepted", "running"}, request.State) {
+			continue
+		}
+		if request.Kind == "remind" {
+			if len(facts.Reminders) < sessionswitch.MaxListed {
+				facts.Reminders = append(facts.Reminders, sessionswitch.Ask{Token: request.Token, DueAt: request.DueAt})
+			}
+			continue
+		}
+		if len(facts.Awaiting) == sessionswitch.MaxListed {
+			continue
+		}
+		title := request.TargetThreadTitle
+		if title == "" && request.TargetComputerID == "" && request.TargetThreadID != "" {
+			target, err := a.store.GetThread(request.TargetThreadID)
+			switch {
+			case err == nil:
+				title = target.Title
+			case !errors.Is(err, store.ErrNotFound):
+				return fmt.Errorf("read the thread a request went to: %w", err)
+			}
+		}
+		facts.Awaiting = append(facts.Awaiting, sessionswitch.Ask{Token: request.Token, ThreadID: request.TargetThreadID, Title: title})
+	}
+	receipts, err := a.store.ListThreadRequestReceiptsForThread(threadID)
+	if err != nil {
+		return fmt.Errorf("read the requests to the thread: %w", err)
+	}
+	for _, receipt := range receipts {
+		ask := sessionswitch.Ask{Token: receipt.Token, ThreadID: receipt.SourceThreadID, Title: receipt.SourceThreadTitle}
+		switch {
+		case slices.Contains(settling, receipt.Token):
+			if len(facts.SettledUnanswered) < sessionswitch.MaxListed {
+				facts.SettledUnanswered = append(facts.SettledUnanswered, ask)
+			}
+		case receipt.State == store.ThreadReceiptAccepted || receipt.State == store.ThreadReceiptRunning:
+			if len(facts.OpenToYou) < sessionswitch.MaxListed {
+				facts.OpenToYou = append(facts.OpenToYou, ask)
+			}
+		}
+	}
+	if todo, found, err := a.store.ThreadLiveTodo(threadID); err != nil {
+		return fmt.Errorf("read the task list: %w", err)
+	} else if found {
+		for _, step := range todo.Steps {
+			if step.Status != "completed" && len(facts.OpenTasks) < sessionswitch.MaxListed {
+				facts.OpenTasks = append(facts.OpenTasks, step.Step)
+			}
+		}
+	}
+	if thread.WorkspacePath != "" {
+		snapshot, err := a.gitCore().PromptSnapshot(thread.WorkspacePath)
+		if err != nil {
+			return fmt.Errorf("read the workspace's changes: %w", err)
+		}
+		facts.Changes = snapshot.ShortStatus
+	}
+	return nil
+}
+
+// sessionOpeningBlock is the block a send that opens turn next of
+// threadID's live session carries ahead of its text: the block of the
+// switch that started the session (sessionswitch.Block), built from the
+// boundary row it stored, until a turn of the session that carried it has
+// ended without an error, which means its provider took it in. liveFirst is
+// the live session's first turn, which the send read with next
+// (store.NextTurn); a thread that never switched has 0 and reads nothing
+// more.
+func (a *App) sessionOpeningBlock(threadID string, liveFirst, next int) (string, error) {
+	if liveFirst == 0 {
+		return "", nil
+	}
+	taken, err := a.sessionTookOpening(threadID, liveFirst, next)
+	if err != nil || taken {
+		return "", err
+	}
+	opening, err := a.openingOf(threadID, liveFirst)
+	if err != nil {
+		return "", err
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return "", fmt.Errorf("the opening block: %w", err)
+	}
+	opening.ThreadTools = a.threadReadToolsOn(thread)
+	return sessionswitch.Block(opening), nil
+}
+
+// openSessionTurn puts the opening block (sessionOpeningBlock) ahead of
+// joined when placement opens a turn: on the wire text and in the row's
+// metadata together. A message that joins the running turn opens nothing,
+// and a command the provider routes goes as typed.
+func (a *App) openSessionTurn(thread store.Thread, placement userMessagePlacement, joined *joinedFlushMessage) error {
+	if placement.joinsActiveTurn {
+		return nil
+	}
+	opening, err := a.sessionOpeningBlock(thread.ID, placement.liveFirstTurn, placement.displayTurn)
+	if err != nil || opening == "" || routesToCommand(thread.Provider, joined.providerContent, joined.guardSlashCommand, false) {
+		return err
+	}
+	meta, err := usermessage.MergeHandOffBlock(joined.meta, opening)
+	if err != nil {
+		return fmt.Errorf("record the opening block: %w", err)
+	}
+	joined.meta = meta
+	joined.providerContent = agentmeta.WithAppNote(opening, joined.providerContent)
+	return nil
+}
+
+// untakenOpening returns the facts of the switch that started threadID's
+// live session, which starts at liveFirst, when no kept turn of the
+// session took its block: a session that never sent, or whose turns that
+// took it a revert cut. found is false for a thread that never switched
+// and for a session that took its block.
+func (a *App) untakenOpening(threadID string, liveFirst int) (_ sessionswitch.Facts, found bool, _ error) {
+	if liveFirst == 0 {
+		return sessionswitch.Facts{}, false, nil
+	}
+	next, err := a.store.NextTurnIndex(threadID)
+	if err != nil {
+		return sessionswitch.Facts{}, false, err
+	}
+	taken, err := a.sessionTookOpening(threadID, liveFirst, next)
+	if err != nil || taken {
+		return sessionswitch.Facts{}, false, err
+	}
+	opening, err := a.openingOf(threadID, liveFirst)
+	if err != nil {
+		return sessionswitch.Facts{}, false, err
+	}
+	return opening.Facts, true, nil
+}
+
+// openingOf reads the opening of the live session that starts at
+// liveFirst from the boundary row of the switch that started it: both
+// sides, the last turn before it, and its facts.
+func (a *App) openingOf(threadID string, liveFirst int) (sessionswitch.Opening, error) {
+	owner, err := a.store.SessionForTurn(threadID, liveFirst-1)
+	if err != nil {
+		return sessionswitch.Opening{}, fmt.Errorf("the opening block: %w", err)
+	}
+	closed, ok := owner.Closed()
+	if !ok {
+		return sessionswitch.Opening{}, fmt.Errorf("the opening block: turn %d of %s is in no closed session", liveFirst-1, threadID)
+	}
+	row, found, err := a.store.GetThreadItem(threadID, closed.BoundaryItemID)
+	if err != nil {
+		return sessionswitch.Opening{}, fmt.Errorf("the opening block: read the boundary row: %w", err)
+	}
+	if !found {
+		return sessionswitch.Opening{}, fmt.Errorf("the opening block: the boundary row %s of %s is missing", closed.BoundaryItemID, threadID)
+	}
+	var meta store.SessionBoundaryMeta
+	if err := json.Unmarshal([]byte(row.Meta), &meta); err != nil {
+		return sessionswitch.Opening{}, fmt.Errorf("the opening block: decode the boundary row: %w", err)
+	}
+	raw, err := a.store.GetPayloadData(threadID, row.PayloadID)
+	if err != nil {
+		return sessionswitch.Opening{}, fmt.Errorf("the opening block: read the facts of the boundary row %s: %w", row.ID, err)
+	}
+	var facts sessionswitch.Facts
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &facts); err != nil {
+			return sessionswitch.Opening{}, fmt.Errorf("the opening block: decode the facts: %w", err)
+		}
+	}
+	// The turn before the boundary turn; after a session that kept no
+	// turn of its own, that is the previous boundary turn.
+	return sessionswitch.Opening{
+		ThreadID: threadID,
+		From:     sessionswitch.Side{Provider: meta.From.Provider, Model: meta.From.Model},
+		To:       sessionswitch.Side{Provider: meta.To.Provider, Model: meta.To.Model},
+		LastTurn: closed.EndTurn - 2,
+		Facts:    facts,
+	}, nil
+}
+
+// sessionTookOpening reports whether a turn of the live session, from
+// liveFirst up to next, ended without an error after a user message that
+// carried the opening block. The search ends at the first such turn, which
+// is the session's first in the usual case.
+func (a *App) sessionTookOpening(threadID string, liveFirst, next int) (bool, error) {
+	for turnIndex := liveFirst; turnIndex < next; turnIndex++ {
+		turn, found, err := a.store.GetTurnByThreadIndex(threadID, turnIndex)
+		if err != nil {
+			return false, fmt.Errorf("the opening block: %w", err)
+		}
+		if !found || turn.CompletedAt == nil || turn.ErrorMessage != "" {
+			continue
+		}
+		rows, err := a.store.ListTurnItemsOfKind(threadID, turnIndex, "user_text")
+		if err != nil {
+			return false, fmt.Errorf("the opening block: %w", err)
+		}
+		for _, row := range rows {
+			meta, err := usermessage.FromItem(row)
+			if err != nil {
+				return false, fmt.Errorf("the opening block: decode user row %s: %w", row.ID, err)
+			}
+			if meta.HandOffBlock != "" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}

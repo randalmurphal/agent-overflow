@@ -1,0 +1,121 @@
+# Sessions in sequence
+
+Status: the switch is built (`internal/app/app_thread_session_switch.go`,
+`startNextThreadSession`); no client can start one yet. The store side is in
+[schema.md](../architecture/schema.md) (`thread_sessions`).
+
+A thread runs one provider session at a time. A switch ends the live session
+and makes the thread's next session run on the provider and model the person
+picked, in the same thread. The next session starts fresh with the next
+message; it does not see the earlier turns, and the first message it is sent
+opens with a block that tells it where it is.
+
+## When a switch runs
+
+A switch runs only on a thread whose turn has ended: no turn running, no
+message on its way to the provider (a send awaiting its confirmation or a
+queued batch the dispatcher holds), and no prompt waiting for an answer.
+Running background work refuses the switch unless the person agreed to kill
+it, as a revert's does (`countRunningBackgroundTasks`).
+
+It refuses, with the reason and before it stops anything:
+
+- Claude terminal mode as the live or the next provider;
+- a workflow thread, whose sessions belong to its run;
+- an archived thread;
+- a thread under an assistant while assistants are off;
+- a thread bound to a dedicated account changing provider. A switch on the
+  same provider keeps the binding.
+
+## Order
+
+Under the thread action lock, nothing a person or another thread can see
+changes until every check and every read that can fail has passed:
+admission and autonomy, the turn-ended checks, consent for the background
+kill, the store's own refusals (`store.CheckStartNextSession`), the requests
+the session read and did not answer, the facts, and Codex's final cost
+read. A failure of any of them refuses the switch with nothing changed.
+
+Then the effects run in order: Codex's background terminals are cleaned
+while its session is live, the session ends and keeps the thread's queue,
+and one store transaction commits the closed session, its boundary row and
+the next session's settings (`store.StartNextSession`). The session ends
+before the commit, so no frame of it files into the next session's turns.
+A failed commit leaves the thread on its old session with no process, its
+requests unsettled; the queue goes on to that session, which its next send
+resumes. After the commit, the requests settle unanswered and background
+rows still marked running are marked ended; a failure there is reported in
+the thread, and the switch stands.
+
+A switch keeps the thread's runtime mode. The picked model's profile gives
+the next session's effort and its other settings.
+
+## Closed sessions
+
+A switch always closes the live session. A closed session spans at least
+its boundary turn: its `end_turn` is at least the previous session's
+`end_turn` plus 1 (`store.insertClosedSessionTx`). A session that ran no
+turn of its own, because the thread switched twice with no send between or
+a revert cut its turns, closes with its boundary turn alone, so its
+boundary row and its cost figure stay. A thread switched twice with no send
+between shows two adjacent dividers, one for each switch.
+
+## What the thread keeps and what goes
+
+Kept: queued messages, loops and watches, reminders, workers, requests the
+thread made and requests to it still open, their tokens, and a dedicated
+account binding.
+
+Gone with the session: its process and its correlation state in triage
+(`Router.EndSession`); a posts session is admitted again by the next start.
+The task list (`live_todo`) and the context meter are cleared. A request the
+session had read and not answered settles unanswered, as at any session end.
+
+## The opening block
+
+The first message of the next session carries the block ahead of its text.
+Its words live in `internal/sessionswitch/block.go` alone. It names both
+sides of the switch, the facts Agent Overflow read at the switch, and the
+turns before it, which the session reads with `thread_show` or
+`thread_search`.
+
+The block names `thread_show` and `thread_search` only when the next
+session has the thread tools; otherwise it says which turns are earlier.
+
+The block is built from the boundary row whenever a message opens a turn of
+the session, until a turn that carried it ends without an error: a first
+turn that failed leaves the next message carrying the same block. A message
+that joins a running turn carries none; a queued message that was to join
+one and opens a turn because that turn ended first carries it. A command
+the provider routes goes as typed. A thread that never switched reads
+nothing more per send.
+
+When a session's block was never taken, the next switch carries its
+one-time facts into its own: the open tasks, the requests settled
+unanswered, and the count of background tasks that ended
+(`sessionswitch.Facts.Carry`). The rest of the facts are read again.
+
+The facts are stored in the boundary row's payload (`session_facts`), which
+is read only to build the block: no window, item event or log line carries
+them, and the thread tools read the row as its summary. `Facts.Bound` caps each list at 20 entries, each title, label and task
+at 120 bytes, each token and id at 64 bytes, and the workspace's changes at
+4,000 bytes. Encoded, bounded facts stay within 256 KiB
+(`sessionswitch.MaxEncodedBytes`); the worst case encodes to about 208 KB
+and builds a block of about 113 KB.
+
+## Transcript windows
+
+A boundary turn holds only the switch's rows, so `thread_show`'s tail and
+head of n turns do not count it: a boundary turn inside the window or at its
+edge comes with it.
+
+## Limits
+
+- One cost read at the switch is final. Codex bills a turn after the turn
+  ends, and the switch's read of the session's cost can come before that
+  billing lands. The closed session's figure can then miss its last turn's
+  billing, and no later read updates a closed session's figure.
+- A queued message that was to join the session's first turn opens a fresh
+  turn when Codex or Agy says no turn is running. If the app has not yet
+  recorded that the first turn ended, the fresh turn carries the block
+  again, even when the first turn took it.

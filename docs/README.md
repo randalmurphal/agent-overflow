@@ -142,6 +142,7 @@ obsolete planning material. Update incoming links when moving or retiring a doc.
 | [`memory.md`](specs/memory.md) | What the app delivers to a session as memory: home, project and user scopes, typed facts and the built index, the write rules, maintenance warnings for assistants, and the shared and provider memory settings. Agreed 2026-10-21. |
 | [`account-auto-switch.md`](specs/account-auto-switch.md) | Switching a provider's selected account within a per-account pool when usage limits approach or refuse a turn, and continuing threads a usage limit stopped. Implemented 2026-11-13. |
 | [`plan-mode.md`](specs/plan-mode.md) | Plan mode as AO's own intent-to-merge-ready protocol: provider plan modes removed, per-thread plan files, the plan pane with anchored comments, project contract and personal settings, `PostCompact` re-injection. Signed off 2026-09-27; not implemented. |
+| [`thread-sessions.md`](specs/thread-sessions.md) | Sessions in sequence: a switch ends a thread's live session and starts the next on another provider or model, keeping the thread's queue, wakes and requests; the opening block and its limits. |
 | [`codex-app-server-sharing.md`](specs/codex-app-server-sharing.md) | Many Codex threads on one app-server: the provider connection/session split, pool key and drain, End Session, crash, identity, and the resumed-thread developer-instructions fix. Design, not scheduled. |
 
 ## References

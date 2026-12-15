@@ -1597,7 +1597,7 @@ func (a *App) codexResendAfterInterrupt(
 		ClientUserMessageID: resendClientID,
 	}
 
-	turnIndex, err := a.nextSendTurnIndex(threadID)
+	turnIndex, _, err := a.nextSendTurnIndex(threadID)
 	if err != nil {
 		log.Printf("app: interrupt re-send: resolve turn index for %s: %v", threadID, err)
 		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
@@ -1796,6 +1796,10 @@ const (
 	dropQueue teardownQueue = iota
 	// restoreQueue hands them back to the composer.
 	restoreQueue
+	// keepQueue leaves the queued messages queued, durable rows and memory,
+	// for the thread's next session: a session switch, which requires that
+	// no message is sent and unconfirmed (startNextThreadSession).
+	keepQueue
 )
 
 // errBackgroundNotRetired marks a teardown whose provider closed but whose
@@ -2013,6 +2017,8 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 	var requests teardownRequests
 	var restore flushRestore
 	switch queue {
+	case keepQueue:
+		// Nothing is unconfirmed, and the queue is the next session's.
 	case restoreQueue:
 		// The restore settles what the app wrote as a session end does
 		// (agentPartsNotTakenIn): answers and completions back to their
@@ -2028,7 +2034,11 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		held = append(held, a.unconfirmedOwnedMessages(threadID, held)...)
 		a.dropUnconfirmedSends(threadID, dispatched, requests)
 	}
-	a.triageRouter().CleanupThread(threadID)
+	if queue == keepQueue {
+		a.triageRouter().EndSession(threadID)
+	} else {
+		a.triageRouter().CleanupThread(threadID)
+	}
 	if len(restore.requeueFailed.untransferred) > 0 {
 		// Cleanup wiped undeliveredSends; re-add doubly-failed direct sends so
 		// they remain owned solely by undeliveredSends for retry or shutdown.

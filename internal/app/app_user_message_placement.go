@@ -39,6 +39,10 @@ type userMessagePlacement struct {
 	// joinsActiveTurn is a flush delivered while a turn runs: Codex steers it
 	// into that turn and Claude takes it in at its next model call.
 	joinsActiveTurn bool
+	// liveFirstTurn is the live session's first turn, read with the next
+	// turn's index; 0 for a thread that never switched, and for a placement
+	// that joins the active turn, which opens no turn of the session.
+	liveFirstTurn int
 }
 
 // errThreadWorking refuses a send admitted only at rest.
@@ -79,11 +83,11 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 	if intent == messageFlush && found && provider.CapabilitiesForProvider(thread.Provider).SteersActiveTurn {
 		return userMessagePlacement{displayTurn: active.TurnIndex, responseTurn: active.TurnIndex, persistence: messageDeferUntilEcho, joinsActiveTurn: true}, nil
 	}
-	next, err := a.nextSendTurnIndex(thread.ID)
+	next, liveFirst, err := a.nextSendTurnIndex(thread.ID)
 	if err != nil {
 		return userMessagePlacement{}, err
 	}
-	placement := userMessagePlacement{displayTurn: next, responseTurn: next}
+	placement := userMessagePlacement{displayTurn: next, responseTurn: next, liveFirstTurn: liveFirst}
 	if intent == messageFlush || intent == messageFlushFallback {
 		placement.persistence = messageDeferUntilEcho
 		if intent == messageFlush && found {
@@ -122,17 +126,19 @@ func (a *App) userMessageAwaitingStart(threadID string) (bool, error) {
 	return !found || turn.CompletedAt == nil, nil
 }
 
-func (a *App) nextSendTurnIndex(threadID string) (int, error) {
-	next, err := a.store.NextTurnIndex(threadID)
+// nextSendTurnIndex is the turn a send that opens one takes, and the live
+// session's first turn, which the same read finds (sessionOpeningBlock).
+func (a *App) nextSendTurnIndex(threadID string) (next, liveFirst int, err error) {
+	next, liveFirst, err = a.store.NextTurn(threadID)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if a.triageRouter() != nil {
 		if pending, ok := a.triageRouter().MaxPendingSendTurnIndex(threadID); ok && pending >= next {
 			next = pending + 1
 		}
 	}
-	return next, nil
+	return next, liveFirst, nil
 }
 
 // Client identities do not encode placement: a turn/steer → turn/start race
