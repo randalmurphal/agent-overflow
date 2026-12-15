@@ -41,8 +41,10 @@ type Service struct {
 
 	// costWork joins the cost readers; Close stops it under costMu, where
 	// NoteThreadCost admits them.
-	costWork     workgroup.Group
-	costMu       sync.Mutex
+	costWork workgroup.Group
+	costMu   sync.Mutex
+	// costInflight is each thread's cost read slot; New makes it, so the
+	// first cost operation can be a switch's settle.
 	costInflight map[string]*threadCostRead
 }
 
@@ -53,11 +55,18 @@ type threadCostRead struct {
 	dirty  bool
 	token  string
 	epoch  uint64
+	// done closes when the slot is released (releaseThreadCostReadLocked):
+	// no read of it writes after that.
+	done chan struct{}
+	// settling marks the slot a session switch holds (SettleThreadCost):
+	// no read loop runs on it, and a settle that lands meanwhile only marks
+	// it dirty.
+	settling bool
 }
 
 // New constructs a Codex provider-thread service.
 func New(deps Deps) *Service {
-	return &Service{deps: deps, store: deps.Store}
+	return &Service{deps: deps, store: deps.Store, costInflight: make(map[string]*threadCostRead)}
 }
 
 func (a *Service) lifeCtx() context.Context {

@@ -3,6 +3,7 @@ package codexthread
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -50,7 +51,11 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 		delays := [...]time.Duration{15 * time.Second, 60 * time.Second, 120 * time.Second}
 		retry := 0
 		for {
-			retryable := a.readThreadCost(ctx, threadID, token, epoch)
+			err := a.readThreadCost(ctx, threadID, token, epoch)
+			if err != nil && !errors.Is(err, errCostSessionGone) && ctx.Err() == nil {
+				log.Printf("codex thread cost: %v", err)
+			}
+			retryable := err != nil && !errors.Is(err, errCostSessionGone) && ctx.Err() == nil
 			if retryable && retry < len(delays) {
 				next, nextEpoch, again, newTurn := a.waitThreadCostRead(ctx, threadID, epoch, delays[retry])
 				if !again {
@@ -78,9 +83,6 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 // re-read for you"; the returned epoch is the fence the winning read must
 // still hold when it comes back. The caller holds costMu.
 func (a *Service) claimThreadCostReadLocked(threadID, sessionToken string) (uint64, bool) {
-	if a.costInflight == nil {
-		a.costInflight = make(map[string]*threadCostRead)
-	}
 	if slot, busy := a.costInflight[threadID]; busy {
 		slot.dirty = true
 		// The LATEST settle owns the re-read, so it also owns the token.
@@ -97,7 +99,7 @@ func (a *Service) claimThreadCostReadLocked(threadID, sessionToken string) (uint
 		}
 		return 0, false
 	}
-	a.costInflight[threadID] = &threadCostRead{token: sessionToken, wake: make(chan struct{}, 1)}
+	a.costInflight[threadID] = &threadCostRead{token: sessionToken, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	return 0, true
 }
 
@@ -118,7 +120,7 @@ func (a *Service) nextThreadCostRead(threadID string) (string, uint64, bool) {
 		return "", 0, false
 	}
 	if !slot.dirty {
-		delete(a.costInflight, threadID)
+		a.releaseThreadCostReadLocked(threadID, slot)
 		return "", 0, false
 	}
 	slot.dirty = false
@@ -157,7 +159,7 @@ func (a *Service) waitThreadCostRead(ctx context.Context, threadID string, epoch
 		return "", 0, false, false
 	}
 	if ctx.Err() != nil || (!slot.dirty && slot.epoch != epoch) {
-		delete(a.costInflight, threadID)
+		a.releaseThreadCostReadLocked(threadID, slot)
 		return "", 0, false, false
 	}
 	newTurn := slot.dirty
@@ -167,6 +169,78 @@ func (a *Service) waitThreadCostRead(ctx context.Context, threadID string, epoch
 	default:
 	}
 	return slot.token, slot.epoch, true, newTurn
+}
+
+// releaseThreadCostReadLocked frees threadID's read slot and says so to a
+// switch waiting on it (SettleThreadCost). The caller holds costMu.
+func (a *Service) releaseThreadCostReadLocked(threadID string, slot *threadCostRead) {
+	delete(a.costInflight, threadID)
+	close(slot.done)
+}
+
+// SettleThreadCost takes the final cost read of threadID's live Codex
+// session, sessionToken, before a session switch closes it. A read loop
+// already out is fenced (its epoch moves, so nothing it read writes) and
+// cancelled, and the switch waits for its slot to be released. Then one
+// read runs against the live session and stores its answer, and the slot
+// stays the switch's: a turn settling meanwhile marks it dirty and starts
+// no loop. release frees it once the switch has committed or failed, so no
+// read for the closed session writes after the move. A read or write that
+// fails, a cancelled one, or no session under sessionToken releases the
+// slot and returns the error, so the switch refuses; a state answer (no
+// figure to read) is no error. The figure is what the backend reports at
+// the switch: billing that lags the session's last turn is not re-read
+// once its process is closed.
+func (a *Service) SettleThreadCost(ctx context.Context, threadID, sessionToken string) (release func(), err error) {
+	if a.store == nil || threadID == "" {
+		return func() {}, nil
+	}
+	for {
+		a.costMu.Lock()
+		slot, busy := a.costInflight[threadID]
+		if !busy {
+			break
+		}
+		if slot.settling {
+			a.costMu.Unlock()
+			return nil, fmt.Errorf("codex thread cost: %s: another switch holds the read", threadID)
+		}
+		slot.epoch++
+		if slot.cancel != nil {
+			slot.cancel()
+		}
+		done := slot.done
+		a.costMu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	leave, admitted := a.costWork.Enter()
+	if !admitted {
+		a.costMu.Unlock()
+		return nil, a.shutdownError()
+	}
+	readCtx, cancel := context.WithCancel(ctx)
+	slot := &threadCostRead{cancel: cancel, token: sessionToken, wake: make(chan struct{}, 1), done: make(chan struct{}), settling: true}
+	a.costInflight[threadID] = slot
+	a.costMu.Unlock()
+	readErr := a.readThreadCost(readCtx, threadID, sessionToken, slot.epoch)
+	cancel()
+	leave()
+	release = func() {
+		a.costMu.Lock()
+		defer a.costMu.Unlock()
+		if a.costInflight[threadID] == slot {
+			a.releaseThreadCostReadLocked(threadID, slot)
+		}
+	}
+	if readErr != nil {
+		release()
+		return nil, readErr
+	}
+	return release, nil
 }
 
 // threadCostReadIsCurrentLocked reports whether a read that started at epoch
@@ -262,17 +336,25 @@ func (a *Service) ForgetThreadCost(threadID string) {
 	}
 }
 
-// readCodexThreadCost performs one read and persists the result. Blocking;
-// callers run it on their own goroutine.
-func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken string, epoch uint64) bool {
+// errCostSessionGone is a cost read with no session to ride: the session
+// died, was replaced, or was never Codex.
+var errCostSessionGone = errors.New("no live Codex session to read the cost from")
+
+// readThreadCost performs one read and persists the result. Blocking;
+// callers run it on their own goroutine. It returns nil when the read
+// stored a figure or ended on a state answer (no figure to read, or a
+// fence the read no longer holds), errCostSessionGone when no session
+// matches sessionToken, the parent's error when it was cancelled, and the
+// failure of the read or of its write otherwise. The background loop
+// retries a failure; a switch's settle refuses on any error.
+func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken string, epoch uint64) error {
 	sess, ok := a.session(threadID)
 	if !ok || sess.Session == nil || (sessionToken != "" && sess.Token != sessionToken) {
-		// The session died, was replaced, or was never Codex. There is no
-		// live connection to ride and this is deliberately not worth an
-		// ephemeral app-server: the estimate is a nicety, and spawning a
-		// process per settled turn is exactly the traffic the account-usage
-		// cache exists to avoid.
-		return false
+		// There is no live connection to ride and this is deliberately not
+		// worth an ephemeral app-server: the estimate is a nicety, and
+		// spawning a process per settled turn is exactly the traffic the
+		// account-usage cache exists to avoid.
+		return fmt.Errorf("read for %s: %w", threadID, errCostSessionGone)
 	}
 
 	// a.lifeCtx() rather than Background: the read can sit for the full
@@ -288,18 +370,23 @@ func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken 
 			// billing route, or credits-only pricing. The rate-table estimate
 			// stays. Not logged at all — on a pre-0.148 codex this would be
 			// one line per settled turn forever.
-			return false
+			return nil
 		}
 		if parent.Err() != nil {
-			return false
+			return parent.Err()
 		}
-		log.Printf("codex thread cost: read for %s: %v", threadID, err)
-		return true
+		return fmt.Errorf("read for %s: %w", threadID, err)
 	}
 
 	current, alive := a.session(threadID)
-	if !alive || current.Token != sess.Token || current.Session != sess.Session || ctx.Err() != nil {
-		return false
+	if !alive || current.Token != sess.Token || current.Session != sess.Session {
+		return fmt.Errorf("read for %s: %w", threadID, errCostSessionGone)
+	}
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("read for %s: %w", threadID, ctx.Err())
 	}
 
 	usdMicros := int64(0)
@@ -322,7 +409,7 @@ func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken 
 	sessionRef := usage.ThreadID
 	if sessionRef == "" {
 		log.Printf("codex thread cost: read for %s carried no thread id; keeping the rate-table estimate", threadID)
-		return false
+		return nil
 	}
 	// The fence check and the write are one critical section (see
 	// persistCodexThreadCostIfCurrent). A rollback that repointed (or cleared)
@@ -339,11 +426,10 @@ func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken 
 		UpdatedAt:     time.Now().UnixMilli(),
 	})
 	if err != nil {
-		log.Printf("codex thread cost: persist for %s: %v", threadID, err)
-		return true
+		return fmt.Errorf("persist for %s: %w", threadID, err)
 	}
 	if !stored {
-		return false
+		return nil
 	}
 	// The composer's usage chip re-queries on this thread's usage-refresh
 	// version, which the turn-complete emission already bumped — but that
@@ -351,7 +437,7 @@ func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken 
 	// rate-table figure until the next turn. This second, narrower nudge is
 	// what makes the provider figure appear on the turn it describes.
 	a.emit(UsageThreadCostChannel.With(UsageThreadCostEvent{ThreadID: threadID}))
-	return true
+	return nil
 }
 
 // UsageThreadCostEvent announces an updated provider-reported thread cost

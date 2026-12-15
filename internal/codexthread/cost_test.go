@@ -3,12 +3,15 @@ package codexthread
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/providerpath"
@@ -105,8 +108,8 @@ func (a *Service) forgetCodexThreadCost(threadID string) {
 	a.ForgetThreadCost(threadID)
 }
 
-func (a *Service) readCodexThreadCost(threadID, sessionToken string, epoch uint64) {
-	a.readThreadCost(a.lifeCtx(), threadID, sessionToken, epoch)
+func (a *Service) readCodexThreadCost(threadID, sessionToken string, epoch uint64) error {
+	return a.readThreadCost(a.lifeCtx(), threadID, sessionToken, epoch)
 }
 
 func (a *Service) overlayProviderThreadCost(query store.UsageQuery, buckets []store.UsageBucket) []store.UsageBucket {
@@ -296,7 +299,9 @@ func TestCodexThreadCostReadRefusesAReplacedSession(t *testing.T) {
 	// attempted.
 	app.sessions[id] = LiveSession{Token: "token-new"}
 
-	app.readCodexThreadCost(id, "token-old", 0)
+	if err := app.readCodexThreadCost(id, "token-old", 0); !errors.Is(err, errCostSessionGone) {
+		t.Fatalf("a read against a replaced session = %v, want errCostSessionGone", err)
+	}
 
 	if _, found, err := app.store.GetProviderThreadCost(id); err != nil {
 		t.Fatalf("GetProviderThreadCost() error = %v", err)
@@ -904,5 +909,123 @@ func TestProviderCostKeepsTheClosedSessionsSpend(t *testing.T) {
 	b = h.OverlayProviderThreadCost(store.UsageQuery{ThreadID: thread.ID, Provider: "codex"}, []store.UsageBucket{{OutputTokens: 1, CostUSD: 10}})
 	if len(b) != 1 || b[0].CostUSD != 2.5 || b[0].UnpricedRows != 0 {
 		t.Fatalf("Codex overlay = %+v, want the provider figure alone", b)
+	}
+}
+
+// settleTestSession is a live Codex session under token whose usage read
+// is a state answer: the test session reports no app-server version.
+func settleTestSession() LiveSession {
+	return LiveSession{Token: "token", Session: codex.NewProbeOnlyTestSession(nil)}
+}
+
+// A switch's settle can be the first cost operation a service sees.
+func TestSettleThreadCostOnAFreshService(t *testing.T) {
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) { return settleTestSession(), true },
+	})
+	// Closed in line, not in a cleanup: a panic under costMu would leave
+	// a cleanup's Close waiting on it.
+	release, err := a.SettleThreadCost(context.Background(), "t", "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	a.Close()
+}
+
+// A switch's settle reports its outcome: with no session to read from, it
+// returns the error and keeps no slot.
+func TestSettleThreadCostReportsAFailedRead(t *testing.T) {
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) { return LiveSession{}, false },
+	})
+	release, err := a.SettleThreadCost(context.Background(), "t", "token")
+	if !errors.Is(err, errCostSessionGone) || release != nil {
+		t.Fatalf("settle with no session = %v (release %v), want errCostSessionGone", err, release != nil)
+	}
+	a.costMu.Lock()
+	left := len(a.costInflight)
+	a.costMu.Unlock()
+	if left != 0 {
+		t.Fatalf("a failed settle kept %d slots", left)
+	}
+	a.Close()
+}
+
+// A switch's final cost read waits for the read loop already out to end:
+// the loop is fenced and cancelled, and SettleThreadCost returns only once
+// its slot is released, so nothing that loop read writes after the switch.
+// The slot then stays the switch's until release: a turn that settles
+// meanwhile starts no loop.
+func TestSettleThreadCostWaitsForTheReadOut(t *testing.T) {
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var lookups atomic.Int32
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) {
+			if lookups.Add(1) == 1 {
+				close(entered)
+				<-gate
+			}
+			return settleTestSession(), true
+		},
+	})
+	t.Cleanup(a.Close)
+	// A failure before the gate opens must not leave Close waiting on the
+	// loop the gate holds.
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate)
+	a.NoteThreadCost("t", "token")
+	<-entered
+
+	type settled struct {
+		release func()
+		err     error
+	}
+	result := make(chan settled, 1)
+	go func() {
+		release, err := a.SettleThreadCost(context.Background(), "t", "token")
+		result <- settled{release, err}
+	}()
+	waitfor.Until(t, "the switch to fence the read out", func() bool {
+		a.costMu.Lock()
+		defer a.costMu.Unlock()
+		slot := a.costInflight["t"]
+		return slot != nil && !slot.settling && slot.epoch == 1
+	})
+	select {
+	case <-result:
+		t.Fatal("the switch read the cost while the previous read was still out")
+	default:
+	}
+	openGate()
+	got := <-result
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if n := lookups.Load(); n != 2 {
+		t.Fatalf("session lookups = %d, want the loop's and the switch's own read", n)
+	}
+
+	a.NoteThreadCost("t", "token")
+	a.costMu.Lock()
+	slot := a.costInflight["t"]
+	held := slot != nil && slot.settling && slot.dirty
+	a.costMu.Unlock()
+	if !held || a.costWork.Members() != 0 {
+		t.Fatalf("a settle during the switch: slot %+v, %d readers; want the switch's slot, dirty, no reader", slot, a.costWork.Members())
+	}
+	got.release()
+	a.costMu.Lock()
+	left := len(a.costInflight)
+	a.costMu.Unlock()
+	if left != 0 {
+		t.Fatalf("release left %d slots", left)
 	}
 }
