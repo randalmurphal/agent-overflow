@@ -130,6 +130,10 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/provider/home.go", "UserHome.DedicatedHomeOf", homeKindNewHome}:   {1, "a dedicated account's home inside its provider's main home"},
 	{"internal/provideraccounts/dedicated.go", "Credentials.dedicatedUserHome", homeKindNewHome}: {1, "the one place a dedicated account's home is resolved, " +
 		"under the user's home the account credentials run against"},
+	{"internal/provider/claude/login.go", "StartLogin", homeKindNewHome}: {1, "a sign-in runs in the temporary home its caller made for it, " +
+		"never a thread's"},
+	{"internal/provideraccountapp/accounts.go", "Manager.probeProviderAccountAtHome", homeKindNewHome}: {1, "the probe of a sign-in's temporary home, " +
+		"never a thread's"},
 
 	{"internal/provider/home.go", "UserHome.Home", homeKindDirLiteral}:                              {3, "the canonical layout: every provider's main home under the user's home"},
 	{"internal/provider/home.go", "DedicatedHome", homeKindDirLiteral}:                              {1, "Claude's .claude.json inside a dedicated configuration directory"},

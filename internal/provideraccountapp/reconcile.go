@@ -266,7 +266,7 @@ func (m *Manager) canonicalProviderAccountProbe(
 	return func(ctx context.Context) (provider.AccountInfo, error) {
 		switch providerName {
 		case string(provider.Claude):
-			return claude.ProbeAccount(ctx, m.claudeProbeConfig(binary, nil))
+			return claude.ProbeAccount(ctx, m.claudeProbeConfig(binary))
 		case string(provider.Codex):
 			return codex.ProbeIdentity(ctx, m.codexProbeConfig(binary, nil))
 		case string(provider.Agy):

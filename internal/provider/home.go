@@ -98,8 +98,10 @@ func (u UserHome) DedicatedHomeDir(kind ProviderKind, accountID string) (string,
 // accessors for another provider refuse (ErrNotInHome), so no caller can
 // derive a path the provider would not use.
 //
-// A Home does not choose the home a spawned process runs under. The process
-// inherits that from its environment (HOME), and nothing here sets it.
+// A Home does not choose the HOME a spawned process runs under: the process
+// inherits that from its environment. What a Home does decide is whether a
+// Claude launch in it names its configuration directory
+// (ClaudeLaunchConfigDir), the one fact a launch's environment takes from it.
 //
 // The zero value names no home, and every API that takes a Home refuses it
 // (ErrNoHome).
@@ -112,6 +114,9 @@ type Home struct {
 	claudeDir  string
 	claudeJSON string
 	codexDir   string
+	// claudeDirNamed reports that a Claude launch in the home names
+	// claudeDir as CLAUDE_CONFIG_DIR: a home DedicatedHome made.
+	claudeDirNamed bool
 }
 
 // ErrNoHome is the refusal of an operation that was given no provider home.
@@ -143,7 +148,7 @@ func DedicatedHome(kind ProviderKind, configDir string) (Home, error) {
 	dir := filepath.Clean(configDir)
 	switch kind {
 	case Claude:
-		return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json")}, nil
+		return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json"), claudeDirNamed: true}, nil
 	case Codex:
 		return Home{root: dir, codexDir: dir}, nil
 	case ClaudeTUI, Agy:
@@ -171,6 +176,20 @@ func (h Home) String() string { return h.root }
 // canonical home.
 func (h Home) ClaudeConfigDir() (string, error) {
 	return h.path(h.claudeDir, Claude)
+}
+
+// ClaudeLaunchConfigDir is the CLAUDE_CONFIG_DIR a Claude launch in h sets:
+// the configuration directory of a home DedicatedHome made, with named
+// true. The canonical home names none: Claude takes the variable's presence,
+// whatever its value, as a home other than the default, which on macOS
+// names another Keychain item, so a launch there must leave it unset. A
+// home with no Claude directory refuses (ErrNotInHome).
+func (h Home) ClaudeLaunchConfigDir() (dir string, named bool, err error) {
+	dir, err = h.ClaudeConfigDir()
+	if err != nil || !h.claudeDirNamed {
+		return "", false, err
+	}
+	return dir, true, nil
 }
 
 // ClaudeConfigJSON is Claude's `.claude.json`: `~/.claude.json` in the

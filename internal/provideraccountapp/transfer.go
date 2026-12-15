@@ -24,7 +24,7 @@ func (m *Manager) CheckClaudeTransferAccount(ctx context.Context, binary string)
 		stop := context.AfterFunc(ctx, cancel)
 		defer stop()
 		defer cancel()
-		return claude.ProbeAccount(probeCtx, m.ClaudeProbeConfig(binary, nil))
+		return claude.ProbeAccount(probeCtx, m.claudeProbeConfig(binary))
 	}})
 	return err
 }

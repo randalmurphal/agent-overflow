@@ -31,15 +31,17 @@ import (
 // although a run without credentials was seen to exit before the sweep
 // (claude-wire.md, "Transcript cleanup"). `--no-session-persistence` does
 // not stop the sweep. NoSweepRetention is for `claude mcp list`, which never
-// starts it, and IsolatedHomeRetention for a sign-in, which runs in its own
-// empty home. `--version` never starts it either and is the one launch
-// outside NewCommandLine: provider.DetectProvider runs it for both providers
-// and cannot import this package.
+// starts it, and HomeRetention for a launch in a provider home it is given:
+// a sign-in, in its own empty home, and an account probe of that home.
+// `--version` never starts it either and is the one launch outside
+// NewCommandLine: provider.DetectProvider runs it for both providers and
+// cannot import this package.
 //
 // Every command line clears configHomeClears, so the config home a launch
 // sweeps is `.claude` under the HOME it runs with, and the caller passes
-// that home to ReadCleanupPeriod. A probe pinned to an isolated home sets
-// CLAUDE_CONFIG_DIR again through its environment; that home holds no
+// that home to ReadCleanupPeriod. A HomeRetention launch in a home that
+// names its configuration directory sets CLAUDE_CONFIG_DIR again
+// (provider.Home.ClaudeLaunchConfigDir); a sign-in's home holds no
 // transcripts.
 //
 // The value travels in the `--settings` block, whose flagSettings source

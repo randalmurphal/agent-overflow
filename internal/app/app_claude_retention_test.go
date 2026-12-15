@@ -328,7 +328,8 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 		}
 	}
 	// A probe runs in the home directory, not in a workspace.
-	if got := app.ensureProviderAccountManager().ClaudeProbeConfig(binary, nil).Retention.CleanupPeriodDays(); got != 90 {
+	if _, cfg := app.ensureProviderAccountManager().ClaudeAccountProbe(binary, ""); cfg.Retention.CleanupPeriodDays() != 90 {
+		got := cfg.Retention.CleanupPeriodDays()
 		t.Errorf("account probe carries cleanupPeriodDays %d, want 90", got)
 	}
 }

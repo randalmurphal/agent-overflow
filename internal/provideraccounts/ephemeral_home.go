@@ -88,9 +88,20 @@ func (c *Credentials) newEphemeralHome(
 	if err != nil {
 		return nil, err
 	}
-	path, err := os.MkdirTemp("", ephemeralHomePrefix(providerName))
+	created, err := os.MkdirTemp("", ephemeralHomePrefix(providerName))
 	if err != nil {
 		return nil, fmt.Errorf("provideraccounts: create temporary %s home: %w", providerName, err)
+	}
+	// MkdirTemp keeps TMPDIR's spelling. The home gets one clean absolute
+	// spelling here, which the registry, both CLI launches, the capture and
+	// the cleanup all carry: Claude names a home's macOS Keychain item by a
+	// hash of the exact spelling its launch was given.
+	path, err := filepath.Abs(created)
+	if err != nil {
+		if removeErr := os.Remove(created); removeErr != nil {
+			err = errors.Join(err, removeErr)
+		}
+		return nil, fmt.Errorf("provideraccounts: spell temporary %s home: %w", providerName, err)
 	}
 	from := ephemeralProvenance{AccountID: owner.AccountID}
 	if credential != nil {

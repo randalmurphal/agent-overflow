@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/provider"
 )
 
 func TestClaudeKeychainIdentityMatchesConfigScopedNativeService(t *testing.T) {
@@ -104,6 +106,45 @@ func TestEphemeralHomeSeedsOnlySavedCredentialAndCleansUp(t *testing.T) {
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("temporary home error after cleanup = %v, want not exist", err)
 	}
+}
+
+// A temporary home under a TMPDIR whose spelling is not clean is spelled one
+// way for the launch that names it and for the capture that reads its
+// Keychain item.
+func TestATemporaryHomeHasOneSpelling(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir()+"/./")
+	credentials, err := NewCredentials(t.TempDir(), Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := credentials.NewEphemeralHome("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := home.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	launch, err := provider.DedicatedHome(provider.Claude, home.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, named, err := launch.ClaudeLaunchConfigDir()
+	if err != nil || !named {
+		t.Fatalf("launch pin = %q, %v, %v; want a named directory", pin, named, err)
+	}
+	if pin != home.Path {
+		t.Fatalf("launch pin %q, capture path %q: one home spelled two ways", pin, home.Path)
+	}
+	if launched, captured := keychainService(pin), keychainService(home.Path); launched != captured {
+		t.Fatalf("Keychain item %s at the launch, %s at the capture", launched, captured)
+	}
+}
+
+func keychainService(configHome string) string {
+	service, _ := claudeKeychainIdentity(configHome, false)
+	return service
 }
 
 func TestReadEphemeralCredentialCapturesProviderLogin(t *testing.T) {

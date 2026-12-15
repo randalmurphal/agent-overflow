@@ -152,3 +152,35 @@ func TestDedicatedHomeOfLivesInTheProvidersMainHome(t *testing.T) {
 		}
 	}
 }
+
+// A Claude launch names its configuration directory only in a home
+// DedicatedHome made: the canonical home names none, so a launch there
+// leaves CLAUDE_CONFIG_DIR unset, and a home with no Claude directory, or no
+// home, refuses.
+func TestOnlyAClaudeConfigHomeNamesItsDirectory(t *testing.T) {
+	t.Parallel()
+	canonical, err := CanonicalHome("/home/someone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, named, err := canonical.ClaudeLaunchConfigDir(); err != nil || named || dir != "" {
+		t.Errorf("canonical home names %q, %v, %v; want none", dir, named, err)
+	}
+	claude, err := DedicatedHome(Claude, "/home/someone/.claude/agent-overflow-homes/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, named, err := claude.ClaudeLaunchConfigDir(); err != nil || !named || dir != "/home/someone/.claude/agent-overflow-homes/a" {
+		t.Errorf("Claude config home names %q, %v, %v; want its directory", dir, named, err)
+	}
+	codex, err := DedicatedHome(Codex, "/home/someone/.codex/agent-overflow-homes/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, named, err := codex.ClaudeLaunchConfigDir(); !errors.Is(err, ErrNotInHome) || named {
+		t.Errorf("Codex home = %v, %v; want ErrNotInHome", named, err)
+	}
+	if _, named, err := (Home{}).ClaudeLaunchConfigDir(); !errors.Is(err, ErrNoHome) || named {
+		t.Errorf("zero home = %v, %v; want ErrNoHome", named, err)
+	}
+}

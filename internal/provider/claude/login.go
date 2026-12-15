@@ -140,7 +140,11 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 	// directory, so a kill mid-exchange abandons a brand-new grant. It cannot
 	// brick a saved account the way killing an account PROBE can, which is
 	// what GracefulCancel exists for.
-	line, err := NewCommandLine(IsolatedHomeRetention(cfg.ConfigDir), "", loginArgs()...)
+	home, err := provider.DedicatedHome(provider.Claude, cfg.ConfigDir)
+	if err != nil {
+		return nil, fmt.Errorf("claude: sign-in home: %w", err)
+	}
+	line, err := NewCommandLine(HomeRetention(home, 0), "", loginArgs()...)
 	if err != nil {
 		return nil, err
 	}

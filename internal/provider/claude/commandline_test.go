@@ -38,8 +38,15 @@ func TestNewCommandLineRefusesAnUnansweredRetention(t *testing.T) {
 	if _, err := NewCommandLine(Retention{}, "", "doctor"); !errors.Is(err, errNoRetention) {
 		t.Fatalf("NewCommandLine(zero) error = %v, want errNoRetention", err)
 	}
-	if _, err := NewCommandLine(IsolatedHomeRetention(" "), ""); err == nil {
-		t.Fatal("an isolated home with no directory built a command line")
+	if _, err := NewCommandLine(HomeRetention(provider.Home{}, 0), ""); !errors.Is(err, provider.ErrNoHome) {
+		t.Fatalf("a launch in no home = %v, want ErrNoHome", err)
+	}
+	codexHome, err := provider.DedicatedHome(provider.Codex, "/tmp/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCommandLine(HomeRetention(codexHome, 0), ""); !errors.Is(err, provider.ErrNotInHome) {
+		t.Fatalf("a launch in a home with no Claude directory = %v, want ErrNotInHome", err)
 	}
 }
 
@@ -69,7 +76,8 @@ func TestNewCommandLinePutsTheSettingsBlockFirst(t *testing.T) {
 		{"own keys alone", UserHomeRetention(0), `{"fastMode":true}`, []string{"--settings", `{"fastMode":true}`, "doctor"}},
 		{"an empty object sends none", UserHomeRetention(0), `{}`, []string{"doctor"}},
 		{"no sweep carries none", NoSweepRetention(), "", []string{"doctor"}},
-		{"an isolated home carries none", IsolatedHomeRetention("/tmp/x"), "", []string{"doctor"}},
+		{"a sign-in's home carries none", HomeRetention(namedHome("/tmp/x"), 0), "", []string{"doctor"}},
+		{"a home carries its period", HomeRetention(namedHome("/tmp/x"), 90), "", []string{"--settings", `{"cleanupPeriodDays":90}`, "doctor"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			line, err := NewCommandLine(tc.retention, tc.settings, "doctor")
@@ -94,7 +102,9 @@ func TestNewCommandLineRefusesASettingsBlockItDoesNotOwn(t *testing.T) {
 }
 
 // Every launch clears the config-home, cross-session and task-list
-// variables; an isolated home pins its directory over the cleared one.
+// variables; a launch in a home that names its configuration directory pins
+// that directory over the cleared one, and a launch in the canonical home
+// pins nothing.
 func TestNewCommandLineEnvironment(t *testing.T) {
 	want := []provider.ReservedEnv{
 		provider.ClaudeConfigDirEnv,
@@ -104,7 +114,11 @@ func TestNewCommandLineEnvironment(t *testing.T) {
 		provider.ClaudeTaskListIDEnv,
 	}
 	custom := map[string]string{"A": "1"}
-	for _, retention := range []Retention{UserHomeRetention(90), NoSweepRetention(), IsolatedHomeRetention("/tmp/x")} {
+	canonical, err := provider.CanonicalHome("/home/someone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retention := range []Retention{UserHomeRetention(90), NoSweepRetention(), HomeRetention(namedHome("/tmp/x"), 0), HomeRetention(canonical, 90)} {
 		line, err := NewCommandLine(retention, "")
 		if err != nil {
 			t.Fatal(err)
@@ -117,11 +131,24 @@ func TestNewCommandLineEnvironment(t *testing.T) {
 	if got := user.Env(provider.EnvInput{}); got.Pins != nil {
 		t.Errorf("user-home Env pins %v, want none", got.Pins)
 	}
-	isolated, _ := NewCommandLine(IsolatedHomeRetention("/tmp/x"), "")
-	if got := isolated.Env(provider.EnvInput{}); len(got.Pins) != 1 || got.Pins[provider.ClaudeConfigDirEnv] != "/tmp/x" {
-		t.Errorf("isolated Env pins %v, want CLAUDE_CONFIG_DIR=/tmp/x", got.Pins)
+	inCanonical, _ := NewCommandLine(HomeRetention(canonical, 90), "")
+	if got := inCanonical.Env(provider.EnvInput{}); got.Pins != nil {
+		t.Errorf("canonical-home Env pins %v, want none", got.Pins)
 	}
-	if strings.Contains(strings.Join(isolated.Args(), " "), "--settings") {
-		t.Error("an isolated home sent a settings block")
+	named, _ := NewCommandLine(HomeRetention(namedHome("/tmp/x"), 0), "")
+	if got := named.Env(provider.EnvInput{}); len(got.Pins) != 1 || got.Pins[provider.ClaudeConfigDirEnv] != "/tmp/x" {
+		t.Errorf("named-home Env pins %v, want CLAUDE_CONFIG_DIR=/tmp/x", got.Pins)
 	}
+	if strings.Contains(strings.Join(named.Args(), " "), "--settings") {
+		t.Error("a sign-in's home sent a settings block")
+	}
+}
+
+// namedHome is the Claude home whose configuration directory is dir.
+func namedHome(dir string) provider.Home {
+	home, err := provider.DedicatedHome(provider.Claude, dir)
+	if err != nil {
+		panic(err)
+	}
+	return home
 }
