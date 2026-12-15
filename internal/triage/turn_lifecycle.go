@@ -2512,7 +2512,7 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 		pendingUsage, hasPendingUsage = r.takeUsageEmitPendingLocked(threadID)
 		pendingProgress, hasPendingProgress = takeUsagePending(st.usageProgressThrottle)
 	}
-	delete(r.threads, threadID)
+	r.dropThreadStateLocked(threadID, false)
 	r.noteSendsPendingLocked(threadID)
 	if hadEffectiveModel {
 		// The revision counter lives on the identity, so it is still
