@@ -221,13 +221,6 @@ type threadState struct {
 	// Lifecycle: user-send-time carry-over; swept at cleanup as a safety
 	// net. See pending_send.go.
 	pendingSends []pendingSend
-	// undeliveredSends holds sends the provider retired without running
-	// (command_lifecycle terminal with no `started`), in retirement order,
-	// until the app returns them to the composer. Bounded by pendingSends,
-	// which feeds it. Lifecycle: drained by DrainUndeliveredSends (after a
-	// cancel, or when a replacement session starts) or the session-end
-	// DrainUnconfirmedFlushItems, which a Stop's drop runs too.
-	undeliveredSends []UnconfirmedFlushItem
 	// recentFlushDigests is the ordered ledger of this thread's flush sends
 	// whose boundary is unresolved and the content-block fingerprints they
 	// put on the wire. It outlives the pendingSends entry because the
@@ -348,9 +341,20 @@ type threadOwned struct {
 	// boundaries by design, so NOT swept by clearOpenTurn, only at
 	// session teardown. See flush_queue.go.
 	queuedFlushItems []QueuedFlushItem
+	// undeliveredSends holds sends the provider retired without running
+	// (command_lifecycle terminal with no `started`), in retirement order,
+	// until the app returns them to the composer. Bounded by pendingSends,
+	// which feeds it. They are the thread's: a session's end that keeps
+	// the thread's part (EndSession) keeps them for the restore that waits
+	// on the thread. Lifecycle: drained by DrainUndeliveredSends (after a
+	// cancel, or when a replacement session starts) or the session-end
+	// DrainUnconfirmedFlushItems, which a Stop's drop runs too.
+	undeliveredSends []UnconfirmedFlushItem
 }
 
-func (o threadOwned) ownsNothing() bool { return len(o.queuedFlushItems) == 0 }
+func (o threadOwned) ownsNothing() bool {
+	return len(o.queuedFlushItems) == 0 && len(o.undeliveredSends) == 0
+}
 
 // dropThreadStateLocked drops threadID's state. keepThreadOwned keeps the
 // thread's own part for the next session; the session's part goes either

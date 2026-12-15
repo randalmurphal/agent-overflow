@@ -2330,7 +2330,16 @@ func mustEnter(g *workgroup.Group) func() {
 // or after StopSession unwinds) and is idempotent in either order
 // thanks to claimTurnSettlement.
 func (r *Router) CleanupThread(threadID string) {
-	r.cleanupThread(threadID, nil)
+	r.cleanupThread(threadID, nil, false)
+}
+
+// EndSession is CleanupThread for a session switch: the session's state goes
+// and the thread reads stopped, so a late frame of the session is refused,
+// but the messages queued for the thread (threadOwned) stay queued for the
+// next session. The caller has closed the session and drained its frames,
+// and holds the thread's mutation lock, which every queue write takes.
+func (r *Router) EndSession(threadID string) {
+	r.cleanupThread(threadID, nil, true)
 }
 
 // EndReplacedSessionTurn ends, as truncated, the turn a session being
@@ -2369,7 +2378,7 @@ func (r *Router) CleanupThreadIfEpoch(threadID string, epoch uint64) bool {
 	if r.ThreadEpoch(threadID) != epoch {
 		return false
 	}
-	return r.cleanupThread(threadID, &epoch)
+	return r.cleanupThread(threadID, &epoch, false)
 }
 
 // closeTurnAdmission fences new wire frames before cleanup settles the last
@@ -2396,10 +2405,11 @@ func (r *Router) closeTurnAdmission(threadID string, requireEpoch *uint64) bool 
 }
 
 // cleanupThread is the shared body behind CleanupThread (requireEpoch
-// nil: unconditional) and CleanupThreadIfEpoch (requireEpoch set: the
-// locked sweep aborts when the thread's epoch no longer matches).
+// nil: unconditional), CleanupThreadIfEpoch (requireEpoch set: the
+// locked sweep aborts when the thread's epoch no longer matches) and
+// EndSession (keepThreadOwned: the thread's queue stays).
 // Returns false only on an epoch-abort.
-func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
+func (r *Router) cleanupThread(threadID string, requireEpoch *uint64, keepThreadOwned bool) bool {
 	if !r.closeTurnAdmission(threadID, requireEpoch) {
 		return false
 	}
@@ -2512,7 +2522,7 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 		pendingUsage, hasPendingUsage = r.takeUsageEmitPendingLocked(threadID)
 		pendingProgress, hasPendingProgress = takeUsagePending(st.usageProgressThrottle)
 	}
-	r.dropThreadStateLocked(threadID, false)
+	r.dropThreadStateLocked(threadID, keepThreadOwned)
 	r.noteSendsPendingLocked(threadID)
 	if hadEffectiveModel {
 		// The revision counter lives on the identity, so it is still
