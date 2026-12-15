@@ -103,6 +103,96 @@ func (c *Credentials) DedicatedHomeDir(providerName, accountID string) (string, 
 	return user.DedicatedHomeDir(kind, accountID)
 }
 
+// CreateDedicatedHome creates the configuration directory of
+// providerName's dedicated account accountID, and the directory of
+// dedicated homes it lives in, mode 0700. The caller reserved the id
+// (ReserveDedicatedHome) first. A directory that exists is kept; a symlink
+// in its place is refused.
+func (c *Credentials) CreateDedicatedHome(providerName, accountID string) error {
+	dir, err := c.DedicatedHomeDir(providerName, accountID)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return fmt.Errorf("provideraccounts: create the %s dedicated homes: %w", providerName, err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("provideraccounts: create the %s dedicated home %s: %w", providerName, accountID, err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("provideraccounts: inspect the %s dedicated home %s: %w", providerName, accountID, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("provideraccounts: the %s dedicated home %s is not a directory", providerName, accountID)
+	}
+	return nil
+}
+
+// dedicatedLogin is where providerName's dedicated account accountID keeps
+// its login: the home's configuration directory, which names a macOS
+// Keychain item, and the credential file inside it.
+func (c *Credentials) dedicatedLogin(providerName, accountID string) (dir, file string, err error) {
+	home, err := c.DedicatedHome(providerName, accountID)
+	if err != nil {
+		return "", "", err
+	}
+	kind := provider.ProviderKind(providerName)
+	if dir, err = home.ConfigDir(kind); err != nil {
+		return "", "", err
+	}
+	if file, err = home.CredentialFile(kind); err != nil {
+		return "", "", err
+	}
+	return dir, file, nil
+}
+
+// ReadDedicatedCredential reads the login of providerName's dedicated
+// account accountID from its home.
+func (c *Credentials) ReadDedicatedCredential(providerName, accountID string) (CredentialSnapshot, error) {
+	dir, file, err := c.dedicatedLogin(providerName, accountID)
+	if err != nil {
+		return CredentialSnapshot{}, err
+	}
+	if kc, ok := c.keychainFor(providerName); ok {
+		data, err := kc.read(dir, false)
+		return NewCredentialSnapshot(data), err
+	}
+	return readCredentialSnapshot(file)
+}
+
+// WriteDedicatedCredential installs data as the login of providerName's
+// dedicated account accountID, in the home CreateDedicatedHome made, under
+// the CLI's credential locks for that home. A signed-out credential is
+// refused, as every credential write refuses one.
+func (c *Credentials) WriteDedicatedCredential(providerName, accountID string, data []byte) error {
+	if c.credentialSignedOut(providerName, data) {
+		return fmt.Errorf("%w (%s)", ErrSignedOutCredential, providerName)
+	}
+	if len(data) == 0 || len(data) > maxCredentialBytes {
+		return errors.New("provideraccounts: a dedicated login must be a non-empty credential within the size limit")
+	}
+	dir, file, err := c.dedicatedLogin(providerName, accountID)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("provideraccounts: the %s dedicated home %s is not a directory: %v", providerName, accountID, err)
+	}
+	release, err := c.lockCredentialWrite(providerName, dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if kc, ok := c.keychainFor(providerName); ok {
+		return kc.write(dir, false, data)
+	}
+	if info, err := os.Lstat(file); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("provideraccounts: the %s dedicated login %s must not be a symlink", providerName, accountID)
+	}
+	return atomicfile.Write(file, data)
+}
+
 // RemoveDedicatedCredential deletes the login of providerName's dedicated
 // account accountID: its credential file, and on macOS its Keychain item,
 // which lives outside the home and is named from the home's configuration
@@ -111,16 +201,7 @@ func (c *Credentials) DedicatedHomeDir(providerName, accountID string) (string, 
 // that home, as every write of a Claude credential is. A login that does not
 // exist is deleted.
 func (c *Credentials) RemoveDedicatedCredential(providerName, accountID string) error {
-	home, err := c.DedicatedHome(providerName, accountID)
-	if err != nil {
-		return err
-	}
-	kind := provider.ProviderKind(providerName)
-	dir, err := home.ConfigDir(kind)
-	if err != nil {
-		return err
-	}
-	file, err := home.CredentialFile(kind)
+	dir, file, err := c.dedicatedLogin(providerName, accountID)
 	if err != nil {
 		return err
 	}
@@ -292,6 +373,20 @@ func (s *Store) Dedicated(providerName, accountID string) (DedicatedAccount, boo
 		return accounts[i], true
 	}
 	return DedicatedAccount{}, false
+}
+
+// LiveDedicated lists providerName's dedicated accounts that were not
+// removed.
+func (s *Store) LiveDedicated(providerName string) []DedicatedAccount {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var live []DedicatedAccount
+	for _, account := range s.state.Providers[providerName].Dedicated {
+		if !account.Removed() {
+			live = append(live, account)
+		}
+	}
+	return live
 }
 
 // RemovedDedicated lists providerName's removed dedicated accounts whose
