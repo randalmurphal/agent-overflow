@@ -394,18 +394,27 @@ func TestTransferCarriesClosedSessions(t *testing.T) {
 }
 
 // A transfer refuses a closed session whose boundary turn is not what a
-// switch leaves: one holding a user message, one a provider ran, and a
-// session whose only turn is its boundary turn. Each case breaks only its
-// own rule.
+// switch leaves: one holding a user or an assistant row, one a provider
+// ran, and a session whose only turn is its boundary turn. Each case
+// breaks only its own rule. The source store's boundary-turn triggers
+// would refuse the first three, so they stand for an archive written
+// elsewhere.
 func TestTransferRefusesAMalformedBoundaryTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		breakIt func(t *testing.T, s *Store)
 	}{
 		{"a boundary that is a user message", func(t *testing.T, s *Store) {
+			mustExec(t, s.db, `DROP TRIGGER trg_items_boundary_turn_update`)
 			mustExec(t, s.db, `UPDATE items SET kind = 'user_text', role = 'user' WHERE id = 'T-boundary-6'`)
 		}},
+		{"an assistant row in the boundary turn", func(t *testing.T, s *Store) {
+			mustExec(t, s.db, `DROP TRIGGER trg_items_boundary_turn_insert`)
+			mustExec(t, s.db, `INSERT INTO items (id, thread_id, turn_index, item_index, kind, role, status, summary, meta, created_at, updated_at)
+				VALUES ('reply-at-boundary', 'T', 6, 5, 'assistant_text', 'assistant', 'completed', '', '{}', 1, 1)`)
+		}},
 		{"a boundary turn a provider ran", func(t *testing.T, s *Store) {
+			mustExec(t, s.db, `DROP TRIGGER trg_turns_boundary_turn_insert`)
 			mustExec(t, s.db, `INSERT INTO turns (turn_id, thread_id, turn_index, started_at, completed_at) VALUES ('T:6', 'T', 6, 1, 2)`)
 		}},
 		{"a session holding only its boundary turn", func(t *testing.T, s *Store) {

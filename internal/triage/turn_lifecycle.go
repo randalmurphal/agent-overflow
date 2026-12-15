@@ -176,7 +176,7 @@ func (r *Router) resolveTurnIndexOnStart(evt provider.ProviderEvent) (int, bool)
 	if turnIndex, reopen, ok := r.claimTurnOpeningPendingSend(evt.ThreadID); ok {
 		return turnIndex, reopen
 	}
-	turnIndex, err := r.store.LastTurnIndex(evt.ThreadID)
+	turnIndex, err := r.store.LiveTurnIndex(evt.ThreadID)
 	if err != nil {
 		log.Printf("triage: last turn index on turn start: %v", err)
 		return 0, false
@@ -193,44 +193,22 @@ func (r *Router) turnStartIsForeign(evt provider.ProviderEvent) bool {
 }
 
 // nextTurnIndexAfterKnown allocates the first turn index nothing has
-// claimed: past the last persisted turn/item AND past every pending
+// claimed: the store's next turn (past the last persisted turn/item, and
+// never before the live session's first turn) AND past every pending
 // send's dispatcher-stamped index, because a deferred row is not in
 // SQLite until its echo (the same reason MaxPendingSendTurnIndex exists
 // for the flush allocator). An empty thread keeps index 0 rather than
 // leaving a hole at the start.
 func (r *Router) nextTurnIndexAfterKnown(threadID string) int {
-	next := 0
-	last, err := r.store.LastTurnIndex(threadID)
+	next, err := r.store.NextTurnIndex(threadID)
 	if err != nil {
-		log.Printf("triage: last turn index for foreign turn start on %s: %v", threadID, err)
-	} else {
-		occupied, occErr := r.turnIndexOccupied(threadID, last)
-		if occErr != nil {
-			log.Printf("triage: probe turn index %s/%d: %v", threadID, last, occErr)
-		}
-		if occupied || occErr != nil {
-			next = last + 1
-		}
+		log.Printf("triage: next turn index for foreign turn start on %s: %v", threadID, err)
+		next = 0
 	}
 	if maxPending, ok := r.MaxPendingSendTurnIndex(threadID); ok && maxPending+1 > next {
 		next = maxPending + 1
 	}
 	return next
-}
-
-// turnIndexOccupied reports whether anything already stands at
-// (threadID, turnIndex). LastTurnIndex answers 0 both for "this thread's
-// last turn is 0" and for "this thread is empty", so an allocator that
-// wants the NEXT index has to tell those apart. HasItems is not
-// index-scoped and does not need to be: it is only consulted for the MAX
-// index, and if no turns row holds that index then an item must.
-func (r *Router) turnIndexOccupied(threadID string, turnIndex int) (bool, error) {
-	if _, found, err := r.store.GetTurnByThreadIndex(threadID, turnIndex); err != nil {
-		return false, err
-	} else if found {
-		return true, nil
-	}
-	return r.store.HasItems(threadID)
 }
 
 // resolveTurnID builds the thread-scoped `turns` primary key for the incoming
@@ -1206,7 +1184,7 @@ func (r *Router) currentTurnIndex(threadID string) (int, error) {
 		return turnIndex, nil
 	}
 	r.mu.Unlock()
-	return r.store.LastTurnIndex(threadID)
+	return r.store.LiveTurnIndex(threadID)
 }
 
 // completionTurnIndex is the turn a turn-complete settles: the open turn,
@@ -1236,7 +1214,7 @@ func (r *Router) completionTurnIndex(threadID string) (turnIndex int, owned bool
 	finished := false
 	if len(turns) == 1 {
 		turnIndex, finished = turns[0].TurnIndex, turns[0].CompletedAt != nil
-	} else if turnIndex, err = r.store.LastTurnIndex(threadID); err != nil {
+	} else if turnIndex, err = r.store.LiveTurnIndex(threadID); err != nil {
 		return 0, false, err
 	}
 	if pending, ok := r.turnOpeningPendingSend(threadID); ok && pending.TurnIndex == turnIndex {

@@ -1138,7 +1138,7 @@ func (r *Router) handleError(evt provider.ProviderEvent) error {
 	// when its transcript is replayed after the turn moved on.
 	turnIndex, err := r.turnIndexForEvent(evt)
 	if err != nil {
-		turnIndex, err = r.store.LastTurnIndex(evt.ThreadID)
+		turnIndex, err = r.store.LiveTurnIndex(evt.ThreadID)
 		if err != nil {
 			turnIndex = 0
 		}

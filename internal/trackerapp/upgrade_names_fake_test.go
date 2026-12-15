@@ -80,6 +80,10 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		for _, trigger := range []string{"trg_items_boundary_turn_insert", "trg_items_boundary_turn_update", "trg_turns_boundary_turn_insert"} {
+			s.sqlOnStore(t, `DROP TRIGGER `+trigger)
+		}
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 192`)
 		// v191 reinstalls the two import-claim triggers with an arm that
 		// names thread_sessions; stand-ins of the same names keep its drops
 		// valid on the reopen.

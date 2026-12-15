@@ -479,7 +479,7 @@ func (r *Router) persistPeerSessionMessage(evt provider.ProviderEvent, providerI
 func (r *Router) persistExternalOriginMessage(evt provider.ProviderEvent, providerItemID, idSlug, origin string, extra map[string]any) error {
 	turnIndex, ok := r.openTurnIndex(evt.ThreadID)
 	if !ok {
-		last, err := r.store.LastTurnIndex(evt.ThreadID)
+		last, err := r.store.LiveTurnIndex(evt.ThreadID)
 		if err != nil {
 			return fmt.Errorf("triage: resolve turn index for %s message on %s: %w", origin, evt.ThreadID, err)
 		}
@@ -835,7 +835,7 @@ func (r *Router) persistWireOnlySubagentPrompt(evt provider.ProviderEvent, provi
 func (r *Router) persistInjectedContextNotification(evt provider.ProviderEvent, providerItemID string) error {
 	turnIndex, ok := r.openTurnIndex(evt.ThreadID)
 	if !ok {
-		last, err := r.store.LastTurnIndex(evt.ThreadID)
+		last, err := r.store.LiveTurnIndex(evt.ThreadID)
 		if err != nil {
 			return fmt.Errorf("triage: resolve turn index for injected context on %s: %w", evt.ThreadID, err)
 		}
