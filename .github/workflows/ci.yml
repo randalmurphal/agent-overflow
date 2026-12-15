@@ -141,6 +141,12 @@ jobs:
       # they are found).
       - name: exhaustive on the files macOS compiles
         run: make go-lint-host-files
+      - name: Run account transitions and provider home checks
+        run: |
+          make go-test GO_TEST_PKGS='./internal/provideraccounts ./internal/provideraccountapp' GO_TEST_FLAGS='-count=1'
+          make go-test GO_TEST_PKGS='./internal/app ./internal/provider/claudetui' GO_TEST_FLAGS="-count=1 -run 'TestAClaudeSessionHoldsItsAccount|TestARemovalWaitsForAStart|TestMarkClosingAndCancelledWritePTYCtx'"
+      - name: Check Claude credentials in a disposable Keychain
+        run: bash scripts/ci-claude-keychain.sh
       # The orphan reaper is a script macOS's own /bin/sh runs, and its sweep
       # reads macOS's kernel process record; no other job executes either
       # there.

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -904,9 +906,12 @@ func TestMarkClosingAndCancelledWritePTYCtxUnblocksAndClosesCleanly(t *testing.T
 	promptDir := t.TempDir()
 	// Child switches the PTY to non-canonical raw mode and sleeps without
 	// reading so a large write stalls on the master fd (as a wedged Ink TUI does).
-	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo 2>/dev/null || true\nexec sleep 60\n", promptDir)
+	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo || exit 1\n: > ready\nexec sleep 60\n", promptDir)
 	s := newTestSession(t, context.Background(), cfg, rec)
-	waitPID(t, s)
+	waitfor.Within(t, 2*time.Second, "child to set raw PTY mode", func() bool {
+		_, err := os.Stat(filepath.Join(cfg.WorkDir, "ready"))
+		return err == nil
+	})
 
 	writeCtx, cancelWrite := context.WithCancel(context.Background())
 	writeErrCh := make(chan error, 1)
