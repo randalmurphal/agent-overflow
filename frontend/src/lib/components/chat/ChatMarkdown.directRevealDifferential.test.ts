@@ -299,6 +299,24 @@ describe('direct markdown reveal differential', () => {
     expect(await assertEveryAppend(chunks.join(''), chunks)).toBe(1);
   });
 
+  it('retires the previous cell when a link becomes the table tail', async () => {
+    const view = render(DirectMarkdownDifferentialHarness);
+    const harness = view.component as unknown as Harness;
+    const [, direct] = renderedPair(view.container);
+    const hosts = () => Array.from(
+      direct.querySelectorAll('.md-volatile [data-streamdown-direct-append-safe]'),
+      node => node.textContent,
+    );
+
+    await harness.append('| Name | Status |\n| --- | --- |\n| First | ready');
+    expect(hosts()).toEqual(['ready']);
+    await harness.append(' |\n| Next | [**details**](https://example.com)');
+    expect(direct.querySelector('td a strong')?.textContent).toBe('details');
+    expect(hosts()).toEqual([]);
+    await harness.append(' pending');
+    expect(hosts()).toEqual([' pending']);
+  });
+
   it('matches authoritative output across mixed provider chunk boundaries', async () => {
     let directAppends = 0;
     for (let index = 0; index < PARSER_TRANSITION_CORPUS.length; index++) {
