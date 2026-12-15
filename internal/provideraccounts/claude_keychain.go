@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"os/user"
@@ -155,35 +156,44 @@ func refuseSystemSecurityInTests() error {
 
 func (securityClaudeKeychain) read(configHome string, active bool) ([]byte, error) {
 	service, username := claudeKeychainIdentity(configHome, active)
-	cmd, cmdErr := securityCommand("find-generic-password", "-a", username, "-w", "-s", service)
-	if cmdErr != nil {
-		return nil, cmdErr
+	data, err := readClaudeItem(service, username)
+	if errors.Is(err, ErrCredentialMissing) {
+		data, err = fileClaudeKeychain{}.read(configHome, active)
+	}
+	if err != nil {
+		return nil, err
+	}
+	data, err = claudeKeychainJSON(data)
+	if err != nil {
+		return nil, err
+	}
+	pointer, err := claudeOverflow(data)
+	if err != nil || pointer == nil {
+		return data, err
+	}
+	sealed, err := readClaudeItem(service+"-overflow-"+pointer.Slot, username)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errIncompleteLogin, err)
+	}
+	return pointer.snapshot(data, sealed)
+}
+
+func readClaudeItem(service, username string) ([]byte, error) {
+	cmd, err := securityCommand("find-generic-password", "-a", username, "-w", "-s", service)
+	if err != nil {
+		return nil, err
 	}
 	output, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 44 {
-			// Exit 44 ("no such item") is the one real answer of
-			// "absent" — the credential may have migrated to the file.
-			return fileClaudeKeychain{}.read(configHome, active)
+			return nil, ErrCredentialMissing
 		}
-		// Any other failure — locked keychain, spawn failure — says
-		// nothing about absence and must not collapse into it: a caller
-		// like ActivateWithSnapshot treats "missing" as "nothing to
-		// preserve", and a transient failure read as missing is how a
-		// mid-switch rotation gets destroyed. (Claude Code's own read
-		// additionally falls through to the file on exit 36 / locked;
-		// we deliberately surface the error instead, because our
-		// callers act on the answer rather than serving a session.)
 		return nil, fmt.Errorf("provideraccounts: read Claude Keychain credential: %v", err)
 	}
-	// security -w appends a trailing newline to the stored value.
-	data := bytes.TrimSpace(output)
-	if len(data) == 0 {
-		return nil, ErrCredentialMissing
-	}
-	if len(data) > maxCredentialBytes {
-		return nil, errors.New("provideraccounts: Claude Keychain credential exceeds size limit")
+	data := bytes.TrimSuffix(output, []byte("\n"))
+	if len(data) == 0 || len(data) > 2*maxCredentialBytes {
+		return nil, errIncompleteLogin
 	}
 	return data, nil
 }
@@ -238,6 +248,32 @@ func (s securityClaudeKeychain) write(configHome string, active bool, data []byt
 	// item existed before this write; an indeterminate answer skips the
 	// cleanup rather than deleting a file whose role is unknown.
 	itemExisted, presenceErr := s.itemPresent(service, username)
+	if bytes.Contains(data, []byte(`"keychainOverflow"`)) {
+		var err error
+		data, err = stageClaudeOverflow(service, username, data)
+		if err != nil {
+			return err
+		}
+	}
+	data, err := claudeKeychainJSON(data)
+	if err != nil {
+		return err
+	}
+	if err := writeClaudeItem(service, username, data); err != nil {
+		return err
+	}
+	if presenceErr == nil && !itemExisted {
+		if err := (fileClaudeKeychain{}).remove(configHome, active); err != nil {
+			log.Printf("provideraccounts: clean up migrated Claude credential file: %v", err)
+		}
+	}
+	return nil
+}
+
+func writeClaudeItem(service, username string, data []byte) error {
+	if err := validateClaudeKeychainWrite(data); err != nil {
+		return err
+	}
 	hexValue := hex.EncodeToString(data)
 	command := fmt.Sprintf(
 		"add-generic-password -U -a %s -s %s -X %s\n",
@@ -255,8 +291,7 @@ func (s securityClaudeKeychain) write(configHome string, active bool, data []byt
 		cmd.Stdin = strings.NewReader(command)
 	} else {
 		// Claude Code's own fallback for payloads larger than
-		// security(1)'s interactive line buffer, which it takes on every
-		// refresh of such a credential. The hex value rides in argv, so
+		// security(1)'s interactive line buffer. The hex value rides in argv, so
 		// any same-uid process can read it via KERN_PROCARGS2 while the
 		// call runs. Hex doubles the size, so a credential over about
 		// 1.95 KB lands here: a bare login is about 0.5 KB, and MCP OAuth
@@ -273,18 +308,19 @@ func (s securityClaudeKeychain) write(configHome string, active bool, data []byt
 	if err := cmd.Run(); err != nil {
 		return errors.New("provideraccounts: update Claude Keychain credential")
 	}
-	if presenceErr == nil && !itemExisted {
-		// Best-effort, like Claude Code's own secondary.delete(): the
-		// Keychain now holds the freshest bytes, so a leftover file is
-		// a stale duplicate that would resurface as a dead login if the
-		// item is ever deleted. The write itself already succeeded.
-		_ = fileClaudeKeychain{}.remove(configHome, active)
-	}
 	return nil
 }
 
 func (securityClaudeKeychain) remove(configHome string, active bool) error {
 	service, username := claudeKeychainIdentity(configHome, active)
+	// If the main item is still live, deleting its companion corrupts it.
+	if err := removeClaudeItem(service, username); err != nil {
+		return err
+	}
+	return errors.Join(removeClaudeItem(service+"-overflow-a", username), removeClaudeItem(service+"-overflow-b", username), fileClaudeKeychain{}.remove(configHome, active))
+}
+
+func removeClaudeItem(service, username string) error {
 	cmd, cmdErr := securityCommand("delete-generic-password", "-a", username, "-s", service)
 	if cmdErr != nil {
 		return cmdErr
@@ -295,12 +331,6 @@ func (securityClaudeKeychain) remove(configHome string, active bool) error {
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 44 {
 			itemErr = errors.New("provideraccounts: remove Claude Keychain credential")
 		}
-	}
-	// A file-backed login (see the type comment) keeps its credential
-	// in <configHome>/.credentials.json — removal must cover both
-	// stores or a live token chain survives the account's deletion.
-	if fileErr := (fileClaudeKeychain{}).remove(configHome, active); fileErr != nil && itemErr == nil {
-		itemErr = fileErr
 	}
 	return itemErr
 }
@@ -316,7 +346,7 @@ func (securityClaudeKeychain) remove(configHome string, active bool) error {
 // disk at caller-supplied paths, so there is no shared registry.
 //
 // Deliberate divergence from securityClaudeKeychain: reads are
-// byte-exact (no TrimSpace) because the trim only exists to strip the
+// byte-exact (no newline stripping) because the trim only exists to strip the
 // newline security(1) appends to its own output.
 type fileClaudeKeychain struct{}
 
