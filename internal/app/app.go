@@ -1196,6 +1196,9 @@ type App struct {
 	// (app_dedicated_accounts.go). Only tests set it; dedicatedAccounts is
 	// its only reader.
 	dedicatedAccountsOn bool
+	// sessionAccountHolds joins the waits that end a session's hold on its
+	// dedicated account when its process exits (holdAccountUntilExit).
+	sessionAccountHolds workgroup.Group
 	// activation is the ONE gate every subsystem that can take an action of
 	// its own waits behind, so a supervisor trial can boot fully (store,
 	// migrations, transport bind, RPCs answered) without doing anything a

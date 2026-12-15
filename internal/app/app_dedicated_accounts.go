@@ -58,6 +58,56 @@ func (a *App) dedicatedThreadHome(thread store.ThreadProviderRef, accountID stri
 	return home, nil
 }
 
+// sessionThreadHome is the home a session of thread starts in: the
+// thread's home (threadHomeFor), with use, a use of a bound thread's
+// dedicated account held until release, so a change of the account's login
+// waits for the session to be registered and then finds it; use is nil for
+// a thread in the pool. A Claude session's process keeps the account held
+// until it exits (holdAccountUntilExit). held is a use the
+// caller already holds for the thread's account (a checkout's restart); it
+// is taken as it is and never released here.
+func (a *App) sessionThreadHome(thread store.ThreadProviderRef, held *provideraccountapp.DedicatedUse) (home provider.Home, use *provideraccountapp.DedicatedUse, release func(), err error) {
+	accountID, err := a.threadAccountID(thread)
+	if err != nil {
+		return provider.Home{}, nil, nil, err
+	}
+	if accountID == "" {
+		home, err := a.threadHomeFor(thread, "")
+		return home, nil, func() {}, err
+	}
+	if held != nil && held.Provider == thread.Provider() && held.AccountID == accountID {
+		return held.Home, held, func() {}, nil
+	}
+	use, err = a.useThreadAccount(thread, accountID)
+	if err != nil {
+		return provider.Home{}, nil, nil, err
+	}
+	return use.Home, use, use.Release, nil
+}
+
+// holdThreadAccount is a use of the dedicated account thread is bound to,
+// for work that must finish on the login it started on; nil for a thread in
+// the pool.
+func (a *App) holdThreadAccount(thread store.ThreadProviderRef) (*provideraccountapp.DedicatedUse, error) {
+	accountID, err := a.threadAccountID(thread)
+	if err != nil || accountID == "" {
+		return nil, err
+	}
+	return a.useThreadAccount(thread, accountID)
+}
+
+// useThreadAccount is a use of accountID, the dedicated account thread is
+// bound to, refused with the reason while the account is changing or when
+// it gives no home.
+func (a *App) useThreadAccount(thread store.ThreadProviderRef, accountID string) (*provideraccountapp.DedicatedUse, error) {
+	use, err := a.providerAccounts.UseDedicatedHome(thread.Provider(), accountID)
+	if err != nil {
+		return nil, fmt.Errorf("thread %s is bound to %s account %s, %s: %w",
+			thread.ID(), thread.Provider(), accountID, dedicatedRefusal(err), err)
+	}
+	return use, nil
+}
+
 // transferHistoryHome is the home a transfer installs thread's history into
 // on accountID: the canonical home for the pool, or its dedicated account's
 // home, retained while the thread names it even after the account was
@@ -93,6 +143,8 @@ func dedicatedRefusal(err error) string {
 	switch {
 	case errors.Is(err, provideraccountapp.ErrDedicatedAccountRemoved):
 		return "which was removed"
+	case errors.Is(err, provideraccountapp.ErrDedicatedAccountRemoving):
+		return "which is being removed"
 	case errors.Is(err, provideraccountapp.ErrDedicatedAccountMissing):
 		return "which is not a dedicated account of this provider"
 	case errors.Is(err, provideraccounts.ErrNoDedicatedAccounts):
@@ -159,4 +211,68 @@ func (a *App) settleDedicatedHomes() error {
 	return a.providerAccounts.SettleDedicatedHomes(a.lifeCtx(), func(_, accountID string) (bool, error) {
 		return a.store.AccountNamedByThreads(accountID)
 	})
+}
+
+// removeDedicatedAccount removes providerName's dedicated account accountID
+// and returns the threads whose sessions it ended, a running turn included
+// (provideraccountapp's RemoveDedicatedAccount). It is refused while
+// dedicated accounts are off.
+func (a *App) removeDedicatedAccount(ctx context.Context, providerName, accountID string) ([]string, error) {
+	if !a.dedicatedAccounts() {
+		return nil, errDedicatedAccountsOff
+	}
+	return a.providerAccounts.RemoveDedicatedAccount(ctx, providerName, accountID, provideraccountapp.DedicatedRemovalPorts{
+		EndSessions: func(context.Context) ([]string, error) { return a.endDedicatedSessions(providerName, accountID) },
+		Named:       func() (bool, error) { return a.store.AccountNamedByThreads(accountID) },
+	})
+}
+
+// endDedicatedSessions ends the session of every thread bound to
+// providerName's dedicated account accountID, each under its thread's lock,
+// and returns those threads. A removal calls it while it holds the account,
+// so none of them is starting. Nobody asked the thread to stop, so its
+// queued and unconfirmed messages go back to its composer, as on any stop
+// nobody asked for.
+func (a *App) endDedicatedSessions(providerName, accountID string) ([]string, error) {
+	var ended []string
+	var errs []error
+	for _, threadID := range a.sessionManager().threadIDsForProviderOrStarting(providerName) {
+		_, bound, err := a.store.ThreadAccount(threadID)
+		if errors.Is(err, store.ErrThreadGone) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if bound != accountID {
+			continue
+		}
+		if err := a.stopSessionUnasked(threadID); err != nil {
+			errs = append(errs, fmt.Errorf("end the session of thread %s: %w", threadID, err))
+			continue
+		}
+		ended = append(ended, threadID)
+	}
+	return ended, errors.Join(errs...)
+}
+
+// holdAccountUntilExit ends sess's hold on its dedicated account, release,
+// once its provider process has exited, however it ended and whoever
+// closed it: its output closing is not the end of the process.
+func (a *App) holdAccountUntilExit(sess session, release func()) {
+	conn := sess.ProviderSession().Connection()
+	if conn == nil {
+		// A session with no process holds nothing.
+		release()
+		return
+	}
+	exited := conn.Exited()
+	if !a.sessionAccountHolds.Go(func() {
+		<-exited
+		release()
+	}) {
+		// Shutdown has closed every session and joined the holds.
+		release()
+	}
 }

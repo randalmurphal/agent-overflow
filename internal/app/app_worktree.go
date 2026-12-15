@@ -13,6 +13,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/threadapp"
@@ -1235,6 +1236,18 @@ func (a *App) commitThreadCheckout(thread store.Thread, move threadCheckoutMove)
 		}
 		return move.rollback()
 	}
+	// A live session restarts in the new checkout after the commit. A
+	// bound thread's account is held from here through that restart, so a
+	// change of its login either waits for the whole move or refuses it
+	// before anything is committed.
+	var held *provideraccountapp.DedicatedUse
+	if a.hasActiveSession(threadID) {
+		var err error
+		if held, err = a.holdThreadAccount(thread.ProviderRef()); err != nil {
+			return store.Thread{}, errors.Join(fmt.Errorf("%s: %w", move.label, err), rollback())
+		}
+		defer held.Release()
+	}
 	var purge []string
 	if !gitops.SameFilesystemPath(move.previousWorkspace, thread.WorkspacePath) && !a.hasActiveSession(threadID) {
 		// Carry the Claude transcript to the target slug BEFORE committing. A
@@ -1262,7 +1275,11 @@ func (a *App) commitThreadCheckout(thread store.Thread, move threadCheckoutMove)
 	// back into the same path is a no-op the helper recognises by comparing
 	// paths.
 	a.releaseThreadWorktreeSetup(threadID, thread.WorkspacePath)
-	refreshed, err := a.restartSessionIfAffected(threadID, "workspace")
+	if err := a.restartWorkspaceSession(threadID, held); err != nil {
+		log.Printf("thread %s: workspace change reconnect failed: %v", threadID, err)
+		a.emitErrorToThread(threadID, fmt.Sprintf("workspace change failed to reconnect: %v", err))
+	}
+	refreshed, err := a.store.GetThread(threadID)
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("%s: refresh thread after workspace switch: %w", move.label, err)
 	}

@@ -228,6 +228,14 @@ func (c *Conn) Done() <-chan struct{} {
 	return c.done
 }
 
+// Exited closes once the app-server process has exited.
+func (c *Conn) Exited() <-chan struct{} {
+	if c == nil {
+		return nil
+	}
+	return c.proc.Done()
+}
+
 // isClosed reports whether the connection's read loop has exited (even while
 // process-exit metadata is still being collected before Done closes).
 func (c *Conn) isClosed() bool {

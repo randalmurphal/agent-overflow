@@ -113,6 +113,9 @@ type Connection interface {
 	// Done closes after the process has exited and every session on it has
 	// received its teardown events.
 	Done() <-chan struct{}
+	// Exited closes once the provider process has exited, which can be after
+	// its output closed and its sessions were told so.
+	Exited() <-chan struct{}
 	// Close ends the process.
 	Close() error
 }
@@ -125,13 +128,14 @@ type OwnedProcess struct {
 	WorkDir string
 }
 
-// FuncConnection wraps callback-backed PID, Done, and Close functions as a
-// Connection. Single-session providers (Claude, claude-tui) use this so they
-// do not duplicate a trivial wrapper struct.
+// FuncConnection wraps callback-backed PID, Done, Exited, and Close
+// functions as a Connection. Single-session providers (Claude, claude-tui)
+// use this so they do not duplicate a trivial wrapper struct.
 type FuncConnection struct {
-	PIDFn   func() int
-	DoneCh  <-chan struct{}
-	CloseFn func() error
+	PIDFn    func() int
+	DoneCh   <-chan struct{}
+	ExitedCh <-chan struct{}
+	CloseFn  func() error
 }
 
 func (c FuncConnection) PID() int {
@@ -143,6 +147,10 @@ func (c FuncConnection) PID() int {
 
 func (c FuncConnection) Done() <-chan struct{} {
 	return c.DoneCh
+}
+
+func (c FuncConnection) Exited() <-chan struct{} {
+	return c.ExitedCh
 }
 
 func (c FuncConnection) Close() error {

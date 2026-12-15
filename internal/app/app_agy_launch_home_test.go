@@ -246,9 +246,10 @@ func TestAnAgyPoolKeyNamesTheServersHome(t *testing.T) {
 // notACPConn is a pooled connection that is not an agy ACP server.
 type notACPConn struct{ closed chan struct{} }
 
-func (c *notACPConn) PID() int              { return 0 }
-func (c *notACPConn) Done() <-chan struct{} { return nil }
-func (c *notACPConn) Close() error          { close(c.closed); return nil }
+func (c *notACPConn) PID() int                { return 0 }
+func (c *notACPConn) Done() <-chan struct{}   { return nil }
+func (c *notACPConn) Exited() <-chan struct{} { return nil }
+func (c *notACPConn) Close() error            { close(c.closed); return nil }
 
 // A connection under the agy key that is not an ACP server is not borrowed,
 // and the borrow hands its reference back, so the pool still closes it once

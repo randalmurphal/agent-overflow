@@ -227,6 +227,10 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// releases its watched group on a clean close, so the sidecar has
 		// nothing left to reap by the time we close its control pipe.
 		"stop orphan reaper",
+		// "join dedicated account holds" follows the reaper's stop: with
+		// the sessions' closes, it ends every process whose exit ends a
+		// hold, one that closed its output and left the registry included.
+		"join dedicated account holds",
 		"close gitwatch manager",
 		"close PR update subscriptions",
 		"close background task output tails",

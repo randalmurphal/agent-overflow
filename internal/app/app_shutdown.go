@@ -465,6 +465,19 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.stopOrphanReaper()
 	record("stop orphan reaper", nil)
 
+	// Every process a dedicated account hold waits on has ended by now: a
+	// registered session's close waited for its process, and stopping the
+	// reaper ended every group still watched, among them a process that
+	// closed its output, left the registry, and still ran.
+	a.sessionAccountHolds.Stop()
+	holdsCtx, cancelHolds := context.WithTimeout(context.WithoutCancel(ctx), a.sessionShutdownTimeout())
+	holdsErr := a.sessionAccountHolds.WaitContext(holdsCtx)
+	cancelHolds()
+	if holdsErr != nil {
+		holdsErr = fmt.Errorf("a dedicated account hold outlived its process's end: %w", holdsErr)
+	}
+	record("join dedicated account holds", holdsErr)
+
 	// Step 5b: stop gitwatch subscriptions. Connection-tied subs were
 	// already drained at Step 0 (transport drain runs ConnState
 	// cleanups via runConnHandler's defer, which call our internal

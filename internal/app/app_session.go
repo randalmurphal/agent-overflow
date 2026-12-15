@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
@@ -223,6 +224,13 @@ func taskListID(live store.LiveSession) string {
 // through StartSession / runSessionStart so concurrent start attempts
 // share a single spawn instead of racing.
 func (a *App) startSessionNow(threadID string) error {
+	return a.startSessionNowHolding(threadID, nil)
+}
+
+// startSessionNowHolding is startSessionNow for a caller that holds held, a
+// use of the thread's dedicated account, across the start; nil takes the
+// start's own use (sessionThreadHome).
+func (a *App) startSessionNowHolding(threadID string, held *provideraccountapp.DedicatedUse) error {
 	endAdmission, admitErr := a.workAdmission.begin(a.lifeCtx())
 	if admitErr != nil {
 		return admitErr
@@ -255,12 +263,16 @@ func (a *App) startSessionNow(threadID string) error {
 	t = a.materializeImportedClaudeBranch(t)
 	// The one resolution of the provider home this session runs in;
 	// everything below takes it from here. A provider without thread homes
-	// gets none.
+	// gets none. A bound thread's account is held until this start returns,
+	// with its session registered.
 	var home provider.Home
+	var account *provideraccountapp.DedicatedUse
 	if providerHasThreadHome(t.Provider) {
-		if home, err = a.threadHome(t.ProviderRef()); err != nil {
+		var release func()
+		if home, account, release, err = a.sessionThreadHome(t.ProviderRef(), held); err != nil {
 			return fmt.Errorf("start session: %w", err)
 		}
+		defer release()
 	}
 
 	sessionToken := uuid.NewString()
@@ -456,8 +468,21 @@ func (a *App) startSessionNow(threadID string) error {
 	if a.lifeCtx().Err() != nil {
 		return ErrShuttingDown
 	}
+	// A Claude session's process holds its dedicated account from before
+	// the spawn until it exits (holdAccountUntilExit). A Codex session takes
+	// no hold: its app-server is pooled, outlives the session, and is keyed
+	// by the pool's selected account, so a hold per session would claim what
+	// it does not cover. Owed: the pool key names the dedicated account, a
+	// removal drains that key, and each app-server holds its account.
+	var releaseHold func()
+	if account != nil && provider.CapabilitiesForProvider(t.Provider).SessionProcessHoldsAccount {
+		releaseHold = account.HoldForSession()
+	}
 	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, home, opts, browserServers, agent, mem, place, posts, onEvent)
 	if err != nil {
+		if releaseHold != nil {
+			releaseHold()
+		}
 		if (codex.IsThreadNotFound(err) || acp.IsSessionNotFound(err)) && agent.Block != "" {
 			// An assistant's provider session the runtime no longer has.
 			err = errors.Join(errAssistantSessionGone, err)
@@ -482,6 +507,9 @@ func (a *App) startSessionNow(threadID string) error {
 	}
 	if newSess.TurnEndUnavailable != nil {
 		a.warnTurnEndCheck(threadID, sessionToken, newSess.TurnEndUnavailable)
+	}
+	if releaseHold != nil {
+		a.holdAccountUntilExit(newSess, releaseHold)
 	}
 	if !a.sessionManager().putIfOpen(threadID, newSess) {
 		if closeErr := a.closeProviderSession(threadID, newSess); closeErr != nil {

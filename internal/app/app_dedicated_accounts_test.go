@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,13 +19,17 @@ import (
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
+	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // No running app binds a thread to a dedicated account or runs one in a
 // dedicated home: dedicatedAccountsOn, the one place "off" lives, is
 // assigned nowhere in the package's production code, so it keeps its zero
 // value outside tests; dedicatedAccounts is its only reader, and the
-// account read the resolver and transfers use and the bind are
+// account read the resolver and transfers use, the bind and the removal are
 // dedicatedAccounts' only callers.
 func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 	t.Parallel()
@@ -32,7 +38,7 @@ func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	readers := map[string]bool{"dedicatedAccounts": true}
-	callers := map[string]bool{"threadAccountID": true, "bindThreadAccount": true}
+	callers := map[string]bool{"threadAccountID": true, "bindThreadAccount": true, "removeDedicatedAccount": true}
 	const field = "dedicatedAccountsOn"
 	fset := token.NewFileSet()
 	for _, name := range files {
@@ -74,7 +80,7 @@ func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 						t.Errorf("%s reads %s outside dedicatedAccounts", fset.Position(n.Pos()), field)
 					}
 					if n.Sel.Name == "dedicatedAccounts" && !callers[within] {
-						t.Errorf("%s calls dedicatedAccounts outside threadAccountID and bindThreadAccount", fset.Position(n.Pos()))
+						t.Errorf("%s calls dedicatedAccounts outside threadAccountID, bindThreadAccount and removeDedicatedAccount", fset.Position(n.Pos()))
 					}
 				}
 				return true
@@ -634,5 +640,587 @@ func TestTheAppBootsWithAThreadOfALostAccount(t *testing.T) {
 	}
 	if _, err := a.ListThreads(); err != nil {
 		t.Fatalf("ListThreads after the boot: %v", err)
+	}
+}
+
+// removalWaitProbe is a context that reports when a removal first waits on
+// it: for the uses of its account in flight.
+type removalWaitProbe struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (p *removalWaitProbe) Done() <-chan struct{} {
+	p.once.Do(func() { close(p.waiting) })
+	return p.Context.Done()
+}
+
+// beginRemoval starts removing providerName's dedicated account accountID
+// while a use of it is in flight, and returns once the removal waits for
+// that use; done answers when it finishes.
+func beginRemoval(t *testing.T, app *App, providerName, accountID string) (done chan error) {
+	t.Helper()
+	probe := &removalWaitProbe{Context: t.Context(), waiting: make(chan struct{})}
+	done = make(chan error, 1)
+	go func() {
+		_, err := app.removeDedicatedAccount(probe, providerName, accountID)
+		done <- err
+	}()
+	select {
+	case <-probe.waiting:
+	case err := <-done:
+		t.Fatalf("the removal finished (%v) while a use of its account was in flight", err)
+	}
+	return done
+}
+
+// A removal ends the session of every thread bound to its account and
+// returns those threads; a pool thread's session and another account's
+// stay. The thread then refuses a start with the reason. A removal is
+// refused while dedicated accounts are off.
+func TestARemovalEndsTheSessionsOfItsThreads(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	if _, err := app.removeDedicatedAccount(t.Context(), "codex", rig.codexID); !errors.Is(err, errDedicatedAccountsOff) {
+		t.Fatalf("a removal while dedicated accounts are off = %v, want errDedicatedAccountsOff", err)
+	}
+	app.dedicatedAccountsOn = true
+	bound := rig.thread(t, "bound", "codex")
+	pool := rig.thread(t, "pool", "codex")
+	other := rig.thread(t, "other", "claude")
+	if err := app.bindThreadAccount(t.Context(), bound.ID(), rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.bindThreadAccount(t.Context(), other.ID(), rig.claudeID); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []store.ThreadProviderRef{bound, pool, other} {
+		app.sessionManager().put(ref.ID(), session{Provider: ref.Provider(), Token: ref.ID() + "-token"})
+	}
+
+	ended, err := app.removeDedicatedAccount(t.Context(), "codex", rig.codexID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ended) != 1 || ended[0] != bound.ID() {
+		t.Fatalf("ended = %v, want the bound thread", ended)
+	}
+	if app.sessionManager().liveOrStarting(bound.ID()) {
+		t.Fatal("the bound thread's session survived the removal of its account")
+	}
+	for _, ref := range []store.ThreadProviderRef{pool, other} {
+		if _, ok := app.sessionManager().get(ref.ID()); !ok {
+			t.Errorf("the removal ended %s's session", ref.ID())
+		}
+	}
+	if err := app.startSession(t.Context(), bound.ID()); err == nil || !strings.Contains(err.Error(), "which was removed") {
+		t.Fatalf("a start after the removal = %v, want the refusal with its reason", err)
+	}
+}
+
+// A session start holds a use of its thread's account, so a removal waits
+// for it, and a start while a removal waits is refused with the reason.
+func TestASessionStartHoldsItsAccount(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	draft := rig.thread(t, "draft", "codex")
+	if err := app.bindThreadAccount(t.Context(), draft.ID(), rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	home, _, release, err := app.sessionThreadHome(draft, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := rig.credentials.DedicatedHome("codex", rig.codexID); home != want {
+		t.Fatalf("session home = %v, want the account's home %v", home, want)
+	}
+	done := beginRemoval(t, app, "codex", rig.codexID)
+	if err := app.startSession(t.Context(), draft.ID()); err == nil || !strings.Contains(err.Error(), "which is being removed") {
+		t.Fatalf("a start while the account is being removed = %v, want the refusal with its reason", err)
+	}
+	if app.sessionManager().liveOrStarting(draft.ID()) {
+		t.Fatal("a refused start left a session")
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A checkout change of a thread with a live session holds its account from
+// before the commit through the restart: while a removal waits, the change
+// is refused before anything is committed, and a removal that begins during
+// the restart waits for the whole move, whose restart runs on the use the
+// checkout holds.
+func TestALiveCheckoutHoldsItsAccountThroughTheRestart(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	live := rig.thread(t, "live", "codex")
+	if err := app.bindThreadAccount(t.Context(), live.ID(), rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(live.ID(), session{Provider: "codex", Token: "live-token"})
+	move := threadCheckoutMove{previousWorkspace: "/tmp/workspace", label: "attach worktree"}
+	thread, err := app.store.GetThread(live.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread.WorkspacePath, thread.WorktreePath = "/tmp/other-checkout", "/tmp/other-checkout"
+
+	use, err := app.providerAccounts.UseDedicatedHome("codex", rig.codexID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer use.Release()
+	done := beginRemoval(t, app, "codex", rig.codexID)
+	if _, err := app.commitThreadCheckout(thread, move); err == nil || !strings.Contains(err.Error(), "which is being removed") {
+		t.Fatalf("a live checkout change while the account is being removed = %v, want the refusal", err)
+	}
+	if got, err := app.store.GetThread(live.ID()); err != nil || got.WorkspacePath != "/tmp/workspace" {
+		t.Fatalf("workspace after the refusal = %q, %v; want it unmoved", got.WorkspacePath, err)
+	}
+	use.Release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	// Again on a fresh account, the removal beginning inside the restart.
+	accountID := rig.addAccount(t, "codex")
+	again := rig.thread(t, "again", "codex")
+	if err := app.bindThreadAccount(t.Context(), again.ID(), accountID); err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(again.ID(), session{Provider: "codex", Token: "again-token"})
+	errorItems := collectErrorItemUpserts(t, app, 4)
+	removed := make(chan chan error, 1)
+	app.stopSessionFn = func(threadID string) error {
+		app.sessionManager().take(threadID)
+		removed <- beginRemoval(t, app, "codex", accountID)
+		return nil
+	}
+	thread, err = app.store.GetThread(again.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread.WorkspacePath, thread.WorktreePath = "/tmp/other-checkout", "/tmp/other-checkout"
+	if _, err := app.commitThreadCheckout(thread, move); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := app.store.GetThread(again.ID()); err != nil || got.WorkspacePath != "/tmp/other-checkout" {
+		t.Fatalf("workspace after the move = %q, %v; want the other checkout", got.WorkspacePath, err)
+	}
+	// The restart fails here for want of a provider, after the home: what
+	// matters is that its start did not ask for a use of its own.
+	select {
+	case item := <-errorItems:
+		t.Logf("restart: %s", item.Summary)
+		if strings.Contains(item.Summary, "being removed") {
+			t.Fatalf("the restart asked for a use of its own instead of the checkout's: %s", item.Summary)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restart reported no outcome")
+	}
+	if err := <-<-removed; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A removal returns the queued messages of a thread whose session it ends
+// to the thread's composer: nobody asked that thread to stop.
+func TestARemovalReturnsAThreadsQueueToItsComposer(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	app.ensureTriageRouter()
+	holdFlushQueue(app)
+	bound := rig.thread(t, "bound", "codex")
+	if err := app.bindThreadAccount(t.Context(), bound.ID(), rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(bound.ID(), session{Provider: "codex", Token: "bound-token", Liveness: newSessionLiveness(time.Now())})
+	if _, err := app.RegisterQueueItem(t.Context(), bound.ID(), "my follow-up", SendMessageOptions{SendID: "follow-up"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := app.removeDedicatedAccount(t.Context(), "codex", rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	draft, ok, err := app.store.GetThreadDraft(bound.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || !strings.Contains(draft.Content, "my follow-up") {
+		t.Fatalf("composer after the removal = %q (saved %v); want the queued follow-up", draft.Content, ok)
+	}
+}
+
+// A removal whose session stop fails keeps the login, since the session may
+// still run on it, and the account stays removed; removing it again
+// deletes the login. A failed stop took the session out of the registry,
+// so the second removal has nothing left to end.
+func TestARemovalWhoseStopFailsKeepsTheLoginUntilItIsRemovedAgain(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	bound := rig.thread(t, "bound", "codex")
+	if err := app.bindThreadAccount(t.Context(), bound.ID(), rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(bound.ID(), session{Provider: "codex", Token: "bound-token"})
+	home, err := rig.credentials.DedicatedHome("codex", rig.codexID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := home.CredentialFile(provider.Codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(login, []byte(`{"login":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopErr := errors.New("the session did not close")
+	app.stopSessionFn = func(threadID string) error {
+		app.sessionManager().take(threadID)
+		return stopErr
+	}
+
+	if _, err := app.removeDedicatedAccount(t.Context(), "codex", rig.codexID); !errors.Is(err, stopErr) {
+		t.Fatalf("removal = %v, want the stop's failure", err)
+	}
+	if _, err := os.Stat(login); err != nil {
+		t.Fatalf("the login after a failed stop: %v; want it kept", err)
+	}
+	if account, ok := rig.accounts.Dedicated("codex", rig.codexID); !ok || !account.Removed() {
+		t.Fatalf("account = %+v, %v; want it marked removed", account, ok)
+	}
+	ended, err := app.removeDedicatedAccount(t.Context(), "codex", rig.codexID)
+	if err != nil || len(ended) != 0 {
+		t.Fatalf("removing it again = %v, %v; want it finished with no session to end", ended, err)
+	}
+	if _, err := os.Stat(login); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the login after removing the account again: %v; want it deleted", err)
+	}
+}
+
+// A session start holds its account's use until the start returns, its
+// session registered: a removal that begins while the provider is starting
+// waits, marking nothing, and then ends the registered session.
+func TestARemovalWaitsForAStartThenEndsItsSession(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	thread := testThread("starting")
+	thread.Provider = "codex"
+	thread.WorkspacePath = t.TempDir()
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.bindThreadAccount(t.Context(), thread.ID, rig.codexID); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	spawned, gate := filepath.Join(dir, "spawned"), filepath.Join(dir, "gate")
+	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
+	mock := testutil.WriteMockCodexSession(t, t.TempDir(), map[string]string{
+		`"method":"initialize"`:   `{"jsonrpc":"2.0","id":%s,"result":{}}`,
+		`"method":"thread/start"`: `{"jsonrpc":"2.0","id":%s,"result":{"thread":{"id":"codex-starting"}}}`,
+		`"method":"config/read"`:  `{"jsonrpc":"2.0","id":%s,"result":{"config":{},"origins":{}}}`,
+	})
+	// The provider answers nothing until the gate opens, so the start is
+	// held before it registers its session.
+	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "gated-codex.sh"), fmt.Sprintf(
+		"#!/bin/sh\n: > %s\nwhile [ ! -e %s ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.02; done\nexec %s \"$@\"\n",
+		stringsx.ShellQuote(spawned), stringsx.ShellQuote(gate), os.Getpid(), stringsx.ShellQuote(mock)))
+	if _, err := app.settings.Update(map[string]any{"codexBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	go func() { started <- app.startSessionTakingLock(context.Background(), thread.ID) }()
+	waitfor.Until(t, "the start to spawn its provider", func() bool {
+		_, err := os.Stat(spawned)
+		return err == nil
+	})
+
+	probe := &removalWaitProbe{Context: t.Context(), waiting: make(chan struct{})}
+	type outcome struct {
+		ended []string
+		err   error
+	}
+	removed := make(chan outcome, 1)
+	go func() {
+		ended, err := app.removeDedicatedAccount(probe, "codex", rig.codexID)
+		removed <- outcome{ended, err}
+	}()
+	marked := func() bool {
+		account, _ := rig.accounts.Dedicated("codex", rig.codexID)
+		return account.Removed()
+	}
+	waitfor.Until(t, "the removal to wait for the start or mark the account", func() bool {
+		select {
+		case <-probe.waiting:
+			return true
+		default:
+			return marked()
+		}
+	})
+	if marked() {
+		t.Fatal("the removal marked the account while a start on it was in flight")
+	}
+
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-started; err != nil {
+		t.Fatalf("the start: %v", err)
+	}
+	got := <-removed
+	if got.err != nil || len(got.ended) != 1 || got.ended[0] != thread.ID {
+		t.Fatalf("removal = %v, %v; want the started thread's session ended", got.ended, got.err)
+	}
+	if app.sessionManager().liveOrStarting(thread.ID) {
+		t.Fatal("the started session survived the removal of its account")
+	}
+}
+
+// writeAccountLogin puts a login in providerName's dedicated account
+// accountID's home and returns its path.
+func (r *dedicatedRig) writeAccountLogin(t *testing.T, providerName, accountID string) string {
+	t.Helper()
+	home, err := r.credentials.DedicatedHome(providerName, accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := home.CredentialFile(provider.ProviderKind(providerName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(login, []byte(`{"login":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return login
+}
+
+func loginExists(t *testing.T, login string) bool {
+	t.Helper()
+	_, err := os.Stat(login)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+// beginRemovalWaitingForSessions starts removing providerName's dedicated
+// account accountID and returns once the removal waits on its context: for
+// the account's sessions that are still closing.
+func beginRemovalWaitingForSessions(t *testing.T, app *App, providerName, accountID string) (done chan error) {
+	t.Helper()
+	probe := &removalWaitProbe{Context: t.Context(), waiting: make(chan struct{})}
+	done = make(chan error, 1)
+	go func() {
+		_, err := app.removeDedicatedAccount(probe, providerName, accountID)
+		done <- err
+	}()
+	waitfor.Until(t, "the removal to wait for a session or finish", func() bool {
+		select {
+		case <-probe.waiting:
+			return true
+		default:
+			return len(done) == 1
+		}
+	})
+	return done
+}
+
+// exitingStubSession is a provider session whose process exits when the
+// test closes exited, apart from its Close.
+type exitingStubSession struct {
+	shutdownStubProviderSession
+	exited chan struct{}
+}
+
+func (s *exitingStubSession) Connection() provider.Connection {
+	return provider.FuncConnection{DoneCh: s.exited, ExitedCh: s.exited}
+}
+
+// A removal that begins while a reconnect is closing a bound thread's old
+// session, which the reconnect took out of the registry, waits for that
+// session's process to exit before it deletes the login, past the return
+// of its Close.
+func TestARemovalWaitsForAReconnectsCloseBeforeItDeletesTheLogin(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	bound := rig.thread(t, "bound", "claude")
+	if err := app.bindThreadAccount(t.Context(), bound.ID(), rig.claudeID); err != nil {
+		t.Fatal(err)
+	}
+	login := rig.writeAccountLogin(t, "claude", rig.claudeID)
+	use, err := app.providerAccounts.UseDedicatedHome("claude", rig.claudeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closing, gate, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	open := sync.OnceFunc(func() { close(gate) })
+	exit := sync.OnceFunc(func() { close(exited) })
+	t.Cleanup(open)
+	t.Cleanup(exit)
+	old := session{
+		Provider: "claude",
+		Token:    "bound-token",
+		Session: &exitingStubSession{exited: exited, shutdownStubProviderSession: shutdownStubProviderSession{closeFn: func() error {
+			close(closing)
+			<-gate
+			return nil
+		}}},
+	}
+	app.holdAccountUntilExit(old, use.HoldForSession())
+	app.sessionManager().put(bound.ID(), old)
+	use.Release()
+	app.setStartSessionFn(func(string) error { return nil })
+	reconnected := make(chan error, 1)
+	go func() { reconnected <- app.ReconnectSession(bound.ID()) }()
+	waitfor.Until(t, "the reconnect to close the old session", func() bool {
+		select {
+		case <-closing:
+			return true
+		default:
+			return false
+		}
+	})
+
+	removed := beginRemovalWaitingForSessions(t, app, "claude", rig.claudeID)
+	if len(removed) == 1 || !loginExists(t, login) {
+		t.Fatal("the removal deleted the login while the old session was closing")
+	}
+	open()
+	if err := <-reconnected; err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) == 1 || !loginExists(t, login) {
+		t.Fatal("the removal deleted the login when the close returned, before the process exited")
+	}
+	exit()
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	if loginExists(t, login) {
+		t.Fatal("the removal kept the login once the process exited")
+	}
+}
+
+// heldOpenClaude is a Claude binary that runs as the mock CLI until trigger
+// exists, then closes its output, writes closed, and stays alive until gate
+// exists, as a CLI still cleaning up after it stopped writing does.
+func heldOpenClaude(t *testing.T) (binary, trigger, closed, gate string) {
+	t.Helper()
+	dir := t.TempDir()
+	mock := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	trigger, closed, gate = filepath.Join(dir, "trigger"), filepath.Join(dir, "closed"), filepath.Join(dir, "gate")
+	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
+	binary = mockexec.Write(t, filepath.Join(dir, "held-open-claude.sh"), fmt.Sprintf(`#!/bin/bash
+exec 3<&0
+%[1]s "$@" <&3 &
+cli=$!
+while [ ! -e %[2]s ]; do kill -0 %[5]d 2>/dev/null || exit 1; sleep 0.02; done
+kill $cli
+wait $cli
+exec 1>&- 3<&-
+: > %[3]s
+while [ ! -e %[4]s ]; do kill -0 %[5]d 2>/dev/null || exit 1; sleep 0.02; done
+`, stringsx.ShellQuote(mock), stringsx.ShellQuote(trigger), stringsx.ShellQuote(closed), stringsx.ShellQuote(gate), os.Getpid()))
+	return binary, trigger, closed, gate
+}
+
+// A bound Claude thread's session holds its account until its process
+// exits, not when the process closes its output: the session leaves the
+// registry then, and a removal waits on until the process has ended.
+func TestAClaudeSessionHoldsItsAccountUntilItsProcessExits(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	binary, trigger, closed, gate := heldOpenClaude(t)
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	thread := testThread("held")
+	thread.Provider = "claude"
+	thread.WorkspacePath = t.TempDir()
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.bindThreadAccount(t.Context(), thread.ID, rig.claudeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	login := rig.writeAccountLogin(t, "claude", rig.claudeID)
+
+	if err := os.WriteFile(trigger, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the process to close its output", func() bool {
+		_, err := os.Stat(closed)
+		return err == nil
+	})
+	waitfor.Until(t, "the session whose output closed to leave the registry", func() bool {
+		return !app.sessionManager().liveOrStarting(thread.ID)
+	})
+	removed := beginRemovalWaitingForSessions(t, app, "claude", rig.claudeID)
+	if len(removed) == 1 || !loginExists(t, login) {
+		t.Fatal("the removal deleted the login while the session's process was alive")
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	if loginExists(t, login) {
+		t.Fatal("the removal kept the login once the process exited")
+	}
+}
+
+// A bound Claude thread whose start fails holds nothing: a removal right
+// after it finishes.
+func TestAFailedClaudeStartHoldsNoAccount(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": filepath.Join(t.TempDir(), "missing-claude")}); err != nil {
+		t.Fatal(err)
+	}
+	thread := testThread("failed")
+	thread.Provider = "claude"
+	thread.WorkspacePath = t.TempDir()
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.bindThreadAccount(t.Context(), thread.ID, rig.claudeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err == nil {
+		t.Fatal("the start with no binary succeeded")
+	}
+	login := rig.writeAccountLogin(t, "claude", rig.claudeID)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := app.removeDedicatedAccount(ctx, "claude", rig.claudeID); err != nil {
+		t.Fatalf("removing the account after a failed start: %v", err)
+	}
+	if loginExists(t, login) {
+		t.Fatal("the removal kept the login")
 	}
 }

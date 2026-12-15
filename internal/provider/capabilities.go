@@ -125,6 +125,11 @@ type Capabilities struct {
 	// claude-tui thread cannot, though it shares Claude's login, and
 	// Antigravity is single-account and never can.
 	DedicatedAccounts bool
+	// SessionProcessHoldsAccount reports whether a session of a thread bound
+	// to a dedicated account runs on a process of its own, which holds the
+	// account until it exits. Claude's does. A Codex session runs on a pooled
+	// app-server that outlives it, so it holds nothing yet.
+	SessionProcessHoldsAccount bool
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.
 	UsageFamily ProviderKind
@@ -284,6 +289,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ResumeTranscript:                 ClaudeProjectsTranscript,
 			OwnThreadHomes:                   true,
 			DedicatedAccounts:                true,
+			SessionProcessHoldsAccount:       true,
 			UsageFamily:                      Claude,
 			StandardContextWindow:            ClaudeStandardContextWindow,
 			ExtendedContextWindow:            ClaudeExtendedContextWindow,

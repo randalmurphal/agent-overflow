@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/chatmodel"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 )
@@ -292,6 +293,13 @@ func (a *App) ReconnectSession(threadID string) error {
 // waiting on this caller's lock, the no-op answer here matches the old
 // ReconnectSession-vs-ReconnectSession behavior.
 func (a *App) reconnectSessionLocked(ctx context.Context, threadID string) error {
+	return a.reconnectSessionHolding(ctx, threadID, nil)
+}
+
+// reconnectSessionHolding is reconnectSessionLocked for a caller that holds
+// held, a use of the thread's dedicated account, across the reconnect
+// (startSessionNowHolding).
+func (a *App) reconnectSessionHolding(ctx context.Context, threadID string, held *provideraccountapp.DedicatedUse) error {
 	if a.shuttingDown.Load() {
 		return ErrShuttingDown
 	}
@@ -306,7 +314,8 @@ func (a *App) reconnectSessionLocked(ctx context.Context, threadID string) error
 	if err := a.stopSessionForRestartCtx(ctx, threadID); err != nil {
 		return err
 	}
-	return a.startSession(ctx, threadID)
+	_, err := a.startRegisteredSessionHolding(ctx, threadID, held)
+	return err
 }
 
 // reconnectSessionPreservingQueueLocked replaces the thread's session without
@@ -354,6 +363,13 @@ func (a *App) startSession(ctx context.Context, threadID string) error {
 // startRegisteredSession is startSession that also returns the session the
 // start registered.
 func (a *App) startRegisteredSession(ctx context.Context, threadID string) (session, error) {
+	return a.startRegisteredSessionHolding(ctx, threadID, nil)
+}
+
+// startRegisteredSessionHolding is startRegisteredSession for a caller that
+// holds held, a use of the thread's dedicated account, across the start
+// (startSessionNowHolding).
+func (a *App) startRegisteredSessionHolding(ctx context.Context, threadID string, held *provideraccountapp.DedicatedUse) (session, error) {
 	if a.shuttingDown.Load() {
 		return session{}, ErrShuttingDown
 	}
@@ -366,7 +382,7 @@ func (a *App) startRegisteredSession(ctx context.Context, threadID string) (sess
 		}
 	}
 	return a.runRegisteredSessionStart(ctx, threadID, func() error {
-		start := a.startSessionNow
+		start := func(threadID string) error { return a.startSessionNowHolding(threadID, held) }
 		if fn := a.loadStartSessionFn(); fn != nil {
 			start = fn
 		}
@@ -405,6 +421,16 @@ func (a *App) stopSessionLocked(threadID string) error {
 	}
 	sess, _ := a.sessionManager().take(threadID)
 	return a.teardownAndCloseSession(threadID, sess)
+}
+
+// stopSessionUnasked tears down the thread's provider session for an
+// internal caller that does not hold the per-thread action lock and that
+// nobody asked to stop the thread, returning its queue to the composer
+// (stopSessionForRestart).
+func (a *App) stopSessionUnasked(threadID string) error {
+	unlock := a.lockThreadForStop(threadID)
+	defer unlock()
+	return a.stopSessionForRestart(threadID)
 }
 
 // stopSessionForRestart is the stop half of a reconnect. Nobody asked for
