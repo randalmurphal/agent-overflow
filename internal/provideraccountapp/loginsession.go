@@ -197,6 +197,9 @@ type loginRun struct {
 	agy    *agy.LoginSession
 
 	flow loginFlow
+	// dismissed is set by CancelProviderLogin. The run stops writing state
+	// and settles idle, which is what the dismissed panel shows.
+	dismissed bool
 }
 
 type loginPaste struct {
@@ -238,17 +241,10 @@ func (m *Manager) StartProviderLogin(providerName string, method LoginMethod) (L
 			endWork()
 		}
 	}()
-	m.CancelProviderLogin(providerName)
-
-	attempt, err := m.beginLogin(providerName)
-	if err != nil {
-		return m.publishTerminalLogin(providerName, method, err), err
-	}
 
 	startedAt := time.Now()
 	run := &loginRun{
 		provider:  providerName,
-		attempt:   attempt,
 		done:      make(chan struct{}),
 		pastes:    make(chan loginPaste, 1),
 		startedAt: startedAt,
@@ -258,17 +254,29 @@ func (m *Manager) StartProviderLogin(providerName string, method LoginMethod) (L
 	ctx, cancel := context.WithDeadline(m.context(), run.deadline)
 	run.cancel = cancel
 
-	leave, admitted := m.registerLoginRun(run)
+	leave, displaced, admitted := m.registerLoginRun(run)
 	if !admitted {
-		down := run.teardown()
-		close(run.done)
-		err := m.shutdownError()
-		m.finishLoginRun(run, err, down)
-		return IdleLoginState(providerName), errors.Join(err, down.err())
+		cancel()
+		return IdleLoginState(providerName), m.shutdownError()
 	}
+	// Shown at once, so no client goes on showing the link of a sign-in
+	// this one replaced.
 	m.publishLoginFlow(run, run.flow, "")
+	if displaced != nil {
+		// Whatever ran for this provider, cancelled at the replacement. It
+		// ends, its temporary home removed, before this one cuts its own.
+		<-displaced.done
+	}
 
-	flow, notice, err := m.openLoginFlow(ctx, run, method, "")
+	// A cancel that came while this waited ends it before it prepares.
+	flow, notice := loginFlow{}, ""
+	err = ctx.Err()
+	if err == nil {
+		run.attempt, err = m.beginLogin(providerName)
+	}
+	if err == nil {
+		flow, notice, err = m.openLoginFlow(ctx, run, method, "")
+	}
 	if err != nil {
 		down := run.teardown()
 		m.finishLoginRun(run, err, down)
@@ -336,9 +344,12 @@ func (m *Manager) SubmitProviderLoginCode(providerName, pasted string) (LoginSta
 	// Verifying is stored in the same critical section that hands the code
 	// over: the run's next state, which can be a rejection a moment later,
 	// needs this lock to be stored, so it can never be overtaken by this one.
+	// Only a run showing its link takes a code: one still starting, or
+	// waiting for the run it replaced, would send a code meant for an
+	// earlier link against its own.
 	m.loginMu.Lock()
 	run := m.logins[providerName]
-	if run == nil {
+	if run == nil || !m.writesStateLocked(run) || run.flow.phase != LoginPhaseAwaitingCode {
 		m.loginMu.Unlock()
 		return m.ProviderLoginState(providerName), errNoLoginInProgress
 	}
@@ -365,22 +376,27 @@ func (m *Manager) SubmitProviderLoginCode(providerName, pasted string) (LoginSta
 // CancelProviderLogin ends whatever is running for this provider and leaves
 // it idle. It waits for the run to finish so the temporary home is gone before
 // the next sign-in cuts its own.
+//
+// Only the registered run writes its provider's state, and a cancel only when
+// none is registered. A running sign-in is cancelled and stays registered
+// until it settles idle, so a start in the meantime replaces it and waits for
+// it, and this returns whatever the state is then.
 func (m *Manager) CancelProviderLogin(providerName string) LoginState {
 	m.loginMu.Lock()
 	run := m.logins[providerName]
 	if run != nil {
-		delete(m.logins, providerName)
-	}
-	m.loginMu.Unlock()
-	if run != nil {
+		run.dismissed = true
 		run.cancel()
+		m.loginMu.Unlock()
 		<-run.done
+		return m.ProviderLoginState(providerName)
 	}
 	// Idle even when nothing was running: a client dismissing the panel over a
 	// finished sign-in is telling us the retained outcome has been read, and
 	// leaving it would put a stale success or failure in front of whoever
 	// opens the surface next.
-	idle := m.storeLoginState(IdleLoginState(providerName))
+	idle := m.storeLoginStateLocked(IdleLoginState(providerName))
+	m.loginMu.Unlock()
 	m.publishLoginState(idle)
 	return idle
 }
@@ -388,7 +404,8 @@ func (m *Manager) CancelProviderLogin(providerName string) LoginState {
 // ShutdownProviderLogins ends every live sign-in, refuses later ones, and
 // joins them along with the Codex sign-in refreshes dictation started.
 // Nothing is published: the process is going away, and a state nobody can
-// read is noise in the log.
+// read is noise in the log. The app cancels every run's parent context first,
+// so nothing a run does after this point commits.
 func (m *Manager) ShutdownProviderLogins() {
 	m.loginMu.Lock()
 	// Under loginMu, so every run admitted before the stop is registered
@@ -798,23 +815,33 @@ func joinLoginNotice(first, second string) string {
 //
 // loginMu guards the per-provider run pointers, their presentation fields and
 // the retained states. It is a leaf: nothing below it takes another Manager
-// lock, and every publish happens after it is released.
+// lock, and every publish happens after it is released. A run another
+// replaces, or a cancel dismisses, is cancelled under it (its context's
+// cancel takes no lock), so nothing that run does after that commits. A
+// provider's state is written only by its registered run, or by a cancel
+// that found none.
 
 // registerLoginRun admits run to the Manager's work and registers it, or
 // does neither once ShutdownProviderLogins has run. The returned leave ends
-// the admission.
-func (m *Manager) registerLoginRun(run *loginRun) (leave func(), ok bool) {
+// the admission. displaced is the run it replaced, still running or being
+// torn down after a cancel. It is cancelled here, under loginMu, so nothing
+// it does after the replacement commits; the caller waits for it to end.
+func (m *Manager) registerLoginRun(run *loginRun) (leave func(), displaced *loginRun, ok bool) {
 	m.loginMu.Lock()
 	defer m.loginMu.Unlock()
 	leave, ok = m.work.Enter()
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	if m.logins == nil {
 		m.logins = make(map[string]*loginRun, 2)
 	}
+	displaced = m.logins[run.provider]
+	if displaced != nil {
+		displaced.cancel()
+	}
 	m.logins[run.provider] = run
-	return leave, true
+	return leave, displaced, true
 }
 
 func (m *Manager) currentLoginFlow(run *loginRun) loginFlow {
@@ -829,7 +856,7 @@ func (m *Manager) currentLoginFlow(run *loginRun) loginFlow {
 // longer answers.
 func (m *Manager) publishLoginFlow(run *loginRun, flow loginFlow, notice string) LoginState {
 	m.loginMu.Lock()
-	if m.logins[run.provider] != run {
+	if !m.writesStateLocked(run) {
 		state := m.loginStates[run.provider]
 		m.loginMu.Unlock()
 		return state
@@ -843,7 +870,7 @@ func (m *Manager) publishLoginFlow(run *loginRun, flow loginFlow, notice string)
 
 func (m *Manager) publishLoginPhase(run *loginRun, phase LoginPhase, notice string) LoginState {
 	m.loginMu.Lock()
-	if m.logins[run.provider] != run {
+	if !m.writesStateLocked(run) {
 		state := m.loginStates[run.provider]
 		m.loginMu.Unlock()
 		return state
@@ -864,23 +891,19 @@ func (m *Manager) settleLoginRun(run *loginRun, phase LoginPhase, notice string)
 		return
 	}
 	delete(m.logins, run.provider)
-	state := m.storeLoginStateLocked(run.stateLocked(phase, notice))
+	state := run.stateLocked(phase, notice)
+	if run.dismissed {
+		state = IdleLoginState(run.provider)
+	}
+	state = m.storeLoginStateLocked(state)
 	m.loginMu.Unlock()
 	m.publishLoginState(state)
 }
 
-// publishTerminalLogin records a failure that happened before there was a run
-// to hang it on, which is how a caller learns why nothing started.
-func (m *Manager) publishTerminalLogin(providerName string, method LoginMethod, err error) LoginState {
-	state := LoginState{
-		Provider: providerName,
-		Phase:    LoginPhaseFailed,
-		Method:   method,
-		Error:    loginProse(err),
-	}
-	state = m.storeLoginState(state)
-	m.publishLoginState(state)
-	return state
+// writesStateLocked reports whether run may still show the user something:
+// it is registered and no cancel has dismissed it.
+func (m *Manager) writesStateLocked(run *loginRun) bool {
+	return m.logins[run.provider] == run && !run.dismissed
 }
 
 func (r *loginRun) stateLocked(phase LoginPhase, notice string) LoginState {
@@ -905,12 +928,6 @@ func (r *loginRun) stateLocked(phase LoginPhase, notice string) LoginState {
 		state.UserCode = r.flow.userCode
 	}
 	return state
-}
-
-func (m *Manager) storeLoginState(state LoginState) LoginState {
-	m.loginMu.Lock()
-	defer m.loginMu.Unlock()
-	return m.storeLoginStateLocked(state)
 }
 
 // storeLoginStateLocked retains the state under the next Seq and returns it

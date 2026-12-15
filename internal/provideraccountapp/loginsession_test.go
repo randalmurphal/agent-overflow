@@ -1,9 +1,14 @@
 package provideraccountapp
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
@@ -24,6 +29,12 @@ func (s *loginFrameSink) PublishLogin(state LoginState) {
 	s.mu.Lock()
 	s.frames = append(s.frames, state)
 	s.mu.Unlock()
+}
+
+func (s *loginFrameSink) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.frames)
 }
 
 func (s *loginFrameSink) newest() LoginState {
@@ -202,8 +213,8 @@ func closed(ch <-chan struct{}) func() bool {
 }
 
 // ShutdownProviderLogins cancels and joins a sign-in still opening its first
-// flow, and refuses a later one before it registers, removing the temporary
-// home that one had prepared.
+// flow, and refuses a later one before it registers, so that one prepares no
+// temporary home.
 func TestShutdownJoinsAStartingLoginAndRefusesLaterOnes(t *testing.T) {
 	manager, store, credentials := newTestManager(t)
 	// A mock script with no scripted responses holds Authenticate until its
@@ -270,4 +281,262 @@ func TestShutdownJoinsAStartingLoginAndRefusesLaterOnes(t *testing.T) {
 	if err != nil || len(results) != 0 {
 		t.Fatalf("temporary homes left after shutdown = %+v, %v; want none", results, err)
 	}
+}
+
+// Two sign-ins for one provider started at once leave one run: the start
+// that registers second cancels the first, which ends as a cancelled
+// sign-in does, so no run goes on where neither a cancel nor the shutdown
+// finds it.
+func TestTwoSignInsStartedAtOnceLeaveOneRun(t *testing.T) {
+	sink := &loginFrameSink{}
+	manager, store, _ := newTestManager(t)
+	manager.deps.Accounts = sink
+	// A mock script with no scripted responses holds Authenticate until its
+	// context ends, so each start stays open until its run is cancelled.
+	binary := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	manager.deps.ProviderBinary = func(string) string { return binary }
+	// An active account makes beginLogin skip the canonical-home probe.
+	if _, err := store.UpsertAndActivate(provideraccounts.Account{
+		ID: "seeded", Provider: string(provider.Claude), Email: "seeded@example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// beginLogin takes the reconcile lock after the start registers its run,
+	// so holding it holds the first start there and the second waiting for
+	// the first to end.
+	reconcile := manager.reconcileMutex(string(provider.Claude))
+	reconcile.Lock()
+	type start struct {
+		state LoginState
+		err   error
+	}
+	starts := make(chan start, 2)
+	for range 2 {
+		go func() {
+			state, err := manager.StartProviderLogin(string(provider.Claude), LoginMethodRemote)
+			starts <- start{state, err}
+		}()
+	}
+	waitfor.Until(t, "both starts to register", func() bool { return manager.work.Members() == 2 })
+	reconcile.Unlock()
+
+	first := await(t, "the displaced start to return", starts)
+	if first.err == nil {
+		t.Fatalf("the displaced start = %+v, want the cancelled sign-in's error", first.state)
+	}
+	manager.loginMu.Lock()
+	registered := len(manager.logins)
+	manager.loginMu.Unlock()
+	if registered != 1 {
+		t.Fatalf("%d sign-ins registered, want the one that registered last", registered)
+	}
+	manager.CancelProviderLogin(string(provider.Claude))
+	await(t, "the remaining start to return once cancelled", starts)
+	waitfor.Until(t, "every sign-in to leave the manager's work", func() bool { return manager.work.Members() == 0 })
+}
+
+// A sign-in that a racing start's run replaces while it waits at its commit
+// point saves nothing: the replacement cancels it as it takes its place in
+// the registry.
+func TestASignInReplacedAtItsCommitPointSavesNothing(t *testing.T) {
+	manager, _, credentials, sink := signInManager(t)
+	claudeName := string(provider.Claude)
+	fresh := claudeLoginAs("new@example.com", "signed-in", time.Now().Add(30*24*time.Hour))
+	attempt := completedLogin(t, manager, credentials, fresh)
+
+	reconcileMu := manager.reconcileMutex(claudeName)
+	reconcileMu.Lock()
+	unlock := sync.OnceFunc(reconcileMu.Unlock)
+	defer unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	adoption := startAdoption(ctx, t, manager, attempt, cancel)
+	// Adoption removes the temporary home just before it takes the lock.
+	waitfor.Until(t, "the sign-in to reach its commit point", func() bool {
+		_, err := os.Stat(attempt.home.Path)
+		return os.IsNotExist(err)
+	})
+	replacement := &loginRun{provider: claudeName, done: make(chan struct{}), cancel: func() {}}
+	leave, displaced, ok := manager.registerLoginRun(replacement)
+	if !ok || displaced != adoption.run {
+		t.Fatalf("registering the replacement = %v, displaced the waiting sign-in %v; want both", ok, displaced == adoption.run)
+	}
+	defer leave()
+	unlock()
+
+	if err := adoption.wait(t); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the replaced sign-in ended with %v, want it cancelled", err)
+	}
+	claudeSavedNothing(t, manager, sink, fresh)
+}
+
+// awaitingRun registers a Claude sign-in waiting for a code, as
+// StartProviderLogin leaves one. The provider's sign-in CLI dies with its
+// context, so the run's end is held here instead: end settles it and closes
+// it.
+func awaitingRun(t *testing.T, manager *Manager) (end func()) {
+	t.Helper()
+	run := &loginRun{
+		provider:  string(provider.Claude),
+		done:      make(chan struct{}),
+		pastes:    make(chan loginPaste, 1),
+		startedAt: time.Now(),
+		deadline:  time.Now().Add(time.Minute),
+		cancel:    func() {},
+	}
+	leave, _, _ := manager.registerLoginRun(run)
+	manager.publishLoginFlow(run, loginFlow{
+		method: LoginMethodRemote, phase: LoginPhaseAwaitingCode, authorizeURL: "https://example.test/first",
+	}, "")
+	return func() {
+		manager.finishLoginRun(run, context.Canceled, loginTeardown{})
+		close(run.done)
+		leave()
+	}
+}
+
+// cancelledRun is awaitingRun cancelled with CancelProviderLogin, returned
+// once the cancel waits for it to end.
+func cancelledRun(t *testing.T, manager *Manager) (cancelled <-chan LoginState, end func()) {
+	t.Helper()
+	end = awaitingRun(t, manager)
+	result := make(chan LoginState, 1)
+	go func() { result <- manager.CancelProviderLogin(string(provider.Claude)) }()
+	synctest.Wait()
+	return result, end
+}
+
+// startFailing starts a Claude sign-in whose binary does not exist.
+func startFailing(manager *Manager) <-chan error {
+	started := make(chan error, 1)
+	go func() {
+		_, err := manager.StartProviderLogin(string(provider.Claude), LoginMethodRemote)
+		started <- err
+	}()
+	return started
+}
+
+func seededClaudeManager(t *testing.T) (*Manager, *loginFrameSink) {
+	t.Helper()
+	sink := &loginFrameSink{}
+	manager, store, _ := newTestManager(t)
+	manager.deps.Accounts = sink
+	manager.deps.ProviderBinary = func(string) string { return filepath.Join(t.TempDir(), "missing-claude") }
+	// An active account makes beginLogin skip the canonical-home probe.
+	if _, err := store.UpsertAndActivate(provideraccounts.Account{
+		ID: "seeded", Provider: string(provider.Claude), Email: "seeded@example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return manager, sink
+}
+
+// A sign-in started while a cancel waits for the previous one to end waits
+// for it before it does anything, and the cancelled sign-in takes no code.
+func TestASignInStartedDuringACancelledOnesTeardownWaitsForIt(t *testing.T) {
+	manager, sink := seededClaudeManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		manager.deps.Context = t.Context
+		cancelled, end := cancelledRun(t, manager)
+		framesAtCancel := sink.count()
+
+		if _, err := manager.SubmitProviderLoginCode(string(provider.Claude), "code#state"); !errors.Is(err, errNoLoginInProgress) {
+			t.Fatalf("a code for the cancelled sign-in = %v, want %v", err, errNoLoginInProgress)
+		}
+		started := startFailing(manager)
+		synctest.Wait()
+		select {
+		case err := <-started:
+			t.Fatalf("the start returned %v while the cancelled sign-in was still ending", err)
+		default:
+		}
+		sink.mu.Lock()
+		frames := sink.frames[framesAtCancel:]
+		sink.mu.Unlock()
+		if len(frames) != 1 || frames[0].Phase != LoginPhaseStarting {
+			t.Fatalf("frames while the cancelled sign-in was ending = %+v, want the new one starting", frames)
+		}
+		end()
+		if err := <-started; err == nil {
+			t.Fatal("the sign-in with no binary started")
+		}
+		<-cancelled
+	})
+}
+
+// A sign-in that starts while a cancel waits for the previous one and then
+// fails keeps its failure: the cancel publishes nothing of its own over it.
+func TestALaterSignInsFailureSurvivesAnEarlierCancel(t *testing.T) {
+	manager, sink := seededClaudeManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		manager.deps.Context = t.Context
+		cancelled, end := cancelledRun(t, manager)
+		framesAtCancel := sink.count()
+		started := startFailing(manager)
+		synctest.Wait()
+		end()
+		if err := <-started; err == nil {
+			t.Fatal("the sign-in with no binary started")
+		}
+		<-cancelled
+		synctest.Wait()
+
+		state := manager.ProviderLoginState(string(provider.Claude))
+		if state.Phase != LoginPhaseFailed {
+			t.Fatalf("state after both = %+v, want the later sign-in's failure", state)
+		}
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		for _, frame := range sink.frames[framesAtCancel:] {
+			if frame.Phase == LoginPhaseIdle {
+				t.Fatalf("frames after the cancel = %+v, want none idle", sink.frames[framesAtCancel:])
+			}
+		}
+	})
+}
+
+// A sign-in that replaces another shows itself starting at once, takes no
+// code until it shows its own link, and, cancelled while it waits for the
+// one it replaced, ends without preparing anything.
+func TestASignInWaitingForTheOneItReplacedShowsStartingAndTakesNoCode(t *testing.T) {
+	manager, sink := seededClaudeManager(t)
+	var lookups atomic.Int32
+	missing := filepath.Join(t.TempDir(), "missing-claude")
+	manager.deps.ProviderBinary = func(string) string {
+		lookups.Add(1)
+		return missing
+	}
+	claudeName := string(provider.Claude)
+	synctest.Test(t, func(t *testing.T) {
+		manager.deps.Context = t.Context
+		end := awaitingRun(t, manager)
+		started := startFailing(manager)
+		synctest.Wait()
+
+		if state := manager.ProviderLoginState(claudeName); state.Phase != LoginPhaseStarting || state.AuthorizeURL != "" {
+			t.Fatalf("state once the replacement registered = %+v, want it starting with no link", state)
+		}
+		framesBefore := sink.count()
+		if _, err := manager.SubmitProviderLoginCode(claudeName, "code#state"); !errors.Is(err, errNoLoginInProgress) {
+			t.Fatalf("a code for the replaced link = %v, want %v", err, errNoLoginInProgress)
+		}
+		if count := sink.count(); count != framesBefore {
+			t.Fatalf("the refused code published %d frames, want none", count-framesBefore)
+		}
+
+		cancelled := make(chan LoginState, 1)
+		go func() { cancelled <- manager.CancelProviderLogin(claudeName) }()
+		synctest.Wait()
+		end()
+		if err := <-started; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the start cancelled while it waited = %v, want it cancelled", err)
+		}
+		if state := <-cancelled; state.Phase != LoginPhaseIdle {
+			t.Fatalf("state after the cancel = %+v, want idle", state)
+		}
+		if n := lookups.Load(); n != 0 {
+			t.Fatalf("the cancelled start prepared its sign-in (%d binary lookups), want nothing prepared", n)
+		}
+	})
 }
