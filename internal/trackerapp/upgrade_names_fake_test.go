@@ -80,6 +80,8 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `DROP TABLE thread_sessions`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 190`)
 		s.sqlOnStore(t, `DROP TRIGGER trg_threads_account_keeps_provider`)
 		s.sqlOnStore(t, `DROP INDEX idx_threads_account`)
 		s.sqlOnStore(t, `ALTER TABLE threads DROP COLUMN account_id`)

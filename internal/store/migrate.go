@@ -1804,6 +1804,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: itemsPostsMigrationVersion, Name: "items_posts", SQL: itemsPostsV187SQL},
 	{Version: itemsPostsPostIndexMigrationVersion, Name: "items_posts_post_index", SQL: itemsPostsPostIndexV188SQL},
 	{Version: threadAccountMigrationVersion, Name: "thread_account", SQL: threadAccountV189SQL},
+	{Version: threadSessionsMigrationVersion, Name: "thread_sessions", SQL: threadSessionsV190SQL},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

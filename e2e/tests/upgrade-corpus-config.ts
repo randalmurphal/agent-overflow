@@ -1022,5 +1022,6 @@ export const coverageAllowlist: CoverageAllowance[] = [
   { table: 'edit_file_snapshots', reason: 'a file checkpoint of an Edit the mock performs for real; the library scenarios edit through frames only' },
   { table: 'thread_fork_hidden', reason: 'rows a fork hides from its source after the cut' },
   { table: 'thread_fork_walked', reason: 'the walked anchors of a fork whose source kept writing' },
+  { table: 'thread_sessions', reason: 'a closed provider session; nothing starts a next session in a thread yet' },
   { table: 'thread_draft_recoveries', reason: 'the draft a revert-and-resend keeps while the resent turn runs' },
 ];

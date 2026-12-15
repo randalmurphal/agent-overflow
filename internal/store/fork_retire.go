@@ -61,6 +61,7 @@ var holderClearedRows = []struct{ table, column string }{
 	{"thread_pull_requests", "thread_id"},
 	{"thread_request_receipts", "target_thread_id"},
 	{"thread_requests", "caller_thread_id"},
+	{"thread_sessions", "thread_id"},
 	{"thread_tallies", "thread_id"},
 	{"thread_tickets", "thread_id"},
 }
