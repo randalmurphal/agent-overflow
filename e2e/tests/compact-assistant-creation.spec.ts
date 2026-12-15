@@ -8,7 +8,7 @@ import { test, expect, type SeedResult } from './fixtures.js';
 import { expandRunHolding } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { longPress } from './touch-helpers.js';
-import { postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
+import { expectOutputTaken, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
 const MODEL: Record<ProviderName, string> = { claude: 'claude-opus-4-7', codex: 'gpt-5.2-codex' };
 
@@ -44,6 +44,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await create.tap();
 
     await expect(page.getByTestId('chat-header-title')).toHaveText('Ops');
+    await expectOutputTaken(harness);
     // The opening is a member of the turn's posts run: counted in its
     // collapsed header, and an agent row from the app once it is open.
     const row = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="opening"]');

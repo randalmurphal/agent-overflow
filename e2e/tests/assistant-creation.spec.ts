@@ -23,7 +23,7 @@ import { test, expect, type SeedResult } from './fixtures.js';
 import { expandRunHolding } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { assistantsSection, assistantShell, projectRow } from './sidebar-sections-helpers.js';
-import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
+import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, expectOutputTaken, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
 const MODEL: Record<ProviderName, string> = { claude: 'claude-opus-4-7', codex: 'gpt-5.2-codex' };
 
@@ -111,6 +111,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     // The app wrote it, and the model reads that from its marks.
     expect(input.startsWith(`${aoMessageOpening()}You are "Ops"`), input).toBe(true);
     expect(input.endsWith(AO_MESSAGE_CLOSING), input).toBe(true);
+    await expectOutputTaken(harness, { cwd: agent.home });
     const openingRow = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="opening"]');
     await expandRunHolding(page, openingRow, '1 Thread post, 1 agent message');
     await expect(openingRow.getByTestId('agent-message-sender')).toHaveText('Agent Overflow');

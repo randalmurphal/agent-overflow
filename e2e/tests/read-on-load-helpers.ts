@@ -5,7 +5,7 @@ import { expect, type SeedResult } from './fixtures.js';
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { rowIn, shellIn } from './sidebar-sections-helpers.js';
-import { awaitTurnCompleted, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
+import { awaitTurnCompleted, expectOutputTaken, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 // Headless Chromium keeps every page visible; the page is told otherwise the
 // way the browser would tell it.
@@ -66,7 +66,10 @@ export async function seedFlaggedThreads(harness: HarnessApp, name: string): Pro
     afterTurns: 'silent',
   }));
   await harness.send(flagged, 'Flag it');
+  await expectOutputTaken(harness, { cwd: home });
   await awaitTurnCompleted(harness, flagged);
+  const flag = await harness.rpc<{ attention?: { kind: string } | null }>('GetThread', flagged);
+  expect(flag.attention?.kind, 'the post raises a review flag').toBe('review');
   const pending = async () => {
     const row = await harness.rpc<{ attention?: { at: number } | null; lastReadAt?: number | null }>('GetThread', flagged);
     return row.attention != null && (row.lastReadAt ?? 0) < row.attention.at;

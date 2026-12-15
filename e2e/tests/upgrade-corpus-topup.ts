@@ -18,7 +18,7 @@ import { writePeerSpawns, writeReviewDrafts, writeThreadRequests } from './upgra
 import { dbQuery, timed } from './upgrade-corpus-tools.js';
 import { compactBoundaryLine } from './agent-visibility-helpers.js';
 import { BOARD_ID, JIRA_ACCOUNT, JIRA_SITE, JIRA_TOKEN, SPRINT_ID, seedFakeJira, type TrackerConnection } from './tracker-helpers.js';
-import { awaitToolAnswer, awaitTurnCompleted, handOffAssistant, plainScenario, postTurn, threadToolsScenario } from './thread-tools-helpers.js';
+import { assistantHome, awaitToolAnswer, awaitTurnCompleted, expectOutputTaken, handOffAssistant, plainScenario, postTurn, threadToolsScenario } from './thread-tools-helpers.js';
 import {
   doneResult,
   humanGateWorkflow,
@@ -190,6 +190,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
         }
       }, { timeout: 10_000, intervals: [25, 50, 100] }).toBe(true);
       const id = created!.id;
+      await expectOutputTaken(harness, { cwd: await assistantHome(harness, id), timeoutMs: TURN_TIMEOUT_MS });
       await awaitTurnCompleted(harness, id, TURN_TIMEOUT_MS);
       threadIds.push(id);
       return id;
@@ -201,6 +202,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     const note = await uploadAttachment(harness, moved, 'handoff.txt', 'text/plain', Buffer.from(`Handoff v${version}\n`));
     await harness.rpc('SaveDraft', moved, `Top-up handoff draft v${version} [File #1]`, [note], [], null);
     const successor = await handOffAssistant(harness, moved, `Top-up v${version}: carry on`);
+    await expectOutputTaken(harness, { cwd: await assistantHome(harness, successor.id), timeoutMs: TURN_TIMEOUT_MS });
     await awaitTurnCompleted(harness, successor.id, TURN_TIMEOUT_MS);
     threadIds.push(successor.id);
     // New Thread, Same Assistant again, not sent in yet: the next thread
@@ -294,15 +296,13 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
         throw new Error(`top-up thread_cancel of the ${kind} ${label} did not cancel it: ${cancelled.text}`);
       }
     }
-    // The assistant's posts in its home, in order: its opening turn's, the
-    // scheduling turn's, then the one with needs review.
-    for (const turn of ['opening', 'scheduling']) {
-      const posted = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: TURN_TIMEOUT_MS });
-      if (posted.isError) throw new Error(`top-up thread_post of the ${turn} turn was refused: ${posted.text}`);
-    }
-    const flagged = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: TURN_TIMEOUT_MS });
-    if (flagged.isError) throw new Error(`top-up thread_post with needs review was refused: ${flagged.text}`);
+    // The assistant's posts in its home after its opening one, in order:
+    // the scheduling turn's, then the one with needs review.
+    await expectOutputTaken(harness, { cwd: home, timeoutMs: TURN_TIMEOUT_MS });
+    await expectOutputTaken(harness, { cwd: home, timeoutMs: TURN_TIMEOUT_MS });
     await awaitTurnCompleted(harness, agent.id, TURN_TIMEOUT_MS);
+    const flag = await harness.rpc<{ attention?: { kind: string } | null }>('GetThread', agent.id);
+    if (flag.attention?.kind !== 'review') throw new Error(`top-up post with needs review left the flag ${JSON.stringify(flag.attention)}`);
     // The person's message to the helper, which has no sidebar row, is a
     // nudge: its work is a run of the assistant's (thread_requests.nudge).
     const nudged = awaitTurnCompleted(harness, spawned.value.thread_id, TURN_TIMEOUT_MS);

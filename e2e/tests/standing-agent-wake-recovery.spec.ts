@@ -22,6 +22,7 @@ import {
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
+  expectOutputTaken,
   postTurn,
   setScenario,
   threadToolsScenario,
@@ -97,6 +98,7 @@ echo "the only report"
     await harness.send(thread, 'report once');
     const ack = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
     expect(ack.isError, ack.text).toBe(false);
+    await expectOutputTaken(harness, { cwd: home });
     await awaitTurnCompleted(harness, thread);
 
     // Claude's mock echoes whatever reaches a running session, so a
@@ -204,12 +206,14 @@ echo "the only report"
     expect(once.last_outcome).toBe('not delivered: the session ended before it took the wake in');
     expect(once.undelivered).toBe('not delivered: the session ended before it took the wake in');
     expect(once.last_output).toContain('"the only report"');
+    await expectOutputTaken(harness, { cwd: home });
     await turnFinished();
     await writeFile(join(home, 'again.release'), '');
     const second = await wakeInput(harness, home, 'the second report');
     expect(second.report.input).toContain(
       'The previous wake of this watch did not reach you; thread_status shows its output as last_output.',
     );
+    await expectOutputTaken(harness, { cwd: home });
     await turnFinished();
 
     // ---- An outside script's message the session never took in is
