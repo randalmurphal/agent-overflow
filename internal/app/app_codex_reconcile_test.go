@@ -702,7 +702,7 @@ func TestStartupRecoveryPreservesCompletedCodexSpawn(t *testing.T) {
 	if err != nil || len(live) != 0 {
 		t.Fatalf("historical spawn became live: %+v, %v", live, err)
 	}
-	if ownerships, err := st.ListIncompleteCodexSubagentOwnerships(threadID); err != nil || len(ownerships) != 1 {
+	if ownerships, err := st.ListIncompleteCodexSubagentOwnerships(mustLiveSession(t, st, threadID)); err != nil || len(ownerships) != 1 {
 		t.Fatalf("spawn ownership after restart = %+v, err=%v", ownerships, err)
 	}
 }

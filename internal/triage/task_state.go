@@ -61,9 +61,9 @@ func (r *Router) handleTaskUpdate(evt provider.ProviderEvent) error {
 //
 // The map dies with the session (cleanupThread) and the process; the column
 // survives both, and so does the PROVIDER's own task list, because every
-// Claude spawn keys it by the AO thread id (CLAUDE_CODE_TASK_LIST_ID, see
-// claude.Config.TaskListID), not by the session id a restart, rollback slice
-// or provider round-trip may replace. A resumed session therefore updates
+// Claude spawn keys it by the thread's live session
+// (CLAUDE_CODE_TASK_LIST_ID, see claude.Config.TaskListID), not by the
+// session id a restart, rollback slice or provider round-trip may replace. A resumed session therefore updates
 // and deletes ids minted before the restart, and without this seed those
 // events would find a nil map, apply to nothing, and never reach
 // projectTodoSnapshot: freezing the durable list in a state the provider has

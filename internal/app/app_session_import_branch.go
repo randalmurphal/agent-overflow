@@ -68,6 +68,16 @@ func (a *App) materializeImportedClaudeBranch(t store.Thread) store.Thread {
 		return t
 	}
 
+	// The import's branch is the thread's first session. Once a switch
+	// closed it, it is history only and the live session starts fresh.
+	live, err := a.store.LiveSession(t.ID)
+	if err != nil {
+		log.Printf("start session: read the live session of thread %s: %v", t.ID, err)
+		return t
+	}
+	if live.Seq() > 0 {
+		return t
+	}
 	state, found, err := a.store.GetThreadImportState(t.ID)
 	if err != nil {
 		log.Printf("start session: read import state for thread %s: %v", t.ID, err)

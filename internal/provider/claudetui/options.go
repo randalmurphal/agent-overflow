@@ -129,7 +129,7 @@ type Config struct {
 	// TaskListID is exported as CLAUDE_CODE_TASK_LIST_ID, an OWNED key like
 	// the gateway URL: buildEnv drops any inherited value and states this
 	// one. Same value and same reason as the headless Config.TaskListID (one
-	// binary, one task directory per thread).
+	// binary, one task directory per live session).
 	TaskListID string
 	// ReasoningEffort is the resolved `--effort` value (low/medium/high/xhigh/
 	// max), already mapped from SessionOptions by claude.ConfigFromOptions.

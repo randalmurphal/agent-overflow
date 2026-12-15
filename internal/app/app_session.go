@@ -196,7 +196,26 @@ func (a *App) buildSessionOptions(t store.Thread) (provider.SessionOptions, erro
 	// and an unresolved tier for the same thread.
 	opts.FastModeTierID = a.fastModeTierIDForModel(t.Provider, t.Model)
 
+	if provider.CapabilitiesForProvider(t.Provider).KeysTaskListBySession {
+		live, err := a.store.LiveSession(t.ID)
+		if err != nil {
+			return provider.SessionOptions{}, err
+		}
+		opts.TaskListID = taskListID(live)
+	}
+
 	return opts, nil
+}
+
+// taskListID names the provider task list of a live session. The thread's
+// first session keeps the thread id, so a thread that never switched keeps
+// its list; each later session gets a list of its own, and a closed
+// session's tasks stay with it.
+func taskListID(live store.LiveSession) string {
+	if live.Seq() == 0 {
+		return live.ThreadID()
+	}
+	return fmt.Sprintf("%s-session-%d", live.ThreadID(), live.Seq())
 }
 
 // startSessionNow builds the provider-specific launch config, stops
@@ -1110,7 +1129,11 @@ func (a *App) codexResumeCollabLaunches(threadID string) ([]codex.ResumeCollabLa
 	if a.store == nil {
 		return nil, nil
 	}
-	items, err := a.store.ListIncompleteCodexSubagentOwnerships(threadID)
+	live, err := a.store.LiveSession(threadID)
+	if err != nil {
+		return nil, fmt.Errorf("load Codex resume child ownership for thread %s: %w", threadID, err)
+	}
+	items, err := a.store.ListIncompleteCodexSubagentOwnerships(live)
 	if err != nil {
 		return nil, fmt.Errorf("load Codex resume child ownership for thread %s: %w", threadID, err)
 	}
