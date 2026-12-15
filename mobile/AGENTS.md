@@ -43,6 +43,7 @@ seams under `frontend/src/lib/native/` are:
 
 - network trust, HTTP, and WebSocket adapters;
 - lifecycle and hardware-back handling;
+- interactive keyboard dismissal during a timeline pull (`KeyboardPullPlugin`);
 - app lock and startup pairing adoption;
 - QR scanning and shell-local keybindings;
 - bundle synchronization and in-app APK updates;

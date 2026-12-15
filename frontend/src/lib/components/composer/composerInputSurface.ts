@@ -140,6 +140,7 @@ export interface ComposerInputSurfaceProps {
 export interface ComposerInputSurfaceHandle {
   /** False until the textarea is in the DOM. */
   inputMounted(): boolean;
+  blurInput(): void;
   focusInputAtEnd(): void;
   /** Focus with the caret at offset 0 — history recall's up-walk parks
    * the caret there so the next ArrowUp passes the caret gate again. */

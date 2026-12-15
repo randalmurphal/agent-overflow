@@ -8,7 +8,7 @@
   // can opt into a split menu for secondary actions like "new thread" or
   // "send without comments".
 
-  import { keepInputFocusOnTap } from '../keepInputFocusOnTap';
+  import { actionTarget, singleTarget } from '../composerActions';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Play from '@lucide/svelte/icons/play';
@@ -142,7 +142,6 @@
     <button
       type="button"
       onclick={handleClick}
-      {@attach keepInputFocusOnTap}
       {disabled}
       data-testid="composer-send"
       data-pending={showPending || null}
@@ -150,10 +149,11 @@
       aria-label={showPending ? PENDING_LABEL : idleLabel}
       title={showPending ? PENDING_LABEL : (disabledReason ?? idleLabel)}
       class={[
-        'relative inline-flex h-8 items-center justify-center rounded-l-full shrink-0 px-3 text-xs font-medium',
+        'inline-flex h-8 items-center justify-center rounded-l-full shrink-0 px-3 text-xs font-medium compact:ml-1.5 compact:before:-left-1.5 compact:before:right-0',
+        actionTarget,
         'transition-[background-color,transform,opacity] duration-150 cursor-pointer',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-accent/50',
-        'hover:scale-105 active:scale-95',
+        'hover:scale-105 active:scale-95 compact:active:scale-100 compact:hover:scale-100',
         'bg-accent text-surface-0 hover:bg-accent/85',
         disabledClass,
       ].join(' ')}
@@ -181,7 +181,8 @@
       aria-haspopup="menu"
       aria-expanded={menuOpen}
       class={[
-        'inline-flex h-8 w-7 compact:w-8 items-center justify-center rounded-r-full border-l border-surface-0/20',
+        'inline-flex h-8 w-7 compact:w-8 compact:mr-1.5 compact:before:left-0 compact:before:-right-1.5 items-center justify-center rounded-r-full border-l border-surface-0/20',
+        actionTarget,
         'bg-accent text-surface-0 hover:bg-accent/85 transition-colors cursor-pointer',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-accent/50',
         showPending ? 'disabled:cursor-default' : 'disabled:opacity-30 disabled:cursor-not-allowed',
@@ -213,7 +214,6 @@
   <button
     type="button"
     onclick={handleClick}
-    {@attach keepInputFocusOnTap}
     {disabled}
     data-testid={showStop ? 'composer-interrupt' : 'composer-send'}
     data-pending={showPending || null}
@@ -221,11 +221,12 @@
     aria-label={showPending ? PENDING_LABEL : showStop ? interruptLabel : idleLabel}
     title={showPending ? PENDING_LABEL : showStop ? interruptLabel : (disabledReason ?? idleLabel)}
     class={[
-      'relative inline-flex h-8 items-center justify-center rounded-full shrink-0',
+      'inline-flex h-8 items-center justify-center rounded-full shrink-0',
+      singleTarget,
       label && !showStop ? 'px-3 text-xs font-medium' : 'w-8',
       'transition-[background-color,transform,opacity] duration-150 cursor-pointer',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-accent/50',
-      'hover:scale-105 active:scale-95',
+      'hover:scale-105 active:scale-95 compact:active:scale-100 compact:hover:scale-100',
       showStop
         ? 'bg-error text-surface-0 hover:bg-error/85'
         : 'bg-accent text-surface-0 hover:bg-accent/85',

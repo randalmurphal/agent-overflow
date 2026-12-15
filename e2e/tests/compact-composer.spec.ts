@@ -1,5 +1,6 @@
 // Compact composer and workspace picker geometry as a soft keyboard shrinks
 // the viewport. The draft remains editable and the caret stays in view.
+import { swipe } from './background-tray-digest-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect } from './fixtures.js';
 import { seedAgentThread, startMock, claudeScenario, emit, RESULT_LINE, toolUseLine, toolResultLine, waitForGate, advance } from './agent-visibility-helpers.js';
@@ -52,7 +53,32 @@ test('a short viewport preserves room for chat and the full draft', async ({ har
   await expect(input).toHaveValue(draft);
 });
 
-test('tapping Send delivers one message without dismissing the keyboard', async ({ harness, page }) => {
+test('the timeline shows through toolbar gaps while the draft and controls stay legible', async ({ harness, page }) => {
+  await seedAgentThread(harness, 'transparent', 'Read behind the toolbar');
+  await page.setViewportSize({ width: 390, height: 440 });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const input = page.getByLabel('Message Input');
+  await expect(input).toBeVisible();
+  const toolbar = page.getByTestId('composer-toolbar');
+  const model = (await page.getByTestId('composer-model-menu-trigger').boundingBox())!;
+  const insideModel = { x: model.x + 10, y: model.y + 10, width: model.width - 20, height: model.height - 20 };
+  // Change only the surface behind the overlay, with the last message
+  // resting clear of it. This avoids tying the test to any theme colour.
+  const capture = async () => ({
+    draft: await input.screenshot(),
+    model: await page.screenshot({ clip: insideModel }),
+    row: await toolbar.screenshot(),
+  });
+  const before = await capture();
+  await page.getByTestId('message-timeline-scroll').evaluate(el => el.style.backgroundColor = 'magenta');
+  const after = await capture();
+  expect(after.draft.equals(before.draft)).toBe(true);
+  expect(after.model.equals(before.model)).toBe(true);
+  expect(after.row.equals(before.row)).toBe(false);
+});
+
+test('a tap near the draft edge sends once and releases the keyboard', async ({ harness, page }) => {
   const id = await seedAgentThread(harness, 'compact-send', 'Send a draft');
   await harness.rpc('HarnessSetScenario', { scenario: claudeScenario('compact-send', [emit([RESULT_LINE])]) });
   await page.setViewportSize({ width: 390, height: 440 });
@@ -61,11 +87,57 @@ test('tapping Send delivers one message without dismissing the keyboard', async 
   await startMock(harness, id);
   const input = page.getByLabel('Message Input');
   await input.tap();
-  await input.fill('Check the retry path.');
-  await page.getByTestId('composer-send').tap();
-  await expect(input).toHaveValue('');
+  const send = page.getByTestId('composer-send');
+  await expect(send).toBeDisabled();
+  const disabled = (await send.boundingBox())!;
+  await page.touchscreen.tap(disabled.x + disabled.width / 2, disabled.y + disabled.height / 2);
   await expect(input).toBeFocused();
+  await input.fill('Check the retry path.');
+  const actions = await page.getByTestId('composer-actions').boundingBox();
+  if (!actions) throw new Error('Missing send target');
+  // Land in the inset just beyond the painted circle. A miss also blurs
+  // the field, so verify the submitted message as well as focus.
+  const x = actions.x + actions.width - 3;
+  const y = actions.y + actions.height / 2;
+  expect(await page.getByTestId('composer-send').evaluate((button, point) =>
+    button.contains(document.elementFromPoint(point.x, point.y)), { x, y })).toBe(true);
+  await page.touchscreen.tap(x, y);
+  await expect(input).toHaveValue('');
+  await expect(input).not.toBeFocused();
   await expect(page.getByText('Check the retry path.', { exact: true })).toHaveCount(1);
+});
+
+test('only a deliberate downward pull on the timeline releases the draft', async ({ harness, page, browserName }) => {
+  await seedAgentThread(harness, 'pull', 'Read history');
+  await page.setViewportSize({ width: 390, height: 440 });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const input = page.getByLabel('Message Input');
+  await input.tap();
+  await input.fill('Keep this draft');
+  const drag = async (from: number, to: number) => {
+    if (browserName === 'chromium') return swipe(page, 150, from, to);
+    // WebKit has tap automation only. Dispatch the same timeline touch
+    // sequence as compact-reader-stop-scroll, with the real field focused.
+    await page.getByTestId('message-timeline-scroll').evaluate((el, { from, to }) => {
+      const touch = (type: string, clientY?: number) => {
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperty(event, 'touches', { value: clientY ? [{ clientX: 150, clientY }] : [] });
+        el.dispatchEvent(event);
+      };
+      touch('touchstart', from);
+      touch('touchmove', (from + to) / 2);
+      touch('touchmove', to);
+      touch('touchend');
+    }, { from, to });
+  };
+  await drag(245, 110);
+  await expect(input).toBeFocused();
+  await drag(110, 154);
+  await expect(input).toBeFocused();
+  await drag(110, 245);
+  await expect(input).not.toBeFocused();
+  await expect(input).toHaveValue('Keep this draft');
 });
 
 test('approval and attachment rows share the draft outline with pinned activity', async ({ harness, page }) => {

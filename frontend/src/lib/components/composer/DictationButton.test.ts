@@ -61,16 +61,4 @@ describe('<DictationButton>', () => {
     expect(button.dataset.error).toBe('true');
     expect(button.getAttribute('title')).toBe('Microphone access is blocked.');
   });
-
-  it('keeps the textarea focused under a touch tap', () => {
-    const f = dictationFixture();
-    const { getByTestId } = render(DictationButton, { props: { session: f.session } });
-    const touch = new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, cancelable: true });
-    const btn = getByTestId('composer-dictate');
-    btn.dispatchEvent(touch);
-    expect(touch.defaultPrevented).toBe(false);
-    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-    btn.dispatchEvent(down);
-    expect(down.defaultPrevented).toBe(true);
-  });
 });

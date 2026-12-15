@@ -24,6 +24,7 @@
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { installTimelineReconciliation } from './timelineReconciliation.svelte';
   import { installTimelineReconnect } from './timelineReconnect';
+  import { createKeyboardPull } from './keyboardPull';
   import { getChatContentWidthPx, getSettings, typographySignature } from '../../stores/settings.svelte';
   import { getProject } from '../../stores/projects.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
@@ -344,6 +345,7 @@
     }
   });
 
+  const keyboardPull = createKeyboardPull();
   const stick = createUseStickToBottomController({
     liveContentActive: liveContentActiveNow,
     quietContextSignal: () => anyMarkdownSettledSinceArm || mountedMarkdownCount === 0,
@@ -353,6 +355,7 @@
     onVirtualGeometry: handleVirtualGeometry,
     onViewportTravel: (offset, delta) => paging.readerMove(offset, delta),
     onAttributedReaderInput: (input) => {
+      if (input.source === 'touch' && input.direction < 0) keyboardPull.claim();
       restore.noteReaderGesture();
       paging.readerGesture(input.direction);
     },
@@ -857,6 +860,7 @@
   <div
     bind:this={scrollEl}
     {@attach attachScrollSurface}
+    {@attach compact ? keyboardPull.attach : undefined}
     class="pane-scroll-surface flex-1 min-h-0 w-full overflow-y-auto focus-visible:outline-none"
     style={forceShortStreamTiling
       ? `width:max(100%, ${WEBKIT_TILING_WIDTH_PX}px);overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`

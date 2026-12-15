@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import type { ThreadPane } from '../../../stores/thread.svelte';
   import ModelProviderMenu from './ModelProviderMenu.svelte';
+  import { keepInputFocusOnTap } from '../composerActions';
   import SendButton from './SendButton.svelte';
   import DictationButton from '../DictationButton.svelte';
   import type { DictationSession } from '../../../dictation/dictationSession.svelte';
@@ -113,7 +114,7 @@
   {@render attachment?.()}
   <ComposerTelemetry {pane} embedded />
 </div>
-<div class="relative col-start-2 row-start-2 flex items-center gap-1 p-2 pl-0 compact:p-1.5 compact:pl-0" data-testid="composer-actions">
+<div class="relative col-start-2 row-start-2 flex items-center gap-1 p-2 pl-0 compact:p-0 compact:gap-0" data-testid="composer-actions" {@attach keepInputFocusOnTap}>
   {#if dictation}
     <DictationButton session={dictation} />
   {/if}
