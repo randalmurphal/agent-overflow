@@ -234,6 +234,11 @@ func loadImportedForkSources(tx *sql.Tx) (_ []importedForkSource, err error) {
 	return sources, nil
 }
 
+// loadProviderSessionClaims maps each provider session to the threads that
+// ran it: an import's source, a live session, and a closed one. A pointer
+// fork copies its source's closed sessions, so a closed session is claimed
+// by the thread that ran it and not by the forks that hold its copy (a
+// fork whose own source holds the same closed row).
 func loadProviderSessionClaims(tx *sql.Tx) (_ map[ProviderSessionRef]map[string]struct{}, err error) {
 	rows, err := tx.Query(
 		`SELECT provider, session_id, thread_id FROM (
@@ -245,6 +250,14 @@ func loadProviderSessionClaims(tx *sql.Tx) (_ map[ProviderSessionRef]map[string]
 		            session_ref, id
 		       FROM threads
 		      WHERE COALESCE(session_ref, '') <> ''
+		     UNION ALL
+		     SELECT CASE s.provider WHEN 'claude-tui' THEN 'claude' ELSE s.provider END,
+		            s.session_ref, s.thread_id
+		       FROM thread_sessions AS s CROSS JOIN threads AS t ON t.id = s.thread_id
+		      WHERE s.session_ref <> ''
+		        AND NOT EXISTS (SELECT 1 FROM thread_sessions AS src
+		                         WHERE src.thread_id = t.fork_source_thread_id AND src.seq = s.seq
+		                           AND src.session_ref = s.session_ref)
 		 )`,
 	)
 	if err != nil {

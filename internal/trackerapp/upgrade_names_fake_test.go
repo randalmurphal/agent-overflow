@@ -80,6 +80,14 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v191 reinstalls the two import-claim triggers with an arm that
+		// names thread_sessions; stand-ins of the same names keep its drops
+		// valid on the reopen.
+		for _, trigger := range []string{"thread_import_state_unique_source_insert", "thread_import_state_unique_source_update"} {
+			s.sqlOnStore(t, `DROP TRIGGER `+trigger)
+			s.sqlOnStore(t, `CREATE TRIGGER `+trigger+` BEFORE UPDATE ON thread_import_state BEGIN SELECT 1; END`)
+		}
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 191`)
 		s.sqlOnStore(t, `DROP TABLE thread_sessions`)
 		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 190`)
 		s.sqlOnStore(t, `DROP TRIGGER trg_threads_account_keeps_provider`)
