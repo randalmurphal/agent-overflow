@@ -73,7 +73,7 @@ func (a *App) acquireCodexConn(
 	selection := *accountSelection
 	key := codexPoolKey(binary, identity, selection, env, isolateThreadID)
 	if account != nil {
-		key = dedicatedCodexPrefix(account.AccountID) + key
+		key = dedicatedConnectionPrefix(account.Provider, account.AccountID) + key
 	}
 
 	rawConn, release, err := a.sessionManager().runtime.Connections().Acquire(
@@ -155,8 +155,6 @@ func (a *App) drainCodexConnections() {
 	}
 	a.sessionRuntime.Connections().DrainPrefix("codex|")
 }
-
-func dedicatedCodexPrefix(id string) string { return "codex-dedicated|" + id + "|" }
 
 // Both a pooled server and the fallback after an unload failure cache
 // their login until process exit.

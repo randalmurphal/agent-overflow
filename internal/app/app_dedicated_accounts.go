@@ -227,6 +227,10 @@ func (a *App) removeDedicatedAccount(ctx context.Context, providerName, accountI
 	})
 }
 
+func dedicatedConnectionPrefix(providerName, accountID string) string {
+	return providerName + "-dedicated|" + accountID + "|"
+}
+
 // endDedicatedSessions ends the session of every thread bound to
 // providerName's dedicated account accountID, each under its thread's lock,
 // and returns those threads. A removal calls it while it holds the account,
@@ -254,8 +258,8 @@ func (a *App) endDedicatedSessions(providerName, accountID string) ([]string, er
 		}
 		ended = append(ended, threadID)
 	}
-	if providerName == string(provider.Codex) && a.sessionRuntime != nil {
-		a.sessionRuntime.Connections().DrainPrefix(dedicatedCodexPrefix(accountID))
+	if a.sessionRuntime != nil {
+		a.sessionRuntime.Connections().DrainPrefix(dedicatedConnectionPrefix(providerName, accountID))
 	}
 	return ended, errors.Join(errs...)
 }

@@ -58,7 +58,7 @@ var providerKindComparisonBudgets = map[string]int{
 	"internal/mcpapp/thread.go":                        9,
 	"internal/mcpapp/workspace_auth.go":                4,
 	"internal/notify/mapping.go":                       4,
-	"internal/provideraccountapp/accounts.go":          4,
+	"internal/provideraccountapp/accounts.go":          3,
 	"internal/provideraccountapp/credentialuse.go":     3,
 	"internal/provideraccountapp/identity.go":          8,
 	"internal/provideraccountapp/login.go":             3,
