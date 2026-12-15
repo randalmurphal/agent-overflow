@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -195,7 +196,14 @@ func readClaudeItem(service, username string) ([]byte, error) {
 	if len(data) == 0 || len(data) > 2*maxCredentialBytes {
 		return nil, errIncompleteLogin
 	}
-	return data, nil
+	// security -w prints a binary password as hex. Decode only a JSON
+	// object so ordinary text and the sealed companion stay byte-exact.
+	if len(data) > 0 && data[0] != '{' {
+		if decoded, err := hex.DecodeString(string(data)); err == nil && bytes.HasPrefix(bytes.TrimSpace(decoded), []byte("{")) && json.Valid(decoded) {
+			data = decoded
+		}
+	}
+	return data, validateClaudeKeychainWrite(data)
 }
 
 // itemPresent answers whether the Keychain item itself exists, with no

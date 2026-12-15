@@ -415,7 +415,8 @@ func TestSecurityMovesSplitLogin(t *testing.T) {
 	home := t.TempDir()
 	log := filepath.Join(home, "calls")
 	t.Setenv("FAKE_SECURITY_LOG", log)
-	t.Setenv("FAKE_SECURITY_READ_PAYLOAD", `{"organizationUuid":"org","keychainOverflow":{"slot":"a","key":"RtpeCz0F6YE3UTO6N1W660AnrGBw04czPvxH0RsLKF8=","organizationUuid":"org","login":"1d8fc6ceb1f94c63"}}`)
+	primary := `{"organizationUuid":"org","keychainOverflow":{"slot":"a","key":"RtpeCz0F6YE3UTO6N1W660AnrGBw04czPvxH0RsLKF8=","organizationUuid":"org","login":"1d8fc6ceb1f94c63"}}`
+	t.Setenv("FAKE_SECURITY_READ_PAYLOAD", hex.EncodeToString([]byte(primary+"\n")))
 	if _, err := kc.read(home, true); err == nil || IsCredentialMissing(err) {
 		t.Error("missing overflow accepted as a complete or absent login")
 	}

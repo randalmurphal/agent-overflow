@@ -5,22 +5,16 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"unicode/utf16"
 )
 
-// security -w renders binary passwords as hex. Claude expects to parse
-// its output as JSON, so use printable ASCII for file migrations too.
+// Claude expects to parse the output of security -w as JSON, so use
+// printable ASCII for file migrations too.
 // Preserve already printable bytes, including spaces, for digest checks.
 func claudeKeychainJSON(data []byte) ([]byte, error) {
-	if len(data) > 0 && data[0] != '{' {
-		if decoded, err := hex.DecodeString(string(data)); err == nil && bytes.HasPrefix(bytes.TrimSpace(decoded), []byte("{")) && json.Valid(decoded) {
-			data = decoded
-		}
-	}
 	if bytes.IndexFunc(data, func(r rune) bool { return r < 0x20 || r > 0x7e }) < 0 {
 		return data, validateClaudeKeychainWrite(data)
 	}
