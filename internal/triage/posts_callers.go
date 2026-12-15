@@ -20,7 +20,8 @@ import (
 //     when the call names its turn (enterPostsTurnLocked);
 //   - the output tool calls the stream opened in the open turn, top-level
 //     or a subagent's (postsTurn.outputToolUses, Claude).
-// Nothing is inferred: a call the stream has not placed is unconfirmed.
+// Nothing is inferred: a call the stream has not placed is unconfirmed, and
+// waits until the stream places it (admitPostsOutputLocked).
 
 // callerVerdict is what the stream says about a call's caller.
 type callerVerdict uint8
@@ -50,7 +51,12 @@ func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCall
 		}
 		return callerNotMain
 	}
-	if caller.Conversation == "" || st.postsRoot == "" {
+	// A call that names neither its tool call nor its conversation is
+	// one no frame can place.
+	if caller.Conversation == "" {
+		return callerNotMain
+	}
+	if st.postsRoot == "" {
 		return callerUnconfirmed
 	}
 	if caller.Parent != "" || caller.Conversation != st.postsRoot {
@@ -80,6 +86,7 @@ func (r *Router) notePostsRoot(evt provider.ProviderEvent, conversation string) 
 	}
 	if st := r.threadStateIfPresent(evt.ThreadID); st != nil && st.postsSession {
 		st.postsRoot = conversation
+		r.wakePostsCallersLocked()
 	}
 }
 
@@ -129,4 +136,5 @@ func (r *Router) notePostsToolUse(evt provider.ProviderEvent) {
 		return
 	}
 	pt.outputToolUses[id] = main
+	r.wakePostsCallersLocked()
 }

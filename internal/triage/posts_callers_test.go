@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -191,10 +192,11 @@ func TestAClaudeCallIsPlacedByTheFramesThatNameIt(t *testing.T) {
 	}
 }
 
-// The verdict tells a call the stream cannot place from one it places
-// elsewhere: no init named the session's conversation, the call names no
-// conversation, or its turn when the stream named none, is unconfirmed; a
-// parent, another conversation or another turn is not the main agent.
+// The verdict tells a call the stream has not placed yet from one it
+// places elsewhere: no init named the session's conversation, or the call
+// names its turn when the stream named none, is unconfirmed; a parent,
+// another conversation, another turn or no conversation at all is not the
+// main agent.
 func TestPostsCallerVerdicts(t *testing.T) {
 	named := &postsTurn{providerTurn: "turn-1"}
 	unnamed := &postsTurn{}
@@ -208,7 +210,7 @@ func TestPostsCallerVerdicts(t *testing.T) {
 		{"main", "root", named, provider.ToolCaller{Conversation: "root", Turn: "turn-1"}, callerMain},
 		{"main, no turn named", "root", unnamed, provider.ToolCaller{Conversation: "root"}, callerMain},
 		{"no root recorded", "", named, provider.ToolCaller{Conversation: "root", Turn: "turn-1"}, callerUnconfirmed},
-		{"no conversation", "root", named, provider.ToolCaller{Turn: "turn-1"}, callerUnconfirmed},
+		{"no conversation", "root", named, provider.ToolCaller{Turn: "turn-1"}, callerNotMain},
 		{"turn the stream did not name", "root", unnamed, provider.ToolCaller{Conversation: "root", Turn: "turn-1"}, callerUnconfirmed},
 		{"child", "root", named, provider.ToolCaller{Conversation: "child", Parent: "root", Turn: "turn-c"}, callerNotMain},
 		{"parent on the root", "root", named, provider.ToolCaller{Conversation: "root", Parent: "x", Turn: "turn-1"}, callerNotMain},
@@ -360,13 +362,14 @@ func codexEcho(t *testing.T, r *Router, rowID, providerTurn string) {
 // was queued for. The echo names the provider turn, and the posts turn it
 // opens records it, so the main agent's post, quiet end and turn-end check
 // in it are placed. A provider whose echo names no turn leaves the turn
-// with no id, and a call naming a turn stays unconfirmed, as before.
+// with no id: a post or quiet end naming a turn waits unplaced until its
+// caller leaves, and the turn-end check is refused.
 func TestACodexTurnASteeredEchoOpenedTakesItsProviderTurn(t *testing.T) {
 	main := provider.ToolCaller{Conversation: "root", Turn: "turn-0"}
 	for name, echoTurn := range map[string]string{"the echo names its turn": "turn-0", "the echo names none": ""} {
-		outputs := map[string]func(t *testing.T, r *Router) bool{
-			"post": func(t *testing.T, r *Router) bool {
-				result, err := r.PublishPost("t1", "s", Post{Caller: main, Text: "Done."})
+		outputs := map[string]func(t *testing.T, r *Router, ctx context.Context) bool{
+			"post": func(t *testing.T, r *Router, ctx context.Context) bool {
+				result, err := r.PublishPost(ctx, "t1", "s", Post{Caller: main, Text: "Done."})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -375,8 +378,10 @@ func TestACodexTurnASteeredEchoOpenedTakesItsProviderTurn(t *testing.T) {
 				}
 				return result.Refusal == PostTaken
 			},
-			"quiet": func(_ *testing.T, r *Router) bool { return r.EndTurnQuiet("t1", "s", main) == PostTaken },
-			"turn-end check": func(_ *testing.T, r *Router) bool {
+			"quiet": func(_ *testing.T, r *Router, ctx context.Context) bool {
+				return r.EndTurnQuiet(ctx, "t1", "s", main) == PostTaken
+			},
+			"turn-end check": func(_ *testing.T, r *Router, _ context.Context) bool {
 				reminded := r.DecideTurnEnd("t1", "s", &main)
 				r.mu.Lock()
 				refused := r.state("t1").turnEndRefused
@@ -402,7 +407,13 @@ func TestACodexTurnASteeredEchoOpenedTakesItsProviderTurn(t *testing.T) {
 				if got := providerTurnOf(r, "t1", 1); got != echoTurn {
 					t.Fatalf("the echo's turn recorded provider turn %q, want %q", got, echoTurn)
 				}
-				if got, want := placed(t, r), echoTurn != ""; got != want {
+				// A call nothing will place waits; its caller has left.
+				ctx, leave := context.WithCancel(t.Context())
+				if echoTurn == "" {
+					leave()
+				}
+				defer leave()
+				if got, want := placed(t, r, ctx), echoTurn != ""; got != want {
 					t.Fatalf("the main agent's %s naming turn-0 placed %v, want %v", output, got, want)
 				}
 			})
@@ -432,7 +443,7 @@ func TestACodexPostsTurnKeepsItsProviderTurnOnEveryOpening(t *testing.T) {
 		if got := providerTurnOf(r, "t1", 0); got != "turn-0" {
 			t.Fatalf("the steered turn's provider turn = %q, want turn-0", got)
 		}
-		if result, err := r.PublishPost("t1", "s", Post{Caller: main, Text: "Done."}); err != nil || result.Refusal != PostTaken {
+		if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: main, Text: "Done."}); err != nil || result.Refusal != PostTaken {
 			t.Fatalf("post %+v, %v; want it taken", result, err)
 		}
 	})
@@ -450,30 +461,8 @@ func TestACodexPostsTurnKeepsItsProviderTurnOnEveryOpening(t *testing.T) {
 		if got := providerTurnOf(r, "t1", 0); got != "turn-0" {
 			t.Fatalf("after turn/started the provider turn = %q, want turn-0", got)
 		}
-		if result, err := r.PublishPost("t1", "s", Post{Caller: main, Text: "Done."}); err != nil || result.Refusal != PostTaken {
+		if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: main, Text: "Done."}); err != nil || result.Refusal != PostTaken {
 			t.Fatalf("post %+v, %v; want it taken", result, err)
 		}
 	})
-}
-
-// A Claude main agent's call whose tool-use frame the router has not yet
-// handled is refused as unconfirmed. The model's retry is a new call
-// under a fresh tool-use id, whose frame the stream names before the call
-// reaches the app: it is taken.
-func TestAClaudeCallRefusedBeforeItsFrameIsTakenOnRetry(t *testing.T) {
-	r, _, _ := postsDeferralThread(t, "s", true)
-	first := Post{Caller: provider.ToolCaller{ToolUse: "toolu_late"}, Text: "Done."}
-	if result, err := r.PublishPost("t1", "s", first); err != nil || result.Refusal != PostUnconfirmed {
-		t.Fatalf("a call before its frame: %+v, %v; want it unconfirmed", result, err)
-	}
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_late", "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_retry", "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	retry := Post{Caller: provider.ToolCaller{ToolUse: "toolu_retry"}, Text: "Done."}
-	if result, err := r.PublishPost("t1", "s", retry); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("the retry under a fresh id: %+v, %v; want it taken", result, err)
-	}
 }

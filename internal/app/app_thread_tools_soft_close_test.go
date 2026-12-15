@@ -147,7 +147,7 @@ func TestARemindedPostReachesItsRequester(t *testing.T) {
 		t.Fatal("the turn-end check did not remind the turn that has not posted")
 	}
 	w.feed(t, `{"type":"assistant","message":{"id":"msg-post","role":"assistant","content":[{"type":"tool_use","id":"toolu_post","name":"mcp__ao-thread-tools__thread_post","input":{"text":"Backfill done."}}]},"parent_tool_use_id":null,"session_id":"sess-request"}`)
-	result, err := q.f.app.triageRouter().PublishPost(q.target.ID, q.session, triage.Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Backfill done: 41,220 rows."})
+	result, err := q.f.app.triageRouter().PublishPost(t.Context(), q.target.ID, q.session, triage.Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Backfill done: 41,220 rows."})
 	if err != nil || result.Refusal != triage.PostTaken {
 		t.Fatalf("the continuation's post: %+v, %v", result, err)
 	}

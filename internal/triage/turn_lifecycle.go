@@ -1452,6 +1452,7 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 	st.turnEndChecked = false
 	st.turnEndRefused = false
 	stampPosts := st.enterPostsTurnLocked(turnIndex, providerTurn)
+	r.wakePostsCallersLocked()
 	r.mu.Unlock()
 	if scheduleNotify != nil {
 		scheduleNotify(threadID)
@@ -1761,6 +1762,7 @@ func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToke
 	if pt := st.postsTurns[turnIndex]; pt != nil {
 		pt.outputToolUses = nil
 	}
+	r.wakePostsCallersLocked()
 	stop, owed = st.settleWaitingStopLocked(turnIndex, cut, soft)
 	return settlementClaimed, stop, owed
 }
@@ -2655,6 +2657,7 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	identity.closing = false
 	identity.stopped = false
 	identity.sessionToken = sessionToken
+	r.wakePostsCallersLocked()
 	identity.epoch++
 	// This is NOT the cleanup sweep: a start that replaces a live session
 	// reaches here without CleanupThread, so the thread's state entry can be fully

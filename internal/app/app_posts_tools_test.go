@@ -31,14 +31,21 @@ import (
 // subagent toolu_sub. It returns the registration's endpoint.
 func postsToolsThread(t *testing.T, app *App) (store.Thread, string, string) {
 	t.Helper()
+	router := triage.NewRouter(app.triageRouterConfig(app.store))
+	app.setTriageRouter(router)
+	return postsToolsThreadOn(t, app, router)
+}
+
+// postsToolsThreadOn is postsToolsThread on router, which app already
+// uses, so one router can hold several posts threads.
+func postsToolsThreadOn(t *testing.T, app *App, router *triage.Router) (store.Thread, string, string) {
+	t.Helper()
 	thread, token := remoteMCPThread(t, app, string(provider.Claude))
 	app.sessionManager().put(thread.ID, session{Token: token, Provider: string(provider.Claude), ToolCaller: claude.MCPToolCaller})
 	servers, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token, Posts: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := triage.NewRouter(app.triageRouterConfig(app.store))
-	app.setTriageRouter(router)
 	router.MarkThreadActive(thread.ID, token)
 	router.AdmitPostsSession(thread.ID, token)
 	output := func(id, parent string) provider.ProviderEvent {
@@ -104,8 +111,8 @@ func postsOf(t *testing.T, app *App, threadID string) []store.Item {
 }
 
 // The main agent's post is written into its turn and flags the thread with
-// the post's first line; a subagent's call, an unplaced one, and one that
-// does not say who made it are refused with what the caller can do, and
+// the post's first line; a subagent's call and one that does not say who
+// made it are refused with what the caller can do, and
 // the last warns the session once. The main agent's quiet end is taken.
 func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 	t.Parallel()
@@ -182,7 +189,6 @@ func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 		want string
 	}{
 		"a subagent's call": {claudeCallMeta("toolu_sub"), "Subagents cannot post or end quietly. Report your findings to the main assistant."},
-		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "Nothing was posted. Caller unconfirmed. Main assistant, retry this call. Subagents, report back instead."},
 		"no caller":         {nil, "Nothing was posted. Caller identity missing. Do not retry. The user was warned."},
 		"another caller":    {map[string]any{"progressToken": 1}, "Nothing was posted. Caller identity missing. Do not retry. The user was warned."},
 	} {
@@ -213,7 +219,6 @@ func TestAPostsSessionsMainAgentPosts(t *testing.T) {
 		want string
 	}{
 		"a subagent's call": {claudeCallMeta("toolu_sub"), "Subagents cannot post or end quietly. Report your findings to the main assistant."},
-		"an unplaced call":  {claudeCallMeta("toolu_unseen"), "The turn was not ended. Caller unconfirmed. Main assistant, retry this call. Subagents, report back instead."},
 		"no caller":         {nil, "The turn was not ended. Caller identity missing. Do not retry. The user was warned."},
 	} {
 		if refused, text := postsToolCall(t, endpoint, threadtools.ToolQuiet, map[string]any{}, tc.meta); !refused || text != "["+postRefusedCode+"] "+tc.want {
