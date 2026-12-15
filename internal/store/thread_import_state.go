@@ -263,13 +263,14 @@ func (s *Store) HasItemsAfterCursor(threadID string, turnIndex, itemIndex int) (
 // the thread that claims it. It is the dedup set an import scan subtracts
 // from its candidates, which is what makes "Import All" safe to press twice.
 //
-// The union covers all three ways a thread can point at a session file:
+// The union covers every way a thread can point at a session file:
 // session_ref (a live or previously-resumed session), pending_fork_session_ref
 // (a fork whose session exists on disk but has not been resumed yet — the
-// case a session_ref-only check misses), and an earlier import's recorded
-// source. When several threads claim one ref the lowest thread id wins; the
-// caller only asks whether the ref is taken, and a stable answer keeps the
-// scan reproducible.
+// case a session_ref-only check misses), a closed session the thread ran
+// before its live one (thread_sessions, history only and never importable),
+// and an earlier import's recorded source. When several threads claim one
+// ref the lowest thread id wins; the caller only asks whether the ref is
+// taken, and a stable answer keeps the scan reproducible.
 type ProviderSessionRef struct {
 	Provider  string
 	SessionID string
@@ -288,6 +289,10 @@ func (s *Store) ListImportedSessionRefs() (_ map[ProviderSessionRef]string, err 
 		     UNION ALL
 		     SELECT provider, source_session_id, thread_id FROM thread_import_state
 		      WHERE source_session_id <> ''
+		     UNION ALL
+		     SELECT CASE provider WHEN 'claude-tui' THEN 'claude' ELSE provider END,
+		            session_ref, thread_id FROM thread_sessions
+		      WHERE session_ref <> ''
 		     UNION ALL
 		     SELECT r.provider, r.session_ref, t.target_thread_id
 		       FROM thread_transfer_sessions r JOIN thread_transfers t ON t.id = r.transfer_id

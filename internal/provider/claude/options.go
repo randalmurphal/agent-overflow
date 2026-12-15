@@ -196,7 +196,7 @@ func ConfigFromOptions(opts provider.SessionOptions) Config {
 	return Config{
 		Model:                claudeModelForContextWindow(model, contextWindow),
 		WorkDir:              opts.WorkDir,
-		TaskListID:           opts.ThreadID,
+		TaskListID:           opts.TaskListID,
 		Resume:               opts.Resume,
 		ResumeAt:             opts.ResumeAt,
 		ForkSession:          opts.ForkSession,

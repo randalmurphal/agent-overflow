@@ -182,6 +182,10 @@ type Capabilities struct {
 	// picks up a switched account on its next request instead of keeping the
 	// old one until it reconnects.
 	AccountSwitchReachesRunningTurns bool
+	// KeysTaskListBySession reports whether the provider keys its task list
+	// by SessionOptions.TaskListID (Claude's CLAUDE_CODE_TASK_LIST_ID), so a
+	// session start names the list from the thread's live session.
+	KeysTaskListBySession bool
 }
 
 // UsesClaudeProjectsDir reports whether the provider keeps its per-workspace
@@ -268,6 +272,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsAppendSystemPrompt: true,
 			SupportsOwnMemory:          true,
 			AccountMode:                AccountModeNone,
+			KeysTaskListBySession:      true,
 		}
 	case string(Claude):
 		// Headless: base64-inlines image bytes (the zero-value ingestion); named
@@ -291,6 +296,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			RollbackGranularity:              RollbackItem,
 			EchoesUserMessageID:              true,
 			AccountSwitchReachesRunningTurns: true,
+			KeysTaskListBySession:            true,
 		}
 	case string(Agy):
 		return Capabilities{

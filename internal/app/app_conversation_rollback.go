@@ -198,10 +198,10 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	}
 
 	// The activity-rail todo list (threads.live_todo) deliberately survives
-	// the cut. Claude keys its task list by thread (claude.Config.TaskListID),
-	// so the next session still holds the same tasks, tail ones included;
-	// clearing AO's copy would only make the rail disagree with what the
-	// agent has.
+	// the cut. Claude keys its task list by the thread's live session
+	// (claude.Config.TaskListID), which a cut keeps, so the next session
+	// still holds the same tasks, tail ones included; clearing AO's copy
+	// would only make the rail disagree with what the agent has.
 
 	// If truncation below fails, the timeline still holds the rows and the
 	// anchor, and a retry converges: the provider rollback re-runs against

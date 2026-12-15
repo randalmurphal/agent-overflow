@@ -334,12 +334,45 @@ func (s *Store) LastTurnIndex(threadID string) (int, error) {
 
 // NextTurnIndex reserves known turns even when they have no cached items yet.
 // An empty thread starts at zero; unlike LastTurnIndex, zero is not ambiguous.
+// The next turn is never before the live session's first turn: a closed
+// session's boundary turn is never a provider turn, and a switch can close
+// a session before its boundary turn holds a row.
 func (s *Store) NextTurnIndex(threadID string) (int, error) {
 	index, err := s.lastTurnIndex(threadID)
-	if err != nil || !index.Valid {
+	if err != nil {
 		return 0, err
 	}
-	return int(index.Int64) + 1, nil
+	first, err := liveFirstTurnQ(s.reader(), threadID)
+	if err != nil || !index.Valid {
+		return first, err
+	}
+	return max(int(index.Int64)+1, first), nil
+}
+
+// LiveTurnIndex is the turn a provider event files into when no turn is
+// open: the last turn, or the live session's first turn while the live
+// session holds none, so nothing files into a closed session's boundary
+// turn. A thread that never switched reads LastTurnIndex.
+func (s *Store) LiveTurnIndex(threadID string) (int, error) {
+	last, err := s.LastTurnIndex(threadID)
+	if err != nil {
+		return 0, err
+	}
+	first, err := liveFirstTurnQ(s.reader(), threadID)
+	if err != nil {
+		return 0, err
+	}
+	return max(last, first), nil
+}
+
+// liveFirstTurnQ is threadID's live session's first turn: the last closed
+// session's end_turn, or 0 for a thread that never switched.
+func liveFirstTurnQ(q sqlQueryer, threadID string) (int, error) {
+	var first int
+	if err := q.QueryRow(`SELECT COALESCE(MAX(end_turn), 0) FROM thread_sessions WHERE thread_id = ?`, threadID).Scan(&first); err != nil {
+		return 0, fmt.Errorf("store: read the live session's first turn of %s: %w", threadID, err)
+	}
+	return first, nil
 }
 
 // lastTurnIndex reads the newest row through the timeline arms, each an

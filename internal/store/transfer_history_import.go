@@ -316,15 +316,19 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 
 // checkTransferredSessionsTx refuses closed sessions the installed history
 // does not hold as a switch leaves them: each session's boundary turn, its
-// end_turn-1, holds the session's boundary row, no user message and no
-// provider turn. The installed history is the thread's own items: a
-// transfer target reads through no lineage or import chunk.
+// end_turn-1, holds the session's boundary row and is never a provider
+// turn: no user or assistant row and no turns row, the rule v192's
+// triggers keep for every later write (migration_v192_boundary_turn.go;
+// migration SQL is frozen, so the predicate is restated here). The import
+// writes the items before the session records, so the triggers do not see
+// them. The installed history is the thread's own items: a transfer target
+// reads through no lineage or import chunk.
 func checkTransferredSessionsTx(tx *sql.Tx, threadID string) (err error) {
 	rows, err := tx.Query(`SELECT s.seq, s.boundary_item_id,
 		  NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
 		    AND items.id = s.boundary_item_id AND items.turn_index = s.end_turn - 1),
 		  EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
-		    AND items.turn_index = s.end_turn - 1 AND items.kind = 'user_text'),
+		    AND items.turn_index = s.end_turn - 1 AND items.role <> 'system'),
 		  EXISTS (SELECT 1 FROM turns WHERE turns.thread_id = s.thread_id AND turns.turn_index = s.end_turn - 1)
 		FROM thread_sessions AS s WHERE s.thread_id = ? ORDER BY s.seq`, threadID)
 	if err != nil {
@@ -334,15 +338,15 @@ func checkTransferredSessionsTx(tx *sql.Tx, threadID string) (err error) {
 	for rows.Next() {
 		var seq int
 		var boundary string
-		var misplaced, userRow, providerTurn bool
-		if err := rows.Scan(&seq, &boundary, &misplaced, &userRow, &providerTurn); err != nil {
+		var misplaced, providerRow, providerTurn bool
+		if err := rows.Scan(&seq, &boundary, &misplaced, &providerRow, &providerTurn); err != nil {
 			return fmt.Errorf("transfer: read the sessions of %s: %w", threadID, err)
 		}
 		switch {
 		case misplaced:
 			return fmt.Errorf("%w: %s session %d's boundary %s is not in its boundary turn", ErrInvalidThreadSession, threadID, seq, boundary)
-		case userRow:
-			return fmt.Errorf("%w: %s session %d's boundary turn holds a user message", ErrInvalidThreadSession, threadID, seq)
+		case providerRow:
+			return fmt.Errorf("%w: %s session %d's boundary turn holds a user or assistant row", ErrInvalidThreadSession, threadID, seq)
 		case providerTurn:
 			return fmt.Errorf("%w: %s session %d's boundary turn is a provider turn", ErrInvalidThreadSession, threadID, seq)
 		}

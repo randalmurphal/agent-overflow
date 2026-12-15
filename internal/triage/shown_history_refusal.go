@@ -35,7 +35,7 @@ func (r *Router) reportShownHistoryRefusal(threadID string, err error) (told boo
 	if !store.IsShownHistoryRefusal(err) {
 		return false, nil
 	}
-	turnIndex, lookupErr := r.store.LastTurnIndex(threadID)
+	turnIndex, lookupErr := r.store.LiveTurnIndex(threadID)
 	if lookupErr != nil {
 		return false, fmt.Errorf("report the refused provider report on %s: %w", threadID, lookupErr)
 	}

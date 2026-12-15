@@ -536,18 +536,23 @@ type CodexSubagentOwnership struct {
 // state AO may have missed while offline. Receiver thread ids, canonical agent
 // paths, and launch profile metadata all live in meta, so this query never
 // joins or loads payload content.
-func (s *Store) ListIncompleteCodexSubagentOwnerships(threadID string) (_ []CodexSubagentOwnership, err error) {
+//
+// Only live's spawns are recovered: a closed session's children belong to
+// another provider thread, which the live session cannot resume them in.
+func (s *Store) ListIncompleteCodexSubagentOwnerships(live LiveSession) (_ []CodexSubagentOwnership, err error) {
+	threadID := live.threadID
 	rows, err := s.reader().Query(
 		`SELECT items.id, items.meta
 		   FROM items
 		  WHERE items.thread_id = ?
+		    AND items.turn_index >= `+boundInt+`
 		    AND items.kind = 'tool_call'
 		    AND items.tool_name = 'collab_agent'
 		    AND items.is_background = 1
 		    AND json_extract(items.meta, '$.input.tool') IN ('spawn_agent', 'spawnAgent')
 		    AND `+noCompletionSiblingSQL+`
 		  ORDER BY items.turn_index, items.item_index`,
-		threadID,
+		threadID, live.firstTurn,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list incomplete Codex subagent ownerships for thread %s: %w", threadID, err)
@@ -649,7 +654,7 @@ func (s *Store) listRecoverableClaudeBackgroundLaunches(threadID string) (_ []It
 		   FROM items
 		   JOIN threads ON threads.id = items.thread_id
 		   LEFT JOIN payloads ON payloads.thread_id = items.thread_id AND payloads.id = items.payload_id` + servedItemJoin + `
-		  WHERE threads.provider IN ('claude', 'claude-tui', 'agy')
+		  WHERE ` + turnProviderSQL("items", "threads") + ` IN ('claude', 'claude-tui', 'agy')
 		    AND items.kind = 'tool_call'
 		    AND items.status = 'running'
 		    AND items.is_background = 1

@@ -779,11 +779,11 @@ func TestCrossSessionGateIsNotInheritedWhenDisabled(t *testing.T) {
 }
 
 // The task list is keyed by thread on every Claude spawn: the id travels
-// SessionOptions.ThreadID -> Config.TaskListID -> CLAUDE_CODE_TASK_LIST_ID,
+// SessionOptions.TaskListID -> Config.TaskListID -> CLAUDE_CODE_TASK_LIST_ID,
 // and it outranks a caller value because it is the thread's identity, not a
 // preference (a reserved name in internal/settings/providerenv.go).
 func TestTaskListIDIsPinnedToTheThread(t *testing.T) {
-	cfg := ConfigFromOptions(provider.SessionOptions{Provider: "claude", ThreadID: "thread-1", Model: "claude-opus-4-7"})
+	cfg := ConfigFromOptions(provider.SessionOptions{Provider: "claude", TaskListID: "thread-1", Model: "claude-opus-4-7"})
 	cfg.Reaper = procutiltest.Reaper()
 	if cfg.TaskListID != "thread-1" {
 		t.Fatalf("TaskListID = %q, want thread-1", cfg.TaskListID)
@@ -867,7 +867,7 @@ func TestSpawnEnvRaisesTheMCPDescriptionCap(t *testing.T) {
 	if want != "16384" {
 		t.Fatalf("ClaudeMCPDescriptionLengthLimit = %s, want the CLI's own tool-search cap 16384", want)
 	}
-	cfg := ConfigFromOptions(provider.SessionOptions{Provider: "claude", ThreadID: "thread-1", Model: "claude-opus-4-7"})
+	cfg := ConfigFromOptions(provider.SessionOptions{Provider: "claude", TaskListID: "thread-1", Model: "claude-opus-4-7"})
 	cfg.Reaper = procutiltest.Reaper()
 	env := claudeChildEnv(cfg)
 	if value, found := envLookup(env, provider.ClaudeMCPDescriptionLengthEnv.Name()); !found || value != want {

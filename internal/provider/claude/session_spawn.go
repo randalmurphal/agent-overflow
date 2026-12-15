@@ -132,8 +132,9 @@ type Config struct {
 	CommandTimeoutHours int
 	// TaskListID keys the CLI's Task* list (`~/.claude/tasks/<id>/`) and is
 	// exported as CLAUDE_CODE_TASK_LIST_ID (withClaudeTaskListEnv). Always
-	// the AO thread id via ConfigFromOptions; empty only for a Config built
-	// by hand, which leaves the CLI keying the list by session id.
+	// the live session's list via ConfigFromOptions (SessionOptions.TaskListID);
+	// empty only for a Config built by hand, which leaves the CLI keying the
+	// list by session id.
 	TaskListID string
 	// The Claude-only settings-block axes (see `cliInlineSettings`).
 	//
@@ -310,8 +311,8 @@ func NativeMemoryOffEnv(off bool) map[string]string {
 // Unset, the CLI keys the list by session id, so any path that mints a
 // new session id for the same thread (AO's rollback slice, a provider
 // round-trip) would orphan the list while the thread's activity rail and
-// threads.live_todo still described it. Pinned to the AO thread id on both
-// Claude spawn paths, the list follows the thread. The CLI reads the
+// threads.live_todo still described it. Pinned to the live session's list
+// on both Claude spawn paths, the list follows the thread's live session. The CLI reads the
 // variable ahead of its team-name and session-id fallbacks (2.1.257
 // binary analysis; honored end to end since the 2.1.233 spike).
 func withClaudeTaskListEnv(env provider.EnvInput, taskListID string) provider.EnvInput {

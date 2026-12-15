@@ -488,3 +488,32 @@ func TestImportedBranchDestDirStaysUnderTheSourcesOwnHome(t *testing.T) {
 		t.Fatalf("destDir = %q resolved through $HOME (%s) instead of the source's home", got, decoy)
 	}
 }
+
+// The imported branch is the thread's first session. Once a switch closed
+// it, the start does not cut it out again for the live session to resume:
+// the live session starts fresh and no transcript is written.
+func TestMaterializeImportedClaudeBranchLeavesAClosedBranchClosed(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	home := newImportHome(t)
+	home.attach(app)
+	home.claudeBranchedSession(t, importFixtureClaudeBranchy)
+
+	threads := importClaudeSessionWithLegacyAbandonedBranch(t, app, home, importFixtureClaudeBranchy)
+	_, abandoned, ok := threadsBySessionRef(threads)
+	if !ok {
+		t.Fatalf("threads = %+v, want exactly one with a session ref", threads)
+	}
+	closeLiveSession(t, app, abandoned.ID, store.ThreadModelSettings{Provider: abandoned.Provider, Model: abandoned.Model})
+	thread, err := app.store.GetThread(abandoned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := claudeSessionFiles(t, home)
+	if got := app.materializeImportedClaudeBranch(thread); got.SessionRef != "" {
+		t.Fatalf("sessionRef = %q, want the live session to start fresh", got.SessionRef)
+	}
+	if after := claudeSessionFiles(t, home); !slices.Equal(after, before) {
+		t.Fatalf("transcripts = %v, want %v", after, before)
+	}
+}

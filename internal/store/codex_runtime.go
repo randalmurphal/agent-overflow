@@ -89,7 +89,7 @@ func retireCodexBackgroundRuntimeTx(tx *sql.Tx, threadID string, summarise func(
 		`SELECT `+itemColumnsSansPayload+`
 		   FROM items INDEXED BY idx_items_running_bg_tool_calls
 		   JOIN threads ON threads.id = items.thread_id`+servedItemJoin+`
-		  WHERE threads.provider = 'codex'
+		  WHERE `+turnProviderSQL("items", "threads")+` = 'codex'
 		    AND items.kind = 'tool_call'
 		    AND items.status = 'running'
  AND items.tool_name <> 'collab_agent'

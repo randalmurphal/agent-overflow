@@ -2077,7 +2077,7 @@ func TestRecoverCodexBackgroundRuntimePreservesImmutableSpawnEvents(t *testing.T
 		}
 	}
 
-	if ownerships, err := s.ListIncompleteCodexSubagentOwnerships("codex-runtime"); err != nil || len(ownerships) != 2 {
+	if ownerships, err := s.ListIncompleteCodexSubagentOwnerships(mustLiveSession(t, s, "codex-runtime")); err != nil || len(ownerships) != 2 {
 		t.Fatalf("ownerships after recovery = %+v, err=%v", ownerships, err)
 	}
 	terminal, _, _ := s.GetThreadItem("codex-runtime", "terminal")
@@ -2414,7 +2414,7 @@ func TestListIncompleteCodexSubagentOwnershipsIsCompactOrderedAndUnresolved(t *t
 		t.Fatalf("seed settled answer: %v", err)
 	}
 
-	got, err := s.ListIncompleteCodexSubagentOwnerships("t")
+	got, err := s.ListIncompleteCodexSubagentOwnerships(mustLiveSession(t, s, "t"))
 	if err != nil {
 		t.Fatalf("list ownerships: %v", err)
 	}
@@ -2862,4 +2862,29 @@ func TestRunningAgentModelsAndPlan(t *testing.T) {
 	assertKeyedSearch(runningBackgroundAgentStatusSQL, "idx_items_running_bg_tool_calls", "idx_items_completion_of", "idx_items_subagent_wake")
 	assertKeyedSearch(runningNestedForegroundAgentModelsSQL, "idx_items_running_nested_fg_tool_calls")
 	assertKeyedSearch(runningAgentModelsSQL, "idx_items_running_fg_tool_calls", "idx_items_running_nested_fg_tool_calls", "idx_items_running_bg_tool_calls")
+}
+
+// Only the live session's Codex spawns are recovered at resume: a closed
+// session's children ran in a provider thread the live session is not.
+func TestCodexChildRecoveryReadsTheLiveSession(t *testing.T) {
+	s := newTestStore(t)
+	twoClosedSessions(t, s, "T")
+	for _, item := range []Item{
+		{ID: "closed-spawn", TurnIndex: 5, ItemIndex: 2},
+		{ID: "live-spawn", TurnIndex: 8, ItemIndex: 0},
+	} {
+		item.ThreadID, item.Kind, item.Role, item.Status = "T", "tool_call", "assistant", "completed"
+		item.ToolName, item.IsBackground, item.CreatedAt, item.UpdatedAt = "collab_agent", true, 1, 1
+		item.Meta = `{"input":{"tool":"spawn_agent","receiverThreadIds":["child-` + item.ID + `"]}}`
+		if err := insertCarded(s, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListIncompleteCodexSubagentOwnerships(mustLiveSession(t, s, "T"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ItemID != "live-spawn" {
+		t.Fatalf("ownerships = %+v, want the live session's spawn only", got)
+	}
 }

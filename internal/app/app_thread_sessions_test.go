@@ -415,3 +415,44 @@ func TestAgyForkAndRollbackAtTheLiveSessionsOpeningPromptStartFresh(t *testing.T
 		})
 	}
 }
+
+// Claude's task list follows the live session: a thread at its first
+// session keeps the list named by its id, and the next session gets a
+// list of its own. A Codex thread names none.
+func TestTaskListFollowsTheLiveSession(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	thread := createAppTestThread(t, app, "task-list", "claude", t.TempDir())
+	opts, err := app.buildSessionOptions(thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.TaskListID != thread.ID {
+		t.Fatalf("first session's task list = %q, want %q", opts.TaskListID, thread.ID)
+	}
+
+	insertUserItem(t, app.store, thread.ID, "user:0", 0, "first")
+	closeLiveSession(t, app, thread.ID, store.ThreadModelSettings{Provider: "claude", Model: thread.Model})
+	thread, err = app.store.GetThread(thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err = app.buildSessionOptions(thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := thread.ID + "-session-1"; opts.TaskListID != want {
+		t.Fatalf("next session's task list = %q, want %q", opts.TaskListID, want)
+	}
+
+	// Codex has no task list to name.
+	other := newTestApp(t)
+	codex := codexThreadWithClosedSession(t, other, "task-list-codex")
+	codex, err = other.store.GetThread(codex.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts, err := other.buildSessionOptions(codex); err != nil || opts.TaskListID != "" {
+		t.Fatalf("Codex task list = %q, %v; want none", opts.TaskListID, err)
+	}
+}
