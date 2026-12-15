@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
@@ -56,6 +57,29 @@ func (a *App) dedicatedThreadHome(thread store.ThreadProviderRef, accountID stri
 			thread.ID(), thread.Provider(), accountID, dedicatedRefusal(err), err)
 	}
 	return home, nil
+}
+
+// mirrorMainClaudeHome makes home, the dedicated home a Claude session of
+// thread starts in, mirror the main home for workDir
+// (claudeconfig.Store.MirrorInto): the home the thread runs in on the pool.
+func (a *App) mirrorMainClaudeHome(thread store.ThreadProviderRef, home provider.Home, workDir string) (claudeconfig.Mirror, error) {
+	main, err := a.threadHomeFor(thread, "")
+	if err != nil {
+		return claudeconfig.Mirror{}, err
+	}
+	mainConfig, err := claudeConfigStore(main)
+	if err != nil {
+		return claudeconfig.Mirror{}, err
+	}
+	dedicatedConfig, err := claudeConfigStore(home)
+	if err != nil {
+		return claudeconfig.Mirror{}, err
+	}
+	mirror, err := mainConfig.MirrorInto(dedicatedConfig, workDir, provider.ClaudeOtherLogins.Covers)
+	if err != nil {
+		return claudeconfig.Mirror{}, fmt.Errorf("thread %s: mirror the main Claude home into its dedicated home: %w", thread.ID(), err)
+	}
+	return mirror, nil
 }
 
 // sessionThreadHome is the home a session of thread starts in: the
