@@ -206,8 +206,12 @@ func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, address s
 		if err := ws.Write(r.Context(), websocket.MessageText, []byte("reload")); err != nil {
 			t.Error(err)
 		}
-		if err := ws.Close(websocket.StatusNormalClosure, ""); err != nil {
-			t.Error(err)
+		// The client starts the close and its Close returns only after this
+		// reply crosses both gateways, before the test cuts them. A close
+		// started here could be answered from the client's buffer while the
+		// client's own frame was still in the viewer gateway's socket.
+		if _, _, err := ws.Read(r.Context()); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Errorf("dev server close: %v", err)
 		}
 	}))
 	t.Cleanup(dev.Close)
