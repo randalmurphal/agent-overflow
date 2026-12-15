@@ -220,8 +220,8 @@ func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, seed stri
 		}
 	}))
 	t.Cleanup(dev.Close)
-	port := dev.Listener.Addr().(*net.TCPAddr).Port
-	a.preview.Gateway().SetPorts([]transport.PreviewTarget{{Port: port, Scheme: "http"}})
+	addr := dev.Listener.Addr().(*net.TCPAddr).AddrPort()
+	a.preview.Gateway().SetPorts([]transport.PreviewTarget{{Port: int(addr.Port()), Scheme: "http", Addr: addr.Addr()}})
 	_, server := browserTestThread(t, a, entityid.CopiedThread(seed+"/server"))
 	page, err = m.Open(t.Context(), server, dev.URL+"/app.js", appbrowser.OpenOptions{})
 	if err != nil {
