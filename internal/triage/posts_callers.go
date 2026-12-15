@@ -13,11 +13,12 @@ import (
 // post or quietly, and its turn-end check counts only when the main agent
 // ran it. The router decides that from what the call says about its
 // caller (provider.ToolCaller) against what the session's own stream said:
-//   - the output tool rows the stream wrote in the open turn
+//   - the output tool starts the router handled in the open turn
 //     (postsTurn.outputToolUses), for a call that names its tool call
-//     (Claude, Codex): the frame that writes the row says whether the main
-//     agent made the call, and the post that answers it is written after
-//     that row;
+//     (Claude, Codex): the call is placed once the frame that writes its
+//     tool row has been handled, that frame says whether the main agent
+//     made the call, and when the row was written, the post that answers
+//     the call sorts below it;
 //   - the conversation the provider named as the session's own at its
 //     init (postsRoot): a Codex root thread, an agy ACP session; a call from
 //     any other conversation, or one naming a parent, is a child's;
@@ -32,7 +33,8 @@ type callerVerdict uint8
 const (
 	// callerUnconfirmed: nothing the session's stream said places the
 	// call: no init named the session's conversation, no turn start named
-	// the turn, or no frame wrote the call's tool row yet.
+	// the turn, or the frame that writes the call's tool row has not been
+	// handled yet.
 	callerUnconfirmed callerVerdict = iota
 	// callerMain: the session's main agent made the call.
 	callerMain
