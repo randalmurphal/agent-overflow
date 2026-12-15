@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,18 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 	if err := s.InsertAttachment(oldAttachment); err != nil {
 		t.Fatal(err)
 	}
+	// It ran a session it closed before it left; the history it comes back
+	// with replaces that one with the session the copy closed away.
+	if _, err := s.UpdateSessionRef("returning", "left-ref"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertItem(Item{ID: "next", ThreadID: "returning", TurnIndex: 1, Kind: "user_text", Role: "user", Summary: "next session"}); err != nil {
+		t.Fatal(err)
+	}
+	mustStartNextSession(t, s, "returning", ThreadModelSettings{Provider: "claude", Model: "left-model"}, "next")
+	if _, err := s.db.Exec(`UPDATE thread_sessions SET ended_at = 1111 WHERE thread_id = 'returning'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(`UPDATE threads SET history_rev = 100, history_epoch = 50 WHERE id = 'returning'`); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +131,16 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 	if err := remote.InsertItem(Item{ID: "new", ThreadID: target.ID, Kind: "assistant_text", Role: "assistant", Summary: "new history"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := remote.UpdateSessionRef(target.ID, "away-ref"); err != nil {
+		t.Fatal(err)
+	}
+	mustStartNextSession(t, remote, target.ID, ThreadModelSettings{Provider: "claude", Model: "away-model"}, "away-next")
+	if err := remote.InsertItem(Item{ID: "away-next", ThreadID: target.ID, TurnIndex: 1, Kind: "user_text", Role: "user", Summary: "away session"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.db.Exec(`UPDATE thread_sessions SET ended_at = 2222 WHERE thread_id = ?`, target.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := remote.InsertAttachment(oldAttachment); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +156,7 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 		t.Fatal("committed incomplete returning history")
 	}
 	items, err := s.ListItems(target.ID)
-	if err != nil || len(items) != 1 || items[0].ID != "old" {
+	if err != nil || len(items) != 2 || items[0].ID != "old" {
 		t.Fatalf("failed return erased source cache: %+v %v", items, err)
 	}
 	stamp, _, err := s.ThreadHistoryStamp(target.ID)
@@ -144,8 +167,11 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 		t.Fatal(err)
 	}
 	items, err = s.ListItems(target.ID)
-	if err != nil || len(items) != 1 || items[0].ID != "new" {
+	if err != nil || len(items) != 2 || items[0].ID != "new" {
 		t.Fatalf("history not replaced: %+v %v", items, err)
+	}
+	if got, want := closedSessions(t, s, target.ID), closedSessions(t, remote, target.ID); len(want) != 1 || want[0].SessionRef != "away-ref" || !reflect.DeepEqual(got, want) {
+		t.Fatalf("the returned thread's sessions = %+v, want the archive's %+v", got, want)
 	}
 	got, err := s.GetThread(child.ID)
 	if err != nil || got.ForkedFromThreadID != target.ID {

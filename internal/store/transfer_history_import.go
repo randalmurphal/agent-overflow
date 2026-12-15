@@ -209,6 +209,18 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 			if err != nil {
 				return nil, err
 			}
+		case "session":
+			var session storedSession
+			if err := json.Unmarshal(record.Data, &session); err != nil {
+				return nil, err
+			}
+			if session.ThreadID != sourceID {
+				return nil, errors.New("transfer: session belongs to another conversation")
+			}
+			session.ThreadID = target.ID
+			if err := insertClosedSessionTx(tx, session); err != nil {
+				return nil, err
+			}
 		case "anchor":
 			var anchor MessageAnchor
 			if err := json.Unmarshal(record.Data, &anchor); err != nil {
@@ -293,10 +305,44 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 	if !ended {
 		return nil, errors.New("transfer: incomplete conversation history")
 	}
+	if err := checkTransferredSessionsTx(tx, target.ID); err != nil {
+		return nil, err
+	}
 	if err := bumpHistoryRevTx(tx, target.ID, "transfer history"); err != nil {
 		return nil, fmt.Errorf("transfer: initialize history: %w", err)
 	}
 	return tallies, nil
+}
+
+// checkTransferredSessionsTx refuses closed sessions the installed history
+// does not hold: one that ends past the turn after the history's last, or
+// whose boundary is not one of its rows. The installed history is the
+// thread's own items: a transfer target reads through no lineage or
+// import chunk.
+func checkTransferredSessionsTx(tx *sql.Tx, threadID string) error {
+	last, err := lastTurnIndexQ(tx, threadID)
+	if err != nil {
+		return err
+	}
+	next := 0
+	if last.Valid {
+		next = int(last.Int64) + 1
+	}
+	var end int
+	var orphan string
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(end_turn), 0),
+		COALESCE((SELECT s.boundary_item_id FROM thread_sessions AS s WHERE s.thread_id = ?1
+		   AND NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id AND items.id = s.boundary_item_id) LIMIT 1), '')
+		FROM thread_sessions WHERE thread_id = ?1`, threadID).Scan(&end, &orphan); err != nil {
+		return fmt.Errorf("transfer: read the sessions of %s: %w", threadID, err)
+	}
+	if end > next {
+		return fmt.Errorf("%w: %s session ends at turn %d, past the history's next turn %d", ErrInvalidThreadSession, threadID, end, next)
+	}
+	if orphan != "" {
+		return fmt.Errorf("%w: %s session boundary %s is not in the history", ErrInvalidThreadSession, threadID, orphan)
+	}
+	return nil
 }
 
 // A turn's durable ID is global in SQLite, but its provider ID is local to

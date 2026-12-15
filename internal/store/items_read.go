@@ -339,7 +339,10 @@ func (s *Store) NextTurnIndex(threadID string) (int, error) {
 // A fork owns the row of its cut turn and every later one, so no turn row
 // it inherits is newer than its own.
 func (s *Store) lastTurnIndex(threadID string) (sql.NullInt64, error) {
-	q := s.reader()
+	return lastTurnIndexQ(s.reader(), threadID)
+}
+
+func lastTurnIndexQ(q sqlQueryer, threadID string) (sql.NullInt64, error) {
 	newest, args, err := timelineArms(q, threadID, timelineSelection{
 		Columns: timelineIDColumns,
 		OrderBy: "turn_index DESC, item_index DESC",
