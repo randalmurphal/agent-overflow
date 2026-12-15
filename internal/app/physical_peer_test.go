@@ -220,9 +220,8 @@ func seedPhysicalPreviews(t *testing.T, a *App, m *appbrowser.Manager, seed stri
 		}
 	}))
 	t.Cleanup(dev.Close)
-	// Another test can own the same port on the other loopback family.
 	addr := dev.Listener.Addr().(*net.TCPAddr).AddrPort()
-	a.preview.Gateway().SetPorts([]transport.PreviewTarget{{Port: int(addr.Port()), Addr: addr.Addr().Unmap(), Scheme: "http"}})
+	a.preview.Gateway().SetPorts([]transport.PreviewTarget{{Port: int(addr.Port()), Scheme: "http", Addr: addr.Addr()}})
 	_, server := browserTestThread(t, a, entityid.CopiedThread(seed+"/server"))
 	page, err = m.Open(t.Context(), server, dev.URL+"/app.js", appbrowser.OpenOptions{})
 	if err != nil {

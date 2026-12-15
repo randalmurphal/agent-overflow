@@ -140,47 +140,47 @@
 
 </script>
 
-{#snippet renderChildren(tokens: StreamdownToken[], trailingPath: boolean, safePath: boolean)}
+{#snippet renderChildren(tokens: StreamdownToken[], appendTail: boolean)}
 	{#each tokens as token, index}
 		{#if token}
 			{@const children = (token as any)?.tokens || []}
 			{@const isTextOnlyNode = children.length === 0}
-			{@const isTrailingToken = trailingPath && index === tokens.length - 1}
-			{@const isSafeTokenPath = safePath && DIRECT_TEXT_CONTAINERS.has(token.type)}
+			<!-- Check position first so finished siblings never subscribe to the parent's append flag. -->
+			{@const canAppend = index === tokens.length - 1 && appendTail && DIRECT_TEXT_CONTAINERS.has(token.type)}
 			{#if token.type === 'text'}
 				{#if isTextOnlyNode}
-					{#if isTrailingToken && isSafeTokenPath}
+					{#if canAppend}
 						<LiteralHost text={token.text || ''} {token} />
 					{:else}
 						{token.text}
 					{/if}
 				{:else}
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				{/if}
 			{:else if token.type === 'heading' && !streamdown.snippets.heading}
 				{#if token.depth === 1}
 					<h1 data-streamdown-heading-1={id} data-md-anchor={headingAnchor(token)} class={streamdown.theme.h1.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</h1>
 				{:else if token.depth === 2}
 					<h2 data-streamdown-heading-2={id} data-md-anchor={headingAnchor(token)} class={streamdown.theme.h2.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</h2>
 				{:else if token.depth === 3}
 					<h3 data-streamdown-heading-3={id} data-md-anchor={headingAnchor(token)} class={streamdown.theme.h3.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</h3>
 				{:else if token.depth === 4}
 					<h4 data-streamdown-heading-4={id} data-md-anchor={headingAnchor(token)} class={streamdown.theme.h4.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</h4>
 				{:else if token.depth === 5}
 					<h5 data-streamdown-heading-5={id} data-md-anchor={headingAnchor(token)} class={streamdown.theme.h5.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</h5>
 				{:else if token.depth === 6}
 					<h6 data-streamdown-heading-6={id} data-md-anchor={headingAnchor(token)} class={streamdown.theme.h6.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</h6>
 				{/if}
 			{:else if token.type === 'paragraph' && !streamdown.snippets.paragraph}
@@ -188,11 +188,11 @@
 					data-streamdown-paragraph={id}
 					class={`${streamdown.theme.paragraph.base}${streamdown.parseIncompleteMarkdown === true ? ' sd-volatile-paragraph' : ''}`}
 				>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</p>
 			{:else if token.type === 'blockquote' && !streamdown.snippets.blockquote}
 				<blockquote data-streamdown-blockquote={id} class={streamdown.theme.blockquote.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</blockquote>
 			{:else if token.type === 'codespan' && !token.color && !streamdown.snippets.codespan}
 				<code
@@ -212,11 +212,11 @@
 						style:list-style-type={token.listType}
 						class={streamdown.theme.ol.base}
 					>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</ol>
 				{:else}
 					<ul data-streamdown-ul={id} class={streamdown.theme.ul.base}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					</ul>
 				{/if}
 			{:else if token.type === 'list_item' && !streamdown.snippets.li}
@@ -234,7 +234,7 @@
 							class={streamdown.theme.li.checkbox}
 						/>
 					{/if}
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</li>
 			{:else if token.type === 'table' && !streamdown.snippets.table}
 				<div class={`${streamdown.theme.table.base} pan-x-frame`}>
@@ -244,25 +244,25 @@
 						{@attach panXFade}
 					>
 						<table class={streamdown.theme.table.table}>
-							{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+							{@render renderChildren(children, canAppend)}
 						</table>
 					</div>
 				</div>
 			{:else if token.type === 'thead' && !streamdown.snippets.thead}
 				<thead data-streamdown-thead={id} class={streamdown.theme.thead.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</thead>
 			{:else if token.type === 'tbody' && !streamdown.snippets.tbody}
 				<tbody data-streamdown-tbody={id} class={streamdown.theme.tbody.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</tbody>
 			{:else if token.type === 'tfoot' && !streamdown.snippets.tfoot}
 				<tfoot data-streamdown-tfoot={id} class={streamdown.theme.tfoot.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</tfoot>
 			{:else if token.type === 'tr' && !streamdown.snippets.tr}
 				<tr data-streamdown-tr={id} class={streamdown.theme.tr.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</tr>
 			{:else if token.type === 'td' && tableCellRenders(token) && !streamdown.snippets.td}
 				<td
@@ -274,7 +274,7 @@
 						? { align: token.align as 'left' | 'center' | 'right' | 'justify' | 'char' }
 						: { align: 'left' }}
 				>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</td>
 			{:else if token.type === 'th' && tableCellRenders(token) && !streamdown.snippets.th}
 				<th
@@ -286,27 +286,27 @@
 						? { align: token.align as 'left' | 'center' | 'right' | 'justify' | 'char' }
 						: { align: 'left' }}
 				>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</th>
 			{:else if token.type === 'sub' && !streamdown.snippets.sub}
 				<sub data-streamdown-sub={id} class={streamdown.theme.sub.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</sub>
 			{:else if token.type === 'sup' && !streamdown.snippets.sup}
 				<sup data-streamdown-sup={id} class={streamdown.theme.sup.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</sup>
 			{:else if token.type === 'strong' && !streamdown.snippets.strong}
 				<strong data-streamdown-strong={id} class={streamdown.theme.strong.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</strong>
 			{:else if token.type === 'em' && !streamdown.snippets.em}
 				<em data-streamdown-em={id} class={streamdown.theme.em.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</em>
 			{:else if token.type === 'del' && !streamdown.snippets.del}
 				<del data-streamdown-del={id} class={streamdown.theme.del.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</del>
 			{:else if token.type === 'hr' && !streamdown.snippets.hr}
 				<hr data-streamdown-hr={id} class={streamdown.theme.hr.base} />
@@ -314,20 +314,20 @@
 				<br data-streamdown-br={id} />
 			{:else if token.type === 'descriptionList' && !streamdown.snippets.descriptionList}
 				<dl data-streamdown-description-list={id} class={streamdown.theme.descriptionList.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</dl>
 			{:else if token.type === 'description' && !streamdown.snippets.description}
-				{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+				{@render renderChildren(children, canAppend)}
 			{:else if token.type === 'descriptionTerm' && !streamdown.snippets.descriptionTerm}
 				<dt data-streamdown-description-term={id} class={streamdown.theme.descriptionTerm.base}>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</dt>
 			{:else if token.type === 'descriptionDetail' && !streamdown.snippets.descriptionDetail}
 				<dd
 					data-streamdown-description-detail={id}
 					class={streamdown.theme.descriptionDetail.base}
 				>
-					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+					{@render renderChildren(children, canAppend)}
 				</dd>
 			{:else}
 				<Element
@@ -337,13 +337,13 @@
 					}
 				>
 					{#if isTextOnlyNode}
-						{#if isTrailingToken && isSafeTokenPath}
+						{#if canAppend}
 							<LiteralHost text={('text' in token ? token.text : '') || ''} {token} />
 						{:else}
 							{'text' in token ? token.text : ''}
 						{/if}
 					{:else}
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						{@render renderChildren(children, canAppend)}
 					{/if}
 				</Element>
 			{/if}
@@ -353,17 +353,18 @@
 
 {#if aligned !== null}
 	{#each aligned as entry, index}
+		{@const canAppend = index + 1 === aligned?.length && !entry.nested && directAppendTail}
 		{#if entry.align !== null}
 			<div
 				data-streamdown-align={id}
 				class={entry.align === 'right' ? streamdown.theme.align.right : streamdown.theme.align.center}
 			>
-				{@render renderChildren([entry.token], !entry.nested && directAppendTail && index === aligned.length - 1, !entry.nested)}
+				{@render renderChildren([entry.token], canAppend)}
 			</div>
 		{:else}
-			{@render renderChildren([entry.token], !entry.nested && directAppendTail && index === aligned.length - 1, !entry.nested)}
+			{@render renderChildren([entry.token], canAppend)}
 		{/if}
 	{/each}
 {:else}
-	{@render renderChildren(tokens, directAppendTail, true)}
+	{@render renderChildren(tokens, directAppendTail)}
 {/if}
