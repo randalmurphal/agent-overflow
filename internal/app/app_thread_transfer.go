@@ -140,6 +140,14 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 		} else if found {
 			return ThreadTransferIntent{}, errAssistantStays
 		}
+		// A thread bound to a dedicated account stays on this computer with
+		// its account. Refused before the stops below change anything; the
+		// store refuses the transfer row as well.
+		if _, accountID, err := a.store.ThreadAccount(threadID); err != nil {
+			return ThreadTransferIntent{}, err
+		} else if accountID != "" {
+			return ThreadTransferIntent{}, store.ErrThreadAccountStaysHere
+		}
 		// Reject ineligible or busy threads (unsupported provider, workflow
 		// mode, active turn, open terminal, etc.) before cancelling remote
 		// commands or settling agent requests; remote watches and open

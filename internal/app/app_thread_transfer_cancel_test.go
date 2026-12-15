@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -151,6 +152,35 @@ func TestIneligibleThreadMoveDoesNotCancelRemoteCommandsOrSettleRequests(t *test
 		cID, wID, reqTok, rcptTok := seedPendingWork(t, source, thread.ID)
 		if _, err := source.BeginThreadTransfer(context.Background(), thread.ID, uuid.NewString(), uuid.NewString(), "move", false); err == nil {
 			t.Fatal("expected unsupported provider move to fail")
+		}
+		assertUntouched(t, source, cID, wID, reqTok, rcptTok)
+	})
+
+	t.Run("bound_to_a_dedicated_account", func(t *testing.T) {
+		t.Parallel()
+		source := transferTestBackend(t)
+		workspace := testutil.InitGitRepo(t)
+		project, err := source.store.CreateProject(store.Project{ID: uuid.NewString(), Name: "Source", Path: workspace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread := store.Thread{
+			ID: uuid.NewString(), ProjectID: project.ID, Title: "Bound", Provider: "claude",
+			RuntimeMode: string(provider.RuntimeApprovalRequired), WorkspacePath: workspace, CreatedAt: 1, UpdatedAt: 1,
+		}
+		if err := source.store.CreateThread(thread); err != nil {
+			t.Fatal(err)
+		}
+		ref, _, err := source.store.ThreadAccount(thread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := source.store.BindThreadAccount(ref, "dedicated"); err != nil {
+			t.Fatal(err)
+		}
+		cID, wID, reqTok, rcptTok := seedPendingWork(t, source, thread.ID)
+		if _, err := source.BeginThreadTransfer(context.Background(), thread.ID, uuid.NewString(), uuid.NewString(), "move", false); !errors.Is(err, store.ErrThreadAccountStaysHere) {
+			t.Fatalf("moving a bound thread = %v, want %v", err, store.ErrThreadAccountStaysHere)
 		}
 		assertUntouched(t, source, cID, wID, reqTok, rcptTok)
 	})
