@@ -411,3 +411,14 @@ func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkC
 	}
 	return nil
 }
+
+// turnProviderSQL is the provider of the session that ran the row alias
+// names: the closed session whose turns hold it, else the thread's live
+// session (threads.provider, joined as threadsAlias). A sweep that settles
+// what a provider left running picks its handler by it, so a closed
+// session's rows go to the provider that ran them.
+func turnProviderSQL(alias, threadsAlias string) string {
+	return `COALESCE((SELECT s.provider FROM thread_sessions AS s
+	           WHERE s.thread_id = ` + alias + `.thread_id AND s.end_turn > ` + alias + `.turn_index
+	           ORDER BY s.end_turn LIMIT 1), ` + threadsAlias + `.provider)`
+}

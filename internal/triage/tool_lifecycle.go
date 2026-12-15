@@ -2011,6 +2011,16 @@ func (r *Router) backgroundCompletionTurnIndex(threadID string, launchTurnIndex 
 		}
 		return turnIndex, nil
 	}
+	// A launch a closed session ran settles in that session: at its last
+	// turn before its boundary turn, never in the boundary turn or a turn
+	// of the live session.
+	session, err := r.store.SessionForTurn(threadID, launchTurnIndex)
+	if err != nil {
+		return launchTurnIndex, err
+	}
+	if closed, ok := session.Closed(); ok {
+		return closed.EndTurn - 2, nil
+	}
 	if turnIndex, ok := r.openTurnIndex(threadID); ok {
 		if turnIndex < launchTurnIndex {
 			return launchTurnIndex, nil
