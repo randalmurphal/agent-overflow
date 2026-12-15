@@ -12,7 +12,7 @@ import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
-import { claudeScenario, claudeUsageResult, emit, startMock } from './agent-visibility-helpers.js';
+import { advance, claudeScenario, claudeUsageResult, emit, RESULT_LINE, startMock, waitForGate } from './agent-visibility-helpers.js';
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
 
@@ -123,6 +123,35 @@ test('Combined Model & Effort chords, real focus, Fast Zap toggle-close, and non
   await expect(page.getByTestId('composer-effort-section')).not.toHaveAttribute('data-effort-highlighted', 'true');
   await page.getByTestId('composer-context-option-1000000').click();
   await expect(page.getByTestId('composer-context-chip')).toHaveCount(0);
+});
+
+test('desktop activity replaces the reserved row without changing composer height', async ({ harness, page }) => {
+  const threadId = await seedRefinementThread(harness);
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeScenario('activity-height', [{ waitSignal: { name: 'working' } }, emit([RESULT_LINE])]),
+  });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const reserve = page.getByTestId('composer-activity-reserve');
+  const working = page.getByTestId('activity-rail-working');
+  const overlay = page.getByTestId('composer-overlay');
+  await expect(reserve).toBeVisible();
+  const reserved = (await reserve.boundingBox())!;
+  const card = (await page.getByTestId('composer-root').boundingBox())!;
+  expect(reserved.y + reserved.height).toBeCloseTo(card.y, 1);
+  const idleHeight = (await overlay.boundingBox())!.height;
+
+  const mock = await startMock(harness, threadId);
+  await harness.send(threadId, 'Check the build');
+  await waitForGate(harness, 'working');
+  await expect(working).toBeVisible();
+  await expect(reserve).toHaveCount(0);
+  expect((await overlay.boundingBox())!.height).toBeCloseTo(idleHeight, 1);
+
+  await advance(harness, mock, 'working');
+  await expect(reserve).toBeVisible();
+  await expect(working).toHaveCount(0);
+  expect((await overlay.boundingBox())!.height).toBeCloseTo(idleHeight, 1);
 });
 
 test('Settings -> Chat live meter customization, separator hiding, and narrow-desktop strip geometry', async ({

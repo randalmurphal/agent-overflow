@@ -53,7 +53,7 @@ test('a short viewport preserves room for chat and the full draft', async ({ har
   await expect(input).toHaveValue(draft);
 });
 
-test('the timeline shows through toolbar gaps while the draft and controls stay legible', async ({ harness, page }) => {
+test('compact controls dim the timeline more than the gap between them', async ({ harness, page }) => {
   await seedAgentThread(harness, 'transparent', 'Read behind the toolbar');
   await page.setViewportSize({ width: 390, height: 440 });
   await harness.open(page);
@@ -61,21 +61,56 @@ test('the timeline shows through toolbar gaps while the draft and controls stay 
   const input = page.getByLabel('Message Input');
   await expect(input).toBeVisible();
   const toolbar = page.getByTestId('composer-toolbar');
-  const model = (await page.getByTestId('composer-model-menu-trigger').boundingBox())!;
-  const insideModel = { x: model.x + 10, y: model.y + 10, width: model.width - 20, height: model.height - 20 };
-  // Change only the surface behind the overlay, with the last message
-  // resting clear of it. This avoids tying the test to any theme colour.
-  const capture = async () => ({
-    draft: await input.screenshot(),
-    model: await page.screenshot({ clip: insideModel }),
-    row: await toolbar.screenshot(),
-  });
-  const before = await capture();
-  await page.getByTestId('message-timeline-scroll').evaluate(el => el.style.backgroundColor = 'magenta');
-  const after = await capture();
-  expect(after.draft.equals(before.draft)).toBe(true);
-  expect(after.model.equals(before.model)).toBe(true);
-  expect(after.row.equals(before.row)).toBe(false);
+  // The difference between white and black behind the same pixels is
+  // how much of the timeline shows through, regardless of the theme.
+  async function capture(color: string) {
+    await page.getByTestId('message-timeline-scroll').evaluate((el, bg) => el.style.backgroundColor = bg, color);
+    return { draft: await input.screenshot(), bar: (await toolbar.screenshot({ scale: 'css' })).toString('base64') };
+  }
+  async function transmission() {
+    const model = (await page.getByTestId('composer-model-menu-trigger').boundingBox())!;
+    const clip = (await page.getByTestId('composer-attach').boundingBox())!;
+    const meters = (await page.getByTestId('composer-telemetry').boundingBox())!;
+    const row = (await toolbar.boundingBox())!;
+    const dark = await capture('black');
+    const light = await capture('white');
+    expect(dark.draft.equals(light.draft)).toBe(true);
+    const points = [
+      model.x + model.width / 2,
+      (clip.x + clip.width + meters.x) / 2,
+      meters.x + meters.width / 2,
+    ];
+    const [underModel, gap, underMeters] = await page.evaluate(async ({ images, points, row }) => {
+      const canvas = new OffscreenCanvas(row.width, row.height);
+      const ctx = canvas.getContext('2d')!;
+      ctx.globalCompositeOperation = 'difference';
+      for (const image of images) {
+        const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+      }
+      // A clear pixel in each column avoids sampling the glyphs.
+      return points.map(x => {
+        const column = ctx.getImageData(Math.round(x - row.x), 0, 1, canvas.height);
+        return Math.max(...column.data.filter((_, i) => i % 4 === 0)) / 255;
+      });
+    }, { images: [dark.bar, light.bar], points, row });
+    return { underModel, gap, underMeters, gapWidth: meters.x - clip.x - clip.width };
+  }
+  const { underModel, gap, underMeters, gapWidth } = await transmission();
+  for (const control of [underModel, underMeters]) {
+    expect(control).toBeGreaterThan(0.1);
+    expect(control).toBeLessThan(0.3);
+  }
+  expect(gapWidth).toBeGreaterThan(64);
+  expect(gap).toBeGreaterThan(0.65);
+  expect(gap).toBeLessThan(0.9);
+
+  // When the groups almost touch, the fade must not leave a bright stripe.
+  await page.setViewportSize({ width: 390 - Math.round(gapWidth) + 16, height: 440 });
+  const narrow = await transmission();
+  expect(narrow.gap).toBeLessThan(0.3);
 });
 
 test('a tap near the draft edge sends once and releases the keyboard', async ({ harness, page }) => {
