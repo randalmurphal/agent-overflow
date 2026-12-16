@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 )
@@ -169,6 +170,50 @@ func TestRevertAndResendRollbackFailureAfterStagingKeepsCrashCopy(t *testing.T) 
 	}
 	if draft.TerminalChips != `[{"id":"chip-1","label":"npm test"}]` {
 		t.Fatalf("draft terminal chips = %q, want the WIP's chips carried through the merge", draft.TerminalChips)
+	}
+}
+
+// A failed edit-and-resend on a draft that stages a next session restores
+// the edit and keeps the staged session: the recovery compares the draft
+// it read with the draft its transaction reads, both staging the same
+// session, and commits on the first try, so no recovery is left for the
+// boot to retry.
+func TestAFailedEditAndResendKeepsTheStagedSessionAndRecoversTheEdit(t *testing.T) {
+	t.Parallel()
+	app, _ := newResendTestApp(t)
+	thread, workspace := seedResendThread(t, app, "t-resend-staged")
+	if _, err := app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: thread.ID, Content: "half-typed follow-up", UpdatedAt: time.Now().UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	staged := sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Codex), Model: "gpt-5.4"}
+	if _, err := app.store.SetThreadDraftNextSession(thread.ID, staged, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	sessionPath, err := sessionfork.LocateSessionFile(testProviderProjectsDir(t, app), resendSourceSessionID, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(sessionPath); err != nil {
+		t.Fatal(err)
+	}
+
+	const edited = "rewritten prompt"
+	err = revertAndResendForTest(app, context.Background(), thread.ID, "user:1", RevertAndResendOptions{Content: edited})
+	if err == nil {
+		t.Fatal("revert and resend succeeded with no session file, want the provider rollback to fail")
+	}
+	if strings.Contains(err.Error(), "restore edited draft") {
+		t.Fatalf("the recovery of the edit failed: %v", err)
+	}
+	draft, ok, err := app.store.GetThreadDraft(thread.ID)
+	if err != nil || !ok {
+		t.Fatalf("get draft: %+v ok=%v err=%v", draft, ok, err)
+	}
+	if draft.Content != edited+"\n\nhalf-typed follow-up" || draft.NextSession != staged {
+		t.Fatalf("draft = %+v, want the edit merged ahead of the text and the staged session kept", draft)
+	}
+	if left, err := app.store.ListThreadDraftRecoveries(); err != nil || len(left) != 0 {
+		t.Fatalf("recoveries left for the boot: %+v, %v", left, err)
 	}
 }
 

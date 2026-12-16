@@ -80,6 +80,21 @@ func TestADraftStagesItsNextSessionApartFromItsText(t *testing.T) {
 	}
 }
 
+// A draft is a comparable value with its staged session in it: two reads
+// of one draft are equal, so every whole-draft comparison (a recovery's,
+// a move's, a transfer's) reads a draft that did not change as unchanged.
+func TestTwoReadsOfAStagedDraftAreEqual(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "T")
+	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	mustStageNextSession(t, s, "T", stagedDifferent)
+	if first, second := mustDraft(t, s, "T"), mustDraft(t, s, "T"); first != second || !SameDraft(first, second) {
+		t.Fatalf("two reads of one staged draft differ: %+v and %+v", first, second)
+	}
+}
+
 // A consuming delete removes the draft only when it stages what the send
 // read, a delete with no snapshot never removes a draft that stages a
 // session, and the staged session is part of what SameDraft compares.
@@ -200,6 +215,13 @@ func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
 				}
 				if _, found, err := s.GetThreadDraft("T"); err != nil || found {
 					t.Fatalf("the refused import wrote a draft: found %v, %v", found, err)
+				}
+				if _, err := s.GetThread("T"); err == nil {
+					t.Fatal("the refused import left the thread")
+				}
+				var rows int
+				if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM items WHERE thread_id = 'T') + (SELECT COUNT(*) FROM turns WHERE thread_id = 'T') + (SELECT COUNT(*) FROM thread_sessions WHERE thread_id = 'T')`).Scan(&rows); err != nil || rows != 0 {
+					t.Fatalf("the refused import left %d rows of history, %v", rows, err)
 				}
 				return
 			}
