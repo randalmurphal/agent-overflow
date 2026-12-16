@@ -237,10 +237,10 @@ func TestForkConversationSlicesAndVerifiesSchema(t *testing.T) {
 func TestProbeCatalogZeroTokenModelMatrix(t *testing.T) {
 	t.Parallel()
 	script := `#!/usr/bin/env python3
-import json, sys, time
+import json, sys
 
-def send(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
+def send(*messages):
+    sys.stdout.write("".join(json.dumps(obj) + "\n" for obj in messages))
     sys.stdout.flush()
 
 model = "gemini-4-neon"
@@ -285,14 +285,15 @@ for line in sys.stdin:
         send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"probe-1","update":{"sessionUpdate":"usage_update","used":0,"size":last_size}}})
     elif m == "session/set_config_option":
         model = p["value"]
-        # Mirror real agy 1.5.14 wire order: reply first, then emit usage_update
-        # asynchronously only when the context window size actually changes.
-        send({"jsonrpc":"2.0","id":mid,"result":{"configOptions":opts(model)}})
+        # Agy replies before the separate usage notification. Flush both
+        # frames together so the fixture doesn't race the capture deadline.
+        reply = {"jsonrpc":"2.0","id":mid,"result":{"configOptions":opts(model)}}
         new_size = matrix[model][0]
-        if new_size != last_size:
+        if new_size == last_size:
+            send(reply)
+        else:
             last_size = new_size
-            time.sleep(0.015)
-            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"probe-1","update":{"sessionUpdate":"usage_update","used":0,"size":new_size}}})
+            send(reply, {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"probe-1","update":{"sessionUpdate":"usage_update","used":0,"size":new_size}}})
     elif m == "session/close":
         send({"jsonrpc":"2.0","id":mid,"result":{}})
 `
