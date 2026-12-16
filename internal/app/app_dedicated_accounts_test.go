@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
@@ -1224,6 +1225,111 @@ exec %[2]s "$@"
 	} {
 		if got := pooled[name]; got != want {
 			t.Errorf("pool session %s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// A bound Claude thread's session starts in a home that mirrors the main
+// home: the copied settings keep the model and drop the API key, the
+// retention read sees them, and its command line carries the main home's
+// plugin and its user and local MCP servers. A pool thread's session does
+// no mirror work: the main home's files are untouched and its command line
+// carries none of that, the CLI reading the main home itself.
+func TestABoundClaudeSessionMirrorsTheMainHome(t *testing.T) {
+	t.Parallel()
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	dumps := t.TempDir()
+	mock := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "args-claude.sh"), fmt.Sprintf(`#!/bin/bash
+out=%[1]s/"$CLAUDE_CODE_TASK_LIST_ID"
+prev=
+for arg in "$@"; do [ "$prev" = --mcp-config ] && cat "$arg" > "$out.mcp"; prev=$arg; done
+printf '%%s\n' "$@" > "$out.tmp" && mv "$out.tmp" "$out"
+exec %[2]s "$@"
+`, stringsx.ShellQuote(dumps), stringsx.ShellQuote(mock)))
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	user := testProviderHome(t, app)
+	mainFiles := map[string]string{
+		filepath.Join(user, ".claude", "settings.json"): `{"cleanupPeriodDays": 1, "enabledPlugins": {"on@market": true},
+			"env": {"ANTHROPIC_API_KEY": "main-key", "ANTHROPIC_MODEL": "main-model",
+				"CLAUDE_CONFIG_DIR": "/elsewhere", "CLAUDE_SECURESTORAGE_CONFIG_DIR": "/elsewhere"}}`,
+		filepath.Join(user, ".claude", "plugins", "installed_plugins.json"): `{"plugins": {"on@market": [{"scope": "user", "installPath": "/plugins/on"}]}}`,
+		filepath.Join(user, ".claude.json"): fmt.Sprintf(`{"mcpServers": {"main-user": {"command": "u"}},
+			"projects": {%q: {"mcpServers": {"main-local": {"command": "l"}}}}}`, claudeconfig.ProjectKey(workspace)),
+	}
+	for path, body := range mainFiles {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(id string, bind bool) (args, mcp string) {
+		t.Helper()
+		thread := testThread(id)
+		thread.Provider = "claude"
+		thread.WorkspacePath = workspace
+		if err := app.store.CreateThread(thread); err != nil {
+			t.Fatal(err)
+		}
+		if bind {
+			if err := app.bindThreadAccount(t.Context(), id, rig.claudeID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := app.startSessionTakingLock(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		var dump []byte
+		waitfor.Until(t, "the child to write its arguments", func() bool {
+			var err error
+			dump, err = os.ReadFile(filepath.Join(dumps, id))
+			return err == nil
+		})
+		mcpDump, _ := os.ReadFile(filepath.Join(dumps, id+".mcp"))
+		return string(dump), string(mcpDump)
+	}
+
+	args, mcp := start("bound", true)
+	for _, want := range []string{"--plugin-dir\n/plugins/on\n", `"cleanupPeriodDays":30`} {
+		if !strings.Contains(args, want) {
+			t.Errorf("bound argv lacks %q:\n%s", want, args)
+		}
+	}
+	if !strings.Contains(mcp, `"main-user"`) || !strings.Contains(mcp, `"main-local"`) {
+		t.Errorf("bound --mcp-config lacks the main home's servers: %s", mcp)
+	}
+	home, err := rig.credentials.DedicatedHome("claude", rig.claudeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := home.ClaudeConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil || !strings.Contains(string(settings), "main-model") {
+		t.Errorf("the dedicated settings = %s, %v; want the model kept", settings, err)
+	}
+	for _, dropped := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"} {
+		if strings.Contains(string(settings), dropped) {
+			t.Errorf("the dedicated settings keep %s: %s", dropped, settings)
+		}
+	}
+
+	args, mcp = start("pooled", false)
+	if strings.Contains(args, "--plugin-dir") || strings.Contains(mcp, "main-user") || strings.Contains(mcp, "main-local") {
+		t.Errorf("the pool session carries the main home's mirror:\n%s\n%s", args, mcp)
+	}
+	for path, body := range mainFiles {
+		if got, err := os.ReadFile(path); err != nil || string(got) != body {
+			t.Errorf("a start changed the main home's %s: %s, %v", path, got, err)
 		}
 	}
 }

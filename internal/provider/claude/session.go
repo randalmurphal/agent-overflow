@@ -233,7 +233,11 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	if onEvent == nil {
 		return nil, fmt.Errorf("claude: onEvent callback is required")
 	}
-	if _, err := cfg.Home.ClaudeConfigDir(); err != nil {
+	if err := checkMainHomeMirror(cfg); err != nil {
+		return nil, fmt.Errorf("claude: %w", err)
+	}
+	mcpServers, err := sessionMCPServers(cfg)
+	if err != nil {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
 	binary := cfg.Binary
@@ -254,7 +258,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		RemoveSystemPromptFile(systemPromptPath)
 		return nil, fmt.Errorf("claude: %w", err)
 	}
-	mcpConfigPath, err := WriteMCPConfigFile(cfg.SystemPromptDir, cfg.MCPServers)
+	mcpConfigPath, err := WriteMCPConfigFile(cfg.SystemPromptDir, mcpServers)
 	if err != nil {
 		RemoveSystemPromptFile(systemPromptPath)
 		RemoveSystemPromptFile(appendSystemPromptPath)

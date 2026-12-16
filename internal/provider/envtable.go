@@ -155,6 +155,12 @@ type withheldFamily struct {
 	keepPrefixes []string
 }
 
+// Covers reports whether w withholds the variable name. The zero value
+// covers nothing.
+func (w EnvWithholding) Covers(name string) bool {
+	return w.table != nil && w.table.covers(name)
+}
+
 func (t *withheldTable) covers(name string) bool {
 	for _, family := range t.families {
 		if family.covers(name) {
@@ -178,9 +184,10 @@ func (f withheldFamily) covers(name string) bool {
 // ClaudeOtherLogins is what a Claude launch in a dedicated account's home
 // withholds from the environment it is given (inherited, defaulted and
 // custom): every variable the CLI reads as a login source, and every
-// variable that moves its data out of the configuration directory. It does
-// not reach a settings file's `env` block, which the CLI applies inside the
-// child after it starts. A cloud credential (AWS_*, GOOGLE_*) is not
+// variable that moves its data or credentials out of the configuration
+// directory. A dedicated home's copy of the main settings drops them from its
+// `env` block too; a workspace's settings `env` block, which the CLI applies
+// inside the child after it starts, is not covered. A cloud credential (AWS_*, GOOGLE_*) is not
 // withheld: the CLI reads one only for a provider a withheld variable
 // selects, and the session's own shell commands use them.
 var ClaudeOtherLogins = EnvWithholding{&withheldTable{
@@ -240,6 +247,12 @@ var ClaudeOtherLogins = EnvWithholding{&withheldTable{
 				// workspace's transcripts in one project folder.
 				"CLAUDE_CODE_PROJECT_DIR_NAME",
 			},
+		},
+		{
+			// The configuration directory and the credential storage named
+			// from it: the launch pins the first to the home and clears the
+			// second.
+			names: []string{ClaudeConfigDirEnv.Name(), ClaudeSecureStorageConfigDirEnv.Name()},
 		},
 	},
 }}

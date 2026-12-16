@@ -17,7 +17,8 @@ withholds `ClaudeOtherLogins`, the one table of login and data-location
 families, from the environment it is given (inherited, defaulted and
 custom), but not from its own pins; a pool sign-in's home names its
 directory and withholds nothing. A settings file's `env` block reaches the
-child after it starts and is not covered by the table.
+child after it starts and is not covered by the table; a dedicated home's
+copy of the main settings drops the names it covers (`EnvWithholding.Covers`).
 
 `Spawn` takes a required `Lifetime`: `Watched` for a process that runs until
 its owner closes it, `Bounded` for one that finishes within its context's

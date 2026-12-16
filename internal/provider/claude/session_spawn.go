@@ -263,6 +263,13 @@ type Config struct {
 	//   for stdio servers. The map provided here is wrapped under
 	//   "mcpServers" before serialization.
 	MCPServers map[string]any
+	// MainHomeMirror is what a session in a dedicated home takes from the main home
+	// (claudeconfig.Store.MirrorInto): one `--plugin-dir` per plugin the
+	// main home loads, and the main home's user and local MCP servers in
+	// the `--mcp-config` file beside MCPServers, whose names they must not
+	// take. NewSession refuses a dedicated home's session without that
+	// home's mirror, and a mirror in any other home. Stamped at spawn.
+	MainHomeMirror claudeconfig.Mirror
 	// AgentLaunchByTask returns the agent launch the thread's persisted
 	// history holds for a local_agent task id: its tool_use id, the effort
 	// it named and its model. The parser asks only for a §E6 resume whose
@@ -506,6 +513,40 @@ func WriteMCPConfigFile(dir string, mcpServers map[string]any) (string, error) {
 	return path, nil
 }
 
+// checkMainHomeMirror refuses a session in a dedicated home that does not carry
+// that home's mirror of the main home for the session's workspace, and a
+// mirror in any other home.
+func checkMainHomeMirror(cfg Config) error {
+	dir, err := cfg.Home.ClaudeConfigDir()
+	if err != nil {
+		return err
+	}
+	dedicated := cfg.Home.Dedicated()
+	if dedicated && !cfg.MainHomeMirror.Of(dir, cfg.WorkDir) {
+		return fmt.Errorf("a session in the dedicated home %s starts only with that home's mirror of the main home for its workspace", dir)
+	}
+	if !dedicated && !cfg.MainHomeMirror.IsZero() {
+		return fmt.Errorf("the home %s is not a dedicated home, and only a dedicated home mirrors the main home", dir)
+	}
+	return nil
+}
+
+// sessionMCPServers are cfg.MCPServers with the mirror's servers added. A
+// mirrored name that is one of cfg.MCPServers is refused.
+func sessionMCPServers(cfg Config) (map[string]any, error) {
+	mirrored := cfg.MainHomeMirror.MCPServers()
+	if len(mirrored) == 0 {
+		return cfg.MCPServers, nil
+	}
+	for name, spec := range cfg.MCPServers {
+		if _, taken := mirrored[name]; taken {
+			return nil, fmt.Errorf("the main home's MCP server %q has the name of one of Agent Overflow's own servers: rename it in the main home", name)
+		}
+		mirrored[name] = spec
+	}
+	return mirrored, nil
+}
+
 // RemoveMCPConfigFile drops the MCP config file a session spawned with.
 func RemoveMCPConfigFile(path string) {
 	if path == "" {
@@ -624,6 +665,9 @@ func sessionArgs(cfg Config, systemPromptPath, appendSystemPromptPath, mcpConfig
 	// argv — see WriteMCPConfigFile.
 	if mcpConfigPath != "" {
 		args = append(args, "--mcp-config", mcpConfigPath)
+	}
+	for _, dir := range cfg.MainHomeMirror.PluginDirs() {
+		args = append(args, "--plugin-dir", dir)
 	}
 	// One `--add-dir <dir>` per entry. The CLI declares the option variadic
 	// (`--add-dir <directories...>` in main.tsx), and commander CONCATENATES

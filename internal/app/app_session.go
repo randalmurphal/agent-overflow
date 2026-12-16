@@ -796,6 +796,13 @@ func (a *App) spawnProviderSession(
 		}
 		cfg.AccessDirs = mem.Dirs
 		applyClaudeSessionAxes(&cfg, appSettings.ClaudeSessionAxesForProvider(t.Provider))
+		// Before the cleanup read, which then sees the mirrored settings.
+		if home.Dedicated() {
+			cfg.MainHomeMirror, err = a.mirrorMainClaudeHome(t.ProviderRef(), home, cfg.WorkDir)
+			if err != nil {
+				return session{}, err
+			}
+		}
 		cfg.Cleanup = a.claudeCleanup(home, cfg.WorkDir)
 		// The peer-visible name rides the Config rather than the options
 		// bundle on purpose: it is live-changeable through `/rename`, so

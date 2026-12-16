@@ -243,8 +243,32 @@ func TestARemovedDedicatedAccountKeepsItsRecordUntilDropped(t *testing.T) {
 	if err := store.MarkDedicatedRemoved(providerName, "missing", time.Now()); !errors.Is(err, ErrDedicatedAccountMissing) {
 		t.Fatalf("MarkDedicatedRemoved(missing) = %v", err)
 	}
+	// A dedicated Claude home links directories of the main home; removing
+	// the home removes the link and keeps what it points to.
+	dir, err := credentials.DedicatedHomeDir(providerName, account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(t.TempDir(), "skills")
+	for _, made := range []string{dir, shared} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(shared, "kept"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, filepath.Join(dir, "skills")); err != nil {
+		t.Fatal(err)
+	}
 	if err := credentials.RemoveDedicatedHome(providerName, account.ID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(shared, "kept")); err != nil {
+		t.Fatalf("removing the dedicated home removed what its link points to: %v", err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the dedicated home outlived its removal: %v", err)
 	}
 	if err := store.DropDedicated(providerName, account.ID); err != nil {
 		t.Fatal(err)
