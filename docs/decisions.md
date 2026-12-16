@@ -1010,8 +1010,9 @@ and anti-changes that live only here:
   of name or icon in desktop headers belong to the viewing client.
   Phones open all pickers from one button beside
   the title. Opening a phone thread leaves the keyboard closed. A short
-  phone viewport shows up to four draft lines. The gaps between phone
-  controls let the timeline show through. Pulling down on the timeline
+  phone viewport shows up to four draft lines. The timeline shows through
+  gaps in the activity strip on all layouts and between toolbar controls
+  on phones. Pulling down on the timeline
   dismisses the keyboard without discarding the draft. The Android shell
   tracks the finger when the system grants control of the keyboard.
   Send and dictation sit inside the draft. Model, effort, status icons,

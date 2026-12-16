@@ -10,7 +10,6 @@ import type { ThreadTimelineWindow } from './threadTimelineWindow.svelte';
 import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import { isSmoothLiveContentKind } from './threadPaneShared';
-import { parseUserMessageMeta } from '../utils/userMessageMeta';
 
 export interface ThreadItemStreamApplyOptions {
   /** Current item window, sorted by (turnIndex, itemIndex). Re-read per call. */
@@ -43,13 +42,6 @@ export interface ThreadItemStreamApplyOptions {
   ): void;
   /** Wire append to the loaded tail: arm the structural spring AND stamp. */
   armLiveContentAppendSpring(): void;
-  /**
-   * A pushed user row is the backend's evidence that it accepted the send
-   * it names; the pane ends that send's wait for confirmation.
-   */
-  confirmSend(threadId: string, sendId: string | undefined): void;
-  /** The send the pane is waiting on, or null. Gates the meta parse. */
-  awaitedSendId(): string | null;
   timelineWindow: ThreadTimelineWindow;
   /**
    * An upsert, delta or patch of this scope arrived, whether or not the
@@ -231,17 +223,6 @@ export function createThreadItemStreamApply(
     const applied = upsertItemsBatch(incoming, true);
     if (applied && applied.appendedItems.length > 0 && !timelineWindow.hasMoreNewer) {
       activityRuns.noteLiveAppend(applied.appendedItems, previousTail);
-    }
-    // A pushed row confirms its send whether or not the window admitted
-    // it. The window's own commit confirms a row it admits, from the wire
-    // or from a history read.
-    const awaited = options.awaitedSendId();
-    if (awaited !== null) {
-      for (const item of incoming) {
-        if (item.kind !== 'user_text' || parseUserMessageMeta(item.meta).sendId !== awaited) continue;
-        options.confirmSend(item.threadId, awaited);
-        break;
-      }
     }
     // A wire append to the loaded tail arms the structural-append
     // spring, stamps the live-content latch, and schedules the

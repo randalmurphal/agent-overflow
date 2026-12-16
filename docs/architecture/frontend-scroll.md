@@ -1204,6 +1204,13 @@ chase is already in flight however stale the hold
 (`absorbedByActiveSpring`), the live-capable path keeps following the
 moving bottom instead of sync-pinning mid-chase.
 
+On a direct send, `ChatView` reserves the submitted composer's height until
+the send settles. The next draft can grow and shrink above this minimum.
+With animation enabled, the reservation lasts through the first layout of
+the incoming row. Releasing it against the virtualizer's estimate can
+clamp the scroller backwards. Instant pinning releases it on confirmation
+so the pin uses the final padding.
+
 `overflow-anchor: none` belongs on the outer scroll container (and is
 also set on the virtualizer's spacer). Browser scroll anchoring otherwise
 fights the engine's compensation targets and the controller's sync-pin.

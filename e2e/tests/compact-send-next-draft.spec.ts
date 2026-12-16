@@ -39,8 +39,14 @@ test('the next draft survives earlier send acceptance and reopening the paired p
     await expect.poll(() => releaseSend !== undefined).toBe(true);
     const saved = () => harness.rpc<{ content: string }>('GetDraft', thread);
     expect((await saved()).content).toBe('First message.');
+    // Reserving the first draft's space must still let the next draft shrink.
+    const overlayHeight = () => page.getByTestId('composer-overlay').evaluate(el => el.clientHeight);
+    const initial = await overlayHeight();
+    await input.fill('Keep\nthis\nnext\ndraft.');
+    await expect.poll(overlayHeight).toBeGreaterThan(initial);
     await input.fill('Keep this next draft.');
     await expect.poll(async () => (await saved()).content).toBe('Keep this next draft.');
+    await expect.poll(overlayHeight).toBe(initial);
     releaseSend!();
     await waitForGate(harness, 'finish');
     expect((await saved()).content).toBe('Keep this next draft.');

@@ -48,6 +48,8 @@
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
+  import { motionReduced } from '../../utils/reducedMotion';
+  import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
   import { composerHeightClass } from '../../utils/composerHeightClass';
 
   interface Props {
@@ -74,6 +76,29 @@
   // the last timeline row beneath an unmeasured composer. The
   // ResizeObserver below refines this within one frame.
   let composerHeight = $state(120);
+
+  // Keep the space a submitted draft occupied through the first layout of
+  // the row replacing it. Releasing against the virtualizer's estimate can
+  // clamp the scroller backwards before it measures the actual message.
+  const layout = createAnimationFrameBatcher('ChatView: release sent draft');
+  let submittedDraft = $state.raw<{ threadId: string; height: number } | null>(null);
+  $effect(() => {
+    if (pane.sendAwaitingConfirmation && pane.threadId) {
+      // Capture once. The next draft can grow and shrink during the wait.
+      submittedDraft = { threadId: pane.threadId, height: untrack(() => composerHeight) };
+    } else if (submittedDraft) {
+      // Instant pinning already uses the measured bottom before paint.
+      // Holding the old padding through that pin would overshoot.
+      if (submittedDraft.threadId !== pane.threadId || motionReduced()) {
+        submittedDraft = null;
+        return;
+      }
+      let frame = layout.request(() => {
+        frame = layout.request(() => { submittedDraft = null; });
+      });
+      return () => layout.cancel(frame);
+    }
+  });
   let forkingMessageItemId: string | null = $state(null);
   // Edit-and-resend. The whole flow — stages, the confirm gate, the
   // destructive RPC and every failure branch — lives in
@@ -452,7 +477,10 @@
         pendingCutAfter={editResend.pendingCutAfter}
       />
       <div
-        class="absolute inset-x-0 bottom-0 z-20 pointer-events-none"
+        class="absolute inset-x-0 bottom-0 z-20 pointer-events-none [align-content:end]"
+        style={submittedDraft && submittedDraft.threadId === pane.threadId
+          ? `min-height:${submittedDraft.height}px`
+          : undefined}
         data-composer-overlay
         data-testid="composer-overlay"
         {@attach publishComposerHeight}

@@ -1,5 +1,6 @@
 // Compact composer and workspace picker geometry as a soft keyboard shrinks
 // the viewport. The draft remains editable and the caret stays in view.
+import { composerTransmission } from './composer-contrast.js';
 import { swipe } from './background-tray-digest-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect } from './fixtures.js';
@@ -61,41 +62,16 @@ test('compact controls dim the timeline more than the gap between them', async (
   const input = page.getByLabel('Message Input');
   await expect(input).toBeVisible();
   const toolbar = page.getByTestId('composer-toolbar');
-  // The difference between white and black behind the same pixels is
-  // how much of the timeline shows through, regardless of the theme.
-  async function capture(color: string) {
-    await page.getByTestId('message-timeline-scroll').evaluate((el, bg) => el.style.backgroundColor = bg, color);
-    return { draft: await input.screenshot(), bar: (await toolbar.screenshot({ scale: 'css' })).toString('base64') };
-  }
   async function transmission() {
     const model = (await page.getByTestId('composer-model-menu-trigger').boundingBox())!;
     const clip = (await page.getByTestId('composer-attach').boundingBox())!;
     const meters = (await page.getByTestId('composer-telemetry').boundingBox())!;
-    const row = (await toolbar.boundingBox())!;
-    const dark = await capture('black');
-    const light = await capture('white');
-    expect(dark.draft.equals(light.draft)).toBe(true);
     const points = [
       model.x + model.width / 2,
       (clip.x + clip.width + meters.x) / 2,
       meters.x + meters.width / 2,
     ];
-    const [underModel, gap, underMeters] = await page.evaluate(async ({ images, points, row }) => {
-      const canvas = new OffscreenCanvas(row.width, row.height);
-      const ctx = canvas.getContext('2d')!;
-      ctx.globalCompositeOperation = 'difference';
-      for (const image of images) {
-        const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-        ctx.drawImage(bitmap, 0, 0);
-        bitmap.close();
-      }
-      // A clear pixel in each column avoids sampling the glyphs.
-      return points.map(x => {
-        const column = ctx.getImageData(Math.round(x - row.x), 0, 1, canvas.height);
-        return Math.max(...column.data.filter((_, i) => i % 4 === 0)) / 255;
-      });
-    }, { images: [dark.bar, light.bar], points, row });
+    const [underModel, gap, underMeters] = await composerTransmission(page, toolbar, points);
     return { underModel, gap, underMeters, gapWidth: meters.x - clip.x - clip.width };
   }
   const { underModel, gap, underMeters, gapWidth } = await transmission();

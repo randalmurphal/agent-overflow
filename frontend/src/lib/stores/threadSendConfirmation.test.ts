@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { applyItemStreamEvent } from './eventsItemStream';
 import { applyQueueFlushed, applyQueueStateChanged } from './eventsQueue';
 import { getFlushedForThread, getQueueForThread } from './sendQueue.svelte';
 import type { ThreadPane } from './thread.svelte';
@@ -35,13 +36,16 @@ async function awaitingPane(items: ReturnType<typeof makeItem>[] = []): Promise<
 describe('a dispatched send awaiting its confirmation', () => {
   beforeEach(installThreadPaneTestEnv);
 
-  it('is confirmed by its pushed row, and holds no row of its own until then', async () => {
+  it('applies its confirmation before the next frame without overtaking earlier rows', async () => {
     const pane = await awaitingPane();
+    const earlier = userRow(pane, 'theirs', { turnIndex: 0 });
+    const row = userRow(pane, 'mine', { turnIndex: 1 });
+    applyItemStreamEvent({ action: 'upsert', threadId: pane.threadId!, item: earlier });
     expect(pane.items).toEqual([]);
-    const row = userRow(pane, 'mine');
-    pane.applyProviderItemUpserts([row]);
+    expect(pane.sendAwaitingConfirmation).toBe(true);
+    applyItemStreamEvent({ action: 'upsert', threadId: pane.threadId!, item: row });
     expect(pane.sendAwaitingConfirmation).toBe(false);
-    expect(pane.items).toEqual([row]);
+    expect(pane.items).toEqual([earlier, row]);
   });
 
   it('is confirmed by its pushed row when the window does not admit the row', async () => {
