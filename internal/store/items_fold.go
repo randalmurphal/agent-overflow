@@ -32,6 +32,11 @@ import (
 // merged message, folded or deferred, since the survivor carries their
 // text.
 //
+// When the joined meta marks the opening of a session
+// (MetaKeyOpensSession), the survivor's turn holds the message that
+// carried it, and the session's opening is taken there
+// (takeFoldedOpeningTx).
+//
 // Returns the survivor row as stored.
 func (s *Store) FoldUserTextRows(threadID, survivorID string, foldedIDs, deferredIDs []string, summary, meta string, updatedAt int64) (Item, error) {
 	if threadID == "" || survivorID == "" {
@@ -100,10 +105,31 @@ func (s *Store) FoldUserTextRows(threadID, survivorID string, foldedIDs, deferre
 		if survivor, err = readBackItemTx(tx, threadID, survivorID); err != nil {
 			return fmt.Errorf("store: fold re-read %s/%s: %w", threadID, survivorID, err)
 		}
-		return nil
+		return takeFoldedOpeningTx(tx, threadID, meta, survivor.TurnIndex)
 	})
 	if err != nil {
 		return Item{}, err
 	}
 	return survivor, nil
+}
+
+// MetaKeyOpensSession is the user-row meta key that names the session
+// whose opening the row's message carried (usermessage.Meta.OpensSession).
+const MetaKeyOpensSession = "opensSession"
+
+// takeFoldedOpeningTx records that the session whose opening a folded row
+// carries was taken in turn, the survivor's: the provider's merge put the
+// message that carried it there, whatever turn an earlier acceptance of
+// that message recorded. The merge's echo is the provider's acceptance, so
+// an opening no acceptance recorded yet is taken too, and a later one
+// changes nothing (MarkSessionOpeningTaken keeps the first).
+func takeFoldedOpeningTx(tx *sql.Tx, threadID, meta string, turn int) error {
+	if meta == "" {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE thread_sessions SET opening_turn = ?
+		WHERE thread_id = ? AND end_turn = json_extract(?, '$.`+MetaKeyOpensSession+`')`, turn, threadID, meta); err != nil {
+		return fmt.Errorf("store: fold %s: take the opening its merged message carried in turn %d: %w", threadID, turn, err)
+	}
+	return nil
 }

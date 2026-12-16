@@ -299,6 +299,11 @@ func JoinMetas(members []Meta) Meta {
 		if joined.Command == "" {
 			joined.Command = member.Command
 		}
+		// A member's block stays with the session it opens: the joined
+		// row holds the message that carried them.
+		if joined.HandOffBlock == "" {
+			joined.HandOffBlock, joined.OpensSession = member.HandOffBlock, member.OpensSession
+		}
 		// A crash-rebuilt row must keep the composer's slash semantics for
 		// any member that came through the composer.
 		joined.ExpandComposerCommands = joined.ExpandComposerCommands || member.ExpandComposerCommands
