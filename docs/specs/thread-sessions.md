@@ -47,8 +47,12 @@ resumes. After the commit, the requests settle unanswered and background
 rows still marked running are marked ended; a failure there is reported in
 the thread, and the switch stands.
 
-A switch keeps the thread's runtime mode. The picked model's profile gives
-the next session's effort and its other settings.
+A switch never changes the thread's runtime mode: its commit does not write
+the column (`store.StartNextSession` refuses settings that name one), so a
+mode change that lands during the switch stays. The switch authorizes again
+against the mode it reads under the thread mutation lock, before any
+effect. The picked model's profile gives the next session's effort and its
+other settings.
 
 ## Closed sessions
 

@@ -15,7 +15,7 @@ import (
 // codexSession is the settings of a next session on Codex, each unlike a
 // new thread's default, so a setting the boundary does not write shows.
 var codexSession = ThreadModelSettings{Provider: "codex", Model: "gpt-test", ReasoningEffort: "medium", FastMode: true, ContextWindow: 400_000,
-	AutoCompactStandardPercent: 40, AutoCompactExtendedPercent: 60, RuntimeMode: "auto-accept-edits"}
+	AutoCompactStandardPercent: 40, AutoCompactExtendedPercent: 60}
 
 // mustLiveSession reads the session threadID runs now.
 func mustLiveSession(t testing.TB, s *Store, threadID string) LiveSession {
@@ -179,6 +179,13 @@ func TestStartNextSessionClosesExactlyTheLiveSession(t *testing.T) {
 	}
 	startedAt := time.Now().UnixMilli()
 	facts := json.RawMessage(`{"workers":["w"]}`)
+	// A switch never changes the thread's runtime mode, so a next session
+	// that names one is refused.
+	withMode := codexSession
+	withMode.RuntimeMode = "read-only"
+	if _, _, err := s.StartNextSession(live, withMode, SessionBoundary{ItemID: "boundary-1", Facts: facts}); err == nil {
+		t.Fatal("a switch that names a runtime mode started")
+	}
 	started, row, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Facts: facts})
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +196,7 @@ func TestStartNextSessionClosesExactlyTheLiveSession(t *testing.T) {
 	}
 	want := before
 	want.Provider, want.Model, want.ReasoningEffort, want.FastMode, want.ContextWindow = "codex", "gpt-test", "medium", true, 400_000
-	want.AutoCompactStandardPercent, want.AutoCompactExtendedPercent, want.RuntimeMode = 40, 60, "auto-accept-edits"
+	want.AutoCompactStandardPercent, want.AutoCompactExtendedPercent = 40, 60
 	want.SessionRef, want.PendingForkRef, want.PendingForkResumeAt, want.LastTokenUsage = "", "", "", ""
 	after, err := s.GetThread("T")
 	if err != nil {

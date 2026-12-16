@@ -364,6 +364,8 @@ func (s *Store) BoundaryTurns(threadID string) (_ []int, err error) {
 // and loses what belonged to live: its session ref, the lazy-fork pin, the
 // last token usage and the task list (live_todo). The closed session takes
 // the provider's figure for its provider thread from provider_thread_cost.
+// A switch never changes the thread's runtime mode: next carries none, and
+// the commit leaves the column to its own writers.
 // The next session starts with no ref, so its first turn, the one after
 // the boundary turn, starts a new provider session. The boundary row, kind
 // session, is written in the boundary turn in the same transaction and
@@ -380,11 +382,14 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 	if strings.TrimSpace(boundary.ItemID) == "" {
 		return LiveSession{}, Item{}, errors.New("store: start next session: no boundary row id")
 	}
+	if next.RuntimeMode != "" {
+		return LiveSession{}, Item{}, errors.New("store: start next session: a switch does not change the runtime mode")
+	}
 	normalized, err := normalizeThreadForUpdate(Thread{
 		Provider: next.Provider, Model: next.Model, ReasoningEffort: next.ReasoningEffort,
 		FastMode: next.FastMode, ContextWindow: next.ContextWindow,
 		AutoCompactStandardPercent: next.AutoCompactStandardPercent,
-		AutoCompactExtendedPercent: next.AutoCompactExtendedPercent, RuntimeMode: next.RuntimeMode,
+		AutoCompactExtendedPercent: next.AutoCompactExtendedPercent,
 	})
 	if err != nil {
 		return LiveSession{}, Item{}, err
@@ -510,11 +515,11 @@ func startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadM
 		return LiveSession{}, Item{}, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
 	}
 	if _, err := tx.Exec(`UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
-	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, runtime_mode = ?,
+	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?,
 	    session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = '', last_token_usage = '', live_todo = ''
 	  WHERE id = ?`,
 		next.Provider, next.Model, next.ReasoningEffort, boolToInt(next.FastMode), next.ContextWindow,
-		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, next.RuntimeMode, id); err != nil {
+		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, id); err != nil {
 		return LiveSession{}, Item{}, fmt.Errorf("store: start the next session of %s: %w", id, err)
 	}
 	started, err := liveSessionQ(tx, id)

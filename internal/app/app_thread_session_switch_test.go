@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/identity"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
@@ -23,6 +24,7 @@ import (
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 
@@ -1047,6 +1049,86 @@ func TestASwitchKeepsTheThreadsRuntimeMode(t *testing.T) {
 	thread := f.switchTo(t, string(provider.Codex), "gpt-5.4")
 	if thread.RuntimeMode != string(provider.RuntimeReadOnly) || thread.ReasoningEffort != "high" {
 		t.Fatalf("thread after the switch has mode %q effort %q; want read-only from the thread, high from the profile", thread.RuntimeMode, thread.ReasoningEffort)
+	}
+}
+
+// A runtime-mode change that lands while the switch waits for the thread's
+// mutation lock, as a Claude permission report writes it, stays: the
+// switch does not write the thread's runtime mode.
+func TestARuntimeModeChangeDuringASwitchStays(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	id := f.caller.ID
+	if err := f.app.store.UpdateRuntimeMode(id, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	unlockMutable, err := f.app.threadApplication().LockMutable(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched := make(chan error, 1)
+	go func() {
+		_, err := f.app.startNextThreadSession(context.Background(), id, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"})
+		switched <- err
+	}()
+	waitfor.Until(t, "the switch to wait on the mutation lock", func() bool { return f.app.threadApplication().MutationRefs(id) == 2 })
+	if changed, err := f.app.store.SwapRuntimeMode(id, string(provider.RuntimeFullAccess), string(provider.RuntimeApprovalRequired)); err != nil || !changed {
+		t.Fatalf("swap the runtime mode: changed %v, %v", changed, err)
+	}
+	unlockMutable()
+	if err := <-switched; err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	thread, err := f.app.store.GetThread(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thread.RuntimeMode != string(provider.RuntimeApprovalRequired) {
+		t.Fatalf("runtime mode after the switch = %q, want the %q that landed during it", thread.RuntimeMode, provider.RuntimeApprovalRequired)
+	}
+}
+
+// A caller without threads:autonomy whose thread widens to full access
+// while the switch waits for the mutation lock is refused before the
+// session ends: the switch authorizes against the mode read under its
+// locks.
+func TestASwitchAuthorizesTheModeReadUnderItsLocks(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	id := f.caller.ID
+	if err := f.app.initIdentity("backend-under-test"); err != nil {
+		t.Fatal(err)
+	}
+	limited := pairSessionWithScopes(t, f.app, "thumb-limited", []identity.Scope{identity.ScopeThreadsRead, identity.ScopeThreadsOperate})
+	if err := f.app.store.UpdateRuntimeMode(id, string(provider.RuntimeApprovalRequired)); err != nil {
+		t.Fatal(err)
+	}
+	before, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
+	}
+	unlockMutable, err := f.app.threadApplication().LockMutable(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched := make(chan error, 1)
+	go func() {
+		_, err := f.app.startNextThreadSession(callFrom(limited.ID, false), id, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"})
+		switched <- err
+	}()
+	waitfor.Until(t, "the switch to wait on the mutation lock", func() bool { return f.app.threadApplication().MutationRefs(id) == 2 })
+	if changed, err := f.app.store.SwapRuntimeMode(id, string(provider.RuntimeApprovalRequired), string(provider.RuntimeFullAccess)); err != nil || !changed {
+		t.Fatalf("swap the runtime mode: changed %v, %v", changed, err)
+	}
+	unlockMutable()
+	wantScopeRefusal(t, <-switched, transport.ScopeThreadsAutonomy)
+	if after, ok := f.app.sessionManager().get(id); !ok || after.Token != before.Token {
+		t.Fatal("the refused switch ended the session")
+	}
+	if thread, err := f.app.store.GetThread(id); err != nil || thread.Provider != string(provider.Claude) {
+		t.Fatalf("the refused switch moved the thread to %q (%v)", thread.Provider, err)
 	}
 }
 

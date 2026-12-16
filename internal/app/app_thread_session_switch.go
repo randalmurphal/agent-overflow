@@ -29,9 +29,8 @@ import (
 // (sessionOpeningBlock).
 
 // nextThreadSession is the session a switch starts: a provider and model,
-// resolved the way the composer's model picker resolves one, with the
-// thread's own runtime mode (threadapp.ModelSettingsForSwitch), and the
-// person's consent to kill the thread's running background work.
+// resolved the way the composer's model picker resolves one
+// (threadapp.ModelSettingsForSwitch), and the person's consent to kill the thread's running background work.
 type nextThreadSession struct {
 	Provider                   string
 	Model                      string
@@ -49,8 +48,8 @@ var errSwitchRefused = errors.New("start a new session")
 // thread action lock is held throughout.
 //
 // Checks and reads, which change nothing:
-//  1. Admission (admitSessionSwitch) and autonomy, against the runtime mode
-//     the thread keeps.
+//  1. Admission (admitSessionSwitch) and autonomy, against the thread's
+//     runtime mode, which the switch does not change.
 //  2. The turn has ended (requireTurnEndedForSwitch), and running background
 //     work has the person's consent to be killed.
 //  3. The store's refusals (store.CheckStartNextSession), which the commit
@@ -62,7 +61,9 @@ var errSwitchRefused = errors.New("start a new session")
 //  6. A Codex session's final cost read (SettleThreadCost); a failed read
 //     refuses. Its slot is the switch's until it returns, and a switch
 //     that does not commit leaves the session's cost poll as it found it.
-//  7. The thread mutation lock, held through the commit.
+//  7. The thread mutation lock, held through the commit, and autonomy again
+//     against the runtime mode read under it: a Claude or Antigravity
+//     permission report changes the mode under that lock alone.
 //
 // Effects:
 //  8. A Codex session's background terminals are cleaned while it is
@@ -91,7 +92,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err != nil {
 		return store.Thread{}, err
 	}
-	settings, err := a.threadApplication().ModelSettingsForSwitch(thread, next.Provider, next.Model)
+	settings, err := a.threadApplication().ModelSettingsForSwitch(next.Provider, next.Model)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -110,9 +111,6 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	}
 	defer unlock()
 	if thread, err = a.store.GetThread(threadID); err != nil {
-		return store.Thread{}, err
-	}
-	if settings, err = a.threadApplication().ModelSettingsForSwitch(thread, next.Provider, next.Model); err != nil {
 		return store.Thread{}, err
 	}
 	if err := a.admitSessionSwitch(thread, settings); err != nil {
@@ -169,6 +167,9 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
 	defer unlockMutable()
+	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
+		return store.Thread{}, err
+	}
 
 	if running > 0 {
 		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(thread, "start a new session"); err != nil {
