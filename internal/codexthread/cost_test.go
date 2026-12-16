@@ -3,12 +3,15 @@ package codexthread
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/providerpath"
@@ -90,7 +93,7 @@ func (a *Service) claimCodexThreadCostRead(threadID, sessionToken string) (uint6
 }
 
 func (a *Service) nextCodexThreadCostRead(threadID string) (string, uint64, bool) {
-	return a.nextThreadCostRead(threadID)
+	return a.nextThreadCostRead(context.Background(), threadID)
 }
 
 func (a *Service) codexThreadCostReadIsCurrent(threadID string, epoch uint64) bool {
@@ -105,8 +108,9 @@ func (a *Service) forgetCodexThreadCost(threadID string) {
 	a.ForgetThreadCost(threadID)
 }
 
-func (a *Service) readCodexThreadCost(threadID, sessionToken string, epoch uint64) {
-	a.readThreadCost(a.lifeCtx(), threadID, sessionToken, epoch)
+func (a *Service) readCodexThreadCost(threadID, sessionToken string, epoch uint64) error {
+	_, err := a.readThreadCost(a.lifeCtx(), threadID, sessionToken, epoch)
+	return err
 }
 
 func (a *Service) overlayProviderThreadCost(query store.UsageQuery, buckets []store.UsageBucket) []store.UsageBucket {
@@ -296,7 +300,9 @@ func TestCodexThreadCostReadRefusesAReplacedSession(t *testing.T) {
 	// attempted.
 	app.sessions[id] = LiveSession{Token: "token-new"}
 
-	app.readCodexThreadCost(id, "token-old", 0)
+	if err := app.readCodexThreadCost(id, "token-old", 0); !errors.Is(err, errCostSessionGone) {
+		t.Fatalf("a read against a replaced session = %v, want errCostSessionGone", err)
+	}
 
 	if _, found, err := app.store.GetProviderThreadCost(id); err != nil {
 		t.Fatalf("GetProviderThreadCost() error = %v", err)
@@ -731,7 +737,7 @@ func TestNewSessionFencesPreviousCostRead(t *testing.T) {
 	if a.threadCostReadIsCurrent("t", epoch) {
 		t.Fatal("old session estimate can overwrite replacement")
 	}
-	token, nextEpoch, again := a.nextThreadCostRead("t")
+	token, nextEpoch, again := a.nextThreadCostRead(context.Background(), "t")
 	if !again || token != "new-session" || !a.threadCostReadIsCurrent("t", nextEpoch) {
 		t.Fatal("replacement lost its read")
 	}
@@ -778,23 +784,14 @@ func TestAWriteDuringTheBucketReadCannotPullTheTotalBelowAFigure(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.closed {
-				for _, item := range []store.Item{
-					{ID: "u0", TurnIndex: 0, Kind: "user_text", Role: "user"},
-					{ID: "boundary", TurnIndex: 1, Kind: "notification", Role: "system"},
-				} {
-					if item.ID == "boundary" {
-						live, err := h.store.LiveSession(thread.ID)
-						if err != nil {
-							t.Fatal(err)
-						}
-						if _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, "boundary"); err != nil {
-							t.Fatal(err)
-						}
-					}
-					item.ThreadID, item.Status, item.Meta, item.CreatedAt, item.UpdatedAt = thread.ID, "completed", "{}", 1, 1
-					if _, err := h.store.AppendItem(item); err != nil {
-						t.Fatal(err)
-					}
+				if _, err := h.store.AppendItem(store.Item{ID: "u0", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user",
+					Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+					t.Fatal(err)
+				}
+				if live, err := h.store.LiveSession(thread.ID); err != nil {
+					t.Fatal(err)
+				} else if _, _, _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
+					t.Fatal(err)
 				}
 				if _, err := h.store.UpdateSessionRef(thread.ID, "codex-b"); err != nil {
 					t.Fatal(err)
@@ -878,7 +875,7 @@ func TestProviderCostKeepsTheClosedSessionsSpend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, "boundary")
+	live, _, _, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -914,4 +911,232 @@ func TestProviderCostKeepsTheClosedSessionsSpend(t *testing.T) {
 	if len(b) != 1 || b[0].CostUSD != 2.5 || b[0].UnpricedRows != 0 {
 		t.Fatalf("Codex overlay = %+v, want the provider figure alone", b)
 	}
+}
+
+// settleTestSession is a live Codex session under token whose usage read
+// is a state answer: the test session reports no app-server version.
+func settleTestSession() LiveSession {
+	return LiveSession{Token: "token", Session: codex.NewProbeOnlyTestSession(nil)}
+}
+
+// A switch's settle can be the first cost operation a service sees.
+func TestSettleThreadCostOnAFreshService(t *testing.T) {
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) { return settleTestSession(), true },
+	})
+	// Closed in line, not in a cleanup: a panic under costMu would leave
+	// a cleanup's Close waiting on it.
+	release, err := a.SettleThreadCost(context.Background(), "t", "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	a.Close()
+}
+
+// A switch's settle reports its outcome: with no session to read from, it
+// returns the error and keeps no slot.
+func TestSettleThreadCostReportsAFailedRead(t *testing.T) {
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) { return LiveSession{}, false },
+	})
+	release, err := a.SettleThreadCost(context.Background(), "t", "token")
+	if !errors.Is(err, errCostSessionGone) || release != nil {
+		t.Fatalf("settle with no session = %v (release %v), want errCostSessionGone", err, release != nil)
+	}
+	a.costMu.Lock()
+	left := len(a.costInflight)
+	a.costMu.Unlock()
+	if left != 0 {
+		t.Fatalf("a failed settle kept %d slots", left)
+	}
+	a.Close()
+}
+
+// A switch's final cost read waits for the read loop already out to end:
+// the loop is fenced and cancelled, and SettleThreadCost returns only once
+// its slot is released, so nothing that loop read writes after the switch.
+// The slot then stays the switch's until release: a turn that settles
+// meanwhile starts no loop.
+func TestSettleThreadCostWaitsForTheReadOut(t *testing.T) {
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var lookups atomic.Int32
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) {
+			if lookups.Add(1) == 1 {
+				close(entered)
+				<-gate
+			}
+			return settleTestSession(), true
+		},
+	})
+	t.Cleanup(a.Close)
+	// A failure before the gate opens must not leave Close waiting on the
+	// loop the gate holds.
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate)
+	a.NoteThreadCost("t", "token")
+	<-entered
+
+	type settled struct {
+		release func()
+		err     error
+	}
+	result := make(chan settled, 1)
+	go func() {
+		release, err := a.SettleThreadCost(context.Background(), "t", "token")
+		result <- settled{release, err}
+	}()
+	waitfor.Until(t, "the switch to fence the read out", func() bool {
+		a.costMu.Lock()
+		defer a.costMu.Unlock()
+		slot := a.costInflight["t"]
+		return slot != nil && !slot.settling && slot.epoch == 1
+	})
+	select {
+	case <-result:
+		t.Fatal("the switch read the cost while the previous read was still out")
+	default:
+	}
+	openGate()
+	got := <-result
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if n := lookups.Load(); n != 2 {
+		t.Fatalf("session lookups = %d, want the loop's and the switch's own read", n)
+	}
+
+	a.NoteThreadCost("t", "token")
+	a.costMu.Lock()
+	slot := a.costInflight["t"]
+	held := slot != nil && slot.settling && slot.dirty
+	a.costMu.Unlock()
+	if !held || a.costWork.Members() != 0 {
+		t.Fatalf("a settle during the switch: slot %+v, %d readers; want the switch's slot, dirty, no reader", slot, a.costWork.Members())
+	}
+	// Released dirty, the slot reads again under the switch's token, here
+	// a session still live, and the read ends on its state answer.
+	got.release()
+	waitfor.Until(t, "the settle's rerun to end", func() bool { return lookups.Load() == 3 && !a.costSlotHeld("t") && a.costWork.Members() == 0 })
+}
+
+// costFigureSession is a Codex session whose usage reads answer a figure
+// for provider thread ref, counting the reads.
+func costFigureSession(ref string, reads *atomic.Int32) LiveSession {
+	figure := int64(1_000_000)
+	return LiveSession{Token: "token", Session: codex.NewThreadUsageTestSession(func(context.Context) (codex.ThreadUsage, error) {
+		reads.Add(1)
+		return codex.ThreadUsage{ThreadID: ref, USDMicros: &figure}, nil
+	})}
+}
+
+// costSlotHeld reports whether threadID's read slot is out.
+func (a *Service) costSlotHeld(threadID string) bool {
+	a.costMu.Lock()
+	defer a.costMu.Unlock()
+	_, held := a.costInflight[threadID]
+	return held
+}
+
+// A stored figure is read again at each retry delay, since billing can lag
+// the turn: an ordinary turn's poll reads once and then once per delay.
+func TestAStoredFigureIsReadAgainWhileBillingSettles(t *testing.T) {
+	a := newCostTestHarness(t)
+	t.Cleanup(a.Close)
+	if err := a.store.CreateThread(codexCostThread("t", "provider-t")); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	a.sessions["t"] = costFigureSession("provider-t", &reads)
+	a.costRetryDelays = [3]time.Duration{}
+	a.NoteThreadCost("t", "token")
+	waitfor.Until(t, "the poll to end", func() bool { return reads.Load() > 0 && !a.costSlotHeld("t") })
+	if got := reads.Load(); got != 4 {
+		t.Fatalf("an ordinary turn's poll read the figure %d times, want 4: once and once per retry delay", got)
+	}
+}
+
+// A switch that aborts after its final read leaves polling as it found it:
+// the poll it fenced runs again on the session, which is still live.
+func TestAnAbortedSwitchLeavesThePollRunning(t *testing.T) {
+	a := newCostTestHarness(t)
+	t.Cleanup(a.Close)
+	if err := a.store.CreateThread(codexCostThread("t", "provider-t")); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	a.sessions["t"] = costFigureSession("provider-t", &reads)
+	a.costRetryDelays = [3]time.Duration{time.Hour, time.Hour, time.Hour}
+	a.NoteThreadCost("t", "token")
+	waitfor.Until(t, "the poll to wait for billing", func() bool { return reads.Load() == 1 })
+	release, err := a.SettleThreadCost(context.Background(), "t", "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 2 {
+		t.Fatalf("reads after the switch's final read = %d, want 2", reads.Load())
+	}
+	release()
+	waitfor.Until(t, "the poll to run again", func() bool { return reads.Load() == 3 })
+	if !a.costSlotHeld("t") {
+		t.Fatal("the resumed poll does not hold the slot while billing settles")
+	}
+}
+
+// A switch canceled while it waits for the poll it fenced to exit leaves
+// the poll running: the cancel marks the poll's slot dirty, and a slot
+// released dirty reads again, on a context of its own.
+func TestASwitchCanceledWhileItWaitsLeavesThePollRunning(t *testing.T) {
+	a := newCostTestHarness(t)
+	t.Cleanup(a.Close)
+	if err := a.store.CreateThread(codexCostThread("t", "provider-t")); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate)
+	figure := int64(1_000_000)
+	a.sessions["t"] = LiveSession{Token: "token", Session: codex.NewThreadUsageTestSession(func(context.Context) (codex.ThreadUsage, error) {
+		// The first read outlives its cancel, as a request already on the
+		// wire does.
+		if reads.Add(1) == 1 {
+			close(entered)
+			<-gate
+		}
+		return codex.ThreadUsage{ThreadID: "provider-t", USDMicros: &figure}, nil
+	})}
+	a.costRetryDelays = [3]time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	a.NoteThreadCost("t", "token")
+	<-entered
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := a.SettleThreadCost(ctx, "t", "token")
+		result <- err
+	}()
+	waitfor.Until(t, "the switch to fence the poll", func() bool {
+		a.costMu.Lock()
+		defer a.costMu.Unlock()
+		slot := a.costInflight["t"]
+		return slot != nil && !slot.settling && slot.epoch == 1
+	})
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled switch = %v, want context.Canceled", err)
+	}
+	openGate()
+	// The fenced read stores nothing; the poll then reads once and once per
+	// retry delay, as an ordinary turn's does.
+	waitfor.Until(t, "the poll to run again", func() bool { return reads.Load() == 5 && !a.costSlotHeld("t") })
 }

@@ -168,6 +168,14 @@ func (a *App) threadToolsEnabledFor(threadID string) bool {
 	return a.threadToolsSwitchOn() || a.threadToolsOpenForeign(threadID)
 }
 
+// threadReadToolsOn reports whether thread's sessions have the thread
+// tools that read threads, thread_show and thread_search: its provider
+// takes the app's MCP servers, and its thread tools are on.
+func (a *App) threadReadToolsOn(thread store.Thread) bool {
+	return provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP &&
+		a.threadMCPServer().ThreadEnabled(thread.ID) && a.threadToolsEnabledFor(thread.ID)
+}
+
 func (a *App) threadToolsSwitchOn() bool {
 	if a.settings == nil {
 		return true

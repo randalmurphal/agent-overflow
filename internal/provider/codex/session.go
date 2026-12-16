@@ -489,6 +489,10 @@ type Session struct {
 	// path without needing a live app-server. Production NewSession
 	// never sets it.
 	resumeFn func(ctx context.Context) error
+	// threadUsageFn mirrors probeFn for ReadThreadUsage(). Used by the
+	// codexthread cost tests to answer a usage read without a live
+	// app-server. Production NewSession never sets it.
+	threadUsageFn func(ctx context.Context) (ThreadUsage, error)
 	// cleanBackgroundTerminalsFn mirrors probeFn for
 	// CleanBackgroundTerminals(). Used by app_codex_background_test.go to
 	// verify the binding wires through to a Codex session without

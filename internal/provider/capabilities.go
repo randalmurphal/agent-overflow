@@ -130,6 +130,11 @@ type Capabilities struct {
 	// account until it exits. Claude's does. A Codex session runs on a pooled
 	// app-server that holds the account for the connection lifetime.
 	SessionProcessHoldsAccount bool
+	// SwitchesSessions reports whether a thread of the provider can end its
+	// live session and start its next one, on this provider or another,
+	// in the same thread. claude-tui cannot: the person drives its
+	// terminal, so no turn end is the app's to read.
+	SwitchesSessions bool
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.
 	UsageFamily ProviderKind
@@ -245,6 +250,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			EnforcesRuntimeMode:        true,
 			OwnThreadHomes:             true,
 			DedicatedAccounts:          true,
+			SwitchesSessions:           true,
 			UsageFamily:                Codex,
 			StandardContextWindow:      CodexStandardContextWindow,
 			ExtendedContextWindow:      CodexExtendedContextWindow,
@@ -290,6 +296,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			OwnThreadHomes:                   true,
 			DedicatedAccounts:                true,
 			SessionProcessHoldsAccount:       true,
+			SwitchesSessions:                 true,
 			UsageFamily:                      Claude,
 			StandardContextWindow:            ClaudeStandardContextWindow,
 			ExtendedContextWindow:            ClaudeExtendedContextWindow,
@@ -309,6 +316,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ModelCatalog:               ACPLiveModelCatalog,
 			EnforcesRuntimeMode:        true,
 			ReadOnlyOnOwnProcess:       true,
+			SwitchesSessions:           true,
 			UsageFamily:                Agy,
 			StandardContextWindow:      AgyStandardContextWindow,
 			ExtendedContextWindow:      AgyStandardContextWindow,

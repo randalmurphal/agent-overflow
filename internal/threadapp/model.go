@@ -69,6 +69,31 @@ func (s *Service) UpdateModelSelection(threadID, providerName, model string, acc
 	return s.applyModelProfile(thread, profile, accessChange)
 }
 
+// ModelSettingsForSwitch is the model configuration a session switch
+// starts thread's next session on, without writing it: the one the
+// composer's picker gives providerName and model (UpdateModelSelection),
+// whose effort and other settings may not exist on the old model. It
+// carries no runtime mode: a switch never changes what a thread may do
+// (store.StartNextSession).
+func (s *Service) ModelSettingsForSwitch(providerName, model string) (store.ThreadModelSettings, error) {
+	providerName, model = strings.TrimSpace(providerName), strings.TrimSpace(model)
+	if !ValidProvider(providerName) {
+		return store.ThreadModelSettings{}, fmt.Errorf("%w: %q", store.ErrInvalidProvider, providerName)
+	}
+	if model == "" {
+		return store.ThreadModelSettings{}, fmt.Errorf("thread model cannot be empty")
+	}
+	profile, err := s.profileForSelection(providerName, provider.NormalizeModelSlug(providerName, model))
+	if err != nil {
+		return store.ThreadModelSettings{}, err
+	}
+	settings := modelSettingsFromProfile(profile)
+	// The profile's runtime mode is the picker's, which a switch does not
+	// apply.
+	settings.RuntimeMode = ""
+	return settings, nil
+}
+
 func ValidProvider(providerName string) bool {
 	return provider.IsKnownProvider(providerName)
 }

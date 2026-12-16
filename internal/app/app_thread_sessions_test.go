@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/store"
 )
@@ -24,14 +23,9 @@ func closeLiveSession(t *testing.T, app *App, threadID string, next store.Thread
 		t.Fatal(err)
 	}
 	boundary := fmt.Sprintf("%s-boundary-%d", threadID, last+1)
-	started, err := app.store.StartNextSession(live, next, boundary)
+	started, _, _, err := app.store.StartNextSession(live, next, store.SessionBoundary{ItemID: boundary})
 	if err != nil {
 		t.Fatalf("start the next session of %s: %v", threadID, err)
-	}
-	now := time.Now().UnixMilli()
-	if _, err := app.store.AppendItem(store.Item{ID: boundary, ThreadID: threadID, TurnIndex: last + 1, Kind: "notification",
-		Role: "system", Status: "completed", Summary: "new session", Meta: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
 	}
 	if started.FirstTurn() != last+2 {
 		t.Fatalf("the next session of %s starts at turn %d, want %d", threadID, started.FirstTurn(), last+2)

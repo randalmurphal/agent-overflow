@@ -459,43 +459,83 @@ func (a *App) handOffAssistantLocked(oldThreadID, newThreadID string, moveCompos
 // handoff ends. One not read yet is the teardown's to give back, and it goes
 // on to the successor's queue.
 func (a *App) settleReadRequestsForHandOff(oldThreadID string) []string {
-	receipts, err := a.store.ListThreadRequestReceiptsForThread(oldThreadID)
+	settled, err := a.settleReadRequests(oldThreadID, interruptedSettlement(threadtools.Cause{Code: threadtools.CauseHandedOff, Arg: oldThreadID}, ""))
 	if err != nil {
-		log.Printf("assistants: hand off %s: read its requests: %v", oldThreadID, err)
-		return nil
+		log.Printf("assistants: hand off %s: settle the requests it read: %v", oldThreadID, err)
 	}
-	var settled []string
-	var works []threadSettlementWork
-	why := interruptedSettlement(threadtools.Cause{Code: threadtools.CauseHandedOff, Arg: oldThreadID}, "")
+	return settled
+}
+
+// settleReadRequests settles, with why, the requests addressed to threadID
+// that its session had read and not answered (readRequestsToSettle), and
+// returns their tokens. The caller holds the thread action lock and has
+// not ended the session. A request whose read or settle fails is left
+// running and named in the returned error, after the others settled.
+func (a *App) settleReadRequests(oldThreadID string, why store.ThreadRequestSettlement) ([]string, error) {
+	tokens, readErr := a.readRequestsToSettle(oldThreadID)
+	settled, settleErr := a.settleRequestsRead(tokens, why)
+	return settled, errors.Join(readErr, settleErr)
+}
+
+// readRequestsToSettle returns the tokens of the requests addressed to
+// threadID that its session had read and not answered: a running receipt
+// bound to the turn that read it, or one the session took in or that a
+// delivery named the turn of. One not read yet stays for the thread's
+// next session. It only reads. The caller holds the thread action lock and
+// has not ended the session, whose end drops the router's record of what
+// it took in. A receipt whose delivery read fails is left out and named in
+// the returned error.
+func (a *App) readRequestsToSettle(threadID string) ([]string, error) {
+	receipts, err := a.store.ListThreadRequestReceiptsForThread(threadID)
+	if err != nil {
+		return nil, err
+	}
+	var tokens []string
+	var errs []error
 	for _, receipt := range receipts {
 		if receipt.State != store.ThreadReceiptRunning {
 			continue
 		}
-		if receipt.TurnID == "" && !a.receiptTakenIn(oldThreadID, receipt.Token) {
+		if receipt.TurnID == "" && !a.receiptTakenIn(threadID, receipt.Token) {
 			// Unread, unless a delivery whose binding failed to write
 			// named the turn that read it.
 			delivered, found, err := a.deliveredReceipt(receipt.Token)
 			if err != nil {
-				log.Printf("assistants: hand off %s: read request %s: %v", oldThreadID, receipt.Token, err)
+				errs = append(errs, fmt.Errorf("read request %s: %w", receipt.Token, err))
+				continue
 			}
-			if err != nil || !found || delivered.TurnID == "" {
+			if !found || delivered.TurnID == "" {
 				continue
 			}
 		}
-		work, applied, err := a.settleThreadReceiptNoScratch(receipt.Token, []string{store.ThreadReceiptRunning}, why)
+		tokens = append(tokens, receipt.Token)
+	}
+	return tokens, errors.Join(errs...)
+}
+
+// settleRequestsRead settles each of tokens from running with why, and
+// returns the ones it settled. A token whose settle fails stays running and
+// is named in the returned error, after the others settled; one another
+// settlement took first is neither.
+func (a *App) settleRequestsRead(tokens []string, why store.ThreadRequestSettlement) ([]string, error) {
+	var settled []string
+	var works []threadSettlementWork
+	var errs []error
+	for _, token := range tokens {
+		work, applied, err := a.settleThreadReceiptNoScratch(token, []string{store.ThreadReceiptRunning}, why)
 		if err != nil {
-			log.Printf("assistants: hand off %s: settle request %s: %v", oldThreadID, receipt.Token, err)
+			errs = append(errs, fmt.Errorf("settle request %s: %w", token, err))
 			continue
 		}
 		works = append(works, work)
 		if applied {
-			settled = append(settled, receipt.Token)
+			settled = append(settled, token)
 		}
 	}
 	// Together, so a caller with several requests the old thread read is
 	// told once.
 	a.runThreadSettlementWorksDetached(works)
-	return settled
+	return settled, errors.Join(errs...)
 }
 
 // interruptedByHandOff names the senders of the requests the handoff

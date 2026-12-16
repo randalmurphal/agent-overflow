@@ -140,6 +140,7 @@ var sessionCloseFieldDispositions = map[string]string{
 	"dynamicToolHandler":            "construction-time handler",
 	"ownsQueuedClient":              "construction-time callback",
 	"probeFn":                       "test seam",
+	"threadUsageFn":                 "test seam",
 	"resumeFn":                      "test seam",
 	"cleanBackgroundTerminalsFn":    "test seam",
 	"terminateBackgroundTerminalFn": "test seam",

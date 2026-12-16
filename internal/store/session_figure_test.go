@@ -44,7 +44,6 @@ func TestAClosedSessionTakesItsFigure(t *testing.T) {
 		t.Fatalf("live figures = %+v, want %+v", got, want)
 	}
 	mustStartNextSession(t, s, "T", codexSession, "T-boundary-1")
-	writeBoundary(t, s, "T", 1)
 	if got, want := sessionFigures(t, s, "T"), []SessionFigure{{Seq: 0, Provider: "codex", CostUSDMicros: 100e6}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("figures after the switch = %+v, want session 0's $100", got)
 	}
@@ -93,7 +92,6 @@ func TestCopiedSessionsKeepNoFigure(t *testing.T) {
 	}
 	putFigure(t, s, "T", "codex-a", 100)
 	mustStartNextSession(t, s, "T", codexSession, "T-boundary-1")
-	writeBoundary(t, s, "T", 1)
 	appendTurns(t, s, "T", 2, 3)
 
 	mustPointerFork(t, s, "T", "F", throughTurn(2))
@@ -151,7 +149,6 @@ func TestAReturningTransferKeepsTheLocalFigures(t *testing.T) {
 			}
 			putFigure(t, s, "T", "codex-a", 100)
 			mustStartNextSession(t, s, "T", codexSession, "T-boundary-1")
-			writeBoundary(t, s, "T", 1)
 			appendTurns(t, s, "T", 2, 3)
 			current, err := s.GetThread("T")
 			if err != nil {
@@ -212,7 +209,6 @@ func TestAReturningTransferKeepsTheLiveSessionsFigure(t *testing.T) {
 			}
 			boundary := fmt.Sprintf("T-boundary-%d", turn+1)
 			mustStartNextSession(t, there, "T", codexSession, boundary)
-			writeBoundary(t, there, "T", turn+1)
 			turn += 2
 		}
 		current, err := there.GetThread("T")

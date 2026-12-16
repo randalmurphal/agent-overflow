@@ -760,6 +760,10 @@ type App struct {
 	// pendingConfigReconnectLockForTest, when set, runs as the pending-config
 	// reconnect watcher is about to block on the thread's action lock.
 	pendingConfigReconnectLockForTest func(threadID string)
+	// autoReconnectLockForTest, when set, runs as a reconnect after a
+	// session death is about to block on the thread's action lock
+	// (reconnectDeadSession).
+	autoReconnectLockForTest func(threadID string)
 	// testEmitHook is a test-only observer for a.emit. Production
 	// leaves it nil and a.emit forwards to the loaded eventBus pointer.
 	// Tests that want to observe emissions without wiring up a real

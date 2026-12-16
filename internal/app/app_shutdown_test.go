@@ -1467,7 +1467,7 @@ func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) 
 	thread := store.Thread{
 		ID: "shutdown-reconnect-mutlock-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
 		Title: "reconnect mutlock shutdown", Provider: string(provider.Claude), Model: "sonnet",
-		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+		Mode: threadmode.ModeChat, SessionRef: "claude-resume-shutdown", CreatedAt: 1, UpdatedAt: 1,
 	}
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
@@ -1486,7 +1486,7 @@ func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) 
 	// and parks on LockMutationsCtx.
 	reconnectDone := make(chan error, 1)
 	if !app.flushDispatch.wg.Go(func() {
-		reconnectDone <- app.reconnectDeadSession(thread.ID)
+		reconnectDone <- app.reconnectDeadSession(thread.ID, deathGuardHolds)
 	}) {
 		t.Fatal("flushDispatch.wg refused pre-shutdown reconnectDeadSession")
 	}

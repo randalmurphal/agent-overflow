@@ -9,10 +9,12 @@ import (
 )
 
 // threadState is the Router's per-thread correlation state: everything
-// cleanupThread sweeps. The whole struct is dropped in a single
-// `delete(r.threads, threadID)`, which is what makes the sweep complete BY
+// cleanupThread sweeps. The whole struct is dropped at once
+// (dropThreadStateLocked), which is what makes the sweep complete BY
 // CONSTRUCTION: a new field added here cannot be forgotten by a cleanup
 // path, because there is no per-field cleanup path left to forget it in.
+// A sweep that keeps the thread's own part (threadOwned) keeps exactly
+// that embedded struct.
 //
 // Every field's comment says why the state exists and when it may be
 // dropped; the comment moves with the field.
@@ -30,6 +32,10 @@ type threadState struct {
 	// processBound is the state of the provider process the thread runs
 	// in, replaced whole when a new session commits (process_state.go).
 	processBound
+
+	// threadOwned is the state that belongs to the thread rather than to
+	// the provider session running it. Every other field is the session's.
+	threadOwned
 
 	// openTurn is the turn index currently open on the thread;
 	// openTurnSet distinguishes "turn 0 is open" from "no open turn"
@@ -215,13 +221,6 @@ type threadState struct {
 	// Lifecycle: user-send-time carry-over; swept at cleanup as a safety
 	// net. See pending_send.go.
 	pendingSends []pendingSend
-	// undeliveredSends holds sends the provider retired without running
-	// (command_lifecycle terminal with no `started`), in retirement order,
-	// until the app returns them to the composer. Bounded by pendingSends,
-	// which feeds it. Lifecycle: drained by DrainUndeliveredSends (after a
-	// cancel, or when a replacement session starts) or the session-end
-	// DrainUnconfirmedFlushItems, which a Stop's drop runs too.
-	undeliveredSends []UnconfirmedFlushItem
 	// recentFlushDigests is the ordered ledger of this thread's flush sends
 	// whose boundary is unresolved and the content-block fingerprints they
 	// put on the wire. It outlives the pendingSends entry because the
@@ -248,16 +247,6 @@ type threadState struct {
 	// persisted for idempotent replay protection.
 	seenSubagentUsageKeys  map[string]struct{}
 	seenSubagentUsageOrder []string
-
-	// queuedFlushItems is the "queued user message awaiting provider
-	// boundary" state. Populated when the user types into the composer
-	// mid-turn and submits; drained when no top-level foreground tool or
-	// queue-blocking background task remains (watch tasks such as Monitor
-	// or meta.watch_task never block the drain; see
-	// HasQueueBlockingBackgroundToolCall). Lifecycle: spans turn
-	// boundaries by design, so NOT swept by clearOpenTurn, only at
-	// session teardown. See flush_queue.go.
-	queuedFlushItems []QueuedFlushItem
 
 	// pendingToolCorrelations holds correlation metadata (task_id /
 	// subagent_model / parent_tool_use_id) from a metaUpdateOnly
@@ -335,6 +324,47 @@ type threadState struct {
 	// a store handle, so cleanupThread closes the thread's cards before
 	// the state is dropped. See subagent_cards.go.
 	subagentCards map[string]*subagentCardEntry
+}
+
+// threadOwned is the part of threadState that the thread owns: work
+// waiting for whichever session runs the thread next. Everything else on
+// threadState belongs to the session, so a sweep that drops the state and
+// keeps this part (dropThreadStateLocked) is complete by construction for
+// the session too.
+type threadOwned struct {
+	// queuedFlushItems is the "queued user message awaiting provider
+	// boundary" state. Populated when the user types into the composer
+	// mid-turn and submits; drained when no top-level foreground tool or
+	// queue-blocking background task remains (watch tasks such as Monitor
+	// or meta.watch_task never block the drain; see
+	// HasQueueBlockingBackgroundToolCall). Lifecycle: spans turn
+	// boundaries by design, so NOT swept by clearOpenTurn, only at
+	// session teardown. See flush_queue.go.
+	queuedFlushItems []QueuedFlushItem
+	// undeliveredSends holds sends the provider retired without running
+	// (command_lifecycle terminal with no `started`), in retirement order,
+	// until the app returns them to the composer. Bounded by pendingSends,
+	// which feeds it. They are the thread's: a session's end that keeps
+	// the thread's part (EndSession) keeps them for the restore that waits
+	// on the thread. Lifecycle: drained by DrainUndeliveredSends (after a
+	// cancel, or when a replacement session starts) or the session-end
+	// DrainUnconfirmedFlushItems, which a Stop's drop runs too.
+	undeliveredSends []UnconfirmedFlushItem
+}
+
+func (o threadOwned) ownsNothing() bool {
+	return len(o.queuedFlushItems) == 0 && len(o.undeliveredSends) == 0
+}
+
+// dropThreadStateLocked drops threadID's state. keepThreadOwned keeps the
+// thread's own part for the next session; the session's part goes either
+// way. Caller holds r.mu.
+func (r *Router) dropThreadStateLocked(threadID string, keepThreadOwned bool) {
+	st := r.threads[threadID]
+	delete(r.threads, threadID)
+	if keepThreadOwned && st != nil && !st.ownsNothing() {
+		r.threads[threadID] = &threadState{threadOwned: st.threadOwned}
+	}
 }
 
 // seedStreamIndexes starts turnIndex's text and thinking block indexes

@@ -841,7 +841,8 @@ func (a *App) sendMessageLocked(
 	}
 	defer releaseAllocation()
 	turnIndex := placement.displayTurn
-	if next, nextErr := a.nextSendTurnIndex(threadID); nextErr != nil {
+	next, liveFirst, nextErr := a.nextSendTurnIndex(threadID)
+	if nextErr != nil {
 		err = nextErr
 		return store.Item{}, fmt.Errorf("send message: resolve turn index: %w", err)
 	} else if next > turnIndex {
@@ -852,13 +853,20 @@ func (a *App) sendMessageLocked(
 		return store.Item{}, fmt.Errorf("send message: allocate item id: %w", err)
 	}
 	// The person's first message in an assistant's next thread tells it
-	// that it moved, ahead of the person's text. A command the provider
-	// routes goes as typed: text before it would turn it into prose.
+	// that it moved, and the first message of a session a switch started
+	// opens it, ahead of the message's text. A command the provider routes
+	// goes as typed: text before it would turn it into prose.
 	guardSlashCommand := !opts.ExpandComposerCommands || resolved.command != ""
-	if prepared.handOff != nil && *prepared.handOff != nil && !routesToCommand(thread.Provider, providerContent, guardSlashCommand, isCodexReview) {
-		providerContent = agentmeta.WithAppNote((*prepared.handOff).block, providerContent)
-		if userMeta, err = usermessage.MergeHandOffBlock(userMeta, (*prepared.handOff).block); err != nil {
-			return store.Item{}, fmt.Errorf("send message: record the handoff block: %w", err)
+	var opening string
+	if prepared.handOff != nil && *prepared.handOff != nil {
+		opening = (*prepared.handOff).block
+	} else if opening, err = a.sessionOpeningBlock(threadID, liveFirst, next); err != nil {
+		return store.Item{}, fmt.Errorf("send message: %w", err)
+	}
+	if opening != "" && !routesToCommand(thread.Provider, providerContent, guardSlashCommand, isCodexReview) {
+		providerContent = agentmeta.WithAppNote(opening, providerContent)
+		if userMeta, err = usermessage.MergeHandOffBlock(userMeta, opening); err != nil {
+			return store.Item{}, fmt.Errorf("send message: record the opening block: %w", err)
 		}
 	}
 

@@ -22,7 +22,6 @@ func TestBackgroundSweepsSettleByTheSessionThatRanTheLaunch(t *testing.T) {
 	}
 	launch("claude-launch", 1)
 	mustStartNextSession(t, s, "T", codexSession, "T-boundary-2")
-	writeBoundary(t, s, "T", 2)
 	appendTurns(t, s, "T", 3, 4)
 	launch("codex-launch", 3)
 

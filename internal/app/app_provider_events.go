@@ -203,12 +203,16 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			// separate goroutine, then fence the drain after the lock is acquired.
 			// The token covers a registered replacement. The triage epoch covers
 			// a replacement that called MarkThreadActive but has not registered
-			// its provider session yet.
+			// its provider session yet, and a committed session switch
+			// (SessionSwitched), whose next session starts with the next send.
+			// The router is installed before any session starts, so without
+			// one there is no death to recover.
 			deathRestoreGuard = func() bool {
 				if current, ok := a.sessionManager().get(threadID); ok {
 					return current.Token == sessionToken
 				}
-				return a.triageRouter() != nil && a.triageRouter().ThreadEpoch(threadID) == deathEpoch
+				router := a.triageRouter()
+				return router != nil && router.ThreadEpoch(threadID) == deathEpoch
 			}
 			a.flushDispatch.wg.Go(func() {
 				a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, deathRestoreGuard)
@@ -226,7 +230,7 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 					// first, the death's queue is restored before that; a
 					// second restore drains nothing.
 					a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, guard)
-					a.attemptAutoReconnect(threadID)
+					a.attemptAutoReconnect(threadID, guard)
 				})
 			}
 			// The provider emits nothing after "disconnected". Only the
@@ -301,34 +305,14 @@ func (a *App) observeFrameBeforeTriage(threadID, sessionToken, providerType stri
 // a turn (see the clear in sessionEventHandler); if reconnect itself fails
 // or a second death lands before the new session serves a turn, the
 // session_died banner already dispatched stays put for the user to act on.
-func (a *App) attemptAutoReconnect(threadID string) {
+// guard is the death's restore guard. Every check, and the claim of the
+// attempt, is made under the thread action lock the reconnect acts under
+// (reconnectDeadSession), so a reconnect that does nothing claims nothing.
+func (a *App) attemptAutoReconnect(threadID string, guard func() bool) {
 	if a.shuttingDown.Load() {
 		return
 	}
-	thread, err := a.store.GetThread(threadID)
-	if err != nil {
-		log.Printf("app: auto-reconnect lookup failed for %s: %v", threadID, err)
-		return
-	}
-	if thread.Mode == "workflow" {
-		// Workflow attempts are resumed only by the workflow engine. Generic
-		// reconnect would spawn the provider after the runner has already
-		// parked the failed attempt and released its phase schema.
-		return
-	}
-	if thread.SessionRef == "" && thread.PendingForkRef == "" {
-		// Death before the provider published a resume cursor — nothing
-		// to --resume against. Leave the banner up; the user can decide
-		// whether to retry or abandon the thread. Don't consume the
-		// attempt slot here: a later (manually-started) session that
-		// reaches system/init and then dies still deserves an auto-
-		// reconnect attempt.
-		return
-	}
-	if !a.markAutoReconnectAttempted(threadID) {
-		return
-	}
-	if err := a.reconnectDeadSession(threadID); err != nil {
+	if err := a.reconnectDeadSession(threadID, guard); err != nil {
 		if a.shuttingDown.Load() || errors.Is(err, ErrShuttingDown) || errors.Is(err, context.Canceled) {
 			return
 		}
@@ -341,15 +325,23 @@ func (a *App) attemptAutoReconnect(threadID string) {
 	}
 }
 
-// reconnectDeadSession is the auto-reconnect body. It reconnects only while
-// the thread has no live session: a send or start since the death already
-// replaced the dead one, and stopping that would end its turn and drop its
-// queue. A manual Reconnect still restarts unconditionally.
-func (a *App) reconnectDeadSession(threadID string) error {
+// reconnectDeadSession is the auto-reconnect body. Under the thread action
+// lock it reconnects only while the thread has no live session: a send or
+// start since the death already replaced the dead one, and stopping that
+// would end its turn and drop its queue. It also reconnects only while
+// guard, the death's restore guard, holds: a session switch that committed
+// since (Router.SessionSwitched) fails it, and its queue is the next
+// session's. Then it reads the thread, and claims the thread's one attempt
+// only when it reconnects. A manual Reconnect still restarts
+// unconditionally.
+func (a *App) reconnectDeadSession(threadID string, guard func() bool) error {
 	if a.shuttingDown.Load() {
 		return nil
 	}
 	dispatchCtx := a.flushDispatchCancelContext()
+	if a.autoReconnectLockForTest != nil {
+		a.autoReconnectLockForTest(threadID)
+	}
 	unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
 	if err != nil {
 		return nil
@@ -358,7 +350,28 @@ func (a *App) reconnectDeadSession(threadID string) error {
 	if a.shuttingDown.Load() {
 		return nil
 	}
-	if _, live := a.sessionManager().get(threadID); live {
+	if _, live := a.sessionManager().get(threadID); live || !guard() {
+		return nil
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		log.Printf("app: auto-reconnect lookup failed for %s: %v", threadID, err)
+		return nil
+	}
+	if thread.Mode == "workflow" {
+		// Workflow attempts are resumed only by the workflow engine. Generic
+		// reconnect would spawn the provider after the runner has already
+		// parked the failed attempt and released its phase schema.
+		return nil
+	}
+	if thread.SessionRef == "" && thread.PendingForkRef == "" {
+		// Death before the provider published a resume cursor: nothing to
+		// --resume against. The banner stays up for the user to decide.
+		// The attempt stays unclaimed: a later session that reaches
+		// system/init and then dies still deserves one.
+		return nil
+	}
+	if !a.markAutoReconnectAttempted(threadID) {
 		return nil
 	}
 	return a.reconnectSessionLocked(dispatchCtx, threadID)

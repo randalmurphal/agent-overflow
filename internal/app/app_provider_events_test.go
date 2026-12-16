@@ -211,6 +211,7 @@ func TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath(t *testing.T) {
 		sessionRef   string
 		statuses     []string
 		shuttingDown bool
+		noRouter     bool
 		want         bool
 	}{
 		// The "error" → "disconnected" pair is an abnormal exit, and a
@@ -226,10 +227,16 @@ func TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath(t *testing.T) {
 		// A death arriving concurrently with a.Stop() must not resurrect the
 		// provider after the app has begun teardown.
 		{name: "shutting down", sessionRef: "claude-resume-shutdown", statuses: []string{"error", "disconnected"}, shuttingDown: true},
+		// The death guard reads the triage epoch, which only a router keeps;
+		// with none it holds nothing, and the death recovers nothing.
+		{name: "no router", sessionRef: "claude-resume-norouter", statuses: []string{"error", "disconnected"}, noRouter: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			app := newTestAppWithStore(t)
+			if !tc.noRouter {
+				app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
+			}
 			thread := testThread("thread-auto-reconnect")
 			thread.SessionRef = tc.sessionRef
 			if err := app.store.CreateThread(thread); err != nil {
@@ -270,6 +277,9 @@ func TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath(t *testing.T) {
 	}
 }
 
+// deathGuardHolds is a death's restore guard that still holds.
+func deathGuardHolds() bool { return true }
+
 func TestAutoReconnectSkipsWorkflowThreads(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
@@ -286,7 +296,7 @@ func TestAutoReconnectSkipsWorkflowThreads(t *testing.T) {
 		started = true
 		return nil
 	})
-	app.attemptAutoReconnect(thread.ID)
+	app.attemptAutoReconnect(thread.ID, deathGuardHolds)
 	if started {
 		t.Fatal("workflow thread used generic auto-reconnect")
 	}
@@ -314,7 +324,7 @@ func TestAutoReconnectLeavesALiveReplacementAlone(t *testing.T) {
 			app.stopSessionFn = func(string) error { stops++; return nil }
 			app.setStartSessionFn(func(string) error { starts++; return nil })
 
-			app.attemptAutoReconnect(thread.ID)
+			app.attemptAutoReconnect(thread.ID, deathGuardHolds)
 
 			want := 1
 			if live {
@@ -381,7 +391,7 @@ func TestAutoReconnectRearmsOnlyAfterAServedTurn(t *testing.T) {
 			// Called directly, its reconnect has started the replacement or
 			// declined by the time it returns.
 			reconnected := func() bool {
-				app.attemptAutoReconnect(thread.ID)
+				app.attemptAutoReconnect(thread.ID, deathGuardHolds)
 				select {
 				case <-startCalls:
 					return true

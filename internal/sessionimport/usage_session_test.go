@@ -13,23 +13,14 @@ import (
 func TestImportedUsageIsTheLiveSessions(t *testing.T) {
 	st := newTestStore(t)
 	thread := seedThread(t, st, testThreadID, "claude", t.TempDir())
-	for _, item := range []store.Item{
-		{ID: "first", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user"},
-		{ID: "boundary", ThreadID: thread.ID, TurnIndex: 1, Kind: "notification", Role: "system"},
-	} {
-		item.Status, item.Meta, item.CreatedAt, item.UpdatedAt = "completed", "{}", 1, 1
-		if item.ID == "boundary" {
-			live, err := st.LiveSession(thread.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: "codex", Model: "gpt-5-codex"}, "boundary"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := st.AppendItem(item); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := st.AppendItem(store.Item{ID: "first", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user",
+		Status: "completed", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := st.LiveSession(thread.ID); err != nil {
+		t.Fatal(err)
+	} else if _, _, _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: "codex", Model: "gpt-5-codex"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
+		t.Fatal(err)
 	}
 	live, err := st.LiveSession(thread.ID)
 	if err != nil {

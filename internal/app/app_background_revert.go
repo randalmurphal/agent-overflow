@@ -38,6 +38,20 @@ func (a *App) hasRunningBackgroundTasks(threadID string) (bool, error) {
 	return count > 0, nil
 }
 
+// killRunningBackgroundTasks ends the thread's running background work for
+// a caller that ends its session with the person's consent: provider-owned
+// work that the session's close would not reach is terminated while the
+// session is live, then every running row flips inactive, so the close
+// writes no session_died sibling for them and killed work never stays
+// advertised as running if a later step fails. Caller holds the thread
+// action lock and has not closed the session.
+func (a *App) killRunningBackgroundTasks(thread store.Thread, errorPrefix string) error {
+	if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(thread, errorPrefix); err != nil {
+		return err
+	}
+	return a.markConfirmedBackgroundTasksInactiveAfterProviderCleanup(thread.ID, errorPrefix)
+}
+
 // cleanRunningBackgroundTasksBeforeProviderRevert terminates
 // provider-owned background work that a session stop alone would not
 // reach cleanly. Only Codex needs it: background terminals belong to

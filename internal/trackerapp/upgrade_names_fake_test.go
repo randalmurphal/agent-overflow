@@ -80,6 +80,13 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v194 widens the items kind CHECK in place; the list it expects
+		// is put back so its rewrite runs on the reopen.
+		s.sqlOnStore(t, `PRAGMA writable_schema = ON;
+			UPDATE sqlite_master SET sql = replace(sql, ',' || char(10) || '        ''session''', '')
+			 WHERE type = 'table' AND name = 'items';
+			PRAGMA writable_schema = OFF`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 194`)
 		// v193 rebuilds usage_records over the two session_seq columns it
 		// adds, and adds the closed sessions' figure columns; the view as
 		// it was keeps its drop valid on the reopen.

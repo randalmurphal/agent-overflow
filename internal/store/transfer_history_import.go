@@ -317,18 +317,22 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 }
 
 // checkTransferredSessionsTx refuses closed sessions the installed history
-// does not hold as a switch leaves them: each session's boundary turn, its
-// end_turn-1, holds the session's boundary row and is never a provider
-// turn: no user or assistant row and no turns row, the rule v192's
-// triggers keep for every later write (migration_v192_boundary_turn.go;
-// migration SQL is frozen, so the predicate is restated here). The import
-// writes the items before the session records, so the triggers do not see
-// them. The installed history is the thread's own items: a transfer target
-// reads through no lineage or import chunk.
+// does not hold as a switch leaves them. The row each session names
+// (boundary_item_id) is its boundary row: kind session, in its boundary
+// turn, end_turn-1, with its facts, a payload of kind session_facts, which
+// the first send of the session it started builds its opening block from.
+// The boundary turn is never a provider turn: no user or assistant row and
+// no turns row, the rule v192's triggers keep for every later write
+// (migration_v192_boundary_turn.go; migration SQL is frozen, so the
+// predicate is restated here). The import writes the items before the
+// session records, so the triggers do not see them. The installed history
+// is the thread's own items: a transfer target reads through no lineage or
+// import chunk.
 func checkTransferredSessionsTx(tx *sql.Tx, threadID string) (err error) {
 	rows, err := tx.Query(`SELECT s.seq, s.boundary_item_id,
-		  NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
-		    AND items.id = s.boundary_item_id AND items.turn_index = s.end_turn - 1),
+		  NOT EXISTS (SELECT 1 FROM items AS i JOIN payloads AS p ON p.thread_id = i.thread_id AND p.id = i.payload_id
+		    WHERE i.thread_id = s.thread_id AND i.id = s.boundary_item_id AND i.turn_index = s.end_turn - 1
+		      AND i.kind = `+sqlTextLiteral(ItemKindSession)+` AND p.kind = `+sqlTextLiteral(PayloadKindSessionFacts)+`),
 		  EXISTS (SELECT 1 FROM items WHERE items.thread_id = s.thread_id
 		    AND items.turn_index = s.end_turn - 1 AND items.role <> 'system'),
 		  EXISTS (SELECT 1 FROM turns WHERE turns.thread_id = s.thread_id AND turns.turn_index = s.end_turn - 1)
@@ -340,13 +344,13 @@ func checkTransferredSessionsTx(tx *sql.Tx, threadID string) (err error) {
 	for rows.Next() {
 		var seq int
 		var boundary string
-		var misplaced, providerRow, providerTurn bool
-		if err := rows.Scan(&seq, &boundary, &misplaced, &providerRow, &providerTurn); err != nil {
+		var notBoundary, providerRow, providerTurn bool
+		if err := rows.Scan(&seq, &boundary, &notBoundary, &providerRow, &providerTurn); err != nil {
 			return fmt.Errorf("transfer: read the sessions of %s: %w", threadID, err)
 		}
 		switch {
-		case misplaced:
-			return fmt.Errorf("%w: %s session %d's boundary %s is not in its boundary turn", ErrInvalidThreadSession, threadID, seq, boundary)
+		case notBoundary:
+			return fmt.Errorf("%w: %s session %d's row %s is not a session row with its facts in its boundary turn", ErrInvalidThreadSession, threadID, seq, boundary)
 		case providerRow:
 			return fmt.Errorf("%w: %s session %d's boundary turn holds a user or assistant row", ErrInvalidThreadSession, threadID, seq)
 		case providerTurn:

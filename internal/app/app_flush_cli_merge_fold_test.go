@@ -223,7 +223,7 @@ func TestDispatchFlush_Claude_FoldsCLIMergeAcrossDrains(t *testing.T) {
 	if index, pending := app.triageRouter().MaxPendingSendTurnIndex(thread.ID); pending {
 		t.Errorf("pending send reservation survives the fold at turn %d", index)
 	}
-	next, err := app.nextSendTurnIndex(thread.ID)
+	next, _, err := app.nextSendTurnIndex(thread.ID)
 	if err != nil {
 		t.Fatalf("nextSendTurnIndex: %v", err)
 	}

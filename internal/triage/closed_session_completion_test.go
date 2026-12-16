@@ -20,7 +20,6 @@ func TestClosedSessionsBackgroundCompletionStaysInItsSession(t *testing.T) {
 	appendRow(t, st, store.Item{ID: "u2", ThreadID: "t1", TurnIndex: 2, Kind: "user_text", Role: "user"})
 	appendRow(t, st, store.Item{ID: "u3", ThreadID: "t1", TurnIndex: 3, Kind: "user_text", Role: "user"})
 	live := switchSessions(t, st, "t1", "codex")
-	appendRow(t, st, store.Item{ID: "t1-boundary", ThreadID: "t1", TurnIndex: live.FirstTurn() - 1, Kind: "notification", Role: "system"})
 	appendRow(t, st, store.Item{ID: "live-0", ThreadID: "t1", TurnIndex: live.FirstTurn(), Kind: "user_text", Role: "user"})
 	appendRow(t, st, store.Item{ID: "live-1", ThreadID: "t1", TurnIndex: live.FirstTurn() + 1, Kind: "user_text", Role: "user"})
 

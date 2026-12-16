@@ -123,3 +123,12 @@ func NewInterruptSubagentTestSession(
 	session.setRootThreadID("test-root-thread")
 	return session
 }
+
+// NewThreadUsageTestSession returns a *Session whose ReadThreadUsage
+// resolves from usageFn instead of the app-server wire, so the
+// codexthread cost tests can answer a read with a figure. Same caveat as
+// the other helpers: the rest of the session is zero, so callers MUST NOT
+// call Send / Interrupt / Close on it.
+func NewThreadUsageTestSession(usageFn func(ctx context.Context) (ThreadUsage, error)) *Session {
+	return &Session{threadUsageFn: usageFn}
+}
