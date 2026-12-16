@@ -519,3 +519,29 @@ func TestTheOpeningDecisionsStatementCounts(t *testing.T) {
 		t.Fatalf("statements: never switched %d, switched and taken %d, switched and not taken %d; want 3, 3, 11 as the spec states", never, taken, untaken)
 	}
 }
+
+// A switch carries the one-time facts of the switch before it only while
+// that opening is untaken (untakenOpening): once a message took it, the
+// next switch lists none of them.
+func TestASwitchAfterATakenOpeningCarriesNoneOfItsFacts(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	if err := f.app.store.SetThreadLiveTodo(f.caller.ID, store.ThreadLiveTodo{Steps: []store.ThreadLiveTodoStep{
+		{Step: "wire the parser", Status: "in_progress"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	if facts, found := switchFacts(t, f.app, f.caller.ID); !found || len(facts.OpenTasks) != 1 {
+		t.Fatalf("the first switch's facts %+v; want its open task", facts)
+	}
+	f.send(t, "takes the opening")
+	if !openingTaken(t, f.app, f.caller.ID) {
+		t.Fatal("the echoed message did not take the opening")
+	}
+	f.switchTo(t, string(provider.Codex), "gpt-5.4")
+	if facts, found := switchFacts(t, f.app, f.caller.ID); !found || len(facts.OpenTasks) != 0 {
+		t.Fatalf("the second switch's facts %+v; want none of the first's, whose opening was taken", facts)
+	}
+}
