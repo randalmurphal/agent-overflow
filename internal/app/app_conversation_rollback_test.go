@@ -1156,9 +1156,18 @@ func TestRollbackPreservesConcurrentEffortChange(t *testing.T) {
 				ID: "user:0", ThreadID: thread.ID, TurnIndex: 0,
 				Kind: "user_text", Role: "user",
 			}
+			// Claude's provider half reports a turn-zero cut as a fresh
+			// start, and the truncation clears the reference in its own
+			// transaction; Codex clears it here.
+			wantRef := ""
 			switch providerName {
 			case "claude":
-				err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor, userItem)
+				var startFresh bool
+				startFresh, err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor, userItem)
+				if err == nil && !startFresh {
+					t.Fatal("a turn-zero Claude cut did not report a fresh start")
+				}
+				wantRef = "stale-session"
 			case "codex":
 				err = app.rollbackCodexThreadToMessage(t.Context(), rollbackSnapshot, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor)
 			}
@@ -1173,8 +1182,8 @@ func TestRollbackPreservesConcurrentEffortChange(t *testing.T) {
 			if updated.ReasoningEffort != "xhigh" {
 				t.Fatalf("effort after rollback = %q, want xhigh", updated.ReasoningEffort)
 			}
-			if updated.SessionRef != "" {
-				t.Fatalf("session ref after turn-zero rollback = %q, want empty", updated.SessionRef)
+			if updated.SessionRef != wantRef {
+				t.Fatalf("session ref after turn-zero rollback = %q, want %q", updated.SessionRef, wantRef)
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -159,6 +160,9 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		}
 	}
 
+	// startFresh is a Claude cut that keeps no message of the session: the
+	// truncation clears the session reference in its own transaction.
+	var startFresh bool
 	switch args.thread.Provider {
 	case string(provider.Codex):
 		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, args.live, home, args.anchor); err != nil {
@@ -168,7 +172,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
-		if err := a.rollbackClaudeThreadToMessage(args.thread, args.live, home, args.anchor, args.userItem); err != nil {
+		if startFresh, err = a.rollbackClaudeThreadToMessage(args.thread, args.live, home, args.anchor, args.userItem); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Agy):
@@ -208,6 +212,17 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		// A background launch the cut keeps stays settled when the cut deletes
 		// its ending sibling: it has no result card and nothing writes it one
 		// (internal/store/background_settle_triggers.go).
+		if startFresh {
+			keptAnchorTurnItemIDs, stamp, changed, err := a.store.DeleteConversationFromItemStartingFresh(args.live, args.userItem.ID)
+			if err != nil {
+				return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
+			}
+			if changed {
+				cleared := ""
+				a.announceThreadPatch(args.thread.ID, triage.ThreadUpdateEvent{SessionRef: &cleared})
+			}
+			return revertedConversationCut{KeptAnchorTurnItemIDs: keptAnchorTurnItemIDs, Stamp: stamp}, nil
+		}
 		keptAnchorTurnItemIDs, stamp, err := a.store.DeleteConversationFromItem(args.live, args.userItem.ID)
 		if err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)

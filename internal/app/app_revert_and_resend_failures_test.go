@@ -206,7 +206,7 @@ func TestRevertAndResendConvergesOnRetryAfterCommittedProviderCut(t *testing.T) 
 
 	// Commit the provider half only — a truncation failure's durable
 	// leftovers, byte for byte.
-	if err := app.rollbackClaudeThreadToMessage(thread, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor, item); err != nil {
+	if _, err := app.rollbackClaudeThreadToMessage(thread, mustLiveSession(t, app.store, thread.ID), testHome(t, app), anchor, item); err != nil {
 		t.Fatalf("seed the committed provider cut: %v", err)
 	}
 	cutRef := mustGetThread(t, app, thread.ID).SessionRef

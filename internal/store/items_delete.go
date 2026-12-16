@@ -230,6 +230,34 @@ func (s *Store) DeleteConversationFromItem(live LiveSession, itemID string) ([]s
 	return kept, stamp, nil
 }
 
+// DeleteConversationFromItemStartingFresh is DeleteConversationFromItem
+// for a cut that keeps no message of the live session's provider history:
+// the cut's transaction also clears the session reference and the lazy-fork
+// pin, so the next send starts a fresh provider session. A cut that does
+// not commit leaves both, and a retry finds the session it cuts. changed
+// reports whether the session reference changed.
+func (s *Store) DeleteConversationFromItemStartingFresh(live LiveSession, itemID string) (kept []string, stamp HistoryStamp, changed bool, err error) {
+	err = s.writeItems(live.threadID, nil, "delete conversation from item, starting fresh", func(tx *sql.Tx, w *cardWrite) error {
+		var err error
+		if kept, stamp, err = deleteConversationFromItemTx(tx, w, live, itemID); err != nil {
+			return err
+		}
+		var prev sql.NullString
+		if err := tx.QueryRow(`SELECT session_ref FROM threads WHERE id = ?`, live.threadID).Scan(&prev); err != nil {
+			return fmt.Errorf("store: read the session ref of %s: %w", live.threadID, err)
+		}
+		if _, err := tx.Exec(`UPDATE threads SET session_ref = '', pending_fork_session_ref = NULL, pending_fork_resume_at = '' WHERE id = ?`, live.threadID); err != nil {
+			return fmt.Errorf("store: clear the session ref of %s: %w", live.threadID, err)
+		}
+		changed = prev.String != ""
+		return nil
+	})
+	if err != nil {
+		return nil, HistoryStamp{}, false, err
+	}
+	return kept, stamp, changed, nil
+}
+
 func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, itemID string) ([]string, HistoryStamp, error) {
 	threadID := live.threadID
 	var turnIndex, itemIndex int
