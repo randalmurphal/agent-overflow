@@ -954,35 +954,11 @@ input[type="search"]::-webkit-search-cancel-button {
 .markdown-body .sd-volatile-paragraph + .sd-volatile-paragraph {
   margin-top: var(--markdown-block-gap);
 }
-/* Streaming committed-prefix / volatile-tail split: ChatMarkdown renders the
-   committed prefix and the volatile tail as two separate Streamdown
-   containers (.md-committed + .md-volatile). Both are plain block-level divs
-   (the markdown renderer roots `<div class={…}>` with no padding/border/overflow),
-   so block margins COLLAPSE across the seam exactly as they would inside a
-   single container — for every block transition EXCEPT paragraph→paragraph.
-   A paragraph has `margin: 0`; its whole inter-paragraph gap comes from the
-   paragraph-gap rule above, which can't infer across the container
-   boundary and so collapses to 0 at the seam. Every other block (heading,
-   list, code, table, blockquote, math, hr) carries its own intrinsic
-   top/bottom margin, which survives the split and collapses to the correct
-   settled gap on its own.
-
-   So re-establish the gap ONLY for the true p→p seam, and let collapsing
-   reproduce the rest. The prior blanket `margin-top` here over-spaced every
-   non-p→p seam by +9–17px while split, snapping to the smaller real gap when
-   the block committed — a visible upward shift mid-stream. Streamdown already
-   knows the committed root's final rendered token type and publishes it as a
-   stable attribute. Pair that with the volatile root's actual first child
-   instead of `:has()`: descendant insertions in the volatile block then cannot
-   invalidate its wrapper on every streamed word. Settled messages render as a
-   single .md-committed container, so the adjacent selector cannot match.
-
-   DEPENDS on .md-committed/.md-volatile staying plain: any padding, border,
-   overflow≠visible, or display that forms a block formatting context on
-   either wrapper would block the cross-seam margin collapse and reintroduce
-   the gaps. */
+/* Margins collapse across the two plain streaming roots. Only adjacent
+   paragraphs need an explicit gap across that boundary. Mark the rendered
+   edges so updates inside the live block don't invalidate its ancestors. */
 .markdown-body
-  > .md-committed[data-streamdown-last-block='paragraph']
+  > .md-committed[data-sd-ends-paragraph]
   + .md-volatile
   > p[data-sd-first-block] {
   margin-top: var(--markdown-block-gap);

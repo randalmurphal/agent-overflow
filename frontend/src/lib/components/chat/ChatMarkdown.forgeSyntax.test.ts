@@ -95,7 +95,9 @@ describe('forge syntax on the two render paths', () => {
     expect(shape(componentPath)).toBe(shown);
     // GitHub renders the JSON table source as a code block. Only that
     // block needs a component. Both forms of [~] stay static.
-    for (const block of staticPath.querySelectorAll('[data-streamdown-last-block] > *')) {
+    const blocks = staticPath.firstElementChild!.children;
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) {
       if (!extensions.includes(markedJsonTable) && block.hasAttribute('data-streamdown-code')) continue;
       expect(document.createTreeWalker(block, NodeFilter.SHOW_COMMENT).nextNode(), block.tagName).toBeNull();
     }

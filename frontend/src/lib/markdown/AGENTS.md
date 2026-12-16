@@ -116,7 +116,7 @@ backed tokens such as Mermaid, including when highlight caches are warm.
   rewritten suffix. It explicitly mounts and retires component islands. A
   changed extension list rebuilds every block unless each changed extension
   implements `tokenizesAlike`; then only the blocks it does not claim rebuild.
-- `data-streamdown-last-block` publishes the stable prefix's final token type.
+- `data-sd-ends-paragraph` marks the rendered paragraph edge across the two streaming roots.
 - `data-sd-trim-first-block`, `data-sd-trim-last-block`, `data-sd-first-block`,
   task-item classes and paragraph-adjacency markers replace broad structural selectors.
 - `sd-codespan-short` marks inline code short enough to stay on one line.

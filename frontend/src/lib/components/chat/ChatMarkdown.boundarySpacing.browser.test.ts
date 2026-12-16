@@ -20,7 +20,7 @@ function mountBody(split: boolean): {
   body.style.width = '500px';
   const committed = document.createElement('div');
   committed.className = 'md-committed';
-  committed.dataset.streamdownLastBlock = 'paragraph';
+  committed.setAttribute('data-sd-ends-paragraph', '');
   const first = paragraph('First paragraph', true);
   const second = paragraph('Second paragraph');
   committed.append(first);
@@ -65,7 +65,7 @@ describe('streaming Markdown paragraph seam geometry', () => {
     const { first, second } = mountBody(true);
     const committed = first.parentElement;
     if (!committed) throw new Error('committed seam root did not mount');
-    committed.dataset.streamdownLastBlock = 'math';
+    committed.removeAttribute('data-sd-ends-paragraph');
 
     expect(gap(first, second)).toBe(0);
   });

@@ -1,14 +1,10 @@
 <script lang="ts">
 	import Block from './Block.svelte';
 	import type { CommittedBlocks } from './committedDocument';
-	import CompactBlocks, { type BlockLexer, type PreparedBlock } from './CompactBlocks.svelte';
+	import CompactBlocks from './CompactBlocks.svelte';
 	import { StreamdownContext, type StreamdownProps } from './context.svelte';
 	import {
 		lex,
-		lexCommittedBlock,
-		type DocumentScope,
-		type Extension,
-		sameScopeReads,
 		parseBlocks,
 		blockAlignment,
 		type BlockRevision,
@@ -285,65 +281,6 @@
 		compact && 'cache' in blocksState ? blocksState : undefined
 	);
 
-	// The committed/volatile seam needs to know whether the committed root's
-	// final rendered block is a paragraph. Publish the actual render lexer type,
-	// not parseBlocks' boundary token: inline extensions can turn a boundary
-	// paragraph into math/MDX/etc. An aligned block publishes `align`, and
-	// trailing markers, which render nothing, are passed over. This runs only
-	// for completed content and is memoized by the final block, so the
-	// volatile per-word path pays nothing.
-	type FinalBlock = {
-		block: string;
-		extensions: Extension[] | undefined;
-		scope: DocumentScope | null;
-		reads: ReadonlySet<string> | null;
-		type: string | undefined;
-	};
-	let lastTyped: FinalBlock | undefined;
-
-	// CompactBlocks calls this at the start of reconciliation, when it
-	// still owns the last painted rows. Share the tokens for that one
-	// update. The marker cache keeps only the type and its dependencies.
-	function prepareLastBlock(target: HTMLElement, lexBlock?: BlockLexer): PreparedBlock | undefined {
-		function mark(type?: string) {
-			if (target.dataset.streamdownLastBlock === type) return;
-			if (type === undefined) delete target.dataset.streamdownLastBlock;
-			else target.dataset.streamdownLastBlock = type;
-		}
-
-		const previous = lastTyped;
-		lastTyped = undefined;
-		if (isStatic || parseIncompleteMarkdown !== false) {
-			mark();
-			return;
-		}
-		const values = blocksState.values;
-		let index = values.length - 1;
-		while (index >= 0 && blockAlignment(blocksCache, index) === 'marker') index--;
-		const block = values[index];
-		if (block === undefined || blockAlignment(blocksCache, index) !== null) {
-			mark(block === undefined ? undefined : 'align');
-			return;
-		}
-		const extensions = streamdown.extensions;
-		const scope = documentContext?.scope(index) ?? null;
-		if (previous && previous.block === block && previous.extensions === extensions &&
-			sameScopeReads(previous.scope, scope, previous.reads)) {
-			previous.scope = scope;
-			lastTyped = previous;
-			mark(previous.type);
-			return;
-		}
-		const lexed = lexBlock ? lexBlock(index, block, scope) : lexCommittedBlock(block, extensions, scope);
-		lastTyped = { block, extensions, scope, type: lexed.tokens[0]?.type, reads: lexed.reads };
-		mark(lastTyped.type);
-		return { index, lexed };
-	}
-
-	$effect(() => {
-		if (rootEl && !compactRevision) prepareLastBlock(rootEl);
-	});
-
 	// Structural :first-child/:last-child selectors schedule invalidation for
 	// every sibling mutation below the root, including syntax-span churn inside
 	// a code block. Keep the edge markers separate from the class names
@@ -372,6 +309,10 @@
 		if (parseIncompleteMarkdown !== true && (!compactStaticHtml || isStatic)) {
 			reconcileParagraphGapsInRoot(root);
 		}
+		// Match paragraphSpacing's previousElementSibling across the split,
+		// including any live rows already painted in the committed root.
+		root.toggleAttribute('data-sd-ends-paragraph',
+			!isStatic && parseIncompleteMarkdown === false && root.lastElementChild?.tagName === 'P');
 		const firstBlock = directBlock(root, false);
 		markedFirstBlock = moveMarker('data-sd-first-block', markedFirstBlock, firstBlock);
 		trimmedFirstBlock = moveMarker('data-sd-trim-first-block', trimmedFirstBlock, trimFirstBlockMargin ? firstBlock : null);
@@ -532,7 +473,6 @@
 			<CompactBlocks
 				root={rootEl}
 				revision={compactRevision}
-				{prepareLastBlock}
 				{scheduleTrim}
 				{streamingRows}
 			/>

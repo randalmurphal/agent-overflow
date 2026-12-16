@@ -16,9 +16,6 @@
 		type Extension
 	} from '../parser/index';
 
-	export type BlockLexer = (index: number, block: string, scope: DocumentScope | null) => ReturnType<typeof lexCommittedBlock>;
-	export type PreparedBlock = { index: number; lexed: ReturnType<BlockLexer> };
-
 	let batchSepSeq = 0;
 	// Static blocks use a deterministic empty marker value instead of per-mount
 	// `$props.id()` so remounting the same settled markdown across virtualized
@@ -97,14 +94,12 @@
 		root,
 		revision,
 		streamingRows,
-		scheduleTrim,
-		prepareLastBlock
+		scheduleTrim
 	}: {
 		root: HTMLElement | undefined;
 		streamingRows?: StreamingRows;
 		scheduleTrim(): void;
 		revision: BlockRevision;
-		prepareLastBlock: (target: HTMLElement, lex: BlockLexer) => PreparedBlock | undefined;
 	} = $props();
 
 	const streamdown = useStreamdown();
@@ -255,7 +250,7 @@
 		};
 	}
 
-	function staticKind(lexed: ReturnType<BlockLexer>): StaticRecord['kind'] {
+	function staticKind(lexed: ReturnType<typeof lexCommittedBlock>): StaticRecord['kind'] {
 		const type = lexed.tokens.length === 1 && lexed.tokens[0].type;
 		return type === 'table' || type === 'heading' ? type : 'static';
 	}
@@ -475,8 +470,7 @@
 		}
 	}
 
-	function lexBlock(index: number, block: string, scope: DocumentScope | null, prepared?: PreparedBlock) {
-		if (prepared?.index === index) return prepared.lexed;
+	function lexBlock(index: number, block: string, scope: DocumentScope | null) {
 		const previous = liveRows?.index === index ? liveRows.snapshot : undefined;
 		return lexCommittedBlock(block, streamdown.extensions, scope, previous);
 	}
@@ -488,12 +482,11 @@
 		anchor: ChildNode | null,
 		block: string,
 		align: Alignment | 'marker',
-		index: number,
-		prepared: PreparedBlock | undefined
+		index: number
 	): Record {
 		if (align === 'marker') return markerRecord(block);
 		const scope = scopeAt(index);
-		const lexed = lexBlock(index, block, scope, prepared);
+		const lexed = lexBlock(index, block, scope);
 		const html = renderStaticTokenHtml(
 			lexed.tokens,
 			streamdown,
@@ -523,9 +516,9 @@
 
 	/** Rebuilds one static record where it stands. The new nodes enter before
 	 * the old ones leave, so a failed build leaves the record intact. */
-	function replaceStaticRecord(target: HTMLElement, index: number, prepared: PreparedBlock | undefined): void {
+	function replaceStaticRecord(target: HTMLElement, index: number): void {
 		const old = records[index];
-		const next = buildRecord(target, insertionPoint(index), old.block, old.align, index, prepared);
+		const next = buildRecord(target, insertionPoint(index), old.block, old.align, index);
 		removeRecord(old);
 		records[index] = next;
 		syncDocumentInteraction(target);
@@ -680,7 +673,6 @@
 	): void {
 		const { cache } = published;
 		const values = cache.blocks;
-		const prepared = prepareLastBlock(target, lexBlock);
 		const previous = configuration;
 		let reset = target !== renderedRoot || previous === undefined;
 		// A changed extension list normally invalidates every record. When
@@ -722,7 +714,7 @@
 					record.scope = scope;
 					continue;
 				}
-				replaceStaticRecord(target, index, prepared);
+				replaceStaticRecord(target, index);
 				replaced = true;
 			}
 		}
@@ -732,7 +724,7 @@
 				// A component record's Block reads the extensions reactively.
 				if (record.kind === 'component' || record.align === 'marker') continue;
 				if (keeps(record.block)) continue;
-				replaceStaticRecord(target, index, prepared);
+				replaceStaticRecord(target, index);
 				replaced = true;
 			}
 		}
@@ -745,7 +737,7 @@
 				continue;
 			}
 			const scope = scopeAt(index);
-			const lexed = lexBlock(index, block, scope, prepared);
+			const lexed = lexBlock(index, block, scope);
 			// Consume only the position the live block occupied. Two adjacent
 			// tables can have identical headers and identical contents.
 			if (liveRows && index === liveRows.index) {
