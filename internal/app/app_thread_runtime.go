@@ -22,7 +22,7 @@ func (a *App) threadApplication() *threadapp.Service {
 	a.threadAppOnce.Do(func() {
 		a.threadApp = threadapp.New(threadapp.Deps{
 			Store:         a.store,
-			Models:        threadModelPolicy{app: a},
+			Models:        threadModelPolicy{models: a.poolModels()},
 			Workspace:     threadWorkspacePort{app: a},
 			WorktreeSetup: threadWorktreeSetupPort{app: a},
 			LifeContext:   a.lifeCtx,
@@ -36,46 +36,47 @@ func (a *App) hasActiveSession(threadID string) bool {
 	return ok
 }
 
-type threadModelPolicy struct{ app *App }
+// threadModelPolicy judges model choices by the model list of its scope.
+type threadModelPolicy struct{ models modelScope }
 
 func (p threadModelPolicy) Seed(ctx context.Context, providerName, model string) store.ChatModelProfile {
-	return p.app.seedChatModelProfile(ctx, providerName, model)
+	return p.models.app.seedChatModelProfile(ctx, providerName, model)
 }
 
 func (p threadModelPolicy) Sanitize(profile store.ChatModelProfile) store.ChatModelProfile {
-	return p.app.sanitizeChatModelProfile(profile)
+	return p.models.sanitizeChatModelProfile(profile)
 }
 
 func (p threadModelPolicy) SupportsReasoningEffort(providerName, model, effort string) bool {
-	return p.app.reasoningEffortSupportedForModel(providerName, model, effort)
+	return p.models.reasoningEffortSupportedForModel(providerName, model, effort)
 }
 
 func (p threadModelPolicy) CoerceReasoningEffort(providerName, model, effort string) string {
-	return p.app.coerceReasoningEffortForModel(providerName, model, effort)
+	return p.models.coerceReasoningEffortForModel(providerName, model, effort)
 }
 
 func (p threadModelPolicy) SupportsFastMode(providerName, model string) bool {
-	return p.app.supportsFastModeForModel(providerName, model)
+	return p.models.supportsFastModeForModel(providerName, model)
 }
 
 func (p threadModelPolicy) SavedFastModeStands(providerName, model string) bool {
-	return p.app.savedFastModeStands(providerName, model)
+	return p.models.savedFastModeStands(providerName, model)
 }
 
 func (p threadModelPolicy) ContextWindowOptions(providerName, model string) []provider.ContextWindowOption {
-	return p.app.contextWindowOptionsForModel(providerName, model)
+	return p.models.contextWindowOptionsForModel(providerName, model)
 }
 
 func (p threadModelPolicy) DraftDefaults(providerName, model, effort string, fastMode bool) (string, bool) {
-	return p.app.draftModelDefaults(providerName, model, effort, fastMode)
+	return p.models.draftModelDefaults(providerName, model, effort, fastMode)
 }
 
 func (p threadModelPolicy) DefaultModel(providerName string) string {
-	return p.app.defaultModelForProvider(providerName)
+	return p.models.defaultModelForProvider(providerName)
 }
 
 func (p threadModelPolicy) ValidateModel(providerName, model string) error {
-	return p.app.validateModelChoice(providerName, model)
+	return p.models.validateModelChoice(providerName, model)
 }
 
 type threadWorkspacePort struct{ app *App }

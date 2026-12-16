@@ -130,7 +130,8 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 	}
 	// Mirror startSessionNow's sanitize step (without persisting) so the
 	// comparison sees the same coerced view a spawn would.
-	opts, err := a.buildSessionOptions(a.sanitizeThreadModelSettings(thread))
+	models := a.poolModels()
+	opts, err := a.buildSessionOptions(models, models.sanitizeThreadModelSettings(thread))
 	if err != nil {
 		log.Printf("thread %s: config reconcile: build options: %v", threadID, err)
 		a.emitErrorToThread(threadID, "config change could not be applied: "+err.Error())

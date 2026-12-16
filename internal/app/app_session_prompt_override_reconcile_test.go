@@ -35,8 +35,8 @@ func reconcileOptionsFor(
 	if err != nil {
 		t.Fatalf("GetThread() error = %v", err)
 	}
-	sanitized := app.sanitizeThreadModelSettings(stored)
-	opts, err := app.buildSessionOptions(sanitized)
+	sanitized := app.poolModels().sanitizeThreadModelSettings(stored)
+	opts, err := app.buildSessionOptions(app.poolModels(), sanitized)
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}

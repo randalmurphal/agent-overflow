@@ -760,7 +760,7 @@ func TestWireEffortPreservesUnselectedDefaults(t *testing.T) {
 				if err := app.store.UpdateThread(thread); err != nil {
 					t.Fatal(err)
 				}
-				profile := app.fallbackChatModelProfile("claude", thread.Model)
+				profile := app.poolModels().fallbackChatModelProfile("claude", thread.Model)
 				profile.ReasoningEffort, profile.RuntimeMode, profile.FastMode, profile.UpdatedAt = "high", "full-access", false, 100
 				if err := app.store.UpsertChatModelProfile(profile); err != nil {
 					t.Fatal(err)

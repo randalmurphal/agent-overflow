@@ -260,7 +260,3 @@ func (a *App) claudeAppService() *claudeapp.Service {
 	})
 	return a.claudeApp
 }
-
-func (a *App) claudeModelsForProvider(providerName string) []provider.ModelInfo {
-	return a.providerDiscoveryService().ClaudeModels(providerName)
-}

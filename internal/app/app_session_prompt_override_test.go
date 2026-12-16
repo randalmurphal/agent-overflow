@@ -164,11 +164,11 @@ func promptOverrideOptionsAndResolution(t *testing.T, app *App, threadID string)
 	if err != nil {
 		t.Fatalf("GetThread() error = %v", err)
 	}
-	opts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(stored))
+	opts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(stored))
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}
-	res, err := app.applySettingsOwnedAxes(app.sanitizeThreadModelSettings(stored), testHome(t, app), &opts)
+	res, err := app.applySettingsOwnedAxes(app.poolModels().sanitizeThreadModelSettings(stored), testHome(t, app), &opts)
 	if err != nil {
 		t.Fatalf("applySettingsOwnedAxes() error = %v", err)
 	}
@@ -350,7 +350,7 @@ func TestPinSettingsOwnedAxesKeepsAClaudeTUISessionOffTheRestartPath(t *testing.
 	if err != nil {
 		t.Fatalf("GetThread() error = %v", err)
 	}
-	rebuilt, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(stored))
+	rebuilt, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(stored))
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}
@@ -439,11 +439,11 @@ func TestApplySettingsOwnedAxesRefusesAnOversizedRenderedPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetThread() error = %v", err)
 	}
-	opts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(stored))
+	opts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(stored))
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}
-	if _, err := app.applySettingsOwnedAxes(app.sanitizeThreadModelSettings(stored), testHome(t, app), &opts); err == nil {
+	if _, err := app.applySettingsOwnedAxes(app.poolModels().sanitizeThreadModelSettings(stored), testHome(t, app), &opts); err == nil {
 		t.Fatalf("applySettingsOwnedAxes() error = nil, want a refusal (rendered %d bytes)", len(opts.SystemPrompt))
 	} else if !strings.Contains(err.Error(), "over the") {
 		t.Fatalf("applySettingsOwnedAxes() error = %v, want the size limit named", err)

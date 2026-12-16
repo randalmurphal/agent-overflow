@@ -63,7 +63,7 @@ func TestModelControlsTrustExpiredCatalogAndRememberedSelection(t *testing.T) {
 	if updated.ReasoningEffort != "max" || !updated.FastMode {
 		t.Fatalf("selection changed: %+v", updated)
 	}
-	opts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(updated))
+	opts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(updated))
 	if err != nil {
 		t.Fatal(err)
 	}

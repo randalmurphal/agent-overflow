@@ -27,26 +27,26 @@ func TestModelCapabilitiesUseKnownCodexCatalog(t *testing.T) {
 		}}, nil
 	})
 
-	if app.supportsFastModeForModel(string(provider.Codex), "gpt-5.5") {
+	if app.poolModels().supportsFastModeForModel(string(provider.Codex), "gpt-5.5") {
 		t.Fatal("live model without priority service tier should override static fast-mode support")
 	}
-	if !app.reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "ultra") {
+	if !app.poolModels().reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "ultra") {
 		t.Fatal("live model should support its advertised reasoning effort")
 	}
-	if app.reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "high") {
+	if app.poolModels().reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "high") {
 		t.Fatal("live model should reject a statically supported but unadvertised effort")
 	}
-	if app.reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "future-effort") {
+	if app.poolModels().reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "future-effort") {
 		t.Fatal("live model should reject effort slugs the app cannot preserve")
 	}
-	if !app.supportsFastModeForModel(string(provider.Codex), "gpt-5.4") {
+	if !app.poolModels().supportsFastModeForModel(string(provider.Codex), "gpt-5.4") {
 		t.Fatal("model omitted by successful live catalog should retain static fast-mode fallback")
 	}
-	if !app.reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.4", "high") {
+	if !app.poolModels().reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.4", "high") {
 		t.Fatal("model omitted by successful live catalog should retain static effort fallback")
 	}
 
-	profile := app.sanitizeChatModelProfile(store.ChatModelProfile{
+	profile := app.poolModels().sanitizeChatModelProfile(store.ChatModelProfile{
 		Provider:        string(provider.Codex),
 		Model:           "gpt-5.5",
 		ReasoningEffort: "high",
@@ -63,10 +63,10 @@ func TestModelCapabilitiesFallBackWhenCodexCatalogFails(t *testing.T) {
 		return nil, errors.New("codex unavailable")
 	})
 
-	if !app.supportsFastModeForModel(string(provider.Codex), "gpt-5.5") {
+	if !app.poolModels().supportsFastModeForModel(string(provider.Codex), "gpt-5.5") {
 		t.Fatal("catalog failure should preserve static fast-mode support")
 	}
-	if !app.reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "high") {
+	if !app.poolModels().reasoningEffortSupportedForModel(string(provider.Codex), "gpt-5.5", "high") {
 		t.Fatal("catalog failure should preserve static reasoning efforts")
 	}
 }
@@ -89,18 +89,18 @@ func TestFastModeTierIDForModelReadsTheCatalogTier(t *testing.T) {
 		}, nil
 	})
 
-	if got := app.fastModeTierIDForModel(string(provider.Codex), "gpt-fast"); got != "turbo" {
+	if got := app.poolModels().fastModeTierIDForModel(string(provider.Codex), "gpt-fast"); got != "turbo" {
 		t.Errorf("fastModeTierIDForModel(gpt-fast) = %q, want turbo", got)
 	}
-	if got := app.fastModeTierIDForModel(string(provider.Codex), "gpt-plain"); got != "" {
+	if got := app.poolModels().fastModeTierIDForModel(string(provider.Codex), "gpt-plain"); got != "" {
 		t.Errorf("fastModeTierIDForModel(gpt-plain) = %q, want empty", got)
 	}
-	if got := app.fastModeTierIDForModel(string(provider.Codex), "gpt-unknown"); got != "" {
+	if got := app.poolModels().fastModeTierIDForModel(string(provider.Codex), "gpt-unknown"); got != "" {
 		t.Errorf("fastModeTierIDForModel(gpt-unknown) = %q, want empty", got)
 	}
 	// Claude declares no tiers at all; the capability marker is its whole
 	// fast-mode answer and this resolver must stay silent for it.
-	if got := app.fastModeTierIDForModel(string(provider.Claude), "claude-opus-5"); got != "" {
+	if got := app.poolModels().fastModeTierIDForModel(string(provider.Claude), "claude-opus-5"); got != "" {
 		t.Errorf("fastModeTierIDForModel(claude-opus-5) = %q, want empty", got)
 	}
 }
@@ -145,7 +145,7 @@ func TestBuildSessionOptionsStampsTheFastModeTier(t *testing.T) {
 		t.Fatalf("GetThread() error = %v", err)
 	}
 
-	opts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(stored))
+	opts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(stored))
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}

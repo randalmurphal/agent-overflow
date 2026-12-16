@@ -130,7 +130,7 @@ func TestDefaultModelFallsBackWhenAllHidden(t *testing.T) {
 
 	// The settings UI prevents hiding everything; a hand-mangled file
 	// must still yield a usable model — the catalog head.
-	if got := app.defaultModelForProvider("claude"); got != provider.ClaudeModels[0].Slug {
+	if got := app.poolModels().defaultModelForProvider("claude"); got != provider.ClaudeModels[0].Slug {
 		t.Fatalf("defaultModelForProvider(all hidden) = %q, want catalog head %q", got, provider.ClaudeModels[0].Slug)
 	}
 }

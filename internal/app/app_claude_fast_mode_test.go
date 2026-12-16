@@ -115,7 +115,7 @@ func (f fastModeFixture) savedFastThread(model string) store.Thread {
 
 // keptBySanitize reports whether a saved profile on model keeps fast mode.
 func (f fastModeFixture) keptBySanitize(model string) bool {
-	return f.app.sanitizeChatModelProfile(store.ChatModelProfile{
+	return f.app.poolModels().sanitizeChatModelProfile(store.ChatModelProfile{
 		Provider: string(provider.Claude), Model: model, FastMode: true,
 	}).FastMode
 }
@@ -138,7 +138,7 @@ func (f fastModeFixture) launchesFast(threadID string) bool {
 	if err != nil {
 		f.t.Fatalf("GetThread: %v", err)
 	}
-	opts, err := f.app.buildSessionOptions(f.app.sanitizeThreadModelSettings(row))
+	opts, err := f.app.buildSessionOptions(f.app.poolModels(), f.app.poolModels().sanitizeThreadModelSettings(row))
 	if err != nil {
 		f.t.Fatalf("buildSessionOptions: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestClaudeFastModeWithoutAReport(t *testing.T) {
 	f := newFastModeFixture(t)
 	claudeName := string(provider.Claude)
 
-	if f.app.supportsFastModeForModel(claudeName, reportedSlowModel) {
+	if f.app.poolModels().supportsFastModeForModel(claudeName, reportedSlowModel) {
 		t.Fatal("a model nothing reported fast is offered fast mode")
 	}
 	if _, err := f.createFast(reportedSlowModel); err == nil {
@@ -176,7 +176,7 @@ func TestClaudeFastModeWithoutAReport(t *testing.T) {
 
 	// A remembered profile's fast choice is inherited, not chosen now: a
 	// draft, a new thread and an edit of another default all keep it.
-	remembered := f.app.fallbackChatModelProfile(claudeName, reportedSlowModel)
+	remembered := f.app.poolModels().fallbackChatModelProfile(claudeName, reportedSlowModel)
 	remembered.FastMode = true
 	if err := f.app.store.UpsertChatModelProfile(remembered); err != nil {
 		t.Fatalf("UpsertChatModelProfile: %v", err)
@@ -241,7 +241,7 @@ func TestClaudeFastModeFollowsTheReport(t *testing.T) {
 	claudeName := string(provider.Claude)
 
 	t.Run("reported fast", func(t *testing.T) {
-		if !f.app.supportsFastModeForModel(claudeName, reportedFastModel) {
+		if !f.app.poolModels().supportsFastModeForModel(claudeName, reportedFastModel) {
 			t.Fatal("a model the CLI reports fast is refused fast mode")
 		}
 		thread, err := f.createFast(reportedFastModel)
@@ -261,7 +261,7 @@ func TestClaudeFastModeFollowsTheReport(t *testing.T) {
 
 	for _, model := range []string{reportedSlowModel, omittedModel} {
 		t.Run("not reported fast/"+model, func(t *testing.T) {
-			if f.app.supportsFastModeForModel(claudeName, model) {
+			if f.app.poolModels().supportsFastModeForModel(claudeName, model) {
 				t.Fatal("offered fast mode the report does not grant")
 			}
 			if _, err := f.createFast(model); err == nil {
@@ -300,7 +300,7 @@ func TestClaudeFastModeSurvivesAnAnswerThatOmitsTheModel(t *testing.T) {
 	storeClaudeReport(t, f.app, claude.WireModel{Value: reportedSlowModel})
 
 	for model, thread := range threads {
-		if !f.app.supportsFastModeForModel(string(provider.Claude), model) {
+		if !f.app.poolModels().supportsFastModeForModel(string(provider.Claude), model) {
 			t.Errorf("%s: an answer omitting it withdrew fast mode", model)
 		}
 		if !f.keptBySanitize(model) {

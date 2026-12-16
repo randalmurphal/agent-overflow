@@ -417,7 +417,7 @@ func TestTaskListFollowsTheLiveSession(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 	thread := createAppTestThread(t, app, "task-list", "claude", t.TempDir())
-	opts, err := app.buildSessionOptions(thread)
+	opts, err := app.buildSessionOptions(app.poolModels(), thread)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestTaskListFollowsTheLiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, err = app.buildSessionOptions(thread)
+	opts, err = app.buildSessionOptions(app.poolModels(), thread)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestTaskListFollowsTheLiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts, err := other.buildSessionOptions(codex); err != nil || opts.TaskListID != "" {
+	if opts, err := other.buildSessionOptions(other.poolModels(), codex); err != nil || opts.TaskListID != "" {
 		t.Fatalf("Codex task list = %q, %v; want none", opts.TaskListID, err)
 	}
 }

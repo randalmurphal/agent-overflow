@@ -94,7 +94,7 @@ func TestGetModelsForProviderKeepsRecentlyUsedModelsListed(t *testing.T) {
 			t.Errorf("%s (unlisted, providerUnlisted) = %+v, want %+v", slug, got, want)
 		}
 	}
-	if _, found := app.modelInfoWithoutLiveCodex(string(provider.Claude), "claude-opus-4-6"); !found {
+	if _, found := app.poolModels().modelInfoWithoutLiveCodex(string(provider.Claude), "claude-opus-4-6"); !found {
 		t.Error("an unlisted model no longer resolves capabilities")
 	}
 }
@@ -165,10 +165,10 @@ func TestProviderDefaultAndListedOptionsFollowTheCLI(t *testing.T) {
 		{Value: "opus", ResolvedModel: "claude-opus-4-8"},
 	})
 
-	if got := app.defaultModelForProvider(string(provider.Claude)); got != "claude-opus-4-8" {
+	if got := app.poolModels().defaultModelForProvider(string(provider.Claude)); got != "claude-opus-4-8" {
 		t.Fatalf("defaultModelForProvider = %q, want the CLI default claude-opus-4-8", got)
 	}
-	if got := app.fallbackChatModelProfile(string(provider.Claude), "").Model; got != "claude-opus-4-8" {
+	if got := app.poolModels().fallbackChatModelProfile(string(provider.Claude), "").Model; got != "claude-opus-4-8" {
 		t.Fatalf("fallback profile model = %q, want claude-opus-4-8", got)
 	}
 
@@ -187,7 +187,7 @@ func TestProviderDefaultAndListedOptionsFollowTheCLI(t *testing.T) {
 	if option.DefaultModel != "claude-opus-4-8" {
 		t.Fatalf("thread_options default = %q, want claude-opus-4-8", option.DefaultModel)
 	}
-	if err := app.validateModelChoice(string(provider.Claude), "claude-opus-4-5"); err != nil {
+	if err := app.poolModels().validateModelChoice(string(provider.Claude), "claude-opus-4-5"); err != nil {
 		t.Fatalf("an unlisted model was refused as input: %v", err)
 	}
 	// An agent spawn or fork naming an unlisted model a thread runs is
@@ -218,7 +218,7 @@ func TestGetModelsForProviderBeforeAnyAnswerListsTheShippedCatalog(t *testing.T)
 			t.Fatalf("%s unlisted with no CLI answer", m.Slug)
 		}
 	}
-	if got := app.defaultModelForProvider(string(provider.Claude)); got != provider.ClaudeModels[0].Slug {
+	if got := app.poolModels().defaultModelForProvider(string(provider.Claude)); got != provider.ClaudeModels[0].Slug {
 		t.Fatalf("default with no answer = %q, want the shipped head %q", got, provider.ClaudeModels[0].Slug)
 	}
 }
@@ -269,7 +269,7 @@ func TestStartupClaudeProbeRetriesUntilTheModelListArrives(t *testing.T) {
 	if n := statuses.Load(); n != 0 {
 		t.Fatalf("failed probe attempts emitted %d provider:status frames, want none", n)
 	}
-	if got := app.defaultModelForProvider(string(provider.Claude)); got != "claude-opus-4-8" {
+	if got := app.poolModels().defaultModelForProvider(string(provider.Claude)); got != "claude-opus-4-8" {
 		t.Fatalf("default after the retried probe = %q, want the CLI default claude-opus-4-8", got)
 	}
 }

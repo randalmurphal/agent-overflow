@@ -329,7 +329,7 @@ func (a *App) precheckWorkflowRemoteElement(element workflowhost.RemoteElement) 
 		return errorsx.Public("workflow_remote_provider_disabled",
 			"Antigravity is turned off there; turn it on in that computer's Settings, then resume the run", nil)
 	}
-	if err := a.validateModelChoice(providerName, model); err != nil {
+	if err := a.poolModels().validateModelChoice(providerName, model); err != nil {
 		return errorsx.Public("workflow_remote_model_unavailable",
 			fmt.Sprintf("it cannot run %s model %q (%v); install or sign in to it on that computer, then resume the run", providerName, model, err), err)
 	}

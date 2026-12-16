@@ -264,7 +264,7 @@ done
 	if err != nil {
 		t.Fatalf("GetThread() error = %v", err)
 	}
-	launchOpts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(stored))
+	launchOpts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(stored))
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}
