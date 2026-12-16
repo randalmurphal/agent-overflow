@@ -4767,6 +4767,68 @@ catalog declared low/medium/high, and the catalog was corrected.
 
 ---
 
+## `initialize` control_response: `account` and the dedicated login check
+
+The same answer's `account` object names the login the CLI resolved. AO
+reads `email`, `organization`, `subscriptionType`, `apiProvider`,
+`tokenSource` and `apiKeySource` (`decodeInitAccount`). What real runs
+show:
+
+- A Claude Max subscription login on 2.1.219 reports `email`,
+  `organization`, `subscriptionType` and `apiProvider:"firstParty"`, with
+  no `tokenSource` or `apiKeySource`
+  (`initialize_models_20260802.json`).
+- `email` and `organization` are read from the config's `oauthAccount`
+  record, not from the token: with that record absent, a healthy Max login
+  on 2.1.234 reports only `subscriptionType` and `apiProvider`, and a login
+  whose tokens were blanked on 2.1.219 reports `tokenSource:"none"`
+  (`providerstatus.ClaudeUnauthenticated`).
+- The answer reports a project `.claude/settings.json` `env` block before
+  any prompt (spike, 2.1.335, 2026-12-16: a headless start in a new config
+  directory with no login, in a project whose settings set the variable,
+  sent only `initialize`):
+
+  | Project `env` | `account` |
+  |---|---|
+  | none | `{"tokenSource":"none","apiProvider":"firstParty"}` |
+  | `ANTHROPIC_API_KEY` | `{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}` |
+  | `ANTHROPIC_AUTH_TOKEN` | `{"tokenSource":"ANTHROPIC_AUTH_TOKEN","apiProvider":"firstParty"}` |
+
+- `system/init` reports `apiKeySource:"none"` under a subscription login
+  (2.1.112 to 2.1.300 captures). AO reads `"none"` on the account object
+  the same way.
+
+A session in a dedicated home sends `{"subtype":"initialize"}` as its first
+line, before NewDedicatedSession returns, and is closed unless the answer passes
+`claude.CheckDedicatedLogin`: `apiProvider` is `firstParty`, no
+`tokenSource`, no `apiKeySource` other than `"none"`, and a reported
+`email` is the account's. `subscriptionType` is not checked: the runs
+above show it for a Max login only. An exit before the answer, an answer
+without an account (an error answer included), an unreadable `account` and
+no answer within `DedicatedLoginWait` each refuse the session with their
+own text; an exit keeps the start's own failure, such as a conversation to
+resume that is gone, as the cause. The start's caller and shutdown end the
+wait too. What the process writes before the answer is held until AO has
+registered the session (`PublishEvents`), and nothing of a refused session
+reaches AO. A session closed before that delivers nothing; a Close during
+the publication returns once it has ended. A dedicated
+sign-in applies the same check, without the email, before it installs the
+login. A pooled session never sends `initialize`.
+
+The check sees only what the answer reports. It does not catch:
+
+- `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS` or
+  `CLAUDE_CODE_API_BASE_URL` set by a settings file or managed policy: the
+  requests go elsewhere on the account's own login, and the answer is
+  unchanged.
+- A login or provider setting a later CLI adds whose effect the answer
+  does not show.
+- On 2.1.232 and later, a login whose refresh failed reports `firstParty`
+  with no `tokenSource`, passes the check, and fails its first turn with
+  the CLI's own error.
+
+---
+
 ## Slash commands (provider-executed)
 
 Verified on **claude 2.1.219** by a 2026-08-03 live probe using AO's exact
