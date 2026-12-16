@@ -841,3 +841,50 @@ func TestLazyForkKeepsItsPinWhenItsSourceSwitches(t *testing.T) {
 		t.Errorf("the fork's session after its source switched = %+v", fork)
 	}
 }
+
+// A switch settles only requests to its own thread: a running request to
+// another thread fails the commit, which writes nothing and leaves that
+// request running. One to the thread settles.
+func TestASwitchSettlesOnlyItsOwnThreadsRequests(t *testing.T) {
+	s := newTestStore(t)
+	for _, id := range []string{"T", "U", "caller"} {
+		mustCreateThread(t, s, id)
+	}
+	appendTurns(t, s, "T", 0, 1)
+	running := func(token, target string) {
+		t.Helper()
+		seedAgentRequest(t, s, token, "caller", ThreadRequestSend, target, false, 1)
+		if _, _, err := s.AcceptThreadRequestReceipt(ThreadRequestReceipt{Token: token, OwnerDeviceID: "local", Kind: ThreadRequestSend,
+			SourceThreadID: "caller", TargetThreadID: target, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+			t.Fatalf("accept %s: %v", token, err)
+		}
+		if dispatched, err := s.MarkThreadReceiptDispatched(token, "item-"+token); err != nil || !dispatched {
+			t.Fatalf("dispatch %s: %v %v", token, dispatched, err)
+		}
+	}
+	running("tok-t", "T")
+	running("tok-u", "U")
+	interrupted := ThreadRequestSettlement{State: ThreadReceiptInterrupted, AnswerKind: ThreadAnswerError, Cause: "session_ended_unanswered"}
+	live := mustLiveSession(t, s, "T")
+
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Settle: []SessionRequestSettle{
+		{Token: "tok-t", Settlement: interrupted}, {Token: "tok-u", Settlement: interrupted},
+	}}); err == nil {
+		t.Fatal("a switch of T settled a request to U")
+	}
+	for _, token := range []string{"tok-t", "tok-u"} {
+		if receipt, _, err := s.GetThreadRequestReceipt(token); err != nil || receipt.State != ThreadReceiptRunning {
+			t.Fatalf("%s after the refused commit: %+v, %v; want it running", token, receipt, err)
+		}
+	}
+	if got := closedSessions(t, s, "T"); len(got) != 0 {
+		t.Fatalf("the refused commit closed %+v", got)
+	}
+
+	_, _, settled, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Settle: []SessionRequestSettle{
+		{Token: "tok-t", Settlement: interrupted},
+	}})
+	if err != nil || len(settled) != 1 || settled[0].Receipt.Token != "tok-t" {
+		t.Fatalf("a switch of T settling its own request: %+v, %v", settled, err)
+	}
+}

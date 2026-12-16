@@ -306,7 +306,7 @@ type SessionBoundary struct {
 	// Settle is the requests to the thread that the closing session read
 	// and did not answer. Each settles from running in the commit's
 	// transaction (SettleLocalThreadRequest); one another settlement took
-	// first is left as it is.
+	// first is left as it is, and one to another thread fails the commit.
 	Settle []SessionRequestSettle
 	// Facts encodes the facts, given the tokens of Settle the transaction
 	// settled. Nil writes none.
@@ -527,6 +527,16 @@ func (s *Store) startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, n
 	var settled []LocalSettlement
 	var tokens []string
 	for _, request := range boundary.Settle {
+		// Only a request to this thread: the session that read it is the
+		// one this transaction closes.
+		var target string
+		switch err := tx.QueryRow(`SELECT target_thread_id FROM thread_request_receipts WHERE token = ?`, request.Token).Scan(&target); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return LiveSession{}, Item{}, nil, fmt.Errorf("store: read the thread of request %s: %w", request.Token, err)
+		case target != id:
+			return LiveSession{}, Item{}, nil, fmt.Errorf("store: start the next session of %s: request %s is to thread %q", id, request.Token, target)
+		}
 		out, _, err := s.settleLocalThreadRequestTx(tx, request.Token, []string{ThreadReceiptRunning}, request.Settlement,
 			ThreadRequestStateForReceipt(request.Settlement.State), nil)
 		if err != nil {
