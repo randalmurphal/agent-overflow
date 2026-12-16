@@ -2389,11 +2389,6 @@ func (a *App) registerQueueItem(
 	if opts.RevisionSourceDiffReview == nil && len(opts.RevisionSourceDiffCommentIDs) > 0 {
 		return QueuedItem{}, fmt.Errorf("register queue item: diff review comments require a source diff review")
 	}
-	// The next session a draft staged starts with a send made once the
-	// turn has ended (sendMessageLocked); a queued message starts none.
-	if opts.ConsumeDraft != nil && opts.ConsumeDraft.NextSession != nil {
-		return QueuedItem{}, fmt.Errorf("register queue item: %w: a message that starts a new session is sent once the turn has ended, not queued", errSwitchRefused)
-	}
 	if injected.mutationsHeld && injected.appWritten {
 		if err := a.threadApplication().CheckDeliverable(threadID); err != nil {
 			return QueuedItem{}, err
@@ -2422,12 +2417,6 @@ func (a *App) registerQueueItem(
 			return QueuedItem{}, err
 		}
 		defer unlock()
-	}
-	// Under the mutation lock that staging takes.
-	if !injected.preserveDraft {
-		if err := a.requireSnapshotStagesTheDraftsSession(threadID, opts.ConsumeDraft); err != nil {
-			return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
-		}
 	}
 	// Thread-existence check: a stale or attacker-supplied threadID
 	// would otherwise grow a permanent in-memory queue entry that
@@ -2506,6 +2495,20 @@ func (a *App) registerQueueItem(
 			Message:    record.item.Summary,
 			EnqueuedAt: record.item.CreatedAt,
 		}, nil
+	}
+
+	// The staged-session refusals come after the lookup, so a repeated
+	// frame of an accepted message is answered as accepted even when the
+	// draft staged a session since. Under the mutation lock that staging
+	// takes. The next session a draft staged starts with a send made once
+	// the turn has ended (sendMessageLocked); a queued message starts none.
+	if opts.ConsumeDraft != nil && opts.ConsumeDraft.NextSession != nil {
+		return QueuedItem{}, fmt.Errorf("register queue item: %w: a message that starts a new session is sent once the turn has ended, not queued", errSwitchRefused)
+	}
+	if !injected.preserveDraft {
+		if err := a.requireSnapshotStagesTheDraftsSession(threadID, opts.ConsumeDraft); err != nil {
+			return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
+		}
 	}
 
 	if err := validateUserMessageInput(message, opts.AttachmentIDs, opts.RevisionSourceCommentIDs, opts.RevisionSourceDiffCommentIDs); err != nil {
