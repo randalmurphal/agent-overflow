@@ -98,8 +98,8 @@ func TestASwitchedAgentsNextSessionStartsWithItsHome(t *testing.T) {
 	var opened fakeAgyOpen
 	var call fakeAgyCall
 	waitfor.Until(t, "agy to open a session and run the hooks", func() bool {
-		opens := readFakeAgyLines[fakeAgyOpen](t, agyState, "opens.jsonl")
-		calls := readFakeAgyLines[fakeAgyCall](t, agyState, "calls.jsonl")
+		opens := pollFakeAgyLines[fakeAgyOpen](t, agyState, "opens.jsonl")
+		calls := pollFakeAgyLines[fakeAgyCall](t, agyState, "calls.jsonl")
 		if len(opens) == 0 || len(calls) == 0 {
 			return false
 		}
