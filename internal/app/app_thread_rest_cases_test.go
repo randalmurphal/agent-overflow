@@ -163,9 +163,10 @@ func TestAStopDismissesTheWorkersPromptWhereverItShows(t *testing.T) {
 	}
 }
 
-// A message the person queued in the stopped thread's composer gets what End
-// Session gives it: the Stop and StopSession leave the same queue and draft.
-func TestAStopTreatsThePersonsQueueAsEndSessionDoes(t *testing.T) {
+// A message the person queued in the stopped thread's composer goes back to
+// that composer: the Stop came from outside the thread. End Session, the
+// person's own stop in the thread, drops it.
+func TestAStopGivesThePersonsQueueBackWhereEndSessionDropsIt(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaudeHoldingTheTurn(t, "working")
@@ -196,8 +197,11 @@ func TestAStopTreatsThePersonsQueueAsEndSessionDoes(t *testing.T) {
 		return left{durable: durable, memory: memory, draft: draft.Content}
 	}
 	byStop, byEnd := leftIn(stopped.ThreadID), leftIn(ended.ThreadID)
-	if len(byStop.durable) != len(byEnd.durable) || len(byStop.memory) != len(byEnd.memory) || byStop.draft != byEnd.draft {
-		t.Fatalf("after the Stop %+v, after End Session %+v; want the same", byStop, byEnd)
+	if len(byStop.durable)+len(byStop.memory) != 0 || byStop.draft != "my next step" {
+		t.Errorf("after the Stop %+v; want nothing queued and the message in the composer", byStop)
+	}
+	if len(byEnd.durable)+len(byEnd.memory) != 0 || byEnd.draft != "" {
+		t.Errorf("after End Session %+v; want the queue dropped", byEnd)
 	}
 }
 

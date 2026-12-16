@@ -23,11 +23,18 @@ type turnStop struct {
 	// consent is set only on the user's own Stop: the background agents it
 	// was confirmed to kill. Every other stop is never refused.
 	consent *agentKillConsent
-	// endsSession marks a stop that ends the thread's session after it
-	// interrupts the turn (restStop.endingSession). Its teardown settles a
-	// steer the interrupt cut, so the steer is not sent again as a new turn
-	// (eagerPersistFlushSendsOnInterrupt).
+	// endsSession marks the interrupt a session's end makes, under the same
+	// hold of the thread action lock as its teardown (endingSession). The
+	// teardown settles a steer the interrupt cut, so the steer is not sent
+	// again as a new turn (eagerPersistFlushSendsOnInterrupt).
 	endsSession bool
+}
+
+// endingSession is s for the interrupt its caller follows with the
+// session's teardown, holding the thread action lock across both.
+func (s turnStop) endingSession() turnStop {
+	s.endsSession = true
+	return s
 }
 
 // stopByUser is the user's Stop, confirmed to kill the background agents

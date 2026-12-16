@@ -875,8 +875,9 @@ type App struct {
 	// supervisor returns (superviseAgentWatch).
 	agentWatchRefusedForTest func(wakeID string)
 	// cancelReadForTest, when set, runs in a request cancel between its read
-	// of the receipt and its settlement (stopThreadRequestWorkFor), so a
-	// test can settle the receipt at that moment.
+	// of the receipt and its settlement (stopThreadRequestWorkBy,
+	// cancelRequestBeforeSessionEnd), so a test can settle the receipt at
+	// that moment.
 	cancelReadForTest func(token string)
 	// agentStopCapturedForTest, when set, runs in a Stop All and in each
 	// rest it makes once it has read what it stops under threadID and
@@ -884,6 +885,10 @@ type App struct {
 	// stopRequestsOfRestingThread), so a test can make a request at that
 	// moment.
 	agentStopCapturedForTest func(threadID string)
+	// restSettledForTest, when set, runs in a rest once every request on
+	// the thread has settled and before its session ends (restThreadHere),
+	// so a test can stop the thread's turn at that moment.
+	restSettledForTest func(threadID string)
 	// restPausedReadForTest, when set, runs in a rest pass once it has read
 	// a held request's thread under a paused assistant (settleRestedReceipts),
 	// so a test can turn assistants off and on again at that moment.

@@ -1497,7 +1497,7 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 // it cannot be sampled here (round-5, R5-4). stampToken is the pre-ack
 // mark's token, fencing the eager stamp against newer concurrent
 // interrupts and session replacement (round-9, R9-5/R9-6). endsSession
-// is the stop's (turnStop.endsSession): its teardown follows and settles
+// is the stop's (turnStop.endingSession): its teardown follows and settles
 // the steered sends, so they are not re-sent.
 func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, interruptedTurn int, stampToken triage.FlushStampToken, endsSession bool) {
 	// Message-anchor recording for both paths happens INSIDE the router
@@ -1533,15 +1533,11 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 		return
 	}
 	// A stop that ends the whole session (a Stop of a worker, turning
-	// assistants off) tears it down next, so a resend would start a turn
-	// whose work is thrown away. The sends stay pending, held for the
-	// teardown, which settles them with the rest of the queue.
+	// assistants off) tears it down next, under the same hold of the thread
+	// action lock, so a resend would start a turn whose work is thrown away.
+	// The sends stay pending for the teardown, which settles them with the
+	// rest of the queue.
 	if endsSession {
-		ids := make([]string, len(persisted))
-		for i, p := range persisted {
-			ids[i] = p.UserItemID
-		}
-		a.triageRouter().HoldSendsForSessionEnd(threadID, ids)
 		return
 	}
 
@@ -1837,9 +1833,11 @@ func (a *App) teardownAndCloseSessionHoldingMutations(threadID string, sess sess
 }
 
 // teardownAndCloseSessionRestoringQueue is the teardown of a stop nobody
-// asked for: a removed worktree, a reconnect. The thread's queued and
-// unconfirmed messages go back to the composer, as they do when a session
-// dies. The caller holds the thread action lock and not its mutation lock.
+// asked for in the thread itself: a removed worktree, a reconnect, turning
+// assistants off, a Stop of a spawned thread from its spawner's Agents tray
+// or thread_cancel. The thread's queued and unconfirmed messages go back to
+// the composer, as they do when a session dies. The caller holds the thread
+// action lock and not its mutation lock.
 func (a *App) teardownAndCloseSessionRestoringQueue(threadID string, sess session) error {
 	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, false, restoreQueue)
 }

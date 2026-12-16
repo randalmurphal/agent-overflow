@@ -126,9 +126,10 @@ func (a *App) stopAgentRequestBy(ctx context.Context, row store.ThreadRequest, v
 		return result
 	}
 	// A spawn whose thread this Stop brings to rest below is cancelled by
-	// the rest, with every other request on the thread, before it ends the
-	// session (stopRequestsOnRestingThread): only the rest decides whether
-	// the session ends, so only the rest cuts the spawn's turn.
+	// the rest, with every other request on the thread and the same answer,
+	// before the session's end cuts the turn once
+	// (cancelRequestsBeforeSessionEnd). A cancel here would cut the turn
+	// first, as a stop of the turn alone.
 	rests := spawned && !visited[current.TargetThreadID]
 	if !settled && !rests {
 		effect, err := a.stopThreadRequestWorkBy(ctx, current.Token, by.answer, func(store.ThreadRequestReceipt) turnStop { return by.turn })

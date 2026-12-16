@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/flushqueue"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
@@ -34,8 +36,7 @@ type steeredThread struct {
 	// reached it.
 	sentAgain func(t *testing.T) int
 	// interrupts counts the interrupts the provider was sent, read after
-	// sentAgain; nil for a fake that never reports the cut turn's end,
-	// after which a second interrupt is the rest's to send.
+	// sentAgain.
 	interrupts func(t *testing.T) int
 }
 
@@ -86,6 +87,12 @@ func steerIntoRunningCodexTurn(t *testing.T, a *App) steeredThread {
 			}
 		}
 		return count
+	}, interrupts: func(t *testing.T) int {
+		raw, err := os.ReadFile(capture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(raw), `"method":"turn/interrupt"`)
 	}}
 }
 
@@ -206,10 +213,8 @@ func assertEndedWithoutResend(t *testing.T, a *App, thread steeredThread) {
 	if again := thread.sentAgain(t); again != 0 {
 		t.Fatalf("a stop that ends the session sent the steer again as a new turn %d times", again)
 	}
-	if thread.interrupts != nil {
-		if n := thread.interrupts(t); n != 1 {
-			t.Errorf("a stop that ends the session interrupted the provider %d times, want once", n)
-		}
+	if n := thread.interrupts(t); n != 1 {
+		t.Errorf("a stop that ends the session interrupted the provider %d times, want once", n)
 	}
 	if labels := stopRowLabels(t, a, thread.ID); len(labels) != 1 {
 		t.Errorf("stop rows = %q, want the one stop", labels)
@@ -291,9 +296,10 @@ func seedRequest(t *testing.T, f *requestFixture, kind, target string, ownsTurn 
 
 // A Stop of a worker's row in the Agents tray ends the worker's session, so
 // a message steered into its turn and not yet confirmed is not sent again as
-// a new turn of the session the Stop is closing: it goes with the queue the
-// teardown drops. That holds when the spawn owns the running turn too, the
-// worker's first prompt, whose cancel interrupts the turn before the rest.
+// a new turn of the session the Stop is closing: it goes back to the
+// worker's composer with the rest of its queue. That holds when the spawn
+// owns the running turn too, the worker's first prompt: the rest settles
+// the spawn and cuts the turn once, as it ends the session.
 func TestAWorkerStopDoesNotResendAnUnconfirmedSteer(t *testing.T) {
 	t.Parallel()
 	for _, p := range steerProviders {
@@ -314,8 +320,8 @@ func TestAWorkerStopDoesNotResendAnUnconfirmedSteer(t *testing.T) {
 				}
 
 				assertEndedWithoutResend(t, f.app, worker)
-				if draftHolds(t, f.app, worker.ID) {
-					t.Error("the dropped steer went to the composer")
+				if !draftHolds(t, f.app, worker.ID) {
+					t.Error("the Stop did not put the steer back in the worker's composer")
 				}
 			})
 		}
@@ -324,7 +330,7 @@ func TestAWorkerStopDoesNotResendAnUnconfirmedSteer(t *testing.T) {
 
 // An agent's thread_cancel by thread id of a thread it spawned brings that
 // thread to rest, ending its session as a Stop in the Agents tray does: the
-// unconfirmed steer is not sent again, and goes with the dropped queue.
+// unconfirmed steer is not sent again, and goes back to the composer.
 func TestAThreadCancelOfASpawnedThreadDoesNotResendAnUnconfirmedSteer(t *testing.T) {
 	t.Parallel()
 	for _, p := range steerProviders {
@@ -344,8 +350,8 @@ func TestAThreadCancelOfASpawnedThreadDoesNotResendAnUnconfirmedSteer(t *testing
 				}
 
 				assertEndedWithoutResend(t, f.app, worker)
-				if draftHolds(t, f.app, worker.ID) {
-					t.Error("the dropped steer went to the composer")
+				if !draftHolds(t, f.app, worker.ID) {
+					t.Error("the Stop did not put the steer back in the worker's composer")
 				}
 			})
 		}
@@ -355,8 +361,8 @@ func TestAThreadCancelOfASpawnedThreadDoesNotResendAnUnconfirmedSteer(t *testing
 // Turning assistants off ends an assistant thread's session the same way,
 // so its unconfirmed steer is not sent again either. It goes back to the
 // composer, as the pause's teardown returns what was queued. That holds when
-// a request on the thread owns the running turn too, whose cancel interrupts
-// the turn before the session ends.
+// a request on the thread owns the running turn too: the pause settles it
+// and cuts the turn once, as it ends the session.
 func TestAnAssistantPauseDoesNotResendAnUnconfirmedSteer(t *testing.T) {
 	t.Parallel()
 	for _, p := range steerProviders {
@@ -476,4 +482,198 @@ func TestATurnStopDuringARefusedDeleteResendsAnUnconfirmedSteer(t *testing.T) {
 	}
 
 	assertSentAgainOnce(t, f.app, thread)
+}
+
+// A Stop of a worker's row whose spawn is held for the worker's rest, with a
+// newer request owning the worker's running turn, answers the spawn as the
+// user's Stop of it and wakes its caller: every request on the worker
+// settles cancelled before the one interrupt, so the end of the cut turn
+// does not settle the spawn first as the turn's stop. The gate holds the
+// spawn's cancel, should the Stop make it after it cut the turn, until the
+// end of the cut turn has been read.
+func TestAWorkerStopAnswersAHeldSpawnWhenANewerRequestOwnsTheTurn(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	a := f.app
+	wireLog := filepath.Join(t.TempDir(), "wire.log")
+	attachFileAccountStoresForTest(t, a)
+	if _, err := a.settings.Update(map[string]any{"agyBinaryPath": holdingAgyBinary(t, wireLog)}); err != nil {
+		t.Fatal(err)
+	}
+	worker, err := createTestThread(t, a, string(provider.Agy), t.TempDir(), "gemini-3.1-pro-high", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.triageRouter().SetFlushDispatcher(a.enqueueFlushDispatch)
+	lastTurn := func() store.Turn {
+		turns, err := a.store.ListRecentTurns(worker.ID, 1)
+		if err != nil || len(turns) != 1 {
+			return store.Turn{TurnIndex: -1}
+		}
+		return turns[0]
+	}
+	if _, err := a.SendMessageWithOptions(t.Context(), worker.ID, "the spawned job", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the spawn's turn to end", func() bool { return lastTurn().CompletedAt != nil })
+	spawnTurn := lastTurn().TurnIndex
+	if _, err := a.SendMessageWithOptions(t.Context(), worker.ID, "please hold the newer job", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the newer turn to open", func() bool {
+		turn := lastTurn()
+		return turn.TurnIndex > spawnTurn && turn.CompletedAt == nil
+	})
+	newerTurn := lastTurn().TurnIndex
+	f.holdCallerTurn(t)
+
+	now := time.Now().UnixMilli()
+	spawn := seedRunningRequest(t, f, store.ThreadRequestSpawn, worker.ID, spawnTurn, now)
+	a.holdReceiptGate(worker.ID, spawn, spawnTurn, spawnTurn)
+	send := seedRunningRequest(t, f, store.ThreadRequestSend, worker.ID, newerTurn, now+1)
+
+	read := make(chan struct{})
+	var readOnce sync.Once
+	a.receiptSettledOnTurnEndForTest = func(_, token string) {
+		if token == spawn {
+			readOnce.Do(func() { close(read) })
+		}
+	}
+	a.cancelReadForTest = func(token string) {
+		raw, _ := os.ReadFile(wireLog)
+		if token != spawn || !strings.Contains(string(raw), `"method":"session/cancel"`) {
+			return
+		}
+		select {
+		case <-read:
+		case <-time.After(10 * time.Second):
+			t.Error("the spawn's cancel ran before the cut turn's end was read")
+		}
+	}
+
+	stop, err := a.StopThreadAgentRow(t.Context(), f.caller.ID, spawn)
+	if err != nil || stop.Outcome != threadAgentStopped || len(stop.Failures) != 0 {
+		t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+	}
+
+	for _, token := range []string{spawn, send} {
+		row := f.request(t, token)
+		if row.State != store.ThreadRequestCancelled || string(row.Answer) != threadRequestUserStop {
+			t.Errorf("%s settled %s with %q, want cancelled with %q", token, row.State, row.Answer, threadRequestUserStop)
+		}
+	}
+	waitfor.Until(t, "the spawn's wake to reach its caller", func() bool { return f.request(t, spawn).DeliveredAt != 0 })
+	if row := f.request(t, spawn); row.DeliveredHow != store.ThreadWakeQueued {
+		t.Errorf("the spawn's wake was delivered %q, want queued for its caller", row.DeliveredHow)
+	}
+	woken := false
+	for _, row := range durableQueueRows(t, a, f.caller.ID) {
+		var payload flushqueue.Payload
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			t.Fatalf("decode wake payload: %v", err)
+		}
+		if payload.OriginThread == nil || payload.OriginThread.Facts == nil {
+			continue
+		}
+		facts := payload.OriginThread.Facts
+		if slices.Contains(facts.Tokens, spawn) {
+			woken = true
+			if facts.Outcome != threadtools.WakeCancelled || !strings.Contains(facts.BodyOf(row.Message), threadRequestUserStop) {
+				t.Errorf("the spawn's wake = %+v %q, want it cancelled with %q", facts, row.Message, threadRequestUserStop)
+			}
+		}
+	}
+	if !woken {
+		t.Error("no wake in the caller's queue names the spawn")
+	}
+	raw, _ := os.ReadFile(wireLog)
+	if n := strings.Count(string(raw), `"method":"session/cancel"`); n != 1 {
+		t.Errorf("the Stop interrupted the worker %d times, want once", n)
+	}
+	if _, live := a.sessionManager().get(worker.ID); live {
+		t.Error("the stopped worker still has a session")
+	}
+}
+
+// seedRunningRequest records a request of kind from the fixture's caller to
+// target, created at createdAt, its message read by target's turn turn as
+// that turn's own, and its caller to be woken when it settles.
+func seedRunningRequest(t *testing.T, f *requestFixture, kind, target string, turn int, createdAt int64) string {
+	t.Helper()
+	token := kind + "-" + uuid.NewString()
+	if err := f.app.store.InsertThreadRequest(store.ThreadRequest{
+		Token: token, CallerThreadID: f.caller.ID, Kind: kind, TargetThreadID: target, Notify: true,
+		State: store.ThreadRequestAccepted, CreatedAt: createdAt, UpdatedAt: createdAt,
+	}); err != nil {
+		t.Fatalf("InsertThreadRequest: %v", err)
+	}
+	if _, _, err := f.app.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
+		Token: token, OwnerDeviceID: threadReceiptLocalOwner, SourceThreadID: f.caller.ID,
+		Kind: kind, TargetThreadID: target, CreatedAt: createdAt,
+	}); err != nil {
+		t.Fatalf("AcceptThreadRequestReceipt: %v", err)
+	}
+	if bound, err := f.app.store.BindThreadReceiptTurn(token, "u:"+token, threadRequestTurnKey(target, turn), true); err != nil || !bound {
+		t.Fatalf("BindThreadReceiptTurn = %v, %v", bound, err)
+	}
+	f.app.noteReceiptRunning(target, token, testSessionToken(f.app, target))
+	return token
+}
+
+// A person's Stop in the worker's composer that lands while a Stop of the
+// worker's row is bringing it to rest, after the requests on it settled and
+// before its session ends, stops only the turn, as the composer's Stop
+// does: the steer goes out again as a new turn, and the rest then cuts that
+// turn and ends the session. The steer keeps its row as the prompt of the
+// turn it went out in, and nothing of it stays pending.
+func TestAComposerStopDuringAWorkerStopKeepsTheSteer(t *testing.T) {
+	t.Parallel()
+	for _, p := range steerProviders {
+		t.Run(p.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			worker := p.steer(t, f.app)
+			token := seedSpawn(t, f, worker.ID, true)
+			var stopErr error
+			f.app.restSettledForTest = func(threadID string) {
+				if threadID == worker.ID {
+					stopErr = f.app.InterruptTurn(threadID, nil)
+				}
+			}
+
+			stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, token)
+			if err != nil || stop.Outcome != threadAgentStopped || len(stop.Failures) != 0 {
+				t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+			}
+			if stopErr != nil {
+				t.Fatalf("InterruptTurn during the rest: %v", stopErr)
+			}
+
+			if _, live := f.app.sessionManager().get(worker.ID); live {
+				t.Fatal("the stopped worker still has a session")
+			}
+			if again := worker.sentAgain(t); again != 1 {
+				t.Fatalf("the composer's Stop sent the steer again %d times, want once", again)
+			}
+			if n := worker.interrupts(t); n != 2 {
+				t.Errorf("interrupts = %d, want the composer's and the rest's", n)
+			}
+			if a := f.app; a.triageRouter().HasPendingSendForThread(worker.ID) {
+				t.Error("the steer's pending send outlived the session")
+			}
+			items, err := f.app.store.ListItems(worker.ID)
+			if err != nil {
+				t.Fatalf("ListItems: %v", err)
+			}
+			rows := 0
+			for _, item := range items {
+				if item.Role == "user" && strings.Contains(item.Summary, steerText) {
+					rows++
+				}
+			}
+			if rows != 1 {
+				t.Errorf("the steer has %d rows in the timeline, want the one of the turn it went out in", rows)
+			}
+		})
+	}
 }
