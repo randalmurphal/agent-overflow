@@ -186,6 +186,39 @@ func TestASnapshotNamesTheStagedSessionByItsValue(t *testing.T) {
 	}
 }
 
+// A queued message's repeated frame is answered as accepted although the
+// draft staged a session after the first frame: the screen that lost the
+// first answer reads the message accepted, restores no text, and the
+// staged session stays.
+func TestARepeatedQueueFrameAfterStagingIsAnsweredAsAccepted(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first on claude")
+	if err := f.app.SaveDraft(t.Context(), f.caller.ID, "queued words", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	read := DraftSnapshot{Content: "queued words", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}
+	opts := pageSendOptions(uuid.NewString())
+	opts.ConsumeDraft = &read
+	first, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "queued words", opts)
+	if err != nil {
+		t.Fatalf("queue the message: %v", err)
+	}
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, &differentWork); err != nil {
+		t.Fatalf("another screen stages a session: %v", err)
+	}
+	again, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "queued words", opts)
+	if err != nil {
+		t.Fatalf("the repeated frame = %v; want the accepted message", err)
+	}
+	if again.SendID != opts.SendID || again.SendID != first.SendID {
+		t.Fatalf("the repeated frame answered %+v, want the message the first frame queued (%+v)", again, first)
+	}
+	if draft, err := f.app.GetDraft(f.caller.ID); err != nil || !sessionswitch.Same(draft.NextSession, &differentWork) {
+		t.Fatalf("after the repeated frame the draft stages %+v, %v; want the staged session kept", draft.NextSession, err)
+	}
+}
+
 // A message that fails after the switch committed keeps the draft's text
 // with nothing staged, and every screen hears that the draft changed: the
 // thread is on its next session, and the next send opens it.
