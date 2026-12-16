@@ -135,7 +135,8 @@ func (a *App) promptStaleVerdict(threadID string, entry session, snapshot settin
 		log.Printf("thread %s: prompt change check: load thread: %v", threadID, err)
 		return promptStaleVerdict{}, false
 	}
-	thread = a.sanitizeThreadModelSettings(thread)
+	// The override is matched by provider and model, which no model list
+	// changes, so the row is read as saved.
 	verdict := promptStaleVerdict{provider: entry.Provider, token: entry.Token}
 	launch := entry.LaunchOptions
 	// Match skips an entry whose text is empty, which is also what an entry
