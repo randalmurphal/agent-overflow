@@ -186,6 +186,12 @@ edge comes with it.
 - Claude's `started` takes the opening: the message reached the model. If
   the session dies before the message's echo and cannot be resumed, the
   next session never received the block.
+- A fork's opening follows its timeline cut, and a Claude tail fork taken
+  while Claude accepts the carrying message can cut its native history
+  earlier. If a native command went first without the block and left a
+  resumable transcript entry, the fork can resume at the command's entry
+  while it keeps the carrying message's row and records the opening as
+  taken: its next message carries no block.
 - Every other uncertain end counts as not taken, and the block goes again:
   a Codex turn start whose wait ended and that never echoes, an interrupt
   that only places the row of a message nothing confirmed, a cut inside the
