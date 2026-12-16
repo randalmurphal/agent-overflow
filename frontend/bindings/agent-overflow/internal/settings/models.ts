@@ -145,12 +145,13 @@ export class AgentProfile {
  * delivers nothing. See claudeCrossSessionInbound in
  * internal/provider/claude/options.go, which is the wall.
  * 
- * Discovery is keyed on a SHARED `CLAUDE_CONFIG_DIR` — the peer registry
- * is `<CLAUDE_CONFIG_DIR>/sessions/<pid>.json`. Agent Overflow's Claude
- * sessions deliberately CLEAR that variable (the clears
- * claude.NewCommandLine adds), so they land in the user's own `~/.claude` and can see —
- * and be seen by — the user's terminal sessions, provided those also run
- * with the gate open.
+ * Discovery is keyed on the configuration directory: the peer registry is
+ * `<CLAUDE_CONFIG_DIR>/sessions/<pid>.json`. A pool thread's session clears
+ * that variable (the clears claude.NewCommandLine adds), so it registers in
+ * the user's own `~/.claude` and can see, and be seen by, the user's
+ * terminal sessions, provided those also run with the gate open. A thread
+ * bound to a dedicated account runs with the variable naming that
+ * account's home, so it sees and is seen only by sessions of that home.
  */
 export class ClaudeCrossSession {
     /**

@@ -25,25 +25,24 @@ import (
 // therefore the home's effective retention, so every process Agent Overflow
 // starts from the Claude binary gives an answer, a Retention, and its
 // command line is built by NewCommandLine, which refuses a launch without
-// one. A session, an MCP sign-in and the interactive TUI carry the period
-// in their Config.Home (Cleanup.In, which is HomeRetention). UserHomeRetention
-// carries it for an account probe, a text-generation run, and the update
-// check's `claude doctor` and the `claude update` run, which carry it
+// one. HomeRetention carries the period for a launch in the home it is
+// given: a session, an MCP sign-in and the interactive TUI in their
+// Config.Home (Cleanup.In), an account probe, a text-generation run, and the
+// update check's `claude doctor` and the `claude update` run, which carry it
 // although a run without credentials was seen to exit before the sweep
-// (claude-wire.md, "Transcript cleanup"). `--no-session-persistence` does
+// (claude-wire.md, "Transcript cleanup"), and a sign-in in its own empty
+// home with the account probe of that home. `--no-session-persistence` does
 // not stop the sweep. NoSweepRetention is for `claude mcp list`, which never
-// starts it, and HomeRetention for a launch in a provider home it is given:
-// a sign-in, in its own empty home, and an account probe of that home.
-// `--version` never starts it either and is the one launch outside
-// NewCommandLine: provider.DetectProvider runs it for both providers and
-// cannot import this package.
+// starts it. `--version` never starts it either and is the one launch
+// outside NewCommandLine: provider.DetectProvider runs it for both providers
+// and cannot import this package.
 //
 // Every command line clears configHomeClears, so the config home a launch
 // sweeps is `.claude` under the HOME it runs with, and the caller passes
 // that home to ReadCleanupPeriod. A HomeRetention launch in a home that
 // names its configuration directory sets CLAUDE_CONFIG_DIR again
-// (provider.Home.ClaudeLaunchConfigDir); a sign-in's home holds no
-// transcripts.
+// (provider.Home.ClaudeLaunchConfigDir) and sweeps that directory; a
+// sign-in's home holds no transcripts.
 //
 // The value travels in the `--settings` block, whose flagSettings source
 // outranks the user, project and local settings files. CleanupPeriodOverride

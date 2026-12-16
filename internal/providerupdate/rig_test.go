@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // hostRoutes is an httptest server standing in for every release host. The
@@ -248,7 +249,7 @@ func newRig(t *testing.T) *rig {
 			ProviderCodex:  npmCodex,
 		},
 		notify:    make(chan struct{}, 1),
-		retention: claude.UserHomeRetention(0),
+		retention: claude.HomeRetention(providertest.Home(), 0),
 	}
 	r.svc = New(Deps{
 		Binary: func(name string) Binary {

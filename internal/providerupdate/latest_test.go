@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 )
 
 func TestClaudeLatestFollowsTheDoctorChannel(t *testing.T) {
@@ -372,7 +373,7 @@ func TestClaudeCommandsCarryTheTranscriptRetention(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.mu.Lock()
-	r.retention = claude.UserHomeRetention(90)
+	r.retention = claude.HomeRetention(providertest.Home(), 90)
 	r.mu.Unlock()
 	r.hosts.text(CodexNPMLatestURL, http.StatusOK, `{"version":"0.169.0"}`)
 	r.check()

@@ -5,14 +5,18 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/settings"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -361,5 +365,80 @@ func TestReorderProviderAccountsNudgesTheListing(t *testing.T) {
 	}
 	if len(sink.events) != 0 {
 		t.Fatalf("a refused reorder emitted %v", sink.events)
+	}
+}
+
+// A dedicated account's sign-in runs both of its launches, the sign-in and
+// the probe of its login, under the rule of that account's sessions: the
+// pin stays, and no inherited or configured login variable reaches them. A
+// pool sign-in's launches keep both, as before. Serial: it sets the process
+// environment.
+func TestASignInLaunchesUnderItsAccountsRule(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "inherited-key")
+	manager, _, credentials, _ := signInManager(t)
+	manager.deps.CurrentSettings = func() settings.Settings {
+		return settings.Settings{ClaudeCustomEnv: []settings.ProviderEnvVar{{Name: "ANTHROPIC_BASE_URL", Value: "https://custom.test"}}}
+	}
+	identity := writeClaudeIdentityProbe(t, staleProbeEmail)
+	dir := t.TempDir()
+	dumping := func(name, then string) string {
+		return mockexec.Write(t, filepath.Join(dir, name+".sh"),
+			"#!/bin/bash\nenv > "+stringsx.ShellQuote(filepath.Join(dir, name+".env"))+"\n"+then+"\n")
+	}
+	childEnv := func(name string) map[string]string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name+".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := map[string]string{}
+		for _, line := range strings.Split(string(data), "\n") {
+			if key, value, ok := strings.Cut(line, "="); ok {
+				values[key] = value
+			}
+		}
+		return values
+	}
+	for _, tc := range []struct {
+		name      string
+		dedicated *dedicatedLogin
+	}{{"pool", nil}, {"dedicated", &dedicatedLogin{label: "Work"}}} {
+		home, err := credentials.NewEphemeralHome(string(provider.Claude))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = home.Cleanup() })
+		attempt := &loginAttempt{provider: string(provider.Claude), home: home, dedicated: tc.dedicated}
+
+		attempt.binary = dumping(tc.name+"-login", "exit 0")
+		run := &loginRun{provider: string(provider.Claude), attempt: attempt}
+		if _, _, err := manager.openClaudeLoginFlow(t.Context(), run, LoginMethodRemote, ""); err == nil {
+			t.Fatalf("%s: a sign-in against a CLI that exits opened a flow", tc.name)
+		}
+		if run.claude != nil {
+			_ = run.claude.Close()
+		}
+		attempt.binary = dumping(tc.name+"-probe", "exec "+stringsx.ShellQuote(identity)+` "$@"`)
+		if _, err := manager.probeProviderAccountAtHome(t.Context(), attempt); err != nil {
+			t.Fatalf("%s: probe: %v", tc.name, err)
+		}
+
+		for _, launch := range []string{"login", "probe"} {
+			env := childEnv(tc.name + "-" + launch)
+			if got := env["CLAUDE_CONFIG_DIR"]; got != home.Path {
+				t.Errorf("%s %s: CLAUDE_CONFIG_DIR = %q, want the pin %q", tc.name, launch, got, home.Path)
+			}
+			key, keyed := env["ANTHROPIC_API_KEY"]
+			url, routed := env["ANTHROPIC_BASE_URL"]
+			if tc.dedicated != nil {
+				if keyed || routed {
+					t.Errorf("%s %s: got ANTHROPIC_API_KEY=%q, ANTHROPIC_BASE_URL=%q; want both withheld", tc.name, launch, key, url)
+				}
+				continue
+			}
+			if key != "inherited-key" || url != "https://custom.test" {
+				t.Errorf("%s %s: got ANTHROPIC_API_KEY=%q, ANTHROPIC_BASE_URL=%q; want the inherited key and the custom endpoint", tc.name, launch, key, url)
+			}
+		}
 	}
 }

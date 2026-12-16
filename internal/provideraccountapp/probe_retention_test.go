@@ -6,6 +6,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // A probe held open for a token rotation outlives the delay before the CLI's
@@ -15,9 +16,9 @@ func TestClaudeProbeConfigCarriesCleanupPeriodDays(t *testing.T) {
 	// The period is resolved for the directory the probe runs in.
 	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper(), ClaudeRetention: func(workDir string) claude.Retention {
 		if workDir != providerProbeWorkDir() {
-			return claude.UserHomeRetention(0)
+			return claude.HomeRetention(providertest.Home(), 0)
 		}
-		return claude.UserHomeRetention(90)
+		return claude.HomeRetention(providertest.Home(), 90)
 	}})
 	for name, got := range map[string]int{
 		"canonical home": manager.claudeProbeConfig("claude").Retention.CleanupPeriodDays(),
@@ -39,7 +40,7 @@ func TestClaudeProbeConfigCarriesCleanupPeriodDays(t *testing.T) {
 func TestAProbeOfAHomeNamesItsConfigurationDirectory(t *testing.T) {
 	t.Parallel()
 	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper(), ClaudeRetention: func(string) claude.Retention {
-		return claude.UserHomeRetention(0)
+		return claude.HomeRetention(providertest.Home(), 0)
 	}})
 	dir := t.TempDir()
 	childEnv := func(cfg claude.ProbeConfig) map[provider.ReservedEnv]string {

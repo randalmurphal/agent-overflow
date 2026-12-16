@@ -183,4 +183,50 @@ func TestOnlyAClaudeConfigHomeNamesItsDirectory(t *testing.T) {
 	if _, named, err := (Home{}).ClaudeLaunchConfigDir(); !errors.Is(err, ErrNoHome) || named {
 		t.Errorf("zero home = %v, %v; want ErrNoHome", named, err)
 	}
+	signIn, err := ClaudeSignInHome("/tmp/./sign-in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, named, err := signIn.ClaudeLaunchConfigDir(); err != nil || !named || dir != "/tmp/sign-in" {
+		t.Errorf("sign-in home names %q, %v, %v; want its directory", dir, named, err)
+	}
+	if _, err := ClaudeSignInHome("relative"); err == nil {
+		t.Error("a sign-in home took a relative directory")
+	}
+}
+
+// Only a dedicated account's home is Dedicated, for Claude and Codex: a
+// sign-in names its directory but keeps the configured environment, as the
+// canonical home does.
+func TestOnlyADedicatedAccountHomeIsDedicated(t *testing.T) {
+	t.Parallel()
+	canonical, err := CanonicalHome("/home/someone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeHome, err := DedicatedHome(Claude, "/home/someone/.claude/agent-overflow-homes/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexHome, err := DedicatedHome(Codex, "/home/someone/.codex/agent-overflow-homes/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn, err := ClaudeSignInHome("/tmp/sign-in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		home Home
+		want bool
+	}{
+		"canonical":        {canonical, false},
+		"sign-in":          {signIn, false},
+		"dedicated claude": {claudeHome, true},
+		"dedicated codex":  {codexHome, true},
+	} {
+		if got := tc.home.Dedicated(); got != tc.want {
+			t.Errorf("%s home Dedicated = %v, want %v", name, got, tc.want)
+		}
+	}
 }

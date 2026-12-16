@@ -197,7 +197,7 @@ func TestProviderCredentialChainPositionReadsOnlyClaudeOAuth(t *testing.T) {
 // a sign-in's home is.
 func claudeHomeAt(t *testing.T, dir string) provider.Home {
 	t.Helper()
-	home, err := provider.DedicatedHome(provider.Claude, dir)
+	home, err := provider.ClaudeSignInHome(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

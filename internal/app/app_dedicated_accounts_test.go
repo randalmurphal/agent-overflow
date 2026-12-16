@@ -1135,6 +1135,99 @@ func TestAClaudeSessionHoldsItsAccountUntilItsProcessExits(t *testing.T) {
 	}
 }
 
+// A bound Claude thread's session starts with CLAUDE_CONFIG_DIR naming its
+// account's home and with no other login variable in its environment,
+// inherited or custom; the model choice stays. A pool thread's session gets
+// all of them and no CLAUDE_CONFIG_DIR. Serial: it sets the process
+// environment.
+func TestABoundClaudeSessionWithholdsOtherLoginsFromItsEnvironment(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "inherited-key")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "inherited-token")
+	rig := newDedicatedRig(t)
+	app := rig.app
+	app.dedicatedAccountsOn = true
+	dumps := t.TempDir()
+	mock := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "env-claude.sh"), fmt.Sprintf(`#!/bin/bash
+env > %[1]s/"$CLAUDE_CODE_TASK_LIST_ID"
+exec %[2]s "$@"
+`, stringsx.ShellQuote(dumps), stringsx.ShellQuote(mock)))
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"ANTHROPIC_BASE_URL": "https://custom.test", "ANTHROPIC_MODEL": "custom-model"} {
+		if _, err := app.SetProviderCustomEnvVar(t.Context(), "claude", name, value, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	childEnv := func(id string, bind bool) map[string]string {
+		t.Helper()
+		thread := testThread(id)
+		thread.Provider = "claude"
+		thread.WorkspacePath = t.TempDir()
+		if err := app.store.CreateThread(thread); err != nil {
+			t.Fatal(err)
+		}
+		if bind {
+			if err := app.bindThreadAccount(t.Context(), id, rig.claudeID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := app.startSessionTakingLock(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		var dump []byte
+		waitfor.Until(t, "the child to write its environment", func() bool {
+			var err error
+			dump, err = os.ReadFile(filepath.Join(dumps, id))
+			return err == nil && len(dump) > 0
+		})
+		values := map[string]string{}
+		for _, line := range strings.Split(string(dump), "\n") {
+			if name, value, ok := strings.Cut(line, "="); ok {
+				values[name] = value
+			}
+		}
+		return values
+	}
+
+	home, err := rig.credentials.DedicatedHome("claude", rig.claudeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeDir, err := home.ClaudeConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := childEnv("bound", true)
+	if got := bound["CLAUDE_CONFIG_DIR"]; got != homeDir {
+		t.Errorf("bound CLAUDE_CONFIG_DIR = %q, want %q", got, homeDir)
+	}
+	for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
+		if got, ok := bound[name]; ok {
+			t.Errorf("bound session got %s=%q, want it withheld", name, got)
+		}
+	}
+	if got := bound["ANTHROPIC_MODEL"]; got != "custom-model" {
+		t.Errorf("bound ANTHROPIC_MODEL = %q, want the custom model", got)
+	}
+
+	pooled := childEnv("pooled", false)
+	if got, ok := pooled["CLAUDE_CONFIG_DIR"]; ok {
+		t.Errorf("pool session got CLAUDE_CONFIG_DIR=%q, want it unset", got)
+	}
+	for name, want := range map[string]string{
+		"ANTHROPIC_API_KEY":       "inherited-key",
+		"CLAUDE_CODE_OAUTH_TOKEN": "inherited-token",
+		"ANTHROPIC_BASE_URL":      "https://custom.test",
+		"ANTHROPIC_MODEL":         "custom-model",
+	} {
+		if got := pooled[name]; got != want {
+			t.Errorf("pool session %s = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // A bound Claude thread whose start fails holds nothing: a removal right
 // after it finishes.
 func TestAFailedClaudeStartHoldsNoAccount(t *testing.T) {

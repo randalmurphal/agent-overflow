@@ -72,7 +72,7 @@ var dedicatedHomeOwners = []string{"internal/provideraccountapp/", "internal/pro
 
 // providerHomeConstructors are the functions of internal/provider that build
 // a home.
-var providerHomeConstructors = map[string]bool{"CanonicalHome": true, "NewUserHome": true, "DedicatedHome": true}
+var providerHomeConstructors = map[string]bool{"CanonicalHome": true, "NewUserHome": true, "DedicatedHome": true, "ClaudeSignInHome": true}
 
 // providerDirNames are the names a provider path is built from beneath a
 // home. A dedicated home has no `.claude` or `.codex` beneath it, so a path
@@ -130,13 +130,11 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/provider/home.go", "UserHome.DedicatedHomeOf", homeKindNewHome}:   {1, "a dedicated account's home inside its provider's main home"},
 	{"internal/provideraccounts/dedicated.go", "Credentials.dedicatedUserHome", homeKindNewHome}: {1, "the one place a dedicated account's home is resolved, " +
 		"under the user's home the account credentials run against"},
-	{"internal/provider/claude/login.go", "StartLogin", homeKindNewHome}: {1, "a sign-in runs in the temporary home its caller made for it, " +
-		"never a thread's"},
-	{"internal/provideraccountapp/accounts.go", "Manager.probeProviderAccountAtHome", homeKindNewHome}: {1, "the probe of a sign-in's temporary home, " +
-		"never a thread's"},
+	{"internal/provideraccountapp/login.go", "loginAttempt.claudeHome", homeKindNewHome}: {2, "a sign-in's temporary home, for the sign-in " +
+		"and the probe of its login, under a dedicated account's rule or the pool's; never a thread's"},
 
 	{"internal/provider/home.go", "UserHome.Home", homeKindDirLiteral}:                              {3, "the canonical layout: every provider's main home under the user's home"},
-	{"internal/provider/home.go", "DedicatedHome", homeKindDirLiteral}:                              {1, "Claude's .claude.json inside a dedicated configuration directory"},
+	{"internal/provider/home.go", "claudeConfigDirHome", homeKindDirLiteral}:                        {1, "Claude's .claude.json inside a configuration directory a launch names"},
 	{"internal/provider/home.go", "Home.CredentialFile", homeKindDirLiteral}:                        {1, "Claude's credential file inside the home's configuration directory"},
 	{"internal/app/app_provider_home.go", "agyAppDataDirIn", homeKindDirLiteral}:                    {1, "Antigravity is single-account and has only the canonical location under the user's home"},
 	{"internal/agyconfig/store.go", "PathForHome", homeKindDirLiteral}:                              {1, "Antigravity's MCP config under the user's home; Antigravity has no other home"},

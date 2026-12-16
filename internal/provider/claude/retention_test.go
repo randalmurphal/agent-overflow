@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // writeUserSettings writes content as the user-level settings file of a new
@@ -228,14 +229,14 @@ func TestBuildArgsCarriesCleanupPeriodDaysInTheSettingsBlock(t *testing.T) {
 }
 
 func TestProbeArgsCarryCleanupPeriodDays(t *testing.T) {
-	line, err := probeCommandLine(ProbeConfig{Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(90)})
+	line, err := probeCommandLine(ProbeConfig{Reaper: procutiltest.Reaper(), Retention: HomeRetention(providertest.Home(), 90)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if args := line.Args(); !slices.Contains(args, `{"cleanupPeriodDays":90}`) || !slices.Contains(args, "--settings") {
 		t.Fatalf("probe args carry no retention: %v", args)
 	}
-	line, err = probeCommandLine(ProbeConfig{Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0)})
+	line, err = probeCommandLine(ProbeConfig{Reaper: procutiltest.Reaper(), Retention: HomeRetention(providertest.Home(), 0)})
 	if err != nil {
 		t.Fatal(err)
 	}

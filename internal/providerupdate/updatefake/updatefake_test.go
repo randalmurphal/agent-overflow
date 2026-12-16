@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/providerupdate"
 	"agent-overflow/internal/providerupdate/updatefake"
 )
@@ -44,7 +45,7 @@ func newService(t *testing.T, feed *updatefake.Feed, codex providerupdate.Binary
 		Installed:          func(string) string { return updatefake.Baseline },
 		Env:                func(string) map[string]string { return nil },
 		WorkDir:            func() (string, error) { return "/home/mock", nil },
-		ClaudeRetention:    func(string) claude.Retention { return claude.UserHomeRetention(0) },
+		ClaudeRetention:    func(string) claude.Retention { return claude.HomeRetention(providertest.Home(), 0) },
 		ClaudeLoginExpired: func() (bool, error) { return false, nil },
 		Runner: func(_ context.Context, command providerupdate.Command) (providerupdate.Output, error) {
 			if slices.Equal(command.Args, []string{"doctor"}) {

@@ -213,7 +213,7 @@ func countEnv(env []string, key string) (int, string) {
 
 // tuiEnv is the environment buildEnv gives a TUI child for cfg.
 func tuiEnv(cfg Config) []string {
-	line, err := claude.NewCommandLine(claude.UserHomeRetention(0), "")
+	line, err := claude.NewCommandLine(claude.HomeRetention(providertest.Home(), 0), "")
 	if err != nil {
 		panic(err)
 	}

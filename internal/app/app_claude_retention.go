@@ -64,23 +64,27 @@ func claudeTranscriptRetention(home provider.Home, retention settings.RetentionS
 }
 
 // claudeCleanup is the answer a Claude session in home gives the transcript
-// sweep, for a process started now in workDir.
+// sweep, for a process started now in workDir. The session runs in its
+// Config.Home (claude.Cleanup.In): a dedicated home's launch names its
+// directory and withholds every other login, the canonical home's names
+// nothing.
 func (a *App) claudeCleanup(home provider.Home, workDir string) claude.Cleanup {
 	return claude.CleanupDays(a.claudeCleanupPeriodDays(home, workDir))
 }
 
 // claudeRetentionUnder is the answer to the transcript sweep of launches
-// that are not a session, under the main provider home of the user's home resolve
-// returns at each launch. A launch whose home does not resolve carries no
-// cleanup override.
+// that are not a session, in the main provider home of the user's home
+// resolve returns at each launch. A launch whose home does not resolve is
+// given no home, which its command line refuses (provider.ErrNoHome).
 func (a *App) claudeRetentionUnder(resolve func() (provider.UserHome, error)) func(workDir string) claude.Retention {
 	return func(workDir string) claude.Retention {
 		home, err := resolve()
 		if err != nil {
 			a.noteClaudeRetentionProblem(workDir, err.Error())
-			return claude.UserHomeRetention(0)
+			return claude.HomeRetention(provider.Home{}, 0)
 		}
-		return claude.UserHomeRetention(a.claudeCleanupPeriodDays(home.Home(), workDir))
+		main := home.Home()
+		return claude.HomeRetention(main, a.claudeCleanupPeriodDays(main, workDir))
 	}
 }
 

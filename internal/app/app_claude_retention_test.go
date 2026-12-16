@@ -477,6 +477,10 @@ func TestClaudeRetentionRefusesNoHome(t *testing.T) {
 	if got := app.claudeCleanup(provider.Home{}, workDir); got != claude.CleanupDays(0) {
 		t.Fatalf("claudeCleanup with no home = %+v, want no cleanup override", got)
 	}
+	unresolved := app.claudeRetentionUnder(func() (provider.UserHome, error) { return provider.UserHome{}, errors.New("no home directory") })
+	if _, err := claude.NewCommandLine(unresolved(t.TempDir()), ""); !errors.Is(err, provider.ErrNoHome) {
+		t.Fatalf("a launch whose home did not resolve = %v, want ErrNoHome", err)
+	}
 	app.claudeRetentionLogMu.Lock()
 	logged := app.claudeRetentionLogged[claudeRetentionLogKey(workDir)]
 	app.claudeRetentionLogMu.Unlock()
