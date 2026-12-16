@@ -456,6 +456,10 @@ func TestAJoinKeepsTheOpeningWithItsBlock(t *testing.T) {
 	if joined.HandOffBlock != "block" || joined.OpensSession != 4 {
 		t.Fatalf("the joined meta = %+v; want the first member's block and the session it opens", joined)
 	}
+	later := JoinMetas([]Meta{{SendID: "a"}, {SendID: "b", HandOffBlock: "block", OpensSession: 4}, {SendID: "c", HandOffBlock: "other"}})
+	if later.HandOffBlock != "block" || later.OpensSession != 4 {
+		t.Fatalf("the joined meta = %+v; want the block a later member carried and the session it opens", later)
+	}
 	field, _ := reflect.TypeOf(Meta{}).FieldByName("OpensSession")
 	if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != store.MetaKeyOpensSession {
 		t.Fatalf("Meta.OpensSession is written as %q; the store reads %q", name, store.MetaKeyOpensSession)

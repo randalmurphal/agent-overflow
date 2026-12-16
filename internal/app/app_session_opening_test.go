@@ -545,3 +545,36 @@ func TestASwitchAfterATakenOpeningCarriesNoneOfItsFacts(t *testing.T) {
 		t.Fatalf("the second switch's facts %+v; want none of the first's, whose opening was taken", facts)
 	}
 }
+
+// A tail fork whose native capture finds no transcript leaf starts a
+// fresh Claude session. That session has not taken the opening, even when
+// the source recorded it taken before the fork's rows were written: the
+// fork's first message carries the block.
+func TestATailForkThatStartsFreshHasNotTakenTheOpening(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	gate := filepath.Join(t.TempDir(), "release")
+	t.Cleanup(func() {
+		if err := os.WriteFile(gate, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	f.claudeScript(t, []string{mockClaudeInitLine, testutil.MockReplayUserMessage(), testutil.MockWaitForFile(gate), mockClaudeResultLine})
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	f.sendNoWait(t, "opens")
+	waitfor.Until(t, "the opening to be taken", func() bool { return openingTaken(t, f.app, f.caller.ID) })
+	fork, err := f.app.ForkThread(context.Background(), f.caller.ID, nil)
+	if err != nil {
+		t.Fatalf("tail fork: %v", err)
+	}
+	if fork.SessionRef != "" || fork.PendingForkRef != "" {
+		t.Fatalf("the tail fork resumes (%q, %q); want a fresh session", fork.SessionRef, fork.PendingForkRef)
+	}
+	if openingTaken(t, f.app, fork.ID) {
+		t.Fatal("a fork that starts a fresh session has the opening taken")
+	}
+	if !openingTaken(t, f.app, f.caller.ID) {
+		t.Fatal("the fork cleared its source's opening")
+	}
+}

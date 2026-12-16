@@ -3,6 +3,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -224,5 +226,75 @@ func TestAFoldTakesTheOpeningInTheJoinedRowsTurn(t *testing.T) {
 	mustPointerFork(t, s, "moved", "moved-fork", throughTurn(8))
 	if got := openingTurn(t, s, "moved-fork"); got != -1 {
 		t.Fatalf("a fork through the folded message's old turn has the opening taken in turn %d", got)
+	}
+}
+
+// A fold whose row carries no opening, on a thread that never switched,
+// runs no statement for the opening; a fold whose row carries it runs one.
+func TestAFoldWithoutAnOpeningRunsNoStatementForIt(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	statements := func() uint64 {
+		stats := s.PoolStats()
+		return stats.Reader.StatementHits + stats.Reader.StatementMisses + stats.Writer.StatementHits + stats.Writer.StatementMisses
+	}
+	fold := func(threadID, survivor, folded, meta string) uint64 {
+		t.Helper()
+		before := statements()
+		if _, err := s.FoldUserTextRows(threadID, survivor, []string{folded}, nil, "joined", meta, 2); err != nil {
+			t.Fatalf("fold %s: %v", threadID, err)
+		}
+		return statements() - before
+	}
+	mustCreateThread(t, s, "plain")
+	appendTurns(t, s, "plain", 0, 2)
+	plain := fold("plain", "plain-1-0", "plain-0-0", `{"sendId":"s"}`)
+	twoClosedSessions(t, s, "marked")
+	appendTurns(t, s, "marked", 8, 10)
+	marked := fold("marked", "marked-9-0", "marked-8-0", `{"sendId":"s","opensSession":7}`)
+	if marked != plain+1 {
+		t.Fatalf("a fold ran %d statements without an opening and %d with one; want exactly one more with it", plain, marked)
+	}
+}
+
+// A fork whose provider session starts fresh keeps no opening of its live
+// session's switch, whatever its cut keeps; an earlier session's opening
+// is history and stays.
+func TestAFreshForkKeepsOnlyEarlierSessionsOpenings(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	openingTaken(t, s, "S")
+	if recorded, err := s.MarkSessionOpeningTaken("S", 4, 5); err != nil || !recorded {
+		t.Fatalf("take the earlier session's opening: %v, %v", recorded, err)
+	}
+	through := 9
+	fork := makeThread("F", "claude")
+	fork.ForkedFromThreadID = "S"
+	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, "S"), ForkCut{ThroughTurn: &through, FreshSession: true}, testInterruptedSummary, 999); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.db.Query(`SELECT end_turn, opening_turn FROM thread_sessions WHERE thread_id = 'F' ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeT(t, rows, "rows")
+	var got []string
+	for rows.Next() {
+		var end int
+		var opening *int
+		if err := rows.Scan(&end, &opening); err != nil {
+			t.Fatal(err)
+		}
+		if opening == nil {
+			got = append(got, fmt.Sprintf("%d:-", end))
+		} else {
+			got = append(got, fmt.Sprintf("%d:%d", end, *opening))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"4:5", "7:-"}; !slices.Equal(got, want) {
+		t.Fatalf("the fresh fork's sessions (end:opening) = %v, want %v", got, want)
 	}
 }
