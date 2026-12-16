@@ -115,7 +115,7 @@ func (a *App) mcpDeps() mcpapp.Deps {
 		AgyCanonicalHome: func(ctx context.Context) (agy.Home, error) {
 			return a.ensureProviderAccountManager().AgyCanonicalHome(ctx)
 		},
-		ClaudeRetention:      a.claudeRetention,
+		ClaudeCleanup:        a.claudeCleanup,
 		ReadClaudeCredential: a.readClaudeMCPCredential,
 		MainHome:             a.canonicalHome,
 		Emit:                 a.emit,

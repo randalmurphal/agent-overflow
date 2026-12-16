@@ -66,9 +66,9 @@ type Deps struct {
 	// AgyCanonicalHome decides the home and login store of a canonical agy
 	// process, as it starts (agy.HomeSource).
 	AgyCanonicalHome func(ctx context.Context) (agy.Home, error)
-	// ClaudeRetention is a Claude sign-in process's answer to the
-	// transcript sweep (claude.Config.Retention).
-	ClaudeRetention      func(home provider.Home, workDir string) claude.Retention
+	// ClaudeCleanup is a Claude sign-in process's answer to the
+	// transcript sweep (claude.Config.Cleanup).
+	ClaudeCleanup        func(home provider.Home, workDir string) claude.Cleanup
 	ReadClaudeCredential func() ([]byte, error)
 	Emit                 func(eventchan.Event)
 	EmitThreadError      func(threadID, message string)
@@ -188,13 +188,13 @@ func (a *Service) mainHome() (provider.UserHome, error) {
 	return home, nil
 }
 
-// claudeRetention is the zero Retention, which refuses the launch, when the
+// claudeCleanup is the zero Cleanup, which refuses the launch, when the
 // dependency is missing.
-func (a *Service) claudeRetention(home provider.Home, workDir string) claude.Retention {
-	if a == nil || a.deps.ClaudeRetention == nil {
-		return claude.Retention{}
+func (a *Service) claudeCleanup(home provider.Home, workDir string) claude.Cleanup {
+	if a == nil || a.deps.ClaudeCleanup == nil {
+		return claude.Cleanup{}
 	}
-	return a.deps.ClaudeRetention(home, workDir)
+	return a.deps.ClaudeCleanup(home, workDir)
 }
 
 func (a *Service) shutdownError() error {

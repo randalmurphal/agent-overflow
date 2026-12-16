@@ -368,10 +368,10 @@ func TestThreadToolsSwitchReachesLiveSessions(t *testing.T) {
 			capture := t.TempDir()
 			if name == string(provider.Claude) {
 				sess, err := claude.NewSession(ctx, thread.ID, claude.Config{
-					Home:      providertest.Home(),
-					Reaper:    procutiltest.Reaper(),
-					Retention: claude.UserHomeRetention(0),
-					Binary:    writeClaudeMcpToggleCaptureBinary(t, capture), WorkDir: thread.WorkspacePath,
+					Home:    providertest.Home(),
+					Reaper:  procutiltest.Reaper(),
+					Cleanup: claude.CleanupDays(0),
+					Binary:  writeClaudeMcpToggleCaptureBinary(t, capture), WorkDir: thread.WorkspacePath,
 				}, func(provider.ProviderEvent) {})
 				if err != nil {
 					t.Fatal(err)

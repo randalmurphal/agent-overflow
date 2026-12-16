@@ -444,7 +444,7 @@ func TestAFailedInterruptKeepsNoStop(t *testing.T) {
 func (q *queuedRequests) liveTarget(t *testing.T) {
 	t.Helper()
 	sess, err := claude.NewSession(context.Background(), q.target.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")), WorkDir: t.TempDir()},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")), WorkDir: t.TempDir()},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)

@@ -213,7 +213,7 @@ func (a *Service) claudeWorkspaceAuthConfig(home provider.Home, workspacePath st
 		WorkDir:     workspacePath,
 		Env:         a.sessionProcessEnv(string(provider.Claude)),
 		EventLogger: a.logger,
-		Retention:   a.claudeRetention(home, workspacePath),
+		Cleanup:     a.claudeCleanup(home, workspacePath),
 		Reaper:      a.deps.Reaper,
 	}
 }

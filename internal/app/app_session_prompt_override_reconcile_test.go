@@ -199,7 +199,7 @@ func registerLiveClaudeCaptureSession(t *testing.T, app *App, threadID, workspac
 	var once sync.Once
 	cfg := claude.ConfigFromOptions(launch)
 	cfg.Reaper = procutiltest.Reaper()
-	cfg.Retention = claude.UserHomeRetention(0)
+	cfg.Cleanup = claude.CleanupDays(0)
 	cfg.Binary = binary
 	cfg.WorkDir = workspace
 	cfg.SystemPromptDir = t.TempDir()

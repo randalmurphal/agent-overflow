@@ -50,7 +50,7 @@ func startLoadedObserving(t *testing.T, userTokens string, initOnPrompt bool, on
 	t.Helper()
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:   providertest.Home(),
-		Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Resume: outcomeSession,
+		Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(0), Resume: outcomeSession,
 		Binary: mockexec.Write(t, t.TempDir()+"/mock-claude", acceptingCLI(userTokens, initOnPrompt)),
 	}, onEvent)
 	if err != nil {
@@ -120,7 +120,7 @@ func TestAwaitStartRefusesAPromptStillBeingWritten(t *testing.T) {
 	// prompt larger than the pipe's buffer stays in its write.
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:   providertest.Home(),
-		Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Resume: outcomeSession,
+		Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(0), Resume: outcomeSession,
 		Binary: mockexec.Write(t, t.TempDir()+"/mock-claude", `#!/bin/sh
 IFS= read -r line
 reqid=$(printf '%s\n' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')

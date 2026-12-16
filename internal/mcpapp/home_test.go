@@ -42,11 +42,11 @@ func TestClaudeWorkspaceAuthCarriesTheMainHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := New(Deps{
-		Context:         t.Context,
-		Reaper:          procutiltest.Reaper(),
-		MainHome:        func() (provider.UserHome, error) { return home, nil },
-		ProviderBinary:  func(string) string { return filepath.Join(t.TempDir(), "must-not-spawn") },
-		ClaudeRetention: func(provider.Home, string) claude.Retention { return claude.UserHomeRetention(0) },
+		Context:        t.Context,
+		Reaper:         procutiltest.Reaper(),
+		MainHome:       func() (provider.UserHome, error) { return home, nil },
+		ProviderBinary: func(string) string { return filepath.Join(t.TempDir(), "must-not-spawn") },
+		ClaudeCleanup:  func(provider.Home, string) claude.Cleanup { return claude.CleanupDays(0) },
 	})
 	_, err = service.startWorkspaceMCPAuth(t.Context(), string(provider.Claude), t.TempDir(), "server")
 	if !errors.Is(err, fs.ErrNotExist) {

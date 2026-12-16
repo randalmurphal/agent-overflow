@@ -202,10 +202,10 @@ type Config struct {
 	// the CLI runs on Linux — including the WSL backend — because the
 	// implementation reads /proc/self/cgroup.
 	ToolMemoryLimit string
-	// Retention is the session's answer to the transcript sweep, carried in
-	// its `--settings` block (retention.go). The zero value refuses the
-	// spawn.
-	Retention Retention
+	// Cleanup is the session's answer to the transcript sweep, carried in
+	// its `--settings` block for a launch in Home (retention.go). The zero
+	// value refuses the spawn.
+	Cleanup Cleanup
 	// Thinking is the extended-thinking axis: leave it to the CLI, turn it
 	// off, or pin a fixed token budget, plus whether thinking text reaches
 	// the wire.
@@ -516,13 +516,13 @@ func RemoveMCPConfigFile(path string) {
 	}
 }
 
-// sessionCommandLine is the session's command line: its `--settings` block
-// with cfg.Retention's period, then sessionArgs. systemPromptPath,
+// sessionCommandLine is the session's command line in cfg.Home: its
+// `--settings` block with cfg.Cleanup's period, then sessionArgs. systemPromptPath,
 // appendSystemPromptPath, and mcpConfigPath are the 0600 files materialized
 // before spawn so prompts and MCP capability tokens never travel in argv.
 func sessionCommandLine(cfg Config, systemPromptPath, appendSystemPromptPath, mcpConfigPath string) (CommandLine, error) {
 	settings, _ := inlineSettingsForCLI(cfg)
-	return NewCommandLine(cfg.Retention, settings, sessionArgs(cfg, systemPromptPath, appendSystemPromptPath, mcpConfigPath)...)
+	return NewCommandLine(cfg.Cleanup.In(cfg.Home), settings, sessionArgs(cfg, systemPromptPath, appendSystemPromptPath, mcpConfigPath)...)
 }
 
 // sessionArgs constructs the session's CLI flags from Config, apart from

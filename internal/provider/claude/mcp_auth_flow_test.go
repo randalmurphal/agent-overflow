@@ -70,7 +70,7 @@ done
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	flow, result, err := StartMCPAuth(ctx, MCPAuthConfig{
-		Config:         Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: dir, Retention: UserHomeRetention(0)},
+		Config:         Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: dir, Cleanup: CleanupDays(0)},
 		ReadCredential: func() ([]byte, error) { return nil, fs.ErrNotExist },
 		RequestTimeout: 5 * time.Second,
 	}, "srv")

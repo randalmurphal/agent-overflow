@@ -189,12 +189,12 @@ func newClaudeTUIInterruptThread(t *testing.T, closed bool) (*App, store.Thread)
 	binary := filepath.Join(dir, "mock-claude-tui")
 	mockexec.Write(t, binary, "#!/bin/sh\nwhile IFS= read -r _; do :; done\n")
 	sess, err := claudetui.NewSession(context.Background(), thread.ID, claudetui.Config{
-		Home:      providertest.Home(),
-		Reaper:    procutiltest.Reaper(),
-		Retention: claude.UserHomeRetention(0),
-		Binary:    binary,
-		WorkDir:   dir,
-		Env:       provider.EnvInput{Custom: map[string]string{"HOME": dir}},
+		Home:    providertest.Home(),
+		Reaper:  procutiltest.Reaper(),
+		Cleanup: claude.CleanupDays(0),
+		Binary:  binary,
+		WorkDir: dir,
+		Env:     provider.EnvInput{Custom: map[string]string{"HOME": dir}},
 	}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("claudetui.NewSession: %v", err)

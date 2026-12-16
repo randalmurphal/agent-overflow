@@ -25,9 +25,10 @@ import (
 // therefore the home's effective retention, so every process Agent Overflow
 // starts from the Claude binary gives an answer, a Retention, and its
 // command line is built by NewCommandLine, which refuses a launch without
-// one. UserHomeRetention carries the period: a session and an MCP sign-in,
-// an account probe, the interactive TUI, a text-generation run, and the
-// update check's `claude doctor` and the `claude update` run, which carry it
+// one. A session, an MCP sign-in and the interactive TUI carry the period
+// in their Config.Home (Cleanup.In, which is HomeRetention). UserHomeRetention
+// carries it for an account probe, a text-generation run, and the update
+// check's `claude doctor` and the `claude update` run, which carry it
 // although a run without credentials was seen to exit before the sweep
 // (claude-wire.md, "Transcript cleanup"). `--no-session-persistence` does
 // not stop the sweep. NoSweepRetention is for `claude mcp list`, which never

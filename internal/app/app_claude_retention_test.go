@@ -284,7 +284,7 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("claudeTUISessionConfig: %v", err)
 		}
-		return cfg.Retention.CleanupPeriodDays()
+		return cfg.Cleanup.In(cfg.Home).CleanupPeriodDays()
 	}
 	// A launch that was never given the resolver answers 0, which fails
 	// below with that launch's name.
@@ -303,7 +303,7 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 	if textgenPreferred.Provider != string(provider.Claude) {
 		t.Fatalf("text generation chose %q, want claude", textgenPreferred.Provider)
 	}
-	mcpSignIn := app.mcpDeps().ClaudeRetention
+	mcpSignIn := app.mcpDeps().ClaudeCleanup
 
 	for name, launch := range map[string]func(workDir string) int{
 		"interactive TUI": tuiDays,
@@ -311,7 +311,7 @@ func TestEveryClaudeLaunchCarriesTheRetentionWindow(t *testing.T) {
 			if mcpSignIn == nil {
 				return 0
 			}
-			return mcpSignIn(testHome(t, app), workDir).CleanupPeriodDays()
+			return mcpSignIn(testHome(t, app), workDir).In(testHome(t, app)).CleanupPeriodDays()
 		},
 		"text generation": func(workDir string) int {
 			return resolve(textgenPreferred.ClaudeRetention, workDir)
@@ -474,8 +474,8 @@ func TestClaudeRetentionRefusesNoHome(t *testing.T) {
 		t.Fatalf("claudeTranscriptRetention with no home = %+v, want no settings path and the no-home error", state)
 	}
 	workDir := t.TempDir()
-	if got := app.claudeRetention(provider.Home{}, workDir); got != claude.UserHomeRetention(0) {
-		t.Fatalf("claudeRetention with no home = %+v, want no cleanup override", got)
+	if got := app.claudeCleanup(provider.Home{}, workDir); got != claude.CleanupDays(0) {
+		t.Fatalf("claudeCleanup with no home = %+v, want no cleanup override", got)
 	}
 	app.claudeRetentionLogMu.Lock()
 	logged := app.claudeRetentionLogged[claudeRetentionLogKey(workDir)]

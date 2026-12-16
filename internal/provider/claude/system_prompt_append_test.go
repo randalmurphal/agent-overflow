@@ -109,7 +109,7 @@ func TestNewSessionWritesAndRemovesBothPromptFiles(t *testing.T) {
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
-		Retention:          UserHomeRetention(0),
+		Cleanup:            CleanupDays(0),
 		Binary:             binary,
 		SystemPrompt:       "REPLACEMENT",
 		AppendSystemPrompt: "APPENDED GUIDE",
@@ -159,7 +159,7 @@ func TestNewSessionRemovesBothPromptFilesWhenTheSpawnFails(t *testing.T) {
 	_, err := NewSession(context.Background(), testThread, Config{
 		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
-		Retention:          UserHomeRetention(0),
+		Cleanup:            CleanupDays(0),
 		Binary:             t.TempDir() + "/does-not-exist",
 		SystemPrompt:       "REPLACEMENT",
 		AppendSystemPrompt: "APPENDED GUIDE",
@@ -186,7 +186,7 @@ func TestNewSessionWritesAndRemovesMCPConfigFile(t *testing.T) {
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
-		Retention:       UserHomeRetention(0),
+		Cleanup:         CleanupDays(0),
 		Binary:          binary,
 		MCPServers:      servers,
 		SystemPromptDir: dir,
@@ -228,7 +228,7 @@ func TestNewSessionWritesAndRemovesMCPConfigFile(t *testing.T) {
 	_, err = NewSession(context.Background(), testThread, Config{
 		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
-		Retention:       UserHomeRetention(0),
+		Cleanup:         CleanupDays(0),
 		Binary:          t.TempDir() + "/does-not-exist",
 		MCPServers:      servers,
 		SystemPromptDir: failDir,
@@ -256,7 +256,7 @@ func TestKilledSessionLeavesItsPromptFilesOnlyInTheSystemPromptDir(t *testing.T)
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
-		Retention:          UserHomeRetention(0),
+		Cleanup:            CleanupDays(0),
 		Binary:             binary,
 		SystemPrompt:       "REPLACEMENT",
 		AppendSystemPrompt: "APPENDED GUIDE",
@@ -311,7 +311,7 @@ func TestNewSessionPassesTheSnapshotOptOutToTheProcess(t *testing.T) {
 		s, err := NewSession(context.Background(), testThread, Config{
 			Home:                providertest.Home(),
 			Reaper:              procutiltest.Reaper(),
-			Retention:           UserHomeRetention(0),
+			Cleanup:             CleanupDays(0),
 			Binary:              writeArgvRecordingClaude(t, argvPath),
 			InstalledCLIVersion: tc.version,
 		}, func(provider.ProviderEvent) {})

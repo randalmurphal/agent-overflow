@@ -236,9 +236,6 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	if _, err := cfg.Home.ClaudeConfigDir(); err != nil {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
-	if cfg.Retention.home != retentionUnanswered {
-		cfg.Retention = HomeRetention(cfg.Home, cfg.Retention.CleanupPeriodDays())
-	}
 	binary := cfg.Binary
 	if binary == "" {
 		binary = "claude"

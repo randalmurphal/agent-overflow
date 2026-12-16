@@ -212,7 +212,7 @@ func TestCleanupPeriodOverrideOnlyLengthensTheUsersPeriod(t *testing.T) {
 // The session block carries the retention beside its other keys, in one
 // `--settings` flag.
 func TestBuildArgsCarriesCleanupPeriodDaysInTheSettingsBlock(t *testing.T) {
-	args := buildArgs(Config{Reaper: procutiltest.Reaper(), FastMode: true, Retention: UserHomeRetention(90)}, "", "")
+	args := buildArgs(Config{Reaper: procutiltest.Reaper(), FastMode: true, Cleanup: CleanupDays(90)}, "", "")
 	joined := strings.Join(args, " ")
 	if want := `--settings {"fastMode":true,"cleanupPeriodDays":90}`; !strings.Contains(joined, want) {
 		t.Fatalf("args missing %q: %v", want, args)
@@ -222,7 +222,7 @@ func TestBuildArgsCarriesCleanupPeriodDaysInTheSettingsBlock(t *testing.T) {
 	}
 
 	// A value the CLI's schema rejects is never rendered.
-	if joined := strings.Join(buildArgs(Config{Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(-3)}, "", ""), " "); strings.Contains(joined, "--settings") {
+	if joined := strings.Join(buildArgs(Config{Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(-3)}, "", ""), " "); strings.Contains(joined, "--settings") {
 		t.Fatalf("a negative period rendered a settings block: %s", joined)
 	}
 }

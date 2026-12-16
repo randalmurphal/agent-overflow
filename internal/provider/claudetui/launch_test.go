@@ -9,6 +9,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // hasArgPair reports whether args contains flag immediately followed by value.
@@ -397,9 +398,9 @@ func TestHookSettingsOmitAnEmptyCrossSessionPolicy(t *testing.T) {
 // The TUI sweeps the same config home a headless session does, so its
 // settings block carries the same transcript retention beside the hooks.
 func TestLaunchSettingsCarryCleanupPeriodDays(t *testing.T) {
-	block := func(retention claude.Retention) string {
+	block := func(cleanup claude.Cleanup) string {
 		t.Helper()
-		opts, err := buildLaunchOptions(Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe", Retention: retention},
+		opts, err := buildLaunchOptions(Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe", Cleanup: cleanup},
 			"", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 		if err != nil {
 			t.Fatalf("buildLaunchOptions: %v", err)
@@ -414,31 +415,34 @@ func TestLaunchSettingsCarryCleanupPeriodDays(t *testing.T) {
 		}
 		return ""
 	}
-	rendered := block(claude.UserHomeRetention(90))
+	rendered := block(claude.CleanupDays(90))
 	if !strings.Contains(rendered, `"cleanupPeriodDays":90`) {
 		t.Fatalf("retention missing from the settings block: %s", rendered)
 	}
 	if !strings.Contains(rendered, `"hooks"`) {
 		t.Fatalf("retention displaced the relay hooks: %s", rendered)
 	}
-	if rendered := block(claude.UserHomeRetention(0)); strings.Contains(rendered, "cleanupPeriodDays") {
+	if rendered := block(claude.CleanupDays(0)); strings.Contains(rendered, "cleanupPeriodDays") {
 		t.Fatalf("no period rendered a key: %s", rendered)
 	}
 }
 
 // A launch with no retention answer is refused.
 func TestBuildLaunchOptionsRefusesAnUnansweredRetention(t *testing.T) {
-	if _, err := buildLaunchOptions(Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"},
+	if _, err := buildLaunchOptions(Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"},
 		"", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok"); err == nil {
-		t.Fatal("buildLaunchOptions accepted a Config with no Retention")
+		t.Fatal("buildLaunchOptions accepted a Config with no Cleanup")
 	}
 }
 
-// withTestRetention answers for the user's home with no period when cfg, in
-// a test that does not exercise retention, gives no answer.
+// withTestRetention answers with no period in a test home when cfg, in a
+// test that does not exercise retention, gives no answer.
 func withTestRetention(cfg Config) Config {
-	if cfg.Retention == (claude.Retention{}) {
-		cfg.Retention = claude.UserHomeRetention(0)
+	if cfg.Cleanup == (claude.Cleanup{}) {
+		cfg.Cleanup = claude.CleanupDays(0)
+	}
+	if cfg.Home.IsZero() {
+		cfg.Home = providertest.Home()
 	}
 	return cfg
 }
@@ -502,7 +506,7 @@ func TestBuildEnvStatesTheCrossSessionGateWhenEnabled(t *testing.T) {
 // does: one binary, one attachments root, and a take-control session must
 // not be the surface that prompts for a file AO put there itself.
 func TestBuildLaunchOptionsEmitsAddDir(t *testing.T) {
-	opts, err := buildLaunchOptions(Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0),
+	opts, err := buildLaunchOptions(Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0),
 		Binary:         "claude",
 		WorkDir:        "/tmp/work",
 		AdditionalDirs: []string{"/var/attachments", "/var/other"},

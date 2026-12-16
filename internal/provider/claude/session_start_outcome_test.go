@@ -64,7 +64,7 @@ func startEchoSession(t *testing.T, cfg Config, onEvent func(provider.ProviderEv
 func startEchoSessionAnswering(t *testing.T, cfg Config, onEvent func(provider.ProviderEvent), contextUsage string) *Session {
 	t.Helper()
 	cfg.Reaper = procutiltest.Reaper()
-	cfg.Retention = UserHomeRetention(0)
+	cfg.Cleanup = CleanupDays(0)
 	cfg.Binary = mockexec.Write(t, t.TempDir()+"/mock-claude", echoCLI(contextUsage))
 	cfg.Home = providertest.Home()
 	s, err := NewSession(context.Background(), testThread, cfg, onEvent)
@@ -255,7 +255,7 @@ func TestAwaitStartReportsAProcessThatExitsBeforeInit(t *testing.T) {
 	binary := mockexec.Write(t, t.TempDir()+"/mock-claude", "#!/bin/sh\necho 'bad flag --x' >&2\nexit 3\n")
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:   providertest.Home(),
-		Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: binary, Resume: outcomeSession,
+		Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(0), Binary: binary, Resume: outcomeSession,
 	}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
@@ -353,7 +353,7 @@ func TestAwaitStartReadsContentOnlyBeforeTheFirstInput(t *testing.T) {
 		t.Helper()
 		s, err := NewSession(context.Background(), testThread, Config{
 			Home:   providertest.Home(),
-			Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Resume: outcomeSession,
+			Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(0), Resume: outcomeSession,
 			Binary: mockexec.Write(t, t.TempDir()+"/mock-claude", script),
 		}, func(provider.ProviderEvent) {})
 		if err != nil {
@@ -467,7 +467,7 @@ func TestAwaitStartReadsTheNotFoundFrameOfACLIThatExitsAfterIt(t *testing.T) {
 					"#!/bin/sh\necho 'No conversation found' >&2\nprintf '"+format+"' '"+frame+"'\nexit 1\n")
 				s, err := NewSession(context.Background(), testThread, Config{
 					Home:   providertest.Home(),
-					Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: binary, Resume: outcomeSession,
+					Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(0), Binary: binary, Resume: outcomeSession,
 				}, func(provider.ProviderEvent) {})
 				if err != nil {
 					t.Fatalf("NewSession: %v", err)

@@ -30,11 +30,11 @@ func TestNewSessionRefusesAConfigWithNoClaudeHome(t *testing.T) {
 		"a Codex home": {codexHome, provider.ErrNotInHome},
 	} {
 		_, err := NewSession(t.Context(), testThread, Config{
-			Home:      tc.home,
-			Binary:    filepath.Join(t.TempDir(), "must-not-spawn"),
-			WorkDir:   t.TempDir(),
-			Reaper:    procutiltest.Reaper(),
-			Retention: UserHomeRetention(0),
+			Home:    tc.home,
+			Binary:  filepath.Join(t.TempDir(), "must-not-spawn"),
+			WorkDir: t.TempDir(),
+			Reaper:  procutiltest.Reaper(),
+			Cleanup: CleanupDays(0),
 		}, func(provider.ProviderEvent) {})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: NewSession error = %v, want %v", name, err, tc.want)
@@ -64,12 +64,12 @@ func TestSessionChildInheritsHOME(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "sentinel"))
 			capture := filepath.Join(t.TempDir(), "child-home")
 			s, err := NewSession(t.Context(), testThread, Config{
-				Home:      filesHome,
-				Binary:    mockexec.Write(t, filepath.Join(t.TempDir(), "claude"), childHomeScript),
-				WorkDir:   t.TempDir(),
-				Reaper:    procutiltest.Reaper(),
-				Retention: UserHomeRetention(0),
-				Env:       provider.EnvInput{Custom: map[string]string{"CAPTURE_FILE": capture}},
+				Home:    filesHome,
+				Binary:  mockexec.Write(t, filepath.Join(t.TempDir(), "claude"), childHomeScript),
+				WorkDir: t.TempDir(),
+				Reaper:  procutiltest.Reaper(),
+				Cleanup: CleanupDays(0),
+				Env:     provider.EnvInput{Custom: map[string]string{"CAPTURE_FILE": capture}},
 			}, func(provider.ProviderEvent) {})
 			if err != nil {
 				t.Fatalf("NewSession: %v", err)
