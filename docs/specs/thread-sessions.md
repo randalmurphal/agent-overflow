@@ -38,14 +38,17 @@ read. A failure of any of them refuses the switch with nothing changed.
 
 Then the effects run in order: Codex's background terminals are cleaned
 while its session is live, the session ends and keeps the thread's queue,
-and one store transaction commits the closed session, its boundary row and
-the next session's settings (`store.StartNextSession`). The session ends
-before the commit, so no frame of it files into the next session's turns.
-A failed commit leaves the thread on its old session with no process, its
-requests unsettled; the queue goes on to that session, which its next send
-resumes. After the commit, the requests settle unanswered and background
-rows still marked running are marked ended; a failure there is reported in
-the thread, and the switch stands.
+and background rows still marked running are marked ended; a failure there
+is reported in the thread. Then, under the settle locks of the requests
+the session read, one store transaction commits the closed session, settles
+those requests that are still running, and writes the boundary row and the
+next session's settings (`store.StartNextSession`). The facts list as
+settled only the requests the transaction settled; one answered meanwhile
+is not listed. The session ends before the commit, so no frame of it files
+into the next session's turns. A failed commit, a failed settle included,
+leaves the thread on its old session with no process, its requests
+unsettled; the queue goes on to that session, which its next send resumes.
+After the commit, the callers of the settled requests are told.
 
 A switch never changes the thread's runtime mode: its commit does not write
 the column (`store.StartNextSession` refuses settings that name one), so a

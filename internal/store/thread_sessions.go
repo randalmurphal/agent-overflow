@@ -298,11 +298,25 @@ func checkLiveCutTx(tx *sql.Tx, live LiveSession, turn int) error {
 }
 
 // SessionBoundary is what a switch writes about itself: the id of its
-// boundary row, and the facts the app read at the switch, which the store
-// keeps as written in the row's payload (PayloadKindSessionFacts).
+// boundary row, the requests it settles, and the facts the app read at the
+// switch, which the store keeps as written in the row's payload
+// (PayloadKindSessionFacts).
 type SessionBoundary struct {
 	ItemID string
-	Facts  json.RawMessage
+	// Settle is the requests to the thread that the closing session read
+	// and did not answer. Each settles from running in the commit's
+	// transaction (SettleLocalThreadRequest); one another settlement took
+	// first is left as it is.
+	Settle []SessionRequestSettle
+	// Facts encodes the facts, given the tokens of Settle the transaction
+	// settled. Nil writes none.
+	Facts func(settled []string) (json.RawMessage, error)
+}
+
+// SessionRequestSettle is one request a switch settles.
+type SessionRequestSettle struct {
+	Token      string
+	Settlement ThreadRequestSettlement
 }
 
 // PayloadKindSessionFacts is the kind of a boundary row's payload: the
@@ -374,16 +388,20 @@ func (s *Store) BoundaryTurns(threadID string) (_ []int, err error) {
 // keeps its seq, its usage rows and its figure, and a boundary row is
 // never rewritten.
 //
+// The requests of boundary.Settle settle in the same transaction, and the
+// settlements that applied are returned and published after the commit;
+// a settle that fails fails the commit.
+//
 // It refuses what CheckStartNextSession refuses, in the same transaction.
-func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (_ LiveSession, _ Item, err error) {
+func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (_ LiveSession, _ Item, _ []LocalSettlement, err error) {
 	if live.threadID == "" {
-		return LiveSession{}, Item{}, errors.New("store: start next session: no live session")
+		return LiveSession{}, Item{}, nil, errors.New("store: start next session: no live session")
 	}
 	if strings.TrimSpace(boundary.ItemID) == "" {
-		return LiveSession{}, Item{}, errors.New("store: start next session: no boundary row id")
+		return LiveSession{}, Item{}, nil, errors.New("store: start next session: no boundary row id")
 	}
 	if next.RuntimeMode != "" {
-		return LiveSession{}, Item{}, errors.New("store: start next session: a switch does not change the runtime mode")
+		return LiveSession{}, Item{}, nil, errors.New("store: start next session: a switch does not change the runtime mode")
 	}
 	normalized, err := normalizeThreadForUpdate(Thread{
 		Provider: next.Provider, Model: next.Model, ReasoningEffort: next.ReasoningEffort,
@@ -392,21 +410,25 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 		AutoCompactExtendedPercent: next.AutoCompactExtendedPercent,
 	})
 	if err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
 	next = normalized.ModelSettings()
 	id := live.threadID
 	var started LiveSession
 	var row Item
+	var settled []LocalSettlement
 	err = s.writeItems(id, nil, "store: start next session", func(tx *sql.Tx, w *cardWrite) error {
 		var err error
-		started, row, err = startNextSessionTx(tx, w, live, next, boundary)
+		started, row, settled, err = s.startNextSessionTx(tx, w, live, next, boundary)
 		return err
 	})
 	if err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
-	return started, row, nil
+	for _, settlement := range settled {
+		s.noteLocalSettlement(settlement)
+	}
+	return started, row, settled, nil
 }
 
 // CheckStartNextSession reports whether StartNextSession would refuse to
@@ -472,11 +494,11 @@ func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSetti
 	return int(last.Int64), nil
 }
 
-func startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (LiveSession, Item, error) {
+func (s *Store) startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (LiveSession, Item, []LocalSettlement, error) {
 	id := live.threadID
 	last, err := checkStartNextSessionTx(tx, live, next)
 	if err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
 	now := time.Now().UnixMilli()
 	// The boundary turn is the one after the thread's last. A session that
@@ -489,30 +511,49 @@ func startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadM
 	// holds only the live session's.
 	figure, _, err := providerThreadCostQ(tx, id)
 	if err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
 	if err := insertClosedSessionTx(tx, storedSession{
 		ThreadID: id, Seq: live.seq, Provider: live.provider, Model: live.model, SessionRef: live.sessionRef,
 		EndTurn: end, EndedAt: now, BoundaryItemID: boundary.ItemID,
 	}, figure); err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
 	meta := SessionBoundaryMeta{From: SessionSettings{Provider: live.provider, Model: live.model}, To: SessionSettings{Provider: next.Provider, Model: next.Model}}
 	encoded, err := json.Marshal(meta)
 	if err != nil {
-		return LiveSession{}, Item{}, fmt.Errorf("store: encode the boundary row of %s: %w", id, err)
+		return LiveSession{}, Item{}, nil, fmt.Errorf("store: encode the boundary row of %s: %w", id, err)
 	}
-	if err := insertPayloadTx(tx, id, sessionFactsPayload(boundary.ItemID, boundary.Facts, now), "store: write the facts of the boundary row of "+id); err != nil {
-		return LiveSession{}, Item{}, err
+	var settled []LocalSettlement
+	var tokens []string
+	for _, request := range boundary.Settle {
+		out, _, err := s.settleLocalThreadRequestTx(tx, request.Token, []string{ThreadReceiptRunning}, request.Settlement,
+			ThreadRequestStateForReceipt(request.Settlement.State), nil)
+		if err != nil {
+			return LiveSession{}, Item{}, nil, err
+		}
+		if out.Settled {
+			settled = append(settled, out)
+			tokens = append(tokens, request.Token)
+		}
+	}
+	var facts json.RawMessage
+	if boundary.Facts != nil {
+		if facts, err = boundary.Facts(tokens); err != nil {
+			return LiveSession{}, Item{}, nil, fmt.Errorf("store: the facts of the boundary row of %s: %w", id, err)
+		}
+	}
+	if err := insertPayloadTx(tx, id, sessionFactsPayload(boundary.ItemID, facts, now), "store: write the facts of the boundary row of "+id); err != nil {
+		return LiveSession{}, Item{}, nil, err
 	}
 	if err := insertItemTx(tx, w, Item{
 		ID: boundary.ItemID, ThreadID: id, TurnIndex: end - 1, Kind: ItemKindSession, Role: "system",
 		Status: "completed", Summary: meta.summary(), PayloadID: boundary.ItemID, Meta: string(encoded), CreatedAt: now, UpdatedAt: now,
 	}, "store: write the boundary row of "+id); err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
 	if _, err := tx.Exec(`DELETE FROM provider_thread_cost WHERE thread_id = ?`, id); err != nil {
-		return LiveSession{}, Item{}, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
+		return LiveSession{}, Item{}, nil, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
 	}
 	if _, err := tx.Exec(`UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
 	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?,
@@ -520,17 +561,17 @@ func startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadM
 	  WHERE id = ?`,
 		next.Provider, next.Model, next.ReasoningEffort, boolToInt(next.FastMode), next.ContextWindow,
 		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, id); err != nil {
-		return LiveSession{}, Item{}, fmt.Errorf("store: start the next session of %s: %w", id, err)
+		return LiveSession{}, Item{}, nil, fmt.Errorf("store: start the next session of %s: %w", id, err)
 	}
 	started, err := liveSessionQ(tx, id)
 	if err != nil {
-		return LiveSession{}, Item{}, err
+		return LiveSession{}, Item{}, nil, err
 	}
 	row, err := readBackItemTx(tx, id, boundary.ItemID)
 	if err != nil {
-		return LiveSession{}, Item{}, fmt.Errorf("store: read back the boundary row of %s: %w", id, err)
+		return LiveSession{}, Item{}, nil, fmt.Errorf("store: read back the boundary row of %s: %w", id, err)
 	}
-	return started, row, nil
+	return started, row, settled, nil
 }
 
 // sessionFactsPayload is the payload of boundary row rowID, which shares

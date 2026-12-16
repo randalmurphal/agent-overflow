@@ -790,7 +790,7 @@ func TestAWriteDuringTheBucketReadCannotPullTheTotalBelowAFigure(t *testing.T) {
 				}
 				if live, err := h.store.LiveSession(thread.ID); err != nil {
 					t.Fatal(err)
-				} else if _, _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
+				} else if _, _, _, err := h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := h.store.UpdateSessionRef(thread.ID, "codex-b"); err != nil {
@@ -875,7 +875,7 @@ func TestProviderCostKeepsTheClosedSessionsSpend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, _, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"})
+	live, _, _, err = h.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.4"}, store.SessionBoundary{ItemID: "boundary"})
 	if err != nil {
 		t.Fatal(err)
 	}

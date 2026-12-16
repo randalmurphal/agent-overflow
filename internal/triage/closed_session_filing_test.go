@@ -17,7 +17,7 @@ func switchSessions(t *testing.T, st *store.Store, threadID, nextProvider string
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: nextProvider, Model: "m"}, store.SessionBoundary{ItemID: threadID + "-boundary"})
+	next, _, _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: nextProvider, Model: "m"}, store.SessionBoundary{ItemID: threadID + "-boundary"})
 	if err != nil {
 		t.Fatal(err)
 	}

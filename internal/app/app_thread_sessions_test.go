@@ -23,7 +23,7 @@ func closeLiveSession(t *testing.T, app *App, threadID string, next store.Thread
 		t.Fatal(err)
 	}
 	boundary := fmt.Sprintf("%s-boundary-%d", threadID, last+1)
-	started, _, err := app.store.StartNextSession(live, next, store.SessionBoundary{ItemID: boundary})
+	started, _, _, err := app.store.StartNextSession(live, next, store.SessionBoundary{ItemID: boundary})
 	if err != nil {
 		t.Fatalf("start the next session of %s: %v", threadID, err)
 	}

@@ -720,9 +720,10 @@ func TestASwitchWhoseCommitFailsKeepsTheOldSession(t *testing.T) {
 	}
 }
 
-// A request settle that fails after the commit is reported in the thread;
-// the switch happened and the receipt stays open.
-func TestASwitchReportsARequestItCouldNotSettle(t *testing.T) {
+// The requests the session read settle in the switch's commit: a settle
+// that fails fails the commit, so no boundary row says a request settled
+// that is still open.
+func TestASwitchWhoseRequestSettleFailsDoesNotCommit(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
 	gate := filepath.Join(t.TempDir(), "turn")
@@ -739,27 +740,92 @@ func TestASwitchReportsARequestItCouldNotSettle(t *testing.T) {
 	f.awaitRestHold(t, ack)
 	execOnStore(t, f.dbPath, `CREATE TRIGGER refuse_receipt_settle BEFORE UPDATE OF state ON thread_request_receipts WHEN NEW.state = 'interrupted' BEGIN SELECT RAISE(ABORT, 'injected settle failure'); END`)
 
-	if _, err := f.app.startNextThreadSession(t.Context(), worker, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"}); err != nil {
-		t.Fatalf("switch: %v", err)
+	_, err = f.app.startNextThreadSession(t.Context(), worker, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"})
+	if err == nil || !strings.Contains(err.Error(), "injected settle failure") {
+		t.Fatalf("switch = %v; want the settle's failure", err)
 	}
-	if live, err := f.app.store.LiveSession(worker); err != nil || live.Seq() != 1 {
-		t.Fatalf("live session %+v, %v; want the switch made", live, err)
+	if live, err := f.app.store.LiveSession(worker); err != nil || live.Seq() != 0 {
+		t.Fatalf("live session %+v, %v; want the first, the commit failed", live, err)
 	}
 	if receipt := f.receipt(t, ack.Token); receipt.State != store.ThreadReceiptRunning {
-		t.Fatalf("receipt %+v; want it open after its settle failed", receipt)
+		t.Fatalf("receipt %+v; want it open after the failed commit", receipt)
 	}
-	waitfor.Until(t, "the error row", func() bool {
-		items, err := f.app.store.ListItems(worker)
+	if facts, found := switchFacts(t, f.app, worker); found {
+		t.Fatalf("the failed commit wrote a boundary row with %+v", facts)
+	}
+}
+
+// A request the session read that is answered while the switch waits for
+// the thread mutation lock is not settled again, and the boundary row's
+// facts do not list it as settled unanswered: the facts are built from the
+// receipts the commit changed.
+func TestARequestAnsweredDuringASwitchIsNotListedSettled(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	gate := filepath.Join(t.TempDir(), "turn")
+	f.claudeTurns(t, gatedTurn(gate, "Looping on the deploy.")[1:])
+	ack, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{Prompt: "watch the deploy"})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	worker := ack.ThreadID
+	f.awaitTurnRunning(t, ack.Token)
+	f.armLoop(t, worker, "deploy")
+	release(t, gate)
+	awaitThreadTurnEnd(t, f.app, worker, 0)
+	f.awaitRestHold(t, ack)
+
+	unlockMutable, err := f.app.threadApplication().LockMutable(t.Context(), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched := make(chan error, 1)
+	go func() {
+		_, err := f.app.startNextThreadSession(t.Context(), worker, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"})
+		switched <- err
+	}()
+	waitfor.Until(t, "the switch to wait on the mutation lock", func() bool { return f.app.threadApplication().MutationRefs(worker) == 2 })
+	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, worker), threadtools.ReplyCall{Token: ack.Token, Text: "deployed"}); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	unlockMutable()
+	if err := <-switched; err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if receipt := f.receipt(t, ack.Token); receipt.State == store.ThreadReceiptInterrupted || string(receipt.Answer) != "deployed" {
+		t.Fatalf("receipt after the switch %+v; want the reply", receipt)
+	}
+	facts, found := switchFacts(t, f.app, worker)
+	if !found {
+		t.Fatal("no boundary row")
+	}
+	if len(facts.SettledUnanswered) != 0 {
+		t.Fatalf("facts list %+v as settled unanswered; the request was answered", facts.SettledUnanswered)
+	}
+}
+
+// switchFacts reads the facts of threadID's last boundary row.
+func switchFacts(t *testing.T, a *App, threadID string) (sessionswitch.Facts, bool) {
+	t.Helper()
+	items, err := a.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind != store.ItemKindSession {
+			continue
+		}
+		data, err := a.store.GetPayloadData(threadID, items[i].PayloadID)
 		if err != nil {
-			return false
+			t.Fatal(err)
 		}
-		for _, item := range items {
-			if item.Kind == "error" && strings.Contains(item.Summary, "could not settle the requests the session read") {
-				return true
-			}
+		var facts sessionswitch.Facts
+		if err := json.Unmarshal(data, &facts); err != nil {
+			t.Fatal(err)
 		}
-		return false
-	})
+		return facts, true
+	}
+	return sessionswitch.Facts{}, false
 }
 
 // A thread bound to a dedicated account refuses a switch to another
@@ -1184,7 +1250,7 @@ func TestASwitchSettlesTheRequestsTheSessionReadUnanswered(t *testing.T) {
 	f := newSwitchFixture(t)
 	gate := filepath.Join(t.TempDir(), "turn")
 	f.claudeTurns(t, gatedTurn(gate, "Looping on the deploy.")[1:])
-	ack, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{Prompt: "watch the deploy"})
+	ack, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{Prompt: "watch the deploy", Notify: true})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
@@ -1204,6 +1270,11 @@ func TestASwitchSettlesTheRequestsTheSessionReadUnanswered(t *testing.T) {
 	if receipt := f.receipt(t, ack.Token); receipt.State != store.ThreadReceiptInterrupted || receipt.Cause != threadtools.CauseSessionEndedUnanswered {
 		t.Fatalf("receipt after the switch %+v; want it settled unanswered", receipt)
 	}
+	// The caller is told after the commit.
+	waitfor.Until(t, "the caller to be told", func() bool {
+		_, found, err := f.app.findRecordedSend(f.caller.ID, threadWakeSendID(ack.Token))
+		return err == nil && found
+	})
 	if _, err := f.app.SendMessageWithOptions(t.Context(), worker, "on codex", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatal(err)
 	}
@@ -1481,8 +1552,8 @@ func TestAQueuedJoinThatOpensATurnCarriesTheOpeningBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := app.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.5"},
-		store.SessionBoundary{ItemID: "session-1", Facts: []byte(`{}`)}); err != nil {
+	if _, _, _, err := app.store.StartNextSession(live, store.ThreadModelSettings{Provider: string(provider.Codex), Model: "gpt-5.5"},
+		store.SessionBoundary{ItemID: "session-1", Facts: func([]string) (json.RawMessage, error) { return []byte(`{}`), nil }}); err != nil {
 		t.Fatal(err)
 	}
 	// The session's first turn, which the app still records as running.

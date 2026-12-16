@@ -19,7 +19,7 @@ func TestImportedUsageIsTheLiveSessions(t *testing.T) {
 	}
 	if live, err := st.LiveSession(thread.ID); err != nil {
 		t.Fatal(err)
-	} else if _, _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: "codex", Model: "gpt-5-codex"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
+	} else if _, _, _, err := st.StartNextSession(live, store.ThreadModelSettings{Provider: "codex", Model: "gpt-5-codex"}, store.SessionBoundary{ItemID: "boundary"}); err != nil {
 		t.Fatal(err)
 	}
 	live, err := st.LiveSession(thread.ID)

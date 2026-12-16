@@ -117,28 +117,54 @@ func (s *Store) SettleLocalThreadRequest(token string, from []string, settlement
 // (LocalSettlement.Unrested).
 func (s *Store) SettleLocalThreadRequestAtRest(token string, from []string, settlement ThreadRequestSettlement, sourceState string, rest *RestGuard) (_ LocalSettlement, err error) {
 	action := fmt.Sprintf("store: settle local thread request %s", token)
-	if _, ok := threadRequestStates[sourceState]; !ok {
-		return LocalSettlement{}, fmt.Errorf("%s: invalid source state %q", action, sourceState)
-	}
-	if settlement.ArmWake && settlement.DisarmWake {
-		return LocalSettlement{}, fmt.Errorf("%s: a settlement cannot both arm and disarm the wake", action)
-	}
-	openClause, openArgs, err := stateInClause(action, threadRequestOpenStates, threadRequestStates)
-	if err != nil {
-		return LocalSettlement{}, err
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return LocalSettlement{}, fmt.Errorf("%s: begin: %w", action, err)
 	}
 	defer rollbackTx(tx, action, &err)
+	out, runs, err := s.settleLocalThreadRequestTx(tx, token, from, settlement, sourceState, rest)
+	if err != nil {
+		return LocalSettlement{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LocalSettlement{}, fmt.Errorf("%s: commit: %w", action, err)
+	}
+	s.noteLocalSettlement(out)
+	s.noteRunsEnded(runs)
+	return out, nil
+}
+
+// noteLocalSettlement publishes a committed settlement's change: a source
+// row here that took the answer, or a receipt another computer's poller
+// collects.
+func (s *Store) noteLocalSettlement(out LocalSettlement) {
+	if out.Collected || (out.Settled && out.Receipt.OwnerDeviceID != localReceiptOwner) {
+		s.noteThreadRequestChanged(ThreadRequestChange{Token: out.Receipt.Token})
+	}
+}
+
+// settleLocalThreadRequestTx is SettleLocalThreadRequestAtRest's writes in
+// the caller's transaction. It returns the runs the rest ended, which the
+// caller notes after its commit with the settlement (noteLocalSettlement).
+func (s *Store) settleLocalThreadRequestTx(tx *sql.Tx, token string, from []string, settlement ThreadRequestSettlement, sourceState string, rest *RestGuard) (LocalSettlement, []endedRun, error) {
+	action := fmt.Sprintf("store: settle local thread request %s", token)
+	if _, ok := threadRequestStates[sourceState]; !ok {
+		return LocalSettlement{}, nil, fmt.Errorf("%s: invalid source state %q", action, sourceState)
+	}
+	if settlement.ArmWake && settlement.DisarmWake {
+		return LocalSettlement{}, nil, fmt.Errorf("%s: a settlement cannot both arm and disarm the wake", action)
+	}
+	openClause, openArgs, err := stateInClause(action, threadRequestOpenStates, threadRequestStates)
+	if err != nil {
+		return LocalSettlement{}, nil, err
+	}
 	if rest != nil {
 		rested, err := rest.atRestTx(tx, s.run)
 		if err != nil {
-			return LocalSettlement{}, fmt.Errorf("%s: %w", action, err)
+			return LocalSettlement{}, nil, fmt.Errorf("%s: %w", action, err)
 		}
 		if len(rested) == 0 {
-			return LocalSettlement{Unrested: true}, nil
+			return LocalSettlement{Unrested: true}, nil, nil
 		}
 	}
 	// The wake is the source row's; the receipt has none.
@@ -146,7 +172,7 @@ func (s *Store) SettleLocalThreadRequestAtRest(token string, from []string, sett
 	settlement.ArmWake, settlement.DisarmWake = false, false
 	receipt, settled, err := settleThreadReceiptRow(tx, token, from, settlement)
 	if err != nil || !settled {
-		return LocalSettlement{}, err
+		return LocalSettlement{}, nil, err
 	}
 	out := LocalSettlement{Settled: true, Receipt: receipt}
 	var targetComputer string
@@ -162,10 +188,10 @@ func (s *Store) SettleLocalThreadRequestAtRest(token string, from []string, sett
 		// made by the thread that owns the target when it comes from that
 		// thread's link: the same device and source thread.
 		if out.AnsweredBySpawned, err = answeredByLinkedTx(tx, receipt); err != nil {
-			return LocalSettlement{}, fmt.Errorf("%s: %w", action, err)
+			return LocalSettlement{}, nil, fmt.Errorf("%s: %w", action, err)
 		}
 	case err != nil:
-		return LocalSettlement{}, fmt.Errorf("%s: read the source row: %w", action, err)
+		return LocalSettlement{}, nil, fmt.Errorf("%s: read the source row: %w", action, err)
 	case targetComputer != "":
 		out.Outbound = true
 	default:
@@ -187,14 +213,14 @@ func (s *Store) SettleLocalThreadRequestAtRest(token string, from []string, sett
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
-			return LocalSettlement{}, fmt.Errorf("%s: settle the source row: %w", action, err)
+			return LocalSettlement{}, nil, fmt.Errorf("%s: settle the source row: %w", action, err)
 		default:
 			out.Collected = true
 		}
 		if out.Collected {
 			// The source has the answer durably; the receipt may drop its copy.
 			if _, err := ackThreadReceipt(tx, token, receipt.Revision, now); err != nil {
-				return LocalSettlement{}, err
+				return LocalSettlement{}, nil, err
 			}
 			out.Receipt.CollectedRevision, out.Receipt.CollectedAt = receipt.Revision, now
 			out.Notify = notify != 0
@@ -206,17 +232,10 @@ func (s *Store) SettleLocalThreadRequestAtRest(token string, from []string, sett
 		// The thread is at rest: every run on it ends, this request's
 		// among them (request_runs.go).
 		if runs, err = endThreadRunsTx(tx, receipt.TargetThreadID); err != nil {
-			return LocalSettlement{}, fmt.Errorf("%s: end the runs on %s: %w", action, receipt.TargetThreadID, err)
+			return LocalSettlement{}, nil, fmt.Errorf("%s: end the runs on %s: %w", action, receipt.TargetThreadID, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return LocalSettlement{}, fmt.Errorf("%s: commit: %w", action, err)
-	}
-	if out.Collected || receipt.OwnerDeviceID != localReceiptOwner {
-		s.noteThreadRequestChanged(ThreadRequestChange{Token: token})
-	}
-	s.noteRunsEnded(runs)
-	return out, nil
+	return out, runs, nil
 }
 
 // threadAnswerHoldMillis is how long an uncollected answer waits for its

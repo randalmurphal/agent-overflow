@@ -54,7 +54,7 @@ var errSwitchRefused = errors.New("start a new session")
 //     work has the person's consent to be killed.
 //  3. The store's refusals (store.CheckStartNextSession), which the commit
 //     checks again.
-//  4. The requests the session read and did not answer, which settle after
+//  4. The requests the session read and did not answer, which settle in
 //     the commit (readRequestsToSettle).
 //  5. The facts (readSwitchFacts), with the one-time facts of an opening no
 //     kept turn took (Facts.Carry).
@@ -72,14 +72,16 @@ var errSwitchRefused = errors.New("start a new session")
 //  9. The session ends, keeping the thread's queue (keepQueue); its
 //     process close ends Claude's background work. From here every exit
 //     sends the queue on: to the next session, or after a failed commit to
-//     the old one, which its next start resumes.
-//  10. One transaction closes the session and writes the boundary row with
-//     the facts and the next session's settings (store.StartNextSession).
-//     A failure returns with the thread on its old session and no
-//     process, its requests unsettled.
-//  11. The requests of step 4 settle, and the background rows still marked
-//     running are marked ended. A failure is reported in the thread; the
-//     switch happened.
+//     the old one, which its next start resumes. The background rows
+//     still marked running are marked ended; a failure is reported in the
+//     thread.
+//  10. Under the settle locks of the requests of step 4, one transaction
+//     closes the session, settles those requests still running, and
+//     writes the boundary row with the facts, which list as settled only
+//     the requests it settled, and the next session's settings
+//     (store.StartNextSession). A failure returns with the thread on its
+//     old session and no process, its requests unsettled.
+//  11. The callers of the settled requests are told.
 //
 // The session ends before the commit so that no frame of it can file into
 // the next session's turns. The next session starts with the thread's
@@ -146,10 +148,22 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	} else if found {
 		facts.Carry(untaken)
 	}
-	facts.Bound()
-	encoded, err := json.Marshal(facts)
-	if err != nil {
-		return store.Thread{}, fmt.Errorf("%w: encode the facts: %w", errSwitchRefused, err)
+	why := interruptedSettlement(threadtools.Cause{Code: threadtools.CauseSessionEndedUnanswered}, "")
+	settles := make([]store.SessionRequestSettle, 0, len(toSettle))
+	for _, token := range toSettle {
+		settlement := why
+		settlement.Agent = a.threadTools().answerAgent(token, threadID)
+		settles = append(settles, store.SessionRequestSettle{Token: token, Settlement: settlement})
+	}
+	// The facts list as settled only the requests the commit settled; one
+	// answered meanwhile is not.
+	factsFor := func(settled []string) (json.RawMessage, error) {
+		written := facts
+		written.SettledUnanswered = slices.DeleteFunc(slices.Clone(facts.SettledUnanswered), func(ask sessionswitch.Ask) bool {
+			return !slices.Contains(settled, ask.Token)
+		})
+		written.Bound()
+		return json.Marshal(written)
 	}
 	// committed tells the final cost read's release whether the session
 	// it read closed; a switch that did not commit leaves its poll running.
@@ -196,14 +210,32 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 			a.reportSwitchStep(threadID, "mark the background tasks ended", err)
 		}
 	}
-	_, boundary, err := a.store.StartNextSession(live, settings, store.SessionBoundary{ItemID: "session-" + uuid.NewString(), Facts: encoded})
+	// Each settlement is written and its wake decided under the token's
+	// settle lock, as every settlement is. Locked in token order; no holder
+	// of one settle lock waits for another. Taken after the teardown,
+	// whose session end settles under them.
+	slices.Sort(toSettle)
+	unlocks := make([]func(), 0, len(toSettle))
+	for _, token := range toSettle {
+		unlocks = append(unlocks, a.threadRequestSettleLock(token))
+	}
+	_, boundary, settled, err := a.store.StartNextSession(live, settings, store.SessionBoundary{
+		ItemID: "session-" + uuid.NewString(), Settle: settles, Facts: factsFor,
+	})
+	works := make([]threadSettlementWork, 0, len(settled))
+	for _, result := range settled {
+		works = append(works, a.settledWork(result, keepScratchThread))
+	}
+	for _, unlock := range slices.Backward(unlocks) {
+		unlock()
+	}
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
 	}
 	committed = true
-	if _, err := a.settleRequestsRead(toSettle, interruptedSettlement(threadtools.Cause{Code: threadtools.CauseSessionEndedUnanswered}, "")); err != nil {
-		a.reportSwitchStep(threadID, "settle the requests the session read", err)
-	}
+	// Together, so a caller with several requests the session read is
+	// told once; detached, as the thread's locks are held.
+	a.runThreadSettlementWorksDetached(works)
 	a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(boundary)))
 	a.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "reset", ThreadID: threadID}))
 	a.announceThread(triage.ThreadActionFull, threadID)
@@ -272,7 +304,7 @@ func (a *App) requireTurnEndedForSwitch(threadID string) error {
 
 // readSwitchFacts reads what the next session is told about the thread's
 // work into facts. It only reads. settling names the requests to the
-// thread the switch settles unanswered once it commits.
+// thread the switch settles unanswered in its commit.
 func (a *App) readSwitchFacts(thread store.Thread, settling []string, facts *sessionswitch.Facts) error {
 	threadID := thread.ID
 	workers, err := a.store.ListSpawnedThreadIDs(threadID)
@@ -335,9 +367,9 @@ func (a *App) readSwitchFacts(thread store.Thread, settling []string, facts *ses
 		ask := sessionswitch.Ask{Token: receipt.Token, ThreadID: receipt.SourceThreadID, Title: receipt.SourceThreadTitle}
 		switch {
 		case slices.Contains(settling, receipt.Token):
-			if len(facts.SettledUnanswered) < sessionswitch.MaxListed {
-				facts.SettledUnanswered = append(facts.SettledUnanswered, ask)
-			}
+			// All of them: the commit lists those it settled, up to
+			// MaxListed (Facts.Bound).
+			facts.SettledUnanswered = append(facts.SettledUnanswered, ask)
 		case receipt.State == store.ThreadReceiptAccepted || receipt.State == store.ThreadReceiptRunning:
 			if len(facts.OpenToYou) < sessionswitch.MaxListed {
 				facts.OpenToYou = append(facts.OpenToYou, ask)

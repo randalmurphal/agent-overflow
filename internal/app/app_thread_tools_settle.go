@@ -886,7 +886,15 @@ func (a *App) settleReadReceiptLocked(
 		// Another path settled it first. Its collection ran with its answer.
 		return threadSettlementWork{}, false, nil
 	}
-	a.forgetReceiptRunning(receipt.TargetThreadID, token)
+	return a.settledWork(result, scratch), true, nil
+}
+
+// settledWork is the work a committed settlement that applied owes, for a
+// caller that holds the token's settle lock, under which the wake is
+// decided (collectionWakeOwed).
+func (a *App) settledWork(result store.LocalSettlement, scratch bool) threadSettlementWork {
+	token, target := result.Receipt.Token, result.Receipt.TargetThreadID
+	a.forgetReceiptRunning(target, token)
 	if result.Outbound {
 		// The row names a request THIS computer sent elsewhere. A receipt
 		// carrying the same token was minted by a paired computer, and
@@ -896,7 +904,7 @@ func (a *App) settleReadReceiptLocked(
 	}
 	work := threadSettlementWork{
 		token:        token,
-		targetThread: receipt.TargetThreadID,
+		targetThread: target,
 		dropScratch:  scratch,
 	}
 	if result.Collected {
@@ -908,7 +916,7 @@ func (a *App) settleReadReceiptLocked(
 		answered := result.Receipt
 		work.answered = &answered
 	}
-	return work, true, nil
+	return work
 }
 
 // collectionWake decides the wake one collection owes the caller. A late

@@ -17,6 +17,11 @@ import (
 var codexSession = ThreadModelSettings{Provider: "codex", Model: "gpt-test", ReasoningEffort: "medium", FastMode: true, ContextWindow: 400_000,
 	AutoCompactStandardPercent: 40, AutoCompactExtendedPercent: 60}
 
+// writesFacts is a SessionBoundary.Facts that writes facts whatever settled.
+func writesFacts(facts json.RawMessage) func([]string) (json.RawMessage, error) {
+	return func([]string) (json.RawMessage, error) { return facts, nil }
+}
+
 // mustLiveSession reads the session threadID runs now.
 func mustLiveSession(t testing.TB, s *Store, threadID string) LiveSession {
 	t.Helper()
@@ -34,7 +39,7 @@ func mustStartNextSession(t *testing.T, s *Store, threadID string, next ThreadMo
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, _, err := s.StartNextSession(live, next, SessionBoundary{ItemID: boundary})
+	started, _, _, err := s.StartNextSession(live, next, SessionBoundary{ItemID: boundary})
 	if err != nil {
 		t.Fatalf("start the next session of %s: %v", threadID, err)
 	}
@@ -183,10 +188,10 @@ func TestStartNextSessionClosesExactlyTheLiveSession(t *testing.T) {
 	// that names one is refused.
 	withMode := codexSession
 	withMode.RuntimeMode = "read-only"
-	if _, _, err := s.StartNextSession(live, withMode, SessionBoundary{ItemID: "boundary-1", Facts: facts}); err == nil {
+	if _, _, _, err := s.StartNextSession(live, withMode, SessionBoundary{ItemID: "boundary-1", Facts: writesFacts(facts)}); err == nil {
 		t.Fatal("a switch that names a runtime mode started")
 	}
-	started, row, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Facts: facts})
+	started, row, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Facts: writesFacts(facts)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,16 +242,16 @@ func TestStartNextSessionClosesExactlyTheLiveSession(t *testing.T) {
 	}
 
 	// The session read before the boundary is no longer the thread's.
-	if _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-2"}); !errors.Is(err, ErrLiveSessionChanged) {
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-2"}); !errors.Is(err, ErrLiveSessionChanged) {
 		t.Errorf("a stale live session started another: %v", err)
 	}
 	mustCreateThread(t, s, "E")
 	if empty, err := s.LiveSession("E"); err != nil {
 		t.Fatal(err)
-	} else if _, _, err := s.StartNextSession(empty, codexSession, SessionBoundary{ItemID: "boundary-e"}); !errors.Is(err, ErrInvalidThreadSession) {
+	} else if _, _, _, err := s.StartNextSession(empty, codexSession, SessionBoundary{ItemID: "boundary-e"}); !errors.Is(err, ErrInvalidThreadSession) {
 		t.Errorf("a thread with no turn closed a session: %v", err)
 	}
-	if _, _, err := s.StartNextSession(LiveSession{}, codexSession, SessionBoundary{ItemID: "boundary-2"}); err == nil {
+	if _, _, _, err := s.StartNextSession(LiveSession{}, codexSession, SessionBoundary{ItemID: "boundary-2"}); err == nil {
 		t.Error("the zero live session closed")
 	}
 	if got := closedSessions(t, s, "T"); len(got) != 1 {
@@ -275,7 +280,7 @@ func TestStartNextSessionCommitsWhole(t *testing.T) {
 		t.Fatalf("turn 0 rows = %+v, %v", turn0, err)
 	}
 	taken := turn0[0].ID
-	if _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: taken}); err == nil {
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: taken}); err == nil {
 		t.Fatal("a boundary row with a taken id committed")
 	}
 	if got := closedSessions(t, s, "T"); len(got) != 0 {
@@ -304,7 +309,7 @@ func TestStartNextSessionClosesASessionWithNoTurnOfItsOwn(t *testing.T) {
 	appendTurns(t, s, "T", 0, 2)
 	first := json.RawMessage(`{"n":1}`)
 	live := mustLiveSession(t, s, "T")
-	if _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Facts: first}); err != nil {
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary-1", Facts: writesFacts(first)}); err != nil {
 		t.Fatal(err)
 	}
 	// The session started on its provider and spent, and a revert removed
@@ -317,7 +322,7 @@ func TestStartNextSessionClosesASessionWithNoTurnOfItsOwn(t *testing.T) {
 	}
 	empty := mustLiveSession(t, s, "T")
 	second := json.RawMessage(`{"n":2}`)
-	started, row, err := s.StartNextSession(empty, ThreadModelSettings{Provider: "agy", Model: "gemini-test"}, SessionBoundary{ItemID: "boundary-2", Facts: second})
+	started, row, _, err := s.StartNextSession(empty, ThreadModelSettings{Provider: "agy", Model: "gemini-test"}, SessionBoundary{ItemID: "boundary-2", Facts: writesFacts(second)})
 	if err != nil {
 		t.Fatalf("close the session with no turn: %v", err)
 	}
@@ -400,7 +405,7 @@ func TestStartNextSessionWaitsForTheRunningTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary"}); !errors.Is(err, ErrTurnRunning) {
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary"}); !errors.Is(err, ErrTurnRunning) {
 		t.Fatalf("a session closed while its turn ran: %v", err)
 	}
 	if thread, err := s.GetThread("T"); err != nil || thread.Provider != "claude" {
@@ -418,7 +423,7 @@ func TestStartNextSessionRefusesAThreadThatRunsNoSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary"})
+		_, _, _, err = s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary"})
 		if got := closedSessions(t, s, threadID); len(got) != 0 {
 			t.Errorf("%s closed a session: %+v", threadID, got)
 		}
@@ -474,13 +479,13 @@ func TestStartNextSessionKeepsTheDedicatedAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary"}); !errors.Is(err, ErrThreadAccountBound) {
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary"}); !errors.Is(err, ErrThreadAccountBound) {
 		t.Fatalf("a bound thread moved to another provider: %v", err)
 	}
 	if got := closedSessions(t, s, "T"); len(got) != 0 {
 		t.Fatalf("the refused boundary wrote sessions: %+v", got)
 	}
-	started, _, err := s.StartNextSession(live, ThreadModelSettings{Provider: "claude", Model: "opus-next"}, SessionBoundary{ItemID: "boundary"})
+	started, _, _, err := s.StartNextSession(live, ThreadModelSettings{Provider: "claude", Model: "opus-next"}, SessionBoundary{ItemID: "boundary"})
 	if err != nil {
 		t.Fatalf("a bound thread's next session on its provider: %v", err)
 	}
