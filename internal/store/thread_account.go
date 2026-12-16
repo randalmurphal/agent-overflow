@@ -34,15 +34,21 @@ var (
 	// ErrThreadProviderChanged refuses a binding whose thread no longer runs
 	// on the provider it was read with.
 	ErrThreadProviderChanged = errors.New("store: the thread's provider changed")
+	// ErrThreadAccountStaysHere refuses sending a thread bound to a
+	// dedicated account to another computer: the account and the home its
+	// conversation runs in stay on this one.
+	ErrThreadAccountStaysHere = errors.New("This conversation runs on a dedicated account, which stays on this computer, so it cannot be sent to another computer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 )
 
 // BindThreadAccount sets the dedicated account of thread, or returns it to
 // the account pool with an empty accountID, and reports whether the row
 // changed. It is refused while a delete claims the thread, for a provider
 // whose threads cannot take one (ErrThreadAccountProvider), once the thread
-// has started (ErrThreadAccountLocked), and when the thread no longer runs on
-// thread's provider (ErrThreadProviderChanged). The caller decides that
-// accountID is a dedicated account of that provider.
+// has started (ErrThreadAccountLocked), when the thread no longer runs on
+// thread's provider (ErrThreadProviderChanged), and while a transfer holds
+// the thread or after this computer moved it away (ThreadTransferError), as
+// every other door refuses it. The caller decides that accountID is a
+// dedicated account of that provider.
 func (s *Store) BindThreadAccount(thread ThreadProviderRef, accountID string) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -50,6 +56,9 @@ func (s *Store) BindThreadAccount(thread ThreadProviderRef, accountID string) (b
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := checkThreadNotDeleting(tx, thread.ID()); err != nil {
+		return false, err
+	}
+	if err := checkThreadTransferAccess(tx, thread.ID()); err != nil {
 		return false, err
 	}
 	var providerName string

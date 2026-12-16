@@ -108,36 +108,6 @@ func (a *App) useThreadAccount(thread store.ThreadProviderRef, accountID string)
 	return use, nil
 }
 
-// transferHistoryHome is the home a transfer installs thread's history into
-// on accountID: the canonical home for the pool, or its dedicated account's
-// home, retained while the thread names it even after the account was
-// removed (RetainedDedicatedHome), so a move whose account was removed after
-// its plan still lands. A session on the thread still refuses a removed
-// account (dedicatedThreadHome).
-func (a *App) transferHistoryHome(thread store.ThreadProviderRef, accountID string) (provider.Home, error) {
-	if accountID == "" {
-		return a.threadHomeFor(thread, "")
-	}
-	home, err := a.providerAccounts.RetainedDedicatedHome(thread.Provider(), accountID)
-	if err != nil {
-		return provider.Home{}, fmt.Errorf("thread %s is bound to %s account %s, %s: %w",
-			thread.ID(), thread.Provider(), accountID, dedicatedRefusal(err), err)
-	}
-	return home, nil
-}
-
-// transferAccountChoice is the account a transfer's target runs on here: a
-// returning target keeps its own binding, and a new one starts in the pool.
-// The plan records it, and activation refuses a target whose account
-// changed since.
-func (a *App) transferAccountChoice(target store.Thread) (string, error) {
-	accountID, err := a.threadAccountID(target.ProviderRef())
-	if errors.Is(err, store.ErrThreadGone) {
-		return "", nil
-	}
-	return accountID, err
-}
-
 // dedicatedRefusal says why a bound thread's account gives no home.
 func dedicatedRefusal(err error) string {
 	switch {
@@ -152,19 +122,6 @@ func dedicatedRefusal(err error) string {
 	default:
 		return "whose home cannot be resolved"
 	}
-}
-
-// checkTransferAccount refuses activating plan when its target's account
-// here is no longer the one the plan was prepared on.
-func (a *App) checkTransferAccount(plan transferInstallPlan) error {
-	accountID, err := a.transferAccountChoice(plan.Thread)
-	if err != nil {
-		return err
-	}
-	if accountID != plan.AccountID {
-		return errors.New("The destination conversation's account changed while it was transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
-	}
-	return nil
 }
 
 // errThreadAccountChanging is what a session start that joins a binding's

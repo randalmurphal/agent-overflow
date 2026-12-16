@@ -320,3 +320,53 @@ func TestAHandOffKeepsABoundSuccessorsProvider(t *testing.T) {
 		t.Fatalf("successor account = %q, want acct-1", account)
 	}
 }
+
+// A thread bound to a dedicated account is not sent to another computer,
+// moved or copied; a pool thread is, as before.
+func TestABoundThreadStaysOnThisComputer(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	for _, kind := range []string{"move", "copy"} {
+		bound, pooled := makeThread("thread-bound-"+kind, "claude"), makeThread("thread-pool-"+kind, "claude")
+		for _, thr := range []Thread{bound, pooled} {
+			if err := s.CreateThread(thr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.BindThreadAccount(bound.ProviderRef(), "acct-1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateThreadTransfer(transferRequest(bound.ID, kind, "outgoing")); !errors.Is(err, ErrThreadAccountStaysHere) {
+			t.Errorf("a %s of a bound thread = %v, want ErrThreadAccountStaysHere", kind, err)
+		}
+		if _, err := s.CreateThreadTransfer(transferRequest(pooled.ID, kind, "outgoing")); err != nil {
+			t.Errorf("a %s of a pool thread: %v", kind, err)
+		}
+	}
+}
+
+// A thread this computer is moving, or moved away, is not bound: the bind
+// refuses it with the transfer's reason, as every other door does.
+func TestAThreadMovedAwayIsNotBound(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	thr := makeThread("thread-moved-away", "claude")
+	if err := s.CreateThread(thr); err != nil {
+		t.Fatal(err)
+	}
+	move, err := s.CreateThreadTransfer(transferRequest(thr.ID, "move", "outgoing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var transfer *ThreadTransferError
+	if _, err := s.BindThreadAccount(thr.ProviderRef(), "acct-1"); !errors.As(err, &transfer) || transfer.Moved {
+		t.Fatalf("a bind during the move = %v, want the pending transfer's refusal", err)
+	}
+	advanceTransfer(t, s, move.ID, "prepared", "committed", "complete")
+	if _, err := s.BindThreadAccount(thr.ProviderRef(), "acct-1"); !errors.As(err, &transfer) || !transfer.Moved {
+		t.Fatalf("a bind after the move = %v, want the moved refusal", err)
+	}
+	if _, account, err := s.ThreadAccount(thr.ID); err != nil || account != "" {
+		t.Fatalf("account after the refusals = %q, %v; want the pool", account, err)
+	}
+}
