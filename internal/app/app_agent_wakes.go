@@ -324,9 +324,11 @@ func (a *App) cancelAgentWakesForThread(threadID, outcome string) error {
 }
 
 // onSendDelivered is triage's send-delivered hook: the delivery is what a
-// turn took in (noteAgentTurnIntake) and binds the requests it carries
-// (bindDeliveredRequests).
+// turn took in (noteAgentTurnIntake), binds the requests it carries
+// (bindDeliveredRequests), and takes a session's opening when the message
+// carries one (recordOpeningTaken).
 func (a *App) onSendDelivered(threadID string, delivery triage.SendDelivery) {
+	a.recordOpeningTaken(threadID, delivery)
 	a.noteAgentTurnIntake(threadID, delivery)
 	a.bindDeliveredRequests(threadID, delivery)
 }

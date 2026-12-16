@@ -62,6 +62,7 @@ type LiveSession struct {
 	sessionRef          string
 	pendingForkRef      string
 	pendingForkResumeAt string
+	openingTaken        bool
 }
 
 func (l LiveSession) ThreadID() string { return l.threadID }
@@ -72,6 +73,64 @@ func (l LiveSession) Seq() int { return l.seq }
 
 // FirstTurn is the lowest turn index the session holds.
 func (l LiveSession) FirstTurn() int { return l.firstTurn }
+
+// Start is the session's start: its first turn, and whether a message its
+// provider accepted took the opening of the switch that started it.
+func (l LiveSession) Start() SessionStart {
+	return SessionStart{FirstTurn: l.firstTurn, OpeningTaken: l.openingTaken}
+}
+
+// SessionStart is where a thread's live session starts, as a send reads
+// it. FirstTurn is the session's first turn, 0 for a thread that never
+// switched. OpeningTaken reports that a message carrying the opening block
+// of the switch that started the session reached its provider, which
+// accepted it (MarkSessionOpeningTaken), and that no cut has removed it
+// since; a thread that never switched has no opening and reports false.
+type SessionStart struct {
+	FirstTurn    int
+	OpeningTaken bool
+}
+
+// liveSessionStartQ reads threadID's SessionStart from its newest closed
+// session, the one whose end is the live session's first turn.
+func liveSessionStartQ(q sqlQueryer, threadID string) (SessionStart, error) {
+	var start SessionStart
+	err := q.QueryRow(`SELECT end_turn, opening_turn IS NOT NULL FROM thread_sessions
+		WHERE thread_id = ? ORDER BY seq DESC LIMIT 1`, threadID).Scan(&start.FirstTurn, &start.OpeningTaken)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return SessionStart{}, fmt.Errorf("store: read the start of the live session of %s: %w", threadID, err)
+	}
+	return start, nil
+}
+
+// MarkSessionOpeningTaken records that the provider accepted the message,
+// in turn, that carried the opening of the session the switch that closed
+// at endTurn started. The first acceptance is kept; it reports whether
+// this call recorded it. The column's CHECK refuses a turn before endTurn:
+// no message of that session is there.
+func (s *Store) MarkSessionOpeningTaken(threadID string, endTurn, turn int) (bool, error) {
+	action := fmt.Sprintf("store: record the opening of %s's session from turn %d as taken", threadID, endTurn)
+	result, err := s.db.Exec(`UPDATE thread_sessions SET opening_turn = ?
+		WHERE thread_id = ? AND end_turn = ? AND opening_turn IS NULL`, turn, threadID, endTurn)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", action, err)
+	}
+	return rowsChanged(result, action)
+}
+
+// clearCutOpeningTx forgets that live's opening was taken when a cut from
+// turn removes the turn of the message that took it: the next message
+// carries the opening again. A thread that never switched has no opening.
+func clearCutOpeningTx(tx *sql.Tx, live LiveSession, turn int) error {
+	if live.seq == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE thread_sessions SET opening_turn = NULL
+		WHERE thread_id = ? AND seq = ? AND opening_turn >= ?`, live.threadID, live.seq-1, turn); err != nil {
+		return fmt.Errorf("store: clear the opening of %s cut from turn %d: %w", live.threadID, turn, err)
+	}
+	return nil
+}
 
 func (l LiveSession) Provider() string { return l.provider }
 
@@ -213,12 +272,13 @@ func (t TurnSession) Closed() (ClosedSession, bool) {
 	return t.closed, !t.isLive && t.closed.ThreadID != ""
 }
 
-// liveSessionSQL reads a LiveSession: the thread row, and the seq and end
-// of its newest closed session.
+// liveSessionSQL reads a LiveSession: the thread row, and the seq, end and
+// opening of its newest closed session.
 const liveSessionSQL = `SELECT id, provider, model, COALESCE(session_ref, ''),
 	COALESCE(pending_fork_session_ref, ''), pending_fork_resume_at,
 	COALESCE((SELECT seq + 1 FROM thread_sessions WHERE thread_id = threads.id ORDER BY seq DESC LIMIT 1), 0),
-	COALESCE((SELECT end_turn FROM thread_sessions WHERE thread_id = threads.id ORDER BY seq DESC LIMIT 1), 0)
+	COALESCE((SELECT end_turn FROM thread_sessions WHERE thread_id = threads.id ORDER BY seq DESC LIMIT 1), 0),
+	COALESCE((SELECT opening_turn IS NOT NULL FROM thread_sessions WHERE thread_id = threads.id ORDER BY seq DESC LIMIT 1), 0)
 	FROM threads WHERE id = ?`
 
 // closedSessionColumns reads a ClosedSession from thread_sessions; its
@@ -237,7 +297,7 @@ func scanClosedSession(row interface{ Scan(...any) error }) (ClosedSession, erro
 func liveSessionQ(q transferQuerier, threadID string) (LiveSession, error) {
 	var l LiveSession
 	if err := q.QueryRow(liveSessionSQL, threadID).Scan(&l.threadID, &l.provider, &l.model, &l.sessionRef,
-		&l.pendingForkRef, &l.pendingForkResumeAt, &l.seq, &l.firstTurn); err != nil {
+		&l.pendingForkRef, &l.pendingForkResumeAt, &l.seq, &l.firstTurn, &l.openingTaken); err != nil {
 		return LiveSession{}, fmt.Errorf("store: read the live session of %s: %w", threadID, err)
 	}
 	return l, nil
@@ -622,14 +682,18 @@ type storedSession struct {
 	EndTurn        int    `json:"endTurn"`
 	EndedAt        int64  `json:"endedAt"`
 	BoundaryItemID string `json:"boundaryItemId"`
+	// OpeningTurn is the turn of the accepted message that took the
+	// opening of the session this one's switch started, nil while none has
+	// (MarkSessionOpeningTaken).
+	OpeningTurn *int `json:"openingTurn,omitempty"`
 }
 
 // storedSessionColumns reads a storedSession from thread_sessions.
-const storedSessionColumns = `thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id`
+const storedSessionColumns = `thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id, opening_turn`
 
 func scanStoredSession(row interface{ Scan(...any) error }) (storedSession, error) {
 	var c storedSession
-	err := row.Scan(&c.ThreadID, &c.Seq, &c.Provider, &c.Model, &c.SessionRef, &c.EndTurn, &c.EndedAt, &c.BoundaryItemID)
+	err := row.Scan(&c.ThreadID, &c.Seq, &c.Provider, &c.Model, &c.SessionRef, &c.EndTurn, &c.EndedAt, &c.BoundaryItemID, &c.OpeningTurn)
 	return c, err
 }
 
@@ -657,9 +721,9 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession, figure ProviderThreadCos
 		return fmt.Errorf("%w: %s session %d has no provider or boundary row", ErrInvalidThreadSession, c.ThreadID, c.Seq)
 	}
 	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id,
-		cost_usd_micros, cost_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		cost_usd_micros, cost_source, opening_turn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ThreadID, c.Seq, c.Provider, c.Model, c.SessionRef, c.EndTurn, c.EndedAt, c.BoundaryItemID,
-		figure.CostUSDMicros, figure.CostSource); err != nil {
+		figure.CostUSDMicros, figure.CostSource, c.OpeningTurn); err != nil {
 		return fmt.Errorf("store: record session %d of %s: %w", c.Seq, c.ThreadID, err)
 	}
 	return nil
@@ -673,7 +737,7 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession, figure ProviderThreadCos
 // them. A fork cut there starts its live session with no ref. A fork
 // that keeps nothing keeps no closed turn, so a source with closed
 // sessions refuses it.
-func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkCut) error {
+func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkCut, freshSession bool) error {
 	live, err := liveSessionQ(tx, source.threadID)
 	if err != nil {
 		return err
@@ -700,11 +764,36 @@ func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkC
 			return fmt.Errorf("%w: %s at turn %d, its live session starts at turn %d", ErrForkInClosedSession, source.threadID, cut.turn, live.firstTurn)
 		}
 	}
+	if live.seq == 0 {
+		return nil
+	}
+	// An opening stays taken only when the fork keeps the turn that took it
+	// whole: a turn before the cut's, or the cut's when the cut falls after
+	// its last row. Otherwise the fork's next message carries it. An
+	// earlier session's opening is before the live session's first turn,
+	// so before the cut's.
+	keptWhole := cut.turn
+	if live.openingTaken {
+		_, past, err := lastRowTx(tx, source.threadID, cut.turn, "items.item_index >= "+boundInt, cut.item)
+		if err != nil {
+			return err
+		}
+		if !past {
+			keptWhole++
+		}
+	}
+	// A fork whose provider session starts fresh keeps no opening of the
+	// live session's switch; an earlier session's is before its first turn.
+	if freshSession {
+		keptWhole = min(keptWhole, live.firstTurn)
+	}
 	// The copies keep no provider figure: a fork copies none of its
 	// source's usage rows, so the spend of these sessions is the source's.
-	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id)
-		SELECT ?, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id FROM thread_sessions WHERE thread_id = ?`,
-		forkID, source.threadID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO thread_sessions (thread_id, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id, opening_turn)
+		SELECT ?, seq, provider, model, session_ref, end_turn, ended_at, boundary_item_id,
+		       CASE WHEN opening_turn < ? THEN opening_turn END
+		  FROM thread_sessions WHERE thread_id = ?`,
+		forkID, keptWhole, source.threadID); err != nil {
 		return fmt.Errorf("store: copy the sessions of %s to its fork %s: %w", source.threadID, forkID, err)
 	}
 	return nil

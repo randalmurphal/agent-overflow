@@ -342,18 +342,18 @@ func (s *Store) NextTurnIndex(threadID string) (int, error) {
 	return next, err
 }
 
-// NextTurn is NextTurnIndex with the live session's first turn, which the
-// same read finds: 0 for a thread that never switched.
-func (s *Store) NextTurn(threadID string) (next, liveFirst int, err error) {
+// NextTurn is NextTurnIndex with the start of the live session, which the
+// same read finds: the zero SessionStart for a thread that never switched.
+func (s *Store) NextTurn(threadID string) (next int, start SessionStart, err error) {
 	index, err := s.lastTurnIndex(threadID)
 	if err != nil {
-		return 0, 0, err
+		return 0, SessionStart{}, err
 	}
-	first, err := liveFirstTurnQ(s.reader(), threadID)
+	start, err = liveSessionStartQ(s.reader(), threadID)
 	if err != nil || !index.Valid {
-		return first, first, err
+		return start.FirstTurn, start, err
 	}
-	return max(int(index.Int64)+1, first), first, nil
+	return max(int(index.Int64)+1, start.FirstTurn), start, nil
 }
 
 // LiveTurnIndex is the turn a provider event files into when no turn is
@@ -365,21 +365,11 @@ func (s *Store) LiveTurnIndex(threadID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	first, err := liveFirstTurnQ(s.reader(), threadID)
+	start, err := liveSessionStartQ(s.reader(), threadID)
 	if err != nil {
 		return 0, err
 	}
-	return max(last, first), nil
-}
-
-// liveFirstTurnQ is threadID's live session's first turn: the last closed
-// session's end_turn, or 0 for a thread that never switched.
-func liveFirstTurnQ(q sqlQueryer, threadID string) (int, error) {
-	var first int
-	if err := q.QueryRow(`SELECT COALESCE(MAX(end_turn), 0) FROM thread_sessions WHERE thread_id = ?`, threadID).Scan(&first); err != nil {
-		return 0, fmt.Errorf("store: read the live session's first turn of %s: %w", threadID, err)
-	}
-	return first, nil
+	return max(last, start.FirstTurn), nil
 }
 
 // lastTurnIndex reads the newest row through the timeline arms, each an

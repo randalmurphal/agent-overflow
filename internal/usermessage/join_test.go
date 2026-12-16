@@ -57,6 +57,8 @@ func nonZeroValue(t *testing.T, typ reflect.Type) reflect.Value {
 		return reflect.ValueOf("x").Convert(typ)
 	case reflect.Bool:
 		return reflect.ValueOf(true).Convert(typ)
+	case reflect.Int:
+		return reflect.ValueOf(1).Convert(typ)
 	case reflect.Pointer:
 		return reflect.New(typ.Elem())
 	case reflect.Slice:
@@ -418,5 +420,48 @@ func TestMergeHandOffBlockKeepsTheMeta(t *testing.T) {
 	}
 	if same, err := MergeHandOffBlock(`{"sendId":"s1"}`, ""); err != nil || same != `{"sendId":"s1"}` {
 		t.Fatalf("an empty block = %q %v", same, err)
+	}
+}
+
+// A session's opening merges its block and the session it opens in one
+// write, beside what the meta holds, and the send's registration reads
+// both back (SendOfRow). An opening with no session is refused.
+func TestASessionOpeningMarksTheSendThatCarriesIt(t *testing.T) {
+	merged, err := MergeSessionOpening(`{"sendId":"s1"}`, SessionOpening{Block: "block", EndTurn: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := FromItem(store.Item{Meta: merged})
+	if err != nil || meta.HandOffBlock != "block" || meta.OpensSession != 4 || meta.SendID != "s1" {
+		t.Fatalf("merged meta = %+v, %v", meta, err)
+	}
+	if members, opens := SendOfRow(merged); !slices.Equal(members, []string{"s1"}) || opens != 4 {
+		t.Fatalf("the send of the row = %v, opens %d; want [s1], 4", members, opens)
+	}
+	if members, opens := SendOfRow(`{"handOffBlock":"an assistant's"}`); !slices.Equal(members, []string{""}) || opens != 0 {
+		t.Fatalf("a handoff's send = %v, opens %d; want a person's, opening nothing", members, opens)
+	}
+	if same, err := MergeSessionOpening(`{"sendId":"s1"}`, SessionOpening{}); err != nil || same != `{"sendId":"s1"}` {
+		t.Fatalf("no opening = %q %v", same, err)
+	}
+	if _, err := MergeSessionOpening(`{}`, SessionOpening{Block: "block"}); err == nil {
+		t.Fatal("an opening of no session merged")
+	}
+}
+
+// A join keeps the opening a member carried with its block, and the store
+// reads the mark by the key the meta writes (store.MetaKeyOpensSession).
+func TestAJoinKeepsTheOpeningWithItsBlock(t *testing.T) {
+	joined := JoinMetas([]Meta{{SendID: "a", HandOffBlock: "block", OpensSession: 4}, {SendID: "b"}})
+	if joined.HandOffBlock != "block" || joined.OpensSession != 4 {
+		t.Fatalf("the joined meta = %+v; want the first member's block and the session it opens", joined)
+	}
+	later := JoinMetas([]Meta{{SendID: "a"}, {SendID: "b", HandOffBlock: "block", OpensSession: 4}, {SendID: "c", HandOffBlock: "other"}})
+	if later.HandOffBlock != "block" || later.OpensSession != 4 {
+		t.Fatalf("the joined meta = %+v; want the block a later member carried and the session it opens", later)
+	}
+	field, _ := reflect.TypeOf(Meta{}).FieldByName("OpensSession")
+	if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != store.MetaKeyOpensSession {
+		t.Fatalf("Meta.OpensSession is written as %q; the store reads %q", name, store.MetaKeyOpensSession)
 	}
 }

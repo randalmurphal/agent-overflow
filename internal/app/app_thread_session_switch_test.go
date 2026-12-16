@@ -982,49 +982,6 @@ func TestASessionSwitchFromCodexCleansItsTerminalsBeforeTheSessionEnds(t *testin
 	}
 }
 
-// The block rides each message of the new session until a turn that
-// carried it ends without an error: a first turn that failed leaves the
-// next message carrying the same block, byte for byte, and the message
-// after a turn that took it carries none.
-func TestTheBlockRidesUntilATurnTakesIt(t *testing.T) {
-	t.Parallel()
-	f := newSwitchFixture(t)
-	f.send(t, "first")
-	f.claudeTurns(t,
-		[]string{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["the build broke"]}`},
-		[]string{`{"type":"assistant","message":{"id":"msg-2","role":"assistant","content":[{"type":"text","text":"ok"}]}}`, mockClaudeResultLine},
-		[]string{`{"type":"assistant","message":{"id":"msg-3","role":"assistant","content":[{"type":"text","text":"ok"}]}}`, mockClaudeResultLine},
-	)
-	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
-	f.send(t, "fails")
-	if turn, ok, err := f.app.store.GetTurnByThreadIndex(f.caller.ID, 2); err != nil || !ok || turn.ErrorMessage == "" {
-		t.Fatalf("turn 2 %+v found=%v err=%v; want it failed", turn, ok, err)
-	}
-	f.send(t, "retries")
-	f.send(t, "after")
-	sent := f.claudeSent(t)
-	if len(sent) != 4 {
-		t.Fatalf("claude was written %q; want four messages", sent)
-	}
-	failedBlock, ok := strings.CutSuffix(sent[1], "fails")
-	retriedBlock, ok2 := strings.CutSuffix(sent[2], "retries")
-	if !ok || !ok2 || !strings.HasPrefix(failedBlock, appMessageOpening+switchBlockOpening) || failedBlock != retriedBlock {
-		t.Fatalf("the failed turn's message %q and the retry %q; want the same block ahead of each", sent[1], sent[2])
-	}
-	if sent[3] != "after" {
-		t.Fatalf("the message after the block was taken %q; want it as typed", sent[3])
-	}
-	// The next Claude session keeps a task list of its own, so the closed
-	// session's tasks do not seed it.
-	tasks, err := os.ReadFile(f.claudeLog + ".tasks")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := f.caller.ID + "-session-1\n"; string(tasks) != want {
-		t.Fatalf("the next session's Claude task lists %q; want %q", tasks, want)
-	}
-}
-
 // A switch of a session that ran no turn closes it like any other: the
 // closed session holds only its boundary turn, the first switch's boundary
 // row keeps its facts, the one-time facts of the opening no turn took ride

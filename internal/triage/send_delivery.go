@@ -37,6 +37,13 @@ type SendDelivery struct {
 	// the message as part of a later one, in TurnIndex. The binding moves.
 	Rebind      bool
 	ReboundFrom int
+	// OpensSession is the end turn of the closed session whose switch's
+	// opening block the message carries, 0 for one that carries none
+	// (PendingSendExpectation.OpensSession). RowTurn is the turn of the
+	// message's row, set with it whether or not the delivery's turn is
+	// known yet (AwaitingTurn): the provider accepted the opening.
+	OpensSession int
+	RowTurn      int
 	// Session is the token of the session whose frame reported the
 	// delivery, empty for a host-originated one. A delivery waiting for its
 	// turn is held with the process state of that session and dropped with
@@ -159,6 +166,7 @@ func (r *Router) placeDeliveriesLocked(threadID, sessionToken string, sends []*p
 		}
 		delivery := SendDelivery{
 			UserItemID: send.AOItemID, SendIDs: ids, Members: members, Session: sessionToken,
+			OpensSession: send.OpensSession, RowTurn: send.TurnIndex,
 			writtenDuring: send.WrittenDuringTurn, opensTurn: deliveryFloor(send),
 		}
 		deliveries = append(deliveries, delivery)

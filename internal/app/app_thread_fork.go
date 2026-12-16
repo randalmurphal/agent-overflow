@@ -329,7 +329,10 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	var cleanups cleanupStack
 
 	timing.next("create")
-	if err := a.threadApplication().CreatePointerFork(fork, session, store.ForkCut{ThroughTurn: atTurnIndex}); err != nil {
+	// A tail fork whose capture found no transcript leaf starts a fresh
+	// provider session, which has not taken the source's opening.
+	freshSession := midTurnCut != nil && midTurnCut.degenerate()
+	if err := a.threadApplication().CreatePointerFork(fork, session, store.ForkCut{ThroughTurn: atTurnIndex, FreshSession: freshSession}); err != nil {
 		return store.Thread{}, forkRefusal(fmt.Errorf("fork thread: create fork thread: %w", err))
 	}
 	cleanups.Add(func() error { return a.cleanupForkThread(fork.ID) })

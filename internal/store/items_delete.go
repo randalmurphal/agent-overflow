@@ -123,6 +123,9 @@ func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) 
 		if err := checkLiveCutTx(tx, live, fromTurnIndex); err != nil {
 			return err
 		}
+		if err := clearCutOpeningTx(tx, live, fromTurnIndex); err != nil {
+			return err
+		}
 		if err := cutAsyncQuestionsTx(tx, threadID, fromTurnIndex, "turn_index >= "+boundInt, []any{fromTurnIndex}); err != nil {
 			return err
 		}
@@ -274,6 +277,9 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 		return nil, HistoryStamp{}, fmt.Errorf("store: delete conversation from item lookup %s/%s: %w", threadID, itemID, err)
 	}
 	if err := checkLiveCutTx(tx, live, turnIndex); err != nil {
+		return nil, HistoryStamp{}, err
+	}
+	if err := clearCutOpeningTx(tx, live, turnIndex); err != nil {
 		return nil, HistoryStamp{}, err
 	}
 	promotion, err := itemmeta.DecodePromotionState(meta)
