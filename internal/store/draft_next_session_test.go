@@ -388,3 +388,40 @@ func TestATransferRefusesAStagedSessionWithNoTurn(t *testing.T) {
 		t.Fatalf("the refused import wrote a draft: found %v, %v", found, err)
 	}
 }
+
+// A draft stages a next session on a thread that shows a turn a provider
+// ran, wherever the turn ran: an imported session's turn and a turn a
+// pointer fork reads from its source qualify. Timeline rows with no turn
+// row do not: a send's row lands before its provider starts the turn.
+func TestADraftStagesOnATurnTheProviderRan(t *testing.T) {
+	s := newTestStore(t)
+
+	mustCreateThread(t, s, "rows")
+	appendTurns(t, s, "rows", 0, 1)
+	if _, err := s.SetThreadDraftNextSession("rows", stagedDifferent, 5); !errors.Is(err, ErrInvalidThreadSession) {
+		t.Fatalf("a stage on rows with no turn row = %v, want ErrInvalidThreadSession", err)
+	}
+
+	newImportTargetThread(t, s, "imported")
+	if err := s.ApplyImportBatch("imported", ImportBatch{
+		Turns:           []Turn{{TurnID: "imported:1", ThreadID: "imported", TurnIndex: 1, StartedAt: 1}},
+		TurnCompletions: []TurnCompletion{{TurnID: "imported:1", CompletedAt: 2, StopReason: "end_turn"}},
+		Rows:            []ImportRow{{Item: Item{ID: "imported-user", TurnIndex: 1, Kind: "user_text", Role: "user", Status: "completed", Meta: "{}", CreatedAt: 1}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustStageNextSession(t, s, "imported", stagedDifferent)
+
+	// A fork copies the turn row of its cut turn. Forked while a send's
+	// turn has not started, it copies none and reads the turn that ran from
+	// its source.
+	mustCreateThread(t, s, "src")
+	appendRanTurns(t, s, "src", 0, 1)
+	appendTurns(t, s, "src", 1, 2)
+	mustPointerFork(t, s, "src", "fork", ForkCut{})
+	var own int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM turns WHERE thread_id = 'fork'`).Scan(&own); err != nil || own != 0 {
+		t.Fatalf("the fork holds %d turn rows of its own, %v; want it to read its turn from the source", own, err)
+	}
+	mustStageNextSession(t, s, "fork", stagedDifferent)
+}

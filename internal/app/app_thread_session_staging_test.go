@@ -522,9 +522,9 @@ func TestAStagedSessionChangedDuringTheSendRefusesBeforeTheSwitchStopsAnything(t
 }
 
 // Staging refuses a kind of session it does not know, a session the
-// thread could not switch to, and a thread that never ran a turn, writing
-// nothing; a staged session is announced as a draft write, and a clear
-// removes it.
+// thread could not switch to, and a thread that never ran a turn, a row
+// with no turn the provider ran included, writing nothing; a staged
+// session is announced as a draft write, and a clear removes it.
 func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
@@ -535,6 +535,9 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 	if _, err := f.app.store.UpsertItem(store.Item{ID: "ran", ThreadID: f.caller.ID, TurnIndex: 0, Kind: "user_text",
 		Role: "user", Status: "completed", Summary: "hi", CreatedAt: 1, UpdatedAt: 1}, nil); err != nil {
 		t.Fatal(err)
+	}
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, differentWork); !errors.Is(err, errSwitchRefused) || !strings.Contains(err.Error(), "ran no turn") {
+		t.Fatalf("staging on a thread whose only row ran no turn = %v; want it refused", err)
 	}
 	insertCompletedTurnForAppTest(t, f.app, f.caller.ID, "ran-turn", 1, 2)
 	for _, choice := range []sessionswitch.Choice{
@@ -943,4 +946,51 @@ func writeSwitchCodexSteering(t *testing.T, logPath string) string {
     continue
   fi
 `)
+}
+
+// A first send's row lands before Claude starts its turn. Staging in that
+// window is refused: the row is not a turn the provider ran, and Claude
+// can still retire the send unrun, which deletes the row and returns its
+// text to the composer. Once the provider runs a turn, staging takes.
+func TestStagingWaitsForTheFirstTurnTheProviderRuns(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	id := f.caller.ID
+	next, err := f.app.store.NextTurnIndex(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	row := store.Item{ID: "user:unrun", ThreadID: id, TurnIndex: next, Kind: "user_text", Role: "user", Status: "completed", Summary: "never ran", CreatedAt: now, UpdatedAt: now}
+	if _, err := f.app.store.AppendItem(row); err != nil {
+		t.Fatal(err)
+	}
+	f.app.triageRouter().RegisterPendingSendWithExpectation(id, row.ID, next, triage.PendingSendExpectation{ProviderItemID: "u-unrun"})
+	if err := f.app.stageNextSession(t.Context(), id, differentWork); !errors.Is(err, errSwitchRefused) || !strings.Contains(err.Error(), "ran no turn") {
+		t.Fatalf("staging while the first send's turn has not started = %v; want it refused", err)
+	}
+	for _, state := range []provider.CommandLifecycleState{provider.CommandQueued, provider.CommandCancelled} {
+		meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: "u-unrun", State: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: id, ItemID: "u-unrun", Meta: meta, Timestamp: time.Now()}); err != nil {
+			t.Fatalf("lifecycle %s: %v", state, err)
+		}
+	}
+	waitfor.Until(t, "the unrun send to reach the composer", func() bool {
+		draft, _, err := f.app.store.GetThreadDraft(id)
+		return err == nil && draft.Content == "never ran"
+	})
+	if draft, _, err := f.app.store.GetThreadDraft(id); err != nil || !draft.NextSession.IsZero() {
+		t.Fatalf("the restored draft = %+v, %v; want nothing staged", draft, err)
+	}
+	if _, found, err := f.app.store.GetThreadItem(id, row.ID); err != nil || found {
+		t.Fatalf("the unrun row: found %v, %v; want it deleted by the restore", found, err)
+	}
+
+	f.send(t, "first")
+	if err := f.app.stageNextSession(t.Context(), id, differentWork); err != nil {
+		t.Fatalf("staging after the first turn ran: %v", err)
+	}
 }
