@@ -168,6 +168,14 @@ type restStop struct {
 	user bool
 }
 
+// endingSession is r for the interrupts its rest follows with the end of the
+// thread's session: of the thread's turn, and of the turns of the requests
+// on it (turnStop.endsSession).
+func (r restStop) endingSession() restStop {
+	r.turn.endsSession = true
+	return r
+}
+
 // userRestStop is a person's Stop of a spawned thread's Agents row.
 func userRestStop() restStop {
 	return restStop{
@@ -242,13 +250,10 @@ func (a *App) restThreadHere(ctx context.Context, threadID string, by restStop, 
 	// does not start it again (pauseRunsOfRestingThread).
 	a.pauseRunsOfRestingThread(threadID, result)
 	// Every request on it settles before its session ends, so the teardown
-	// gives none of their messages back to the queue. Every interrupt from
-	// here to the teardown is followed by it (threadRestFence.endSession).
-	endSession := a.resting.endSession(threadID)
-	defer endSession()
-	a.stopRequestsOnRestingThread(ctx, threadID, by, result)
-	background, err := a.endRestingThreadSession(threadID, by, result)
-	endSession()
+	// gives none of their messages back to the queue.
+	ending := by.endingSession()
+	a.stopRequestsOnRestingThread(ctx, threadID, ending, result)
+	background, err := a.endRestingThreadSession(threadID, ending, result)
 	result.Background += background
 	fail("end its session", err)
 	// Its async questions outlive the session, and close with the rest as

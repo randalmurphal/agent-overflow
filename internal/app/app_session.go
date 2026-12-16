@@ -1468,7 +1468,7 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 			}
 			a.triageRouter().ClearCancelledACPDirectSends(threadID, stampToken)
 		}
-		a.eagerPersistFlushSendsOnInterrupt(threadID, sess, interruptedTurn, stampToken)
+		a.eagerPersistFlushSendsOnInterrupt(threadID, sess, interruptedTurn, stampToken, stop.endsSession)
 	}
 	if discardsMessage {
 		a.noticeClaudeTUIDiscardedMessage(threadID)
@@ -1496,8 +1496,10 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 // when no turn was open) — see EagerPersistDeferredFlushSends for why
 // it cannot be sampled here (round-5, R5-4). stampToken is the pre-ack
 // mark's token, fencing the eager stamp against newer concurrent
-// interrupts and session replacement (round-9, R9-5/R9-6).
-func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, interruptedTurn int, stampToken triage.FlushStampToken) {
+// interrupts and session replacement (round-9, R9-5/R9-6). endsSession
+// is the stop's (turnStop.endsSession): its teardown follows and settles
+// the steered sends, so they are not re-sent.
+func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, interruptedTurn int, stampToken triage.FlushStampToken, endsSession bool) {
 	// Message-anchor recording for both paths happens INSIDE the router
 	// calls, under the thread's flush anchor lock, via the confirmed
 	// hook. This is the rows' baseline anchor (rollback stays offered if
@@ -1531,11 +1533,10 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 		return
 	}
 	// A stop that ends the whole session (a Stop of a worker, turning
-	// assistants off) marks it before it interrupts. The session is about
-	// to close, so a resend would start a turn whose work is thrown away.
-	// The sends stay pending, and the teardown settles them with the rest
-	// of the queue.
-	if a.resting.endsSession(threadID) {
+	// assistants off) tears it down next, so a resend would start a turn
+	// whose work is thrown away. The sends stay pending, and the teardown
+	// settles them with the rest of the queue.
+	if endsSession {
 		return
 	}
 

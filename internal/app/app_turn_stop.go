@@ -23,6 +23,11 @@ type turnStop struct {
 	// consent is set only on the user's own Stop: the background agents it
 	// was confirmed to kill. Every other stop is never refused.
 	consent *agentKillConsent
+	// endsSession marks a stop that ends the thread's session after it
+	// interrupts the turn (restStop.endingSession). Its teardown settles a
+	// steer the interrupt cut, so the steer is not sent again as a new turn
+	// (eagerPersistFlushSendsOnInterrupt).
+	endsSession bool
 }
 
 // stopByUser is the user's Stop, confirmed to kill the background agents

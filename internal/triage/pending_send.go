@@ -1023,7 +1023,10 @@ func (r *Router) RetireFailedPendingSendByProviderItemID(threadID, providerItemI
 // non-steered sends (including TurnInput flush rows and post-interrupt resends)
 // after an ACP session/cancel settles before any provider update arrived.
 // Steered flush sends (DeferredItem != nil && !TurnInput) are left for
-// EagerPersistDeferredFlushSends + resend. Fenced by tok.threadEpoch.
+// EagerPersistDeferredFlushSends + resend. So is a steered send an earlier
+// interrupt eager-persisted and did not resend (WasDeferred && !TurnInput):
+// that interrupt's stop ends the session, and its teardown settles the send
+// and its row. Fenced by tok.threadEpoch.
 func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampToken) {
 	if threadID == "" {
 		return
@@ -1046,7 +1049,7 @@ func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampTok
 		// EagerPersistDeferredFlushSends will persist them into the timeline
 		// and eagerPersistFlushSendsOnInterrupt clears TurnInput entries while
 		// codexResendAfterInterrupt clears and re-sends steered entries.
-		if entry.Shape == sendShapeFlush && entry.DeferredItem != nil {
+		if entry.Shape == sendShapeFlush && (entry.DeferredItem != nil || (entry.WasDeferred && !entry.TurnInput)) {
 			filtered = append(filtered, entry)
 			continue
 		}
