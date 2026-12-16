@@ -343,7 +343,7 @@ func TestNewSessionFollowsTheHook(t *testing.T) {
 		rec := &eventRecorder{}
 		s, err := NewSession(context.Background(), testThread, Config{
 			Home:   providertest.Home(),
-			Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0),
+			Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0),
 			Binary: binary, WorkDir: t.TempDir(), HookCmd: "/opt/ao", Resume: tc.resume, SessionStartHook: tc.hook,
 		}, rec.record)
 		if err != nil {

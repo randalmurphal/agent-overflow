@@ -127,10 +127,10 @@ func buildLaunchOptions(cfg Config, systemPromptPath, appendSystemPromptPath, mc
 		args = append(args, "--allowedTools", tool)
 	}
 
-	// The hook block and cfg.Retention's cleanupPeriodDays share the one
+	// The hook block and cfg.Cleanup's cleanupPeriodDays share the one
 	// `--settings` flag; the transcript sweep covers the whole config home,
 	// whichever surface runs it (claude/retention.go).
-	line, err := claude.NewCommandLine(cfg.Retention, settings, args...)
+	line, err := claude.NewCommandLine(cfg.Cleanup.In(cfg.Home), settings, args...)
 	if err != nil {
 		return terminal.SessionOptions{}, fmt.Errorf("claudetui: %w", err)
 	}

@@ -170,11 +170,11 @@ type Config struct {
 	// CLAUDE_CODE_HARBOR_KITE gate and sets it only when the setting asks.
 	CrossSessionEnabled bool
 	CrossSessionInbound string
-	// Retention is the TUI's answer to the transcript sweep, carried in the
-	// `--settings` block. The TUI sweeps the same config home a headless
-	// session does; see claude/retention.go. The zero value refuses the
-	// launch.
-	Retention claude.Retention
+	// Cleanup is the TUI's answer to the transcript sweep, carried in the
+	// `--settings` block for a launch in Home. The TUI sweeps the same
+	// config home a headless session does; see claude/retention.go. The
+	// zero value refuses the launch.
+	Cleanup claude.Cleanup
 	// Upstream overrides the gateway's forward target. Empty means the real
 	// Anthropic API; tests point it at a stub.
 	Upstream string

@@ -12,11 +12,14 @@ import (
 	"agent-overflow/internal/provider/providertest"
 )
 
-// withTestRetention answers for the user's home with no period when cfg, in
-// a test that does not exercise retention, gives no answer.
+// withTestRetention answers with no period in a test home when cfg, in a
+// test that does not exercise retention, gives no answer.
 func withTestRetention(cfg Config) Config {
-	if cfg.Retention == (Retention{}) {
-		cfg.Retention = UserHomeRetention(0)
+	if cfg.Cleanup == (Cleanup{}) {
+		cfg.Cleanup = CleanupDays(0)
+	}
+	if cfg.Home.IsZero() {
+		cfg.Home = providertest.Home()
 	}
 	return cfg
 }

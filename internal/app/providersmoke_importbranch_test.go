@@ -260,7 +260,7 @@ func (d *providerSmokeClaudeDriver) runTurn(t *testing.T, turn providerSmokeClau
 		RuntimeMode: provider.RuntimeReadOnly,
 	})
 	cfg.Binary = d.binaryPath
-	cfg.Retention = claude.UserHomeRetention(0)
+	cfg.Cleanup = claude.CleanupDays(0)
 	cfg.Reaper = procutiltest.Reaper()
 
 	var (

@@ -181,7 +181,7 @@ func TestAWatchFireReadsItsRowOnce(t *testing.T) {
 	// A live session mid-turn, so the wake waits in the queue and nothing
 	// starts a provider.
 	sess, err := claude.NewSession(context.Background(), thread.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, filepath.Join(t.TempDir(), "stdin.jsonl")), WorkDir: thread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, filepath.Join(t.TempDir(), "stdin.jsonl")), WorkDir: thread.WorkspacePath},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatal(err)

@@ -690,7 +690,7 @@ func TestE2E_InterruptDoesNotKillBackground(t *testing.T) {
 			sess, err := claude.NewSession(
 				context.Background(),
 				thread.ID,
-				claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: passthroughBinary, WorkDir: workspace},
+				claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: passthroughBinary, WorkDir: workspace},
 				func(provider.ProviderEvent) {},
 			)
 			if err != nil {

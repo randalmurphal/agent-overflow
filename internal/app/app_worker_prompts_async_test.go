@@ -753,7 +753,7 @@ func (f asyncQuestionFixture) workerRecordingSession(t *testing.T) string {
 	t.Helper()
 	stdinLog := filepath.Join(t.TempDir(), "stdin.jsonl")
 	sess, err := claude.NewSession(context.Background(), f.worker.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: f.worker.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: f.worker.WorkspacePath},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatal(err)

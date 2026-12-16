@@ -282,7 +282,7 @@ func TestFlushAcknowledgementClassifiesTheJoinedRow(t *testing.T) {
 				t.Fatalf("seed tool_call: %v", err)
 			}
 			sess, err := claude.NewSession(context.Background(), thread.ID,
-				claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, filepath.Join(t.TempDir(), "stdin.jsonl")), WorkDir: workspace},
+				claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, filepath.Join(t.TempDir(), "stdin.jsonl")), WorkDir: workspace},
 				func(provider.ProviderEvent) {})
 			if err != nil {
 				t.Fatalf("claude.NewSession: %v", err)

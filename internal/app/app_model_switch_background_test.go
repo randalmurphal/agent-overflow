@@ -64,7 +64,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 				if providerName == "claude" {
 					cfg := claude.ConfigFromOptions(opts)
 					cfg.Reaper = procutiltest.Reaper()
-					cfg.Retention = claude.UserHomeRetention(0)
+					cfg.Cleanup = claude.CleanupDays(0)
 					cfg.Binary = binary
 					cfg.Home = providertest.Home()
 					entry.Claude, err = claude.NewSession(context.Background(), thread.ID, cfg, func(provider.ProviderEvent) {})
@@ -224,7 +224,7 @@ func TestDeferredConfigReconnectRechecksWorkAfterLiveApply(t *testing.T) {
 	live := newSessionLiveness(time.Now().Add(-time.Minute))
 	cfg := claude.ConfigFromOptions(opts)
 	cfg.Reaper = procutiltest.Reaper()
-	cfg.Retention = claude.UserHomeRetention(0)
+	cfg.Cleanup = claude.CleanupDays(0)
 	cfg.Binary = binary
 	cfg.Home = providertest.Home()
 	sess, err := claude.NewSession(context.Background(), thread.ID, cfg, func(evt provider.ProviderEvent) {

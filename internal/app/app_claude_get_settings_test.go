@@ -67,7 +67,7 @@ func seedClaudeGetSettingsThread(
 	sess, err := claude.NewSession(context.Background(), id, claude.Config{
 		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
-		Retention:       claude.UserHomeRetention(0),
+		Cleanup:         claude.CleanupDays(0),
 		Binary:          binary,
 		Model:           "claude-opus-5",
 		ReasoningEffort: "high",

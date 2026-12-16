@@ -30,11 +30,11 @@ func TestNewSessionRefusesAConfigWithNoClaudeHome(t *testing.T) {
 		"a Codex home": {codexHome, provider.ErrNotInHome},
 	} {
 		_, err := NewSession(t.Context(), testThread, Config{
-			Home:      tc.home,
-			Binary:    filepath.Join(t.TempDir(), "must-not-spawn"),
-			WorkDir:   t.TempDir(),
-			Reaper:    procutiltest.Reaper(),
-			Retention: claude.UserHomeRetention(0),
+			Home:    tc.home,
+			Binary:  filepath.Join(t.TempDir(), "must-not-spawn"),
+			WorkDir: t.TempDir(),
+			Reaper:  procutiltest.Reaper(),
+			Cleanup: claude.CleanupDays(0),
 		}, func(provider.ProviderEvent) {})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: NewSession error = %v, want %v", name, err, tc.want)

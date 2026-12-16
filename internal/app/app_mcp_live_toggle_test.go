@@ -50,11 +50,11 @@ func TestSetThreadMcpServerEnabled_Claude_LiveSession_FiresToggleRPC(t *testing.
 		context.Background(),
 		thread.ID,
 		claude.Config{
-			Home:      providertest.Home(),
-			Reaper:    procutiltest.Reaper(),
-			Retention: claude.UserHomeRetention(0),
-			Binary:    binary,
-			WorkDir:   workspace,
+			Home:    providertest.Home(),
+			Reaper:  procutiltest.Reaper(),
+			Cleanup: claude.CleanupDays(0),
+			Binary:  binary,
+			WorkDir: workspace,
 		},
 		func(provider.ProviderEvent) {},
 	)
@@ -193,11 +193,11 @@ func TestListThreadMcpServers_Claude_LiveSession_UsesSessionTruth(t *testing.T) 
 		context.Background(),
 		thread.ID,
 		claude.Config{
-			Home:      providertest.Home(),
-			Reaper:    procutiltest.Reaper(),
-			Retention: claude.UserHomeRetention(0),
-			Binary:    binary,
-			WorkDir:   workspace,
+			Home:    providertest.Home(),
+			Reaper:  procutiltest.Reaper(),
+			Cleanup: claude.CleanupDays(0),
+			Binary:  binary,
+			WorkDir: workspace,
 		},
 		func(provider.ProviderEvent) {},
 	)

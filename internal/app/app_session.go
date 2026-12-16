@@ -796,7 +796,7 @@ func (a *App) spawnProviderSession(
 		}
 		cfg.AccessDirs = mem.Dirs
 		applyClaudeSessionAxes(&cfg, appSettings.ClaudeSessionAxesForProvider(t.Provider))
-		cfg.Retention = a.claudeRetention(home, cfg.WorkDir)
+		cfg.Cleanup = a.claudeCleanup(home, cfg.WorkDir)
 		// The peer-visible name rides the Config rather than the options
 		// bundle on purpose: it is live-changeable through `/rename`, so
 		// letting the reconciler see it would queue a restart every time a
@@ -1105,7 +1105,7 @@ func (a *App) claudeTUISessionConfig(
 	}
 	cfg.AccessDirs = mem.Dirs
 	cfg.MCPServers, cfg.AllowedTools = claudeTUIMCPServers(mcpServers)
-	cfg.Retention = a.claudeRetention(home, cfg.WorkDir)
+	cfg.Cleanup = a.claudeCleanup(home, cfg.WorkDir)
 	cfg.Upstream = a.claudetuiUpstream()
 	cfg.EventLogger = a.logger
 	cfg.Reaper = a.groupReaper("claude terminal session")

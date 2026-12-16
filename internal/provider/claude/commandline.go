@@ -63,6 +63,31 @@ func HomeRetention(home provider.Home, days int) Retention {
 // none.
 func (r Retention) CleanupPeriodDays() int { return r.days }
 
+// Cleanup is a session's answer to the transcript sweep without the home it
+// runs in: the session's Retention is HomeRetention in its Config.Home
+// (Cleanup.In), so the two cannot name different homes. The zero value is
+// no answer, and the session refuses it.
+type Cleanup struct {
+	answered bool
+	days     int
+}
+
+// CleanupDays answers with days, a CleanupPeriodOverride result for the
+// session's working directory: the process carries it, or nothing when it
+// is 0.
+func CleanupDays(days int) Cleanup {
+	return Cleanup{answered: true, days: max(days, 0)}
+}
+
+// In is the Retention of a launch in home carrying c: HomeRetention, or the
+// zero Retention, which NewCommandLine refuses, when c is no answer.
+func (c Cleanup) In(home provider.Home) Retention {
+	if !c.answered {
+		return Retention{}
+	}
+	return HomeRetention(home, c.days)
+}
+
 // errNoRetention refuses a launch built without a Retention.
 var errNoRetention = errors.New("claude: the launch gives no transcript retention answer")
 

@@ -389,7 +389,7 @@ func newIdleClaudeRequestTarget(t *testing.T, f *requestFixture) *heldRequestTar
 	stdinLog := filepath.Join(t.TempDir(), "claude-stdin.jsonl")
 	sessionEvents := &atomic.Pointer[func(provider.ProviderEvent)]{}
 	sess, err := claude.NewSession(context.Background(), thread.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
 		forwardTo(sessionEvents))
 	if err != nil {
 		t.Fatalf("claude.NewSession: %v", err)

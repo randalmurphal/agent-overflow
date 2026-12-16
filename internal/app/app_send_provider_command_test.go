@@ -107,7 +107,7 @@ func installCapturingClaudeSession(t *testing.T, app *App, thread store.Thread, 
 	sess, err := claude.NewSession(
 		context.Background(),
 		thread.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeStdinCapturingClaudeBinary(t, capturePath), WorkDir: thread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeStdinCapturingClaudeBinary(t, capturePath), WorkDir: thread.WorkspacePath},
 		func(provider.ProviderEvent) {},
 	)
 	if err != nil {

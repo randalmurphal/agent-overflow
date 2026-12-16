@@ -297,7 +297,7 @@ done
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:                providertest.Home(),
 		Reaper:              procutiltest.Reaper(),
-		Retention:           UserHomeRetention(0),
+		Cleanup:             CleanupDays(0),
 		Binary:              scriptPath,
 		CrossSessionEnabled: true,
 		PeerSessionName:     "old-name",
@@ -506,7 +506,7 @@ func TestSendReleasesTheIssuedUUIDWhenTheWriteFails(t *testing.T) {
 	scriptDir := t.TempDir()
 	scriptPath := filepath.Join(scriptDir, "mock-claude")
 	mockexec.Write(t, scriptPath, "#!/bin/bash\nexec cat\n")
-	s, err := NewSession(context.Background(), testThread, Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: scriptPath}, func(provider.ProviderEvent) {})
+	s, err := NewSession(context.Background(), testThread, Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: CleanupDays(0), Binary: scriptPath}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestConcurrentRenamePeerSessionEndsOnTheSameNameTheWireDoes(t *testing.T) {
 		s, err := NewSession(context.Background(), testThread, Config{
 			Home:                providertest.Home(),
 			Reaper:              procutiltest.Reaper(),
-			Retention:           UserHomeRetention(0),
+			Cleanup:             CleanupDays(0),
 			Binary:              scriptPath,
 			CrossSessionEnabled: true,
 		}, func(provider.ProviderEvent) {})
@@ -843,7 +843,7 @@ func TestRenamePeerSessionMarksItsOutputRowSuppressed(t *testing.T) {
 	s, err := NewSession(context.Background(), testThread, Config{
 		Home:                providertest.Home(),
 		Reaper:              procutiltest.Reaper(),
-		Retention:           UserHomeRetention(0),
+		Cleanup:             CleanupDays(0),
 		Binary:              scriptPath,
 		CrossSessionEnabled: true,
 	}, func(provider.ProviderEvent) {})

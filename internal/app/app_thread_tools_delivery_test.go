@@ -78,7 +78,7 @@ func newHeldRequestTarget(t *testing.T, f *requestFixture) *heldRequestTarget {
 	stdinLog := filepath.Join(t.TempDir(), "claude-stdin.jsonl")
 	sessionEvents := &atomic.Pointer[func(provider.ProviderEvent)]{}
 	sess, err := claude.NewSession(context.Background(), thread.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
 		forwardTo(sessionEvents))
 	if err != nil {
 		t.Fatalf("claude.NewSession: %v", err)
@@ -748,7 +748,7 @@ func TestAReapedRequestGoesToASessionThatStartedBeforeItWasQueuedAgain(t *testin
 	}
 	stdin := filepath.Join(t.TempDir(), "next-session-stdin.jsonl")
 	next, err := claude.NewSession(context.Background(), h.thread.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdin), WorkDir: h.thread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, stdin), WorkDir: h.thread.WorkspacePath},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		unlock()

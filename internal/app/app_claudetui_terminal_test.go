@@ -33,12 +33,12 @@ func newTakeControlFixture(t *testing.T) (*App, string) {
 
 	const threadID = "thread-take-control"
 	sess, err := claudetui.NewSession(context.Background(), threadID, claudetui.Config{
-		Home:      providertest.Home(),
-		Reaper:    procutiltest.Reaper(),
-		Retention: claude.UserHomeRetention(0),
-		Binary:    binary,
-		WorkDir:   dir,
-		Env:       provider.EnvInput{Custom: map[string]string{"HOME": dir}},
+		Home:    providertest.Home(),
+		Reaper:  procutiltest.Reaper(),
+		Cleanup: claude.CleanupDays(0),
+		Binary:  binary,
+		WorkDir: dir,
+		Env:     provider.EnvInput{Custom: map[string]string{"HOME": dir}},
 	}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("claudetui.NewSession: %v", err)
