@@ -1486,7 +1486,7 @@ func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) 
 	// and parks on LockMutationsCtx.
 	reconnectDone := make(chan error, 1)
 	if !app.flushDispatch.wg.Go(func() {
-		reconnectDone <- app.reconnectDeadSession(thread.ID)
+		reconnectDone <- app.reconnectDeadSession(thread.ID, deathGuardHolds)
 	}) {
 		t.Fatal("flushDispatch.wg refused pre-shutdown reconnectDeadSession")
 	}

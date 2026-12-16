@@ -209,7 +209,8 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 				if current, ok := a.sessionManager().get(threadID); ok {
 					return current.Token == sessionToken
 				}
-				return a.triageRouter() != nil && a.triageRouter().ThreadEpoch(threadID) == deathEpoch
+				router := a.triageRouter()
+				return router == nil || router.ThreadEpoch(threadID) == deathEpoch
 			}
 			a.flushDispatch.wg.Go(func() {
 				a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, deathRestoreGuard)
@@ -227,7 +228,7 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 					// first, the death's queue is restored before that; a
 					// second restore drains nothing.
 					a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, guard)
-					a.attemptAutoReconnect(threadID)
+					a.attemptAutoReconnect(threadID, guard)
 				})
 			}
 			// The provider emits nothing after "disconnected". Only the
@@ -302,7 +303,9 @@ func (a *App) observeFrameBeforeTriage(threadID, sessionToken, providerType stri
 // a turn (see the clear in sessionEventHandler); if reconnect itself fails
 // or a second death lands before the new session serves a turn, the
 // session_died banner already dispatched stays put for the user to act on.
-func (a *App) attemptAutoReconnect(threadID string) {
+// guard is the death's restore guard, which the reconnect checks again
+// under the thread action lock it acts under (reconnectDeadSession).
+func (a *App) attemptAutoReconnect(threadID string, guard func() bool) {
 	if a.shuttingDown.Load() {
 		return
 	}
@@ -329,7 +332,7 @@ func (a *App) attemptAutoReconnect(threadID string) {
 	if !a.markAutoReconnectAttempted(threadID) {
 		return
 	}
-	if err := a.reconnectDeadSession(threadID); err != nil {
+	if err := a.reconnectDeadSession(threadID, guard); err != nil {
 		if a.shuttingDown.Load() || errors.Is(err, ErrShuttingDown) || errors.Is(err, context.Canceled) {
 			return
 		}
@@ -345,12 +348,19 @@ func (a *App) attemptAutoReconnect(threadID string) {
 // reconnectDeadSession is the auto-reconnect body. It reconnects only while
 // the thread has no live session: a send or start since the death already
 // replaced the dead one, and stopping that would end its turn and drop its
-// queue. A manual Reconnect still restarts unconditionally.
-func (a *App) reconnectDeadSession(threadID string) error {
+// queue. It also reconnects only while guard, the death's restore guard,
+// holds under the thread action lock: the thread read before that lock can
+// predate a session switch that committed since (Router.SessionSwitched),
+// whose queue is the next session's. A manual Reconnect still restarts
+// unconditionally.
+func (a *App) reconnectDeadSession(threadID string, guard func() bool) error {
 	if a.shuttingDown.Load() {
 		return nil
 	}
 	dispatchCtx := a.flushDispatchCancelContext()
+	if a.autoReconnectLockForTest != nil {
+		a.autoReconnectLockForTest(threadID)
+	}
 	unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
 	if err != nil {
 		return nil
@@ -359,7 +369,7 @@ func (a *App) reconnectDeadSession(threadID string) error {
 	if a.shuttingDown.Load() {
 		return nil
 	}
-	if _, live := a.sessionManager().get(threadID); live {
+	if _, live := a.sessionManager().get(threadID); live || !guard() {
 		return nil
 	}
 	return a.reconnectSessionLocked(dispatchCtx, threadID)

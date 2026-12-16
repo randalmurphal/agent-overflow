@@ -50,9 +50,10 @@ leaves the thread on its old session with no process, its requests
 unsettled; the queue goes on to that session, which its next send resumes.
 After the commit, the callers of the settled requests are told. The commit
 also advances the thread's triage epoch (`Router.SessionSwitched`), so a
-crash of the closed session whose queue restore waits behind the switch
-restores nothing: the queue is the next session's. A failed commit leaves
-that restore in force.
+crash of the closed session whose queue restore or reconnect reaches the
+thread lock after the switch restores nothing and reconnects nothing: the
+queue is the next session's, and the next session starts with the next
+send. A failed commit leaves that recovery in force.
 
 A switch never changes the thread's runtime mode: its commit does not write
 the column (`store.StartNextSession` refuses settings that name one), so a

@@ -1612,6 +1612,65 @@ func TestADeathRestoreWaitingBehindASwitch(t *testing.T) {
 	}
 }
 
+// A reconnect after a crash that read the thread before a switch committed,
+// and reaches the thread lock after, does nothing: it neither tears down,
+// which would return the next session's queue to the composer, nor starts
+// a session. The queue goes to the next session.
+func TestAReconnectBehindACommittedSwitchDoesNothing(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	id := f.caller.ID
+	sess, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
+	}
+	parked, proceed := make(chan struct{}), make(chan struct{})
+	f.app.autoReconnectLockForTest = func(threadID string) {
+		if threadID == id {
+			close(parked)
+			<-proceed
+		}
+	}
+	proc, err := os.FindProcess(sess.ProviderSession().PID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-parked:
+	case <-time.After(time.Minute):
+		t.Fatal("the reconnect after the crash never reached the thread lock")
+	}
+	// Queued after the commit, so the death's own restore, which may still
+	// be waiting for the thread, finds the switch and leaves it.
+	holdFlushQueue(f.app)
+	if _, err := f.app.startNextThreadSession(t.Context(), id, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"}); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if _, err := f.app.RegisterQueueItem(t.Context(), id, "queued after the crash", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	unlock := f.app.threadLocks().Lock(id)
+	close(proceed)
+	waitfor.Until(t, "the reconnect to wait on the thread", func() bool { return f.app.threadLocks().Refs(id) == 2 })
+	unlock()
+	waitfor.Until(t, "the reconnect to run", func() bool { return f.app.threadLocks().Refs(id) == 0 })
+	if _, live := f.app.sessionManager().get(id); live {
+		t.Fatal("the reconnect started a session after the switch")
+	}
+	if draft, _, err := f.app.store.GetThreadDraft(id); err != nil || draft.Content != "" {
+		t.Fatalf("draft %q, %v; want the queued message left for the next session", draft.Content, err)
+	}
+	resumeFlushDispatch(f.app)
+	f.app.triageRouter().FlushQueuedItems(id)
+	waitfor.Until(t, "codex to be sent the queued message", func() bool {
+		return slices.ContainsFunc(codexTurnInputs(t, f.codexLog), func(input string) bool { return strings.Contains(input, "queued after the crash") })
+	})
+}
+
 // A queued message that was to join the first turn of a session a switch
 // started, which ended before the steer reached it, opens a fresh turn
 // instead; that turn carries the opening block, on the wire and in the
