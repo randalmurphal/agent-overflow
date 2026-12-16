@@ -189,7 +189,10 @@ it('restores the desktop header and single-row footer when leaving compact mode'
   expect(host.querySelector('[data-testid="composer-workspace-strip"]')).toBeNull();
   setCompactLayoutForTest(false);
   await tick();
-  expect(host.querySelector('[data-testid="chat-header-facts"]')?.getClientRects().length).toBe(0);
+  expect(host.querySelector('[data-testid="chat-header-facts"]')).toBeNull();
+  const header = host.querySelector('[data-testid="chat-header"]')!;
+  expect(header.querySelector('[data-testid="branch-picker-trigger"]')).toBeVisible();
+  expect(header.querySelector('[data-testid="env-picker-trigger"]')).toBeVisible();
   expect(host.querySelector('[data-testid="chat-header-title-scroller"]')).toBeNull();
   const crumb = host.querySelector('[data-testid="chat-header-project"]')!;
   const title = host.querySelector('[data-testid="chat-header-title"]')!;

@@ -6,6 +6,7 @@
   const { getSettings, updateSetting } = settingsComputer();
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import SettingsField from './SettingsField.svelte';
+  import Segmented from '../primitives/Segmented.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import PaneDensitySection from './PaneDensitySection.svelte';
   import ChatWidthSection from './ChatWidthSection.svelte';
@@ -66,6 +67,22 @@
         />
       </SettingsField>
     </div>
+  </section>
+
+  <section>
+    <SettingsHeader title="Thread header" />
+    <SettingsField
+      id="chat.project-header"
+      label="Project in desktop headers"
+      hint="Choose an icon from the project menu in the sidebar. Projects without one show their name."
+    >
+      <Segmented
+        ariaLabel="Project in desktop headers"
+        options={[{ value: 'name', label: 'Name' }, { value: 'icon', label: 'Icon' }]}
+        value={settings.projectHeader}
+        onChange={(value) => void updateSetting('projectHeader', value)}
+      />
+    </SettingsField>
   </section>
 
   <ChatWidthSection />

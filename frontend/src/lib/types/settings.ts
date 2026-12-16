@@ -289,6 +289,7 @@ export interface ClientPreferences {
   confirmDelete: boolean;
   autoPinNewThreads: boolean;
   defaultThreadEnvMode: ThreadEnvMode;
+  projectHeader: 'name' | 'icon';
   projectSortMode: ProjectSortMode;
 }
 

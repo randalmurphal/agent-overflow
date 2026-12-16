@@ -57,6 +57,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { projectBackend } from '../transport/entityIndex';
 import { addProjectDeletedObserver, entryIdFor, getProjects, projectEntryKey } from './projects.svelte';
 import { catalogTreeListed } from './sidebarCatalogs';
+import { moveProjectIcons } from './projectIcons.svelte';
 import { keySetRecord, listLimitRecord, type RecordKeyChanges } from './sidebar.svelte';
 import { THREAD_PREVIEW_LIMIT } from '../utils/sidebarThreadLimits';
 import { createStore } from '../utils/store.svelte';
@@ -254,6 +255,7 @@ function commit(next: Continuity = untrack(() => continuity)): void {
     if (changes !== null) {
       collapsed.apply(changes);
       listLimits.apply(changes);
+      moveProjectIcons(changes);
     }
     if (next.rows !== remembered.current) remembered.current = next.rows;
   });

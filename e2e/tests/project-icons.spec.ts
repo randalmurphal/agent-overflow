@@ -1,0 +1,74 @@
+// The sidebar and desktop header read the viewing client's project icon.
+// Uploaded thumbnails and the header preference survive reload independently.
+import { test, expect } from './fixtures.js';
+import { PNG_BYTES } from './attachment-fixture.js';
+import { screenshot } from '../src/screenshot.js';
+
+test('set, replace and remove an icon without changing the project or thread name', async ({ harness, page }) => {
+  await harness.rpc('HarnessSeed', { projects: [{ name: 'agent-overflow', repo: {}, threads: [{
+    title: 'Review layout', provider: 'claude', runtimeMode: 'full-access',
+    turns: [{ userText: 'hello', items: [{ kind: 'assistant_text', summary: 'Ready.' }] }],
+  }] }] });
+  await harness.open(page);
+  const thread = page.getByTestId('thread-row').filter({ hasText: 'Review layout' });
+  await thread.click();
+  const project = page.getByTestId('project-item-label');
+  const crumb = page.getByTestId('chat-header-project');
+  const dialog = page.getByRole('dialog', { name: 'Project Icon' });
+  async function edit() {
+    await project.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Project Icon…' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  const save = dialog.getByRole('button', { name: 'Save' });
+  const folder = dialog.getByRole('button', { name: 'Default folder' });
+  await edit();
+  await expect(folder).toHaveAttribute('aria-pressed', 'true');
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Agent Overflow' }).click();
+  await screenshot(page, { path: test.info().outputPath('project-icon.png'), scale: 'css' });
+  await save.click();
+  const sidebarIcon = page.getByTestId('project-item').locator('img[src="/favicon.svg"]');
+  await expect(sidebarIcon).toBeVisible();
+  await expect(project).toHaveText('agent-overflow');
+  await expect(crumb).toHaveText('agent-overflow');
+  await page.getByTestId('sidebar-settings-button').click();
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+  await page.getByRole('radio', { name: 'Icon', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Close Settings', exact: true })).toBeHidden();
+  await expect(crumb).toHaveAccessibleName('agent-overflow');
+  await expect(crumb).toHaveText('');
+  await expect.poll(() => crumb.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await screenshot(page, { path: test.info().outputPath('project-header.png'), scale: 'css' });
+
+  await edit();
+  await dialog.getByRole('button', { name: 'Rocket' }).click();
+  await dialog.getByRole('button', { name: 'Green' }).click();
+  await save.click();
+  await expect(crumb.locator('img')).toHaveCount(0);
+  await edit();
+  await expect(dialog.getByRole('button', { name: 'Rocket' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('button', { name: 'Green' })).toHaveAttribute('aria-pressed', 'true');
+  const file = dialog.locator('input[type=file]');
+  await file.setInputFiles({ name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('invalid') });
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await file.setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: PNG_BYTES });
+  await save.click();
+  await expect(crumb.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await page.reload();
+  await thread.click();
+  await expect.poll(() => crumb.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(48);
+  await edit();
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-pressed', 'true');
+  await screenshot(page, { path: test.info().outputPath('default-folder.png'), scale: 'css' });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(crumb.locator('img')).toHaveCount(1);
+  await edit();
+  await folder.click();
+  await save.click();
+  await expect(crumb).toHaveText('agent-overflow');
+  await expect(page.getByTestId('project-item').locator('img')).toHaveCount(0);
+});

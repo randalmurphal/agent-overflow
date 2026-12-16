@@ -233,6 +233,14 @@ const STATIC_FIELDS = [
     keywords: ['file edits', 'expand', 'fold'],
   },
   {
+    id: 'chat.project-header',
+    section: 'chat',
+    heading: 'Thread header',
+    label: 'Project in desktop headers',
+    hint: 'Choose an icon from the project menu in the sidebar. Projects without one show their name.',
+    keywords: ['logo', 'icon', 'project name'],
+  },
+  {
     id: 'chat.chat-width',
     section: 'chat',
     heading: 'Chat width',

@@ -7,7 +7,7 @@
 //      non-default context chip.
 //   3. Settings -> Appearance -> Chat live meter customization, separator
 //      hiding, and widest-config geometry on a narrow desktop split pane.
-//   4. Split panes keep the project and give folded pickers a working menu.
+//   4. Split panes keep the project and open individual pickers directly.
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { screenshot } from '../src/screenshot.js';
@@ -273,7 +273,7 @@ test('desktop splits give the draft the card width and keep model and effort vis
   }
 });
 
-test('split headers keep the project visible and open folded pickers at the workspace button', async ({ harness, page }) => {
+test('split headers keep the project visible and open branch and worktree pickers directly', async ({ harness, page }) => {
   const title = await openSplit(harness, page);
   const headers = page.getByTestId('chat-header');
   for (const width of [2560, 1560, 1440, 1120]) {
@@ -288,16 +288,15 @@ test('split headers keep the project visible and open folded pickers at the work
       const short = headers.filter({ hasText: 'New Thread' });
       await expect(short.getByTestId('env-picker-trigger')).toBeVisible();
       await expect(short.getByTestId('branch-picker-trigger')).toBeVisible();
-      await expect(headers.filter({ hasText: title }).getByTestId('env-picker-trigger')).toBeHidden();
+      await expect.poll(() => headers.filter({ hasText: title }).getByTestId('env-picker-trigger').innerText()).toBe('');
     }
     const host = (await page.getByTestId('pane-host').boundingBox())!;
     await screenshot(page, { path: test.info().outputPath(`headers-${width}.png`), scale: 'css', clip: { ...host, height: 48 } });
   }
 
-  const trigger = headers.filter({ hasText: title }).getByTestId('chat-header-facts');
-  for (const [picker, name] of [['worktree', 'Workspace'], ['branch', 'Branches']]) {
+  for (const [picker, name] of [['env', 'Workspace'], ['branch', 'Branches']]) {
+    const trigger = headers.filter({ hasText: title }).getByTestId(`${picker}-picker-trigger`);
     await trigger.click();
-    await page.getByTestId(`chat-header-${picker}`).click();
     const menu = page.getByRole('menu', { name });
     await expect(menu).toBeVisible();
     const button = (await trigger.boundingBox())!;

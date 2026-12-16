@@ -100,7 +100,7 @@
       <div class="chat-identity flex min-w-0 grow basis-[13rem] items-center" data-density={density} {@attach fitHeader}>
         <div class="title-group contents">
           {#if pane.thread.projectId}
-            <ChatHeaderProject {pane} class="max-w-[14rem] text-text-secondary" />
+            <ChatHeaderProject {pane} class="project-crumb max-w-[14rem] text-text-secondary" />
             <span class={headerSegmentSeparatorClasses} aria-hidden="true">/</span>
           {/if}
           <PaneTitleHandle
@@ -114,7 +114,7 @@
           <SideChatKeepButton {pane} />
           <AgentThreadOpenAsPaneButton {pane} />
         </div>
-        <ComposerWorkspaceStrip {pane} {density} />
+        <ComposerWorkspaceStrip {pane} />
       </div>
       <div class="header-actions ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
         <ChatHeaderActions {pane} />
@@ -146,42 +146,62 @@
     padding-right: clamp(0px, 5cqi - 2rem, 0.75rem);
   }
 
-  /* Prefer the title's natural width up to 22rem before folding pickers.
-     Keep the title or its rename editor at its floor until the icon. */
-  .chat-identity:not([data-density='icon']) .title-group > :global(:is(button, span)),
-  .chat-identity :global(.thread-title) {
+  /* Measure full labels before shortening the title. The final layout
+     keeps the pickers in place and shares the remaining space with it. */
+  .chat-identity:not([data-density='icons']) .title-group > :global(:is(button, span)) {
     flex-shrink: 0;
   }
-  .chat-identity[data-density='short'] :global(.thread-title) {
-    flex-basis: 8rem;
+  .chat-identity:not([data-density='full']) :global([data-header-picker='machine'] > :not(:first-child)),
+  .chat-identity[data-density='icons'] :global([data-header-picker='worktree'] > :not(:first-child)),
+  .chat-identity[data-density='icons'] :global([data-header-picker='branch'] > :last-child),
+  .chat-identity :global([data-repeat-branch] > :not(:first-child)) {
+    display: none;
   }
-  .chat-identity:is([data-density='short'], [data-density='icon']) {
+  .chat-identity[data-density='icons'] {
     gap: 0.125rem;
   }
-  .chat-identity[data-density='icon'] :global(.thread-title) {
-    flex-basis: min(8rem, 55%);
-  }
-
-  /* Keep the same name input and focus as it moves below the pickers. */
-  .chat-identity[data-density='icon']:has(:global(.header-naming)) {
-    flex-wrap: wrap;
-  }
-  .chat-identity[data-density='icon']:has(:global(.header-naming)) .title-group {
-    /* Wrap only the editor. Let the project shrink inside the first line. */
+  .chat-identity[data-density='icons'] .title-group {
     display: flex;
-    flex: 1 1 0;
+    /* Reserve room for both labels, but give the branch anything
+       a short title or project icon leaves unused. */
+    flex: 1 0 clamp(6rem, 45%, 15rem);
     min-width: 0;
     max-width: max-content;
     align-items: center;
     gap: inherit;
   }
-  .chat-identity[data-density='icon']:has(:global(.header-naming)) + .header-actions {
+  .chat-identity[data-density='icons'] :global(.project-crumb) {
+    padding-inline: 0.125rem;
+  }
+  .chat-identity[data-density='icons'] .title-group > :global(span:has(input)),
+  .chat-identity[data-density='icons'] :global(.thread-title) {
+    flex: 1 0 min(8rem, 63%);
+  }
+  .chat-identity[data-density='icons'] :global(.header-workspace) {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .chat-identity :global([data-header-picker]:not([data-header-picker='branch'])) {
+    flex-shrink: 0;
+  }
+
+  /* Only the naming input wraps. Keep its identity and focus. */
+  .chat-identity[data-density='icons']:has(:global(.header-naming)) {
+    flex-wrap: wrap;
+  }
+  .chat-identity[data-density='icons']:has(:global(.header-naming)) .title-group {
+    flex-basis: 0;
+  }
+  .chat-identity[data-density='icons']:has(:global(.header-naming)) + .header-actions {
     align-self: flex-start;
   }
-  .chat-identity[data-density='icon'] :global(.header-workspace:has(.header-naming)) {
+  .chat-identity[data-density='icons'] :global(.header-workspace:has(.header-naming)) {
     display: contents;
   }
-  .chat-identity[data-density='icon'] :global(.header-naming) {
+  .chat-identity[data-density='icons']:has(:global(.header-naming)) :global([data-header-picker='branch']) {
+    max-width: 40%;
+  }
+  .chat-identity[data-density='icons'] :global(.header-naming) {
     flex-basis: 100%;
   }
 </style>

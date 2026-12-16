@@ -130,6 +130,12 @@
     }
     return triggerDisplay.label;
   });
+  // The prefix ellipsizes first. Clip the suffix from the left only if
+  // the available space cannot show even the last few characters.
+  const suffix = $derived.by(() => {
+    const chars = Array.from(triggerLabel);
+    return chars.slice(chars.length - Math.min(8, Math.floor(chars.length / 3))).join('');
+  });
   export function label(): string { return triggerLabel; }
   /** What the trigger names; picks its icon (`checkoutIcon`). */
   export function kind(): CheckoutKind { return triggerDisplay.kind; }
@@ -332,13 +338,16 @@
   aria-haspopup="menu"
   aria-expanded={open}
   title={`${triggerDisplay.title}${pickerChordSuffix}`}
+  aria-label={triggerLabel}
   data-header-picker="branch"
   data-testid="branch-picker-trigger"
   data-checkout-kind={triggerDisplay.kind}
   class={composerTriggerClasses}
 >
   <Icon icon={checkoutIcon(triggerDisplay.kind)} size={12} strokeWidth={2} class="opacity-70" />
-  <span class="truncate max-w-[160px] text-fg">{triggerLabel}</span>
+  <span class="flex min-w-0 whitespace-nowrap text-fg">
+    <span data-branch-head class="truncate">{triggerLabel.slice(0, triggerLabel.length - suffix.length)}</span><span class="flex max-w-[45%] shrink-0 justify-end overflow-hidden">{suffix}</span>
+  </span>
   <Icon icon={ChevronDown} size={12} strokeWidth={2} class="opacity-60" />
 </button>
 {/if}

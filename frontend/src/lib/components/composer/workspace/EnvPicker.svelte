@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isEmptyDraftCleanupPending, settleEmptyDraftCleanup } from '../../../stores/emptyDraftCleanup';
-  // Workspace trigger in the below-composer bar. Lists the project root,
+  // Workspace trigger in the chat header. Lists the project root,
   // staged new-worktree intent, and registered worktrees so the user can
   // choose where the next provider turn runs without leaving the chat.
   //
@@ -60,7 +60,7 @@
   import MenuItem from '../../primitives/MenuItem.svelte';
   import MenuDivider from '../../primitives/MenuDivider.svelte';
   import Button from '../../primitives/Button.svelte';
-  import { checkoutDisplay, checkoutIcon, checkoutOf, type CheckoutDisplay } from '../../../utils/checkout';
+  import { checkoutDisplay, checkoutIcon, checkoutOf, paneCheckout, type CheckoutDisplay } from '../../../utils/checkout';
 
   interface Props {
     pane: ThreadPane;
@@ -106,6 +106,14 @@
     if (stagingNewWorktree) return 'New Worktree';
     if (isAtProjectRoot) return 'Base';
     return pathBasename(currentWorkspace) || 'Worktree';
+  });
+  // AO's default worktree directory flattens branch separators to dashes
+  // (git.SanitizeWorktreePathSegment). A numbered sibling stays distinct.
+  const repeatsBranch = $derived.by(() => {
+    if (isAtProjectRoot || stagingNewWorktree || intent.creatingBranch) return false;
+    const branch = paneCheckout(pane).branch;
+    if (!branch) return false;
+    return triggerLabel === branch || triggerLabel === branch.replaceAll('/', '-').replace(/^[.-]+|[.-]+$/g, '');
   });
   let triggerIcon = $derived.by(() => {
     if (stagingNewWorktree) return FolderGit2;
@@ -498,6 +506,9 @@
   aria-haspopup="menu"
   aria-expanded={open}
   data-trigger-icon={triggerIconName}
+  title={`Worktree: ${triggerLabel}`}
+  aria-label={`Worktree: ${triggerLabel}`}
+  data-repeat-branch={repeatsBranch || undefined}
   data-header-picker="worktree"
   data-testid="env-picker-trigger"
   class={composerTriggerClasses}

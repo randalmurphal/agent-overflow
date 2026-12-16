@@ -38,6 +38,7 @@
   import { retainedNotice } from '../../utils/projectCleanup';
   import { userFacingError } from '../../utils/userFacingError';
   import ConfirmDialog from '../shared/ConfirmDialog.svelte';
+  import ProjectIconDialog from './ProjectIconDialog.svelte';
   import ProjectDeleteDialog from './ProjectDeleteDialog.svelte';
   import Popover from '../primitives/Popover.svelte';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
@@ -86,6 +87,7 @@
 
   // What this menu's dialogs show: the row's current run, whose target and
   // preview are its own. A run the user replaced is not here to be shown.
+  let iconTarget = $state.raw<ProjectTarget | null>(null);
   let archiveRun = $derived(currentRunOf(actions, 'archive'));
   let deleteRun = $derived(currentRunOf(actions, 'delete'));
   let deletePreview = $derived(deleteRun?.preview ?? null);
@@ -250,6 +252,13 @@
             onRename(target);
           }}
         />
+        <MenuItem
+          label="Project Icon…"
+          onSelect={() => {
+            iconTarget = target;
+            onClose();
+          }}
+        />
         {#if !noHost}
           <MenuItem
             label="Open in Editor"
@@ -292,6 +301,9 @@
 
 <!-- Every line a dialog shows is its run's own target, not the row's
      current one: the user is answering about the project they chose. -->
+{#if iconTarget}
+  <ProjectIconDialog projectId={iconTarget.id} name={iconTarget.label} onClose={() => iconTarget = null} />
+{/if}
 {#if archiveRun?.confirming}
   {@const run = archiveRun}
   <ConfirmDialog

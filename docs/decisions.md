@@ -1004,9 +1004,11 @@ and anti-changes that live only here:
   How calls surface in the timeline.
 - Chat chrome (2026-12-14). Keep the workspace in the header. Desktop
   panes always show the project when present. Fit the pickers beside the
-  title in the space before the actions. Fold the computer and then the
-  worktree into the workspace menu. Keep the branch label on its button
-  until only the icon fits. Phones open all pickers from one button beside
+  title in the space before the actions. Keep the branch text and reduce
+  the computer and then the worktree to direct icon buttons. Omit a
+  worktree label that repeats the branch. Project icons and the choice
+  of name or icon in desktop headers belong to the viewing client.
+  Phones open all pickers from one button beside
   the title. Opening a phone thread leaves the keyboard closed. A short
   phone viewport shows up to four draft lines. The gaps between phone
   controls let the timeline show through. Pulling down on the timeline
