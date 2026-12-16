@@ -566,8 +566,8 @@ func TestTransferCarriesASessionWithNoTurnOfItsOwn(t *testing.T) {
 
 // A transfer refuses a closed session whose boundary turn is not what a
 // switch leaves: one holding a user or an assistant row, one a provider
-// ran, and a boundary row without its facts or with a payload of another
-// kind. Each case breaks only its own rule. The source store's
+// ran, and a boundary row without its facts, with a payload of another
+// kind, or of another kind itself. Each case breaks only its own rule. The source store's
 // boundary-turn triggers would refuse the first three, so they stand for
 // an archive written elsewhere.
 func TestTransferRefusesAMalformedBoundaryTurn(t *testing.T) {
@@ -593,6 +593,9 @@ func TestTransferRefusesAMalformedBoundaryTurn(t *testing.T) {
 		}},
 		{"a boundary row whose payload is not facts", func(t *testing.T, s *Store) {
 			mustExec(t, s.db, `UPDATE payloads SET kind = 'text' WHERE id = 'T-boundary-6'`)
+		}},
+		{"a boundary labeled as a notification", func(t *testing.T, s *Store) {
+			mustExec(t, s.db, `UPDATE items SET kind = 'notification', payload_id = NULL WHERE id = 'T-boundary-6'`)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
