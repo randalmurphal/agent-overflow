@@ -80,6 +80,8 @@
   // Keep the space a submitted draft occupied through the first layout of
   // the row replacing it. Releasing against the virtualizer's estimate can
   // clamp the scroller backwards before it measures the actual message.
+  // Reserve on the bottom-aligned overlay so its ResizeObserver publishes
+  // the release alongside the new row's layout, including instant pinning.
   const layout = createAnimationFrameBatcher('ChatView: release sent draft');
   let submittedDraft = $state.raw<{ threadId: string; height: number } | null>(null);
   $effect(() => {
@@ -183,26 +185,8 @@
             delta: next - composerHeight,
           });
         }
-        // Publish the layout-affecting `--composer-height` class synchronously,
-        // in the same RO phase as the composer growth, so the user never sees
-        // a frame where padding has grown but scrollTop still targets the old
-        // bottom.
-        //
-        // The naive synchronous path (writing only `composerHeight = next`,
-        // then notifying the controller) reads stale `scrollEl.scrollHeight`
-        // because Svelte's reactive flush happens in a microtask AFTER this RO
-        // callback. Swapping the shared `ao-ch-N` class directly on chatColumn
-        // (via composerHeightClass, keeping `--composer-height` off inline
-        // styles) bypasses Svelte's microtask boundary for the layout-relevant
-        // change: when the controller reads scrollHeight, the browser forces
-        // layout, applies the new `--composer-height`, recomputes scrollEl's
-        // padding-bottom, and returns the post-grow scrollHeight before the
-        // next paint.
-        //
-        // composerHeight is still written as Svelte state for the template's
-        // class binding; Svelte's microtask flush resolves the same class name
-        // again (idempotent). Reading composerHeight before the assignment
-        // captures the previous class to remove.
+        // The controller reads scrollHeight immediately. Install the shared
+        // class now so it sees the new padding before Svelte's next flush.
         const prevClass = composerHeightClass(composerHeight);
         const nextClass = composerHeightClass(next);
         composerHeight = next;
@@ -477,7 +461,7 @@
         pendingCutAfter={editResend.pendingCutAfter}
       />
       <div
-        class="absolute inset-x-0 bottom-0 z-20 pointer-events-none [align-content:end]"
+        class="absolute inset-x-0 bottom-0 z-20 pointer-events-none flex flex-col justify-end"
         style={submittedDraft && submittedDraft.threadId === pane.threadId
           ? `min-height:${submittedDraft.height}px`
           : undefined}

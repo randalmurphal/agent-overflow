@@ -69,6 +69,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await waitForWebFonts(page);
     await waitForBottomArrival(timeline);
     await waitForScrollSettle(timeline);
+    const composerBottom = () => page.getByTestId('composer-root').evaluate(el => el.getBoundingClientRect().bottom);
+    const bottom = await composerBottom();
     const before = await timeline.evaluate(el => el.scrollTop);
     expect(before).toBeGreaterThan(0);
     await input.press('Enter');
@@ -86,6 +88,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     // before the incoming message starts moving it in the other direction.
     await waitForScrollSettle(timeline);
     expect(await timeline.evaluate(el => el.scrollTop)).toBeCloseTo(before, 0);
+    expect(await composerBottom()).toBeCloseTo(bottom, 0);
     await expect(bubble).toHaveCount(0);
     await expect(page.getByTestId('send-queue-preview-row')).toHaveCount(0);
     expect(await sent()).toBe(0);
