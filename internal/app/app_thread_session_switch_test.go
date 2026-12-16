@@ -1524,6 +1524,68 @@ func TestAnUndeliveredSendReachesTheComposerAcrossASwitch(t *testing.T) {
 	})
 }
 
+// A death of the closed session whose queue restore waits behind a
+// committed switch restores nothing: the queue is the next session's.
+// Behind a switch whose commit failed, the thread is still on the session
+// that died, and the restore returns the queue to the composer as at any
+// death.
+func TestADeathRestoreWaitingBehindASwitch(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name       string
+		failCommit bool
+	}{{"committed", false}, {"failed", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t)
+			f.send(t, "first")
+			id := f.caller.ID
+			sess, ok := f.app.sessionManager().get(id)
+			if !ok {
+				t.Fatal("the thread has no live session")
+			}
+			holdFlushQueue(f.app)
+			if _, err := f.app.RegisterQueueItem(t.Context(), id, "queued across the death", pageSendOptions(uuid.NewString())); err != nil {
+				t.Fatalf("queue: %v", err)
+			}
+			if c.failCommit {
+				execOnStore(t, f.dbPath, `CREATE TRIGGER refuse_session_close BEFORE INSERT ON thread_sessions BEGIN SELECT RAISE(ABORT, 'injected close failure'); END`)
+			}
+			unlock := f.app.threadLocks().Lock(id)
+			switched := make(chan error, 1)
+			go func() {
+				_, err := f.app.startNextThreadSession(context.Background(), id, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"})
+				switched <- err
+			}()
+			waitfor.Until(t, "the switch to wait on the thread", func() bool { return f.app.threadLocks().Refs(id) == 2 })
+			f.app.sessionEventHandler(id, sess.Token, string(provider.Claude))(provider.ProviderEvent{
+				Kind: provider.EventSessionStatus, ThreadID: id, Content: "error", Timestamp: time.Now(),
+			})
+			waitfor.Until(t, "the death restore to wait behind the switch", func() bool { return f.app.threadLocks().Refs(id) == 3 })
+			unlock()
+			if err := <-switched; (err != nil) != c.failCommit {
+				t.Fatalf("switch: %v; want it to fail: %v", err, c.failCommit)
+			}
+			if c.failCommit {
+				waitfor.Until(t, "the death restore to return the queue to the composer", func() bool {
+					draft, _, err := f.app.store.GetThreadDraft(id)
+					return err == nil && draft.Content == "queued across the death"
+				})
+				return
+			}
+			waitfor.Until(t, "the death restore to run", func() bool { return f.app.threadLocks().Refs(id) == 0 })
+			if draft, _, err := f.app.store.GetThreadDraft(id); err != nil || draft.Content != "" {
+				t.Fatalf("draft %q, %v; want the queued message left for the next session", draft.Content, err)
+			}
+			resumeFlushDispatch(f.app)
+			f.app.triageRouter().FlushQueuedItems(id)
+			waitfor.Until(t, "codex to be sent the queued message", func() bool {
+				return slices.ContainsFunc(codexTurnInputs(t, f.codexLog), func(input string) bool { return strings.Contains(input, "queued across the death") })
+			})
+		})
+	}
+}
+
 // A queued message that was to join the first turn of a session a switch
 // started, which ended before the steer reached it, opens a fresh turn
 // instead; that turn carries the opening block, on the wire and in the

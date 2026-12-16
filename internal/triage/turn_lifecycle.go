@@ -2712,8 +2712,20 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	}
 }
 
+// SessionSwitched bumps the thread's reactivation epoch for a host that
+// committed the thread to its next session, which starts with the
+// thread's next send: what a death of the closed session captured no
+// longer matches, as after a replacement start (MarkThreadActive). It
+// changes nothing else.
+func (r *Router) SessionSwitched(threadID string) {
+	identity := r.identity(threadID)
+	r.mu.Lock()
+	identity.epoch++
+	r.mu.Unlock()
+}
+
 // ThreadEpoch returns the thread's reactivation epoch: a counter bumped
-// by every MarkThreadActive. Asynchronous teardowns capture it before
+// by every MarkThreadActive and SessionSwitched. Asynchronous teardowns capture it before
 // unregistering a dead session and pass it to CleanupThreadIfEpoch so a
 // cleanup that lost the race against a replacement session start
 // no-ops instead of stopping the live thread. Epoch entries are never

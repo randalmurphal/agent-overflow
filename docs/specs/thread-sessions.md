@@ -48,7 +48,11 @@ is not listed. The session ends before the commit, so no frame of it files
 into the next session's turns. A failed commit, a failed settle included,
 leaves the thread on its old session with no process, its requests
 unsettled; the queue goes on to that session, which its next send resumes.
-After the commit, the callers of the settled requests are told.
+After the commit, the callers of the settled requests are told. The commit
+also advances the thread's triage epoch (`Router.SessionSwitched`), so a
+crash of the closed session whose queue restore waits behind the switch
+restores nothing: the queue is the next session's. A failed commit leaves
+that restore in force.
 
 A switch never changes the thread's runtime mode: its commit does not write
 the column (`store.StartNextSession` refuses settings that name one), so a

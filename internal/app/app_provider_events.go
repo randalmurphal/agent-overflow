@@ -203,7 +203,8 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			// separate goroutine, then fence the drain after the lock is acquired.
 			// The token covers a registered replacement. The triage epoch covers
 			// a replacement that called MarkThreadActive but has not registered
-			// its provider session yet.
+			// its provider session yet, and a committed session switch
+			// (SessionSwitched), whose next session starts with the next send.
 			deathRestoreGuard = func() bool {
 				if current, ok := a.sessionManager().get(threadID); ok {
 					return current.Token == sessionToken

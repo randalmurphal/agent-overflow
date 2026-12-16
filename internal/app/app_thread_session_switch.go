@@ -233,6 +233,12 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
 	}
 	committed = true
+	// A death of the closed session restores nothing now: its restore
+	// waits for the thread action lock, and the queue is the next
+	// session's. A failed commit leaves that restore valid.
+	if a.triageRouter() != nil {
+		a.triageRouter().SessionSwitched(threadID)
+	}
 	// Together, so a caller with several requests the session read is
 	// told once; detached, as the thread's locks are held.
 	a.runThreadSettlementWorksDetached(works)
