@@ -222,10 +222,7 @@ func TestTheNextSessionAnswersARequestQueuedAcrossTheSwitch(t *testing.T) {
 	if err := os.WriteFile(first, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitfor.Until(t, "the first turn to end", func() bool {
-		turn, ok, err := f.app.store.GetTurnByThreadIndex(f.caller.ID, 0)
-		return err == nil && ok && turn.CompletedAt != nil
-	})
+	awaitRoundEnd(t, f.app, f.caller.ID, 0)
 	if !f.app.triageRouter().HasQueuedFlushItems(f.caller.ID) {
 		t.Fatal("the request's message is not queued")
 	}
