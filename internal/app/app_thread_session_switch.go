@@ -67,8 +67,10 @@ var errSwitchRefused = errors.New("start a new session")
 //
 // Effects:
 //  8. A Codex session's background terminals are cleaned while it is
-//     live. A failure refuses: the session is live and nothing else
-//     changed.
+//     live. A failure refuses with the session live: Codex reports each
+//     terminal the clean killed complete, which removes its tracker
+//     (observeCodexUnifiedExecComplete), and the rest keep running and
+//     tracked. Codex terminals have no persisted rows to mark.
 //  9. The session ends, keeping the thread's queue (keepQueue); its
 //     process close ends Claude's background work. From here every exit
 //     sends the queue on: to the next session, or after a failed commit to
