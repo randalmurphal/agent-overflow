@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +18,97 @@ import (
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/usermessage"
+
+	"github.com/google/uuid"
 )
+
+// failedFirstSendThread is a Claude thread whose first send failed before
+// Claude started, leaving that message in turn 0, and whose next send
+// ran: that message is the session's first native prompt, in turn 1. The
+// session file holds it with its answer. Returns the fixture and the row.
+func failedFirstSendThread(t *testing.T) (*requestFixture, store.Item) {
+	t.Helper()
+	f := newRequestFixture(t)
+	f.mockClaudeRecordingEchoes(t, "done")
+	ctx := context.Background()
+	f.app.setStartSessionFn(func(string) error { return errors.New("claude would not start") })
+	if _, err := f.app.SendMessageWithOptions(ctx, f.caller.ID, "the failed first", pageSendOptions(uuid.NewString())); err == nil {
+		t.Fatal("the send whose start failed was accepted")
+	}
+	f.app.setStartSessionFn(nil)
+	if _, err := f.app.SendMessageWithOptions(ctx, f.caller.ID, "second", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("send after the failed start: %v", err)
+	}
+	awaitThreadTurnEnd(t, f.app, f.caller.ID, 1)
+	items, err := f.app.store.ListItems(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second store.Item
+	for _, item := range items {
+		if item.Kind == "user_text" && item.Summary == "second" {
+			second = item
+		}
+	}
+	prompt := usermessage.ReadProviderItemID(second.Meta)
+	if second.TurnIndex != 1 || prompt == "" {
+		t.Fatalf("the second message is in turn %d with provider id %q; want turn 1, echoed", second.TurnIndex, prompt)
+	}
+	thread, err := f.app.store.GetThread(f.caller.ID)
+	if err != nil || thread.SessionRef == "" {
+		t.Fatalf("the thread's session ref %q, %v; want the session the second send started", thread.SessionRef, err)
+	}
+	if first := mustLiveSession(t, f.app.store, f.caller.ID).FirstTurn(); first != 0 {
+		t.Fatalf("the live session starts at turn %d, want 0", first)
+	}
+	ref := thread.SessionRef
+	writeClaudeProjectSession(t, testProviderHome(t, f.app), thread.WorkspacePath, ref,
+		`{"type":"user","uuid":"`+prompt+`","parentUuid":null,"sessionId":"`+ref+`","message":{"role":"user","content":"second"}}
+{"type":"assistant","uuid":"a1","parentUuid":"`+prompt+`","sessionId":"`+ref+`","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}
+`)
+	return f, second
+}
+
+// A first send that failed before Claude started leaves its message in
+// turn 0, so the next message, the session's first native prompt, is in
+// turn 1. A revert to it, a fork from it, and a fork through turn 0 keep
+// no message of the session, which the session file reports: each starts
+// the next Claude session fresh.
+func TestACutBeforeTheFirstPromptAfterAFailedStartStartsFresh(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		cut  func(*App, string, store.Item) (sessionRef, pendingForkRef string, err error)
+	}{
+		{"revert", func(app *App, threadID string, second store.Item) (string, string, error) {
+			if err := rollbackToMessage(app, threadID, second.ID); err != nil {
+				return "", "", err
+			}
+			got, err := app.store.GetThread(threadID)
+			return got.SessionRef, got.PendingForkRef, err
+		}},
+		{"fork-from-message", func(app *App, threadID string, second store.Item) (string, string, error) {
+			fork, err := app.ForkThreadFromMessage(ctx, threadID, second.ID)
+			return fork.SessionRef, fork.PendingForkRef, err
+		}},
+		{"fork-by-turn", func(app *App, threadID string, _ store.Item) (string, string, error) {
+			failed := 0
+			fork, err := app.ForkThread(ctx, threadID, &failed)
+			return fork.SessionRef, fork.PendingForkRef, err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, second := failedFirstSendThread(t)
+			sessionRef, pending, err := tc.cut(f.app, f.caller.ID, second)
+			if err != nil || sessionRef != "" || pending != "" {
+				t.Fatalf("%s = (%q, %q, %v); want a fresh session", tc.name, sessionRef, pending, err)
+			}
+		})
+	}
+}
 
 // mergedFirstMessageThread is a Claude thread that never switched whose
 // first two queued messages went out at separate drains before Claude
@@ -195,5 +286,37 @@ func TestACutAfterAPromptTheAppLostKeepsIt(t *testing.T) {
 			}
 			assertClaudeSessionText(t, app, workspace, sessionRef, []string{"the lost prompt", "reply to the lost prompt"}, []string{"second"})
 		})
+	}
+}
+
+// A revert that keeps nothing clears the session reference in the
+// truncation's transaction. A revert whose provider half ran and whose
+// truncation never committed leaves the reference, and its retry finds
+// the session and completes.
+func TestAnInterruptedRevertThatKeepsNothingCompletesOnRetry(t *testing.T) {
+	t.Parallel()
+	f, second := failedFirstSendThread(t)
+	before, err := f.app.store.GetThread(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopSessionChecked(t, f.app, f.caller.ID)
+	anchor := f.app.resolveMessageAnchor("test", f.caller.ID, second)
+	startFresh, err := f.app.rollbackClaudeThreadToMessage(before, mustLiveSession(t, f.app.store, f.caller.ID), testHome(t, f.app), anchor, second)
+	if err != nil || !startFresh {
+		t.Fatalf("the provider half = (%v, %v); want a fresh start", startFresh, err)
+	}
+	if got, err := f.app.store.GetThread(f.caller.ID); err != nil || got.SessionRef != before.SessionRef {
+		t.Fatalf("the provider half left session ref %q (%v); want %q until the truncation commits", got.SessionRef, err, before.SessionRef)
+	}
+	if err := rollbackToMessage(f.app, f.caller.ID, second.ID); err != nil {
+		t.Fatalf("the retried revert: %v", err)
+	}
+	got, err := f.app.store.GetThread(f.caller.ID)
+	if err != nil || got.SessionRef != "" || got.PendingForkRef != "" {
+		t.Fatalf("after the retry: session ref %q, pending %q, %v; want a fresh session", got.SessionRef, got.PendingForkRef, err)
+	}
+	if _, found, err := f.app.store.GetThreadItem(f.caller.ID, second.ID); err != nil || found {
+		t.Fatalf("the reverted message is still there (found=%v, %v)", found, err)
 	}
 }

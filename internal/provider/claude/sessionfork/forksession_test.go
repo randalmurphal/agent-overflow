@@ -489,25 +489,54 @@ func parentUUIDForUserMessageUUIDInTranscript(transcript []map[string]any, messa
 	return parent, nil
 }
 
-// A cut before the message that opens its chain keeps nothing, which the
-// cut reports as ErrNothingKept; a message the transcript does not hold
-// and a transcript that cannot be read report their own errors.
-func TestACutBeforeTheFirstMessageReportsNothingKept(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "src.jsonl")
-	if err := os.WriteFile(src, []byte(simple3TurnsJSONL), 0o600); err != nil {
-		t.Fatal(err)
+// A cut reports that it keeps nothing only when no top-level entry
+// precedes the message in the file. A parentless message with history
+// before it, a sidechain match, and a parent that is not a string are
+// refused with what was found; a message the transcript does not hold and
+// a transcript that cannot be read report their own errors.
+func TestACutKeepsNothingOnlyBeforeTheFirstTopLevelEntry(t *testing.T) {
+	const (
+		first   = `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"src","message":{"role":"user","content":"first"}}`
+		reply   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"src","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}`
+		side    = `{"type":"user","uuid":"s1","parentUuid":null,"isSidechain":true,"sessionId":"src","message":{"role":"user","content":"agent"}}`
+		noKey   = `{"type":"user","uuid":"u1","sessionId":"src","message":{"role":"user","content":"first"}}`
+		midNull = `{"type":"user","uuid":"u2","parentUuid":null,"sessionId":"src","message":{"role":"user","content":"second"}}`
+		midNone = `{"type":"user","uuid":"u2","sessionId":"src","message":{"role":"user","content":"second"}}`
+		numeric = `{"type":"user","uuid":"u1","parentUuid":7,"sessionId":"src","message":{"role":"user","content":"first"}}`
+	)
+	for _, tc := range []struct {
+		name, jsonl, at string
+		nothingKept     bool
+		refusal         string
+	}{
+		{"first prompt, null parent", first + "\n" + reply, "u1", true, ""},
+		{"first prompt, no parent key", noKey + "\n" + reply, "u1", true, ""},
+		{"first prompt after a sidechain entry", side + "\n" + first + "\n" + reply, "u1", true, ""},
+		{"null parent with history before it", first + "\n" + reply + "\n" + midNull, "u2", false, "precedes it"},
+		{"no parent with history before it", first + "\n" + reply + "\n" + midNone, "u2", false, "precedes it"},
+		{"a sidechain match", side + "\n" + first, "s1", false, "sidechain"},
+		{"a parent that is not a string", numeric + "\n" + reply, "u1", false, "not a string"},
+		{"a message the transcript does not hold", first + "\n" + reply, "no-such-uuid", false, "not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(dir, "src.jsonl")
+			if err := os.WriteFile(src, []byte(tc.jsonl+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := WriteForkFileForUserMessageUUID(src, tc.at, "")
+			if got := errors.Is(err, ErrNothingKept); got != tc.nothingKept {
+				t.Fatalf("cut before %s: %v; want nothing kept = %v", tc.at, err, tc.nothingKept)
+			}
+			if !tc.nothingKept && (err == nil || !strings.Contains(err.Error(), tc.refusal)) {
+				t.Fatalf("cut before %s: %v; want a refusal naming %q", tc.at, err, tc.refusal)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("the cut left %d files (%v), want only the source", len(entries), err)
+			}
+		})
 	}
-	if _, _, err := WriteForkFileForUserMessageUUID(src, "u1", ""); !errors.Is(err, ErrNothingKept) {
-		t.Fatalf("a cut before the first message: %v, want ErrNothingKept", err)
-	}
-	if _, _, err := WriteForkFileForUserMessageUUID(src, "no-such-uuid", ""); !errors.Is(err, ErrMessageNotFound) || errors.Is(err, ErrNothingKept) {
-		t.Fatalf("a cut at a message the transcript does not hold: %v, want ErrMessageNotFound", err)
-	}
-	if _, _, err := WriteForkFileForUserMessageUUID(filepath.Join(dir, "missing.jsonl"), "u1", ""); err == nil || errors.Is(err, ErrNothingKept) {
-		t.Fatalf("a cut of a transcript that cannot be read: %v, want an error other than ErrNothingKept", err)
-	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
-		t.Fatalf("the refused cuts left %d files (%v), want only the source", len(entries), err)
+	if _, _, err := WriteForkFileForUserMessageUUID(filepath.Join(t.TempDir(), "missing.jsonl"), "u1", ""); err == nil || errors.Is(err, ErrNothingKept) {
+		t.Fatalf("a cut of a transcript that cannot be read: %v, want an error other than nothing kept", err)
 	}
 }
