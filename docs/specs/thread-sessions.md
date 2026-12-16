@@ -116,6 +116,16 @@ message that joins a running turn carries none; a queued message that was
 to join one and opens a turn because that turn ended first carries it
 unless the opening was taken. A command the provider routes goes as typed.
 
+Claude can merge the message that carried the opening with messages
+queued behind it into one transcript entry, under the last message's
+turn. The fold that joins their rows keeps the block and the mark on the
+joined row (`usermessage.JoinMetas`) and records the opening in that row's
+turn in its own transaction (`store.FoldUserTextRows`), whether or not an
+acceptance recorded it earlier in the carrying message's own turn; an
+acceptance after the fold changes nothing. A cut that keeps no message of
+the live session starts the next Claude session fresh, including one
+whose earlier turns a fold emptied.
+
 A cut at or before the opening turn forgets it in the cut's transaction
 (`store.clearCutOpeningTx`). A fork keeps it only when it keeps that turn
 whole, and a transfer carries it with the session rows.
@@ -163,6 +173,15 @@ edge comes with it.
 - A message sent while the one that carried the opening is in flight
   carries none. If the provider then refuses the carrying message, the
   block goes with the next message after that.
+- agy resends a follower steered behind an unconfirmed carrying prompt as
+  a fresh prompt when the person stops both before either produced an
+  update. The resent follower carries no block, and the block goes with
+  the next message after it.
+- The echo that confirms the carrying message removes its send from the
+  registry before the app writes the fact. A message dispatched in that
+  interval, the time to persist the deferred row and run one update, reads
+  neither and carries the block again: both sends succeed, and the model
+  reads the note twice.
 - Claude's `started` takes the opening: the message reached the model. If
   the session dies before the message's echo and cannot be resumed, the
   next session never received the block.
