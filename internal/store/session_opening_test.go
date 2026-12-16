@@ -184,3 +184,45 @@ func TestATransferCarriesTheOpening(t *testing.T) {
 		}
 	}
 }
+
+// A fold whose joined row carries the opening takes it in the joined
+// row's turn, in the fold's transaction: an opening its carrying message's
+// own turn took moves there, an opening no acceptance took yet is taken,
+// and a later acceptance changes nothing. A fork that keeps the carrying
+// message's old turn whole without the joined row then has the opening
+// not taken. A fold that carries no opening leaves it alone.
+func TestAFoldTakesTheOpeningInTheJoinedRowsTurn(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	const carries = `{"handOffBlock":"block","opensSession":7}`
+	for _, tc := range []struct {
+		thread, meta string
+		takenFirst   bool
+		want         int
+	}{
+		{"moved", carries, true, 9},
+		{"untaken", carries, false, 9},
+		{"unmarked", `{"sendId":"s"}`, false, -1},
+	} {
+		twoClosedSessions(t, s, tc.thread)
+		appendTurns(t, s, tc.thread, 8, 10)
+		if tc.takenFirst {
+			if recorded, err := s.MarkSessionOpeningTaken(tc.thread, 7, 8); err != nil || !recorded {
+				t.Fatalf("%s: take the opening in turn 8: %v, %v", tc.thread, recorded, err)
+			}
+		}
+		if _, err := s.FoldUserTextRows(tc.thread, tc.thread+"-9-0", []string{tc.thread + "-8-0"}, nil, "joined", tc.meta, 2); err != nil {
+			t.Fatalf("%s: fold: %v", tc.thread, err)
+		}
+		if got := openingTurn(t, s, tc.thread); got != tc.want {
+			t.Fatalf("%s: the opening turn after the fold = %d, want %d", tc.thread, got, tc.want)
+		}
+	}
+	if recorded, err := s.MarkSessionOpeningTaken("untaken", 7, 8); err != nil || recorded {
+		t.Fatalf("an acceptance after the fold recorded the opening again: %v, %v", recorded, err)
+	}
+	mustPointerFork(t, s, "moved", "moved-fork", throughTurn(8))
+	if got := openingTurn(t, s, "moved-fork"); got != -1 {
+		t.Fatalf("a fork through the folded message's old turn has the opening taken in turn %d", got)
+	}
+}

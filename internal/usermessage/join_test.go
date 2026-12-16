@@ -448,3 +448,16 @@ func TestASessionOpeningMarksTheSendThatCarriesIt(t *testing.T) {
 		t.Fatal("an opening of no session merged")
 	}
 }
+
+// A join keeps the opening a member carried with its block, and the store
+// reads the mark by the key the meta writes (store.MetaKeyOpensSession).
+func TestAJoinKeepsTheOpeningWithItsBlock(t *testing.T) {
+	joined := JoinMetas([]Meta{{SendID: "a", HandOffBlock: "block", OpensSession: 4}, {SendID: "b"}})
+	if joined.HandOffBlock != "block" || joined.OpensSession != 4 {
+		t.Fatalf("the joined meta = %+v; want the first member's block and the session it opens", joined)
+	}
+	field, _ := reflect.TypeOf(Meta{}).FieldByName("OpensSession")
+	if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != store.MetaKeyOpensSession {
+		t.Fatalf("Meta.OpensSession is written as %q; the store reads %q", name, store.MetaKeyOpensSession)
+	}
+}
