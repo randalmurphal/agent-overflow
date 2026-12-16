@@ -1,11 +1,17 @@
 package provideraccountapp
 
 import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordingGateway records each selection change the manager reports.
@@ -160,5 +166,112 @@ func TestTheListingNudgeNamesItsProvider(t *testing.T) {
 	}
 	if !slices.Equal(sink.changed, []string{codexName}) {
 		t.Fatalf("listing nudges = %v, want [%s]", sink.changed, codexName)
+	}
+}
+
+func TestRemovingActiveWithOnlyMissingLoginsSignsOut(t *testing.T) {
+	m, gateway, _ := selectionRig(t)
+	if err := m.credentials.RemoveAccount("claude", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveProviderAccount("claude", "current"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.store.Active("claude", time.Now()); ok {
+		t.Fatal("missing login selected")
+	}
+	if _, err := m.credentials.ReadCredential("claude", "", true); !provideraccounts.IsCredentialMissing(err) {
+		t.Fatalf("canonical login after removal: %v", err)
+	}
+	if _, ok := m.store.Get("claude", "other", time.Now()); !ok {
+		t.Fatal("lost remaining account")
+	}
+	wantMoves(t, gateway, selectionChange{"claude", "current", ""})
+}
+
+func TestFailedSelectionLeavesALaterLoginAlone(t *testing.T) {
+	m, _, _ := selectionRig(t)
+	before := readCredential(t, m.credentials, "other")
+	outside := claudeLoginAs("outside@example.com", "external", time.Now().Add(20*24*time.Hour))
+	refused := errors.New("refuse metadata change")
+	m.store.GuardSelection(func(_, _, _ string) error {
+		if err := m.credentials.WriteNativeCredentialForTest("claude", outside); err != nil {
+			t.Fatal(err)
+		}
+		return refused
+	})
+	if _, err := m.SwitchProviderAccount("claude", "other"); !errors.Is(err, refused) {
+		t.Fatalf("switch = %v", err)
+	}
+	if !bytes.Equal(readCredential(t, m.credentials, ""), outside) || !bytes.Equal(readCredential(t, m.credentials, "other"), before) {
+		t.Fatal("rollback moved an outside login into the selected slot")
+	}
+}
+
+func TestFailedRemovalDoesNotUndoANewerSlotWrite(t *testing.T) {
+	m, _, _ := selectionRig(t)
+	replacement := claudeLoginAs("current@example.com", "newer", time.Now().Add(25*24*time.Hour))
+	refused := errors.New("refuse metadata change")
+	m.store.GuardSelection(func(_, _, _ string) error {
+		if err := m.credentials.WriteAccountCredential("claude", "current", replacement); err != nil {
+			t.Fatal(err)
+		}
+		return refused
+	})
+	if err := m.RemoveProviderAccount("claude", "current"); !errors.Is(err, refused) {
+		t.Fatalf("removal = %v", err)
+	}
+	if !bytes.Equal(readCredential(t, m.credentials, "current"), replacement) {
+		t.Fatal("rollback rewound the slot")
+	}
+}
+
+// Hold the CLI refresh lock until the switch has saved its verified
+// outgoing credential, then complete the native write.
+func TestSwitchReconcilesALoginThatChangesDuringActivation(t *testing.T) {
+	for _, owner := range []string{"current", "other"} {
+		t.Run(owner, func(t *testing.T) {
+			m, _, _ := selectionRig(t)
+			want := readCredential(t, m.credentials, "")
+			next := claudeLoginAs(owner+"@example.com", "new", time.Now().Add(25*24*time.Hour))
+			if owner == "current" {
+				want = next
+			}
+			if err := m.credentials.RemoveAccount("claude", "current"); err != nil {
+				t.Fatal(err)
+			}
+			active, err := m.credentials.ActiveCredentialPath("claude")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock := filepath.Join(filepath.Dir(active), ".oauth_refresh.lock")
+			if err := os.Mkdir(lock, 0700); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := m.SwitchProviderAccount("claude", "other"); done <- err }()
+			waitfor.Within(t, 5*time.Second, "switch to save the outgoing login", func() bool {
+				_, err := m.credentials.ReadCredential("claude", "current", false)
+				return err == nil
+			})
+			if err := os.WriteFile(active, next, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(lock); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.SwitchProviderAccount("claude", "current"); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.ReconcileBeforeSend("claude"); err != nil {
+				t.Fatal(err)
+			}
+			if activeID(t, m.store) != "current" || !bytes.Equal(readCredential(t, m.credentials, ""), want) {
+				t.Fatal("switch back installed the wrong login")
+			}
+		})
 	}
 }

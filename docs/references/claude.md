@@ -114,6 +114,13 @@ our own code.
 - On macOS the canonical credential lives in the keychain rather than
   the file, and all three locks still apply: they are named from the
   config home either way.
+- The macOS 2.1.336 binary writes printable ASCII JSON. `security -w`
+  renders non-printable values as hex. Above a 4032-byte interactive
+  command the CLI can still write inline or move fields, including
+  `claudeAiOauth`, into `<service>-overflow-a` or `-b` under the same
+  username. The primary item's `keychainOverflow` names the slot and
+  base64 key. The companion is base64 of a 12-byte nonce, AES-256-GCM
+  ciphertext and 16-byte tag. A write stages the other slot first.
 - **Identity comes from the profile endpoint (source and 2.1.321
   strings).** `GET https://api.anthropic.com/api/oauth/profile` with
   `Authorization: Bearer <accessToken>` answers

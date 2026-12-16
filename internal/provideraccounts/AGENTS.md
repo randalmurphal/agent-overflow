@@ -76,9 +76,9 @@ sign-in rather than spawning a CLI whose refusal would blank the credential.
 selecting and `Reorder` is the only call that moves a row; selection never
 reorders.
 
-Credential write APIs reject signed-out husks. Preserve a newer canonical
-rotation into the outgoing slot during activation failures. Rollback removes
-new structure but never restores older credential bytes.
+Credential write APIs reject signed-out husks. Activation preserves only
+the outgoing login reconciliation identified. A changed login requires
+fresh reconciliation. Rollback never overwrites a later login.
 
 Never set `CLAUDE_CONFIG_DIR` for a canonical-home run, even to its default.
 Reserve and clear `CLAUDE_SECURESTORAGE_CONFIG_DIR` on every corresponding

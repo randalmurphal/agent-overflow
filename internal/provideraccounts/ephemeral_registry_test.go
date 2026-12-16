@@ -787,7 +787,7 @@ func TestConsumedCredentialNeverReturnsToTheSlot(t *testing.T) {
 	recoverForeign(t, credentials)
 	writeCodexSlot(t, credentials, "acct-2", "pos:1 carol")
 
-	if err := credentials.Activate("codex", "acct-1", "acct-2"); err != nil {
+	if err := credentials.ActivateForTest("codex", "acct-1", "acct-2"); err != nil {
 		t.Fatalf("switch away: %v", err)
 	}
 	if err := credentials.WriteAccountCredential("codex", "acct-1", []byte("pos:10")); err != nil {
@@ -897,7 +897,7 @@ func TestUnreadableRecoveryRecordStopsSlotWrites(t *testing.T) {
 	if err := os.MkdirAll(markerPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := credentials.Activate("codex", "acct-1", "acct-2"); err == nil {
+	if err := credentials.ActivateForTest("codex", "acct-1", "acct-2"); err == nil {
 		t.Fatal("a switch wrote a slot whose recovery record it could not read")
 	}
 	if slot, err := credentials.ReadCredential("codex", "acct-1", false); err != nil || string(slot) != "pos:20" {
@@ -1113,10 +1113,10 @@ func TestSingleAccountProviderRefusesSlotWritesAndCleansLegacySlots(t *testing.T
 	if _, err := credentials.ReplaceAccountCredential("agy", "a", cred, cred); !errors.Is(err, ErrSingleAccountProvider) {
 		t.Fatalf("ReplaceAccountCredential(agy) = %v, want ErrSingleAccountProvider", err)
 	}
-	if err := credentials.Activate("agy", "a", "b"); !errors.Is(err, ErrSingleAccountProvider) {
+	if err := credentials.ActivateForTest("agy", "a", "b"); !errors.Is(err, ErrSingleAccountProvider) {
 		t.Fatalf("Activate(agy) = %v, want ErrSingleAccountProvider", err)
 	}
-	if err := credentials.RemoveActive("agy"); !errors.Is(err, ErrSingleAccountProvider) {
+	if err := credentials.ActivateForTest("agy", "", ""); !errors.Is(err, ErrSingleAccountProvider) {
 		t.Fatalf("RemoveActive(agy) = %v, want ErrSingleAccountProvider", err)
 	}
 

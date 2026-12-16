@@ -270,7 +270,7 @@ func TestStoreRemoveRequiresValidReplacementForActiveAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.Remove("claude", "two", ""); err == nil {
+	if err := store.Remove("claude", "two", "unknown"); err == nil {
 		t.Fatal("Remove() error = nil, want missing replacement error")
 	}
 	active, ok := store.Active("claude", time.Now())

@@ -627,31 +627,15 @@ func (c *Credentials) storeCredentialAt(
 	return atomicfile.Write(filepath.Join(home, paths.CredentialFile), data)
 }
 
-func (c *Credentials) writeCredential(
-	providerName string,
-	accountID string,
-	active bool,
-	data []byte,
-) (retErr error) {
-	home, err := c.credentialLocation(providerName, accountID, active)
+func (c *Credentials) writeAccountCredentialLocked(providerName, accountID string, data []byte) error {
+	home, err := c.ensureAccountDirectory(providerName, accountID)
 	if err != nil {
 		return err
 	}
-	if !active {
-		lock, err := c.lockSlot(providerName, accountID)
-		if err != nil {
-			return err
-		}
-		defer func() { retErr = errors.Join(retErr, releaseSlot(lock)) }()
-		home, err = c.ensureAccountDirectory(providerName, accountID)
-		if err != nil {
-			return err
-		}
-		if consumed, err := c.consumedSlotWrite(providerName, accountID, data); err != nil || consumed {
-			return err
-		}
+	if consumed, err := c.consumedSlotWrite(providerName, accountID, data); err != nil || consumed {
+		return err
 	}
-	return c.writeCredentialAt(providerName, home, active, data)
+	return c.writeCredentialAt(providerName, home, false, data)
 }
 
 // accountLockDirectoryName holds one lock file per account slot, beside the
@@ -771,7 +755,12 @@ func (c *Credentials) WriteAccountCredential(providerName, accountID string, dat
 	if !supportsMultiAccountSlots(providerName) {
 		return fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
 	}
-	return c.writeCredential(providerName, accountID, false, data)
+	lock, err := c.lockSlot(providerName, accountID)
+	if err != nil {
+		return err
+	}
+	writeErr := c.writeAccountCredentialLocked(providerName, accountID, data)
+	return errors.Join(writeErr, releaseSlot(lock))
 }
 
 func (c *Credentials) writeActiveCredential(providerName string, data []byte) error {
@@ -786,11 +775,6 @@ func (c *Credentials) writeActiveCredential(providerName string, data []byte) er
 
 // storeActiveCredential is writeActiveCredential without the sign-out refusal,
 // for the provider-impersonating test helper only.
-//
-// It is also the single chokepoint every canonical credential write passes
-// through, which makes it the place the provider's own refresh locks are held
-// (claude_refresh_lock.go). Taking them BEFORE the symlink check keeps the
-// inspect-then-write pair atomic against the CLI as well.
 func (c *Credentials) storeActiveCredential(providerName string, data []byte) error {
 	paths, err := c.Paths(providerName)
 	if err != nil {

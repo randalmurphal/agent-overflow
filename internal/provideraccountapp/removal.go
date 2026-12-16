@@ -38,7 +38,8 @@ func (m *Manager) RemoveProviderAccount(providerName, accountID string) error {
 	if active, ok := m.store.Active(providerName, time.Now()); ok && active.ID == accountID {
 		m.selectionChanging(providerName)
 	}
-	if err := m.reconcileExternalProviderAccountWithMutexHeld(m.context(), providerName); err != nil {
+	state, err := m.reconcileSelectedLoginWithMutexHeld(m.context(), providerName)
+	if err != nil {
 		return fmt.Errorf("check current %s account before removal: %w", providerName, err)
 	}
 
@@ -65,6 +66,7 @@ func (m *Manager) RemoveProviderAccount(providerName, accountID string) error {
 	removingActive = removingActive && active.ID == accountID
 
 	var replacement provideraccounts.Account
+	var replacementCredential provideraccounts.CredentialSnapshot
 	if removingActive && len(accounts) > 1 {
 		// The next card in display order inherits the selection — skipping any
 		// slot the provider signed out. Activating a husk can only be refused,
@@ -74,146 +76,53 @@ func (m *Manager) RemoveProviderAccount(providerName, accountID string) error {
 		// as removing the final account does.
 		for offset := 1; offset < len(accounts); offset++ {
 			candidate := accounts[(removeIndex+offset)%len(accounts)]
-			usable, usableErr := m.credentials.CredentialUsable(
-				providerName,
-				candidate.ID,
-				false,
-			)
-			if usableErr != nil {
-				// A read that failed is not a verdict — the activation below
-				// still validates for real.
-				usable = true
+			slot, err := m.credentials.ReadCredentialSnapshot(providerName, candidate.ID, false)
+			if provideraccounts.IsCredentialMissing(err) {
+				continue
 			}
-			// A slot holding another account's login is passed over like a
-			// husk: refusing the removal would lock the selected account in
-			// place for an unrelated card's sake.
-			if usable && m.savedSlotOfAnotherAccountLocked(providerName, candidate) {
-				usable = false
+			if err != nil {
+				return fmt.Errorf("read replacement %s credentials: %w", providerName, err)
 			}
-			if usable {
-				replacement = candidate
-				break
+			if m.credentials.CredentialSignedOut(providerName, slot.Bytes()) ||
+				m.credentials.CredentialLoginExpired(providerName, slot.Bytes(), time.Now()) ||
+				savedLoginOfAnotherAccount(providerName, candidate, slot.Bytes()) != nil {
+				continue
 			}
-		}
-	}
-	var replacementCredential provideraccounts.CredentialSnapshot
-	if replacement.ID != "" {
-		var err error
-		replacementCredential, err = m.credentials.ReadCredentialSnapshot(
-			providerName,
-			replacement.ID,
-			false,
-		)
-		if err != nil {
-			return fmt.Errorf("read replacement %s credentials: %w", providerName, err)
+			replacement, replacementCredential = candidate, slot
+			break
 		}
 	}
 
-	savedSnapshot, savedErr := m.credentials.ReadCredentialSnapshot(
-		providerName,
-		accountID,
-		false,
-	)
-	if savedErr != nil && !provideraccounts.IsCredentialMissing(savedErr) {
-		return fmt.Errorf("read saved %s account before removal: %w", providerName, savedErr)
-	}
-	// A husked slot counts as holding nothing: the write layer refuses to
-	// persist a husk, so treating it as restorable would turn a clean unwind
-	// into a rollback error that buries the real cause. Skipping the rewrite
-	// leaves the same state either way — an account that needs a fresh login.
-	hasSavedSnapshot := savedErr == nil &&
-		!m.credentials.CredentialSignedOut(providerName, savedSnapshot.Bytes())
-
-	var activeSnapshot provideraccounts.CredentialSnapshot
-	hasActiveSnapshot := false
-	activeSignedOut := false
+	change := state.activation(accountID, replacement.ID, replacementCredential)
 	if removingActive {
-		var err error
-		activeSnapshot, err = m.verifiedActiveCredentialLocked(providerName)
-		switch {
-		case err == nil:
-			hasActiveSnapshot = true
-			savedSnapshot = activeSnapshot
-			hasSavedSnapshot = true
-		case errors.Is(err, errActiveCredentialSignedOut), errors.Is(err, errActiveCredentialUnattributed):
-			// The CLI blanked the canonical credential after a failed refresh.
-			// There is nothing worth preserving and the husk must not reach any
-			// slot; the removal itself proceeds — refusing here was the
-			// "cannot even delete the bricked account" half of the 2026-08-03
-			// lockout. The rollback below still restores the slot's own bytes.
-			activeSignedOut = true
-		case !provideraccounts.IsCredentialMissing(err):
-			return err
+		if err := m.credentials.ApplyActivation(providerName, change); err != nil {
+			return fmt.Errorf("change active %s login during removal: %w", providerName, err)
 		}
-
 		if replacement.ID != "" {
-			currentID := ""
-			var current *provideraccounts.CredentialSnapshot
-			if hasActiveSnapshot {
-				currentID = accountID
-				current = &activeSnapshot
-			}
-			if err := m.credentials.ActivateWithSnapshot(
-				providerName,
-				currentID,
-				replacement.ID,
-				current,
-			); err != nil {
-				return fmt.Errorf("activate replacement %s account: %w", providerName, err)
-			}
-			if err := m.verifyCanonicalProviderCredentialLocked(
-				providerName,
-				replacementCredential.Bytes(),
-			); err != nil {
+			if err := m.verifyCanonicalProviderCredentialLocked(providerName, replacementCredential.Bytes()); err != nil {
 				return err
 			}
-		} else if hasActiveSnapshot || activeSignedOut {
-			// The husk counts here too: removing the final account promises a
-			// cleared canonical credential, and a leftover husk is still a
-			// file claiming a login exists.
-			if err := m.credentials.RemoveActive(providerName); err != nil {
-				return fmt.Errorf("sign out final %s account: %w", providerName, err)
-			}
 		}
 	}
 
-	rollback := func(cause error) error {
-		var rollbackErrs []error
-		if hasSavedSnapshot {
-			if err := m.credentials.WriteAccountCredential(
-				providerName,
-				accountID,
-				savedSnapshot.Bytes(),
-			); err != nil {
-				rollbackErrs = append(rollbackErrs, fmt.Errorf("restore saved credentials: %w", err))
+	undo, err := m.credentials.RemoveSavedLogin(providerName, accountID)
+	if err != nil {
+		err = fmt.Errorf("remove saved %s credentials: %w", providerName, err)
+	} else {
+		err = m.store.Remove(providerName, accountID, replacement.ID)
+	}
+	if err != nil {
+		if undo != nil {
+			if restoreErr := undo(); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("restore saved credentials: %w", restoreErr))
 			}
 		}
 		if removingActive {
-			var err error
-			if hasSavedSnapshot {
-				// Canonical holds the replacement's credential at this point
-				// (its activation succeeded above); name it so any rotation a
-				// live CLI performed since is preserved into its slot rather
-				// than destroyed by the reinstatement below.
-				err = m.rollbackProviderAccountActivation(providerName, replacement.ID, accountID)
-			} else {
-				err = m.credentials.RemoveActive(providerName)
-			}
-			if err != nil {
-				rollbackErrs = append(rollbackErrs, fmt.Errorf("restore active credentials: %w", err))
+			if restoreErr := m.rollbackProviderAccountActivation(providerName, change); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("restore active credentials: %w", restoreErr))
 			}
 		}
-		if len(rollbackErrs) > 0 {
-			return fmt.Errorf("%w (credential rollback failed: %v)", cause, errors.Join(rollbackErrs...))
-		}
-		return cause
-	}
-
-	if err := m.credentials.RemoveAccount(providerName, accountID); err != nil {
-		return rollback(fmt.Errorf("remove saved %s credentials: %w", providerName, err))
-	}
-	if err := m.store.Remove(providerName, accountID, replacement.ID); err != nil {
-		return rollback(err)
+		return err
 	}
 
 	binary := m.providerBinaryPath(providerName)
@@ -256,12 +165,4 @@ func (m *Manager) RemoveProviderAccount(providerName, accountID string) error {
 	)
 	m.applySelection(providerName, generation, accountID, replacement.ID)
 	return nil
-}
-
-// savedSlotOfAnotherAccountLocked reports that account's saved slot holds
-// a login savedLoginOfAnotherAccount refuses. A slot that cannot be read
-// is no verdict here; its activation reads it again. The caller holds mu.
-func (m *Manager) savedSlotOfAnotherAccountLocked(providerName string, account provideraccounts.Account) bool {
-	slot, err := m.credentials.ReadCredentialSnapshot(providerName, account.ID, false)
-	return err == nil && savedLoginOfAnotherAccount(providerName, account, slot.Bytes()) != nil
 }

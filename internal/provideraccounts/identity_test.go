@@ -74,7 +74,7 @@ func hasIdentity(t *testing.T, configPath string) bool {
 func TestActivateRetiresTheOutgoingIdentity(t *testing.T) {
 	credentials, configPath := claudeIdentityFixture(t, "target")
 
-	if err := credentials.Activate("claude", "current", "target"); err != nil {
+	if err := credentials.ActivateForTest("claude", "current", "target"); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
 
@@ -104,7 +104,7 @@ func TestActivateRetiresTheOutgoingIdentity(t *testing.T) {
 func TestSameAccountActivationKeepsTheIdentity(t *testing.T) {
 	credentials, configPath := claudeIdentityFixture(t, "same")
 
-	if err := credentials.Activate("claude", "same", "same"); err != nil {
+	if err := credentials.ActivateForTest("claude", "same", "same"); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
 	if !hasIdentity(t, configPath) {
@@ -129,7 +129,7 @@ func TestSameAccountActivationKeepsTheIdentity(t *testing.T) {
 func TestActivationFromNoSelectionRetiresTheIdentity(t *testing.T) {
 	credentials, configPath := claudeIdentityFixture(t, "target")
 
-	if err := credentials.Activate("claude", "", "target"); err != nil {
+	if err := credentials.ActivateForTest("claude", "", "target"); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
 	if hasIdentity(t, configPath) {
@@ -143,7 +143,7 @@ func TestActivationFromNoSelectionRetiresTheIdentity(t *testing.T) {
 func TestFailedActivationLeavesTheIdentityAlone(t *testing.T) {
 	credentials, configPath := claudeIdentityFixture(t, "")
 
-	if err := credentials.Activate("claude", "current", "missing"); err == nil {
+	if err := credentials.ActivateForTest("claude", "current", "missing"); err == nil {
 		t.Fatal("expected activation to fail for an account with no credential")
 	}
 	if !hasIdentity(t, configPath) {
@@ -156,7 +156,7 @@ func TestFailedActivationLeavesTheIdentityAlone(t *testing.T) {
 func TestRemoveActiveRetiresTheIdentity(t *testing.T) {
 	credentials, configPath := claudeIdentityFixture(t, "")
 
-	if err := credentials.RemoveActive("claude"); err != nil {
+	if err := credentials.ActivateForTest("claude", "", ""); err != nil {
 		t.Fatalf("RemoveActive: %v", err)
 	}
 	if hasIdentity(t, configPath) {
@@ -191,7 +191,7 @@ func TestCodexActivationTouchesNoConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := credentials.Activate("codex", "current", "target"); err != nil {
+	if err := credentials.ActivateForTest("codex", "current", "target"); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
 	if !hasIdentity(t, claudeConfig) {

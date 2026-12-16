@@ -46,7 +46,7 @@ func TestListProviderAccountsFlagsTheActiveAccountWhenTheCanonicalCredentialIsGo
 	app := newTestAppWithStore(t)
 	providerName := string(provider.Codex)
 	installRemovalTestAccounts(t, app, providerName, "inactive", "active")
-	if err := providerCredentialsForTest(t, app).RemoveActive(providerName); err != nil {
+	if err := providerCredentialsForTest(t, app).ActivateForTest(providerName, "", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -453,7 +453,7 @@ func installRemovalTestAccounts(
 	if len(accountIDs) == 0 {
 		t.Fatal("installRemovalTestAccounts requires at least one account")
 	}
-	if err := credentials.Activate(
+	if err := credentials.ActivateForTest(
 		providerName,
 		"",
 		accountIDs[len(accountIDs)-1],

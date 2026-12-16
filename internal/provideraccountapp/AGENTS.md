@@ -123,12 +123,10 @@ nothing under it takes one. Work that runs on a dedicated login holds a use
 of the account (`UseDedicatedHome`, `dedicated_hold.go`); a removal holds
 the account, refusing new uses and waiting for those in flight, marks it
 removed, ends its sessions through its caller, waits for the ones another
-path is closing, and deletes its login. A Claude session's process holds
-its account (`HoldForSession`) from before its spawn until it has exited. A
-Codex session holds nothing yet: its app-server is pooled, outlives the
-session, and is keyed by the pool's selected account. Owed: the pool key
-names the dedicated account, a removal drains that key, and each
-app-server holds its account. While a process may still run on the login,
+path is closing, and deletes its login. Each Claude session and each
+Codex app-server holds its account from spawn until exit. Dedicated Codex
+connections share only within one account and login generation. Removal
+drains that account's connections before waiting for exit. While a process may still run on the login,
 the login stays and the removal reports it. A removed account's home is deleted only when no thread names
 it; removing it again, or the boot settle, finishes a removal that stopped
 after its mark. A dedicated sign-in runs the same driver and temporary home

@@ -1,6 +1,8 @@
 package provideraccounts
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -193,14 +195,15 @@ case "$1" in
 find-generic-password)
   [ -n "$FAKE_SECURITY_LOG" ] && echo "$*" >> "$FAKE_SECURITY_LOG"
   [ -n "$FAKE_SECURITY_FIND_SLEEP" ] && exec /bin/sleep "$FAKE_SECURITY_FIND_SLEEP"
+  case "$*" in *-overflow-a) printf '%s\n' "$FAKE_SECURITY_OVERFLOW"; exit 0;; esac
   wantw=0
   for a in "$@"; do [ "$a" = "-w" ] && wantw=1; done
   code="${FAKE_SECURITY_FIND_EXIT:-0}"
   if [ "$code" -eq 0 ] && [ "$wantw" -eq 1 ]; then printf '%s\n' "$FAKE_SECURITY_READ_PAYLOAD"; fi
   exit "$code" ;;
 add-generic-password) exit "${FAKE_SECURITY_WRITE_EXIT:-0}" ;;
-delete-generic-password) exit "${FAKE_SECURITY_DELETE_EXIT:-0}" ;;
--i) read -r _line; exit "${FAKE_SECURITY_WRITE_EXIT:-0}" ;;
+delete-generic-password) [ -n "$FAKE_SECURITY_LOG" ] && echo "$*" >> "$FAKE_SECURITY_LOG"; exit "${FAKE_SECURITY_DELETE_EXIT:-0}" ;;
+-i) read -r _line; [ -n "$FAKE_SECURITY_LOG" ] && echo "$_line" >> "$FAKE_SECURITY_LOG"; exit "${FAKE_SECURITY_WRITE_EXIT:-0}" ;;
 esac
 exit 0
 `
@@ -224,7 +227,7 @@ func TestSecurityBackendRefusesSystemSecurityInTestBinaries(t *testing.T) {
 
 // Only exit 44 ("no such item") may read as absence. Every other
 // security(1) failure — locked keychain, spawn trouble — must surface
-// as an error: ActivateWithSnapshot treats "missing" as "nothing to
+// as an error: ApplyActivation treats "missing" as "nothing to
 // preserve", so a transient failure collapsed into ErrCredentialMissing
 // is how a mid-switch rotation of a single-use chain gets destroyed.
 func TestSecurityKeychainReadDistinguishesAbsenceFromFailure(t *testing.T) {
@@ -376,5 +379,88 @@ func TestClaudeKeychainIdentityMirrorsClaudeCodeSanitization(t *testing.T) {
 	other, _ := claudeKeychainIdentity("/tmp/other", false)
 	if other == composed {
 		t.Fatal("distinct homes must hash to distinct services")
+	}
+}
+
+func TestSecurityReadNativeJSON(t *testing.T) {
+	installFakeSecurity(t)
+	kc := securityClaudeKeychain{}
+	for _, data := range []string{` {"label":"quoted"} `, "{\n  \"label\":\"café 😀\"\n}"} {
+		payload := data
+		if strings.Contains(data, "\n") {
+			payload = hex.EncodeToString([]byte(data))
+		}
+		t.Setenv("FAKE_SECURITY_READ_PAYLOAD", payload)
+		got, err := kc.read(t.TempDir(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b map[string]string
+		if json.Unmarshal([]byte(data), &a) != nil || json.Unmarshal(got, &b) != nil || a["label"] != b["label"] {
+			t.Errorf("login changed: %q", got)
+		}
+		if payload == data && string(got) != data {
+			t.Error("stripped significant bytes")
+		}
+		if strings.ContainsAny(string(got), "\né😀") {
+			t.Error("credential will read back as hex in the CLI")
+		}
+	}
+}
+
+// Node crypto fixture with the login and an MCP entry in Claude's second item.
+func TestSecurityMovesSplitLogin(t *testing.T) {
+	installFakeSecurity(t)
+	kc := securityClaudeKeychain{}
+	home := t.TempDir()
+	log := filepath.Join(home, "calls")
+	t.Setenv("FAKE_SECURITY_LOG", log)
+	primary, err := os.ReadFile("testdata/keychain/primary.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_SECURITY_READ_PAYLOAD", hex.EncodeToString(primary))
+	if _, err := kc.read(home, true); err == nil || IsCredentialMissing(err) {
+		t.Error("missing overflow accepted as a complete or absent login")
+	}
+	companion, err := os.ReadFile("testdata/keychain/sealed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := strings.TrimSpace(string(companion))
+	t.Setenv("FAKE_SECURITY_OVERFLOW", sealed)
+	data, err := kc.read(home, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "test-login") {
+		t.Fatal("login hidden from identity checks")
+	}
+	if err := kc.write(home, false, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := kc.remove(home, false); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, _ := claudeKeychainIdentity(home, false)
+	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+	if len(lines) < 5 {
+		t.Fatal("missing writes or deletes")
+	}
+	writes := lines[len(lines)-5:]
+	if !strings.Contains(writes[0], service+"-overflow-b") || !strings.Contains(writes[0], hex.EncodeToString([]byte(sealed))) {
+		t.Error("did not stage sealed item in the unused slot")
+	}
+	if !strings.Contains(writes[1], hex.EncodeToString([]byte(`"slot":"b"`))) || strings.Contains(writes[1], hex.EncodeToString([]byte("test-login"))) {
+		t.Error("invalid native pointer")
+	}
+	for _, suffix := range []string{"", "-overflow-a", "-overflow-b"} {
+		if !strings.Contains(string(calls), "-s "+service+suffix+"\n") {
+			t.Errorf("missing deletion of %s", service+suffix)
+		}
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -273,15 +275,6 @@ func waitDone(t *testing.T, s *Session) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the session did not complete")
 	}
-}
-
-// waitPID polls until the session has a non-zero PID (the PTY child has
-// started), bounded by a 2s deadline.
-func waitPID(t *testing.T, s *Session) {
-	t.Helper()
-	waitfor.Within(t, 2*time.Second, "PTY child to start", func() bool {
-		return s.PID() != 0
-	})
 }
 
 // waitWriteBlocked waits for the write goroutine to have entered its
@@ -904,9 +897,12 @@ func TestMarkClosingAndCancelledWritePTYCtxUnblocksAndClosesCleanly(t *testing.T
 	promptDir := t.TempDir()
 	// Child switches the PTY to non-canonical raw mode and sleeps without
 	// reading so a large write stalls on the master fd (as a wedged Ink TUI does).
-	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo 2>/dev/null || true\nexec sleep 60\n", promptDir)
+	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo || exit 1\n: > ready\nexec sleep 60\n", promptDir)
 	s := newTestSession(t, context.Background(), cfg, rec)
-	waitPID(t, s)
+	waitfor.Within(t, 2*time.Second, "child to set raw PTY mode", func() bool {
+		_, err := os.Stat(filepath.Join(cfg.WorkDir, "ready"))
+		return err == nil
+	})
 
 	writeCtx, cancelWrite := context.WithCancel(context.Background())
 	writeErrCh := make(chan error, 1)

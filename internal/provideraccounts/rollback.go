@@ -168,3 +168,31 @@ func (c *Credentials) removeAccountCredentialOnly(providerName, accountID string
 	}
 	return nil
 }
+
+// RemoveSavedLogin captures exactly what it deletes under the slot lock.
+// The undo fills an empty slot only, even if deletion failed partway.
+func (c *Credentials) RemoveSavedLogin(providerName, accountID string) (undo func() error, retErr error) {
+	lock, err := c.lockSlot(providerName, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, releaseSlot(lock)) }()
+	saved, err := c.ReadCredentialSnapshot(providerName, accountID, false)
+	if err != nil && !IsCredentialMissing(err) {
+		return nil, err
+	}
+	if err == nil && !c.credentialSignedOut(providerName, saved.Bytes()) {
+		undo = func() (restoreErr error) {
+			lock, err := c.lockSlot(providerName, accountID)
+			if err != nil {
+				return err
+			}
+			defer func() { restoreErr = errors.Join(restoreErr, releaseSlot(lock)) }()
+			if _, err := c.ReadCredentialSnapshot(providerName, accountID, false); !IsCredentialMissing(err) {
+				return err
+			}
+			return c.writeAccountCredentialLocked(providerName, accountID, saved.Bytes())
+		}
+	}
+	return undo, c.removeAccountLocked(providerName, accountID)
+}

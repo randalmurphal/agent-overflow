@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
 )
 
@@ -58,6 +59,7 @@ func (a *App) acquireCodexConn(
 	workDir string,
 	env provider.EnvInput,
 	accountSelection *providerAccountSelection,
+	account *provideraccountapp.DedicatedUse,
 ) (*codex.Conn, func(), string, error) {
 	identity, _ := a.resolveProviderBinaryIdentity(string(provider.Codex))
 	isolateThreadID := ""
@@ -68,14 +70,18 @@ func (a *App) acquireCodexConn(
 		idleGrace = 0
 		connWorkDir = workDir
 	}
-	key := codexPoolKey(binary, identity, *accountSelection, env, isolateThreadID)
+	selection := *accountSelection
+	key := codexPoolKey(binary, identity, selection, env, isolateThreadID)
+	if account != nil {
+		key = dedicatedConnectionPrefix(account.Provider, account.AccountID) + key
+	}
 
 	rawConn, release, err := a.sessionManager().runtime.Connections().Acquire(
 		ctx,
 		key,
 		idleGrace,
 		func(dialCtx context.Context) (provider.Connection, error) {
-			conn, dialErr := codex.Dial(dialCtx, codex.ConnConfig{
+			return a.dialCodexSession(dialCtx, codex.ConnConfig{
 				Binary:      binary,
 				Home:        home,
 				WorkDir:     connWorkDir,
@@ -83,60 +89,13 @@ func (a *App) acquireCodexConn(
 				EventLogger: a.logger,
 				Reaper:      a.groupReaper("codex session"),
 				ThreadID:    "codex-conn",
-			})
-			if dialErr != nil {
-				return nil, dialErr
-			}
-			if accountSelection.AccountID != "" {
-				accountCtx, cancelAccountRead := context.WithTimeout(
-					dialCtx,
-					codexAccountReadTimeout,
-				)
-				accountInfo, accountErr := conn.AccountInfo(accountCtx)
-				cancelAccountRead()
-				if accountErr == nil {
-					var observedAccountID string
-					var updatedAccount *provideraccounts.Account
-					observedAccountID, updatedAccount, accountErr = a.accountIDForObservedIdentity(
-						string(provider.Codex),
-						accountSelection.AccountID,
-						accountInfo,
-					)
-					if accountErr == nil && updatedAccount != nil {
-						a.emitProviderAccountIfCurrent(
-							string(provider.Codex),
-							*updatedAccount,
-							providerAccountInfo(*updatedAccount),
-						)
-					}
-					if accountErr == nil && observedAccountID != accountSelection.AccountID {
-						accountErr = fmt.Errorf(
-							"codex app-server authenticated as account %q instead of selected account %q",
-							observedAccountID,
-							accountSelection.AccountID,
-						)
-					}
-				}
-				if accountErr != nil {
-					return nil, errors.Join(accountErr, conn.Close())
-				}
-			}
-			conn.SetSkillsChangedHandler(func() {
-				a.handleCodexSkillsChanged()
-			})
-			conn.SetMCPStartupUpdateHandler(func(u codex.MCPStartupUpdate) {
-				a.handleCodexMCPStartupUpdate(u)
-			})
-			conn.SetMCPOAuthCompletedHandler(func(_ string, serverName string, success bool, errMsg string) {
-				a.handleCodexMCPOAuthCompleted("", serverName, success, errMsg)
-			})
-			return conn, nil
+			}, selection, account)
 		},
 	)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if accountSelection.AccountID != "" && a.providerAccounts != nil {
+	if account == nil && accountSelection.AccountID != "" && a.providerAccounts != nil {
 		if account, ok := a.providerAccounts.Get(
 			string(provider.Codex),
 			accountSelection.AccountID,
@@ -158,7 +117,7 @@ func (a *App) borrowCodexConnForBinary(binary string) (*codex.Conn, func()) {
 	}
 	conn, release, ok := a.sessionRuntime.Connections().BorrowMatching(func(key string, c provider.Connection) bool {
 		cc, isCodex := c.(*codex.Conn)
-		if !isCodex {
+		if !isCodex || !strings.HasPrefix(key, "codex|") {
 			return false
 		}
 		got := strings.TrimSpace(cc.Binary())
@@ -195,4 +154,76 @@ func (a *App) drainCodexConnections() {
 		return
 	}
 	a.sessionRuntime.Connections().DrainPrefix("codex|")
+}
+
+// Both a pooled server and the fallback after an unload failure cache
+// their login until process exit.
+func (a *App) dialCodexSession(dialCtx context.Context, cfg codex.ConnConfig, accountSelection providerAccountSelection, account *provideraccountapp.DedicatedUse) (*codex.Conn, error) {
+	var release func()
+	if account != nil {
+		release = account.HoldForSession()
+		// The last waiter can cancel before the pool starts this dial.
+		if err := dialCtx.Err(); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	conn, err := codex.Dial(dialCtx, cfg)
+	if err != nil {
+		if release != nil {
+			release()
+		}
+		return nil, err
+	}
+	if release != nil {
+		a.holdConnectionUntilExit(conn, release)
+	}
+	if accountSelection.AccountID != "" && (account == nil || accountSelection.Account.Email != "") {
+		accountCtx, cancelAccountRead := context.WithTimeout(
+			dialCtx,
+			codexAccountReadTimeout,
+		)
+		accountInfo, accountErr := conn.AccountInfo(accountCtx)
+		cancelAccountRead()
+		if accountErr == nil && account != nil {
+			if !provideraccounts.IdentityFromInfo(accountSelection.Account).Confirms(provideraccounts.IdentityFromInfo(accountInfo)) {
+				accountErr = errors.New("codex app-server did not confirm its dedicated account")
+			}
+		} else if accountErr == nil {
+			var observedAccountID string
+			var updatedAccount *provideraccounts.Account
+			observedAccountID, updatedAccount, accountErr = a.accountIDForObservedIdentity(
+				string(provider.Codex),
+				accountSelection.AccountID,
+				accountInfo,
+			)
+			if accountErr == nil && updatedAccount != nil {
+				a.emitProviderAccountIfCurrent(
+					string(provider.Codex),
+					*updatedAccount,
+					providerAccountInfo(*updatedAccount),
+				)
+			}
+			if accountErr == nil && observedAccountID != accountSelection.AccountID {
+				accountErr = fmt.Errorf(
+					"codex app-server authenticated as account %q instead of selected account %q",
+					observedAccountID,
+					accountSelection.AccountID,
+				)
+			}
+		}
+		if accountErr != nil {
+			return nil, errors.Join(accountErr, conn.Close())
+		}
+	}
+	conn.SetSkillsChangedHandler(func() {
+		a.handleCodexSkillsChanged()
+	})
+	conn.SetMCPStartupUpdateHandler(func(u codex.MCPStartupUpdate) {
+		a.handleCodexMCPStartupUpdate(u)
+	})
+	conn.SetMCPOAuthCompletedHandler(func(_ string, serverName string, success bool, errMsg string) {
+		a.handleCodexMCPOAuthCompleted("", serverName, success, errMsg)
+	})
+	return conn, nil
 }

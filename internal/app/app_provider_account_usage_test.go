@@ -311,7 +311,7 @@ func installProviderUsageTestAccounts(t *testing.T, app *App, providerName strin
 	if !ok {
 		t.Fatal("active account missing")
 	}
-	if err := credentials.Activate(providerName, "", active.ID); err != nil {
+	if err := credentials.ActivateForTest(providerName, "", active.ID); err != nil {
 		t.Fatal(err)
 	}
 	attachProviderAccountStoresForTest(t, app, accounts, credentials)

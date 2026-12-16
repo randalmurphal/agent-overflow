@@ -130,11 +130,24 @@ type Conn struct {
 	mcpOAuthCompletedHandler ConnMCPOAuthCompletedHandler
 }
 
+// sessionEnvironment binds a session or fork to the home that owns its history.
+func sessionEnvironment(home provider.Home, env provider.EnvInput) (provider.EnvInput, error) {
+	dir, err := home.CodexDir()
+	if err != nil {
+		return provider.EnvInput{}, err
+	}
+	if home.Dedicated() {
+		return env.Pin(provider.CodexHomeEnv, dir), nil
+	}
+	return env.Clear(provider.CodexHomeEnv), nil
+}
+
 // Dial spawns one `codex app-server` process, performs the initialize +
 // initialized handshake, and returns a Conn ready to Open sessions and run
 // connection-scoped RPCs.
 func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
-	if _, err := cfg.Home.CodexDir(); err != nil {
+	env, err := sessionEnvironment(cfg.Home, cfg.Env)
+	if err != nil {
 		return nil, fmt.Errorf("codex: %w", err)
 	}
 	binary := strings.TrimSpace(cfg.Binary)
@@ -151,7 +164,7 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 		Binary:           binary,
 		Args:             codexSharedAppServerArgs(),
 		Dir:              cfg.WorkDir,
-		Env:              cfg.Env.Clear(provider.CodexHomeEnv),
+		Env:              env,
 		EventLogger:      cfg.EventLogger,
 		EventLogRedactor: newCodexProviderEventLogRedactor(),
 		ThreadID:         logLabel,

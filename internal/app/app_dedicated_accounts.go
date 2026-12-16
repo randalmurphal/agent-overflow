@@ -184,6 +184,10 @@ func (a *App) removeDedicatedAccount(ctx context.Context, providerName, accountI
 	})
 }
 
+func dedicatedConnectionPrefix(providerName, accountID string) string {
+	return providerName + "-dedicated|" + accountID + "|"
+}
+
 // endDedicatedSessions ends the session of every thread bound to
 // providerName's dedicated account accountID, each under its thread's lock,
 // and returns those threads. A removal calls it while it holds the account,
@@ -211,6 +215,9 @@ func (a *App) endDedicatedSessions(providerName, accountID string) ([]string, er
 		}
 		ended = append(ended, threadID)
 	}
+	if a.sessionRuntime != nil {
+		a.sessionRuntime.Connections().DrainPrefix(dedicatedConnectionPrefix(providerName, accountID))
+	}
 	return ended, errors.Join(errs...)
 }
 
@@ -218,7 +225,10 @@ func (a *App) endDedicatedSessions(providerName, accountID string) ([]string, er
 // once its provider process has exited, however it ended and whoever
 // closed it: its output closing is not the end of the process.
 func (a *App) holdAccountUntilExit(sess session, release func()) {
-	conn := sess.ProviderSession().Connection()
+	a.holdConnectionUntilExit(sess.ProviderSession().Connection(), release)
+}
+
+func (a *App) holdConnectionUntilExit(conn provider.Connection, release func()) {
 	if conn == nil {
 		// A session with no process holds nothing.
 		release()

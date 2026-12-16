@@ -220,7 +220,7 @@ func TestCanonicalCredentialWriteReleasesTheLockOnEveryErrorPath(t *testing.T) {
 
 	// Signing the provider out is a write to the same file under the same
 	// locks.
-	if err := credentials.RemoveActive("claude"); err != nil {
+	if err := credentials.ActivateForTest("claude", "", ""); err != nil {
 		t.Fatalf("RemoveActive: %v", err)
 	}
 	assertLocksReleased(t, claudeHome)

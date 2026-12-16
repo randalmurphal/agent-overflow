@@ -99,9 +99,8 @@ func (u UserHome) DedicatedHomeDir(kind ProviderKind, accountID string) (string,
 // derive a path the provider would not use.
 //
 // A Home does not choose the HOME a spawned process runs under: the process
-// inherits that from its environment. What a Home does decide is whether a
-// Claude launch in it names its configuration directory
-// (ClaudeLaunchConfigDir), the one fact a launch's environment takes from it.
+// inherits that from its environment. A dedicated launch names the
+// configuration directory of the provider it runs.
 //
 // The zero value names no home, and every API that takes a Home refuses it
 // (ErrNoHome).
@@ -114,9 +113,8 @@ type Home struct {
 	claudeDir  string
 	claudeJSON string
 	codexDir   string
-	// claudeDirNamed reports that a Claude launch in the home names
-	// claudeDir as CLAUDE_CONFIG_DIR: a home DedicatedHome made.
-	claudeDirNamed bool
+	// A dedicated launch names its configuration directory explicitly.
+	dedicated bool
 }
 
 // ErrNoHome is the refusal of an operation that was given no provider home.
@@ -148,15 +146,18 @@ func DedicatedHome(kind ProviderKind, configDir string) (Home, error) {
 	dir := filepath.Clean(configDir)
 	switch kind {
 	case Claude:
-		return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json"), claudeDirNamed: true}, nil
+		return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json"), dedicated: true}, nil
 	case Codex:
-		return Home{root: dir, codexDir: dir}, nil
+		return Home{root: dir, codexDir: dir, dedicated: true}, nil
 	case ClaudeTUI, Agy:
 		return Home{}, fmt.Errorf("provider %q has no dedicated home", kind)
 	default:
 		return Home{}, fmt.Errorf("unknown provider %q has no dedicated home", kind)
 	}
 }
+
+// Dedicated reports whether this home has its own provider configuration.
+func (h Home) Dedicated() bool { return h.dedicated }
 
 // IsZero reports whether h names no home.
 func (h Home) IsZero() bool { return h.root == "" }
@@ -186,7 +187,7 @@ func (h Home) ClaudeConfigDir() (string, error) {
 // home with no Claude directory refuses (ErrNotInHome).
 func (h Home) ClaudeLaunchConfigDir() (dir string, named bool, err error) {
 	dir, err = h.ClaudeConfigDir()
-	if err != nil || !h.claudeDirNamed {
+	if err != nil || !h.dedicated {
 		return "", false, err
 	}
 	return dir, true, nil

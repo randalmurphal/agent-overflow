@@ -248,7 +248,13 @@ func (m *Manager) replaceDedicatedLogin(
 	if err != nil {
 		return provideraccounts.DedicatedAccount{}, err
 	}
-	if err := m.writeDedicatedLogin(providerName, accountID, login); err != nil {
+	// A failed write can still have replaced the login. Retire the
+	// cached session generation before admitting another use.
+	err = m.writeDedicatedLogin(providerName, accountID, login)
+	m.dedicatedHoldsMu.Lock()
+	m.dedicatedHoldLocked(dedicatedHoldKey{providerName, accountID}).generation++
+	m.dedicatedHoldsMu.Unlock()
+	if err != nil {
 		return provideraccounts.DedicatedAccount{}, err
 	}
 	m.audit("signed %s dedicated account %s in again", providerName, accountID)
