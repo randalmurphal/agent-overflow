@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/stringsx"
@@ -24,11 +25,12 @@ import (
 )
 
 // dedicatedSignInManager is signInManager whose Codex probe answers as
-// codexEmail in whatever home it runs.
+// codexEmail in whatever home it runs, and whose Claude probe also reports
+// the first-party login a dedicated sign-in's check requires.
 func dedicatedSignInManager(t *testing.T, codexEmail string) (*Manager, *provideraccounts.Store, *provideraccounts.Credentials) {
 	t.Helper()
 	manager, store, credentials, _ := signInManager(t)
-	claudeProbe := manager.deps.ProviderBinary(string(provider.Claude))
+	claudeProbe := writeClaudeProbeAnswering(t, `{"email":"`+staleProbeEmail+`","subscriptionType":"Claude Max","apiProvider":"firstParty"}`)
 	dir := t.TempDir()
 	frame := filepath.Join(dir, "account.json")
 	writeAccountReadFrame(t, frame, chatgptAccountFrame(codexEmail, "team", ""))
@@ -106,6 +108,26 @@ func TestADedicatedSignInAddsAnAccountOutsideThePool(t *testing.T) {
 		if homeExists(t, attempt.home.Path) {
 			t.Fatalf("%s sign-in home survived", tc.providerName)
 		}
+	}
+}
+
+// A dedicated Claude sign-in whose CLI reports a login other than its own
+// subscription login adds nothing.
+func TestADedicatedClaudeSignInOnAnotherLoginAddsNothing(t *testing.T) {
+	manager, store, credentials := dedicatedSignInManager(t, "dedicated@example.com")
+	probe := writeClaudeProbeAnswering(t, `{"email":"dedicated@example.com","apiProvider":"firstParty","tokenSource":"ANTHROPIC_AUTH_TOKEN"}`)
+	manager.deps.ProviderBinary = func(string) string { return probe }
+	login := claudeLoginAs("dedicated@example.com", "a", time.Now().Add(30*24*time.Hour))
+	attempt := dedicatedAttempt(t, manager, credentials, "claude", login, &dedicatedLogin{label: "Work"})
+	if err := manager.landLogin(t.Context(), attempt); !errors.Is(err, claude.ErrDedicatedLogin) {
+		t.Fatalf("landLogin = %v, want the login refused", err)
+	}
+	if got := store.LiveDedicated("claude"); len(got) != 0 {
+		t.Fatalf("dedicated accounts = %+v, want none", got)
+	}
+	homes, _ := credentials.DedicatedHomeDir("claude", "x")
+	if entries, err := os.ReadDir(filepath.Dir(homes)); err == nil && len(entries) != 0 {
+		t.Fatalf("dedicated homes = %v, want none", entries)
 	}
 }
 
