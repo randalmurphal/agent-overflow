@@ -140,7 +140,7 @@ func stageClaudeOverflow(service, username string, data []byte) ([]byte, error) 
 	if json.Unmarshal(data, &snapshot) != nil || snapshot.Sealed == "" {
 		return nil, errIncompleteLogin
 	}
-	current, err := readClaudeItem(service, username)
+	current, err := readClaudeItem(securityCommand, service, username)
 	if err != nil && !errors.Is(err, ErrCredentialMissing) {
 		return nil, err
 	}

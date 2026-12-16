@@ -177,7 +177,7 @@ func (m *Manager) addDedicatedLogin(
 	if err != nil {
 		return provideraccounts.DedicatedAccount{}, err
 	}
-	account, err := m.saveDedicatedLogin(providerName, accountID, label, identity, login)
+	account, err := m.saveDedicatedLogin(ctx, providerName, accountID, label, identity, login)
 	if err != nil {
 		remove := func(id string) error { return m.credentials.RemoveDedicatedHome(providerName, id) }
 		if _, settleErr := m.store.SettleDedicatedReservations(providerName, homeOf, remove); settleErr != nil {
@@ -191,11 +191,11 @@ func (m *Manager) addDedicatedLogin(
 
 // saveDedicatedLogin creates accountID's home, installs login in it, and
 // saves the account. The caller holds the dedicated lock.
-func (m *Manager) saveDedicatedLogin(providerName, accountID, label string, identity provideraccounts.Identity, login []byte) (provideraccounts.DedicatedAccount, error) {
+func (m *Manager) saveDedicatedLogin(ctx context.Context, providerName, accountID, label string, identity provideraccounts.Identity, login []byte) (provideraccounts.DedicatedAccount, error) {
 	if err := m.credentials.CreateDedicatedHome(providerName, accountID); err != nil {
 		return provideraccounts.DedicatedAccount{}, err
 	}
-	if err := m.writeDedicatedLogin(providerName, accountID, login); err != nil {
+	if err := m.writeDedicatedLogin(ctx, providerName, accountID, login); err != nil {
 		return provideraccounts.DedicatedAccount{}, err
 	}
 	return m.store.AddDedicated(providerName, provideraccounts.DedicatedAccount{
@@ -250,7 +250,7 @@ func (m *Manager) replaceDedicatedLogin(
 	}
 	// A failed write can still have replaced the login. Retire the
 	// cached session generation before admitting another use.
-	err = m.writeDedicatedLogin(providerName, accountID, login)
+	err = m.writeDedicatedLogin(ctx, providerName, accountID, login)
 	m.dedicatedHoldsMu.Lock()
 	m.dedicatedHoldLocked(dedicatedHoldKey{providerName, accountID}).generation++
 	m.dedicatedHoldsMu.Unlock()
@@ -266,10 +266,12 @@ func (m *Manager) replaceDedicatedLogin(
 // ErrDedicatedLoginNotWritten when the write failed and the home holds no
 // login or another one, ErrDedicatedLoginUnknown when the write failed and
 // the home could not be read, and ErrDedicatedLoginUnconfirmed otherwise. A
-// write can fail after it replaced the login (its directory sync).
-func (m *Manager) writeDedicatedLogin(providerName, accountID string, login []byte) error {
+// write can fail after it replaced the login (its directory sync). It runs
+// past the sign-in's commit point, so the sign-in's end does not cut the
+// read-back.
+func (m *Manager) writeDedicatedLogin(ctx context.Context, providerName, accountID string, login []byte) error {
 	writeErr := m.credentials.WriteDedicatedCredential(providerName, accountID, login)
-	written, readErr := m.credentials.ReadDedicatedCredential(providerName, accountID)
+	written, readErr := m.credentials.ReadDedicatedCredential(context.WithoutCancel(ctx), providerName, accountID)
 	holdsLogin := readErr == nil && bytes.Equal(written.Bytes(), login)
 	if writeErr == nil && holdsLogin {
 		return nil

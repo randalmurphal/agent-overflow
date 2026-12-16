@@ -150,6 +150,12 @@ func (a *App) providerLifecycleService() *providerlifecycleapp.Service {
 					}
 					return a.providerAccounts.RememberRateLimits(providerName, accountID, snapshot)
 				},
+				Dedicated: func(providerName, accountID string) bool {
+					return a.providerAccounts != nil && a.providerAccounts.IsDedicated(providerName, accountID)
+				},
+				ReadDedicatedUsage: func(ctx context.Context, providerName, accountID string, publish func(provider.RateLimitsSnapshot)) error {
+					return a.ensureProviderAccountManager().ReadDedicatedUsage(ctx, providerName, accountID, publish)
+				},
 			},
 			Sessions: providerlifecycleapp.SessionDeps{
 				Account: func(threadID string) (providerlifecycleapp.RuntimeAccount, bool) {
@@ -161,7 +167,8 @@ func (a *App) providerLifecycleService() *providerlifecycleapp.Service {
 						CredentialAccount:    snapshot.CredentialAccount,
 					}, ok
 				},
-				ActiveWork: a.providerHasActiveWork,
+				ActiveWork:          a.providerHasActiveWork,
+				DedicatedActiveWork: a.dedicatedHasActiveWork,
 				RecordActivity: func(threadID, token string, kind provider.EventKind, content string, now time.Time) {
 					a.sessionManager().runtime.RecordActivity(threadID, token, kind, content, now)
 					if kind == provider.EventTurnStart || kind == provider.EventTurnComplete || (kind == provider.EventSessionStatus && content == "disconnected") {

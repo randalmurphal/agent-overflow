@@ -29,8 +29,8 @@ import (
 // dedicated home: dedicatedAccountsOn, the one place "off" lives, is
 // assigned nowhere in the package's production code, so it keeps its zero
 // value outside tests; dedicatedAccounts is its only reader, and the
-// account read the resolver uses, the bind and the removal are
-// dedicatedAccounts' only callers.
+// account read the resolver uses, the bind, the removal and the start of
+// the dedicated usage poll are dedicatedAccounts' only callers.
 func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
@@ -38,7 +38,7 @@ func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	readers := map[string]bool{"dedicatedAccounts": true}
-	callers := map[string]bool{"threadAccountID": true, "bindThreadAccount": true, "removeDedicatedAccount": true}
+	callers := map[string]bool{"threadAccountID": true, "bindThreadAccount": true, "removeDedicatedAccount": true, "startDedicatedUsagePoll": true}
 	const field = "dedicatedAccountsOn"
 	fset := token.NewFileSet()
 	for _, name := range files {
@@ -80,7 +80,7 @@ func TestDedicatedAccountsAreOffOutsideTests(t *testing.T) {
 						t.Errorf("%s reads %s outside dedicatedAccounts", fset.Position(n.Pos()), field)
 					}
 					if n.Sel.Name == "dedicatedAccounts" && !callers[within] {
-						t.Errorf("%s calls dedicatedAccounts outside threadAccountID, bindThreadAccount and removeDedicatedAccount", fset.Position(n.Pos()))
+						t.Errorf("%s calls dedicatedAccounts outside threadAccountID, bindThreadAccount, removeDedicatedAccount and startDedicatedUsagePoll", fset.Position(n.Pos()))
 					}
 				}
 				return true

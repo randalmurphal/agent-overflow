@@ -56,13 +56,26 @@ func (s securityAgyKeychain) read(configHome string, active bool) ([]byte, error
 	if !active {
 		return fileAgyKeychain{}.read(configHome, false)
 	}
-	return s.readItem(configHome)
+	return s.readItem(securityCommand, configHome)
+}
+
+func (s securityAgyKeychain) readContext(ctx context.Context, configHome string, active bool) ([]byte, error) {
+	if !active {
+		return fileAgyKeychain{}.read(configHome, false)
+	}
+	data, err := s.readItem(func(args ...string) (*exec.Cmd, error) {
+		return securityCommandContext(ctx, args...)
+	}, configHome)
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("provideraccounts: read Antigravity Keychain credential: %w", context.Cause(ctx))
+	}
+	return data, err
 }
 
 // readItem reads the Keychain item, and the fallback file when security(1)
-// finds no item.
-func (securityAgyKeychain) readItem(configHome string) ([]byte, error) {
-	cmd, cmdErr := securityCommand("find-generic-password", "-a", agyKeychainAccount, "-w", "-s", agyKeychainService)
+// finds no item, with the security(1) command command builds.
+func (securityAgyKeychain) readItem(command func(args ...string) (*exec.Cmd, error), configHome string) ([]byte, error) {
+	cmd, cmdErr := command("find-generic-password", "-a", agyKeychainAccount, "-w", "-s", agyKeychainService)
 	if cmdErr != nil {
 		return nil, cmdErr
 	}
@@ -293,6 +306,10 @@ func (f fileAgyKeychain) read(configHome string, active bool) ([]byte, error) {
 		return nil, err
 	}
 	return snapshot.Bytes(), nil
+}
+
+func (f fileAgyKeychain) readContext(_ context.Context, configHome string, active bool) ([]byte, error) {
+	return f.read(configHome, active)
 }
 
 func (f fileAgyKeychain) present(_ context.Context, configHome string, active bool) (bool, error) {

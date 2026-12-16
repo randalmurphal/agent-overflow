@@ -135,7 +135,10 @@ as a pooled one; `landLogin` sends it to `installDedicatedLogin`
 login's own bytes (the Claude profile, the Codex id token) and needs both
 email and organization or workspace. A new account is reserved, created, written and read back, then
 saved; signing in again holds the account and takes only a login of the
-same identity.
+same identity. A dedicated account's usage is read with its own login,
+under a use of the account (`ReadDedicatedUsage`); it never refreshes, an
+expired token or a 401 reports the reading stale, and its Keychain read is
+bounded and ends with the read's context.
 
 Tests use `kerneltest.IsolateSpawns`, temporary provider homes, and explicit
 mock executables for native login flows.

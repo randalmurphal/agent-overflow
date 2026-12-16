@@ -1,6 +1,7 @@
 package provideraccounts
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The active slot's Keychain service name is fixed regardless of which
@@ -463,4 +466,58 @@ func TestSecurityMovesSplitLogin(t *testing.T) {
 			t.Errorf("missing deletion of %s", service+suffix)
 		}
 	}
+}
+
+// A Keychain read that security(1) never answers ends when its context
+// ends, and the dedicated login read hands its caller's context to it.
+func TestAStalledKeychainReadEndsWithItsContext(t *testing.T) {
+	installFakeSecurity(t)
+	started := filepath.Join(t.TempDir(), "security.log")
+	t.Setenv("FAKE_SECURITY_LOG", started)
+	t.Setenv("FAKE_SECURITY_FIND_SLEEP", "20")
+	stalls := func(t *testing.T, read func(ctx context.Context) error) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- read(ctx) }()
+		waitfor.Until(t, "security(1) to be asked", func() bool {
+			_, err := os.Stat(started)
+			return err == nil
+		})
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("stalled read = %v, want it ended by its context", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the stalled read outlived its context")
+		}
+		if err := os.Remove(started); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("backend", func(t *testing.T) {
+		stalls(t, func(ctx context.Context) error {
+			_, err := securityClaudeKeychain{}.readContext(ctx, t.TempDir(), false)
+			return err
+		})
+	})
+	t.Run("dedicated login", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("a dedicated login is in the Keychain only on macOS")
+		}
+		credentials, err := NewCredentialsWithFileKeychain(t.TempDir(), Policy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		credentials.keychain = securityClaudeKeychain{}
+		if err := credentials.CreateDedicatedHome("claude", "one"); err != nil {
+			t.Fatal(err)
+		}
+		stalls(t, func(ctx context.Context) error {
+			_, err := credentials.ReadDedicatedCredential(ctx, "claude", "one")
+			return err
+		})
+	})
 }

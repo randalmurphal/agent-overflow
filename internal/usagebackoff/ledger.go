@@ -135,6 +135,22 @@ func (l *Ledger) Note(providerName, accountID string, err error) {
 	l.saveLocked()
 }
 
+// Forget drops the account's hold and strike count, in memory and on disk,
+// for an account that no longer exists.
+func (l *Ledger) Forget(providerName, accountID string) {
+	key := ledgerKey{providerName, accountID}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, held := l.until[key]
+	_, struck := l.headerlessStrikes[key]
+	if !held && !struck {
+		return
+	}
+	delete(l.until, key)
+	delete(l.headerlessStrikes, key)
+	l.saveLocked()
+}
+
 // Clear drops every hold and strike count, in memory and on disk.
 func (l *Ledger) Clear() {
 	l.mu.Lock()

@@ -43,5 +43,13 @@ Managed credential/adoption transactions remain in `provideraccountapp`, while
 live session state remains in `sessionruntime`. Claude live-config and Codex
 queue/revert/review transactions do not belong here.
 
+A dedicated account's reading is cached and published like any other, but
+never persisted or passed to `OnReading`: the pool's demand and auto-switch
+see only pooled accounts. Its reads are paced on its own marks, its own gate
+and its own 429 hold (`dedicated.go`); a pooled turn or open work never wakes
+it, and its turns never wake the pool's. A dedicated session's readings
+carry its account from its first frame (`PrepareEvent`), not from the
+registry.
+
 Tests inject every provider probe and account/session port. Never spawn a real
 provider binary or read a real provider home.

@@ -312,7 +312,7 @@ func TestClaudeTUITurnCompleteRecordsClaudeActivity(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	mark := time.Now().Add(-time.Millisecond)
-	handler := app.sessionEventHandler("thread-tui", "tok-tui", string(provider.ClaudeTUI))
+	handler := app.sessionEventHandler("thread-tui", "tok-tui", string(provider.ClaudeTUI), "")
 	handler(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "thread-tui", Timestamp: time.Now()})
 	waitProviderEvents(t, app, "thread-tui")
 	if !app.providerLifecycleService().TurnCompletedSince(string(provider.Claude), mark) {

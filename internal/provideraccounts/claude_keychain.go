@@ -54,6 +54,9 @@ const claudeCredentialFileName = ".credentials.json"
 // internal/treecheck's NoSecurityCallsOutsideTheKeychainSeam).
 type providerKeychain interface {
 	read(configHome string, active bool) ([]byte, error)
+	// readContext is read, ended when ctx ends: a security(1) command still
+	// running is killed and the read fails with ctx's cause.
+	readContext(ctx context.Context, configHome string, active bool) ([]byte, error)
 	write(configHome string, active bool, data []byte) error
 	remove(configHome string, active bool) error
 	// present answers "could this credential be read" without pulling
@@ -155,9 +158,24 @@ func refuseSystemSecurityInTests() error {
 	return nil
 }
 
-func (securityClaudeKeychain) read(configHome string, active bool) ([]byte, error) {
+func (s securityClaudeKeychain) read(configHome string, active bool) ([]byte, error) {
+	return s.readWith(securityCommand, configHome, active)
+}
+
+func (s securityClaudeKeychain) readContext(ctx context.Context, configHome string, active bool) ([]byte, error) {
+	data, err := s.readWith(func(args ...string) (*exec.Cmd, error) {
+		return securityCommandContext(ctx, args...)
+	}, configHome, active)
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("provideraccounts: read Claude Keychain credential: %w", context.Cause(ctx))
+	}
+	return data, err
+}
+
+// readWith is read, whose security(1) commands command builds.
+func (securityClaudeKeychain) readWith(command func(args ...string) (*exec.Cmd, error), configHome string, active bool) ([]byte, error) {
 	service, username := claudeKeychainIdentity(configHome, active)
-	data, err := readClaudeItem(service, username)
+	data, err := readClaudeItem(command, service, username)
 	if errors.Is(err, ErrCredentialMissing) {
 		data, err = fileClaudeKeychain{}.read(configHome, active)
 	}
@@ -172,15 +190,15 @@ func (securityClaudeKeychain) read(configHome string, active bool) ([]byte, erro
 	if err != nil || pointer == nil {
 		return data, err
 	}
-	sealed, err := readClaudeItem(service+"-overflow-"+pointer.Slot, username)
+	sealed, err := readClaudeItem(command, service+"-overflow-"+pointer.Slot, username)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errIncompleteLogin, err)
 	}
 	return pointer.snapshot(data, sealed)
 }
 
-func readClaudeItem(service, username string) ([]byte, error) {
-	cmd, err := securityCommand("find-generic-password", "-a", username, "-w", "-s", service)
+func readClaudeItem(command func(args ...string) (*exec.Cmd, error), service, username string) ([]byte, error) {
+	cmd, err := command("find-generic-password", "-a", username, "-w", "-s", service)
 	if err != nil {
 		return nil, err
 	}
@@ -374,6 +392,10 @@ func (f fileClaudeKeychain) read(configHome string, active bool) ([]byte, error)
 		return nil, err
 	}
 	return snapshot.Bytes(), nil
+}
+
+func (f fileClaudeKeychain) readContext(_ context.Context, configHome string, active bool) ([]byte, error) {
+	return f.read(configHome, active)
 }
 
 func (f fileClaudeKeychain) present(_ context.Context, configHome string, active bool) (bool, error) {

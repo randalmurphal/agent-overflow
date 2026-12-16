@@ -1158,7 +1158,7 @@ func TestAgyProposedPlanModeGuards(t *testing.T) {
 	if !ok {
 		t.Fatal("missing session")
 	}
-	handler := app.sessionEventHandler(thread.ID, sess.Token, string(provider.Agy))
+	handler := app.sessionEventHandler(thread.ID, sess.Token, string(provider.Agy), "")
 	handler(provider.ProviderEvent{
 		Kind:            provider.EventProposedPlan,
 		ThreadID:        thread.ID,
@@ -1236,7 +1236,7 @@ done
 	if !ok {
 		t.Fatal("missing no-plan session")
 	}
-	noPlanHandler := app.sessionEventHandler(noPlanThread.ID, noPlanSess.Token, string(provider.Agy))
+	noPlanHandler := app.sessionEventHandler(noPlanThread.ID, noPlanSess.Token, string(provider.Agy), "")
 	noPlanHandler(provider.ProviderEvent{
 		Kind:      provider.EventProposedPlan,
 		ThreadID:  noPlanThread.ID,

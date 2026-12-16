@@ -1055,7 +1055,7 @@ func TestClaudeHeartbeatRefreshesOnlySessionLiveness(t *testing.T) {
 		t.Fatalf("heartbeat changed UI/history: items=%d events=%v err=%v", len(items), emitted, err)
 	}
 	live.LastActivityUnixNano.Store(1)
-	app.sessionEventHandler(thread.ID, "stale", "claude")(frames[0])
+	app.sessionEventHandler(thread.ID, "stale", "claude", "")(frames[0])
 	waitProviderEvents(t, app, thread.ID)
 	if live.LastActivityUnixNano.Load() != 1 {
 		t.Fatal("stale heartbeat updated replacement session")

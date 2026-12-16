@@ -459,7 +459,7 @@ func TestWritingADedicatedClaudeLoginTakesTheCLIsLocks(t *testing.T) {
 		t.Fatal("the login was written without taking the CLI's credential locks for its home")
 	}
 	assertLocksReleased(t, dir)
-	got, err := credentials.ReadDedicatedCredential("claude", id)
+	got, err := credentials.ReadDedicatedCredential(t.Context(), "claude", id)
 	if err != nil || string(got.Bytes()) != string(login) {
 		t.Fatalf("read back %v, want the login written", err)
 	}
@@ -498,7 +498,7 @@ func TestDedicatedHomeRefusesSymlinkInManagedPath(t *testing.T) {
 			if err := c.CreateDedicatedHome("codex", "one"); err == nil {
 				t.Error("created through symlink")
 			}
-			if _, err := c.ReadDedicatedCredential("codex", "one"); err == nil {
+			if _, err := c.ReadDedicatedCredential(t.Context(), "codex", "one"); err == nil {
 				t.Error("read through symlink")
 			}
 			if err := c.RemoveDedicatedHome("codex", "one"); err == nil {

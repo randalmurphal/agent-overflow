@@ -276,7 +276,11 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 	}
 
 	sessionToken := uuid.NewString()
-	onEvent := a.sessionEventHandler(threadID, sessionToken, t.Provider)
+	var dedicatedAccountID string
+	if account != nil {
+		dedicatedAccountID = account.AccountID
+	}
+	onEvent := a.sessionEventHandler(threadID, sessionToken, t.Provider, dedicatedAccountID)
 
 	opts, err := a.buildSessionOptions(t)
 	if err != nil {
@@ -547,6 +551,12 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 				a.signalRemotePeers()
 			}
 			a.emitProviderSessionAccount(threadID)
+			if newSess.DedicatedAccount {
+				// Queued behind the account's gate, never waited for: the
+				// read runs on the usage service's work, on the app's
+				// lifetime.
+				a.providerLifecycleService().RequestDedicatedReading(t.Provider, newSess.CredentialAccountID)
+			}
 			a.reportSessionMemory(threadID, mem)
 			// The fresh session launched with today's prompt, which clears any
 			// prompt change flag; a save that landed while it spawned flags it.

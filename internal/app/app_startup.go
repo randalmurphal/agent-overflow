@@ -355,6 +355,9 @@ func (a *App) startUnattendedWork() []bootStep {
 		// while Codex sessions are active.
 		infallibleBootStep(a.startCodexRateLimitProbeLoop),
 		infallibleBootStep(a.startAgyRateLimitProbeLoop),
+		// The dedicated accounts' usage reads, paced by their own sessions'
+		// turns (providerlifecycleapp/dedicated.go), while they are on.
+		infallibleBootStep(a.startDedicatedUsagePoll),
 		// Start the idle-session reaper. Walks a.sessions every
 		// IdleReapInterval and closes provider subprocesses that have been
 		// idle past IdleReapThreshold so leaked subprocesses can't pile up

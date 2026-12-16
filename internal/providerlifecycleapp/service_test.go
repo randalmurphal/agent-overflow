@@ -244,7 +244,7 @@ func TestPrepareEventAttributesAccountBeforeRecordingActivity(t *testing.T) {
 		},
 	}})
 	meta, _ := json.Marshal(provider.RateLimitsSnapshot{Provider: string(provider.Codex)})
-	event := service.PrepareEvent("thread", "token", provider.ProviderEvent{
+	event := service.PrepareEvent("thread", "token", "", provider.ProviderEvent{
 		Kind: provider.EventRateLimits, Content: "quota", Meta: meta,
 	})
 	var snapshot provider.RateLimitsSnapshot
