@@ -38,8 +38,9 @@ opening block below. Every way a choice comes in, a client's snapshot,
 staging and a transfer's import, decodes it into that type, which refuses
 anything but an object of its three string fields with a known kind and
 provider and a model; the column holds its one encoding
-(`sessionswitch.Encode`), and two choices are compared as values
-(`sessionswitch.Same`), never as the bytes that carried them. An import
+(`sessionswitch.Encode`). The choice is a comparable value whose zero
+stages nothing, so a draft compares as a whole with `==` and two choices
+compare by what they stage, never by the bytes that carried them. An import
 whose draft stages a choice that does not validate is refused. Staging
 also refuses a session the thread could not switch to and a thread that
 never ran a turn (the switch's own check, `store.CheckThreadRanTurn`), and
@@ -64,8 +65,10 @@ background work needs the consent the send carries
 (`SendMessageOptions.KillRunningBackgroundTasks`). A refused send changes
 neither the thread nor the draft. A message cannot be queued with a staged
 session. A repeated frame of a message already accepted is answered as
-accepted before either refusal, so a screen that lost the first answer
-does not restore text the thread has. The switch's commit clears the staged session from the draft and
+accepted before every refusal that reads what a switch changes (the
+staged session, and Codex's `/review` admission, which reads the thread's
+provider), so a screen that lost the first answer does not restore text
+the thread has. The switch's commit clears the staged session from the draft and
 keeps its text, so a message that fails after the commit leaves the text
 with nothing staged. A message the app sends (a thread tool, a notice, a
 workflow, a wake) keeps the draft, carries no snapshot of it, and neither
