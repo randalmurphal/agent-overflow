@@ -281,3 +281,12 @@ edge comes with it.
   person's retry, and the block goes with the first of them.
 - When messages wait, the person's staged message appears in the thread
   only after its session has started: its row is written after the start.
+- A message another screen queues during a person's staged send whose
+  start then fails goes to the dispatcher with the messages that waited,
+  and the dispatcher starts the session itself. If that start succeeds,
+  they go as the stated limit above says, the block with the first of
+  them, and the person's retry follows them. If it fails too, the
+  restore puts them back in the composer ahead of the person's kept text,
+  as every failed dispatch's restore does (restored messages go ahead of
+  the composer's current text): the other screen's message then sits
+  before the text the person sent first. Nothing is lost or sent twice.
