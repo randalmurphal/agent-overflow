@@ -37,7 +37,10 @@ type Draft struct {
 	AttachmentIDs      []string            `json:"attachmentIds"`
 	TerminalChips      []TerminalChip      `json:"terminalChips"`
 	SourceProposedPlan *SourceProposedPlan `json:"sourceProposedPlan,omitempty"`
-	UpdatedAt          int64               `json:"updatedAt"`
+	// NextSession is the next session the draft's send starts, nil when
+	// none is staged (stageNextSession).
+	NextSession *NextSessionChoice `json:"nextSession,omitempty"`
+	UpdatedAt   int64              `json:"updatedAt"`
 }
 
 // DraftSnapshot names the exact persisted composer state a send may consume.
@@ -48,6 +51,10 @@ type DraftSnapshot struct {
 	AttachmentIDs      []string            `json:"attachmentIds"`
 	TerminalChips      []TerminalChip      `json:"terminalChips"`
 	SourceProposedPlan *SourceProposedPlan `json:"sourceProposedPlan,omitempty"`
+	// NextSession is the next session the draft staged as the client read
+	// it. A send whose snapshot carries one starts it first; one that
+	// differs from what the draft stages refuses the send.
+	NextSession *NextSessionChoice `json:"nextSession,omitempty"`
 }
 
 // SaveDraft replaces the draft row for a thread.
@@ -89,12 +96,17 @@ func encodeThreadDraft(threadID string, snapshot DraftSnapshot) (store.ThreadDra
 	if err != nil {
 		return store.ThreadDraft{}, fmt.Errorf("save draft: encode source proposed plan: %w", err)
 	}
+	nextSession, err := encodeNextSession(snapshot.NextSession)
+	if err != nil {
+		return store.ThreadDraft{}, err
+	}
 	return store.ThreadDraft{
 		ThreadID:                  threadID,
 		Content:                   snapshot.Content,
 		Attachments:               string(attachmentsJSON),
 		TerminalChips:             string(chipsJSON),
 		PendingPlanImplementation: sourcePlanJSON,
+		NextSession:               nextSession,
 		UpdatedAt:                 time.Now().UnixMilli(),
 	}, nil
 }
@@ -141,6 +153,9 @@ func (a *App) GetDraft(threadID string) (Draft, error) {
 			return Draft{}, fmt.Errorf("get draft: decode source proposed plan: %w", err)
 		}
 		draft.SourceProposedPlan = &src
+	}
+	if draft.NextSession, err = decodeNextSession(row.NextSession); err != nil {
+		return Draft{}, fmt.Errorf("get draft: %w", err)
 	}
 	return draft, nil
 }

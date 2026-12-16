@@ -1,7 +1,9 @@
 # Sessions in sequence
 
 Status: the switch is built (`internal/app/app_thread_session_switch.go`,
-`startNextThreadSession`); no client can start one yet. The store side is in
+`startNextThreadSession`), and a person's send starts the session its draft
+staged (`internal/app/app_thread_session_staging.go`); no client stages one
+yet. The store side is in
 [schema.md](../architecture/schema.md) (`thread_sessions`).
 
 A thread runs one provider session at a time. A switch ends the live session
@@ -26,6 +28,41 @@ It refuses, with the reason and before it stops anything:
 - a thread under an assistant while assistants are off;
 - a thread bound to a dedicated account changing provider. A switch on the
   same provider keeps the binding.
+
+## Staged in the draft
+
+A person stages the next session in the thread's draft: its kind and the
+provider and model it runs on (`NextSessionChoice`, the draft's
+`next_session`). The kind `different` starts it on other work, with the
+opening block below. Staging refuses an unknown kind, a session the
+thread could not switch to, and a thread that never ran a turn (the
+switch's own check, `store.CheckThreadRanTurn`), and the draft announces
+the write as any draft write. Choosing again replaces the staged session;
+a clear removes it. A save of the draft's text keeps it
+(`store.UpsertThreadDraft` does not write the column), and a transfer
+carries it with the draft.
+
+The send that consumes the draft, and only it, starts the staged session.
+The snapshot it consumes names the session (`DraftSnapshot.NextSession`),
+and the switch runs inside the send's critical section, after admission
+and before the message's placement, so the message is the next session's
+first. A send or a queueing that consumes the draft acts only on a
+snapshot that names what the draft stages: one that leaves out a staged
+session, or names one the draft does not stage, is refused
+(`store.ErrStagedSessionChanged`). A send with no snapshot never takes a
+draft that stages a session (`store.DeleteThreadDraft`). The switch checks
+the staged session again under the thread mutation lock, which staging
+takes, before its first effect, and refuses, and the send with it, for
+every reason above: a running turn refuses the send rather than queueing it, and running
+background work needs the consent the send carries
+(`SendMessageOptions.KillRunningBackgroundTasks`). A refused send changes
+neither the thread nor the draft. A message cannot be queued with a staged
+session. The switch's commit clears the staged session from the draft and
+keeps its text, so a message that fails after the commit leaves the text
+with nothing staged. A message the app sends (a thread tool, a notice, a
+workflow, a wake) keeps the draft, carries no snapshot of it, and neither
+switches nor takes the staged session. A switch keeps the thread's runtime
+mode.
 
 ## Order
 
@@ -114,7 +151,10 @@ that ended with no confirmation of it, a failed start, and a restart all
 leave nothing recorded, so the next message carries the same block. A
 message that joins a running turn carries none; a queued message that was
 to join one and opens a turn because that turn ended first carries it
-unless the opening was taken. A command the provider routes goes as typed.
+unless the opening was taken. A command the provider routes (a Codex
+`/review`, a native Claude command) goes as typed, the message whose send a
+draft's staged session started included: the switch commits, and the block
+waits for the next message that opens a turn.
 
 Claude can merge the message that carried the opening with messages
 queued behind it into one transcript entry, under the last message's

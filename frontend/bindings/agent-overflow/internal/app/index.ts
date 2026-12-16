@@ -94,6 +94,7 @@ export {
     NewThreadDefaultsChangedEvent,
     NewThreadDefaultsUpdate,
     NewTrackerConnection,
+    NextSessionChoice,
     OpenAIKeyFile,
     OpenPRThreadRequest,
     OpenPRThreadResult,

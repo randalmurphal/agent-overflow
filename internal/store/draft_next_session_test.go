@@ -1,0 +1,195 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+const stagedDifferent = `{"kind":"different","provider":"codex","model":"gpt-test"}`
+
+func mustStageNextSession(t *testing.T, s *Store, threadID, nextSession string) DraftWrite {
+	t.Helper()
+	write, err := s.SetThreadDraftNextSession(threadID, nextSession, 5)
+	if err != nil {
+		t.Fatalf("stage %q on %s: %v", nextSession, threadID, err)
+	}
+	return write
+}
+
+func mustDraft(t *testing.T, s *Store, threadID string) ThreadDraft {
+	t.Helper()
+	draft, _, err := s.GetThreadDraft(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return draft
+}
+
+// Staging writes only the staged session: on a thread with no draft row, on
+// one whose text it keeps, again with the same choice (no change), and a
+// clear, which a clear of nothing does not repeat. No staging lists a
+// thread, and a save that does not know of the choice keeps it.
+func TestADraftStagesItsNextSessionApartFromItsText(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "T")
+
+	if write := mustStageNextSession(t, s, "T", ""); write.Changed {
+		t.Fatal("a clear of a draft that staged nothing reported a change")
+	}
+	if _, found, err := s.GetThreadDraft("T"); err != nil || found {
+		t.Fatalf("a clear of nothing wrote a draft row: found %v, %v", found, err)
+	}
+	if write := mustStageNextSession(t, s, "T", stagedDifferent); !write.Changed || write.Listing != ListingUnchanged {
+		t.Fatalf("staging on a thread with no draft = %+v, want changed and the listing unchanged", write)
+	}
+	if got := mustDraft(t, s, "T"); got.NextSession != stagedDifferent || got.Content != "" || got.Attachments != "[]" {
+		t.Fatalf("the staged draft = %+v, want only the staged session", got)
+	}
+	if write := mustStageNextSession(t, s, "T", stagedDifferent); write.Changed {
+		t.Fatal("staging the same session again reported a change")
+	}
+
+	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 6}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDraft(t, s, "T"); got.NextSession != stagedDifferent || got.Content != "text" {
+		t.Fatalf("after a save of the text, the draft = %+v, want the text and the staged session", got)
+	}
+	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", NextSession: `{"kind":"other"}`, UpdatedAt: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDraft(t, s, "T"); got.NextSession != stagedDifferent {
+		t.Fatalf("a whole-draft save wrote the staged session: %q", got.NextSession)
+	}
+
+	if write := mustStageNextSession(t, s, "T", ""); !write.Changed {
+		t.Fatal("clearing a staged session reported no change")
+	}
+	if got := mustDraft(t, s, "T"); got.NextSession != "" || got.Content != "text" {
+		t.Fatalf("after the clear, the draft = %+v, want the text alone", got)
+	}
+	if write := mustStageNextSession(t, s, "T", ""); write.Changed {
+		t.Fatal("a second clear reported a change")
+	}
+	if _, err := s.SetThreadDraftNextSession("gone", stagedDifferent, 1); !errors.Is(err, ErrDraftThreadMissing) {
+		t.Fatalf("staging on a thread that does not exist = %v, want ErrDraftThreadMissing", err)
+	}
+}
+
+// A consuming delete removes the draft only when it stages what the send
+// read, a delete with no snapshot never removes a draft that stages a
+// session, and the staged session is part of what SameDraft compares.
+func TestAConsumingDeleteComparesTheStagedSession(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "T")
+	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	mustStageNextSession(t, s, "T", stagedDifferent)
+	read := ThreadDraft{ThreadID: "T", Content: "text"}
+
+	if SameDraft(mustDraft(t, s, "T"), read) {
+		t.Error("SameDraft reads a draft that stages a session as one that stages none")
+	}
+	if write, err := s.DeleteThreadDraft("T", &read); err != nil || write.Changed {
+		t.Fatalf("a delete of the draft without its staged session = %+v, %v; want nothing deleted", write, err)
+	}
+	if write, err := s.DeleteThreadDraft("T", nil); err != nil || write.Changed {
+		t.Fatalf("a delete with no snapshot of a draft that stages a session = %+v, %v; want nothing deleted", write, err)
+	}
+	read.NextSession = stagedDifferent
+	if write, err := s.DeleteThreadDraft("T", &read); err != nil || !write.Changed {
+		t.Fatalf("a delete of the draft as it is = %+v, %v; want it deleted", write, err)
+	}
+}
+
+// A switch a draft staged takes the staged session in its commit and keeps
+// the draft's text; one whose draft no longer stages that session is
+// refused by the check and by the commit, which change nothing.
+func TestASwitchTakesTheSessionItsDraftStaged(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "T")
+	appendTurns(t, s, "T", 0, 1)
+	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	live := mustLiveSession(t, s, "T")
+	if err := s.CheckStartNextSession(live, codexSession, stagedDifferent); !errors.Is(err, ErrStagedSessionChanged) {
+		t.Fatalf("check of a switch the draft does not stage = %v, want ErrStagedSessionChanged", err)
+	}
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary", TakeStagedDraft: stagedDifferent}); !errors.Is(err, ErrStagedSessionChanged) {
+		t.Fatalf("a switch the draft does not stage = %v, want ErrStagedSessionChanged", err)
+	}
+	if got := closedSessions(t, s, "T"); len(got) != 0 {
+		t.Fatalf("the refused switch closed sessions: %+v", got)
+	}
+
+	mustStageNextSession(t, s, "T", stagedDifferent)
+	if err := s.CheckStartNextSession(live, codexSession, stagedDifferent); err != nil {
+		t.Fatalf("check of the switch the draft stages = %v", err)
+	}
+	if _, _, _, err := s.StartNextSession(live, codexSession, SessionBoundary{ItemID: "boundary", TakeStagedDraft: stagedDifferent}); err != nil {
+		t.Fatalf("the switch the draft stages: %v", err)
+	}
+	if got := mustDraft(t, s, "T"); got.NextSession != "" || got.Content != "text" {
+		t.Fatalf("after the switch, the draft = %+v, want the text and nothing staged", got)
+	}
+	if got := closedSessions(t, s, "T"); len(got) != 1 {
+		t.Fatalf("the switch closed %d sessions, want 1", len(got))
+	}
+}
+
+// A transfer carries the draft, and the session it stages with it: into a
+// new thread by a copy and by a move, and back into the thread a return
+// replaces.
+func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
+	exported := func(t *testing.T, id string) (Thread, string) {
+		t.Helper()
+		there := newTestStore(t)
+		mustCreateThread(t, there, id)
+		appendTurns(t, there, id, 0, 1)
+		if _, err := there.UpsertThreadDraft(ThreadDraft{ThreadID: id, Content: "text", UpdatedAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		mustStageNextSession(t, there, id, stagedDifferent)
+		thread, err := there.GetThread(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var archive strings.Builder
+		if err := there.ExportThreadHistory(context.Background(), id, &archive); err != nil {
+			t.Fatal(err)
+		}
+		return thread, archive.String()
+	}
+	for _, kind := range []string{"copy", "move", "return"} {
+		t.Run(kind, func(t *testing.T) {
+			s := newTestStore(t)
+			thread, archive := exported(t, "T")
+			request := transferRequest("T", kind, "incoming")
+			if kind == "return" {
+				mustCreateThread(t, s, "T")
+				out := transferRequest("T", "move", "outgoing")
+				if _, err := s.CreateThreadTransfer(out); err != nil {
+					t.Fatal(err)
+				}
+				advanceTransfer(t, s, out.ID, "prepared", "committed", "complete")
+				request = transferRequest("T", "move", "incoming")
+				request.OwnershipEpoch = 2
+			}
+			if _, err := s.CreateThreadTransfer(request); err != nil {
+				t.Fatal(err)
+			}
+			advanceTransfer(t, s, request.ID, "prepared")
+			if _, err := s.CommitIncomingThreadTransfer(context.Background(), request.ID, strings.Repeat("b", 64), transferTestSecret(),
+				thread, strings.NewReader(archive)); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustDraft(t, s, "T"); got.Content != "text" || got.NextSession != stagedDifferent {
+				t.Fatalf("the transferred draft = %+v, want the text and the staged session", got)
+			}
+		})
+	}
+}

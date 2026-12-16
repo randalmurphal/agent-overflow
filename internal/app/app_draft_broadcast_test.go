@@ -150,10 +150,11 @@ func TestOnlyTheDraftHelpersWriteDrafts(t *testing.T) {
 		remove = "DeleteThreadDraft"
 	)
 	allowed := map[string]string{
-		upsert:                     "writeThreadDraft",
-		remove:                     "removeThreadDraft",
-		"RestoreFlushQueueToDraft": "writeRestoredQueueDraft",
-		"MoveThreadDraft":          "writeMovedThreadDraft",
+		upsert:                      "writeThreadDraft",
+		remove:                      "removeThreadDraft",
+		"RestoreFlushQueueToDraft":  "writeRestoredQueueDraft",
+		"MoveThreadDraft":           "writeMovedThreadDraft",
+		"SetThreadDraftNextSession": "stageNextSession",
 	}
 	for name, file := range parsePackageFiles(t, appPackageDir) {
 		for _, decl := range file.Decls {

@@ -56,6 +56,10 @@ type sendMessageOptions struct {
 	SendID string
 	// Admission is what the send does when the thread is working.
 	Admission sendAdmission
+	// KillRunningBackgroundTasks is the person's consent to kill running
+	// background work when the send starts the next session its draft
+	// staged (DraftSnapshot.NextSession).
+	KillRunningBackgroundTasks bool
 	// PreserveDraft keeps the thread's durable composer draft. Set by callers
 	// (workflow wakes, plan/diff/PR review-comment sends) whose text did not
 	// come from the composer: a user composer send consumes the draft, while a
@@ -605,6 +609,9 @@ func (a *App) sendMessageLocked(
 		if err := a.refuseSendOfMovedDraft(threadID, opts.ConsumeDraft); err != nil {
 			return store.Item{}, err
 		}
+		if err := a.requireSnapshotStagesTheDraftsSession(threadID, opts.ConsumeDraft); err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
 	}
 	// A nudge's run is recorded once its message is accepted, queued or
 	// written to the provider, and never for a repeated frame (above).
@@ -623,6 +630,20 @@ func (a *App) sendMessageLocked(
 	// caller was authorized.
 	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
 		return store.Item{}, err
+	}
+	// A person's send whose draft staged the next session starts it before
+	// anything of the message happens, so the message is the next session's
+	// first and carries its opening block. The switch refuses a turn that
+	// has not ended, so this message never queues behind one. Its commit
+	// takes the staged session from the draft, and the consume below
+	// compares what is left.
+	if opts.ConsumeDraft != nil && opts.ConsumeDraft.NextSession != nil {
+		if thread, err = a.startStagedSession(ctx, threadID, *opts.ConsumeDraft.NextSession, opts.KillRunningBackgroundTasks); err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
+		consumed := *opts.ConsumeDraft
+		consumed.NextSession = nil
+		opts.ConsumeDraft = &consumed
 	}
 	// Before placement, so a queued message runs in the mode its caller was
 	// authorized for (requireAutonomyForThread judges the override): the

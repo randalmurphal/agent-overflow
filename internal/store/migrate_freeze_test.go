@@ -210,6 +210,7 @@ var frozenMigrationSQL = map[int]string{
 	193: "73a15e5a088eff21812ba0ddd1e4cbd196b56c1caf734335b126e8a104996823",
 	194: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 	195: "7f2f331bdf5f6d070c38cda8eb46ad4a5af8d5df6bc91115e5113b22e93bb682",
+	196: "816b0dc6c3a7f9eef794b4bf269758b5b4004c8b5f2bf311a8a086ec3a8133ca",
 }
 
 // frozenMigrationText is what a migration's frozen hash covers. A deferred

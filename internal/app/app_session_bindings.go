@@ -173,6 +173,7 @@ func (a *App) sendClientMessage(ctx context.Context, threadID string, content st
 		RevisionSourceDiffCommentIDs: opts.RevisionSourceDiffCommentIDs,
 		SendID:                       opts.SendID,
 		ConsumeDraft:                 opts.ConsumeDraft,
+		KillRunningBackgroundTasks:   opts.KillRunningBackgroundTasks,
 		Admission:                    admission,
 		onPlaced:                     onPlaced,
 		// Wire entry: this text was typed into a composer (D31).

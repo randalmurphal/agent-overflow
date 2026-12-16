@@ -286,7 +286,9 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 				return nil, errors.New("transfer: invalid terminal snippets")
 			}
 			hasContent := strings.TrimSpace(draft.Content) != "" || (draft.Attachments != "[]" && draft.Attachments != "null") || draft.PendingPlanImplementation != "" || (draft.TerminalChips != "[]" && draft.TerminalChips != "null")
-			_, err := tx.Exec(`INSERT INTO thread_drafts (thread_id,content,attachments,terminal_chips,pending_plan_implementation,updated_at,has_content) VALUES (?,?,?,?,?,?,?)`, target.ID, draft.Content, draft.Attachments, draft.TerminalChips, nilIfEmpty(draft.PendingPlanImplementation), draft.UpdatedAt, boolToInt(hasContent))
+			// The staged next session travels with the draft; the switch
+			// checks it again on this computer when the send runs it.
+			_, err := tx.Exec(`INSERT INTO thread_drafts (thread_id,content,attachments,terminal_chips,pending_plan_implementation,next_session,updated_at,has_content) VALUES (?,?,?,?,?,?,?,?)`, target.ID, draft.Content, draft.Attachments, draft.TerminalChips, nilIfEmpty(draft.PendingPlanImplementation), nilIfEmpty(draft.NextSession), draft.UpdatedAt, boolToInt(hasContent))
 			if err != nil {
 				return nil, err
 			}

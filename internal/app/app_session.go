@@ -1224,6 +1224,11 @@ type SendMessageOptions struct {
 	// app-internal injector leaves it unset, as does any client bundle
 	// older than the field.
 	SendID string `json:"sendId,omitempty"`
+	// KillRunningBackgroundTasks is the person's consent, for this send,
+	// to kill the thread's running background work when the next session
+	// its draft staged starts (DraftSnapshot.NextSession). A send without
+	// it is refused while such work runs.
+	KillRunningBackgroundTasks bool `json:"killRunningBackgroundTasks,omitempty"`
 }
 
 // pageSendOptions are the options of the page's default send under sendID

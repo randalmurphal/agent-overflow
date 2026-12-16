@@ -380,13 +380,13 @@ func TestCheckStartNextSessionRefusesWhatTheCommitRefuses(t *testing.T) {
 	mustCreateThread(t, s, "T")
 	appendTurns(t, s, "T", 0, 1)
 	live := mustLiveSession(t, s, "T")
-	if err := s.CheckStartNextSession(live, codexSession); err != nil {
+	if err := s.CheckStartNextSession(live, codexSession, ""); err != nil {
 		t.Fatalf("check of a thread that can switch = %v", err)
 	}
 	if err := s.InsertTurn(Turn{ThreadID: "T", TurnID: "T:0", TurnIndex: 0, StartedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CheckStartNextSession(live, codexSession); !errors.Is(err, ErrTurnRunning) {
+	if err := s.CheckStartNextSession(live, codexSession, ""); !errors.Is(err, ErrTurnRunning) {
 		t.Fatalf("check with a turn running = %v, want ErrTurnRunning", err)
 	}
 	if got := closedSessions(t, s, "T"); len(got) != 0 {

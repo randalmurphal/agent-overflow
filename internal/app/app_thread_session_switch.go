@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"time"
 
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/provider"
@@ -35,6 +36,12 @@ type nextThreadSession struct {
 	Provider                   string
 	Model                      string
 	KillRunningBackgroundTasks bool
+	// Staged is the next session the thread's draft staged for the send
+	// that runs this switch, as stored (store.ThreadDraft.NextSession),
+	// empty for a switch no draft staged. The switch refuses before any
+	// effect when the draft no longer stages it, and its commit takes it
+	// from the draft (store.SessionBoundary.TakeStagedDraft).
+	Staged string
 }
 
 // errSwitchRefused wraps every refusal of a switch that changed nothing.
@@ -67,7 +74,9 @@ var errSwitchRefused = errors.New("start a new session")
 //  7. The thread mutation lock, held through the commit, and autonomy again
 //     against the runtime mode read under it, before step 8: a Claude or
 //     Antigravity permission report changes the mode under that lock
-//     alone. The final cost read of step 6 comes before it.
+//     alone. The final cost read of step 6 comes before it. A switch a
+//     draft staged checks the staged session again under it, since
+//     staging takes that lock.
 //
 // Effects:
 //  8. A Codex session's background terminals are cleaned while it is
@@ -118,7 +127,19 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		return store.Thread{}, err
 	}
 	defer unlock()
-	if thread, err = a.store.GetThread(threadID); err != nil {
+	return a.startNextThreadSessionLocked(ctx, threadID, next)
+}
+
+// startNextThreadSessionLocked is startNextThreadSession from the thread
+// action lock on: a send runs it inside its own critical section
+// (startStagedSession). The caller holds that lock and work admission.
+func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string, next nextThreadSession) (store.Thread, error) {
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	settings, err := a.threadApplication().ModelSettingsForSwitch(next.Provider, next.Model)
+	if err != nil {
 		return store.Thread{}, err
 	}
 	if err := a.admitSessionSwitch(thread, settings); err != nil {
@@ -138,7 +159,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if running > 0 && !next.KillRunningBackgroundTasks {
 		return store.Thread{}, fmt.Errorf("%w: running background tasks must be killed first", errSwitchRefused)
 	}
-	if err := a.store.CheckStartNextSession(live, settings); err != nil {
+	if err := a.store.CheckStartNextSession(live, settings, next.Staged); err != nil {
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
 	toSettle, err := a.readRequestsToSettle(threadID)
@@ -190,6 +211,14 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
 		return store.Thread{}, err
 	}
+	// The staged session as the draft holds it now: staging takes the
+	// mutation lock, so another screen's change or clear lands before this
+	// read or after the commit, and refuses here before the first effect.
+	if next.Staged != "" {
+		if err := a.store.CheckStartNextSession(live, settings, next.Staged); err != nil {
+			return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
+		}
+	}
 
 	if running > 0 {
 		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(thread, "start a new session"); err != nil {
@@ -226,7 +255,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		unlocks = append(unlocks, a.threadRequestSettleLock(token))
 	}
 	_, boundary, settled, err := a.store.StartNextSession(live, settings, store.SessionBoundary{
-		ItemID: "session-" + uuid.NewString(), Settle: settles, Facts: factsFor,
+		ItemID: "session-" + uuid.NewString(), Settle: settles, Facts: factsFor, TakeStagedDraft: next.Staged,
 	})
 	works := make([]threadSettlementWork, 0, len(settled))
 	for _, result := range settled {
@@ -250,6 +279,9 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(boundary)))
 	a.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "reset", ThreadID: threadID}))
 	a.announceThread(triage.ThreadActionFull, threadID)
+	if next.Staged != "" {
+		a.announceDraftWrite(clientOf(ctx), threadID, time.Now().UnixMilli(), store.DraftWrite{Changed: true})
+	}
 	return a.store.GetThread(threadID)
 }
 

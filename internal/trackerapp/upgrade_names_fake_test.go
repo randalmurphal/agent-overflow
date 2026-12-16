@@ -80,6 +80,8 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN next_session`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 196`)
 		s.sqlOnStore(t, `ALTER TABLE thread_sessions DROP COLUMN opening_turn`)
 		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 195`)
 		// v194 widens the items kind CHECK in place; the list it expects

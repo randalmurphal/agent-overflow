@@ -20,12 +20,18 @@ import (
 // nullable; "" round-trips as SQL NULL so the partial index in migration
 // v31 stays selective and the sidebar visibility carve-out remains
 // scoped to actual plan-implementation drafts.
+//
+// NextSession is the next session the draft's send starts, as the app
+// encoded it, or empty when nothing is staged. Its one writer is
+// SetThreadDraftNextSession: UpsertThreadDraft leaves the stored value as
+// it is, so a save that does not know of it cannot clear it.
 type ThreadDraft struct {
 	ThreadID                  string `json:"threadId"`
 	Content                   string `json:"content"`
 	Attachments               string `json:"attachments"`
 	TerminalChips             string `json:"terminalChips"`
 	PendingPlanImplementation string `json:"pendingPlanImplementation,omitempty"`
+	NextSession               string `json:"nextSession,omitempty"`
 	UpdatedAt                 int64  `json:"updatedAt"`
 }
 
@@ -42,12 +48,13 @@ func (d ThreadDraft) stored() ThreadDraft {
 }
 
 // SameDraft reports whether two drafts hold the same text, attachments,
-// terminal snippets and plan link, the comparison a consuming delete makes
+// terminal snippets, plan link and staged session, the comparison a consuming delete makes
 // (DeleteThreadDraft). A draft no row holds is the zero ThreadDraft.
 func SameDraft(a, b ThreadDraft) bool {
 	a, b = a.stored(), b.stored()
 	return a.Content == b.Content && a.Attachments == b.Attachments &&
-		a.TerminalChips == b.TerminalChips && a.PendingPlanImplementation == b.PendingPlanImplementation
+		a.TerminalChips == b.TerminalChips && a.PendingPlanImplementation == b.PendingPlanImplementation &&
+		a.NextSession == b.NextSession
 }
 
 // ErrDraftThreadMissing is a draft write for a thread row that no longer
@@ -63,13 +70,13 @@ func (s *Store) GetThreadDraft(threadID string) (ThreadDraft, bool, error) {
 
 func getThreadDraft(q sqlQueryer, threadID string) (ThreadDraft, bool, error) {
 	row := q.QueryRow(
-		`SELECT thread_id, content, attachments, terminal_chips, pending_plan_implementation, updated_at
+		`SELECT thread_id, content, attachments, terminal_chips, pending_plan_implementation, next_session, updated_at
 		 FROM thread_drafts WHERE thread_id = ?`,
 		threadID,
 	)
 	var d ThreadDraft
-	var pendingPlan sql.NullString
-	err := row.Scan(&d.ThreadID, &d.Content, &d.Attachments, &d.TerminalChips, &pendingPlan, &d.UpdatedAt)
+	var pendingPlan, nextSession sql.NullString
+	err := row.Scan(&d.ThreadID, &d.Content, &d.Attachments, &d.TerminalChips, &pendingPlan, &nextSession, &d.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return ThreadDraft{ThreadID: threadID, Attachments: "[]", TerminalChips: "[]"}, false, nil
 	}
@@ -79,6 +86,7 @@ func getThreadDraft(q sqlQueryer, threadID string) (ThreadDraft, bool, error) {
 	if pendingPlan.Valid {
 		d.PendingPlanImplementation = pendingPlan.String
 	}
+	d.NextSession = nextSession.String
 	return d, true, nil
 }
 
@@ -96,7 +104,8 @@ type DraftWrite struct {
 // UpsertThreadDraft writes the draft for a thread, replacing any existing row,
 // and reports whether the write actually moved it and whether it listed the
 // thread. Callers should pre-encode Attachments and TerminalChips as JSON
-// arrays.
+// arrays. It does not write NextSession: a new row stages nothing, and an
+// existing row keeps what it staged.
 //
 // The changed flag exists because every persisted draft write is broadcast on
 // `draft:updated`, and the composer AUTOSAVES: a save fired on a buffer nobody
@@ -192,18 +201,22 @@ func upsertThreadDraft(q sqlQueryer, d ThreadDraft) (DraftWrite, error) {
 // was there to remove (Changed) and whether that unlisted the thread. Missing rows are not an error — clearing something that
 // was never there is a no-op, and it is one nothing needs to hear about.
 // A non-nil expected snapshot is compared atomically with deletion, so another
-// client saving while a send is in flight cannot lose its newer draft.
+// client saving while a send is in flight cannot lose its newer draft. A nil
+// one never deletes a draft that stages a next session: only a send that
+// read the staged session may take it.
 func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (DraftWrite, error) {
 	query := `DELETE FROM thread_drafts WHERE thread_id = ?`
 	args := []any{threadID}
-	if expected != nil {
+	if expected == nil {
+		query += ` AND next_session IS NULL`
+	} else {
 		e := expected.stored()
 		var plan any
 		if e.PendingPlanImplementation != "" {
 			plan = e.PendingPlanImplementation
 		}
-		query += ` AND content = ? AND attachments = ? AND terminal_chips = ? AND pending_plan_implementation IS ?`
-		args = append(args, e.Content, e.Attachments, e.TerminalChips, plan)
+		query += ` AND content = ? AND attachments = ? AND terminal_chips = ? AND pending_plan_implementation IS ? AND next_session IS ?`
+		args = append(args, e.Content, e.Attachments, e.TerminalChips, plan, nilIfEmpty(e.NextSession))
 	}
 
 	tx, err := s.db.Begin()
@@ -234,4 +247,37 @@ func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (Draft
 		return DraftWrite{}, fmt.Errorf("store: commit delete thread draft %s: %w", threadID, err)
 	}
 	return write, nil
+}
+
+// SetThreadDraftNextSession stages the next session a thread's send starts:
+// nextSession is the app's encoding, and empty clears it. It writes no other
+// column, so it never lists or unlists the thread, and a clear of a draft
+// that staged nothing writes nothing.
+func (s *Store) SetThreadDraftNextSession(threadID, nextSession string, updatedAt int64) (DraftWrite, error) {
+	if threadID == "" {
+		return DraftWrite{}, errors.New("store: stage the next session: thread id is required")
+	}
+	query := `UPDATE thread_drafts SET next_session = NULL, updated_at = ?2
+		 WHERE thread_id = ?1 AND next_session IS NOT NULL RETURNING thread_id`
+	args := []any{threadID, updatedAt}
+	if nextSession != "" {
+		query = `INSERT INTO thread_drafts (thread_id, updated_at, next_session) VALUES (?1, ?2, ?3)
+		 ON CONFLICT(thread_id) DO UPDATE SET next_session = excluded.next_session, updated_at = excluded.updated_at
+		 WHERE thread_drafts.next_session IS NOT excluded.next_session
+		 RETURNING thread_id`
+		args = append(args, nextSession)
+	}
+	var written string
+	err := s.db.QueryRow(query, args...).Scan(&written)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DraftWrite{}, nil
+	}
+	var engine *sqlite.Error
+	if errors.As(err, &engine) && engine.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+		return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, ErrDraftThreadMissing)
+	}
+	if err != nil {
+		return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, err)
+	}
+	return DraftWrite{Changed: true}, nil
 }

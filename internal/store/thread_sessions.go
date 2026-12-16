@@ -40,6 +40,11 @@ var ErrInvalidThreadSession = errors.New("store: invalid thread session")
 // has not settled.
 var ErrTurnRunning = errors.New("store: the thread has a turn running")
 
+// ErrStagedSessionChanged refuses a switch a draft staged when the draft no
+// longer stages that session: it was cleared or changed since the send read
+// it.
+var ErrStagedSessionChanged = errors.New("the next session staged in the draft changed; nothing was sent")
+
 // ErrForkInClosedSession refuses a fork whose cut falls before the live
 // session's first turn: the fork would continue a closed session.
 var ErrForkInClosedSession = errors.New("store: the fork's cut falls in a closed session")
@@ -371,6 +376,10 @@ type SessionBoundary struct {
 	// Facts encodes the facts, given the tokens of Settle the transaction
 	// settled. Nil writes none.
 	Facts func(settled []string) (json.RawMessage, error)
+	// TakeStagedDraft is the next session the thread's draft staged for the
+	// send that runs this switch (ThreadDraft.NextSession), empty for a
+	// switch no draft staged. The commit clears it from the draft.
+	TakeStagedDraft string
 }
 
 // SessionRequestSettle is one request a switch settles.
@@ -500,20 +509,22 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 // (ErrInvalidThreadSession), a thread with a turn running
 // (ErrTurnRunning), and a thread bound to a dedicated account moving to
 // another provider (ErrThreadAccountBound): a bound thread keeps its
-// account, and its next session runs on the same provider.
-func (s *Store) CheckStartNextSession(live LiveSession, next ThreadModelSettings) (err error) {
+// account, and its next session runs on the same provider. A switch a
+// draft staged (staged, SessionBoundary.TakeStagedDraft) is refused when
+// the draft no longer stages it (ErrStagedSessionChanged).
+func (s *Store) CheckStartNextSession(live LiveSession, next ThreadModelSettings, staged string) (err error) {
 	tx, err := s.reader().Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin the session check of %s: %w", live.threadID, err)
 	}
 	defer rollbackTx(tx, "store: check start next session", &err)
-	_, err = checkStartNextSessionTx(tx, live, next)
+	_, err = checkStartNextSessionTx(tx, live, next, staged)
 	return err
 }
 
 // checkStartNextSessionTx is CheckStartNextSession's checks, and returns
 // the thread's last turn.
-func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSettings) (int, error) {
+func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSettings, staged string) (int, error) {
 	id := live.threadID
 	if id == "" {
 		return 0, errors.New("store: start next session: no live session")
@@ -544,23 +555,58 @@ func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSetti
 	if running {
 		return 0, fmt.Errorf("%w: %s", ErrTurnRunning, id)
 	}
-	last, err := lastTurnIndexQ(tx, id)
+	if staged != "" {
+		var stored sql.NullString
+		if err := tx.QueryRow(`SELECT next_session FROM thread_drafts WHERE thread_id = ?`, id).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, fmt.Errorf("store: read the next session the draft of %s staged: %w", id, err)
+		}
+		if stored.String != staged {
+			return 0, ErrStagedSessionChanged
+		}
+	}
+	return lastRanTurnQ(tx, id)
+}
+
+// CheckThreadRanTurn refuses a thread that never ran a turn
+// (ErrInvalidThreadSession): no switch can close its session, since the
+// boundary turn would follow nothing. It is the check StartNextSession
+// makes, so staging a next session (SetThreadDraftNextSession's caller)
+// refuses what the switch would.
+func (s *Store) CheckThreadRanTurn(threadID string) (err error) {
+	tx, err := s.reader().Begin()
+	if err != nil {
+		return fmt.Errorf("store: begin the turn check of %s: %w", threadID, err)
+	}
+	defer rollbackTx(tx, "store: check the thread ran a turn", &err)
+	_, err = lastRanTurnQ(tx, threadID)
+	return err
+}
+
+// lastRanTurnQ returns threadID's last turn, and refuses a thread that
+// never ran one.
+func lastRanTurnQ(q sqlQueryer, threadID string) (int, error) {
+	last, err := lastTurnIndexQ(q, threadID)
 	if err != nil {
 		return 0, err
 	}
 	if !last.Valid {
-		return 0, fmt.Errorf("%w: %s session %d ran no turn", ErrInvalidThreadSession, id, live.seq)
+		return 0, fmt.Errorf("%w: %s ran no turn", ErrInvalidThreadSession, threadID)
 	}
 	return int(last.Int64), nil
 }
 
 func (s *Store) startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, next ThreadModelSettings, boundary SessionBoundary) (LiveSession, Item, []LocalSettlement, error) {
 	id := live.threadID
-	last, err := checkStartNextSessionTx(tx, live, next)
+	last, err := checkStartNextSessionTx(tx, live, next, boundary.TakeStagedDraft)
 	if err != nil {
 		return LiveSession{}, Item{}, nil, err
 	}
 	now := time.Now().UnixMilli()
+	if boundary.TakeStagedDraft != "" {
+		if _, err := tx.Exec(`UPDATE thread_drafts SET next_session = NULL, updated_at = ? WHERE thread_id = ?`, now, id); err != nil {
+			return LiveSession{}, Item{}, nil, fmt.Errorf("store: take the next session the draft of %s staged: %w", id, err)
+		}
+	}
 	// The boundary turn is the one after the thread's last. A session that
 	// kept no turn of its own has the previous boundary turn as the last,
 	// so it closes holding only its own boundary turn.
