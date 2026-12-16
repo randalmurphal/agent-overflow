@@ -73,12 +73,35 @@ session did not come up. Such a message starts its session before its row
 is written, and the waiting messages follow in their own order once the
 session is up (`runSessionStart`), behind the person's, which holds the
 thread action lock through its provider write. A message queued meanwhile
-from another screen follows them. If the session does not come up, nothing
-of the message is written, the queue waits as it was, and the draft keeps
-the text with nothing staged. A message the app sends, a shell command's
-output included, is not the person's: one that arrives before the person's
-retry queues behind what waits, and the queue goes with it, the block with
-its first message.
+from another screen follows them.
+
+Which failure keeps the draft's text depends on whether messages wait. With
+messages waiting, a start that fails writes nothing of the message: the
+queue waits as it was, the draft keeps the text with nothing staged, and
+the retry goes first and carries the block. With nothing waiting, the send
+writes its row and consumes the draft before the start, as any send does:
+a start that fails leaves the row with a failed turn, and the retry carries
+the block.
+
+A message the app sends, a shell command's output included, is not the
+person's: one that arrives before the person's retry queues behind what
+waits, and the queue goes with it, the block with its first message.
+
+What a send with nothing staged reads for this, beyond main:
+
+- A send or a queueing that consumes the draft with a snapshot reads the
+  draft row once (one statement), to refuse a snapshot that leaves out a
+  session another screen staged before anything happens.
+- A person's composer send that finds messages waiting while no turn runs
+  and none awaits its start reads the live session's first turn (one
+  statement); a thread that never switched reads nothing more. On a thread
+  that switched, it reads the next turn (three statements: the fork
+  lineage depth, the last turn index, and the live session's first turn)
+  and, for each turn of the live session up to the first whose message
+  took the opening, the turn (one statement) and, for a turn that ended
+  without an error or runs, or while a send is in flight, its user rows
+  (three statements, four on a pointer fork). A message that goes ahead
+  reuses these reads for its placement.
 
 ## Order
 
@@ -256,3 +279,5 @@ edge comes with it.
 - If the session of a person's message that went ahead of the queue came
   up and the message then failed, the waiting messages may go before the
   person's retry, and the block goes with the first of them.
+- When messages wait, the person's staged message appears in the thread
+  only after its session has started: its row is written after the start.
