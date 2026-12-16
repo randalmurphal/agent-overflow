@@ -54,11 +54,11 @@ func (a *App) rememberChatModelProfileFields(thread store.Thread, update func(*s
 	defer a.chatModelProfileMu.Unlock()
 	profile, err := a.store.GetChatModelProfile(thread.Provider, thread.Model)
 	if errors.Is(err, store.ErrNotFound) {
-		profile = a.fallbackChatModelProfile(thread.Provider, thread.Model)
+		profile = a.poolModels().fallbackChatModelProfile(thread.Provider, thread.Model)
 	} else if err != nil {
 		return fmt.Errorf("remember chat defaults: load profile: %w", err)
 	}
-	profile = a.sanitizeChatModelProfile(profile)
+	profile = a.poolModels().sanitizeChatModelProfile(profile)
 	if update != nil {
 		update(&profile)
 	}
@@ -109,7 +109,7 @@ func (a *App) seedChatModelProfile(ctx context.Context, providerName, model stri
 				log.Printf("chat profile: load latest: %v", err)
 			}
 		}
-		return a.visibleSeedProfile(a.fallbackChatModelProfile("", "", available...))
+		return a.visibleSeedProfile(a.poolModels().fallbackChatModelProfile("", "", available...))
 	case providerName != "" && model == "":
 		if a.store != nil {
 			profile, err := a.store.LatestChatModelProfileForProviderContext(ctx, providerName)
@@ -122,7 +122,7 @@ func (a *App) seedChatModelProfile(ctx context.Context, providerName, model stri
 		}
 		// providerName is explicit here, so FallbackProvider is never
 		// consulted — omit the availability arg.
-		return a.visibleSeedProfile(a.fallbackChatModelProfile(providerName, ""))
+		return a.visibleSeedProfile(a.poolModels().fallbackChatModelProfile(providerName, ""))
 	case providerName == "" && model != "":
 		providerName = chatmodel.FallbackProvider(available...)
 	}
@@ -137,7 +137,7 @@ func (a *App) seedChatModelProfile(ctx context.Context, providerName, model stri
 			log.Printf("chat profile: load %s/%s: %v", providerName, model, err)
 		}
 	}
-	return a.fallbackChatModelProfile(providerName, model)
+	return a.poolModels().fallbackChatModelProfile(providerName, model)
 }
 
 // visibleSeedProfile guards the "seed the composer from history" paths
@@ -151,7 +151,7 @@ func (a *App) visibleSeedProfile(profile store.ChatModelProfile) store.ChatModel
 	if !slices.Contains(hidden, profile.Model) {
 		return profile
 	}
-	return a.fallbackChatModelProfile(profile.Provider, "")
+	return a.poolModels().fallbackChatModelProfile(profile.Provider, "")
 }
 
 // defaultModelForProvider is the model a provider's new thread starts on with
@@ -164,22 +164,22 @@ func (a *App) visibleSeedProfile(profile store.ChatModelProfile) store.ChatModel
 // Codex reads only an already-cached live catalog: spawning the codex
 // binary to seed a draft would be worse than seeding the static head until
 // the picker's own lookup fills the cache.
-func (a *App) defaultModelForProvider(providerName string) string {
+func (m modelScope) defaultModelForProvider(providerName string) string {
 	var served []provider.ModelInfo
 	switch provider.CapabilitiesForProvider(providerName).ModelCatalog {
 	case provider.ClaudeProbeEnrichedCatalog:
-		served = a.claudeModelsForProvider(providerName)
+		served = m.claudeModels(providerName)
 	case provider.CodexLiveModelCatalog:
-		if models, err, ok := a.cachedCodexModelsForBinary(a.providerBinaryPath(providerName)); ok && err == nil {
+		if models, err, ok := m.app.cachedCodexModelsForBinary(m.app.providerBinaryPath(providerName)); ok && err == nil {
 			served = models
 		}
 	case provider.ACPLiveModelCatalog:
-		if models, ok := a.providerDiscoveryService().CachedAgyModelsForBinary(a.providerBinaryPath(providerName)); ok {
+		if models, ok := m.app.providerDiscoveryService().CachedAgyModelsForBinary(m.app.providerBinaryPath(providerName)); ok {
 			served = models
 		}
 	case provider.StaticModelCatalog:
 	}
-	hidden := a.currentSettings().HiddenModelsForProvider(providerName)
+	hidden := m.app.currentSettings().HiddenModelsForProvider(providerName)
 	visible := func(m provider.ModelInfo) bool { return !m.ProviderUnlisted && !slices.Contains(hidden, m.Slug) }
 	for _, model := range served {
 		if model.IsDefault && visible(model) {

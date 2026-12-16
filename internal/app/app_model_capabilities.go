@@ -11,11 +11,37 @@ import (
 	"agent-overflow/internal/store"
 )
 
-func (a *App) supportsFastModeForModel(providerName, model string) bool {
-	candidate, found := a.modelInfoForProvider(providerName, model)
+// modelScope is whose Claude model list a model check reads: the pool's
+// selected account. Every other provider's lists do not depend on it.
+type modelScope struct {
+	app *App
+}
+
+// poolModels is the scope of the pool's selected account.
+func (a *App) poolModels() modelScope { return modelScope{app: a} }
+
+// claudeCatalog is the scope's Claude list and what backs it
+// (claudemodels.Backing).
+func (m modelScope) claudeCatalog(providerName string) (provider.ModelCatalog, claudemodels.Backing) {
+	return m.app.providerDiscoveryService().ClaudeAccountCatalog(providerName)
+}
+
+func (m modelScope) claudeModels(providerName string) []provider.ModelInfo {
+	catalog, _ := m.claudeCatalog(providerName)
+	return catalog.Models
+}
+
+// claudeModelAliases is what each alias the scope's Claude CLI reported
+// resolves to, nil until it has reported.
+func (m modelScope) claudeModelAliases() map[string]string {
+	return m.app.providerDiscoveryService().ClaudeModelAliases()
+}
+
+func (m modelScope) supportsFastModeForModel(providerName, model string) bool {
+	candidate, found := m.modelInfoForProvider(providerName, model)
 	supported := supportsFastModeFromModelInfo(providerName, model, candidate, found)
-	if !supported && provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() && a.store != nil {
-		if profile, ok := a.rememberedModelProfile(providerName, model); ok {
+	if !supported && provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() && m.app.store != nil {
+		if profile, ok := m.rememberedModelProfile(providerName, model); ok {
 			return profile.FastMode
 		}
 	}
@@ -42,22 +68,22 @@ func supportsFastModeFromModelInfo(
 // "no catalog opinion" — an unresolved slug, a catalog that could not be
 // reached, or a provider without tiers — and the provider translator falls back
 // to its legacy default rather than dropping fast mode.
-func (a *App) fastModeTierIDForModel(providerName, model string) string {
-	candidate, found := a.modelInfoForProvider(providerName, model)
+func (m modelScope) fastModeTierIDForModel(providerName, model string) string {
+	candidate, found := m.modelInfoForProvider(providerName, model)
 	if !found || candidate.FastModeTier == nil {
 		return ""
 	}
 	return candidate.FastModeTier.ID
 }
 
-func (a *App) reasoningEffortSupportedForModel(providerName, model, effort string) bool {
-	candidate, found := a.modelInfoForProvider(providerName, model)
+func (m modelScope) reasoningEffortSupportedForModel(providerName, model, effort string) bool {
+	candidate, found := m.modelInfoForProvider(providerName, model)
 	if found {
 		if provider.ModelInfoSupportsReasoningEffort(candidate, effort) {
 			return true
 		}
-		if provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() && a.store != nil && string(provider.NormalizeReasoningEffort(effort)) == effort {
-			if profile, ok := a.rememberedModelProfile(providerName, model); ok {
+		if provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() && m.app.store != nil && string(provider.NormalizeReasoningEffort(effort)) == effort {
+			if profile, ok := m.rememberedModelProfile(providerName, model); ok {
 				return profile.ReasoningEffort == effort
 			}
 		}
@@ -66,11 +92,11 @@ func (a *App) reasoningEffortSupportedForModel(providerName, model, effort strin
 	return provider.ReasoningEffortSupportedForModel(providerName, model, effort)
 }
 
-func (a *App) coerceReasoningEffortForModel(providerName, model, effort string) string {
-	if provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() && a.reasoningEffortSupportedForModel(providerName, model, effort) {
+func (m modelScope) coerceReasoningEffortForModel(providerName, model, effort string) string {
+	if provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() && m.reasoningEffortSupportedForModel(providerName, model, effort) {
 		return effort
 	}
-	candidate, found := a.modelInfoForProvider(providerName, model)
+	candidate, found := m.modelInfoForProvider(providerName, model)
 	return coerceReasoningEffortFromModelInfo(providerName, model, effort, candidate, found)
 }
 
@@ -88,27 +114,27 @@ func coerceReasoningEffortFromModelInfo(
 
 // draftModelDefaults preserves remembered choices for live-catalog providers
 // and uses the local catalog snapshot for static/probe-enriched providers.
-func (a *App) draftModelDefaults(providerName, model, effort string, fastMode bool) (string, bool) {
+func (m modelScope) draftModelDefaults(providerName, model, effort string, fastMode bool) (string, bool) {
 	if provider.CapabilitiesForProvider(providerName).ModelCatalog.IsLive() {
 		return string(provider.NormalizeReasoningEffort(effort)), fastMode
 	}
-	candidate, found := a.modelInfoForProvider(providerName, model)
+	candidate, found := m.modelInfoForProvider(providerName, model)
 	effort = coerceReasoningEffortFromModelInfo(providerName, model, effort, candidate, found)
-	fastMode = fastMode && a.savedFastModeStands(providerName, model)
+	fastMode = fastMode && m.savedFastModeStands(providerName, model)
 	return effort, fastMode
 }
 
 // sanitizeChatModelProfile normalizes stored values without revoking
 // live-catalog selections when catalog availability changes.
-func (a *App) sanitizeChatModelProfile(profile store.ChatModelProfile) store.ChatModelProfile {
+func (m modelScope) sanitizeChatModelProfile(profile store.ChatModelProfile) store.ChatModelProfile {
 	profile = chatmodel.SanitizeProfile(profile)
 	if provider.CapabilitiesForProvider(profile.Provider).ModelCatalog.IsLive() {
 		return profile
 	}
-	if profile.FastMode && !a.savedFastModeStands(profile.Provider, profile.Model) {
+	if profile.FastMode && !m.savedFastModeStands(profile.Provider, profile.Model) {
 		profile.FastMode = false
 	}
-	candidate, found := a.modelInfoForProvider(profile.Provider, profile.Model)
+	candidate, found := m.modelInfoForProvider(profile.Provider, profile.Model)
 	if !found {
 		return profile
 	}
@@ -133,8 +159,8 @@ func (a *App) sanitizeChatModelProfile(profile store.ChatModelProfile) store.Cha
 // thread or by a workflow phase's `access` declaration, and no model catalog
 // entry can legitimately override that choice. Callers therefore do not need
 // to re-stamp RuntimeMode after calling this.
-func (a *App) sanitizeThreadModelSettings(thread store.Thread) store.Thread {
-	profile := a.sanitizeChatModelProfile(store.ChatModelProfile{
+func (m modelScope) sanitizeThreadModelSettings(thread store.Thread) store.Thread {
+	profile := m.sanitizeChatModelProfile(store.ChatModelProfile{
 		Provider:        thread.Provider,
 		Model:           thread.Model,
 		ReasoningEffort: thread.ReasoningEffort,
@@ -150,40 +176,40 @@ func (a *App) sanitizeThreadModelSettings(thread store.Thread) store.Thread {
 }
 
 // contextWindowOptionsForModel resolves known windows without provider I/O.
-func (a *App) contextWindowOptionsForModel(providerName, model string) []provider.ContextWindowOption {
-	candidate, found := a.modelInfoForProvider(providerName, model)
+func (m modelScope) contextWindowOptionsForModel(providerName, model string) []provider.ContextWindowOption {
+	candidate, found := m.modelInfoForProvider(providerName, model)
 	if found && len(candidate.ContextWindows) > 0 {
 		return candidate.ContextWindows
 	}
 	return chatmodel.ContextWindowOptions(providerName, model)
 }
 
-func (a *App) defaultContextWindowForModel(providerName, model string) int {
-	return chatmodel.DefaultContextWindowFor(a.contextWindowOptionsForModel(providerName, model), providerName, model)
+func (m modelScope) defaultContextWindowForModel(providerName, model string) int {
+	return chatmodel.DefaultContextWindowFor(m.contextWindowOptionsForModel(providerName, model), providerName, model)
 }
 
 // fallbackChatModelProfile is the no-stored-opinion profile with its window
 // resolved through the merged catalogs (see chatmodel.FallbackProfileWith).
 // An empty model starts on the provider's default (defaultModelForProvider).
-func (a *App) fallbackChatModelProfile(providerName, model string, availableProviders ...string) store.ChatModelProfile {
+func (m modelScope) fallbackChatModelProfile(providerName, model string, availableProviders ...string) store.ChatModelProfile {
 	providerName = strings.TrimSpace(providerName)
 	if providerName == "" {
 		providerName = chatmodel.FallbackProvider(availableProviders...)
 	}
 	if strings.TrimSpace(model) == "" {
-		model = a.defaultModelForProvider(providerName)
+		model = m.defaultModelForProvider(providerName)
 	}
-	return chatmodel.FallbackProfileWith(a.contextWindowOptionsForModel, providerName, model)
+	return chatmodel.FallbackProfileWith(m.contextWindowOptionsForModel, providerName, model)
 }
 
 // validateModelChoice refuses a model input that is not a model ID, listing
 // what the merged Claude catalog offers (provider.ValidateModelID).
-func (a *App) validateModelChoice(providerName, model string) error {
+func (m modelScope) validateModelChoice(providerName, model string) error {
 	providerName = strings.TrimSpace(providerName)
 	if provider.CapabilitiesForProvider(providerName).ModelCatalog != provider.ClaudeProbeEnrichedCatalog {
 		return nil
 	}
-	return provider.ValidateModelID(providerName, model, a.claudeModelsForProvider(providerName))
+	return provider.ValidateModelID(providerName, model, m.claudeModels(providerName))
 }
 
 // savedFastModeStands reports whether a fast-mode choice made earlier is
@@ -192,39 +218,39 @@ func (a *App) validateModelChoice(providerName, model string) error {
 // account in use has reported nothing: which Claude models run fast is known
 // only from that account's reported model list, live or restored at boot,
 // and not from the list another account on the binary reported.
-func (a *App) savedFastModeStands(providerName, model string) bool {
+func (m modelScope) savedFastModeStands(providerName, model string) bool {
 	// The backing is read before the lookup, so a report that lands in
 	// between is judged by a lookup at least as new.
 	if provider.CapabilitiesForProvider(providerName).ModelCatalog == provider.ClaudeProbeEnrichedCatalog {
-		if _, backing := a.providerDiscoveryService().ClaudeAccountCatalog(providerName); backing != claudemodels.BackedByIdentity {
+		if _, backing := m.claudeCatalog(providerName); backing != claudemodels.BackedByIdentity {
 			return true
 		}
 	}
-	return a.supportsFastModeForModel(providerName, model)
+	return m.supportsFastModeForModel(providerName, model)
 }
 
 // modelInfoForProvider uses capability evidence already available locally.
 // Catalog expiry, refresh failure and omission cannot revoke a known choice.
-func (a *App) modelInfoForProvider(providerName, model string) (info provider.ModelInfo, found bool) {
+func (m modelScope) modelInfoForProvider(providerName, model string) (info provider.ModelInfo, found bool) {
 	providerName = strings.TrimSpace(providerName)
 	model = provider.NormalizeModelSlug(providerName, strings.TrimSpace(model))
 	switch provider.CapabilitiesForProvider(providerName).ModelCatalog {
 	case provider.CodexLiveModelCatalog:
-		if candidate, ok := a.providerDiscoveryService().KnownCodexModel(a.providerBinaryPath(providerName), model); ok {
+		if candidate, ok := m.app.providerDiscoveryService().KnownCodexModel(m.app.providerBinaryPath(providerName), model); ok {
 			return candidate, true
 		}
 	case provider.ACPLiveModelCatalog:
-		if candidate, ok := a.providerDiscoveryService().KnownAgyModel(a.providerBinaryPath(providerName), model); ok {
+		if candidate, ok := m.app.providerDiscoveryService().KnownAgyModel(m.app.providerBinaryPath(providerName), model); ok {
 			return candidate, true
 		}
 	case provider.StaticModelCatalog, provider.ClaudeProbeEnrichedCatalog:
 	}
-	return a.modelInfoWithoutLiveCodex(providerName, model)
+	return m.modelInfoWithoutLiveCodex(providerName, model)
 }
 
-func (a *App) modelInfoWithoutLiveCodex(providerName, model string) (info provider.ModelInfo, found bool) {
+func (m modelScope) modelInfoWithoutLiveCodex(providerName, model string) (info provider.ModelInfo, found bool) {
 	if provider.CapabilitiesForProvider(providerName).ModelCatalog == provider.ClaudeProbeEnrichedCatalog {
-		return findModelInCatalog(a.claudeModelsForProvider(providerName), model)
+		return findModelInCatalog(m.claudeModels(providerName), model)
 	}
 	info, found = provider.FindModel(providerName, model)
 	return info, found
@@ -239,8 +265,8 @@ func findModelInCatalog(models []provider.ModelInfo, model string) (provider.Mod
 	return provider.ModelInfo{}, false
 }
 
-func (a *App) rememberedModelProfile(providerName, model string) (store.ChatModelProfile, bool) {
-	profile, err := a.store.GetChatModelProfile(providerName, model)
+func (m modelScope) rememberedModelProfile(providerName, model string) (store.ChatModelProfile, bool) {
+	profile, err := m.app.store.GetChatModelProfile(providerName, model)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Printf("model capabilities: read remembered %s/%s profile: %v", providerName, model, err)
 	}

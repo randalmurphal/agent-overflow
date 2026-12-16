@@ -64,7 +64,7 @@ func TestGetThreadDefaultsBoundsItsStoreReads(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 
-	models := &contextRecordingModels{ModelPolicy: threadModelPolicy{app: app}}
+	models := &contextRecordingModels{ModelPolicy: threadModelPolicy{models: app.poolModels()}}
 	app.threadAppOnce.Do(func() {})
 	app.threadApp = threadapp.New(threadapp.Deps{
 		Store:       app.store,

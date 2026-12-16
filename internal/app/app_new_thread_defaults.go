@@ -169,35 +169,35 @@ func (a *App) newThreadDefaultsProfile(ctx context.Context, update NewThreadDefa
 		profile.Provider = providerName
 	}
 	if model != "" {
-		if err := a.validateModelChoice(profile.Provider, model); err != nil {
+		if err := a.poolModels().validateModelChoice(profile.Provider, model); err != nil {
 			return store.ChatModelProfile{}, fmt.Errorf("update new thread defaults: %w", err)
 		}
 		profile.Model = provider.NormalizeModelSlug(profile.Provider, model)
 	}
-	profile = a.sanitizeChatModelProfile(profile)
+	profile = a.poolModels().sanitizeChatModelProfile(profile)
 	if strings.TrimSpace(profile.Provider) == "" || strings.TrimSpace(profile.Model) == "" {
 		return store.ChatModelProfile{}, fmt.Errorf("update new thread defaults: provider and model are required")
 	}
 
 	if effort := strings.TrimSpace(update.ReasoningEffort); effort != "" {
-		if !a.reasoningEffortSupportedForModel(profile.Provider, profile.Model, effort) {
+		if !a.poolModels().reasoningEffortSupportedForModel(profile.Provider, profile.Model, effort) {
 			return store.ChatModelProfile{}, fmt.Errorf("update new thread defaults: unsupported reasoning effort %q for %s/%s", effort, profile.Provider, profile.Model)
 		}
 		profile.ReasoningEffort = effort
 	} else {
-		profile.ReasoningEffort = a.coerceReasoningEffortForModel(profile.Provider, profile.Model, profile.ReasoningEffort)
+		profile.ReasoningEffort = a.poolModels().coerceReasoningEffortForModel(profile.Provider, profile.Model, profile.ReasoningEffort)
 	}
 
 	if update.FastMode != nil {
-		if *update.FastMode && !a.supportsFastModeForModel(profile.Provider, profile.Model) {
+		if *update.FastMode && !a.poolModels().supportsFastModeForModel(profile.Provider, profile.Model) {
 			return store.ChatModelProfile{}, fmt.Errorf("update new thread defaults: fast mode unsupported for %s/%s", profile.Provider, profile.Model)
 		}
 		profile.FastMode = *update.FastMode
-	} else if profile.FastMode && !a.savedFastModeStands(profile.Provider, profile.Model) {
+	} else if profile.FastMode && !a.poolModels().savedFastModeStands(profile.Provider, profile.Model) {
 		profile.FastMode = false
 	}
 
-	options := a.contextWindowOptionsForModel(profile.Provider, profile.Model)
+	options := a.poolModels().contextWindowOptionsForModel(profile.Provider, profile.Model)
 	if update.ContextWindow != 0 {
 		if len(options) > 0 && !chatmodel.ContextWindowSupported(options, update.ContextWindow) {
 			return store.ChatModelProfile{}, fmt.Errorf("update new thread defaults: unsupported context window %d for %s/%s", update.ContextWindow, profile.Provider, profile.Model)
@@ -205,7 +205,7 @@ func (a *App) newThreadDefaultsProfile(ctx context.Context, update NewThreadDefa
 		profile.ContextWindow = update.ContextWindow
 	}
 	if len(options) > 0 && !chatmodel.ContextWindowSupported(options, profile.ContextWindow) {
-		profile.ContextWindow = a.defaultContextWindowForModel(profile.Provider, profile.Model)
+		profile.ContextWindow = a.poolModels().defaultContextWindowForModel(profile.Provider, profile.Model)
 	}
 
 	if update.AutoCompactStandardPercent != nil {

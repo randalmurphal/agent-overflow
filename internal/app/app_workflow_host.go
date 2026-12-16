@@ -865,7 +865,7 @@ func (a *App) createWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, 
 	if strings.TrimSpace(workspace) == "" {
 		return store.Thread{}, fmt.Errorf("workflow runner: %s has no workspace", spec.Label)
 	}
-	if err := a.validateModelChoice(spec.ProviderName, spec.Model); err != nil {
+	if err := a.poolModels().validateModelChoice(spec.ProviderName, spec.Model); err != nil {
 		return store.Thread{}, fmt.Errorf("%w: workflow runner: %s: %w", engine.ErrWiringFailed, spec.Label, err)
 	}
 	model := provider.NormalizeModelSlug(spec.ProviderName, spec.Model)
@@ -875,7 +875,7 @@ func (a *App) createWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, 
 	// make a phase's reasoning effort, context window, and fast mode depend on
 	// unrelated interactive use of the same model, so the same run could behave
 	// differently on two machines, or on one machine a week apart.
-	seed := a.fallbackChatModelProfile(spec.ProviderName, model)
+	seed := a.poolModels().fallbackChatModelProfile(spec.ProviderName, model)
 	effort := seed.ReasoningEffort
 	if authored := strings.TrimSpace(spec.Effort); authored != "" {
 		// Validation accepted the tier as a NAME; whether this model advertises it
@@ -884,7 +884,7 @@ func (a *App) createWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, 
 		// NOT NULL under a per-provider CHECK — what persists is always a legal
 		// tier, and an argv builder is what decides a model with no tiers at all
 		// gets no flag (see internal/provider/AGENTS.md §Model catalogs).
-		effort = a.coerceReasoningEffortForModel(spec.ProviderName, model, authored)
+		effort = a.poolModels().coerceReasoningEffortForModel(spec.ProviderName, model, authored)
 	}
 	now := time.Now().UnixMilli()
 	thread := store.Thread{
@@ -909,7 +909,7 @@ func (a *App) createWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, 
 	}
 	// sanitizeThreadModelSettings does not touch RuntimeMode (see its doc
 	// comment), so the access mapping set above survives it.
-	thread = a.sanitizeThreadModelSettings(thread)
+	thread = a.poolModels().sanitizeThreadModelSettings(thread)
 	// The engine runs this thread, so there is no screen to attribute it to:
 	// stampThreadCreation records the workspace's git coordinates and leaves
 	// the device empty, which is the true answer for engine-created work.
@@ -958,5 +958,5 @@ func (a *App) newWorkflowTriageThread(threadID string, project store.Project, wo
 		thread.Branch = branch
 	}
 	a.stampThreadCreation(a.lifeCtx(), &thread)
-	return a.sanitizeThreadModelSettings(thread)
+	return a.poolModels().sanitizeThreadModelSettings(thread)
 }

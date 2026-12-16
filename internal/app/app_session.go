@@ -169,7 +169,9 @@ func (a *App) ensureProvenSession(ctx context.Context, threadID string, beforeSt
 // out here is what keeps the reconciler from composing an override (up to
 // two git subprocesses under the per-thread config lock) on every model,
 // effort, and runtime-mode change.
-func (a *App) buildSessionOptions(t store.Thread) (provider.SessionOptions, error) {
+//
+// models is the scope the session's model list is read in.
+func (a *App) buildSessionOptions(models modelScope, t store.Thread) (provider.SessionOptions, error) {
 	// Pending-fork intent is a one-shot. SessionOptionsFromThread reads
 	// either PendingForkRef or SessionRef into opts.Resume based on this
 	// flag. We consume it here (bool in scope) rather than mutating the
@@ -194,7 +196,7 @@ func (a *App) buildSessionOptions(t store.Thread) (provider.SessionOptions, erro
 	// SessionOptions construction site, shared by the spawn path and the live
 	// reconciler — is what keeps a config diff from flapping between a resolved
 	// and an unresolved tier for the same thread.
-	opts.FastModeTierID = a.fastModeTierIDForModel(t.Provider, t.Model)
+	opts.FastModeTierID = models.fastModeTierIDForModel(t.Provider, t.Model)
 
 	if provider.CapabilitiesForProvider(t.Provider).KeysTaskListBySession {
 		live, err := a.store.LiveSession(t.ID)
@@ -247,7 +249,7 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 	if err := a.store.CheckThreadExecutionAccess(t); err != nil {
 		return err
 	}
-	sanitized := a.sanitizeThreadModelSettings(t)
+	sanitized := a.poolModels().sanitizeThreadModelSettings(t)
 	if !chatmodel.SameModelFields(t, sanitized) {
 		if err := a.store.UpdateThreadModelSettings(threadID, t.Provider, sanitized.ModelSettings()); err != nil {
 			return fmt.Errorf("start session: persist live model settings: %w", err)
@@ -282,7 +284,7 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 	}
 	onEvent := a.sessionEventHandler(threadID, sessionToken, t.Provider, dedicatedAccountID)
 
-	opts, err := a.buildSessionOptions(t)
+	opts, err := a.buildSessionOptions(a.poolModels(), t)
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
@@ -833,7 +835,7 @@ func (a *App) spawnProviderSession(
 		// letting the reconciler see it would queue a restart every time a
 		// thread title lands. See app_claude_peer_name.go.
 		cfg.PeerSessionName = opts.ClaudePeerSessionName
-		cfg.ModelAliases = a.providerDiscoveryService().ClaudeModelAliases()
+		cfg.ModelAliases = a.poolModels().claudeModelAliases()
 		cfg.AgentLaunchByTask = a.claudeAgentLaunchLookup(threadID)
 		cfg.SystemPromptDir, err = a.claudePromptFileDir()
 		if err != nil {
@@ -1117,7 +1119,7 @@ func (a *App) claudeTUISessionConfig(
 	cfg.SessionStartForget = mem.Forget
 	cfg.NativeMemoryOff = mem.OwnMemoryOff
 	cfg.InstalledCLIVersion = a.installedProviderVersion(string(provider.Claude))
-	cfg.ModelAliases = a.providerDiscoveryService().ClaudeModelAliases()
+	cfg.ModelAliases = a.poolModels().claudeModelAliases()
 	cfg.AgentLaunchByTask = a.claudeAgentLaunchLookup(threadID)
 	// claudetui builds its child environment itself (buildEnv) rather than
 	// through Spawn, from the same sessionProcessEnv input every provider

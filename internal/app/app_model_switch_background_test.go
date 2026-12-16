@@ -52,7 +52,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				opts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(thread))
+				opts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(thread))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -207,7 +207,7 @@ func TestDeferredConfigReconnectRechecksWorkAfterLiveApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, err := app.buildSessionOptions(app.sanitizeThreadModelSettings(thread))
+	opts, err := app.buildSessionOptions(app.poolModels(), app.poolModels().sanitizeThreadModelSettings(thread))
 	if err != nil {
 		t.Fatal(err)
 	}

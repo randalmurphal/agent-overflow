@@ -781,7 +781,7 @@ func (a *App) syncThreadEffortFromWire(threadID, sessionToken string, tier provi
 	}
 	changed := thread.ReasoningEffort != string(tier)
 	thread.ReasoningEffort = string(tier)
-	sanitized := a.sanitizeThreadModelSettings(thread)
+	sanitized := a.poolModels().sanitizeThreadModelSettings(thread)
 	if sanitized.ReasoningEffort != string(tier) {
 		// The thread's model does not support this tier as row config
 		// (e.g. an effortless model). The session still runs it — that is

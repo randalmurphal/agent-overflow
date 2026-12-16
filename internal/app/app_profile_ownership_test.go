@@ -227,7 +227,7 @@ func TestConcurrentUserControlsPreserveIndependentPreferences(t *testing.T) {
 	for i := range threads {
 		threads[i] = f.thread(t, fmt.Sprintf("concurrent-control-%d", i))
 	}
-	base := f.app.sanitizeChatModelProfile(f.app.fallbackChatModelProfile(threads[0].Provider, threads[0].Model))
+	base := f.app.poolModels().sanitizeChatModelProfile(f.app.poolModels().fallbackChatModelProfile(threads[0].Provider, threads[0].Model))
 	for range 10 {
 		if err := f.app.store.UpsertChatModelProfile(base); err != nil {
 			t.Fatal(err)

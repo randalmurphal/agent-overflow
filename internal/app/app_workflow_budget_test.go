@@ -441,7 +441,7 @@ func TestWorkflowThreadTakesAuthoredEffort(t *testing.T) {
 			}
 			// Whatever landed has to be a tier the model can actually be started
 			// with, which is the property the CHECK constraint encodes.
-			if !app.reasoningEffortSupportedForModel(string(provider.Claude), thread.Model, thread.ReasoningEffort) {
+			if !app.poolModels().reasoningEffortSupportedForModel(string(provider.Claude), thread.Model, thread.ReasoningEffort) {
 				t.Fatalf("thread effort %q is not supported by %s", thread.ReasoningEffort, thread.Model)
 			}
 		})

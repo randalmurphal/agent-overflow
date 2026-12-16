@@ -774,7 +774,7 @@ reliability:
 				t.Fatalf("thread workspace = %q, want the item worktree %q", thread.WorkspacePath, item.WorktreePath)
 			}
 
-			opts, err := app.buildSessionOptions(thread)
+			opts, err := app.buildSessionOptions(app.poolModels(), thread)
 			if err != nil {
 				t.Fatal(err)
 			}
