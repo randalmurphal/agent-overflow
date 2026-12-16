@@ -1671,6 +1671,86 @@ func TestAReconnectBehindACommittedSwitchDoesNothing(t *testing.T) {
 	})
 }
 
+// A reconnect after a crash that a committed switch made do nothing does
+// not take the thread's one reconnect attempt: when the next session
+// publishes its resume reference and crashes before it serves a turn, its
+// own recovery reconnects.
+func TestAReconnectThatDoesNothingLeavesTheAttempt(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	// The first Claude process serves its turn; every later one publishes
+	// its resume reference and holds its first turn open.
+	gate := filepath.Join(t.TempDir(), "turn")
+	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
+	serves := testutil.WriteMockClaudeScript(t, t.TempDir(), [][]string{{mockClaudeInitLine, testutil.MockReplayUserMessage(),
+		`{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"text","text":"done"}]}}`, mockClaudeResultLine}})
+	holds := testutil.WriteMockClaudeScript(t, t.TempDir(), [][]string{{mockClaudeInitLine, testutil.MockReplayUserMessage(),
+		testutil.MockWaitForFile(gate), mockClaudeResultLine}})
+	first := filepath.Join(t.TempDir(), "first")
+	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "claude.sh"), "#!/bin/bash\nif mkdir "+stringsx.ShellQuote(first)+
+		" 2>/dev/null; then exec "+stringsx.ShellQuote(serves)+"; fi\nexec "+stringsx.ShellQuote(holds)+"\n")
+	if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "first")
+	id := f.caller.ID
+	crashed, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
+	}
+	parked, proceed := make(chan struct{}), make(chan struct{})
+	var reconnects atomic.Int32
+	f.app.autoReconnectLockForTest = func(threadID string) {
+		if threadID == id && reconnects.Add(1) == 1 {
+			close(parked)
+			<-proceed
+		}
+	}
+	kill := func(sess session) {
+		t.Helper()
+		proc, err := os.FindProcess(sess.ProviderSession().PID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proc.Kill(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kill(crashed)
+	select {
+	case <-parked:
+	case <-time.After(time.Minute):
+		t.Fatal("the reconnect after the crash never reached the thread lock")
+	}
+	if _, err := f.app.startNextThreadSession(t.Context(), id, nextThreadSession{Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	unlock := f.app.threadLocks().Lock(id)
+	close(proceed)
+	waitfor.Until(t, "the stale reconnect to wait on the thread", func() bool { return f.app.threadLocks().Refs(id) == 2 })
+	unlock()
+	waitfor.Until(t, "the stale reconnect to run", func() bool { return f.app.threadLocks().Refs(id) == 0 })
+	if _, live := f.app.sessionManager().get(id); live {
+		t.Fatal("the stale reconnect started a session")
+	}
+
+	if _, err := f.app.SendMessageWithOptions(t.Context(), id, "on the next session", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	var next session
+	waitfor.Until(t, "the next session to publish its resume reference", func() bool {
+		thread, err := f.app.store.GetThread(id)
+		var live bool
+		next, live = f.app.sessionManager().get(id)
+		return err == nil && thread.SessionRef != "" && live
+	})
+	kill(next)
+	waitfor.Within(t, 30*time.Second, "the next session's recovery to reconnect", func() bool {
+		sess, live := f.app.sessionManager().get(id)
+		return live && sess.Token != next.Token
+	})
+}
+
 // A queued message that was to join the first turn of a session a switch
 // started, which ended before the steer reached it, opens a fresh turn
 // instead; that turn carries the opening block, on the wire and in the

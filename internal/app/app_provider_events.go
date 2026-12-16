@@ -303,33 +303,11 @@ func (a *App) observeFrameBeforeTriage(threadID, sessionToken, providerType stri
 // a turn (see the clear in sessionEventHandler); if reconnect itself fails
 // or a second death lands before the new session serves a turn, the
 // session_died banner already dispatched stays put for the user to act on.
-// guard is the death's restore guard, which the reconnect checks again
-// under the thread action lock it acts under (reconnectDeadSession).
+// guard is the death's restore guard. Every check, and the claim of the
+// attempt, is made under the thread action lock the reconnect acts under
+// (reconnectDeadSession), so a reconnect that does nothing claims nothing.
 func (a *App) attemptAutoReconnect(threadID string, guard func() bool) {
 	if a.shuttingDown.Load() {
-		return
-	}
-	thread, err := a.store.GetThread(threadID)
-	if err != nil {
-		log.Printf("app: auto-reconnect lookup failed for %s: %v", threadID, err)
-		return
-	}
-	if thread.Mode == "workflow" {
-		// Workflow attempts are resumed only by the workflow engine. Generic
-		// reconnect would spawn the provider after the runner has already
-		// parked the failed attempt and released its phase schema.
-		return
-	}
-	if thread.SessionRef == "" && thread.PendingForkRef == "" {
-		// Death before the provider published a resume cursor — nothing
-		// to --resume against. Leave the banner up; the user can decide
-		// whether to retry or abandon the thread. Don't consume the
-		// attempt slot here: a later (manually-started) session that
-		// reaches system/init and then dies still deserves an auto-
-		// reconnect attempt.
-		return
-	}
-	if !a.markAutoReconnectAttempted(threadID) {
 		return
 	}
 	if err := a.reconnectDeadSession(threadID, guard); err != nil {
@@ -345,13 +323,14 @@ func (a *App) attemptAutoReconnect(threadID string, guard func() bool) {
 	}
 }
 
-// reconnectDeadSession is the auto-reconnect body. It reconnects only while
-// the thread has no live session: a send or start since the death already
-// replaced the dead one, and stopping that would end its turn and drop its
-// queue. It also reconnects only while guard, the death's restore guard,
-// holds under the thread action lock: the thread read before that lock can
-// predate a session switch that committed since (Router.SessionSwitched),
-// whose queue is the next session's. A manual Reconnect still restarts
+// reconnectDeadSession is the auto-reconnect body. Under the thread action
+// lock it reconnects only while the thread has no live session: a send or
+// start since the death already replaced the dead one, and stopping that
+// would end its turn and drop its queue. It also reconnects only while
+// guard, the death's restore guard, holds: a session switch that committed
+// since (Router.SessionSwitched) fails it, and its queue is the next
+// session's. Then it reads the thread, and claims the thread's one attempt
+// only when it reconnects. A manual Reconnect still restarts
 // unconditionally.
 func (a *App) reconnectDeadSession(threadID string, guard func() bool) error {
 	if a.shuttingDown.Load() {
@@ -370,6 +349,27 @@ func (a *App) reconnectDeadSession(threadID string, guard func() bool) error {
 		return nil
 	}
 	if _, live := a.sessionManager().get(threadID); live || !guard() {
+		return nil
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		log.Printf("app: auto-reconnect lookup failed for %s: %v", threadID, err)
+		return nil
+	}
+	if thread.Mode == "workflow" {
+		// Workflow attempts are resumed only by the workflow engine. Generic
+		// reconnect would spawn the provider after the runner has already
+		// parked the failed attempt and released its phase schema.
+		return nil
+	}
+	if thread.SessionRef == "" && thread.PendingForkRef == "" {
+		// Death before the provider published a resume cursor: nothing to
+		// --resume against. The banner stays up for the user to decide.
+		// The attempt stays unclaimed: a later session that reaches
+		// system/init and then dies still deserves one.
+		return nil
+	}
+	if !a.markAutoReconnectAttempted(threadID) {
 		return nil
 	}
 	return a.reconnectSessionLocked(dispatchCtx, threadID)
