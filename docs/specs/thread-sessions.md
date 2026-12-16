@@ -32,14 +32,20 @@ It refuses, with the reason and before it stops anything:
 ## Staged in the draft
 
 A person stages the next session in the thread's draft: its kind and the
-provider and model it runs on (`NextSessionChoice`, the draft's
+provider and model it runs on (`sessionswitch.Choice`, the draft's
 `next_session`). The kind `different` starts it on other work, with the
-opening block below. Staging refuses an unknown kind, a session the
-thread could not switch to, and a thread that never ran a turn (the
-switch's own check, `store.CheckThreadRanTurn`), and the draft announces
-the write as any draft write. Choosing again replaces the staged session;
-a clear removes it. A save of the draft's text keeps it
-(`store.UpsertThreadDraft` does not write the column), and a transfer
+opening block below. Every way a choice comes in, a client's snapshot,
+staging and a transfer's import, decodes it into that type, which refuses
+anything but an object of its three string fields with a known kind and
+provider and a model; the column holds its one encoding
+(`sessionswitch.Encode`), and two choices are compared as values
+(`sessionswitch.Same`), never as the bytes that carried them. An import
+whose draft stages a choice that does not validate is refused. Staging
+also refuses a session the thread could not switch to and a thread that
+never ran a turn (the switch's own check, `store.CheckThreadRanTurn`), and
+the draft announces the write as any draft write. Choosing again replaces
+the staged session; a clear removes it. A save of the draft's text keeps
+it (`store.UpsertThreadDraft` does not write the column), and a transfer
 carries it with the draft.
 
 The send that consumes the draft, and only it, starts the staged session.
@@ -57,7 +63,9 @@ every reason above: a running turn refuses the send rather than queueing it, and
 background work needs the consent the send carries
 (`SendMessageOptions.KillRunningBackgroundTasks`). A refused send changes
 neither the thread nor the draft. A message cannot be queued with a staged
-session. The switch's commit clears the staged session from the draft and
+session. A repeated frame of a message already accepted is answered as
+accepted before either refusal, so a screen that lost the first answer
+does not restore text the thread has. The switch's commit clears the staged session from the draft and
 keeps its text, so a message that fails after the commit leaves the text
 with nothing staged. A message the app sends (a thread tool, a notice, a
 workflow, a wake) keeps the draft, carries no snapshot of it, and neither
@@ -292,3 +300,6 @@ edge comes with it.
   as every failed dispatch's restore does (restored messages go ahead of
   the composer's current text): the other screen's message then sits
   before the text the person sent first. Nothing is lost or sent twice.
+- When a standing assistant's session is lost and the automatic handoff
+  moves the draft's text to the successor thread, the staged session is
+  deleted with the source draft and does not move with the text.
