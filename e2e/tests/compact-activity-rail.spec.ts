@@ -126,6 +126,8 @@ test('todos and background controls fit beside a wide spinner with usage below t
   await expect.poll(chatClearance).toBeGreaterThanOrEqual(48);
   await expect(input).toBeInViewport({ ratio: 1 });
   await expect(details).toBeInViewport({ ratio: 1 });
+  const line = (await page.getByTestId('activity-rail-hairline').boundingBox())!;
+  expect(line.y).toBeCloseTo((await page.locator('.composer-grid').boundingBox())!.y, 1);
   await screenshot(page, { path: testInfo.outputPath('short-viewport-todos.png'), scale: 'css' });
   await details.evaluate(el => { el.scrollTop = el.scrollHeight; });
   const less = page.getByTestId('activity-rail-todos-show-less');

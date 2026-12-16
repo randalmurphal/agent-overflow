@@ -1142,7 +1142,7 @@
 <div class="composer-frame relative px-6 pb-2 compact:px-2 pointer-events-none">
   {#if !railVisible}
     <!-- The desktop spacer and working row share the same chip metrics. -->
-    <div aria-hidden="true" data-testid="composer-activity-reserve" class="border-b border-transparent compact:hidden">
+    <div aria-hidden="true" data-testid="composer-activity-reserve" class="pb-px compact:hidden">
       <div class="{activityRailRowClasses} px-1">
         <span class="{activityRailChipClasses} shrink-0">{'\u200B'}</span>
       </div>
