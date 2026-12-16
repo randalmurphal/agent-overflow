@@ -125,7 +125,7 @@ test('Combined Model & Effort chords, real focus, Fast Zap toggle-close, and non
   await expect(page.getByTestId('composer-context-chip')).toHaveCount(0);
 });
 
-test('desktop activity replaces the reserved row without changing composer height', async ({ harness, page }) => {
+test('desktop activity highlights the draft border without changing composer height', async ({ harness, page }) => {
   const threadId = await seedRefinementThread(harness);
   await harness.rpc('HarnessSetScenario', {
     scenario: claudeScenario('activity-height', [{ waitSignal: { name: 'working' } }, emit([RESULT_LINE])]),
@@ -147,6 +147,10 @@ test('desktop activity replaces the reserved row without changing composer heigh
   await expect(working).toBeVisible();
   await expect(reserve).toHaveCount(0);
   expect((await overlay.boundingBox())!.height).toBeCloseTo(idleHeight, 1);
+  const draft = (await page.locator('.composer-grid').boundingBox())!;
+  const line = (await page.getByTestId('activity-rail-hairline').boundingBox())!;
+  expect(line.y).toBeCloseTo(draft.y, 1);
+  await screenshot(overlay, { path: test.info().outputPath('working-composer.png'), scale: 'css' });
 
   await advance(harness, mock, 'working');
   await expect(reserve).toBeVisible();

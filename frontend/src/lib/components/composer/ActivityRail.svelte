@@ -208,14 +208,14 @@
 </script>
 
 <div
-  class="relative border-b border-transparent" data-activity-expanded={!!expandedTodo || showBackground || showAgents || undefined}
+  class="relative pb-px" data-activity-expanded={!!expandedTodo || showBackground || showAgents || undefined}
   role="region"
   aria-label="Activity"
   data-testid="activity-rail"
 >
   {#if showWorking}
     <span
-      class="accent-hairline pointer-events-none absolute inset-x-0 top-0 z-10 block h-px"
+      class="accent-hairline pointer-events-none absolute inset-x-[var(--radius-composer)] top-full z-10 block h-px"
       aria-hidden="true"
       data-testid="activity-rail-hairline"
     ></span>
