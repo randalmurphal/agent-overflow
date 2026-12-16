@@ -13,6 +13,13 @@ import (
 // entries (no transcript types, or every entry is a sidechain).
 var ErrSessionEmpty = errors.New("sessionfork: source session has no messages to fork")
 
+// ErrNothingKept is returned when a cut before a message keeps no entry
+// of its session: the message opens its chain (it has no parent). A caller
+// starts the next session fresh on it. It is distinct from
+// ErrMessageNotFound (the transcript has no such message) and
+// ErrSessionEmpty (the transcript has nothing to fork).
+var ErrNothingKept = errors.New("sessionfork: the cut keeps no entry of the session")
+
 // ErrMessageNotFound is returned when upToMessageUUID does not appear in
 // the source transcript.
 var ErrMessageNotFound = errors.New("sessionfork: upToMessageUUID not found in source")
@@ -82,10 +89,8 @@ func WriteForkFileFullTranscript(
 // silently falling back to the ordinal walk; a wrong-source revert is
 // worse than no revert.
 //
-// Returns `ErrSessionEmpty` when the message is the very first real
-// prompt in the transcript — mirrors `SliceUUIDForLastKeptTurn(-1)`
-// so `revertClaudeThreadToMessage` can route through its
-// "anchor.TurnIndex == 0" branch identically.
+// Returns `ErrNothingKept` when the message opens its chain (it has no
+// parent), so the cut keeps nothing: the caller starts fresh.
 //
 // One anchored shape rewinds further than the message's parent: a
 // successful `/compact` command echo, whose effects (compact_boundary
@@ -108,7 +113,7 @@ func WriteForkFileForUserMessageUUID(
 		}
 		upToParentUUID, _ := anchored["parentUuid"].(string)
 		if upToParentUUID == "" {
-			return "", ErrSessionEmpty
+			return "", ErrNothingKept
 		}
 		return compactCommandSliceAnchor(transcript, anchored, upToParentUUID), nil
 	})

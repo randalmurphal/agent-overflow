@@ -71,6 +71,11 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, live store.Live
 	// so the fallback is correct as long as the wire shape stays in its
 	// documented set.
 	newID, newPath, err := a.writeRolledBackClaudeSession(srcPath, live, anchor, userItem, midTurn)
+	if errors.Is(err, sessionfork.ErrNothingKept) {
+		// The session holds nothing before the message, as when a Claude
+		// merge put the session's first message past its first turn.
+		return a.writeSessionRef(thread.ID, "")
+	}
 	if err != nil {
 		return fmt.Errorf("write rolled-back session: %w", err)
 	}

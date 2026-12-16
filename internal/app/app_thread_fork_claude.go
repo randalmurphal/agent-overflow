@@ -103,6 +103,11 @@ func (a *App) forkClaudeThread(source store.Thread, live store.LiveSession, home
 	// back to the ordinal walk for legacy rows that pre-date the
 	// stamp.
 	newID, newPath, err := a.writeForkedClaudeSession(srcPath, live, *atTurnIndex)
+	if errors.Is(err, sessionfork.ErrNothingKept) {
+		// The session holds nothing before the first turn the fork drops,
+		// as when a Claude merge emptied the turns the fork keeps.
+		return forkResumeState{}, nil
+	}
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread: write forked session: %w", err)
 	}
@@ -259,6 +264,11 @@ func (a *App) forkClaudeThreadBeforeMessage(source store.Thread, live store.Live
 		return forkResumeState{}, fmt.Errorf("fork thread from message: locate claude session: %w", err)
 	}
 	newID, newPath, err := a.writeMessageForkedClaudeSession(srcPath, live, anchor, anchorItem, midTurn)
+	if errors.Is(err, sessionfork.ErrNothingKept) {
+		// The session holds nothing before the message: the fork starts
+		// a fresh provider session.
+		return forkResumeState{}, nil
+	}
 	if err != nil {
 		return forkResumeState{}, fmt.Errorf("fork thread from message: write forked session: %w", err)
 	}
