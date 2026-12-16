@@ -122,14 +122,37 @@ const MetaKeyOpensSession = "opensSession"
 // message that carried it there, whatever turn an earlier acceptance of
 // that message recorded. The merge's echo is the provider's acceptance, so
 // an opening no acceptance recorded yet is taken too, and a later one
-// changes nothing (MarkSessionOpeningTaken keeps the first).
+// changes nothing (MarkSessionOpeningTaken keeps the first). A fold whose
+// row carries no opening runs no statement.
 func takeFoldedOpeningTx(tx *sql.Tx, threadID, meta string, turn int) error {
-	if meta == "" {
-		return nil
+	endTurn, err := opensSessionOf(meta)
+	if err != nil || endTurn == 0 {
+		return err
 	}
 	if _, err := tx.Exec(`UPDATE thread_sessions SET opening_turn = ?
-		WHERE thread_id = ? AND end_turn = json_extract(?, '$.`+MetaKeyOpensSession+`')`, turn, threadID, meta); err != nil {
+		WHERE thread_id = ? AND end_turn = ?`, turn, threadID, endTurn); err != nil {
 		return fmt.Errorf("store: fold %s: take the opening its merged message carried in turn %d: %w", threadID, turn, err)
 	}
 	return nil
+}
+
+// opensSessionOf is the session a user row's meta marks its message as
+// opening (MetaKeyOpensSession), 0 for none.
+func opensSessionOf(meta string) (int, error) {
+	if meta == "" {
+		return 0, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(meta), &fields); err != nil {
+		return 0, fmt.Errorf("store: read the session a user row opens: %w", err)
+	}
+	raw, ok := fields[MetaKeyOpensSession]
+	if !ok {
+		return 0, nil
+	}
+	var endTurn int
+	if err := json.Unmarshal(raw, &endTurn); err != nil {
+		return 0, fmt.Errorf("store: read the session a user row opens: %w", err)
+	}
+	return endTurn, nil
 }
