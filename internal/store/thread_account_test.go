@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -245,28 +246,53 @@ func TestABoundDraftKeepsItsProvider(t *testing.T) {
 	}
 }
 
-// No copy of a thread carries its dedicated account in this build: a fork
-// and a holder of a bound thread are in the pool. (Forks inheriting the
-// account is a later change.)
-func TestCopiesOfABoundThreadAreInThePool(t *testing.T) {
+// A fork runs on its source's account, whatever its provider and cut, and
+// a fork of a fork on the account its source took; a fork of a thread in
+// the pool stays in the pool. A holder of a bound thread is in the pool.
+func TestAForkRunsOnItsSourcesAccount(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
-	source := makeThread("thread-bound-source", "claude")
-	if err := s.CreateThread(source); err != nil {
-		t.Fatal(err)
+	source := func(id, providerName, accountID string) string {
+		thread := makeThread(id, providerName)
+		if err := s.CreateThread(thread); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.BindThreadAccount(thread.ProviderRef(), accountID); err != nil {
+			t.Fatal(err)
+		}
+		for turn := range 2 {
+			row := Item{ID: fmt.Sprintf("%s-user-%d", id, turn), ThreadID: id, TurnIndex: turn, Kind: "user_text", Role: "user", Summary: "hi", CreatedAt: 1, UpdatedAt: 1}
+			if err := insertCarded(s, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
 	}
-	if _, err := s.BindThreadAccount(source.ProviderRef(), "acct-1"); err != nil {
-		t.Fatal(err)
+	fork := func(sourceID, id string, cut ForkCut) string {
+		live := mustLiveSession(t, s, sourceID)
+		if err := s.CreatePointerFork(makeThread(id, live.provider), live, cut, testInterruptedSummary, 2); err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
-	fork := makeThread("thread-bound-fork", "claude")
-	if err := s.CreatePointerFork(fork, mustLiveSession(t, s, source.ID), ForkCut{}, testInterruptedSummary, 2); err != nil {
-		t.Fatal(err)
+	claudeSource := source("bound-claude", "claude", "acct-claude")
+	codexSource := source("bound-codex", "codex", "acct-codex")
+	poolSource := source("pool-claude", "claude", "")
+	claudeFork := fork(claudeSource, "fork-claude", ForkCut{})
+	want := map[string]string{
+		claudeFork: "acct-claude",
+		fork(claudeSource, "fork-at-turn", throughTurn(0)):                               "acct-claude",
+		fork(claudeSource, "fork-empty", throughTurn(-1)):                                "acct-claude",
+		fork(claudeSource, "fork-at-item", ForkCut{BeforeItemID: "bound-claude-user-1"}): "acct-claude",
+		fork(claudeFork, "fork-of-fork", ForkCut{}):                                      "acct-claude",
+		fork(codexSource, "fork-codex", throughTurn(0)):                                  "acct-codex",
+		fork(poolSource, "fork-pool", ForkCut{}):                                         "",
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder, err := createHolderTx(tx, source.ID)
+	holder, err := createHolderTx(tx, claudeSource)
 	if err != nil {
 		_ = tx.Rollback()
 		t.Fatal(err)
@@ -274,10 +300,21 @@ func TestCopiesOfABoundThreadAreInThePool(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{fork.ID, holder} {
-		if _, account, err := s.ThreadAccount(id); err != nil || account != "" {
-			t.Errorf("copy %s has account %q, %v; want the pool", id, account, err)
+	want[holder] = ""
+	for id, account := range want {
+		if _, got, err := s.ThreadAccount(id); err != nil || got != account {
+			t.Errorf("thread %s has account %q, %v; want %q", id, got, err, account)
 		}
+	}
+
+	// A fork of a bound thread into another provider would carry an account
+	// that provider cannot run on: refused, with no fork row left.
+	live := mustLiveSession(t, s, claudeSource)
+	if err := s.CreatePointerFork(makeThread("fork-other-provider", "codex"), live, ForkCut{}, testInterruptedSummary, 2); !errors.Is(err, ErrThreadAccountBound) {
+		t.Errorf("a codex fork of a bound claude thread = %v, want ErrThreadAccountBound", err)
+	}
+	if _, err := s.GetThread("fork-other-provider"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the refused fork left a row: %v", err)
 	}
 }
 

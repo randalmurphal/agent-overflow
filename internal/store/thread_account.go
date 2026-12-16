@@ -10,9 +10,11 @@ import (
 // it runs on outside the account pool; empty is the pool (Main pool). It is
 // chosen while the thread is an unstarted draft and fixed once it starts, and
 // it belongs to the thread's provider: v189's trigger refuses any statement
-// that changes the provider of a bound row. BindThreadAccount is its one
-// writer: no whole-row write and no copy of a thread (creation, fork, holder,
-// import, transfer) carries it.
+// that changes the provider of a bound row. BindThreadAccount is the one
+// writer that changes it on an existing row. A fork is created with its
+// source's (CreatePointerFork): the native history it continues lies in
+// that account's home. No whole-row write and no other copy of a thread
+// (creation, holder, import, transfer) carries it.
 
 // dedicatedAccountProviders are the providers whose threads can take a
 // dedicated account: provider.Capabilities.DedicatedAccounts, written out
