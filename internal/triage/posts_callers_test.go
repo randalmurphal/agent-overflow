@@ -591,3 +591,43 @@ func TestAToolStartThatFailsBeforeItsRowStillPlacesItsCall(t *testing.T) {
 		t.Fatalf("answer %d, want taken", got)
 	}
 }
+
+// A check a child ran lets the turn end and records nothing: it neither
+// counts as the session's check nor marks it refused. A check whose input
+// names no caller, or one naming the session's own conversation that the
+// stream does not place, marks the session refused.
+func TestAChildsCheckRecordsNothing(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	refused := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.state("t1").turnEndRefused
+	}
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	initWithRoot(t, r, "t1", "posts", "root")
+	startProviderTurn(t, r, "t1", "posts", 1, "turn-1")
+
+	for name, caller := range map[string]provider.ToolCaller{
+		"a child":              {Conversation: "child", Parent: "root", Turn: "turn-c"},
+		"a child naming root":  {Conversation: "root", Parent: "root", Turn: "turn-1"},
+		"another conversation": {Conversation: "other", Turn: "turn-c"},
+	} {
+		if r.DecideTurnEnd("t1", "posts", &caller) || turnEndChecked(r, "t1") || refused() {
+			t.Fatalf("%s's check was recorded", name)
+		}
+	}
+	for name, caller := range map[string]provider.ToolCaller{
+		"no caller":    {},
+		"another turn": {Conversation: "root", Turn: "turn-0"},
+	} {
+		r.MarkThreadActive("t1", name)
+		r.AdmitPostsSession("t1", name)
+		initWithRoot(t, r, "t1", name, "root")
+		startProviderTurn(t, r, "t1", name, 2, "turn-2")
+		if r.DecideTurnEnd("t1", name, &caller) || !refused() {
+			t.Fatalf("%s's check did not mark the session refused", name)
+		}
+	}
+}

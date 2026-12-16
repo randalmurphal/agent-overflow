@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"agent-overflow/internal/provider"
@@ -37,6 +38,43 @@ func TestTurnEndConversation(t *testing.T) {
 		if got, err := TurnEndConversation([]byte(input)); err == nil {
 			t.Errorf("%s: conversation %q, want an error", input, got)
 		}
+	}
+}
+
+// A Stop input of a top-level conversation names its caller by the
+// conversation; a subagent's, whose root is another conversation, and one
+// a system error ended are not ends the check decides
+// (antigravity.google/docs/hooks). An input missing either conversation
+// id names no caller. terminationReason is not read.
+func TestTurnEndCaller(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":true}`,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"MAX_INVOCATIONS"}`,
+	} {
+		got, err := TurnEndCaller([]byte(input))
+		if err != nil || got == nil || *got != (provider.ToolCaller{Conversation: "conv-1"}) {
+			t.Fatalf("%s: caller %+v, %v", input, got, err)
+		}
+	}
+	for name, input := range map[string]string{
+		"a subagent's end": `{"conversationId":"conv-sub","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":""}`,
+		"a system error":   `{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"ERROR","error":"model unavailable"}`,
+	} {
+		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {
+			t.Errorf("%s: %v, want ErrTurnEndNotChecked", name, err)
+		}
+	}
+	for name, input := range map[string]string{
+		"no conversation": `{"rootConversationId":"conv-1"}`,
+		"no root":         `{"conversationId":"conv-1"}`,
+	} {
+		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrNoToolCaller) {
+			t.Errorf("%s: %v, want ErrNoToolCaller", name, err)
+		}
+	}
+	if _, err := TurnEndCaller([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
+		t.Fatalf("unreadable input: %v", err)
 	}
 }
 

@@ -251,7 +251,7 @@ func (f *fakeAgy) handle(line []byte) error {
 			"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Reply from " + p.SessionID}}}}); err != nil {
 			return err
 		}
-		if err := f.stop(p.SessionID); err != nil {
+		if err := f.stop(p.SessionID, strings.Join(text, "\n")); err != nil {
 			return err
 		}
 		return f.result(msg.ID, map[string]any{"stopReason": "end_turn"})
@@ -451,11 +451,21 @@ type fakeAgyStop struct {
 
 // stop runs every registered Stop handler for the end of conversation's
 // turn, each through /bin/sh in its folder with the captured input shape.
-func (f *fakeAgy) stop(conversation string) error {
-	input, err := json.Marshal(map[string]any{
+// A prompt saying "end as a subagent" ends with the input of a subagent of
+// another conversation, and one saying "end in error" with the input of a
+// system error (antigravity.google/docs/hooks).
+func (f *fakeAgy) stop(conversation, text string) error {
+	fields := map[string]any{
 		"conversationId": conversation, "rootConversationId": conversation, "hookEventName": "Stop",
 		"continuationActive": false, "executionNum": 0, "terminationReason": "NO_TOOL_CALL",
-	})
+	}
+	if strings.Contains(text, "end as a subagent") {
+		fields["rootConversationId"] = "agy-root-elsewhere"
+	}
+	if strings.Contains(text, "end in error") {
+		fields["terminationReason"], fields["error"] = "ERROR", "model unavailable"
+	}
+	input, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}

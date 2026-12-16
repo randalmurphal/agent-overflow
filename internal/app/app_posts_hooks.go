@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -51,10 +52,9 @@ type postsHooks struct {
 type turnEndGrant struct {
 	id, secret, path string
 	reminder         func(reason string) ([]byte, error)
-	// caller reads who ran a check from its input, for a provider whose
-	// input says it (codex.TurnEndCaller); nil when it names no agent
-	// (Claude). An agy grant names the conversation it routes by.
-	caller func(input []byte) (provider.ToolCaller, error)
+	// caller reads who ran a check from its provider's input
+	// (claude.TurnEndCaller, codex.TurnEndCaller, agy.TurnEndCaller).
+	caller func(input []byte) (*provider.ToolCaller, error)
 	// session is the registration a Claude or Codex grant serves.
 	session turnEndSession
 	// conversations routes an agy process's posts sessions by the id agy
@@ -69,9 +69,8 @@ type turnEndSession struct {
 
 // sessionTurnEndHook issues the turn-end grant of a posts session of a
 // Claude or Codex thread and returns the hook that sends to it. caller
-// reads who ran a check from its input; nil for a provider whose input
-// names no agent.
-func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) ([]byte, error), caller func([]byte) (provider.ToolCaller, error)) (*provider.TurnEndHook, error) {
+// reads who ran a check from its input.
+func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) ([]byte, error), caller func([]byte) (*provider.ToolCaller, error)) (*provider.TurnEndHook, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this executable for the turn-end check: %w", err)
@@ -91,7 +90,7 @@ func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) (
 // routes no conversation until a posts session on it opens
 // (routeAgyTurnEnd), and returns its handler.
 func (a *App) agyTurnEndGrant(exe string) (*turnEndGrant, agy.HookHandler, error) {
-	grant := &turnEndGrant{reminder: agy.TurnEndReminder, conversations: map[string]turnEndSession{}}
+	grant := &turnEndGrant{reminder: agy.TurnEndReminder, caller: agy.TurnEndCaller, conversations: map[string]turnEndSession{}}
 	hook, err := a.issueTurnEndGrant(exe, grant)
 	if err != nil {
 		return nil, agy.HookHandler{}, err
@@ -254,6 +253,10 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, caller, err := a.turnEndSessionOf(grant, input)
+	if errors.Is(err, provider.ErrTurnEndNotChecked) {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -290,34 +293,38 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 }
 
 // turnEndSessionOf is the registration a check under grant is for, and
-// who ran the check when its input says (Router.DecideTurnEnd): the
+// who ran the check as its input says (Router.DecideTurnEnd): the
 // registration a Claude or Codex grant serves, or the one an agy grant
 // routes the input's conversation to. A conversation the grant does not
-// route, a subagent's among them, is refused. An input that does not name
-// its caller is decided as one the main agent did not run.
+// route, a subagent's among them, is refused. An input that is not an end
+// the check decides is provider.ErrTurnEndNotChecked. An input that does
+// not say who ran it is decided as a check no one can be confirmed to
+// have run: an empty caller.
 func (a *App) turnEndSessionOf(grant *turnEndGrant, input []byte) (turnEndSession, *provider.ToolCaller, error) {
-	if grant.conversations == nil {
-		if grant.caller == nil {
-			return grant.session, nil, nil
-		}
-		caller, err := grant.caller(input)
+	session := grant.session
+	if grant.conversations != nil {
+		conversation, err := agy.TurnEndConversation(input)
 		if err != nil {
-			log.Printf("posts: the turn-end check of %s does not name its caller: %v", grant.session.threadID, err)
+			return turnEndSession{}, nil, err
 		}
-		return grant.session, &caller, nil
+		h := &a.postsHooks
+		h.mu.Lock()
+		routed, ok := grant.conversations[conversation]
+		h.mu.Unlock()
+		if !ok {
+			return turnEndSession{}, nil, fmt.Errorf("no posts session of agy conversation %q", conversation)
+		}
+		session = routed
 	}
-	conversation, err := agy.TurnEndConversation(input)
-	if err != nil {
-		return turnEndSession{}, nil, err
+	caller, err := grant.caller(input)
+	switch {
+	case errors.Is(err, provider.ErrTurnEndNotChecked):
+		return session, nil, err
+	case err != nil:
+		log.Printf("posts: the turn-end check of %s does not say who ran it: %v", session.threadID, err)
+		return session, &provider.ToolCaller{}, nil
 	}
-	h := &a.postsHooks
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	session, ok := grant.conversations[conversation]
-	if !ok {
-		return turnEndSession{}, nil, fmt.Errorf("no posts session of agy conversation %q", conversation)
-	}
-	return session, &provider.ToolCaller{Conversation: conversation}, nil
+	return session, caller, nil
 }
 
 // warnTurnEndCheck warns once that a posts session of threadID runs

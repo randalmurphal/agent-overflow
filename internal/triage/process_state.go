@@ -88,9 +88,10 @@ type processBound struct {
 	turnEndChecked bool
 	// turnEndRefused is true once a turn-end check reached the router
 	// since this process's latest turn start that it could not confirm was
-	// the main agent's (DecideTurnEnd): a child's, or the main agent's
-	// when the session's stream does not place it. It names the cause in
-	// the missing-check warning.
+	// the main agent's (DecideTurnEnd): one whose input does not say who
+	// ran it, or one naming the session's own conversation that the
+	// session's stream does not place. A child's check is not one. It
+	// names the cause in the missing-check warning.
 	turnEndRefused bool
 	// turnEndCheckWarned is true once this session was warned that it runs
 	// without its turn-end check (claimTurnEndCheckWarning): one warning

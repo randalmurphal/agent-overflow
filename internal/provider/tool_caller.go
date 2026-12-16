@@ -28,3 +28,9 @@ type ToolCaller struct {
 // ErrNoToolCaller is the error of a call whose metadata lacks the key that
 // names its caller.
 var ErrNoToolCaller = errors.New("the call does not name its caller")
+
+// ErrTurnEndNotChecked is the error of a turn-end hook input that is not
+// an end the posts turn-end check decides: another event's, a subagent's,
+// or one a system error caused. The app lets that end happen and records
+// nothing for it.
+var ErrTurnEndNotChecked = errors.New("the hook input is not an end the turn-end check decides")

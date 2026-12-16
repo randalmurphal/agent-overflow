@@ -43,6 +43,34 @@ func TurnEndConversation(input []byte) (string, error) {
 	return stop.ConversationID, nil
 }
 
+// TurnEndCaller reads who ran the turn-end check from the Stop hook input
+// (agy-wire.md, Stop hook; antigravity.google/docs/hooks):
+// conversationId, the conversation whose turn ended, and
+// rootConversationId, its top-level conversation, which is the same id
+// for a top-level conversation and the parent's for a subagent's. A
+// subagent's input, or one whose error says a system error ended the
+// turn, is provider.ErrTurnEndNotChecked. An input missing either id is
+// provider.ErrNoToolCaller. terminationReason is not read: which of its
+// values end a turn ordinarily is not documented, and only NO_TOOL_CALL
+// was captured.
+func TurnEndCaller(input []byte) (*provider.ToolCaller, error) {
+	var stop struct {
+		ConversationID string `json:"conversationId"`
+		Root           string `json:"rootConversationId"`
+		Error          string `json:"error"`
+	}
+	if err := json.Unmarshal(input, &stop); err != nil {
+		return nil, fmt.Errorf("read the agy Stop hook input: %w", err)
+	}
+	if stop.ConversationID == "" || stop.Root == "" {
+		return nil, provider.ErrNoToolCaller
+	}
+	if stop.Root != stop.ConversationID || stop.Error != "" {
+		return nil, provider.ErrTurnEndNotChecked
+	}
+	return &provider.ToolCaller{Conversation: stop.ConversationID}, nil
+}
+
 // TurnEndReminder is the Stop hook output that keeps the prompt going with
 // reason injected as a system message. agy blocks only on "continue"; an
 // exit status of 2 does not block it.

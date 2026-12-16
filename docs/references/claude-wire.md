@@ -690,6 +690,12 @@ timeout is in seconds. A Stop group with a matcher was not captured.
   `session_crons`. `stop_hook_active` is true on the run that follows a
   block. `prompt_id` changes with each invocation: a message, or a wake
   after a background task.
+- A subagent's end runs SubagentStop, not Stop. Its input adds
+  `agent_id`, `agent_type` and `agent_transcript_path`; `agent_id` names
+  the subagent or in-process teammate a hook fires in (public hooks
+  reference, code.claude.com/docs/en/hooks; not captured). The check lets
+  an input that is not `Stop`, or names an `agent_id`, end
+  (`claude.TurnEndCaller`).
 - The hook runs 23 to 32 ms after the main agent's `message_delta`
   `end_turn` and before `result`. A block continues the same turn, and
   the hook runs again at its next end with `stop_hook_active` true. One

@@ -154,11 +154,13 @@ func (pt *postsTurn) outputResolved() bool {
 // person stopped the turn, the turn resolved its output, or it was already
 // reminded once.
 //
-// caller is who ran the check, as its input says, for a provider whose
-// input says it (codex.TurnEndCaller, the conversation an agy check is
-// routed by); nil for one whose input names no agent (Claude). A check
-// the main agent did not run (postsCallerLocked) lets the turn end and is
-// not the session's check: it counts nothing.
+// caller is who ran the check, as its input says (codex.TurnEndCaller,
+// agy.TurnEndCaller); nil for a main agent's check whose input names
+// nothing the stream places (claude.TurnEndCaller), and empty for an input
+// that does not say who ran it. A child's check (postsChildLocked) lets
+// the turn end and records nothing. Any other check the main agent cannot
+// be confirmed to have run (postsCallerLocked) lets the turn end and
+// marks the session refused, which the missing-check warning names.
 func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.ToolCaller) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -180,8 +182,11 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.T
 		return false
 	}
 	if caller != nil {
+		if st.postsChildLocked(*caller) {
+			return false
+		}
 		if verdict := st.postsCallerLocked(pt, *caller); verdict != callerMain {
-			log.Printf("triage: the turn-end check of %s/%d was not the main agent's (verdict %d); it lets the turn end", threadID, turn, verdict)
+			log.Printf("triage: the turn-end check of %s/%d could not be confirmed as the main agent's (verdict %d); it lets the turn end", threadID, turn, verdict)
 			st.turnEndRefused = true
 			return false
 		}

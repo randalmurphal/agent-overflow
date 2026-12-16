@@ -39,19 +39,26 @@ func MCPToolCaller(meta json.RawMessage) (provider.ToolCaller, error) {
 }
 
 // TurnEndCaller reads who ran the turn-end check from the Stop hook's input
-// (codex-wire.md, Stop hook): session_id, the thread, and turn_id, the turn
-// that is ending. A child's check names the root thread too, so an input
-// missing either is provider.ErrNoToolCaller.
-func TurnEndCaller(input []byte) (provider.ToolCaller, error) {
+// (codex-wire.md, Stop hook; codex-rs/hooks/src/schema.rs StopCommandInput
+// at rust-v0.178.0): session_id, the thread, and turn_id, the turn that is
+// ending. hook_event_name is "Stop"; a subagent's end is SubagentStop,
+// which names the parent's session_id and the child's own turn_id, and is
+// provider.ErrTurnEndNotChecked, as is any other event. An input missing
+// one of the three is provider.ErrNoToolCaller.
+func TurnEndCaller(input []byte) (*provider.ToolCaller, error) {
 	var stop struct {
+		Event     string `json:"hook_event_name"`
 		SessionID string `json:"session_id"`
 		TurnID    string `json:"turn_id"`
 	}
 	if err := json.Unmarshal(input, &stop); err != nil {
-		return provider.ToolCaller{}, fmt.Errorf("read the Codex Stop hook input: %w", err)
+		return nil, fmt.Errorf("read the Codex Stop hook input: %w", err)
 	}
-	if stop.SessionID == "" || stop.TurnID == "" {
-		return provider.ToolCaller{}, provider.ErrNoToolCaller
+	if stop.Event == "" || stop.SessionID == "" || stop.TurnID == "" {
+		return nil, provider.ErrNoToolCaller
 	}
-	return provider.ToolCaller{Conversation: stop.SessionID, Turn: stop.TurnID}, nil
+	if stop.Event != "Stop" {
+		return nil, provider.ErrTurnEndNotChecked
+	}
+	return &provider.ToolCaller{Conversation: stop.SessionID, Turn: stop.TurnID}, nil
 }
