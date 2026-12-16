@@ -8,6 +8,7 @@
   import RenderBoundary from '../shared/RenderBoundary.svelte';
   import AsyncQuestionCard from './AsyncQuestionCard.svelte';
   import CompactionDivider from './CompactionDivider.svelte';
+  import SessionDivider from './SessionDivider.svelte';
   import CompactionReasoning from './CompactionReasoning.svelte';
   import CommandResultRow from './CommandResultRow.svelte';
   import GeneratedImageMessage from './GeneratedImageMessage.svelte';
@@ -152,6 +153,8 @@
     </div>
   {:else if displayItem.kind === 'compaction'}
     <CompactionDivider {pane} item={displayItem} />
+  {:else if displayItem.kind === 'session'}
+    <SessionDivider {pane} item={displayItem} />
   {:else if isGeneratedImage}
     <GeneratedImageMessage {pane} item={displayItem} />
   {:else if displayItem.kind === 'assistant_text' && Array.isArray(parseJsonObject(displayItem.meta)?.questions)}

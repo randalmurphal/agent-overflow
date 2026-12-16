@@ -156,8 +156,23 @@ type Opening struct {
 }
 
 // Block is the opening block of the session a switch started, which its
-// first message carries ahead of the user's text.
+// first message carries ahead of the user's text: the switch's Record, then
+// where the earlier turns are, which names the thread tools only while the
+// session has them (o.ThreadTools), so a send words it from the thread's
+// settings now.
 func Block(o Opening) string {
+	if o.ThreadTools {
+		return Record(o) + fmt.Sprintf("\n\nEarlier turns are in this thread (id %s, turns 0-%d): read them with thread_show (window around, or all with to_file) or thread_search when you need them.",
+			o.ThreadID, o.LastTurn)
+	}
+	return Record(o) + fmt.Sprintf("\n\nEarlier turns are in this thread (turns 0-%d).", o.LastTurn)
+}
+
+// Record is the part of the block the switch alone decides: both sides and
+// the facts it stored. It reads neither o.ThreadID nor o.ThreadTools, so
+// the same switch words it the same on every read; a session row's divider
+// shows it.
+func Record(o Opening) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "This thread started a new session: %s -> %s. You have not seen the earlier turns; they are background, and the user's message below sets the work.",
 		side(o.From), side(o.To))
@@ -186,12 +201,6 @@ func Block(o Opening) string {
 	if facts.Len() > 0 {
 		b.WriteString("\n\nFacts from Agent Overflow at the switch:")
 		b.WriteString(facts.String())
-	}
-	if o.ThreadTools {
-		fmt.Fprintf(&b, "\n\nEarlier turns are in this thread (id %s, turns 0-%d): read them with thread_show (window around, or all with to_file) or thread_search when you need them.",
-			o.ThreadID, o.LastTurn)
-	} else {
-		fmt.Fprintf(&b, "\n\nEarlier turns are in this thread (turns 0-%d).", o.LastTurn)
 	}
 	return b.String()
 }

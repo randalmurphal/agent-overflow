@@ -274,6 +274,9 @@ export interface ThreadGroup {
  *   itself (`/usage`, `/context`, a skill). Role `system`, written completed
  *   in one shot, never streams, and never model output — it must not render
  *   as an assistant bubble. See `internal/triage/command_result.go`.
+ * - `session` is the row a session switch writes in its boundary turn
+ *   (v194); its meta names the session ended and the one started, and it
+ *   renders as `SessionDivider`. See `docs/specs/thread-sessions.md`.
  */
 export type ItemKind =
   | "user_text"
@@ -288,7 +291,8 @@ export type ItemKind =
   | "notification"
   | "api_retry"
   | "api_error"
-  | "command_result";
+  | "command_result"
+  | "session";
 
 /**
  * One validated file-path reference for the chat surface's auto

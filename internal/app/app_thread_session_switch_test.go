@@ -1437,6 +1437,119 @@ func TestThreadToolsReadASessionRowAsItsSummary(t *testing.T) {
 	}
 }
 
+// A client's read of a session row's payload is the opening block the
+// session's first message carried, never the facts it was built from: in
+// one read, and in a preview and chunks that join to the same text.
+func TestASessionRowsPayloadReadsAsItsOpeningBlock(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	f.send(t, "next")
+	row, found, err := f.app.store.GetThreadItem(f.caller.ID, f.closedSession(t, 0).BoundaryItemID)
+	if err != nil || !found {
+		t.Fatalf("the session row: found=%v err=%v", found, err)
+	}
+	content, err := f.app.GetPayloadData(f.caller.ID, row.PayloadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := f.claudeSent(t)
+	if len(sent) != 2 || !strings.HasPrefix(content.Data, switchBlockOpening) || !strings.Contains(sent[1], content.Data) {
+		t.Fatalf("the session row's payload read %q; want the block the next session was sent in %q", content.Data, sent)
+	}
+	if json.Valid([]byte(content.Data)) {
+		t.Fatalf("the session row's payload read the facts %q", content.Data)
+	}
+	preview, err := f.app.GetPayloadPreview(f.caller.ID, row.PayloadID, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Data) > 16 || preview.IsComplete {
+		t.Fatalf("a preview of 16 bytes read %q, complete=%v; want the block's first 16 bytes", preview.Data, preview.IsComplete)
+	}
+	joined, chunks := readPayloadChunks(t, f.app, f.caller.ID, row.PayloadID, preview, len(content.Data))
+	if joined != content.Data || preview.TotalSize != len(content.Data) || chunks < 2 {
+		t.Fatalf("the preview and %d chunks read %q of %d bytes; want %q in more than one chunk", chunks, joined, preview.TotalSize, content.Data)
+	}
+}
+
+// readPayloadChunks is preview's text followed by the chunks of 64 bytes
+// that complete it, and the number of chunks read. A read that never
+// completes stops once it has read more than size bytes.
+func readPayloadChunks(t *testing.T, a *App, threadID, payloadID string, preview PayloadPreview, size int) (string, int) {
+	t.Helper()
+	joined, chunks := preview.Data, 0
+	for next, complete := preview.NextOffset, preview.IsComplete; !complete && len(joined) <= size; chunks++ {
+		chunk, err := a.GetPayloadChunk(threadID, payloadID, next, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined += chunk.Data
+		next, complete = chunk.NextOffset, chunk.IsComplete
+	}
+	return joined, chunks
+}
+
+// What a session row shows is what the store holds for it: a read before
+// and after the thread tools are turned off returns the same bytes, and a
+// preview read before and its chunks read after join to them.
+func TestASessionRowReadsTheSameBytesWhateverTheToolSetting(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	row, found, err := f.app.store.GetThreadItem(f.caller.ID, f.closedSession(t, 0).BoundaryItemID)
+	if err != nil || !found {
+		t.Fatalf("the session row: found=%v err=%v", found, err)
+	}
+	before, err := f.app.GetPayloadData(f.caller.ID, row.PayloadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := f.app.GetPayloadPreview(f.caller.ID, row.PayloadID, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.settings.Update(map[string]any{"threadToolsEnabled": false}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.app.GetPayloadData(f.caller.ID, row.PayloadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Data != before.Data {
+		t.Fatalf("the session row read %q with the thread tools on and %q with them off; want the same bytes", before.Data, after.Data)
+	}
+	if joined, _ := readPayloadChunks(t, f.app, f.caller.ID, row.PayloadID, preview, len(before.Data)); joined != before.Data {
+		t.Fatalf("a preview before the change and its chunks after it read %q; want %q", joined, before.Data)
+	}
+}
+
+// Each session row reads as the block of its own switch, a row of a
+// session that ran no turn of its own included.
+func TestEachSessionRowReadsAsItsOwnSwitchesBlock(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	f.switchTo(t, string(provider.Codex), "gpt-5.4")
+	boundaries, err := f.app.store.BoundaryTurns(f.caller.ID)
+	if err != nil || len(boundaries) != 2 {
+		t.Fatalf("boundary turns %v, %v; want two", boundaries, err)
+	}
+	for i, want := range []string{"claude claude-opus-4-7 -> claude claude-sonnet-4-6.", "claude claude-sonnet-4-6 -> codex gpt-5.4."} {
+		row, found, err := f.app.store.GetThreadItem(f.caller.ID, f.closedSession(t, boundaries[i]).BoundaryItemID)
+		if err != nil || !found {
+			t.Fatalf("session row %d: found=%v err=%v", i, found, err)
+		}
+		content, err := f.app.GetPayloadData(f.caller.ID, row.PayloadID)
+		if err != nil || !strings.HasPrefix(content.Data, switchBlockOpening+want) {
+			t.Fatalf("session row %d read %q, %v; want the block of its switch, %q", i, content.Data, err, want)
+		}
+	}
+}
+
 // A switch refuses a thread whose sessions it does not own: a workflow
 // thread's, an archived thread's, and an assistant's while assistants are
 // off.

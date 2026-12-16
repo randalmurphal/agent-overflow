@@ -111,7 +111,15 @@ unanswered, and the count of background tasks that ended
 
 The facts are stored in the boundary row's payload (`session_facts`), which
 is read only to build the block: no window, item event or log line carries
-them, and the thread tools read the row as its summary. `Facts.Bound` caps each list at 20 entries, each title, label and task
+them, and the thread tools read the row as its summary. A client's payload
+read of the row serves the switch's record (`sessionswitch.Record`): the
+block without its line on the earlier turns, which a send words from the
+thread tools the session has then. The record is built from the stored row
+alone, so every read of the row returns the same bytes (`payloadSource`).
+The timeline shows the row as a divider (`SessionDivider`): "New session",
+with the models when the model changed on one provider and both are named,
+and the providers with their models when the provider changed; expanded, it
+shows the record. `Facts.Bound` caps each list at 20 entries, each title, label and task
 at 120 bytes, each token and id at 64 bytes, and the workspace's changes at
 4,000 bytes. Encoded, bounded facts stay within 256 KiB
 (`sessionswitch.MaxEncodedBytes`); the worst case encodes to about 208 KB
