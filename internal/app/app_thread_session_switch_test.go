@@ -150,10 +150,23 @@ func (f *switchFixture) awaitTurnEnd(t *testing.T, index int) {
 // thread has nothing running or pending.
 func awaitThreadTurnEnd(t *testing.T, a *App, threadID string, index int) {
 	t.Helper()
+	awaitRoundEnd(t, a, threadID, index)
+	waitfor.Until(t, "the thread to have nothing running or pending", func() bool {
+		return threadToolsLiveState(a.triageRouter().LiveStateSnapshotForThread(threadID)) == threadtools.LiveState{}
+	})
+}
+
+// awaitRoundEnd waits until threadID's turn index has ended as the switch
+// reads it: its row's end is written and the router no longer reports its
+// round, which it clears only after the settle writes, right before it
+// announces the end (triage.Router.endRound). A queued or unconfirmed
+// message may still be pending.
+func awaitRoundEnd(t *testing.T, a *App, threadID string, index int) {
+	t.Helper()
 	waitfor.Until(t, "a turn to end", func() bool {
 		turn, ok, err := a.store.GetTurnByThreadIndex(threadID, index)
 		return err == nil && ok && turn.CompletedAt != nil &&
-			threadToolsLiveState(a.triageRouter().LiveStateSnapshotForThread(threadID)) == threadtools.LiveState{}
+			a.triageRouter().LiveStateSnapshotForThread(threadID).ActiveTurn == nil
 	})
 }
 
@@ -528,10 +541,7 @@ func TestASessionSwitchRefusesBeforeItStopsAnything(t *testing.T) {
 		if _, err := f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "unconfirmed", pageSendOptions(uuid.NewString())); err != nil {
 			t.Fatal(err)
 		}
-		waitfor.Until(t, "the turn to end", func() bool {
-			turn, ok, err := f.app.store.GetTurnByThreadIndex(f.caller.ID, next)
-			return err == nil && ok && turn.CompletedAt != nil
-		})
+		awaitRoundEnd(t, f.app, f.caller.ID, next)
 		f.refused(t, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"}, "a message is on its way to the provider")
 	})
 	t.Run("turn running", func(t *testing.T) {
