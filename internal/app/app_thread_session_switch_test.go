@@ -1751,6 +1751,57 @@ func TestAReconnectThatDoesNothingLeavesTheAttempt(t *testing.T) {
 	})
 }
 
+// A reconnect after a crash that reaches the thread lock after the next
+// session published its resume reference and the person stopped it does
+// nothing: the reference it would resume is the next session's, which
+// nobody asked to restart. Only the death's guard tells it apart; the
+// locked read finds a reference and no live session.
+func TestAStaleReconnectLeavesAStoppedNextSessionStopped(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	id := f.caller.ID
+	crashed, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
+	}
+	parked, proceed := make(chan struct{}), make(chan struct{})
+	var reconnects atomic.Int32
+	f.app.autoReconnectLockForTest = func(threadID string) {
+		if threadID == id && reconnects.Add(1) == 1 {
+			close(parked)
+			<-proceed
+		}
+	}
+	proc, err := os.FindProcess(crashed.ProviderSession().PID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-parked:
+	case <-time.After(time.Minute):
+		t.Fatal("the reconnect after the crash never reached the thread lock")
+	}
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	f.send(t, "on the next session")
+	if thread, err := f.app.store.GetThread(id); err != nil || thread.SessionRef == "" {
+		t.Fatalf("the next session published no resume reference: %+v, %v", thread, err)
+	}
+	stopSessionChecked(t, f.app, id)
+
+	unlock := f.app.threadLocks().Lock(id)
+	close(proceed)
+	waitfor.Until(t, "the stale reconnect to wait on the thread", func() bool { return f.app.threadLocks().Refs(id) == 2 })
+	unlock()
+	waitfor.Until(t, "the stale reconnect to run", func() bool { return f.app.threadLocks().Refs(id) == 0 })
+	if _, live := f.app.sessionManager().get(id); live {
+		t.Fatal("the stale reconnect restarted the next session the person stopped")
+	}
+}
+
 // A queued message that was to join the first turn of a session a switch
 // started, which ended before the steer reached it, opens a fresh turn
 // instead; that turn carries the opening block, on the wire and in the
