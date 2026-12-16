@@ -185,6 +185,57 @@ func TestIneligibleThreadMoveDoesNotCancelRemoteCommandsOrSettleRequests(t *test
 		assertUntouched(t, source, cID, wID, reqTok, rcptTok)
 	})
 
+	// A fork of a bound thread is bound too, so it stays: neither a move nor
+	// a copy records a transfer whose snapshot would look for the fork's
+	// transcript, which lies only in the account's home.
+	t.Run("fork_of_a_bound_thread", func(t *testing.T) {
+		t.Parallel()
+		source := transferTestBackend(t)
+		workspace := testutil.InitGitRepo(t)
+		project, err := source.store.CreateProject(store.Project{ID: uuid.NewString(), Name: "Source", Path: workspace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread := store.Thread{
+			ID: uuid.NewString(), ProjectID: project.ID, Title: "Bound", Provider: "claude",
+			RuntimeMode: string(provider.RuntimeApprovalRequired), WorkspacePath: workspace, CreatedAt: 1, UpdatedAt: 1,
+		}
+		if err := source.store.CreateThread(thread); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := source.store.BindThreadAccount(thread.ProviderRef(), "dedicated"); err != nil {
+			t.Fatal(err)
+		}
+		insertUserItemWithMeta(t, source.store, thread.ID, "user:0", 0, "first", "")
+		live, err := source.store.LiveSession(thread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fork := store.BuildForkedThread(thread)
+		if err := source.threadApplication().CreatePointerFork(fork, live, store.ForkCut{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := source.store.SetThreadForkResume(fork.ID, "dedicated-home-only", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		refused := func(kind string) {
+			t.Helper()
+			operationID := uuid.NewString()
+			if _, err := source.BeginThreadTransfer(context.Background(), fork.ID, operationID, uuid.NewString(), kind, false); !errors.Is(err, store.ErrThreadAccountStaysHere) {
+				t.Fatalf("a %s of a fork of a bound thread = %v, want %v", kind, err, store.ErrThreadAccountStaysHere)
+			}
+			if _, err := source.store.GetThreadTransfer(operationID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("reading the transfer of a refused %s = %v, want none recorded", kind, err)
+			}
+		}
+		// A copy waits for pending work before the store refuses it, so it
+		// goes first, with none.
+		refused("copy")
+		cID, wID, reqTok, rcptTok := seedPendingWork(t, source, fork.ID)
+		refused("move")
+		assertUntouched(t, source, cID, wID, reqTok, rcptTok)
+	})
+
 	t.Run("conflicting_operation_id", func(t *testing.T) {
 		t.Parallel()
 		source := transferTestBackend(t)

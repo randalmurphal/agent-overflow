@@ -110,7 +110,9 @@ type forkCut struct {
 // writer transaction. The fork copies no history: it records its source and
 // cut, and every timeline read resolves the rows before the cut from the
 // source (docs/architecture/sqlite-store.md#pointer-forks). The writes are
-// the thread row, its source's ticket link and closed sessions
+// the thread row with its source's dedicated account (thread_account.go;
+// a fork of a bound source into another provider is refused with
+// ErrThreadAccountBound), its source's ticket link and closed sessions
 // (copyForkSessionsTx), one lineage row per level, the rows the fork must own
 // because they are still running in the source (settled as interrupted)
 // or sit in a cut turn the source is still running, the cut turn's row
@@ -146,7 +148,7 @@ func (s *Store) CreatePointerFork(fork Thread, source LiveSession, cut ForkCut, 
 	if err := recordAgentHelperTx(tx, prepared); err != nil {
 		return fmt.Errorf("store: create fork thread: %w", err)
 	}
-	if err := s.linkPointerForkTx(tx, prepared.ID, source, cut, summarise, now); err != nil {
+	if err := s.linkPointerForkTx(tx, prepared.ID, prepared.Provider, source, cut, summarise, now); err != nil {
 		return err
 	}
 	// A fork starts with its source's ticket link, whatever its cut.
@@ -159,14 +161,14 @@ func (s *Store) CreatePointerFork(fork Thread, source LiveSession, cut ForkCut, 
 	return nil
 }
 
-func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID string, source LiveSession, cut ForkCut, summarise func(string) string, now int64) error {
+func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID, forkProvider string, source LiveSession, cut ForkCut, summarise func(string) string, now int64) error {
 	sourceID := source.threadID
-	var title string
+	var title, sourceProvider, accountID string
 	var depth int
 	if err := tx.QueryRow(
-		`SELECT title, (SELECT COALESCE(MAX(depth), 0) FROM thread_fork_lineage WHERE thread_id = threads.id)
+		`SELECT title, provider, account_id, (SELECT COALESCE(MAX(depth), 0) FROM thread_fork_lineage WHERE thread_id = threads.id)
 		   FROM owned_threads AS threads WHERE id = ?`, sourceID,
-	).Scan(&title, &depth); err != nil {
+	).Scan(&title, &sourceProvider, &accountID, &depth); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("store: read fork source %s: %w", sourceID, err)
 		}
@@ -176,6 +178,17 @@ func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID string, source LiveSession,
 			return accessErr
 		}
 		return fmt.Errorf("store: fork %s: %w", sourceID, ErrForkSourceDeleted)
+	}
+	// A fork runs on its source's account, whose home holds the native
+	// history it continues, whatever its cut.
+	// The account is its provider's, so a fork into another provider is refused.
+	if accountID != "" {
+		if forkProvider != sourceProvider {
+			return fmt.Errorf("store: fork %s of %s into %s: %w", forkID, sourceID, forkProvider, ErrThreadAccountBound)
+		}
+		if _, err := tx.Exec(`UPDATE threads SET account_id = ? WHERE id = ?`, accountID, forkID); err != nil {
+			return fmt.Errorf("store: bind fork %s to the account of %s: %w", forkID, sourceID, err)
+		}
 	}
 	plan, err := resolveForkCutTx(tx, sourceID, cut)
 	if err != nil {
