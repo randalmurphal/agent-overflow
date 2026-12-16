@@ -24,6 +24,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { seededRandom } from '../../test/helpers/seededRandom';
 import { expectCleanTransitions } from '../../test/helpers/transitions';
 import { describeFirstDivergence } from '../../test/helpers/firstDivergence';
+import { emptyDocumentContext, lexCommittedBlock, snapshotRows } from './parser';
 import {
   assertTimingContract,
   type PerfContractContext,
@@ -38,6 +39,7 @@ import {
   parseBlocks,
   parseIncompleteMarkdown,
   updateParseBlockStringMaterialization,
+  type StreamdownToken,
 } from './index';
 
 interface CorpusDoc {
@@ -233,6 +235,33 @@ function* prefixes(text: string, sizes: number[]): Generator<string> {
 const fullReference = (prefix: string, complete: boolean) =>
   lex(complete ? parseIncompleteMarkdown(prefix.trim()) : prefix);
 
+it.each([
+  ['list', '- **original**\n- second\n- [unfinished](https://example', '\n\n- loose item'],
+  ['table', '| Name | Value |\n| --- | --- |\n| **original** | value |\n| second | part', '\n| ^ | next |'],
+])('commits a streamed %s verbatim after the live lexer has moved on', (_, source, delta) => {
+  const cache = createIncrementalLexCache();
+  incrementalLex(source, [], cache, parseIncompleteMarkdown);
+  const live = snapshotRows(cache);
+  expect(live).toBeDefined();
+  incrementalLex('Next paragraph.', [], cache, parseIncompleteMarkdown);
+  for (const block of [source, source + delta, source.replace('original', 'corrected')]) {
+    expect(lexCommittedBlock(block, [], null, live).tokens).toEqual(lex(block));
+  }
+});
+
+it('rechecks earlier rows when a missing reference becomes available', () => {
+  const source = '- See [later]\n- Keep [9]';
+  const cache = createIncrementalLexCache();
+  const before = emptyDocumentContext(null).scope(0);
+  const after = { ...before, links: { later: { href: 'https://example.test/', title: '' } } };
+  const [live] = incrementalLex(source, [], cache, parseIncompleteMarkdown, undefined, before);
+  const { tokens } = lexCommittedBlock(source, [], after, snapshotRows(cache));
+  expect(tokens).toEqual(lex(source, [], after));
+  const [settled] = tokens;
+  if (live.type !== 'list' || settled.type !== 'list') throw new Error('expected a list');
+  expect(settled.tokens[1]).toBe(live.tokens[1]);
+});
+
 describe('incrementalLex completion-mode cache transitions', () => {
   // One cache serves both modes: the live tail lexes through
   // `parseIncompleteMarkdown`, a sealed block lexes raw. `cache.completeKey`
@@ -350,16 +379,80 @@ describe('incrementalLex streamed equivalence', () => {
     expect(reuseChecked).toBeGreaterThan(20);
   });
 
+  it('advances a list without measuring completed items again', () => {
+    const cache = createIncrementalLexCache();
+    let source = '- first\n- second';
+    const [list] = incrementalLex(source, [], cache, parseIncompleteMarkdown);
+    if (list.type !== 'list') throw new Error('expected a list');
+    const first = list.tokens[0];
+    const raw = first.raw;
+    const read = vi.fn(() => raw);
+    Object.defineProperty(first, 'raw', { get: read });
+
+    for (const delta of [' grows', '\n- third\n- fourth', ' grows']) {
+      const append = createProvenAppend(source, delta);
+      source = append.next;
+      incrementalLex(source, [], cache, parseIncompleteMarkdown, append);
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(cache.tokens).toEqual(fullReference(source, true));
+  });
+
+  it.each([
+    ['table with a nonbreaking space after a rowspan', tableOf(3, (i) => i === 2 ? '| ^\u00a0 | next | ok |' : '| base | a | b |')],
+    ['CRLF table', tableOf(4, (i) => `| ${i} | value | ok |`).replaceAll('\n', '\r\n')],
+    ['CRLF list', '- first\r\n- second\r\n- third'],
+    ['open fence with mixed line endings', '~~~ts\nconst a = 1\nconst b = 2\r\nconst c = 3\n~~~'],
+    ['indented code block', '  ```ts\nhello\n  const x = 1;\n  ```'],
+  ])('matches a fresh lex at every character (%s)', (_label, text) => {
+    for (const complete of [true, false]) {
+      let source = '';
+      const cache = createIncrementalLexCache();
+      for (const char of text) {
+        const append = createProvenAppend(source, char);
+        source = append.next;
+        expect(incrementalLex(source, [], cache, complete ? parseIncompleteMarkdown : null, append))
+          .toEqual(fullReference(source, complete));
+      }
+    }
+  });
+
+  it('keeps table appends local while link labels and destinations are incomplete', () => {
+    const cache = createIncrementalLexCache();
+    let source = tableOf(4, (i) => `| Item ${i} | ready | yes |`);
+    incrementalLex(source, [], cache, parseIncompleteMarkdown);
+
+    for (const delta of [
+      '\n| next | [src', '/route.ts', '](./', 'route.ts', ') | yes |',
+      '\n| last | ![scr', 'eenshot](https://example.com/', 'screen.png) | no |',
+    ]) {
+      const append = createProvenAppend(source, delta);
+      source = append.next;
+      const tokens = incrementalLex(source, [], cache, parseIncompleteMarkdown, append);
+      expect(tokens).toEqual(fullReference(source, true));
+      expect(cache.lastPath, delta).toBe('table-append');
+    }
+  });
+
+  const rowsOf = ([table]: StreamdownToken[]) =>
+    table?.type === 'table' ? table.tokens.find(section => section.type === 'tbody')?.tokens ?? null : null;
+
+  it('shares unchanged rows when a CRLF table needs a full parse at commit', () => {
+    const source = tableOf(3, i => `| **Item ${i}** | ready | yes |`).replaceAll('\n', '\r\n');
+    const cache = createIncrementalLexCache();
+    const live = rowsOf(incrementalLex(source, [], cache, parseIncompleteMarkdown));
+    expect(live).toHaveLength(3);
+
+    const final = source.replace('Item 2', 'corrected');
+    const { tokens } = lexCommittedBlock(final, [], null, snapshotRows(cache));
+    expect(tokens).toEqual(lex(final));
+    expect(rowsOf(tokens)?.[0]).toBe(live?.[0]);
+  });
+
   it('reuses sealed table row references across appends', () => {
     const text = tableOf(30, (i) => `| Item ${i} | keeps \`code\` and **bold** | ${i * 3} |`);
     const cache = createIncrementalLexCache();
-    const rowsOf = (tokens: unknown[]): unknown[] | null => {
-      const table = tokens[0] as { type?: string; tokens?: Array<{ type: string; tokens: unknown[] }> };
-      if (table?.type !== 'table') return null;
-      const tbody = table.tokens?.find((section) => section.type === 'tbody');
-      return tbody ? tbody.tokens : null;
-    };
-    let previousRows: unknown[] | null = null;
+    let previousRows: ReturnType<typeof rowsOf> = null;
     let reuseChecked = 0;
     for (const prefix of prefixes(text, [21])) {
       const tokens = incrementalLex(prefix, [], cache, parseIncompleteMarkdown);
@@ -434,6 +527,23 @@ describe('incrementalLex streamed equivalence', () => {
       previous = prefix;
     }
     expect(codeAppends, 'the open-fence append path must engage').toBeGreaterThan(5);
+  });
+
+  it('keeps shell and quoted markers inside an open top-level code block', () => {
+    for (const line of ['$$', '> `', '    `', '> ```']) {
+      const code = `echo ready\n${line}`;
+      const source = '```sh\n' + code;
+      expect(fullReference(source, true)).toMatchObject([{ type: 'code', text: code }]);
+      expect(parseIncompleteMarkdown(source)).toBe(source + '\n```');
+    }
+  });
+
+  it('recognizes a mixed closing run accepted by the block lexer', () => {
+    const cache = createParseBlocksCache();
+    const before = '~~~sh\necho finished';
+    parseBlocks(before, [], cache);
+    const append = createProvenAppend(before, '\n~~~`\nMore text');
+    expect(parseBlocks(append.next, [], cache, append)).toEqual(parseBlocks(append.next, []));
   });
 
   it('falls back when a valid fence closer gains trailing tabs', () => {
@@ -812,22 +922,21 @@ describe('incremental lexing performance contract', () => {
     }
   });
 
-  it('does not slice the whole open-fence body for an ordinary append', () => {
+  it('uses the delta without slicing the growing fence for an ordinary append', () => {
     const cache = createIncrementalLexCache();
     const initial = `\`\`\`ts\n${'const value = 1;\n'.repeat(800)}partial`;
     incrementalLex(initial, [], cache, parseIncompleteMarkdown);
     const delta = ' suffix';
-    const next = initial + delta;
     const append = createProvenAppend(initial, delta);
-    const bodyStart = '```ts\n'.length;
+    const { next } = append;
     const originalSlice = String.prototype.slice;
     const slice = vi.spyOn(String.prototype, 'slice').mockImplementation(function (
       this: string,
       start?: number,
       end?: number,
     ): string {
-      if (String(this) === next && start === bodyStart && end === next.length) {
-        throw new Error('open fence body was sliced from its first line');
+      if (String(this) === next) {
+        throw new Error('slicing even the last word can flatten the entire fence');
       }
       return Reflect.apply(originalSlice, this, [start, end]) as string;
     });
@@ -837,6 +946,7 @@ describe('incremental lexing performance contract', () => {
       slice.mockRestore();
     }
     expect(cache.lastPath).toBe('code-append');
+    expect(cache.lastCodeTextAppend?.delta).toBe(delta);
   });
 
   const parseBlocksAppendContract = async (

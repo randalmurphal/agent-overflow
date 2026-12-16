@@ -53,6 +53,7 @@ import {
   linkTagText,
   MEDIA_CLAIM_ATTR,
   parseBlocks,
+  markdownText,
   parseHtmlRegion,
   sanitizeEmbeddedHtmlToken,
   tableCellRenders,
@@ -140,7 +141,7 @@ export const SHOWS: Record<StreamdownToken['type'], Shows> = {
  * as the reader left them.
  */
 export function markdownFindText(source: string, options: MarkdownFindTextOptions, open?: readonly boolean[]): MarkdownFindText {
-  const shown = new MarkdownFenceUnwrapper().render(source, false);
+  const shown = markdownText(new MarkdownFenceUnwrapper().render(source, false));
   const forge = chatMarkdownForgeOptions(options.forgeSource, options.embeddedHtml);
   const extensions = chatMarkdownExtensions({ forge });
   let all: FindRun[] = [];
@@ -255,15 +256,12 @@ export function markdownFindText(source: string, options: MarkdownFindTextOption
         region(token);
         return;
       case 'codespan':
+      case 'inline-citations':
       case 'escape':
         add(token.text ?? '');
         return;
       case 'footnoteRef':
         if (token.label && token.label !== 'streamdown:footnote') add(token.number !== undefined ? String(token.number) : token.label.replace('^', ''));
-        return;
-      case 'inline-citations':
-        // ChatMarkdown's inlineCitation snippet shows the token's text.
-        add(token.text ?? token.raw ?? '');
         return;
       case 'details': {
         flush();

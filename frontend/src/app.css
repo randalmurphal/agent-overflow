@@ -858,12 +858,12 @@ input[type="search"]::-webkit-search-cancel-button {
    narrowed with `.md-blk`, which avoided universal invalidation but still
    made every last-child change inside a streaming code block invalidate all
    prior `.md-blk` elements. At a 65K-character tail that produced 4,600-
-   element style passes taking ~32ms. Streamdown now marks the actual message
-   edges with `sd-trim-*` classes. Only an edge migration changes either
-   class, while syntax spans and direct text appends schedule nothing. A block
+   element style passes taking ~32ms. Streamdown marks the actual message
+   edges with `data-sd-trim-*` attributes. Only an edge change updates them,
+   while syntax spans and direct text appends schedule nothing. A block
    type missing `.md-blk` keeps its edge margin, matching the old fallback. */
-.markdown-body > :is(.md-committed, .md-volatile) > .sd-trim-first-block { margin-top: 0; }
-.markdown-body > :is(.md-committed, .md-volatile) > .sd-trim-last-block { margin-bottom: 0; }
+.markdown-body > :is(.md-committed, .md-volatile) > [data-sd-trim-first-block] { margin-top: 0; }
+.markdown-body > :is(.md-committed, .md-volatile) > [data-sd-trim-last-block] { margin-bottom: 0; }
 /* A forge body's footnotes section (ChatMarkdown), below a rule in the
    smaller muted type both forges give it. */
 .markdown-body > .md-footnotes {
@@ -873,8 +873,8 @@ input[type="search"]::-webkit-search-cancel-button {
   font-size: 0.875em;
   color: var(--fg-muted);
 }
-.markdown-body > .md-footnotes > .sd-first-block { margin-top: 0; }
-.markdown-body > .md-footnotes > .sd-trim-last-block { margin-bottom: 0; }
+.markdown-body > .md-footnotes > [data-sd-first-block] { margin-top: 0; }
+.markdown-body > .md-footnotes > [data-sd-trim-last-block] { margin-bottom: 0; }
 
 /* Settle-moment scroll-flicker fix (COUPLED to the two edge resets above).
    Each timeline row renders inside [data-row-geometry-content]; the wrapper
@@ -984,7 +984,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .markdown-body
   > .md-committed[data-streamdown-last-block='paragraph']
   + .md-volatile
-  > p.sd-first-block {
+  > p[data-sd-first-block] {
   margin-top: var(--markdown-block-gap);
 }
 .markdown-body ul,
@@ -2017,8 +2017,10 @@ html.light .working-sprite {
 [data-testid='message-timeline-scroll'] :not([data-row-index]),
 [data-testid='message-timeline-scroll'] ::before,
 [data-testid='message-timeline-scroll'] ::after {
-  transition-duration: 0s !important;
-  transition-delay: 0s !important;
+  /* Both initial values are 0s. This lets the engine omit transition
+     data on the many descendants that never specified a transition. */
+  transition-duration: initial !important;
+  transition-delay: initial !important;
 }
 
 /*

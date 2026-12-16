@@ -1,6 +1,6 @@
 import { render, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { createProvenAppend } from '../../markdown';
@@ -110,7 +110,7 @@ async function streamInto(lineCount: number): Promise<StreamWork> {
       let before = snapshot(code);
       const append = createProvenAppend(source, delta);
       source = append.next;
-      await view.rerender({ source, sourceAppend: append, streaming: true, pathRefs: [] });
+      await view.rerender({ source: append, streaming: true, pathRefs: [] });
       flushSync();
       expect(code.textContent).toBe(source.slice('```ts\n'.length));
       work.deltaMutations.push(takeCount());
@@ -158,7 +158,7 @@ describe('streaming code block', () => {
     for (let i = 1; i <= 40; i++) {
       const append = createProvenAppend(source, `\nconst line_${i} = ${i};`);
       source = append.next;
-      await view.rerender({ source, sourceAppend: append, streaming: true, pathRefs: [] });
+      await view.rerender({ source: append, streaming: true, pathRefs: [] });
       await waitFor(() => expect(rpc).toHaveBeenCalledTimes(i + 1));
     }
     const code = codeElement(view.container);
@@ -173,6 +173,26 @@ describe('streaming code block', () => {
     expect(view.container.querySelectorAll('.syntax-keyword')).toHaveLength(41);
     expect(rpc).toHaveBeenCalledTimes(41);
     view.unmount();
+  });
+
+  it('keeps pointer tracking stable across fences separated by prose', async () => {
+    setBindingMock('HighlightCode', async ({ source }: { source: string }) => keywordSpans(source));
+    let source = '~~~ts\nconst first = 1;';
+    const view = render(ChatMarkdown, { props: { source, streaming: true, pathRefs: [] } });
+    const listen = vi.spyOn(document, 'addEventListener');
+    try {
+      source += '\n~~~\n\nNext step.';
+      await view.rerender({ source });
+      await waitFor(() => expect(view.container.querySelector('.md-volatile code')).toBeNull());
+      source += '\n\n~~~ts\nconst second = 2;';
+      await view.rerender({ source });
+      expect(view.container.querySelector('.md-volatile code')?.textContent).toContain('second');
+      expect(view.container.querySelectorAll('pre code')).toHaveLength(2);
+      expect(listen.mock.calls.some(([name]) => name === 'pointerdown')).toBe(false);
+    } finally {
+      listen.mockRestore();
+      view.unmount();
+    }
   });
 
   // The tail keys its blocks by index, so the next fence streams in the host
@@ -200,7 +220,7 @@ describe('streaming code block', () => {
     for (const delta of [' = 1;', '\nlet y = 2;', '\nlet z = 3;']) {
       const append = createProvenAppend(source, delta);
       source = append.next;
-      await view.rerender({ source, sourceAppend: append, streaming: true, pathRefs: [] });
+      await view.rerender({ source: append, streaming: true, pathRefs: [] });
       await answerAll();
     }
     await waitFor(() => {

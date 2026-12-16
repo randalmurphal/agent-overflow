@@ -475,7 +475,7 @@ describe('<ChatMarkdown> code-block spans', () => {
       return found!;
     });
     const icon = button.querySelector<HTMLElement>('[data-static-code-copy-icon]')!;
-    const beforeMaskClass = Array.from(icon.classList).find((cls) => /^ao-mi-\d+$/.test(cls));
+    const beforeMaskClass = Array.from(icon.classList).find((cls) => document.getElementById(cls)?.localName === 'mask');
     expect(beforeMaskClass).toBeDefined();
     expect(icon.getAttribute('style') ?? '').not.toMatch(/mask-image/i);
 
@@ -483,7 +483,7 @@ describe('<ChatMarkdown> code-block spans', () => {
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(SOURCE));
     expect(button.getAttribute('aria-label')).toBe('Copied');
-    const afterMaskClass = Array.from(icon.classList).find((cls) => /^ao-mi-\d+$/.test(cls));
+    const afterMaskClass = Array.from(icon.classList).find((cls) => document.getElementById(cls)?.localName === 'mask');
     expect(afterMaskClass).toBeDefined();
     expect(afterMaskClass).not.toBe(beforeMaskClass);
     expect(icon.classList.contains(beforeMaskClass!)).toBe(false);
@@ -841,8 +841,7 @@ describe('<ChatMarkdown> code-block spans', () => {
       .mockImplementation(splitImplementation as never);
     try {
       await view.rerender({
-        source: append.next,
-        sourceAppend: append,
+        source: append,
         streaming: true,
         pathRefs: [],
       });
@@ -884,8 +883,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     });
     try {
       await view.rerender({
-        source: append.next,
-        sourceAppend: append,
+        source: append,
         streaming: true,
         pathRefs: [],
       });
@@ -1197,7 +1195,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     for (const shown of ['def route():\n    retu', 'def route():\n    return 1']) {
       const previous = '```python\n' + view.container.querySelector('[data-code-source] code')!.textContent;
       const append = createProvenAppend(previous, shown.slice(previous.length - '```python\n'.length));
-      await view.rerender({ source: append.next, sourceAppend: append, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
+      await view.rerender({ source: append, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
       expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe(shown);
       expect(keywordText(view.container)).toEqual(['def', shown.endsWith('1') ? 'return' : 'retu']);
     }
@@ -1273,7 +1271,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     expect(keywordText(view.container)).toEqual(['def', 'pass']);
     const previous = '```python\n' + SOURCE;
     const append = createProvenAppend(previous, '\n    return');
-    await view.rerender({ source: append.next, sourceAppend: append, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
+    await view.rerender({ source: append, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
     await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
     // One that colors every line takes over once the block grows past its
     // requested spans.
@@ -1281,7 +1279,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     rpc.mockClear();
     const grown = createProvenAppend(append.next, '\n    x');
     await pushLive(grown.next.slice('```python\n'.length), [{ r: [3, 1] }, { r: [4, 0, 4, 1] }, { r: [4, 0, 6, 1] }, {}], { seq: 3 });
-    await view.rerender({ source: grown.next, sourceAppend: grown, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
+    await view.rerender({ source: grown, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
     await vi.waitFor(() => expect(keywordText(view.container)).toEqual(['def', 'pass', 'return']));
     await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
@@ -1365,7 +1363,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     });
     await waitFor(() => expect(keywordText(view.container)).toEqual(['def', 'pa']));
     const append = createProvenAppend(initial, 'ss');
-    await view.rerender({ source: append.next, sourceAppend: append, streaming: true, pathRefs: [] });
+    await view.rerender({ source: append, streaming: true, pathRefs: [] });
     await waitFor(() => expect(releaseSecond).toBeTypeOf('function'));
     expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe('def route():\n    pass');
     expect(keywordText(view.container)).toEqual(['def', 'pa']);

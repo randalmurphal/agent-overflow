@@ -93,14 +93,11 @@ describe('forge syntax on the two render paths', () => {
     await settled(staticPath);
     const shown = shape(staticPath);
     expect(shape(componentPath)).toBe(shown);
-    // Every block is fixed static HTML: a component island carries Svelte's
-    // comment anchors inside its block elements. Only the GitLab set claims
-    // every box: here, without a forge scope, `[~]` is otherwise a chat
-    // citation, a component.
-    if (extensions.includes(markedJsonTable)) {
-      for (const block of staticPath.querySelectorAll('[data-streamdown-last-block] > *')) {
-        expect(document.createTreeWalker(block, NodeFilter.SHOW_COMMENT).nextNode(), block.tagName).toBeNull();
-      }
+    // GitHub renders the JSON table source as a code block. Only that
+    // block needs a component. Both forms of [~] stay static.
+    for (const block of staticPath.querySelectorAll('[data-streamdown-last-block] > *')) {
+      if (!extensions.includes(markedJsonTable) && block.hasAttribute('data-streamdown-code')) continue;
+      expect(document.createTreeWalker(block, NodeFilter.SHOW_COMMENT).nextNode(), block.tagName).toBeNull();
     }
     expect(shown).toContain('<del>one</del>');
     expect(shown).toContain('#0969DA<span bg=');

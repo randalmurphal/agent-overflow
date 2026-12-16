@@ -9,14 +9,23 @@ export class ParseBlockSource {
     private text = '';
     private fullSource = '';
     private offset = 0;
+    private contiguous = true;
 
-    reset(text: string): void {
+    get content(): string {
+        return this.fullSource;
+    }
+
+    // A lexer can omit source, e.g. a duplicate link definition. The
+    // content is still current, but its raw offsets cannot seed an append.
+    reset(text: string, rawLength = text.length): void {
+        this.contiguous = rawLength === text.length;
         this.fullSource = text;
         this.text = text;
         this.offset = 0;
     }
 
-    update(fullSource: string, proof?: ProvenAppend): string | null {
+    append(fullSource: string, proof?: ProvenAppend): string | null {
+        if (!this.contiguous) return null;
         const previous = this.fullSource;
         let delta: string | null = null;
         if (previous.length > 0 && fullSource.length > previous.length) {
@@ -26,9 +35,7 @@ export class ParseBlockSource {
                 delta = fullSource.slice(previous.length);
             }
         }
-        if (delta === null) {
-            this.reset(fullSource);
-        } else {
+        if (delta !== null) {
             this.fullSource = fullSource;
             this.text += delta;
         }
@@ -48,7 +55,7 @@ export class ParseBlockSource {
     }
 
     retainFrom(start: number): void {
-        if (start !== this.offset) {
+        if (this.contiguous && start !== this.offset) {
             // Detach the suffix from any historical flat document backing it.
             this.text = materializeString(this.slice(start));
             this.offset = start;

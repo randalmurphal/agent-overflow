@@ -45,10 +45,7 @@
 
 import type { Item, Thread } from '../types/models';
 import type { WorkspaceRef } from '../types/git';
-import type {
-  StreamingAssistantRenderContext,
-  StreamingAssistantRevealSink,
-} from './streamingAssistantReveal';
+import type { ThreadAssistantReveal } from './threadAssistantReveal.svelte';
 import type {
   ApprovalRequest,
   ContextWindow,
@@ -85,7 +82,6 @@ import type {
   RowUiStateRetention,
 } from './threadRowUiState.svelte';
 import type { SettledTurn, TimelineTurnFacet } from './threadTurnProjection';
-import type { ProvenAppend } from '../markdown';
 import type { PresentingRowPromotion, RowPromotionPresenter } from './threadRowPromotions.svelte';
 
 /**
@@ -319,20 +315,8 @@ export interface RevealRead {
   readonly completeRowPromotion: (itemId: string) => void;
   /** Changes after pane-wide reveal disposal so mounted rows re-register. */
   readonly assistantRevealRegistrationGeneration: number;
-  readonly registerAssistantRevealSink: (
-    itemId: string,
-    sink: StreamingAssistantRevealSink,
-  ) => () => void;
-  readonly assistantMarkdownParserSource: (
-    itemId: string,
-    canonicalSource: string,
-    renderContext: StreamingAssistantRenderContext,
-  ) => string;
-  /** Opaque lineage proof for the append that produced this exact parser source. */
-  readonly assistantMarkdownSourceAppend: (
-    itemId: string,
-    parserSource: string,
-  ) => ProvenAppend | undefined;
+  readonly registerAssistantRevealSink: ThreadAssistantReveal['register'];
+  readonly assistantMarkdownParserSource: ThreadAssistantReveal['parserSource'];
   readonly snapSmoothersToReceived: () => void;
   readonly lastLiveContentAt: number;
 }

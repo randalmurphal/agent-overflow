@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   createParseBlocksCache,
   createProvenAppend,
+  markdownAppend,
+  markdownText,
   parseBlocks,
   updateParseBlockStringMaterialization,
   type ParseBlocksCache,
@@ -112,10 +114,12 @@ describe('parseBlocks active-pane workload', () => {
       const delta = text.slice(previousSource.length, offset);
       const append = createProvenAppend(previousSource, delta);
       const source = append.next;
-      const { prefix, tail } = splitter.split(source, append);
+      const split = splitter.split(append);
+      const prefix = markdownText(split.prefix);
+      const tail = markdownText(split.tail);
 
       if (prefix && prefix !== previousPrefix) {
-        parseObserved(prefix, prefixCache, metrics, splitter.prefixAppend);
+        parseObserved(prefix, prefixCache, metrics, markdownAppend(split.prefix));
         updateParseBlockStringMaterialization(prefixCache, true);
       }
       previousPrefix = prefix;
@@ -123,7 +127,7 @@ describe('parseBlocks active-pane workload', () => {
       if (tail || !prefix) {
         tailCache ??= observingCache(metrics);
         if (tail !== previousTail) {
-          parseObserved(tail, tailCache, metrics, splitter.tailAppend);
+          parseObserved(tail, tailCache, metrics, markdownAppend(split.tail));
         }
       } else {
         tailCache = undefined;

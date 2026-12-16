@@ -70,7 +70,9 @@ export const scanFenceBody = (
             continue;
         }
         if (state.phase === 'run') {
-            if (ch === fenceChar) {
+            // Once the opener's run matches, the lexer accepts any
+            // additional fence characters (engine/rules.ts, fences).
+            if (ch === fenceChar || (state.run >= fenceLength && (ch === '`' || ch === '~'))) {
                 state.run++;
                 continue;
             }
@@ -192,46 +194,8 @@ export const tableAppendInfo = (table: BlockToken, source: string): TableAppendI
     const lastRowStart = lastLineStartOf(source);
     if (lastRowStart <= prefixLen)
         return null;
-    return {
-        prefixLen,
-        lastRowStart,
-        prefix: source.slice(0, prefixLen),
-        lastRow: source.slice(lastRowStart)
-    };
+    return { prefixLen, lastRowStart };
 };
-// Footer-marker rows (an alignment-shaped line in the body) re-home the
-// last body row into a tfoot; a `^` closing a cell can be a rowspan
-// indicator, which MUTATES the previous row's cells during the parse.
-// Both break the "sealed rows are settled" premise, so any volatile slice
-// containing either takes the full re-lex. The caret test matches the
-// cell-final shape (caret, optional spaces, then a pipe/newline/end) —
-// mid-cell carets like a footnote ref's `[^t]` stay on the fast path,
-// while superscript closers and code-span carets in that position only
-// cost a needless fallback, never correctness.
-const FOOTER_MARKER_LINE = /^ *\| *:?-+:? *(\| *:?-+:? *)* *\| *$/m;
-const ROWSPAN_CARET = /\^[ \t]*(\||\n|$)/;
-export const tableTailUnsafe = (slice: string): boolean => ROWSPAN_CARET.test(slice) || FOOTER_MARKER_LINE.test(slice);
-// A rowspan mutation is retroactive AND revocable while its row streams:
-// a cell that momentarily ends with `^` (e.g. a half-arrived footnote ref
-// `[^t]`) rowspan-mutates the PREVIOUS row during that tick's full lex,
-// and the next characters un-happen it in a fresh parse — but the
-// mutation is already baked into the cached sealed rows. Sealed rows are
-// therefore only trustworthy when the cached document's tail carries no
-// such trigger; a complete `^` row (newline landed) is permanent and
-// safe. Matches the trailing cell shape: caret, optional spaces, an
-// optional closing pipe, end of document.
-export const hasTrailingRowspanCaret = (source: string): boolean => {
-    let index = source.length - 1;
-    while (index >= 0 && (source.charCodeAt(index) === 32 || source.charCodeAt(index) === 9))
-        index--;
-    if (source.charCodeAt(index) === 124) {
-        index--;
-        while (index >= 0 && (source.charCodeAt(index) === 32 || source.charCodeAt(index) === 9))
-            index--;
-    }
-    return source.charCodeAt(index) === 94;
-};
-
 /**
  * A block token read structurally. marked's `Token` union and this package's
  * extension tokens share no supertype, and this layer only probes for shape —
@@ -278,6 +242,4 @@ export type OpenFence = {
 export type TableAppendInfo = {
 	prefixLen: number;
 	lastRowStart: number;
-	prefix: string;
-	lastRow: string;
 };

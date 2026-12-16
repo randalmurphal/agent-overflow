@@ -29,10 +29,7 @@ import type { TextWindow } from '../utils/liveText';
 import { classifyRevealText, classifyStreamedText } from './threadRevealText';
 import type { RevealBoundary } from '../utils/subagentGrouping';
 import { isSmoothLiveContentKind, isReasoningTailKind } from './threadPaneShared';
-import {
-  type StreamingAssistantRenderContext,
-  type StreamingAssistantRevealSink,
-} from './streamingAssistantReveal';
+import type { ThreadAssistantReveal } from './threadAssistantReveal.svelte';
 import type { ProvenAppend } from '../markdown';
 import { createRevealGate } from './threadRevealGate.svelte';
 import { UNSTAMPED_ITEM_REV } from './threadWindowDigest';
@@ -177,18 +174,9 @@ export interface ThreadStreamingReveal {
   hasStreamGaps(): boolean;
   /** Bumped whenever pane-wide disposal clears every mounted DOM sink. */
   readonly assistantRevealRegistrationGeneration: number;
-  registerAssistantRevealSink(
-    itemId: string,
-    sink: StreamingAssistantRevealSink,
-  ): () => void;
-  assistantParserSource(
-    itemId: string,
-    canonicalSource: string,
-    renderContext: StreamingAssistantRenderContext,
-  ): string;
-  /** Opaque lineage proof for the append that produced this exact source. */
-  assistantSourceAppend(itemId: string, source: string): ProvenAppend | undefined;
-  reconcileItemWrite(previous: Item, next: Item): void;
+  registerAssistantRevealSink: ThreadAssistantReveal['register'];
+  assistantParserSource: ThreadAssistantReveal['parserSource'];
+  reconcileItemWrite: ThreadAssistantReveal['reconcileItemWrite'];
   /**
    * Prepare rows that are about to replace loaded rows. A full-row echo or
    * snapshot may contain more of a streaming item than the readable reveal has
@@ -473,32 +461,6 @@ export function createThreadStreamingReveal(
 
   function isSmoothing(itemId: string): boolean {
     return itemSmoothers.has(itemId);
-  }
-
-  function registerAssistantRevealSink(
-    itemId: string,
-    sink: StreamingAssistantRevealSink,
-  ): () => void {
-    return assistantReveal.register(itemId, sink);
-  }
-
-  function assistantParserSource(
-    itemId: string,
-    canonicalSource: string,
-    renderContext: StreamingAssistantRenderContext,
-  ): string {
-    return assistantReveal.parserSource(itemId, canonicalSource, renderContext);
-  }
-
-  function assistantSourceAppend(
-    itemId: string,
-    source: string,
-  ): ProvenAppend | undefined {
-    return assistantReveal.sourceAppend(itemId, source);
-  }
-
-  function reconcileItemWrite(previous: Item, next: Item): void {
-    assistantReveal.reconcileItemWrite(previous, next);
   }
 
   /**
@@ -800,10 +762,9 @@ export function createThreadStreamingReveal(
     get assistantRevealRegistrationGeneration() {
       return assistantReveal.registrationGeneration;
     },
-    registerAssistantRevealSink,
-    assistantParserSource,
-    assistantSourceAppend,
-    reconcileItemWrite,
+    registerAssistantRevealSink: assistantReveal.register,
+    assistantParserSource: assistantReveal.parserSource,
+    reconcileItemWrite: assistantReveal.reconcileItemWrite,
     withReconciledItems,
     disposeSmootherFor,
     disposeSmoothersForItems,

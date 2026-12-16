@@ -1,5 +1,9 @@
 import { render, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { mount, tick, unmount } from 'svelte';
+import { testStore } from '../../../test/helpers/testStore';
+import { Streamdown } from '../../markdown';
+import { chatMarkdownTheme } from './markdown/streamdownTheme';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import ChatMarkdown from './ChatMarkdown.svelte';
@@ -80,6 +84,35 @@ describe('markdown block rhythm', () => {
     expectUniformRhythm([...root.children]);
   });
 
+  it.each(['compact', 'live', 'static'])('preserves outer margins on a %s theme change without new text', async mode => {
+    const body = markdownBody();
+    const theme = testStore().raw(() => chatMarkdownTheme);
+    const component = mount(Streamdown, {
+      target: body,
+      props: {
+        content: '## Heading\n\n- Item',
+        class: 'md-committed',
+        compactStaticHtml: mode !== 'live',
+        static: mode === 'static',
+        parseIncompleteMarkdown: mode === 'live',
+        trimFirstBlockMargin: true,
+        trimLastBlockMargin: true,
+        get theme() { return theme.current; },
+      },
+    });
+    try {
+      await tick();
+      theme.current = { ...chatMarkdownTheme, h2: { base: 'md-blk changed-heading' } };
+      await tick();
+      const heading = body.querySelector('h2')!;
+      expect(heading).toHaveClass('changed-heading');
+      expect(getComputedStyle(heading).marginTop).toBe('0px');
+      expect(getComputedStyle(body.querySelector('ul')!).marginBottom).toBe('0px');
+    } finally {
+      await unmount(component);
+    }
+  });
+
   it('keeps a nested list tight against its item', async () => {
     const body = markdownBody();
     render(ChatMarkdown, { target: body, props: { source: SOURCE, pathRefs: [] } });
@@ -90,6 +123,86 @@ describe('markdown block rhythm', () => {
     });
     expect(getComputedStyle(nested).marginTop).toBe('4px');
     expect(getComputedStyle(nested).marginBottom).toBe('4px');
+  });
+
+  it('keeps the same list and gap while a possible marker becomes a paragraph', async () => {
+    const body = markdownBody();
+    const source = '- first\n- last';
+    const { rerender } = render(ChatMarkdown, { target: body, props: { source, streaming: true } });
+    const list = body.querySelector('ul')!;
+    const first = list.firstElementChild;
+    for (const text of ['D', 'Done.']) {
+      await rerender({ source: source + '\n\n' + text });
+      expect(body.querySelector('li')).toBe(first);
+      expect(gap(list, body.querySelector('p')!)).toBeCloseTo(BODY_PX, 1);
+    }
+    await rerender({ source: '3. revised\n4. last' });
+    const ordered = body.querySelector('ol')!;
+    expect(ordered.start).toBe(3);
+    expect(ordered).toHaveAttribute('data-sd-trim-first-block');
+    expect(ordered).toHaveAttribute('data-sd-trim-last-block');
+    expect(body.querySelector('ul')).toBeNull();
+  });
+
+  it('keeps the reader on a wide header as the first row and footer arrive', async () => {
+    const body = markdownBody();
+    body.style.width = '180px';
+    const header = '| [docs](https://example.test) | ThisCellIsWiderThanTheWholePane |\n| --- | --- |';
+    const { rerender } = render(ChatMarkdown, { target: body, props: { source: header, streaming: true } });
+    const table = () => body.querySelector<HTMLElement>('[data-streamdown-table]')!;
+    table().querySelector('a')!.focus();
+    table().scrollLeft = 27;
+    expect(table().scrollLeft).toBe(27);
+    const rows = header + '\n| one | ok |\n| two | ok |';
+    const footer = rows + '\n| --- | --- |\n| total | 2 |';
+    for (const source of [rows, footer, footer + '\n\nDone.']) {
+      await rerender({ source });
+      expect(document.activeElement).toBe(table().querySelector('th a'));
+      expect(table().scrollLeft).toBe(27);
+    }
+  });
+
+  it('keeps independent pan positions when a list containing two tables settles', async () => {
+    const body = markdownBody();
+    body.style.width = '180px';
+    const table = '| Name | ThisCellIsWiderThanTheWholePane |\n| --- | --- |\n| one | ok |';
+    const nested = table.replace(/^/gm, '  ');
+    const source = [table, '- Compare', nested, nested].join('\n\n');
+    const { rerender } = render(ChatMarkdown, { target: body, props: { source, streaming: true } });
+    const tables = () => Array.from(body.querySelectorAll<HTMLElement>('[data-streamdown-table]'));
+    expect(body.querySelectorAll('li table')).toHaveLength(2);
+    const offsets = [13, 27, 41];
+    tables().forEach((scroller, i) => { scroller.scrollLeft = offsets[i]; });
+    expect(tables().map(el => el.scrollLeft)).toEqual(offsets);
+    await rerender({ streaming: false });
+    expect(tables().map(el => el.scrollLeft)).toEqual(offsets);
+  });
+
+  it('keeps a panned table when another follows and settling adds a blank line to its source', async () => {
+    const body = markdownBody();
+    body.style.width = '180px';
+    const table = '| Name | Status |\n| --- | --- |\n| one | ThisCellIsWiderThanTheWholePane |\n| two | ok |';
+    const source = '## Preview\n\n' + table;
+    const { rerender } = render(ChatMarkdown, { target: body, props: { source, streaming: true } });
+    await waitFor(() => expect(body.querySelector('h2')).toHaveAttribute('data-sd-trim-first-block'));
+    const scroller = body.querySelector<HTMLElement>('[data-streamdown-table]')!;
+    const first = scroller.querySelector('td')!;
+    const geometry = () => [scroller.offsetHeight, scroller.getBoundingClientRect().top, scroller.scrollLeft];
+    scroller.scrollLeft = 42;
+    expect(scroller.scrollLeft).toBe(42);
+    const before = geometry();
+    // The splitter commits at the first blank line. The settled lexer
+    // includes every following newline in the first table's raw source.
+    const both = source + '\n\n\n' + table;
+    for (const streaming of [true, false]) {
+      await rerender({ source: both, streaming });
+      expect(body.querySelectorAll('table')).toHaveLength(2);
+      expect(body.querySelectorAll('td')).toHaveLength(8);
+      expect(body.querySelector('td')).toBe(first);
+      expect(geometry()).toEqual(before);
+    }
+    await rerender({ source: both.replace('one', 'corrected') });
+    expect(body.querySelector('td')?.textContent).toBe('corrected');
   });
 
   it('leaves the code block interior outside the block gap', async () => {
@@ -125,8 +238,8 @@ describe('markdown block rhythm', () => {
       props: { source: `Intro paragraph.\n\n${tail}`, pathRefs: [], streaming: true },
     });
     const [committed, first] = await waitFor(() => {
-      const last = body.querySelector('.md-committed')?.lastElementChild;
-      const head = body.querySelector('.md-volatile')?.firstElementChild;
+      const last = body.querySelector('.md-committed > p');
+      const head = last?.nextElementSibling ?? body.querySelector('.md-volatile')?.firstElementChild;
       expect(last?.tagName).toBe('P');
       expect(head?.tagName).toBe(tag);
       return [last!, head!];

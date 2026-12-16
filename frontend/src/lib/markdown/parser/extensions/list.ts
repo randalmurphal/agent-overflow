@@ -1,5 +1,6 @@
 import type { Lexer, LexerOptions } from '../engine';
 import type { Extension, GenericToken } from '../index';
+import { bulletPattern, listMarkerMayStart, romanLower, romanUpper } from '../listMarker';
 import { isAlignmentCloserLine, openAlignmentCloser } from './align';
 
 export function letterToInt(letter: string): number {
@@ -24,17 +25,6 @@ export function romanToInt(roman: string): number {
     }
     return total;
 }
-// Regular expression patterns for list detection
-export const romanUpper = '(?:C|XC|L?X{0,3}(?:IX|IV|V?I{0,3}))';
-export const romanLower = '(?:c|xc|l?x{0,3}(?:ix|iv|v?i{0,3}))';
-// Fixed regex pattern - carefully balanced parentheses
-export const bulletPattern = `(?:[*+-]|(?:\\d{1,9}|[a-zA-Z]|${romanUpper}|${romanLower})[.)])`;
-export const rule = `^( {0,3}${bulletPattern})([ \\t][^\\n]*|[ \\t])?(?:\\n|$)`;
-// --- Precompiled regexes ---------------------------------------------------
-// These were previously rebuilt on every tokenizer call and, for the boundary
-// set, on every item iteration. They are stateless (no `g` flag) so they are
-// safe to share. This is the bulk of the per-chunk list cost.
-const RULE_RE = new RegExp(rule);
 const ROMAN_UPPER_RE = new RegExp(`^${romanUpper}[.)]$`);
 const ROMAN_LOWER_RE = new RegExp(`^${romanLower}[.)]$`);
 const LOWER_ALPHA_RE = /^[a-z][.)]$/;
@@ -43,7 +33,7 @@ const UPPER_ALPHA_RE = /^[A-Z][.)]$/;
 // four variants once at module load and index into them.
 function buildBoundaryRegexes(maxIndent: number) {
     return {
-        nextBullet: new RegExp(`^ {0,${maxIndent}}(?:[*+-]|(?:\\d{1,9}|[a-zA-Z]|${romanUpper}|${romanLower})[.)])((?:[ \t][^\\n]*)?(?:\\n|$))`),
+        nextBullet: new RegExp(`^ {0,${maxIndent}}(${bulletPattern})(?=[ \\t\\n]|$)`),
         hr: new RegExp(`^ {0,${maxIndent}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)`),
         fences: new RegExp(`^ {0,${maxIndent}}(?:\`\`\`|~~~)`),
         heading: new RegExp(`^ {0,${maxIndent}}#`),
@@ -152,15 +142,25 @@ function strikeFirstBlock(item: ListItemToken): void {
 // text after it.
 const GFM_TASK = /^\[([ xX])\] +/;
 const INAPPLICABLE_TASK = /^\[([ xX~])\](?: +|(?=\n)|$)/;
+// Only return block whitespace to the outer lexer. trimEnd would return
+// nonbreaking spaces too, creating a paragraph after an unfinished item.
+function trimListSeparator(raw: string): string {
+    let end = raw.length;
+    while (end > 0) {
+        const ch = raw[end - 1];
+        if (ch !== ' ' && ch !== '\t' && ch !== '\n' && ch !== '\r') break;
+        end--;
+    }
+    return raw.slice(0, end);
+}
 function finalizeListSource(list: ListToken): void {
     if (list.tokens.length === 0)
         return;
-    // Trim trailing newline from last item
     const lastItem = list.tokens[list.tokens.length - 1];
-    lastItem.raw = lastItem.raw.trimEnd();
+    lastItem.raw = trimListSeparator(lastItem.raw);
     if (lastItem.text !== undefined)
         lastItem.text = lastItem.text.trimEnd();
-    list.raw = list.raw.trimEnd();
+    list.raw = trimListSeparator(list.raw);
 }
 function finalizeList(list: ListToken, lexer: Lexer): void {
     finalizeListSource(list);
@@ -193,43 +193,6 @@ function firstLineOf(source: string): string {
     const newline = source.indexOf('\n');
     return newline === -1 ? source : source.slice(0, newline);
 }
-function listMarkerMayStart(source: string): boolean {
-    let index = 0;
-    while (index < source.length && index < 4 && source.charCodeAt(index) === 32)
-        index++;
-    if (index > 3 || index >= source.length)
-        return false;
-    const marker = source.charCodeAt(index);
-    if (marker === 42 || marker === 43 || marker === 45) {
-        const next = source.charCodeAt(index + 1);
-        return index + 1 === source.length || next === 9 || next === 10 || next === 32;
-    }
-    let end = index;
-    if (marker >= 48 && marker <= 57) {
-        while (end < source.length && end - index < 10) {
-            const code = source.charCodeAt(end);
-            if (code < 48 || code > 57)
-                break;
-            end++;
-        }
-    }
-    else if ((marker >= 65 && marker <= 90) || (marker >= 97 && marker <= 122)) {
-        while (end < source.length) {
-            const code = source.charCodeAt(end);
-            if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122)))
-                break;
-            end++;
-        }
-    }
-    else {
-        return false;
-    }
-    const punctuation = source.charCodeAt(end);
-    if (punctuation !== 41 && punctuation !== 46)
-        return false;
-    const next = source.charCodeAt(end + 1);
-    return end + 1 === source.length || next === 9 || next === 10 || next === 32;
-}
 // `closer` is the alignment closer line that ends a top-level list
 // (extensions/align.ts), when an alignment is in force. `commonmark` numbers
 // a list as CommonMark does: the first item's number is the list's `start`,
@@ -248,17 +211,14 @@ export function parseListSource(
 ): ListToken | ListBoundaryToken | undefined {
     // A thematic break wins over a list item (`- - -`), also for a list
     // rule that runs ahead of the default `hr` rule.
-    if (!listMarkerMayStart(src) || LIST_BOUNDARY_TABLE[3].hr.test(src))
+    if (!listMarkerMayStart(src)) return undefined;
+    const bullet = LIST_BOUNDARY_TABLE[3].nextBullet.exec(src)?.[1];
+    if (!bullet || LIST_BOUNDARY_TABLE[3].hr.test(src))
         return undefined;
     const originalSource = src;
-    let cap = RULE_RE.exec(src);
-    if (!cap)
-        return undefined;
-    const bullet = cap[1].trim();
     const isOrdered = bullet !== '*' && bullet !== '-' && bullet !== '+';
     let bull: string;
     let type: ListToken['listType'] = null;
-    let expectedValue: number | null = null;
     // Detect list type (Roman, alphabetic, numeric)
     if (isOrdered) {
         if (ROMAN_UPPER_RE.test(bullet)) {
@@ -309,7 +269,8 @@ export function parseListSource(
         let raw = '';
         let itemContents = '';
         let endEarly = false;
-        if (!(cap = itemRegex.exec(src)))
+        const cap = itemRegex.exec(src);
+        if (!cap)
             break;
         raw = cap[0];
         const bullet = cap[1].trim();
@@ -410,33 +371,15 @@ export function parseListSource(
             }
         }
         let value: number | null = null;
-        if (!isOrdered) {
-            // Do nothing for unordered lists
-        }
-        else if (type === 'decimal') {
-            value = parseInt(bullet.slice(0, -1), 10);
-        }
-        else if (type === 'lower-alpha' || type === 'upper-alpha') {
-            value = letterToInt(bullet.slice(0, -1));
-        }
-        else if (type === 'lower-roman' || type === 'upper-roman') {
-            value = romanToInt(bullet.slice(0, -1));
-        }
-        // Handle expectedValue initialization and validation
-        let skipped = false;
-        if (isOrdered) {
-            if (expectedValue === null) {
-                // First item: set expectedValue to this item's value (or 1 if parsing failed)
-                expectedValue = value ?? 1;
-                // Set the start property for ordered lists
-                list.start = expectedValue;
-            }
-            else {
-                // Subsequent items: check if value matches expected
-                skipped = !commonmark && value !== null && value !== expectedValue;
-                // Increment expectedValue for next item
-                expectedValue += 1;
-            }
+        if (isOrdered && (!commonmark || list.start === undefined)) {
+            const marker = bullet.slice(0, -1);
+            if (type === 'decimal')
+                value = parseInt(marker, 10);
+            else if (type === 'lower-alpha' || type === 'upper-alpha')
+                value = letterToInt(marker);
+            else
+                value = romanToInt(marker);
+            list.start ??= value ?? 1;
         }
         const item: ListItemToken = {
             type: 'list_item',
@@ -446,7 +389,6 @@ export function parseListSource(
             loose: false,
             text: itemContents,
             value: commonmark ? null : value,
-            skipped,
             tokens: []
         };
         if (isTask?.[1] === '~')
@@ -459,7 +401,7 @@ export function parseListSource(
             return undefined;
         return {
             type: 'list',
-            raw: originalSource.slice(0, sourceOnlyConsumed).trimEnd(),
+            raw: trimListSeparator(originalSource.slice(0, sourceOnlyConsumed)),
             sealedLen: sourceOnlySealedLen
         };
     }
@@ -548,7 +490,6 @@ export interface ListItemToken {
     loose: boolean;
     text: string;
     value: number | null;
-    skipped: boolean;
     /** A GitLab `[~]` task: unchecked, its first block struck through. */
     inapplicable?: boolean;
     tokens: GenericToken[];

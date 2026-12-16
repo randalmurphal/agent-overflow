@@ -8,13 +8,15 @@ import type { Alignment, DocumentContext, DocumentReading, DocumentScope, Proven
 import type { ColorScheme } from '../parser/extensions/themedImages';
 // The class below assigns these props at runtime (`bind`); the interface types them.
 // eslint-disable-next-line typescript/no-unsafe-declaration-merging
-export interface StreamdownContext extends Omit<StreamdownProps, keyof Snippets | 'class' | 'theme'> {
-    snippets: Snippets;
+export interface StreamdownContext extends Omit<StreamdownContextProps, 'theme'> {
     theme: Theme;
 }
 
 /** The props half of a context construction, sans the snippet keys it folds in. */
-type StreamdownContextProps = Omit<StreamdownProps, keyof Snippets | 'class'> & { snippets: Snippets };
+type StreamdownContextProps = Omit<StreamdownProps, keyof Snippets | 'class'> & {
+    snippets: Snippets;
+    readonly element: HTMLElement | undefined;
+};
 
 export class StreamdownContext {
     footnotes: { refs: Map<string, FootnoteRef>; footnotes: Map<string, Footnote> } = {
@@ -82,7 +84,7 @@ export const useStreamdown = (): StreamdownContext => {
     return context;
 };
 
-import type { AlertToken, MathToken, SubSupToken, TableToken, THead, TBody, TFoot, THeadRow, TRow, TD, TH, Extension, GenericToken, CitationToken, MdxToken } from '../parser/index';
+import type { AlertToken, MathToken, SubSupToken, TableToken, THead, TBody, TFoot, THeadRow, TRow, TD, TH, Extension, GenericToken, MdxToken } from '../parser/index';
 import type { Tokens } from '../parser/engine';
 import type { ListItemToken, ListToken } from '../parser/extensions/list';
 import type { Footnote, FootnoteRef } from '../parser/extensions/footnotes';
@@ -120,7 +122,6 @@ type TokenSnippet = {
     description: DescriptionToken;
     descriptionTerm: DescriptionTermToken;
     descriptionDetail: DescriptionDetailToken;
-    inlineCitation: CitationToken;
     mdx: MdxToken;
     html: Tokens.HTML | Tokens.Tag;
 };
@@ -143,7 +144,6 @@ export type Snippets = {
     ]>;
 };
 export type StreamdownProps = {
-    streamdown?: StreamdownContext;
     static?: boolean;
     /** Install source-preserving runtime diagnostics on rendered roots. */
     diagnostics?: boolean;
@@ -162,16 +162,15 @@ export type StreamdownProps = {
         request(callback: FrameRequestCallback): number;
         cancel(handle: number): void;
     };
-    element?: HTMLElement;
     content: string;
-    /** Opaque proof that content extends the previous value. */
-    contentAppend?: ProvenAppend;
     /** The `[center]`/`[right]` alignment in force before content (parser/extensions/align.ts). */
     alignStart?: Alignment;
     class?: string;
     parseIncompleteMarkdown?: boolean;
     /** Host proof that content is an isolated volatile tail, permitting one render lex. */
     isolatedVolatileTail?: boolean;
+    /** Shared only by a compact prefix and the isolated live tail that follows it. */
+    streamingRows?: import('./streamingRows.svelte').StreamingRows;
     allowedLinkPrefixes?: string[];
     allowedImagePrefixes?: string[];
     /** The reader's color scheme, which a theme-specific image answers

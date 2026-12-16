@@ -1,12 +1,8 @@
 <script lang="ts" module>
   import { CHAT_IMAGE_PREFIXES, CHAT_LINK_PREFIXES } from './markdown/chatLinkPrefixes';
-  import { createParseBlocksCache, type Extension } from '../../markdown';
 
   const ALLOWED_LINK_PREFIXES: string[] = [...CHAT_LINK_PREFIXES];
   const ALLOWED_IMAGE_PREFIXES: string[] = [...CHAT_IMAGE_PREFIXES];
-  // Stable shared identities for settled bodies without document-level facts.
-  const NO_EXTENSIONS: Extension[] = [];
-  const NO_BLOCKS = createParseBlocksCache();
 </script>
 
 <script lang="ts">
@@ -58,18 +54,18 @@
   import { getContext, untrack } from 'svelte';
   import {
     Streamdown,
+    StreamingRows,
     alignmentAtEnd,
-    createDocumentContextCache,
-    documentContextOf,
-    emptyDocumentContext,
-    mayNeedDocumentContext,
-    parseBlocks,
+    CommittedDocument,
+    type CommittedBlocks,
     sanitizeEmbeddedHtmlToken,
     type Alignment,
     type DocumentContext,
     type DocumentForge,
     type DocumentReading,
-    type ProvenAppend,
+    type MarkdownSource,
+    markdownAppend,
+    markdownText,
     type Tokens,
   } from '../../markdown';
   import { chatMarkdownExtensions, chatMarkdownForgeOptions, chatMarkdownTrackerOptions } from './markdown/chatMarkdownOptions';
@@ -108,8 +104,7 @@
   import EmbeddedHtmlHost from './markdown/EmbeddedHtmlHost.svelte';
   import {
     captureStreamingAssistantSelection,
-    restoreStreamingAssistantSelection,
-    type StreamingAssistantSelectionSnapshot,
+    captureStreamingFrame,
   } from './markdown/streamingAssistantSelection';
   import { ensureStaticCodeDelegate } from './markdown/staticCodeBlock';
   import { ensureFragmentLinkDelegate } from './markdown/fragmentLinks';
@@ -124,7 +119,6 @@
 
   let {
     source,
-    sourceAppend,
     streaming = false,
     workspacePath = '',
     imageWorkspacePath,
@@ -136,9 +130,8 @@
     codeClaim = null,
     class: className = '',
   }: {
-    source: string;
-    /** Opaque proof that source extends the previous source. */
-    sourceAppend?: ProvenAppend;
+    /** A complete replacement or a producer-verified append carrying its new text. */
+    source: MarkdownSource;
     streaming?: boolean;
     /** Absolute base directory the path-link pipeline resolves against.
      *  Pass `pane.thread.workspacePath` from per-thread surfaces. It
@@ -373,12 +366,7 @@
   const mermaidConfig = $derived(resolveMermaidThemeConfig(getResolvedTheme()));
 
   const markdownFenceUnwrapper = new MarkdownFenceUnwrapper();
-  const processed = $derived.by(() => {
-    const text = markdownFenceUnwrapper.render(source, streaming, sourceAppend);
-    return { text, append: markdownFenceUnwrapper.outputAppend };
-  });
-  const processedSource = $derived(processed.text);
-  const processedSourceAppend = $derived(processed.append);
+  const processed = $derived(markdownFenceUnwrapper.render(source, streaming));
 
   // Streaming-only block-boundary memoization. Lazily allocated only while
   // streaming so settled messages retain zero splitter / alignment-cache graphs.
@@ -387,90 +375,29 @@
   const splitDerived = $derived.by(() => {
     if (!streaming) {
       boundarySplitter = null;
-      return { prefix: processedSource, tail: '', prefixAppend: undefined, tailAppend: undefined };
+      return { prefix: markdownText(processed), tail: '' };
     }
     boundarySplitter ??= new StreamingBoundarySplitter();
-    const split = boundarySplitter.split(
-      processedSource,
-      processedSourceAppend,
-    );
-    return {
-      ...split,
-      prefixAppend: boundarySplitter.prefixAppend,
-      tailAppend: boundarySplitter.tailAppend,
-    };
+    return boundarySplitter.split(processed);
   });
-  // Isolate prefix and tail signals so tail-only reveal ticks (the 90%+ case)
-  // do not wake prefixState, boundary selection capture, or the committed Streamdown.
-  const committedPrefix = $derived(splitDerived.prefix);
-  const committedPrefixAppend = $derived(splitDerived.prefixAppend);
+  // Keep tail updates out of the prefix parser and committed Streamdown.
+  const committedPrefix = $derived(markdownText(splitDerived.prefix));
   const volatileTail = $derived(splitDerived.tail);
-  const volatileTailAppend = $derived(splitDerived.tailAppend);
 
-  // The volatile tail continues the committed prefix, so it starts under
-  // the `[center]`/`[right]` alignment in force at the prefix's end. The
-  // prefix only grows while streaming; its append proof keeps this fold
-  // proportional to the newly committed bytes.
-  //
-  // The same parse feeds the document context (markdown/parser/
-  // documentContext.ts): what the committed blocks define, for every
-  // block's lex. A definition still in the volatile tail resolves the
-  // committed blocks once it commits; the tail sees the committed ones.
+  // The prefix and its final settled text share one block parse. Alignment
+  // and definitions continue into the volatile tail, which lexes separately.
+  const committed = new CommittedDocument();
+  // The optional proof saves a prefix comparison when text changes.
+  // Expiring it on the next tail update cannot change the parsed blocks.
+  const committedBlocks = $derived(
+    committed.parse(committedPrefix, extensions, untrack(() => markdownAppend(splitDerived.prefix))),
+  );
+  const tailAlignStart = $derived(alignmentAtEnd(committedBlocks.cache));
   const documentForge = $derived<DocumentForge>(forgeForge === 'github' || forgeForge === 'gitlab' ? forgeForge : null);
-  let prefixAlignmentCache: ReturnType<typeof createParseBlocksCache> | null = null;
-  let prefixDocumentCache: ReturnType<typeof createDocumentContextCache> | null = null;
-  const prefixState = $derived.by((): { align: Alignment; document: DocumentContext | null } => {
-    if (!streaming) {
-      prefixAlignmentCache = null;
-      prefixDocumentCache = null;
-      return { align: null, document: null };
-    }
-    prefixAlignmentCache ??= createParseBlocksCache();
-    prefixDocumentCache ??= createDocumentContextCache();
-    parseBlocks(committedPrefix, extensions, prefixAlignmentCache, committedPrefixAppend);
-    return {
-      align: alignmentAtEnd(prefixAlignmentCache),
-      document: documentContextOf(prefixAlignmentCache, extensions ?? NO_EXTENSIONS, prefixDocumentCache, documentForge, forgeFacts),
-    };
-  });
-  const tailAlignStart = $derived(prefixState.align);
+  const documentContext = $derived(committed.context(committedBlocks, streaming, documentForge, forgeFacts));
 
-  // A settled body's context covers it whole. A body that cannot hold a
-  // definition, footnote, heading link or contents marker skips the parse;
-  // a forge body still gets its forge's empty context, which makes its
-  // `#name` links jump within it (markdown/fragmentLinks.ts).
-  let settledBlocksCache: ReturnType<typeof createParseBlocksCache> | null = null;
-  let settledDocumentCache: ReturnType<typeof createDocumentContextCache> | null = null;
-  // The parse apart from the fold, so new facts fold nothing and parse
-  // nothing: only the context's scopes are handed out again.
-  const settledBlocks = $derived.by((): { blocks: ReturnType<typeof createParseBlocksCache> } | null => {
-    if (streaming) return null;
-    const source = processedSource;
-    const needed = mayNeedDocumentContext(source, documentForge);
-    if (needed) {
-      settledBlocksCache ??= createParseBlocksCache();
-      parseBlocks(source, extensions, settledBlocksCache);
-    }
-    return { blocks: needed ? settledBlocksCache! : NO_BLOCKS };
-  });
-  const settledDocument = $derived.by((): DocumentContext | null => {
-    const parsed = settledBlocks;
-    if (!parsed) return null;
-    if (parsed.blocks === NO_BLOCKS && !forgeFacts) {
-      return emptyDocumentContext(documentForge);
-    }
-    settledDocumentCache ??= createDocumentContextCache();
-    return documentContextOf(parsed.blocks, extensions ?? NO_EXTENSIONS, settledDocumentCache, documentForge, forgeFacts);
-  });
-  const documentContext = $derived(streaming ? prefixState.document : settledDocument);
-
-  // A stable block migrates from the volatile Streamdown to the committed
-  // owner. Both render identical DOM, but they cannot share node identity.
-  // Capture against the stable message root before Svelte replaces that
-  // subtree and restore after the flush, so a reader selecting the completed
-  // block does not lose the range when the next block starts.
-  // Not reactive: the effect below reads it at the boundary, and must not
-  // re-run because the root mounted.
+  // The message root survives both a leaf replacement and a block commit.
+  // Mounting the root itself must not trigger a selection capture.
   let markdownRoot: HTMLElement | undefined;
   function holdMarkdownRoot(node: HTMLElement): () => void {
     markdownRoot = node;
@@ -479,26 +406,36 @@
     };
   }
   let renderedPrefix = '';
-  let boundarySelectionGeneration = 0;
-  $effect.pre(() => {
-    const prefix = committedPrefix;
-    if (prefix === renderedPrefix) return;
-    const generation = ++boundarySelectionGeneration;
-    const selection: StreamingAssistantSelectionSnapshot | null = markdownRoot
-      ? captureStreamingAssistantSelection(markdownRoot)
-      : null;
-    renderedPrefix = prefix;
-    if (!selection) return;
-    // The first microtask follows Svelte's scheduled flush. The second follows
-    // every descendant render effect in that flush, matching the direct-tail
-    // reset path that uses the same selection primitive.
+  let pending: { restoreFrame: (() => void) | null } | undefined;
+  function preserveInteraction(change: 'tail' | 'frame' = 'frame') {
+    const root = markdownRoot;
+    if (!root) return;
+    // A frame change can follow a text change in the same flush. Keep
+    // the first selection, before any part of the old row disappeared.
+    if (pending) {
+      if (change === 'frame') pending.restoreFrame ??= captureStreamingFrame(root);
+      return;
+    }
+    const restoreSelection = captureStreamingAssistantSelection(root, change);
+    const restoreFrame = change === 'frame' ? captureStreamingFrame(root) : null;
+    if (!restoreSelection && !restoreFrame) return;
+    const snapshot = { restoreFrame };
+    pending = snapshot;
+    // Wait for both the row flush and the effects that place its children.
     queueMicrotask(() => queueMicrotask(() => {
-      if (
-        generation === boundarySelectionGeneration &&
-        selection.root.isConnected &&
-        selection.root === markdownRoot
-      ) restoreStreamingAssistantSelection(selection);
+      pending = undefined;
+      if (root.isConnected && root === markdownRoot) {
+        snapshot.restoreFrame?.();
+        restoreSelection?.();
+      }
     }));
+  }
+  $effect.pre(() => {
+    // Even a change confined to the tail can replace the last text node.
+    const prefix = markdownText(splitDerived.prefix);
+    const changed = prefix !== renderedPrefix;
+    renderedPrefix = prefix;
+    if (changed || streaming) preserveInteraction(changed ? 'frame' : 'tail');
   });
 
   // Publish the source this surface renders, so a footnote chip's popup can
@@ -510,27 +447,17 @@
   // not make the root element a reactive dependency of anything: the
   // selection-preserving `$effect.pre` above reads `markdownRoot` and
   // re-running it on bind would be a live hazard. The reader closes over
-  // `processedSource` lazily, so a streaming delta re-registers nothing.
+  // `processed` lazily, so a streaming delta re-registers nothing.
   const publishFootnoteSource = (node: HTMLElement) =>
-    registerFootnoteSource(node, () => processedSource);
+    registerFootnoteSource(node, () => markdownText(processed));
 
-  // "Streaming enabled" (Settings → Performance) governs whether the
-  // in-progress markdown block is shown while a turn streams. When it is
-  // off, the volatile tail is withheld: the row reveals one committed
-  // block at a time, each appearing only once it stabilises at a markdown
-  // boundary — the user opted out of word-by-word streaming. This is
-  // orthogonal to low-power mode, which only strips the reveal ANIMATION
-  // (see threadStreamingReveal.svelte.ts's revealImmediately) while still
-  // showing the live tail. Gated behind `streaming` so settled rows and
-  // non-streaming surfaces short-circuit before reading the setting — no
-  // reactive dependency, always rendered in full. On completion
-  // `streaming` flips false and the whole message renders as committed.
-  const hideVolatileTail = $derived(
-    streaming && !getSettings().streamingEnabled,
-  );
-  const showVolatileTail = $derived(
-    !hideVolatileTail && (volatileTail.length > 0 || committedPrefix.length === 0),
-  );
+  // With streaming disabled only committed blocks appear. Low-power mode
+  // still renders the live block, just without the animated reveal.
+  // Keep its container mounted across empty separators. Replacing this
+  // sibling makes WebKit lay out even a large preceding table again.
+  const liveTail = $derived(streaming && getSettings().streamingEnabled);
+  const hasVisibleTail = $derived(liveTail && markdownText(volatileTail).length > 0);
+  const streamingRows = $derived(liveTail ? new StreamingRows(preserveInteraction) : undefined);
   // A forge lists its footnotes after the body.
   const footnoteSection = $derived(documentContext?.footnoteSection ?? null);
 </script>
@@ -580,19 +507,20 @@
 {/snippet}
 
 {#snippet streamdownInstance(
-  content: string,
+  content: MarkdownSource,
   parseIncompleteMarkdown: boolean,
   wrapperClass: string,
-  contentAppend?: ProvenAppend,
   trimFirstBlockMargin = false,
   trimLastBlockMargin = false,
   alignStart: Alignment = null,
   document: DocumentContext | null = null,
+  rows?: StreamingRows,
+  parsed?: CommittedBlocks,
 )}
   <Streamdown
     class={wrapperClass}
     {content}
-    {contentAppend}
+    {parsed}
     {alignStart}
     {document}
     {parseIncompleteMarkdown}
@@ -606,6 +534,7 @@
     renderHtml={embeddedHtml ? renderEmbeddedHtml : false}
     html={embeddedHtml ? embeddedHtmlFragment : undefined}
     compactStaticHtml={true}
+    streamingRows={rows}
     {trimFirstBlockMargin}
     {trimLastBlockMargin}
     {staticRenderers}
@@ -614,9 +543,6 @@
     onsettled={handleSettled}
     components={streamdownComponents(parseIncompleteMarkdown)}
   >
-    {#snippet inlineCitation({ token })}
-      {token.text ?? token.raw}
-    {/snippet}
     {#snippet image({ token, src })}
       <StreamdownImageHost {token} {src} {threadId} backend={threadMachine(threadId, null)} />
     {/snippet}
@@ -629,35 +555,35 @@
   {@attach publishFootnoteSource}
   class={['markdown-body', className]}
 >
-  {#if committedPrefix}
+  {#if committedPrefix || streamingRows?.current}
     {@render streamdownInstance(
       committedPrefix,
       false,
       'md-committed',
-      committedPrefixAppend,
       true,
-      !showVolatileTail && !footnoteSection,
+      (!hasVisibleTail || !!streamingRows?.current?.last) && !footnoteSection,
       null,
       documentContext,
+      streamingRows,
+      committedBlocks,
     )}
   {/if}
-  {#if showVolatileTail}
+  {#if liveTail || (!streaming && !committedPrefix)}
     {@render streamdownInstance(
       volatileTail,
       streaming,
       'md-volatile',
-      volatileTailAppend,
-      !committedPrefix,
+      !committedPrefix && !streamingRows?.current,
       !footnoteSection,
       tailAlignStart,
       documentContext?.after ?? null,
+      streamingRows,
     )}
   {/if}{#if footnoteSection}
     {@render streamdownInstance(
       footnoteSection,
       false,
       'md-footnotes',
-      undefined,
       false,
       true,
       null,

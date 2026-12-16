@@ -11,13 +11,13 @@ import { Lexer } from './engine';
 import { getLexOptions, lexCapture } from './lexer';
 import { installDocumentScope } from './documentScope';
 import type { Extension } from './lexer';
-import { lastLineStartOf, sealedLengthOf, tableTailUnsafe } from './geometry';
-import type { TableAppendInfo } from './geometry';
-import type { IncrementalLexCache } from './incrementalLex.cache';
+import { lastLineStartOf, sealedLengthOf, tableAppendInfo } from './geometry';
+import { parseIncompleteMarkdown } from './incompleteMarkdown';
+import type { IncrementalLexCache, ListTail, TableTail } from './incrementalLex.cache';
 import { tokenizeListItemContent } from './extensions/list';
 import type { ListItemToken, ListToken } from './extensions/list';
-import { tokenizeTableTail } from './extensions/table';
-import type { TableToken } from './extensions/table';
+import { maySpanPreviousRow, tokenizeTableTail } from './extensions/table';
+import type { TableToken } from './engine/table';
 // Marked recreates every token object on a fallback lex. Svelte then treats
 // those fresh objects as changed each-items and re-runs the nested branch tree,
 // even when all but the trailing inline token are byte-identical. Reuse only
@@ -42,29 +42,43 @@ const sameTokenFields = (previous: TokenRecord, next: TokenRecord): boolean => {
     }
     return previousCount === nextCount && previous.tokens === next.tokens;
 };
+const reuseToken = <T extends ReusableToken>(prior: T, next: T): T => {
+    if (prior.type !== next.type)
+        return next;
+    if (isReusableTokenArray(prior.tokens) && isReusableTokenArray(next.tokens))
+        next.tokens = reuseUnchangedTokens(prior.tokens, next.tokens);
+    return sameTokenFields(prior as TokenRecord, next as TokenRecord) ? prior : next;
+};
+
 export const reuseUnchangedTokens = <T extends ReusableToken>(previous: T[], next: T[]): T[] => {
     let allReused = previous.length === next.length;
     for (let index = 0; index < next.length; index++) {
-        const priorToken = previous[index];
-        const nextToken = next[index];
-        if (!priorToken || !nextToken || priorToken.type !== nextToken.type) {
+        const prior = previous[index];
+        if (!prior || !next[index]) {
             allReused = false;
             continue;
         }
-        const priorChildren = priorToken.tokens;
-        const nextChildren = nextToken.tokens;
-        if (isReusableTokenArray(priorChildren) && isReusableTokenArray(nextChildren)) {
-            nextToken.tokens = reuseUnchangedTokens(priorChildren, nextChildren);
-        }
-        if (sameTokenFields(priorToken as TokenRecord, nextToken as TokenRecord)) {
-            next[index] = priorToken;
-        }
-        else {
+        next[index] = reuseToken(prior, next[index]);
+        if (next[index] !== prior)
             allReused = false;
-        }
     }
     return allReused ? previous : next;
 };
+
+// Both appends replace one open item with one or more new items. Compare
+// just that item and copy the sealed references at most once.
+const replaceTail = <T extends ReusableToken>(previous: T[], next: T[]): T[] => {
+    const index = previous.length - 1;
+    const first = reuseToken(previous[index], next[0]);
+    if (next.length === 1 && first === previous[index])
+        return previous;
+    const result = previous.slice();
+    result[index] = first;
+    for (let i = 1; i < next.length; i++)
+        result.push(next[i]);
+    return result;
+};
+
 // Does this slice DECLARE any definitions — reference links or footnotes?
 // Link defs: block-only pass (they register during block tokenization),
 // gated behind a cheap substring probe so def-free tails — nearly all of
@@ -94,7 +108,7 @@ const declaresDefs = (src: string, extensions: Extension[]): boolean => {
 // content goes through markedList's tokenizeListItemContent, the same
 // chokepoint finalizeList uses, so the marker-line indented-code rewrite
 // cannot depend on which path re-tokenized the item.
-const loosenTailItems = (items: ListItemToken[], extensions: Extension[], cache: IncrementalLexCache): void => {
+const loosenTailItems = (items: ListItemToken[], extensions: Extension[], cache: RowContext): void => {
     const lexer = new Lexer(getLexOptions(extensions));
     installDocumentScope(lexer, cache.scope);
     if (cache.links)
@@ -115,48 +129,58 @@ const loosenTailItems = (items: ListItemToken[], extensions: Extension[], cache:
     addReads(cache, lexer.documentReads);
 };
 // The keys a tail lex read join the block's, which its cached tokens now hold.
-const addReads = (cache: IncrementalLexCache, reads: Set<string> | null): void => {
+const addReads = (cache: RowContext, reads: Set<string> | null): void => {
     if (!reads || !cache.reads)
         return;
     for (const key of reads)
         cache.reads.add(key);
 };
-export type ListAppendInfo = NonNullable<IncrementalLexCache['listAppend']>;
 
-export const mergeTrailingList = (
-    cachedList: ListToken,
+// Measure only the new items, once, when they leave the open tail. A
+// completion that changed a sealed line invalidates its source offsets.
+export const listTail = (
+    token: ListToken,
+    source: string,
+    completed: string,
+    prefix = ''
+): ListTail | null => {
+    const advance = sealedLengthOf(token);
+    if ((advance === 0 && !prefix) || advance >= source.length)
+        return null;
+    if (advance && completed !== source && !completed.startsWith(source.slice(0, advance)))
+        return null;
+    return {
+        kind: 'list',
+        token,
+        sealedPrefix: advance ? prefix + source.slice(0, advance) : prefix,
+        tailSrc: source.slice(advance)
+    };
+};
+
+type RowContext = Pick<IncrementalLexCache, 'scope' | 'reads' | 'links' | 'footnotes'>;
+
+export function mergeRows(
+    tail: ListTail | TableTail,
     base: string,
+    delta: string,
+    extensions: Extension[],
+    complete: ((markdown: string) => string) | null,
+    context: RowContext
+): ListTail | TableTail | null {
+    return tail.kind === 'table'
+        ? mergeTrailingTable(tail, base, delta, extensions, complete, context)
+        : mergeTrailingList(tail, delta, extensions, complete, context);
+}
+
+const mergeTrailingList = (
+    append: ListTail,
     appendDelta: string,
     extensions: Extension[],
     complete: ((markdown: string) => string) | null,
-    listAppend: ListAppendInfo | null,
-    cache: IncrementalLexCache
-): { token: ListToken; appendInfo: ListAppendInfo } | null => {
-    const sealedLen = sealedLengthOf(cachedList);
-    if (sealedLen <= 0 || sealedLen >= base.length)
-        return null;
-    let sealedPrefix: string;
-    let tailSrc: string;
-    if (
-        listAppend !== null &&
-        listAppend.sealedLen <= sealedLen &&
-        listAppend.sealedLen + listAppend.tailSrc.length === base.length - appendDelta.length
-    ) {
-        const advance = sealedLen - listAppend.sealedLen;
-        if (advance === 0) {
-            sealedPrefix = listAppend.sealedPrefix;
-            tailSrc = listAppend.tailSrc + appendDelta;
-        } else if (advance <= listAppend.tailSrc.length) {
-            sealedPrefix = listAppend.sealedPrefix + listAppend.tailSrc.slice(0, advance);
-            tailSrc = listAppend.tailSrc.slice(advance) + appendDelta;
-        } else {
-            sealedPrefix = base.slice(0, sealedLen);
-            tailSrc = base.slice(sealedLen);
-        }
-    } else {
-        sealedPrefix = base.slice(0, sealedLen);
-        tailSrc = base.slice(sealedLen);
-    }
+    cache: RowContext
+): ListTail | null => {
+    const { token: cachedList, sealedPrefix } = append;
+    const tailSrc = append.tailSrc + appendDelta;
     const completedTail = complete ? complete(tailSrc) : tailSrc;
     if (declaresDefs(completedTail, extensions))
         return null;
@@ -181,31 +205,35 @@ export const mergeTrailingList = (
     // through these maps). No links carry: the tail declared none.
     if (result.footnotes)
         cache.footnotes = result.footnotes;
-    const sealed = cachedList.tokens.slice(0, -1);
-    const priorTail = cachedList.tokens[cachedList.tokens.length - 1];
-    if (priorTail && tail.tokens.length > 0)
-        tail.tokens = reuseUnchangedTokens([priorTail], tail.tokens);
-    const merged = {
+    const next = listTail(tail, tailSrc, completedTail, sealedPrefix);
+    if (!next)
+        return null;
+    next.token = {
         ...cachedList,
         raw: sealedPrefix + tail.raw,
-        loose: cachedList.loose,
-        tokens: sealed.concat(tail.tokens)
+        tokens: replaceTail(cachedList.tokens, tail.tokens)
     };
-    if (merged.ordered) {
-        // markedList's expectedValue chain compares item k (k >= 1) against
-        // start + k - 1. The standalone tail lex numbered its items from its
-        // own first item; restamp the spliced ones against the merged chain.
-        const start = merged.start ?? 1;
-        for (let k = sealed.length; k < merged.tokens.length; k++) {
-            const item = merged.tokens[k];
-            item.skipped = k > 0 && item.value !== null && item.value !== start + k - 1;
-        }
-    }
+    return next;
+};
+
+export const beginTableAppend = (table: TableToken, source: string): TableTail | null => {
+    const info = tableAppendInfo(table, source);
+    if (!info)
+        return null;
+    // A provisional rowspan can disappear on the next character. Its
+    // mutation of a previous row would already be in the cached tokens.
+    const lastRow = source.slice(info.lastRowStart);
+    if (maySpanPreviousRow(lastRow))
+        return null;
     return {
-        token: merged,
-        appendInfo: { sealedLen, sealedPrefix, tailSrc }
+        kind: 'table',
+        token: table,
+        header: source.slice(0, info.prefixLen),
+        sealedPrefix: source.slice(0, info.lastRowStart),
+        lastRow
     };
 };
+
 // The table analog: sealed rows are every body row before the last SOURCE
 // LINE of the cached document. Without rowspan a row's parse depends only
 // on the header (alignment, column count) — the mini-document replays the
@@ -215,29 +243,31 @@ export const mergeTrailingList = (
 // def machinery here; footnote refs in cells resolve through the shared
 // maps exactly as sealed-row reuse requires (a late definition mutates
 // the sealed ref token in place).
-export const mergeTrailingTable = (
-    cachedTable: TableToken,
+const mergeTrailingTable = (
+    append: TableTail,
     base: string,
     appendDelta: string,
     extensions: Extension[],
     complete: ((markdown: string) => string) | null,
-    tableTailUnstable: boolean,
-    appendInfo: TableAppendInfo | null,
-    cache: IncrementalLexCache
-): { token: TableToken; appendInfo: TableAppendInfo } | null => {
-    if (tableTailUnstable || !appendInfo)
-        return null;
-    if (appendInfo.lastRowStart >= base.length)
-        return null;
-    // Rowspan (`^` mutates the PREVIOUS row's cells) and footer markers
-    // (re-home the last row into a tfoot) break sealed-row immutability.
-    const volatileSrc = appendInfo.lastRow + appendDelta;
-    if (tableTailUnsafe(volatileSrc))
-        return null;
-    const miniSrc = appendInfo.prefix + volatileSrc;
+    cache: RowContext
+): TableTail | null => {
+    const cachedTable = append.token;
+    const volatileSrc = append.lastRow + appendDelta;
+    const miniSrc = append.header + volatileSrc;
     const completedMini = complete ? complete(miniSrc) : miniSrc;
-    if (completedMini !== miniSrc)
-        return null;
+    const advance = lastLineStartOf(volatileSrc);
+    let raw = base;
+    if (completedMini !== miniSrc) {
+        // A partial link can change the rendered row on every tick. Only
+        // accept a completion confined to that row. The next tick must
+        // extend the original source, without any synthetic closing text.
+        const start = append.header.length + advance;
+        if (complete !== parseIncompleteMarkdown || completedMini.length <= start ||
+            completedMini.lastIndexOf('\n') !== start - 1 ||
+            !completedMini.startsWith(miniSrc.slice(0, start)))
+            return null;
+        raw = append.sealedPrefix + completedMini.slice(append.header.length);
+    }
     const cachedHead = Array.isArray(cachedTable.tokens) ? cachedTable.tokens[0] : null;
     const cachedBody = Array.isArray(cachedTable.tokens) ? cachedTable.tokens[1] : null;
     if (cachedHead?.type !== 'thead' ||
@@ -256,27 +286,19 @@ export const mergeTrailingTable = (
         if (mini.align[index] !== cachedTable.align[index])
             return null;
     }
-    const sealed = cachedBody.tokens.slice(0, -1);
-    const priorTail = cachedBody.tokens[cachedBody.tokens.length - 1];
-    const volatileRows = priorTail && mini.rows.length > 0
-        ? reuseUnchangedTokens([priorTail], mini.rows)
-        : mini.rows;
-    const lastRow = volatileSrc.slice(lastLineStartOf(volatileSrc));
+    const rows = replaceTail(cachedBody.tokens, mini.rows);
     return {
+        kind: 'table',
         token: {
             ...cachedTable,
-            raw: base,
-            tokens: [
-                cachedHead,
-                { ...cachedBody, tokens: sealed.concat(volatileRows) }
-            ]
+            raw,
+            tokens: rows === cachedBody.tokens
+                ? cachedTable.tokens
+                : [cachedHead, { ...cachedBody, tokens: rows }]
         },
-        appendInfo: {
-            prefixLen: appendInfo.prefixLen,
-            lastRowStart: base.length - lastRow.length,
-            prefix: appendInfo.prefix,
-            lastRow
-        }
+        header: append.header,
+        sealedPrefix: advance ? append.sealedPrefix + volatileSrc.slice(0, advance) : append.sealedPrefix,
+        lastRow: volatileSrc.slice(advance)
     };
 };
 

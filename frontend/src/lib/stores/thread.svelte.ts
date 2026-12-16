@@ -64,7 +64,6 @@ import { createThreadRowUiState, type RowUiStateRetention } from './threadRowUiS
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import { flushedUserItemIdsInTimeline } from './threadFlushRowReveal';
 import { confirmFlushedByUserItemId, getFlushedForThread, releaseFlushedLeftByPane } from './sendQueue.svelte';
-import type { StreamingAssistantRenderContext } from './streamingAssistantReveal';
 import type { TextWindow } from '../utils/liveText';
 import { createThreadTimelineWindow } from './threadTimelineWindow.svelte';
 import { createThreadLiveStateHydration } from './threadLiveStateHydration';
@@ -1354,16 +1353,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       return streamingReveal.assistantRevealRegistrationGeneration;
     },
     registerAssistantRevealSink: streamingReveal.registerAssistantRevealSink,
-    assistantMarkdownParserSource(
-      itemId: string,
-      canonicalSource: string,
-      renderContext: StreamingAssistantRenderContext,
-    ): string {
-      return streamingReveal.assistantParserSource(itemId, canonicalSource, renderContext);
-    },
-    assistantMarkdownSourceAppend(itemId: string, parserSource: string) {
-      return streamingReveal.assistantSourceAppend(itemId, parserSource);
-    },
+    assistantMarkdownParserSource: streamingReveal.assistantParserSource,
 
     /**
      * Held rows a mounted timeline is presenting: a reasoning row the

@@ -17,11 +17,11 @@
 import { BoundaryDetector } from './BoundaryDetector';
 import { createInitialContext } from './detector';
 
-export interface BoundarySplit {
+export interface BoundarySplit<T = string> {
   /** Committed prefix — everything before the last stable boundary. */
-  prefix: string;
+  prefix: T;
   /** Volatile tail — the unfinished trailing block plus lookahead. */
-  tail: string;
+  tail: T;
 }
 
 /**

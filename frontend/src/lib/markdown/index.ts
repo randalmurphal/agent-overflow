@@ -7,6 +7,8 @@
  * `parser/` or `render/` directly only from inside this directory.
  */
 export { default as Streamdown } from './render/Streamdown.svelte';
+export { CommittedDocument, type CommittedBlocks } from './render/committedDocument';
+export { StreamingRows } from './render/streamingRows.svelte';
 export { useStreamdown } from './render/context.svelte';
 export type { Theme } from './render/theme';
 export type { Footnote } from './parser/extensions/footnotes';
@@ -20,6 +22,9 @@ export {
   incrementalLex,
   createIncrementalLexCache,
   createProvenAppend,
+  markdownAppend,
+  markdownText,
+  resolveMarkdownAppend,
   createMaterializedProvenAppend,
   matchesProvenAppend,
   alignmentAtEnd,
@@ -38,6 +43,7 @@ export type {
   ParseBlocksCache,
   ParseBlocksLexPath,
   IncrementalLexCache,
+  MarkdownSource,
   ProvenAppend,
 } from './parser/index';
 export { parseIncompleteMarkdown } from './parser/incompleteMarkdown';

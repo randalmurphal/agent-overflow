@@ -16,7 +16,7 @@ import type { SubSupToken } from './extensions/subsup';
 import type { ListItemToken, ListToken } from './extensions/list';
 import type { BrToken } from './extensions/br';
 import type { HrToken } from './extensions/hr';
-import type { TableToken, TCaption, THead, TBody, TFoot, THeadRow, TRow, TH, TD } from './extensions/table';
+import type { TCaption, THead, TBody, TFoot, THeadRow, TRow, TH, TD } from './engine/table';
 import type { CheckboxToken } from './extensions/tableTaskCells';
 import type { DescriptionDetailToken, DescriptionListToken, DescriptionTermToken, DescriptionToken } from './extensions/dl';
 import type { AlignToken } from './extensions/align';
@@ -343,8 +343,8 @@ export type Extension = {
      */
     tokenizesAlike?: (previous: Extension, source: string) => boolean;
 };
-export type StreamdownToken = Exclude<MarkedToken, Tokens.List | Tokens.ListItem | Tokens.Table> | ListToken | ListItemToken | MathToken | AlertToken | FootnoteToken | SubSupToken | BrToken | HrToken | TableToken | THead | TBody | TFoot | THeadRow | TRow | TH | TD | DescriptionListToken | DescriptionToken | DescriptionDetailToken | DescriptionTermToken | AlignToken | CitationToken | MdxToken | DetailsToken | DetailsSummaryToken | HtmlInlineToken | HtmlRegionToken | InlineDiffToken | LabelChipToken | TCaption | CheckboxToken | CodeSnippetToken;
-export type { TableToken, THead, TBody, TFoot, THeadRow, TRow, TH, TD } from './extensions/table';
+export type StreamdownToken = Exclude<MarkedToken, Tokens.List | Tokens.ListItem> | ListToken | ListItemToken | MathToken | AlertToken | FootnoteToken | SubSupToken | BrToken | HrToken | THead | TBody | TFoot | THeadRow | TRow | TH | TD | DescriptionListToken | DescriptionToken | DescriptionDetailToken | DescriptionTermToken | AlignToken | CitationToken | MdxToken | DetailsToken | DetailsSummaryToken | HtmlInlineToken | HtmlRegionToken | InlineDiffToken | LabelChipToken | TCaption | CheckboxToken | CodeSnippetToken;
+export type { TableToken, THead, TBody, TFoot, THeadRow, TRow, TH, TD } from './engine/table';
 
 /** marked's per-Lexer reference-link table. */
 export type LinkTable = TokensList['links'];

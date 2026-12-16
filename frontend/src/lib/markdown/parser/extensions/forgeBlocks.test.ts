@@ -222,13 +222,39 @@ describe('an html region around Markdown', () => {
 	});
 });
 
-// Every surface: the splitter is the table extension's own.
+// Every surface shares the same table cells.
 describe('table cells', () => {
 	const cells = (source: string) => {
 		const [table] = blocks(source, CHAT);
 		const body = (table.tokens ?? []).find((section) => section.type === 'tbody');
 		return (body?.tokens ?? []).map((row) => (row.tokens ?? []).map((cell) => cell.text));
 	};
+
+	it('counts empty cells and literal pipes when the first row defines the width', () => {
+		expect(cells('| `a|b` | last |\n| c | last |')).toEqual([['`a|b`', 'last'], ['c', 'last']]);
+		expect(cells('| x |   | last |\n| y | z | last |')).toEqual([['x', '', 'last'], ['y', 'z', 'last']]);
+	});
+
+	it('keeps a trailing caret literal at a section boundary or after an escape', () => {
+		const [table] = blocks('| Ref | Note |\n| - | - |\n| HEAD^ | parent |\n| tag\\^ | escaped |\n| - | - |\n| main^ | base |', CHAT);
+		expect(table.tokens).toMatchObject([
+			{ type: 'thead', tokens: [{ tokens: [{ text: 'Ref' }, { text: 'Note' }] }] },
+			{ type: 'tbody', tokens: [
+				{ tokens: [{ text: 'HEAD^', rowspan: 1 }, { text: 'parent' }] },
+				{ tokens: [{ text: 'tag\\^', rowspan: 1 }, { text: 'escaped' }] }
+			] },
+			{ type: 'tfoot', tokens: [{ tokens: [{ text: 'main^', rowspan: 1 }, { text: 'base' }] }] }
+		]);
+	});
+
+	it('extends a spanning cell once per row and keeps its neighbors', () => {
+		const [table] = blocks('| A | B | C |\n| - | - | - |\n| west || up |\n| coast ^ || down |\n| ^ | ^ | left |', CHAT);
+		expect(table.tokens?.[1].tokens).toMatchObject([
+			{ tokens: [{ text: 'west coast', colspan: 2, rowspan: 3 }, { text: 'up' }] },
+			{ tokens: [{ rowspan: 0 }, { text: 'down' }] },
+			{ tokens: [{ rowspan: 0 }, { rowspan: 0 }, { text: 'left' }] }
+		]);
+	});
 
 	it('reads a lone backtick as text, so the pipe after it splits the row', () => {
 		expect(cells('| Name | Character |\n| --- | --- |\n| Backtick | `         |\n| Pipe | \\| |')).toEqual([

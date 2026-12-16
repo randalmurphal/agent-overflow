@@ -274,7 +274,13 @@ describe('thread streaming reveal cleanup', () => {
 
     const finalSource = getItems()[0].summary;
     expect(finalSource).toBe('alpha tail ');
-    expect(reveal.assistantSourceAppend(item.id, finalSource)).toBeUndefined();
+    expect(reveal.assistantParserSource(item.id, finalSource, {
+      streaming: true,
+      volatileTailVisible: true,
+      pathLinksInert: false,
+      workspacePath: '/workspace',
+      previewKey: '',
+    })).toBe(finalSource);
   });
 
   it('keeps the smoother source and gate coherent after a sink preflight fails', () => {

@@ -50,37 +50,28 @@ describe('<ChatMarkdown> streaming boundary spacing seam', () => {
     expect(committedEl.getAttribute('data-streamdown-last-block')).toBe('paragraph');
     expect(committedEl.lastElementChild?.tagName).toBe('P');
     expect(volatileEl.firstElementChild?.tagName).toBe('P');
-    expect(committedEl.firstElementChild).toHaveClass('sd-first-block');
-    expect(volatileEl.firstElementChild).toHaveClass('sd-first-block');
+    expect(committedEl.firstElementChild).toHaveAttribute('data-sd-first-block');
+    expect(volatileEl.firstElementChild).toHaveAttribute('data-sd-first-block');
     expect(committedEl.lastElementChild).not.toHaveClass('sd-volatile-paragraph');
     expect(volatileEl.firstElementChild).toHaveClass('sd-volatile-paragraph');
     expect(volatileEl.firstElementChild).not.toHaveClass('sd-paragraph-gap');
-    expect(committedEl.firstElementChild).toHaveClass('sd-trim-first-block');
-    expect(committedEl.lastElementChild).not.toHaveClass('sd-trim-last-block');
-    expect(volatileEl.firstElementChild).not.toHaveClass('sd-trim-first-block');
-    expect(volatileEl.lastElementChild).toHaveClass('sd-trim-last-block');
+    expect(committedEl.firstElementChild).toHaveAttribute('data-sd-trim-first-block');
+    expect(committedEl.lastElementChild).not.toHaveAttribute('data-sd-trim-last-block');
+    expect(volatileEl.firstElementChild).not.toHaveAttribute('data-sd-trim-first-block');
+    expect(volatileEl.lastElementChild).toHaveAttribute('data-sd-trim-last-block');
   });
 
-  // The tail's first block is a heading or a list, so the paragraph attribute
-  // selector does NOT match. The seam adds nothing and the block's own
-  // intrinsic margin sets the gap (collapsing across the plain wrapper to the
-  // settled value).
+  // A heading starts a new Streamdown. A live list can already be beside
+  // the paragraph in the committed root. Both supply their own top margin.
   it.each([
     { kind: 'heading', source: 'Paragraph one.\n\n## A heading being typed', tag: 'H2' },
     { kind: 'list', source: 'Paragraph one.\n\n- bullet one\n- bullet tw', tag: 'UL' },
-  ])('leaves a $kind-led tail without a <p> first child (no seam margin stacked on a $kind)', async ({ source, tag }) => {
+  ])('keeps the intrinsic margin above a $kind after a paragraph', async ({ source, tag }) => {
     const { container } = render(ChatMarkdown, { props: { source, streaming: true } });
-    const body = container.querySelector('.markdown-body')!;
-
-    await waitFor(() => {
-      expect(body.querySelector('.md-committed')).not.toBeNull();
-      expect(body.querySelector('.md-volatile')).not.toBeNull();
-    });
-
-    const volatileEl = body.querySelector('.md-volatile')!;
-    expect(volatileEl.firstElementChild?.tagName).toBe(tag);
-    expect(volatileEl.firstElementChild?.tagName).not.toBe('P');
-    expect(volatileEl.firstElementChild).toHaveClass('sd-first-block');
+    const block = container.querySelector(`.markdown-body ${tag}`);
+    await waitFor(() => expect(block).toHaveAttribute('data-sd-trim-last-block'));
+    expect(block).not.toHaveAttribute('data-sd-trim-first-block');
+    expect(block).not.toHaveClass('sd-paragraph-gap');
   });
 
   it('publishes the rendered extension type rather than the boundary token type', async () => {
@@ -119,7 +110,7 @@ describe('<ChatMarkdown> streaming boundary spacing seam', () => {
 
     const committed = body.querySelector('.md-committed')!;
     const volatile = body.querySelector('.md-volatile')!;
-    expect(volatile.firstElementChild).toHaveClass('sd-first-block');
+    expect(volatile.firstElementChild).toHaveAttribute('data-sd-first-block');
     expect(committed.querySelector('ul')?.textContent).toContain('first item');
     expect(committed.textContent).toContain('second item');
     expect(committed.textContent).not.toContain('Partial table');
@@ -140,8 +131,8 @@ describe('<ChatMarkdown> streaming boundary spacing seam', () => {
     // so settled messages keep the plain `p + p` spacing.
     expect(body.querySelector('.md-volatile')).toBeNull();
     const committed = body.querySelector('.md-committed')!;
-    expect(committed.firstElementChild).toHaveClass('sd-trim-first-block');
-    expect(committed.lastElementChild).toHaveClass('sd-trim-last-block');
+    expect(committed.firstElementChild).toHaveAttribute('data-sd-trim-first-block');
+    expect(committed.lastElementChild).toHaveAttribute('data-sd-trim-last-block');
     const paragraphs = committed.querySelectorAll('p');
     expect(paragraphs).toHaveLength(2);
     expect(paragraphs[0]).not.toHaveClass('sd-paragraph-gap');
@@ -162,7 +153,7 @@ describe('<ChatMarkdown> streaming boundary spacing seam', () => {
     // the very first streamed block.
     expect(body.querySelector('.md-committed')).toBeNull();
     const volatile = body.querySelector('.md-volatile')!;
-    expect(volatile.firstElementChild).toHaveClass('sd-trim-first-block');
-    expect(volatile.lastElementChild).toHaveClass('sd-trim-last-block');
+    expect(volatile.firstElementChild).toHaveAttribute('data-sd-trim-first-block');
+    expect(volatile.lastElementChild).toHaveAttribute('data-sd-trim-last-block');
   });
 });

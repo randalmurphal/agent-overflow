@@ -1,7 +1,8 @@
 import {
   createProvenAppend,
-  matchesProvenAppend,
-  type ProvenAppend,
+  markdownText,
+  resolveMarkdownAppend,
+  type MarkdownSource,
 } from '../../../markdown';
 
 // Raw-JSON assistant messages rendered as a formatted `json` code block.
@@ -107,98 +108,58 @@ function isWs(code: number): boolean {
 export class RawJsonFenceFormatter {
   private readonly classifier = new RawJsonPrefixClassifier();
   private prev = '';
-  private out = '';
+  private body = '';
   private depth = 0;
   private inString = false;
   private escape = false;
   private pendingOpen = false;
   private rootClosed = false;
   private rootTailStarted = false;
-  private isJson = false;
-  private lastRenderAppended = false;
-  private lastRendered = '';
   private previousStreaming = false;
-  private lastOutputAppend: ProvenAppend | undefined;
 
-  get sourceIsRawJson(): boolean {
-    return this.classifier.isRawJson;
-  }
-
-  get outputAppend(): ProvenAppend | undefined {
-    return this.lastOutputAppend;
-  }
-
-  /** The markdown source ChatMarkdown should render for `source`. Non-JSON
-   * sources come back unchanged (same string identity). Idempotent for a
-   * given (source, streaming) pair, so it is safe inside a `$derived`. */
-  render(source: string, streaming: boolean, sourceAppend?: ProvenAppend): string {
-    if (source === this.prev) {
-      this.lastRenderAppended = false;
-      return this.finish(
-        this.isJson ? this.renderFence(streaming) : source,
-        streaming,
-      );
+  render(input: MarkdownSource, streaming: boolean): { source: MarkdownSource; rawJson: boolean } {
+    const text = markdownText(input);
+    if (text === this.prev) {
+      this.previousStreaming = streaming;
+      return this.classifier.isRawJson
+        ? { source: this.fence(streaming), rawJson: true }
+        : { source: text, rawJson: false };
     }
 
-    const previousSourceLength = this.prev.length;
-    let chunk: string;
-    const appendProven = matchesProvenAppend(sourceAppend, this.prev, source);
-    if (appendProven && sourceAppend) {
-      chunk = sourceAppend.delta;
-      this.lastRenderAppended = true;
-    } else if (
-      source.length > this.prev.length &&
-      source.startsWith(this.prev)
-    ) {
-      chunk = source.slice(this.prev.length);
-      this.lastRenderAppended = true;
-    } else {
-      this.reset();
-      chunk = source;
-      this.lastRenderAppended = false;
+    const append = resolveMarkdownAppend(input, this.prev);
+    if (!append && this.prev) {
+      this.classifier.reset();
+      this.clearFormatting();
     }
-
-    const wasJson = this.isJson;
-    const wasRootClosed = this.rootClosed;
+    const chunk = append?.delta ?? text;
+    const wasJson = this.classifier.isRawJson;
+    const hadSyntheticCloser = !this.previousStreaming && !this.rootClosed;
+    this.prev = text;
+    this.previousStreaming = streaming;
     this.classifier.push(chunk);
-    this.isJson = this.classifier.isRawJson;
-    if (!this.isJson) {
+    if (!this.classifier.isRawJson) {
       if (wasJson) this.clearFormatting();
-      this.prev = source;
-      return this.finish(
-        source,
-        streaming,
-        this.lastRenderAppended && !wasJson && !appendProven ? chunk : undefined,
-        appendProven && !wasJson ? sourceAppend : undefined,
-      );
+      return { source: !wasJson && append ? append : text, rawJson: false };
     }
 
-    const formattedDelta = this.consume(chunk);
-    this.prev = source;
-    const rendered = this.renderFence(streaming);
-    const outputStayedAppendOnly = wasRootClosed ||
-      (this.previousStreaming && (streaming || this.rootClosed));
-    const outputDelta = this.lastRenderAppended
-      ? wasJson
-        ? outputStayedAppendOnly ? formattedDelta : undefined
-        : previousSourceLength === 0
-          ? rendered
-          : undefined
-      : undefined;
-    return this.finish(rendered, streaming, outputDelta);
-  }
-
-  private reset(): void {
-    this.classifier.reset();
-    this.prev = '';
-    this.isJson = false;
-    this.lastRenderAppended = false;
-    this.lastOutputAppend = undefined;
-    this.clearFormatting();
+    const delta = this.consume(chunk);
+    // Adding or removing a synthetic closer rewrites the suffix.
+    // Otherwise the printer only emits new bytes, including the real closer.
+    if (append && wasJson && !hadSyntheticCloser && (streaming || this.rootClosed)) {
+      const source = delta ? createProvenAppend(this.body, delta) : this.body;
+      this.body = markdownText(source);
+      return { source, rawJson: true };
+    }
+    this.body = (wasJson ? this.body : '```json\n') + delta;
+    const output = this.fence(streaming);
+    return {
+      source: append?.previous === '' ? createProvenAppend('', output) : output,
+      rawJson: true,
+    };
   }
 
   private clearFormatting(): void {
-    this.out = '';
+    this.body = '';
     this.depth = 0;
     this.inString = false;
     this.escape = false;
@@ -207,36 +168,8 @@ export class RawJsonFenceFormatter {
     this.rootTailStarted = false;
   }
 
-  private renderFence(streaming: boolean): string {
-    const body = '```json\n' + this.out;
-    return this.rootClosed || streaming ? body : body + '\n```';
-  }
-
-  private finish(
-    rendered: string,
-    streaming: boolean,
-    outputDelta?: string,
-    outputAppend?: ProvenAppend,
-  ): string {
-    this.lastOutputAppend = undefined;
-    if (
-      outputAppend &&
-      matchesProvenAppend(outputAppend, this.lastRendered, rendered)
-    ) {
-      this.lastOutputAppend = outputAppend;
-      rendered = outputAppend.next;
-    } else if (outputDelta !== undefined) {
-      const append = createProvenAppend(this.lastRendered, outputDelta);
-      // Formatting is prefix-stable by construction and `outputDelta` is the
-      // only mutation applied above. Make that append the canonical returned
-      // string rather than rebuilding and comparing the growing document.
-      // The randomized prefix/final differential tests guard this invariant.
-      this.lastOutputAppend = append;
-      rendered = append.next;
-    }
-    this.lastRendered = rendered;
-    this.previousStreaming = streaming;
-    return rendered;
+  private fence(streaming: boolean): string {
+    return this.rootClosed || streaming ? this.body : this.body + '\n```';
   }
 
   private consume(source: string): string {
@@ -303,7 +236,6 @@ export class RawJsonFenceFormatter {
           out += ch;
       }
     }
-    this.out += out;
     return out;
   }
 

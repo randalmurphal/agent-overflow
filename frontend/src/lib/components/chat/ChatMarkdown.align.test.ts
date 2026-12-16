@@ -265,19 +265,12 @@ describe('<ChatMarkdown> alignment', () => {
   );
 
   it.each([false, true])('follows a changed starting alignment over the same content (streaming: %s)', async (parseIncompleteMarkdown) => {
-    // Streamdown's context and root are bindable props; a rerender must carry them.
-    let context: unknown;
-    let element: unknown;
     const props = (alignStart: 'center' | null) => ({
       content: 'A\n\nB',
       theme: chatMarkdownTheme,
       compactStaticHtml: true,
       parseIncompleteMarkdown,
       alignStart,
-      get streamdown() { return context as never; },
-      set streamdown(value) { context = value; },
-      get element() { return element as never; },
-      set element(value) { element = value; },
     });
     const view = render(Streamdown, { props: props(null) });
     const aligned = () => Array.from(view.container.querySelectorAll('[data-streamdown-align]')).map(text);

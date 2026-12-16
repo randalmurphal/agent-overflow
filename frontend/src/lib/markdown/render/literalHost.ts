@@ -21,6 +21,36 @@
  * no intermediate state exists between the two halves.
  */
 
+// Only the final child of one of these containers may inherit direct
+// append eligibility. Both row renderers use this same path rule.
+export const DIRECT_TEXT_CONTAINERS: ReadonlySet<string> = new Set([
+	'paragraph',
+	'heading',
+	'blockquote',
+	'text',
+	'escape',
+	'strong',
+	'em',
+	'del',
+	'codespan',
+	'list',
+	'list_item',
+	'table',
+	'thead',
+	'tbody',
+	'tfoot',
+	'tr',
+	'td',
+	'th',
+	'sub',
+	'sup',
+	'alert',
+	'descriptionList',
+	'description',
+	'descriptionTerm',
+	'descriptionDetail'
+]);
+
 export const STREAMDOWN_LITERAL_HOST: unique symbol = Symbol.for(
 	'svelte-streamdown.literal-host'
 );

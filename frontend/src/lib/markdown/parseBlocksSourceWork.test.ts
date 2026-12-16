@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { StreamingBoundarySplitter } from './boundary';
-import { createParseBlocksCache, createProvenAppend, parseBlocks } from './index';
+import { blockAlignment, createParseBlocksCache, createProvenAppend, markdownText, markdownAppend, parseBlocks } from './index';
 
 it('streams committed blocks without inspecting or slicing the growing document', () => {
   const splitter = new StreamingBoundarySplitter();
@@ -22,10 +22,11 @@ it('streams committed blocks without inspecting or slicing the growing document'
     for (let i = 0; i < 800; i++) {
       const append = createProvenAppend(source, `Paragraph ${i} with **bold** and enough text to allocate a backing string.\n\n`);
       source = append.next;
-      const split = splitter.split(source, append);
-      if (split.prefix !== committed) {
-        parseBlocks(split.prefix, [], cache, splitter.prefixAppend);
-        committed = split.prefix;
+      const { prefix } = splitter.split(append);
+      const text = markdownText(prefix);
+      if (text !== committed) {
+        parseBlocks(text, [], cache, markdownAppend(prefix));
+        committed = text;
       }
     }
   } finally {
@@ -37,25 +38,38 @@ it('streams committed blocks without inspecting or slicing the growing document'
   expect(inspectedLargeSource).toBe(0);
 });
 
-it('does not inspect a growing open fence while maintaining its source window', () => {
+it.each([
+  ['fence', '```ts', 'const value = 1;'],
+  ['list', '- title', '- one list item'],
+  ['table', '| Name | Status |\n| --- | --- |', '| one | ready |'],
+])('keeps the source window local to the open %s tail', (_, start, row) => {
   const cache = createParseBlocksCache();
-  let source = '```ts\n' + 'const value = 1;\n'.repeat(3000);
+  let source = start + ('\n' + row).repeat(600);
   parseBlocks(source, [], cache);
-  const slice = String.prototype.slice;
-  let slicedLargeSource = 0;
-  const spy = vi.spyOn(String.prototype, 'slice').mockImplementation(function (this: string, start, end) {
-    if (this.length > 4096) slicedLargeSource += this.length;
+  const { slice, charCodeAt } = String.prototype;
+  let largeReads = 0;
+  const sliceSpy = vi.spyOn(String.prototype, 'slice').mockImplementation(function (this: string, start, end) {
+    if (this.length > 4096) largeReads++;
     return slice.call(this, start, end);
+  });
+  // Even a first-character probe can flatten the growing string in V8.
+  const charSpy = vi.spyOn(String.prototype, 'charCodeAt').mockImplementation(function (this: string, index) {
+    if (this.length > 4096) largeReads++;
+    return charCodeAt.call(this, index);
   });
   try {
     for (let i = 0; i < 100; i++) {
-      const append = createProvenAppend(source, `const next${i} = ${i};\n`);
+      // Growing an item can normalize its trailing space and restore
+      // it on the next word. Neither transition needs the old rows.
+      const append = createProvenAppend(source, i % 2 ? row : '\n' + row + ' ');
       source = append.next;
       parseBlocks(source, [], cache, append);
+      blockAlignment(cache, 0);
     }
   } finally {
-    spy.mockRestore();
+    charSpy.mockRestore();
+    sliceSpy.mockRestore();
   }
   expect(cache.blocks).toEqual(parseBlocks(source));
-  expect(slicedLargeSource).toBe(0);
+  expect(largeReads).toBe(0);
 });

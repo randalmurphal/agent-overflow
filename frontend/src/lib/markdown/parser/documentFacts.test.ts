@@ -123,6 +123,8 @@ describe('documentContextOf with facts', () => {
 		// The fold is the same object: no block was read again.
 		expect(cache.context).toBe(plain);
 		expect(withSecond.scope(0).facts).toBe(second);
+		expect(documentContextOf(blocks, extensions, cache, 'gitlab')).toBe(plain);
+		expect(cache.withFacts).toBeNull();
 	});
 
 	it('wraps the empty context of a body with nothing to share', () => {

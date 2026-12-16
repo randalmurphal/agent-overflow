@@ -9,6 +9,7 @@
 	import type { GenericToken, ProvenAppend, StreamdownToken } from '../../parser/index';
 	import Slot from './Slot.svelte';
 	import { useBlockScope, useStreamdown } from '../context.svelte';
+	import { paragraphClass } from '../paragraphSpacing';
 	import { codespanClass } from '../codespan';
 	import FootnoteRef from './FootnoteRef.svelte';
 	import { classifyLinkHref, tableCellRenders } from './url';
@@ -81,7 +82,7 @@
 	<Slot props={{ children, token }} render={streamdown.snippets.paragraph}>
 		<p
 			data-streamdown-paragraph={id}
-			class={`${streamdown.theme.paragraph.base}${streamdown.parseIncompleteMarkdown === true ? ' sd-volatile-paragraph' : ''}`}
+			class={paragraphClass(streamdown)}
 		>
 			{@render children()}
 		</p>
@@ -149,7 +150,7 @@
 		<li
 			data-streamdown-li={id}
 			style:list-style-type={token.task ? 'none' : undefined}
-			{...token.value && !token.task ? { value: token.value } : {}}
+			value={token.task ? null : token.value}
 			class={`${streamdown.theme.li.base}${token.task ? ' md-task-list-item' : ''}`}
 		>
 			{#if token.task}
@@ -307,14 +308,6 @@
 	<Slot props={{ children, token }} render={streamdown.snippets.footnoteRef}>
 		<FootnoteRef {token} />
 	</Slot>
-{:else if token.type === 'inline-citations'}
-	<!--
-		The `citations` tokenizer stays (removing it would change how
-		`[foo]`-shaped prose parses), but the library renders nothing for
-		it: a host that wants citations supplies the `inlineCitation`
-		snippet.
-	-->
-	{@render streamdown.snippets.inlineCitation?.({ token, children })}
 {:else if token.type === 'footnote'}
 	<!-- Footnote bodies render from the document's footnote list, not here. -->
 {:else if token.type === 'descriptionList'}
@@ -344,7 +337,7 @@
 	</Slot>
 {:else if token.type === 'def'}
 	<!-- TODO This does not seems to be tokenized for now -->
-{:else if token.type === 'escape'}
+{:else if token.type === 'escape' || token.type === 'inline-citations'}
 	{token.text}
 {:else if token.type === 'space'}
 	<!-- TODO This does not seems to be tokenized for now -->

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Token } from '../markdown';
+import type { StreamdownToken, Token } from '../markdown';
 import { chatMarkdownForgeOptions } from '../components/chat/markdown/chatMarkdownOptions';
 import { __resetForgeEmojiForTest, loadForgeEmoji } from './forgeEmoji.svelte';
 import * as extensionModule from './forgeEmojiExtension';
@@ -23,7 +23,7 @@ const GITLAB: ForgeAttachmentSource = {
 function read(source: ForgeAttachmentSource, run: string, linkable = true): (string | undefined)[][] | null {
   const tokens = chatMarkdownForgeOptions(source, true).html!.text!(run, linkable);
   if (tokens === null) return null;
-  const shown = (token: Token): string => ('tokens' in token && token.tokens ? token.tokens.map(shown).join('') : 'text' in token ? token.text : '');
+  const shown = (token: Token | StreamdownToken): string => ('tokens' in token && token.tokens ? token.tokens.map(shown).join('') : 'text' in token ? token.text : '');
   return tokens.map((token) => (token.type === 'link' ? ['link', shown(token), token.href] : [token.type, shown(token)]));
 }
 

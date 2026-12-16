@@ -19,6 +19,7 @@
   import { getSettings } from '../../stores/settings.svelte';
   import { copyMarkdownToClipboard } from '../../utils/markdownClipboard';
   import { ingestPersistedCodeSpans } from '../../stores/persistedSpans';
+  import { markdownText } from '../../markdown';
   import { splitAtBoundary } from '../../markdown/boundary/split';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
@@ -222,27 +223,11 @@
   // Streamdown reads the router's stable parser checkpoint while sink-owned
   // literal text extends its trailing leaf. Punctuation and authoritative
   // rewrites clear the checkpoint and hand the canonical source back to it.
-  const parserSource = $derived(
-    pane?.assistantMarkdownParserSource?.(
-      item.id,
-      item.summary,
-      parserRenderContext,
-    ) ?? item.summary,
+  const parserInput = $derived(
+    pane?.assistantMarkdownParserSource?.(item.id, item.summary, parserRenderContext) ?? item.summary,
   );
-  // The pane proves append lineage at the smoother write chokepoint. Feeding
-  // the emitted delta to the JSON formatter avoids startsWith/charCodeAt on
-  // the growing cons string, which would flatten and copy the full answer.
-  const parserSourceAppend = $derived(
-    pane?.assistantMarkdownSourceAppend?.(item.id, parserSource),
-  );
-  // One formatter read per source: `render` settles the append and the
-  // raw-JSON fact its getters report, so both are taken beside its result.
-  const rendered = $derived.by(() => {
-    const source = jsonFence.render(parserSource, streaming, parserSourceAppend);
-    return { source, append: jsonFence.outputAppend, rawJson: jsonFence.sourceIsRawJson };
-  });
+  const rendered = $derived(jsonFence.render(parserInput, streaming));
   const markdownSource = $derived(rendered.source);
-  const markdownSourceAppend = $derived(rendered.append);
   const directSourceIsRawJson = $derived(rendered.rawJson);
   // State so the section layer, mounted in the same pass when a row
   // remounts mid-reading, receives the element once it is bound.
@@ -277,8 +262,8 @@
     const diagnostics: AssistantMarkdownDiagnostics = {
       get itemId() { return item.id; },
       get canonicalSource() { return item.summary; },
-      get parserSource() { return parserSource; },
-      get renderedSource() { return markdownSource; },
+      get parserSource() { return markdownText(parserInput); },
+      get renderedSource() { return markdownText(markdownSource); },
       get streaming() { return streaming; },
     };
     Object.defineProperty(root, '__aoMarkdownDiagnostics', {
@@ -507,7 +492,6 @@
   >
     <ChatMarkdown
       source={markdownSource}
-      sourceAppend={markdownSourceAppend}
       {streaming}
       {workspacePath}
       {imageWorkspacePath}

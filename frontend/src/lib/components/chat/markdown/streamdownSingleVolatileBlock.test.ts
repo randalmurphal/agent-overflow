@@ -5,17 +5,15 @@ import { StreamingBoundarySplitter } from '../../../markdown/boundary';
 import {
   createIncrementalLexCache,
   createProvenAppend,
+  markdownText,
   incrementalLex,
   parseBlocks,
   parseIncompleteMarkdown,
   Streamdown,
   type Extension,
   type ProvenAppend,
-  type useStreamdown,
 } from '../../../markdown';
 import { chatMarkdownTheme } from './streamdownTheme';
-
-type StreamdownContext = ReturnType<typeof useStreamdown>;
 
 type StreamdownDiagnostics = {
   readonly content: string;
@@ -159,12 +157,17 @@ const MIXED_TAIL = [
   '',
   '> Quoted text that remains in the conservative tail.',
   '',
-  '- first list item',
+  '- first **list** item',
   '- second list item',
+  '  - nested',
+  '- [x] done',
+  '',
+  '- loose',
   '',
   '| Name | Value |',
   '| --- | ---: |',
-  '| alpha | 42 |',
+  '| **alpha** | 42 |',
+  '| beta | `value` |',
   '',
   '```ts',
   'const first = true;',
@@ -179,7 +182,6 @@ const MIXED_TAIL = [
 describe('single volatile Streamdown block', () => {
   it('does not republish an unchanged committed block array', async () => {
     const source = 'Committed paragraph.\n\n- first item\n- second item';
-    let context: StreamdownContext | undefined;
     const view = render(Streamdown, {
       props: {
         theme: chatMarkdownTheme,
@@ -187,12 +189,6 @@ describe('single volatile Streamdown block', () => {
         parseIncompleteMarkdown: false,
         compactStaticHtml: true,
         diagnostics: true,
-        get streamdown() {
-          return context;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          context = value;
-        },
       },
     });
     await tick();
@@ -204,17 +200,10 @@ describe('single volatile Streamdown block', () => {
     // its stable result must also stop before CompactBlocks reconciliation.
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: source,
-      contentAppend: createProvenAppend('unrelated', '!'),
+      content: createProvenAppend('', source),
       parseIncompleteMarkdown: false,
       compactStaticHtml: true,
       diagnostics: true,
-      get streamdown() {
-        return context;
-      },
-      set streamdown(value: StreamdownContext | undefined) {
-        context = value;
-      },
     });
     await tick();
 
@@ -225,7 +214,6 @@ describe('single volatile Streamdown block', () => {
 
   it('renders the boundary-isolated tail without a document-level parse', async () => {
     const initial = 'Boundary-isolated paragraph';
-    let context: StreamdownContext | undefined;
     const view = render(Streamdown, {
       props: {
         theme: chatMarkdownTheme,
@@ -233,12 +221,6 @@ describe('single volatile Streamdown block', () => {
         parseIncompleteMarkdown: true,
         isolatedVolatileTail: true,
         diagnostics: true,
-        get streamdown() {
-          return context;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          context = value;
-        },
       },
     });
     await tick();
@@ -255,8 +237,7 @@ describe('single volatile Streamdown block', () => {
     const append = createProvenAppend(initial, delta);
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: append.next,
-      contentAppend: append,
+      content: append,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
@@ -296,8 +277,7 @@ describe('single volatile Streamdown block', () => {
     const resumed = createProvenAppend(append.next, ' Still stable.');
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: resumed.next,
-      contentAppend: resumed,
+      content: resumed,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
@@ -310,7 +290,6 @@ describe('single volatile Streamdown block', () => {
 
   it('returns to document parsing at a newline, then skips same-line fence growth', async () => {
     const initial = '```ts\nconst first = true;';
-    let context: StreamdownContext | undefined;
     const view = render(Streamdown, {
       props: {
         theme: chatMarkdownTheme,
@@ -318,12 +297,6 @@ describe('single volatile Streamdown block', () => {
         parseIncompleteMarkdown: true,
         isolatedVolatileTail: true,
         diagnostics: true,
-        get streamdown() {
-          return context;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          context = value;
-        },
       },
     });
     await tick();
@@ -333,8 +306,7 @@ describe('single volatile Streamdown block', () => {
     const sameLine = createProvenAppend(initial, ' + 1');
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: sameLine.next,
-      contentAppend: sameLine,
+      content: sameLine,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
@@ -346,21 +318,19 @@ describe('single volatile Streamdown block', () => {
     const nextLine = createProvenAppend(sameLine.next, '\nconst second = true;');
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: nextLine.next,
-      contentAppend: nextLine,
+      content: nextLine,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
     });
     await tick();
-    expect(state.lastPath).not.toBe('single-block');
+    expect(state.lastPath).toBe('fence-append');
     expect(state.documentParseCalls).toBe(2);
 
     const resumed = createProvenAppend(nextLine.next, ' // suffix');
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: resumed.next,
-      contentAppend: resumed,
+      content: resumed,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
@@ -376,9 +346,36 @@ describe('single volatile Streamdown block', () => {
     ]);
   });
 
+  it('resumes at the last list item after skipping several words', async () => {
+    const initial = '- one\n- two';
+    const props = {
+      theme: chatMarkdownTheme,
+      parseIncompleteMarkdown: true,
+      isolatedVolatileTail: true,
+      diagnostics: true,
+    };
+    const view = render(Streamdown, {
+      props: {
+        ...props,
+        content: initial,
+      },
+    });
+    const state = diagnostics(view.container);
+    let content = initial;
+    for (const delta of [' and', ' more', '\n- three']) {
+      const contentAppend = createProvenAppend(content, delta);
+      content = contentAppend.next;
+      await view.rerender({ ...props, content: contentAppend });
+    }
+    expect(state.lastPath).toBe('list-descent');
+    expect(state.documentParseCalls).toBe(2);
+    expect(Array.from(view.container.querySelectorAll('li'), item => item.textContent?.trim())).toEqual([
+      'one', 'two and more', 'three',
+    ]);
+  });
+
   it('rejects a fabricated same-line append proof', async () => {
     const initial = '```ts\nconst first = true;';
-    let context: StreamdownContext | undefined;
     const view = render(Streamdown, {
       props: {
         theme: chatMarkdownTheme,
@@ -386,12 +383,6 @@ describe('single volatile Streamdown block', () => {
         parseIncompleteMarkdown: true,
         isolatedVolatileTail: true,
         diagnostics: true,
-        get streamdown() {
-          return context;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          context = value;
-        },
       },
     });
     await tick();
@@ -403,8 +394,7 @@ describe('single volatile Streamdown block', () => {
     const fabricated = { previous: initial, delta, next } as ProvenAppend;
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: next,
-      contentAppend: fabricated,
+      content: fabricated,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
@@ -417,7 +407,6 @@ describe('single volatile Streamdown block', () => {
 
   it('keeps parsing one-line shapes that can split before a newline', async () => {
     const initial = '| Name | ';
-    let context: StreamdownContext | undefined;
     const view = render(Streamdown, {
       props: {
         theme: chatMarkdownTheme,
@@ -425,12 +414,6 @@ describe('single volatile Streamdown block', () => {
         parseIncompleteMarkdown: true,
         isolatedVolatileTail: true,
         diagnostics: true,
-        get streamdown() {
-          return context;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          context = value;
-        },
       },
     });
     await tick();
@@ -438,8 +421,7 @@ describe('single volatile Streamdown block', () => {
     const append = createProvenAppend(initial, 'Value');
     await view.rerender({
       theme: chatMarkdownTheme,
-      content: append.next,
-      contentAppend: append,
+      content: append,
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
@@ -451,7 +433,7 @@ describe('single volatile Streamdown block', () => {
     expect(state.blocks).toEqual(['| Name |', ' Value']);
   });
 
-  it('keeps custom block extensions authoritative across same-line appends', async () => {
+  it.each(['present', 'installed during a skip'])('honors a block extension %s across same-line appends', async (when) => {
     const customBlock: Extension = {
       name: 'split-alpha',
       level: 'block',
@@ -461,42 +443,35 @@ describe('single volatile Streamdown block', () => {
         return { type: 'split-alpha', raw: 'Alpha!' };
       },
     };
-    const initial = 'Alpha';
-    let context: StreamdownContext | undefined;
-    const view = render(Streamdown, {
-      props: {
-        theme: chatMarkdownTheme,
-        content: initial,
-        extensions: [customBlock],
-        parseIncompleteMarkdown: true,
-        isolatedVolatileTail: true,
-        diagnostics: true,
-        get streamdown() {
-          return context;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          context = value;
-        },
-      },
-    });
-    await tick();
-    const state = diagnostics(view.container);
-    const append = createProvenAppend(initial, '!Beta');
-    await view.rerender({
+    const props = {
       theme: chatMarkdownTheme,
-      content: append.next,
-      contentAppend: append,
-      extensions: [customBlock],
       parseIncompleteMarkdown: true,
       isolatedVolatileTail: true,
       diagnostics: true,
+    };
+    const view = render(Streamdown, {
+      props: {
+        ...props,
+        content: when === 'present' ? 'Alpha' : 'Al',
+        extensions: when === 'present' ? [customBlock] : [],
+      },
     });
-    await tick();
+    const state = diagnostics(view.container);
+    if (when !== 'present') {
+      const skip = createProvenAppend('Al', 'pha');
+      await view.rerender({ ...props, content: skip });
+      expect(state.lastPath).toBe('single-block');
+    }
+    const append = createProvenAppend('Alpha', '!Beta');
+    await view.rerender({
+      ...props,
+      content: append,
+      extensions: [customBlock],
+    });
 
-    // The custom extension still owns the tail parse. Reusing the identical
-    // block-extension member across a fresh wrapper array must not invalidate
-    // the sealed prefix, so the parser can take its normal append-tail path.
-    expect(state.lastPath).toBe('append-tail');
+    // A new wrapper array can reuse the same grammar. A new extension
+    // must parse the entire block, including any skipped words.
+    expect(state.lastPath).toBe(when === 'present' ? 'append-tail' : 'full');
     expect(state.documentParseCalls).toBe(2);
     expect(state.blocks).toEqual(['Alpha!', 'Beta']);
   });
@@ -511,7 +486,7 @@ describe('single volatile Streamdown block', () => {
     }> = [];
     for (let end = 1; end <= MIXED_TAIL.length; end += 1) {
       const prefix = MIXED_TAIL.slice(0, end);
-      const tail = splitter.split(prefix).tail;
+      const tail = markdownText(splitter.split(prefix).tail);
       const single = renderedTokenStream(singleVolatileBlockTokens(tail));
       const legacy = renderedTokenStream(legacyVolatileTokens(tail));
       if (JSON.stringify(single) !== JSON.stringify(legacy)) {
@@ -523,21 +498,14 @@ describe('single volatile Streamdown block', () => {
   });
 
   it('keeps exact rendered DOM parity with the document-split path', async () => {
-    let optimizedContext: StreamdownContext | undefined;
-    let referenceContext: StreamdownContext | undefined;
     const optimized = render(Streamdown, {
       props: {
         theme: chatMarkdownTheme,
         content: '',
         parseIncompleteMarkdown: true,
         isolatedVolatileTail: true,
+        compactStaticHtml: true,
         diagnostics: true,
-        get streamdown() {
-          return optimizedContext;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          optimizedContext = value;
-        },
       },
     });
     const reference = render(Streamdown, {
@@ -547,12 +515,6 @@ describe('single volatile Streamdown block', () => {
         parseIncompleteMarkdown: true,
         isolatedVolatileTail: false,
         diagnostics: true,
-        get streamdown() {
-          return referenceContext;
-        },
-        set streamdown(value: StreamdownContext | undefined) {
-          referenceContext = value;
-        },
       },
     });
     const splitter = new StreamingBoundarySplitter();
@@ -563,10 +525,9 @@ describe('single volatile Streamdown block', () => {
       const props = {
         theme: chatMarkdownTheme,
         content: split.tail,
-        contentAppend: splitter.tailAppend,
         parseIncompleteMarkdown: true,
       };
-      await optimized.rerender({ ...props, isolatedVolatileTail: true });
+      await optimized.rerender({ ...props, isolatedVolatileTail: true, compactStaticHtml: true });
       await reference.rerender({ ...props, isolatedVolatileTail: false });
       await tick();
 

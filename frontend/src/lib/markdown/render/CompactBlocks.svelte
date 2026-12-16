@@ -9,6 +9,16 @@
 		storeCachedFragment
 	} from './htmlFragmentCache';
 
+	import {
+		lexCapture,
+		lexCommittedBlock,
+		type DocumentScope,
+		type Extension
+	} from '../parser/index';
+
+	export type BlockLexer = (index: number, block: string, scope: DocumentScope | null) => ReturnType<typeof lexCommittedBlock>;
+	export type PreparedBlock = { index: number; lexed: ReturnType<BlockLexer> };
+
 	let batchSepSeq = 0;
 	// Static blocks use a deterministic empty marker value instead of per-mount
 	// `$props.id()` so remounting the same settled markdown across virtualized
@@ -17,28 +27,31 @@
 </script>
 
 <script lang="ts">
-	import { getAllContexts, mount, onDestroy, onMount, unmount } from 'svelte';
+	import { getAllContexts, mount, onDestroy, onMount } from 'svelte';
+	import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+	import { errString } from '../../utils/errors';
+	import { unmountComponent, type Mounted } from './unmountComponent';
 	import Block from './Block.svelte';
+	import { OpenRows, type StreamingRows } from './streamingRows.svelte';
 	import { useStreamdown } from './context.svelte';
 	import {
 		acquireDocumentInteraction,
 		type DocumentInteraction
 	} from './documentInteraction';
 	import {
-		lexCapture,
+		blockAlignment,
 		sameScopeReads,
+		unchangedBlocks,
 		type Alignment,
-		type DocumentContext,
-		type DocumentScope,
-		type Extension
+		type BlockRevision,
+		type DocumentContext
 	} from '../parser/index';
 	import { reconcileParagraphGapsInNodes } from './paragraphSpacing';
 	import { observePanXIn, unobservePanXIn } from '../../utils/panXFade';
 	import { renderStaticTokenHtml, type StaticTokenHtmlOutcome } from './staticHtml';
 
-	type Mounted = ReturnType<typeof mount>;
 	type StaticRecord = {
-		kind: 'static';
+		kind: 'static' | 'table' | 'heading';
 		block: string;
 		align: Alignment | 'marker';
 		nodes: ChildNode[];
@@ -64,6 +77,7 @@
 		snippets: unknown;
 		children: unknown;
 		allowedLinkPrefixes: unknown;
+		forge: unknown;
 		renderHtml: unknown;
 		staticRenderers: unknown;
 	};
@@ -81,23 +95,16 @@
 
 	let {
 		root,
-		blocks,
-		alignments,
-		getPrelexedBlock
+		revision,
+		streamingRows,
+		scheduleTrim,
+		prepareLastBlock
 	}: {
 		root: HTMLElement | undefined;
-		/** A fresh wrapper per publication around the array parseBlocks
-		 * mutates in place, so a read of it tracks each publication. */
-		blocks: { readonly values: readonly string[] };
-		/** Parallel to blocks: the alignment in force before each block, or
-		 * `marker` for a marker block, which renders nothing. */
-		alignments: (Alignment | 'marker')[];
-		/** Optional single-block lex handoff from Streamdown's last-block probe. */
-		getPrelexedBlock?: (
-			block: string,
-			extensions: Extension[],
-			scope: DocumentScope | null
-		) => ReturnType<typeof lexCapture> | null;
+		streamingRows?: StreamingRows;
+		scheduleTrim(): void;
+		revision: BlockRevision;
+		prepareLastBlock: (target: HTMLElement, lex: BlockLexer) => PreparedBlock | undefined;
 	} = $props();
 
 	const streamdown = useStreamdown();
@@ -105,8 +112,12 @@
 	const records: Record[] = [];
 	let renderedRoot: HTMLElement | undefined;
 	let renderedDocument: DocumentContext | null | undefined;
+	let renderedRevision: BlockRevision | undefined;
+	const settings = $derived.by(readConfiguration);
 	let configuration: Configuration | undefined;
+	let rowSettings: Configuration | undefined;
 	let destroyed = false;
+	let liveRows: OpenRows | undefined;
 	let retryScheduled = false;
 	let retryHandle: number | undefined;
 	let retryScheduler: StaticWorkScheduler | undefined;
@@ -137,6 +148,7 @@
 			snippets: streamdown.snippets,
 			children: streamdown.children,
 			allowedLinkPrefixes: streamdown.allowedLinkPrefixes,
+			forge: streamdown.document?.forge,
 			renderHtml: streamdown.renderHtml,
 			staticRenderers: streamdown.staticRenderers
 		};
@@ -148,6 +160,7 @@
 			left.snippets === right.snippets &&
 			left.children === right.children &&
 			left.allowedLinkPrefixes === right.allowedLinkPrefixes &&
+			left.forge === right.forge &&
 			left.renderHtml === right.renderHtml &&
 			left.staticRenderers === right.staticRenderers;
 	}
@@ -180,16 +193,8 @@
 		);
 	}
 
-	function reportUnmountFailure(error: unknown): void {
-		console.error('[streamdown-compact-blocks] component unmount failed', error);
-	}
-
 	function unmountComponentNodes(start: Comment, end: Comment, instance: Mounted): void {
-		try {
-			void Promise.resolve(unmount(instance)).catch(reportUnmountFailure);
-		} catch (error) {
-			reportUnmountFailure(error);
-		}
+		unmountComponent(instance);
 		let node: ChildNode | null = start;
 		while (node) {
 			const next: ChildNode | null = node.nextSibling;
@@ -250,15 +255,16 @@
 		};
 	}
 
-	// Records are inserted before `anchor`, or appended when it is null.
-	function insertStaticRecord(
-		target: HTMLElement,
-		anchor: ChildNode | null,
-		block: string,
-		align: Alignment,
-		html: string,
-		lexed: { scope: DocumentScope | null; reads: Set<string> | null }
-	): StaticRecord {
+	function staticKind(lexed: ReturnType<BlockLexer>): StaticRecord['kind'] {
+		const type = lexed.tokens.length === 1 && lexed.tokens[0].type;
+		return type === 'table' || type === 'heading' ? type : 'static';
+	}
+
+	function markerRecord(block: string): StaticRecord {
+		return { kind: 'static', block, align: 'marker', nodes: [], scope: null, reads: null };
+	}
+
+	function insertStaticNodes(target: HTMLElement, anchor: ChildNode | null, html: string): ChildNode[] {
 		const { fragment, nodes } = staticNodes(target.ownerDocument, html);
 		try {
 			target.insertBefore(fragment, anchor);
@@ -269,23 +275,46 @@
 			for (const node of nodes) node.remove();
 			throw error;
 		}
-		return { kind: 'static', block, align, nodes, scope: lexed.scope, reads: lexed.reads };
+		return nodes;
 	}
 
 	type PendingStaticEntry =
 		| { marker: true; block: string }
-		| {
-			marker: false;
-			block: string;
-			align: Alignment;
-			html: string;
-			scope: DocumentScope | null;
-			reads: Set<string> | null;
-		};
+		| { marker: false; html: string } & Omit<StaticRecord, 'nodes'>;
 
-	// Appends a contiguous run of static blocks at `anchor === null` using one
-	// HTML parse and one DocumentFragment insertion instead of one <template>
-	// parse + DOM insert per block.
+	// A cached batch, a parsed batch and the individual insertion fallback
+	// all publish the same records. Markers occupy a position without DOM.
+	function publishStatic(target: HTMLElement, pending: PendingStaticEntry[], buckets?: ChildNode[][]): void {
+		let bucket = 0;
+		for (const entry of pending) {
+			if (entry.marker) {
+				records.push(markerRecord(entry.block));
+				continue;
+			}
+			const { kind, block, align, scope, reads, html } = entry;
+			const nodes = buckets ? buckets[bucket++] : insertStaticNodes(target, insertionPoint(), html);
+			records.push({ kind, block, align, nodes, scope, reads });
+		}
+		pending.length = 0;
+	}
+
+	function insertBatch(target: HTMLElement, fragment: DocumentFragment, buckets: ChildNode[][]): void {
+		try {
+			target.insertBefore(fragment, insertionPoint());
+			for (const nodes of buckets) {
+				reconcileParagraphGapsInNodes(nodes);
+				observePanXIn(nodes);
+			}
+		} catch (error) {
+			for (const nodes of buckets) {
+				unobservePanXIn(nodes);
+				for (const node of nodes) node.remove();
+			}
+			throw error;
+		}
+	}
+
+	// Insert a run of committed blocks together, before any live rows.
 	function flushPendingStaticAppend(target: HTMLElement, pending: PendingStaticEntry[]): void {
 		if (pending.length === 0) return;
 		let nonMarkerCount = 0;
@@ -293,15 +322,7 @@
 			if (!pending[i].marker) nonMarkerCount++;
 		}
 		if (nonMarkerCount <= 1) {
-			for (let i = 0; i < pending.length; i++) {
-				const entry = pending[i];
-				if (entry.marker) {
-					records.push({ kind: 'static', block: entry.block, align: 'marker', nodes: [], scope: null, reads: null });
-				} else {
-					records.push(insertStaticRecord(target, null, entry.block, entry.align, entry.html, entry));
-				}
-			}
-			pending.length = 0;
+			publishStatic(target, pending);
 			return;
 		}
 
@@ -327,36 +348,8 @@
 					buckets.push(nodes);
 					combined.appendChild(clone);
 				}
-				try {
-					target.insertBefore(combined, null);
-					for (let i = 0; i < buckets.length; i++) {
-						reconcileParagraphGapsInNodes(buckets[i]);
-						observePanXIn(buckets[i]);
-					}
-				} catch (error) {
-					for (let i = 0; i < buckets.length; i++) {
-						unobservePanXIn(buckets[i]);
-						for (const node of buckets[i]) node.remove();
-					}
-					throw error;
-				}
-				let bucketIndex = 0;
-				for (let i = 0; i < pending.length; i++) {
-					const entry = pending[i];
-					if (entry.marker) {
-						records.push({ kind: 'static', block: entry.block, align: 'marker', nodes: [], scope: null, reads: null });
-					} else {
-						records.push({
-							kind: 'static',
-							block: entry.block,
-							align: entry.align,
-							nodes: buckets[bucketIndex++],
-							scope: entry.scope,
-							reads: entry.reads
-						});
-					}
-				}
-				pending.length = 0;
+				insertBatch(target, combined, buckets);
+				publishStatic(target, pending, buckets);
 				return;
 			}
 		}
@@ -400,15 +393,7 @@
 
 		if (buckets.length !== nonMarkerCount) {
 			template.innerHTML = '';
-			for (let i = 0; i < pending.length; i++) {
-				const entry = pending[i];
-				if (entry.marker) {
-					records.push({ kind: 'static', block: entry.block, align: 'marker', nodes: [], scope: null, reads: null });
-				} else {
-					records.push(insertStaticRecord(target, null, entry.block, entry.align, entry.html, entry));
-				}
-			}
-			pending.length = 0;
+			publishStatic(target, pending);
 			return;
 		}
 
@@ -430,37 +415,8 @@
 				}
 			}
 		}
-		try {
-			target.insertBefore(fragment, null);
-			for (let i = 0; i < buckets.length; i++) {
-				reconcileParagraphGapsInNodes(buckets[i]);
-				observePanXIn(buckets[i]);
-			}
-		} catch (error) {
-			for (let i = 0; i < buckets.length; i++) {
-				unobservePanXIn(buckets[i]);
-				for (const node of buckets[i]) node.remove();
-			}
-			throw error;
-		}
-
-		let bucketIndex = 0;
-		for (let i = 0; i < pending.length; i++) {
-			const entry = pending[i];
-			if (entry.marker) {
-				records.push({ kind: 'static', block: entry.block, align: 'marker', nodes: [], scope: null, reads: null });
-			} else {
-				records.push({
-					kind: 'static',
-					block: entry.block,
-					align: entry.align,
-					nodes: buckets[bucketIndex++],
-					scope: entry.scope,
-					reads: entry.reads
-				});
-			}
-		}
-		pending.length = 0;
+		insertBatch(target, fragment, buckets);
+		publishStatic(target, pending, buckets);
 	}
 
 	function insertComponentRecord(
@@ -519,12 +475,10 @@
 		}
 	}
 
-	function lexBlock(
-		block: string,
-		extensions: Extension[],
-		scope: DocumentScope | null
-	): ReturnType<typeof lexCapture> {
-		return getPrelexedBlock?.(block, extensions, scope) ?? lexCapture(block, extensions, null, null, scope);
+	function lexBlock(index: number, block: string, scope: DocumentScope | null, prepared?: PreparedBlock) {
+		if (prepared?.index === index) return prepared.lexed;
+		const previous = liveRows?.index === index ? liveRows.snapshot : undefined;
+		return lexCommittedBlock(block, streamdown.extensions, scope, previous);
 	}
 
 	const staticHtmlOutcome: StaticTokenHtmlOutcome = { retryable: false };
@@ -534,11 +488,12 @@
 		anchor: ChildNode | null,
 		block: string,
 		align: Alignment | 'marker',
-		index: number
+		index: number,
+		prepared: PreparedBlock | undefined
 	): Record {
-		if (align === 'marker') return { kind: 'static', block, align, nodes: [], scope: null, reads: null };
+		if (align === 'marker') return markerRecord(block);
 		const scope = scopeAt(index);
-		const lexed = lexBlock(block, streamdown.extensions ?? [], scope);
+		const lexed = lexBlock(index, block, scope, prepared);
 		const html = renderStaticTokenHtml(
 			lexed.tokens,
 			streamdown,
@@ -546,29 +501,31 @@
 			align,
 			staticHtmlOutcome
 		);
-		return html === null
-			? insertComponentRecord(target, anchor, block, align, index, staticHtmlOutcome.retryable)
-			: insertStaticRecord(target, anchor, block, align, html, { scope, reads: lexed.reads });
+		if (html === null) return insertComponentRecord(target, anchor, block, align, index, staticHtmlOutcome.retryable);
+		const nodes = insertStaticNodes(target, anchor, html);
+		return { kind: staticKind(lexed), block, align, nodes, scope, reads: lexed.reads };
 	}
 
 	function scopeAt(index: number): DocumentScope | null {
 		return streamdown.document?.scope(index) ?? null;
 	}
 
-	function firstNodeFrom(index: number): ChildNode | null {
+	// An open table or list always follows every committed block, even when
+	// its predecessor gains a trailing newline and has to be replaced.
+	function insertionPoint(index = records.length): ChildNode | null {
 		for (let at = index; at < records.length; at++) {
 			const record = records[at];
 			const node = record.kind === 'component' ? record.start : record.nodes[0];
 			if (node) return node;
 		}
-		return null;
+		return liveRows?.frame ?? null;
 	}
 
 	/** Rebuilds one static record where it stands. The new nodes enter before
 	 * the old ones leave, so a failed build leaves the record intact. */
-	function replaceStaticRecord(target: HTMLElement, index: number): void {
+	function replaceStaticRecord(target: HTMLElement, index: number, prepared: PreparedBlock | undefined): void {
 		const old = records[index];
-		const next = buildRecord(target, firstNodeFrom(index), old.block, old.align, index);
+		const next = buildRecord(target, insertionPoint(index), old.block, old.align, index, prepared);
 		removeRecord(old);
 		records[index] = next;
 		syncDocumentInteraction(target);
@@ -641,7 +598,8 @@
 				throw error;
 			}
 			removeComponentRecord(record);
-			records[index] = { kind: 'static', block: record.block, align: record.align, nodes, scope, reads: lexed.reads };
+			scheduleTrim();
+			records[index] = { kind: staticKind(lexed), block: record.block, align: record.align, nodes, scope, reads: lexed.reads };
 			syncDocumentInteraction();
 			if (attempts >= limit) return retryableComponentCount > 0 && retryCursor < records.length;
 		}
@@ -660,7 +618,7 @@
 			);
 			if (hasMore) scheduleStaticRetry();
 		} catch (error) {
-			console.error('[streamdown-compact-blocks] static retry failed', error);
+			reportFrontendDiagnostic('Markdown static retry failed', errString(error));
 		}
 	}
 
@@ -702,12 +660,27 @@
 		restartStaticRetry();
 	}
 
+	function keepBlock(record: Record, block: string): boolean {
+		if (record.block === block) return true;
+		// A heading or table can commit before the lexer assigns the rest
+		// of its blank separator. Keep link focus and table scroll position.
+		if (record.kind !== 'table' && record.kind !== 'heading') return false;
+		const previous = record.block;
+		if (!previous.endsWith('\n') || !block.startsWith(previous) ||
+			!/^[\r\n]+$/.test(block.slice(previous.length))) return false;
+		record.block = block;
+		return true;
+	}
+
 	function reconcile(
 		target: HTMLElement,
 		nextConfiguration: Configuration,
 		nextDocument: DocumentContext | null,
-		values: readonly string[]
+		published: BlockRevision
 	): void {
+		const { cache } = published;
+		const values = cache.blocks;
+		const prepared = prepareLastBlock(target, lexBlock);
 		const previous = configuration;
 		let reset = target !== renderedRoot || previous === undefined;
 		// A changed extension list normally invalidates every record. When
@@ -720,13 +693,14 @@
 				: null;
 			reset = keeps === null;
 		}
-		let common = reset ? 0 : Math.min(records.length, values.length);
+		const previousLength = records.length;
+		let common = reset ? 0 : Math.min(previousLength, values.length);
 		if (!reset) {
-			let index = 0;
+			let index = Math.min(common, unchangedBlocks(cache, renderedRevision));
 			while (
 				index < common &&
-				records[index].block === values[index] &&
-				records[index].align === alignments[index]
+				records[index].align === blockAlignment(cache, index) &&
+				keepBlock(records[index], values[index])
 			) index++;
 			common = index;
 		}
@@ -742,13 +716,13 @@
 		if (documentChanged) {
 			for (let index = 0; index < common; index++) {
 				const record = records[index];
-				if (record.kind !== 'static' || record.align === 'marker') continue;
+				if (record.kind === 'component' || record.align === 'marker') continue;
 				const scope = scopeAt(index);
 				if (sameScopeReads(record.scope, scope, record.reads)) {
 					record.scope = scope;
 					continue;
 				}
-				replaceStaticRecord(target, index);
+				replaceStaticRecord(target, index, prepared);
 				replaced = true;
 			}
 		}
@@ -756,23 +730,34 @@
 			for (let index = 0; index < common; index++) {
 				const record = records[index];
 				// A component record's Block reads the extensions reactively.
-				if (record.kind !== 'static' || record.align === 'marker') continue;
+				if (record.kind === 'component' || record.align === 'marker') continue;
 				if (keeps(record.block)) continue;
-				replaceStaticRecord(target, index);
+				replaceStaticRecord(target, index, prepared);
 				replaced = true;
 			}
 		}
 		const pendingStatic: PendingStaticEntry[] = [];
-		const extensions = streamdown.extensions ?? [];
 		for (let index = common; index < values.length; index++) {
 			const block = values[index];
-			const align = alignments[index];
+			const align = blockAlignment(cache, index);
 			if (align === 'marker') {
 				pendingStatic.push({ marker: true, block });
 				continue;
 			}
 			const scope = scopeAt(index);
-			const lexed = lexBlock(block, extensions, scope);
+			const lexed = lexBlock(index, block, scope, prepared);
+			// Consume only the position the live block occupied. Two adjacent
+			// tables can have identical headers and identical contents.
+			if (liveRows && index === liveRows.index) {
+				flushPendingStaticAppend(target, pendingStatic);
+				const open = liveRows;
+				liveRows = undefined;
+				if (!reset && align === null && open.finish(lexed.tokens, streamdown)) {
+					records.push({ kind: staticKind(lexed), block, align, nodes: [open.frame], scope, reads: lexed.reads });
+					continue;
+				}
+				open.remove();
+			}
 			const html = renderStaticTokenHtml(
 				lexed.tokens,
 				streamdown,
@@ -782,24 +767,42 @@
 			);
 			if (html === null) {
 				flushPendingStaticAppend(target, pendingStatic);
-				records.push(insertComponentRecord(target, null, block, align, index, staticHtmlOutcome.retryable));
+				records.push(insertComponentRecord(target, insertionPoint(), block, align, index, staticHtmlOutcome.retryable));
 			} else {
-				pendingStatic.push({ marker: false, block, align, html, scope, reads: lexed.reads });
+				pendingStatic.push({ marker: false, kind: staticKind(lexed), block, align, html, scope, reads: lexed.reads });
 			}
 		}
 		flushPendingStaticAppend(target, pendingStatic);
+		renderedRevision = published;
+		if (replaced || common !== previousLength || common !== records.length) scheduleTrim();
 		// A rebuilt record may be a component record behind the retry cursor.
 		if (replaced) restartStaticRetry();
 		else scheduleStaticRetry();
 	}
 
 	$effect(() => {
-		const published = blocks;
 		const target = root;
-		const nextConfiguration = readConfiguration();
+		const nextConfiguration = settings;
 		const nextDocument = streamdown.document ?? null;
 		if (!target || destroyed) return;
-		reconcile(target, nextConfiguration, nextDocument, published.values);
+		reconcile(target, nextConfiguration, nextDocument, revision);
+	});
+
+	$effect(() => {
+		const target = root;
+		const source = streamingRows?.current;
+		if (!target || destroyed) return;
+		if (!source && !liveRows) return;
+		const index = revision.cache.blocks.length;
+		if (!source || liveRows?.index !== index || liveRows.source !== source || liveRows.frameHtml !== source.frameHtml) {
+			liveRows?.remove();
+			liveRows = source && new OpenRows(target, index, source);
+			// Replacing the open list or table can change the first or last
+			// element without changing a single committed byte.
+			scheduleTrim();
+		}
+		if (streamingRows) liveRows?.update(streamdown, rowSettings !== settings, streamingRows.beforeRewrite);
+		rowSettings = source && settings;
 	});
 
 	$effect(() => {
@@ -820,6 +823,7 @@
 
 	onDestroy(() => {
 		destroyed = true;
+		liveRows?.remove();
 		if (retryHandle !== undefined) retryScheduler?.cancel(retryHandle);
 		retryScheduled = false;
 		retryHandle = undefined;

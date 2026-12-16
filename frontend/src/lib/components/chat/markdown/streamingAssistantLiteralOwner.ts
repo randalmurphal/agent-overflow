@@ -7,10 +7,7 @@ import type {
   StreamingAssistantParserCheckpoint,
   StreamingAssistantRevealSink,
 } from '../../../stores/streamingAssistantReveal';
-import {
-  captureStreamingAssistantSelection,
-  restoreStreamingAssistantSelection,
-} from './streamingAssistantSelection';
+import { captureStreamingAssistantSelection } from './streamingAssistantSelection';
 
 const DIRECT_TEXT_NODE_LIMIT = 256;
 
@@ -446,7 +443,7 @@ export function createStreamingAssistantLiteralOwner(
     const host = hostElement;
     if (!host) return;
     const root = options.getRoot();
-    const selection = root ? captureStreamingAssistantSelection(root) : null;
+    const restoreSelection = root ? captureStreamingAssistantSelection(root) : null;
     const next = document.createTextNode(text);
     host.replaceChildren(next);
     nodes = [next];
@@ -456,7 +453,7 @@ export function createStreamingAssistantLiteralOwner(
     visible = text;
     pendingWhitespaceLength = trailingWhitespace;
     relinquishRun();
-    if (selection) restoreStreamingAssistantSelection(selection);
+    restoreSelection?.();
   }
 
   /**
@@ -483,31 +480,16 @@ export function createStreamingAssistantLiteralOwner(
    * later render. After the flush the owner presents the host's authoritative
    * text itself; when the render already did, that is a no-op.
    *
-   * The selection dance must survive it too. This owner never destroys a Text
-   * node the reader has selected, but the render that follows can: a closing
-   * marker turns a literal leaf into an `<em>`, and Svelte rebuilds that whole
-   * subtree, host included. So capture before the flush and repair after it.
-   * `restoreStreamingAssistantSelection` no-ops when the live selection
-   * already matches the snapshot, which is the ordinary case here (an
-   * extending update touches no existing node), so the repair costs nothing
-   * when nothing broke, and nothing at all is allocated unless the reader
-   * actually has a selection in this body.
+   * ChatMarkdown preserves selection through the whole render, including
+   * replacements entirely within the volatile tail.
    */
   function relinquishForAuthoritativeRender(): void {
-    const root = options.getRoot();
-    const selection = root ? captureStreamingAssistantSelection(root) : null;
     relinquishRun();
     const generation = ++relinquishGeneration;
     // The first microtask lets the canonical row write schedule Svelte's
     // flush; the second runs after that flush has rendered the new source.
     queueMicrotask(() => queueMicrotask(() => {
-      if (generation !== relinquishGeneration) return;
-      presentAuthoritativeLeaf();
-      if (
-        selection &&
-        selection.root.isConnected &&
-        options.getRoot()?.contains(selection.root)
-      ) restoreStreamingAssistantSelection(selection);
+      if (generation === relinquishGeneration) presentAuthoritativeLeaf();
     }));
   }
 

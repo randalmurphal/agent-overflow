@@ -29,7 +29,7 @@ import { Lexer } from './engine';
 import type { Links, Token } from './engine';
 import { getLexOptions, lex } from './lexer';
 import type { Extension } from './lexer';
-import type { ParseBlocksCache } from './parseBlocks.cache';
+import { blockRevision, unchangedRaws, type BlockRevision, type ParseBlocksCache } from './parseBlocks.cache';
 import { forEachBlockToken, installDocumentScope, isTocMarker, sameScopeReads } from './documentScope';
 import type { DocumentForge, DocumentScope, DocumentToc, ForgeFactReader } from './documentScope';
 import { footnoteRefAnchor } from './extensions/footnotes';
@@ -82,9 +82,7 @@ export interface DocumentContextCache {
 	/** The rendered block index of `lead`, or -1. */
 	leadBlockIndex: number;
 	context: DocumentContext | null;
-	/** The block parse, and its `generation`, that `raws` were last read from. */
-	blocks: ParseBlocksCache | null;
-	generation: number;
+	revision?: BlockRevision;
 	/** The scopes a block's forge lex runs under (`first` false, true): the
 	 * folded definitions of `context`. */
 	factScopes: readonly [DocumentScope, DocumentScope] | null;
@@ -101,8 +99,6 @@ export const createDocumentContextCache = (): DocumentContextCache => ({
 	lead: -1,
 	leadBlockIndex: -1,
 	context: null,
-	blocks: null,
-	generation: 0,
 	factScopes: null,
 	withFacts: null
 });
@@ -345,7 +341,10 @@ export const documentContextOf = (
 	facts: ForgeFactReader | null = null
 ): DocumentContext => {
 	const base = foldedContextOf(blocks, extensions, cache, forge);
-	if (!facts) return base;
+	if (!facts) {
+		cache.withFacts = null;
+		return base;
+	}
 	const held = cache.withFacts;
 	if (held && held.base === base && held.facts === facts) return held.context;
 	const context = contextWithFacts(base, facts);
@@ -371,15 +370,8 @@ const foldedContextOf = (
 		cache.factScopes = null;
 	}
 	const raws = blocks.raws;
-	// Every raw before `from` is one this cache read last time: the same
-	// parse, and nothing before its changed tail differs.
-	let from = 0;
-	if (cache.context !== null && cache.blocks === blocks) {
-		if (blocks.generation === cache.generation) from = raws.length;
-		else if (blocks.generation === cache.generation + 1) from = blocks.changedFrom;
-	}
-	cache.blocks = blocks;
-	cache.generation = blocks.generation;
+	let from = cache.context ? unchangedRaws(blocks, cache.revision) : 0;
+	cache.revision = blockRevision(blocks);
 	const lead = firstRawIndex(raws);
 	const leadBlockIndex = lead >= 0 ? (blocks.blockIndexes[lead] ?? -1) : -1;
 	// Whether the context is folded again: a fact or the first block's position

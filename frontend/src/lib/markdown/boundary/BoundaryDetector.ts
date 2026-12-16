@@ -8,6 +8,7 @@
  *   - covers code fences, blockquotes, lists, footnotes, containers
  */
 
+import { isPartialListMarker } from '../parser/listMarker';
 import type { BlockContext, ContainerConfig } from './types';
 import {
   updateContext,
@@ -98,6 +99,9 @@ class ListBoundaryChecker implements StabilityChecker {
     }
 
     const line = lines[lineIndex]
+
+    // A commit cannot be undone when the next chunk supplies the space.
+    if (lineIndex === lines.length - 1 && isPartialListMarker(line)) return -1
 
     // 如果 listMayEnd 为 true，说明上一行是空行
     // 需要检查当前行是否是列表延续或新列表项

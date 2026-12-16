@@ -12,6 +12,11 @@
  */
 import type { FenceInfo, LineContext, Plugin } from './incompleteMarkdown.plugin';
 
+// Inside a flush-left fence, quote markers and deeper indentation are
+// code. Only a nested opener can require a matching container prefix.
+const fenceCandidate = (line: string, opener?: FenceInfo): string =>
+    line.replace(opener?.prefix === '' ? /^ {0,3}/ : /^[ \t]*(?:>[ \t]*)*/, '');
+
 export const contextPlugins: Plugin[] = [
     {
         name: 'contextManager',
@@ -30,7 +35,6 @@ export const contextPlugins: Plugin[] = [
             }
             // Pre-scan the entire text to establish blocking contexts
             const lines = state.lines ?? text.split('\n');
-            let inCodeBlock = false;
             // The fence awaiting its closer: leading prefix (indentation
             // and/or blockquote markers), fence char, run length, and the
             // line it opened on. Sealing an open fence must replicate all
@@ -46,11 +50,10 @@ export const contextPlugins: Plugin[] = [
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
                 // Check for block boundaries (fences may be quoted inside blockquotes/alerts: "> ```")
-                const fenceLine = line.replace(/^[ \t]*(?:>[ \t]*)*/, '');
+                const fenceLine = fenceCandidate(line, openFence);
                 const fenceRun = fenceLine.match(/^(`{3,}|~{3,})/)?.[1];
-                if (fenceRun) {
-                    if (!inCodeBlock) {
-                        inCodeBlock = true;
+                if (fenceRun && !inMathBlock) {
+                    if (!openFence) {
                         openFence = {
                             prefix: line.slice(0, line.length - fenceLine.length),
                             char: fenceRun[0],
@@ -58,31 +61,23 @@ export const contextPlugins: Plugin[] = [
                             lineIndex: i
                         };
                     }
-                    else if (openFence &&
-                        fenceRun[0] === openFence.char &&
+                    else if (fenceRun[0] === openFence.char &&
                         fenceRun.length >= openFence.length &&
-                        fenceLine.slice(fenceRun.length).trim() === '') {
-                        // A closing fence must be a bare run of the SAME char,
-                        // at least as long as the opener (CommonMark). A ```
-                        // line inside a ~~~ fence (or a shorter run inside a
-                        // longer one, or a run with an info string) is content
-                        // — treating it as a closer desyncs the seal from what
-                        // marked actually lexes.
-                        inCodeBlock = false;
+                        /^[`~]*\s*$/.test(fenceLine.slice(fenceRun.length))) {
                         openFence = undefined;
                     }
                 }
-                if (line.trim().startsWith('$$') && !line.trim().includes('$$', 2)) {
+                if (!openFence && line.trim().startsWith('$$') && !line.trim().includes('$$', 2)) {
                     inMathBlock = !inMathBlock;
                 }
                 lineContexts[i] = {
-                    code: inCodeBlock,
+                    code: !!openFence,
                     math: inMathBlock
                 };
             }
             // Set the final blocking contexts (for postprocessing)
             const finalContexts = new Set<'code' | 'math'>();
-            if (inCodeBlock)
+            if (openFence)
                 finalContexts.add('code');
             if (inMathBlock)
                 finalContexts.add('math');
@@ -92,7 +87,7 @@ export const contextPlugins: Plugin[] = [
                 state: {
                     blockingContexts: finalContexts,
                     lineContexts,
-                    fenceInfo: inCodeBlock ? openFence : undefined
+                    fenceInfo: openFence
                 }
             };
         },
@@ -116,9 +111,7 @@ export const contextPlugins: Plugin[] = [
                     // one-line case.
                     const lastNewline = result.lastIndexOf('\n');
                     if (lastNewline >= 0 && fence.lineIndex < (state.lineContexts?.length ?? 0) - 1) {
-                        const lastLine = result
-                            .slice(lastNewline + 1)
-                            .replace(/^[ \t]*(?:>[ \t]*)*/, '');
+                        const lastLine = fenceCandidate(result.slice(lastNewline + 1), fence);
                         const isPartialCloser = lastLine.length > 0 &&
                             lastLine.length < fence.length &&
                             Array.from(lastLine).every((ch) => ch === fence.char);

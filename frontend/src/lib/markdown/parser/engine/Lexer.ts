@@ -270,7 +270,7 @@ export class Lexer {
     const startBlock = this.options.extensions?.startBlock;
 
     while (src) {
-      let token: Tokens.Generic | undefined;
+      let token: Token | undefined;
       run.at = run.src.length - src.length;
       if (run.lone && tokens.length > 0 && (tokens.length > 1 || tokens[0].type !== 'paragraph')) break;
 

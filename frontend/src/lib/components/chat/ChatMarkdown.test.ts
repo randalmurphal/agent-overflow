@@ -732,7 +732,7 @@ describe('<ChatMarkdown> library chrome removed in the W1 sweep', () => {
     expect(container.querySelector('button[aria-label="Download"]')).toBeNull();
   });
 
-  it('renders citation-shaped prose through the host snippet', async () => {
+  it('shows the literal text of citation-shaped prose', async () => {
     const { container } = render(ChatMarkdown, {
       props: { source: 'The result holds [1] under load.' },
     });
@@ -741,9 +741,6 @@ describe('<ChatMarkdown> library chrome removed in the W1 sweep', () => {
       expect(container.textContent).toContain('under load');
     });
 
-    // The `citations` tokenizer stays (it changes how `[foo]` parses), but
-    // ChatMarkdown's `inlineCitation` snippet renders the literal text and
-    // the carousel/list component is gone.
     expect(container.textContent).toContain('The result holds [1] under load.');
     expect(container.querySelector('[aria-label^="Citation"]')).toBeNull();
     expect(container.querySelector('dialog')).toBeNull();

@@ -10,6 +10,7 @@ import {
   MAX_ADAPTIVE_CHARS_PER_SEC,
   MAX_ADVANCE_PER_TICK_CHARS,
 } from '../markdown/smoothing/PerItemSmoother';
+import { markdownText } from '../markdown';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import { revealTickBound } from '../../test/helpers/revealUnits';
@@ -858,16 +859,13 @@ describe('threadRevealGate', () => {
         expect(pane.items[0]).toBe(checkpoint);
         expect(pane.getItemById('text:0:0')).toBe(checkpoint);
         expect(pane.items[0].summary).toBe('first second third ');
-        expect(pane.assistantMarkdownParserSource(
+        const parserSource = () => pane.assistantMarkdownParserSource(
           'text:0:0',
           pane.items[0].summary,
           renderContext,
-        )).toBe('first ');
+        );
+        expect(markdownText(parserSource())).toBe('first ');
         expect(appended.join('')).toBe('second third ');
-        expect(pane.assistantMarkdownSourceAppend(
-          'text:0:0',
-          pane.items[0].summary,
-        )).toBeUndefined();
 
         pane.applyItemMeta({
           threadId: 't',
@@ -878,16 +876,11 @@ describe('threadRevealGate', () => {
         });
         const metadataRewrite = pane.items[0];
         expect(metadataRewrite).not.toBe(checkpoint);
-        expect(pane.assistantMarkdownParserSource(
-          'text:0:0',
-          pane.items[0].summary,
-          renderContext,
-        )).toBe('first second third ');
-        const publishedDirectAppend = pane.assistantMarkdownSourceAppend(
-          'text:0:0',
-          pane.items[0].summary,
-        );
-        expect(publishedDirectAppend?.delta).toBe('second third ');
+        expect(parserSource()).toMatchObject({
+          previous: 'first ',
+          delta: 'second third ',
+          next: 'first second third ',
+        });
 
         pane.applyItemDelta({
           threadId: 't',
@@ -901,21 +894,14 @@ describe('threadRevealGate', () => {
         }
         expect(pane.items[0]).not.toBe(metadataRewrite);
         expect(pane.items[0].summary).toBe('first second third **');
-        expect(pane.assistantMarkdownParserSource(
-          'text:0:0',
-          pane.items[0].summary,
-          renderContext,
-        )).toBe('first second third **');
-        expect(pane.assistantMarkdownSourceAppend(
-          'text:0:0',
-          pane.items[0].summary,
-        )?.delta).toBe('**');
+        expect(parserSource()).toMatchObject({
+          previous: 'first second third ',
+          delta: '**',
+          next: 'first second third **',
+        });
         await Promise.resolve();
         await Promise.resolve();
-        expect(pane.assistantMarkdownSourceAppend(
-          'text:0:0',
-          pane.items[0].summary,
-        )).toBeUndefined();
+        expect(parserSource()).toBe('first second third **');
         unregister();
       } finally {
         __setSmoothingClockForTest(undefined);

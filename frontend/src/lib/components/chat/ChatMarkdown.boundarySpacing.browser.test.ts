@@ -5,7 +5,8 @@ const mounted: HTMLElement[] = [];
 
 function paragraph(text: string, first = false): HTMLParagraphElement {
   const element = document.createElement('p');
-  element.className = first ? 'md-blk sd-first-block' : 'md-blk';
+  element.className = 'md-blk';
+  element.toggleAttribute('data-sd-first-block', first);
   element.textContent = text;
   return element;
 }
@@ -27,7 +28,7 @@ function mountBody(split: boolean): {
   if (split) {
     const volatile = document.createElement('div');
     volatile.className = 'md-volatile';
-    second.classList.add('sd-first-block');
+    second.setAttribute('data-sd-first-block', '');
     volatile.append(second);
     body.append(volatile);
   } else {

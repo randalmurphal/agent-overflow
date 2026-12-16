@@ -103,7 +103,6 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     getItems, getItemById, itemIndexById, getThread: () => thread, writeItemAt, commitUpsertResult,
     armLiveContentAppendSpring: scroll.armLiveContentAppendSpring,
     // A scoped surface holds child rows only; sends belong to the thread's pane.
-    confirmSend: () => {}, awaitedSendId: () => null,
     timelineWindow: window, noteSearchableEvent: itemWindow.noteSearchableEvent, streamingReveal: reveal, activityRuns: runs, get scopeRootId() { return selection.scopeRootId; },
   });
   const contextRefresh = createRefreshScheduler({

@@ -24,9 +24,8 @@ describe('parse block backing retention', () => {
     const detached = retainedHeapBytes(true);
 
     // Disable source-window trimming in the negative control: marked then
-    // returns SlicedStrings backed by the full input, as before windowing.
-    // The control retains about 35 MB for this 73 KB document. Detaching the
-    // raws keeps only the final source and the 800 small block strings.
+    // returns SlicedStrings backed by the full input. Detaching the raws
+    // keeps only the final source and the individual block strings.
     expect(retained).toBeGreaterThan(20 * 1024 * 1024);
     expect(detached).toBeLessThan(3 * 1024 * 1024);
     expect(detached).toBeLessThan(retained / 8);
