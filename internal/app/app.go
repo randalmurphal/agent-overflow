@@ -1254,7 +1254,7 @@ type App struct {
 	// mutated afterwards.
 	isolatedWorkspaceRoot string
 	// downloadsIsolated keeps saved files under the app data directory
-	// instead of the user's Downloads folder (downloadsDir). A mocked boot
+	// instead of the user's Downloads folder. A mocked boot
 	// inherits the developer's HOME and the launcher's environment, so
 	// without it a harness save would write into their real Downloads.
 	// Set once before Start; never mutated afterwards.

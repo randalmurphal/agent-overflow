@@ -205,8 +205,7 @@ export function forgeAttachmentName(pr: Pick<PRRef, 'forge' | 'host'>, href: str
 
 /**
  * The URL a browser would open for this attachment, or null when it cannot
- * be derived. Used as the hover title, as the phone shell's external open,
- * and as the fallback link beside a failed fetch so the user is never stuck.
+ * be derived. Used for the hover title and as a fallback if fetching fails.
  *
  * GitHub references are absolute as written, normalized to https. A GitLab
  * upload is usually relative to the project, so the PR/MR web URL supplies

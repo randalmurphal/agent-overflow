@@ -61,7 +61,7 @@ func TestDesktopDownload(t *testing.T) {
 	if !app.downloadsIsolated {
 		t.Fatal("test must use isolated downloads")
 	}
-	dir, err := app.downloadsDir()
+	dir, err := DesktopDownloads(app).Directory()
 	if err != nil {
 		t.Fatal(err)
 	}

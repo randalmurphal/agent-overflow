@@ -94,12 +94,12 @@ func TestDownloadsDirPrefersTheWindowsDownloadsFolder(t *testing.T) {
 	t.Setenv(wsldistro.DownloadsEnv, windowsDownloads)
 	app := &App{configDir: t.TempDir()}
 
-	got, err := app.downloadsDir()
+	got, err := DesktopDownloads(app).Directory()
 	if err != nil {
-		t.Fatalf("downloadsDir: %v", err)
+		t.Fatalf("Downloads directory: %v", err)
 	}
 	if got != windowsDownloads {
-		t.Fatalf("downloadsDir = %q, want the exported Windows folder %q", got, windowsDownloads)
+		t.Fatalf("Downloads directory = %q, want the exported Windows folder %q", got, windowsDownloads)
 	}
 }
 
@@ -120,12 +120,12 @@ func TestDownloadsDirIgnoresAnUnusableWindowsExport(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(wsldistro.DownloadsEnv, value)
 			app := &App{configDir: t.TempDir()}
-			got, err := app.downloadsDir()
+			got, err := DesktopDownloads(app).Directory()
 			if err != nil {
-				t.Fatalf("downloadsDir: %v", err)
+				t.Fatalf("Downloads directory: %v", err)
 			}
 			if got != homeDownloads {
-				t.Fatalf("downloadsDir = %q, want the home Downloads %q", got, homeDownloads)
+				t.Fatalf("Downloads directory = %q, want the home Downloads %q", got, homeDownloads)
 			}
 		})
 	}
@@ -140,12 +140,12 @@ func TestDownloadsDirStaysInTheDataDirectoryForAnIsolatedBoot(t *testing.T) {
 	app := &App{configDir: t.TempDir()}
 	ConfigureIsolation(app, IsolationConfig{})
 
-	got, err := app.downloadsDir()
+	got, err := DesktopDownloads(app).Directory()
 	if err != nil {
-		t.Fatalf("downloadsDir: %v", err)
+		t.Fatalf("Downloads directory: %v", err)
 	}
 	if want := filepath.Join(app.configDir, "downloads"); got != want {
-		t.Fatalf("downloadsDir = %q, want the isolated %q", got, want)
+		t.Fatalf("Downloads directory = %q, want the isolated %q", got, want)
 	}
 }
 

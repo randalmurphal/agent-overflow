@@ -257,6 +257,6 @@ test('a background agent’s card lands knowing its rows and hydrates on expand'
   await card.getByTestId('subagent-group-toggle').first().click();
   const body = card.getByTestId('subagent-group-body').first();
   await expect(body.getByText('Shard reviewed: nothing drifted.')).toBeVisible();
-  await expect(body.getByRole('link', { name: 'Open README.md in editor' })).toBeVisible();
+  await expect(body.getByRole('link', { name: 'View README.md' })).toBeVisible();
   await expect(body.getByText(/No child entries captured/i)).toHaveCount(0);
 });

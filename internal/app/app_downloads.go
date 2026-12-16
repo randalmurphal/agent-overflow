@@ -14,13 +14,11 @@ func DesktopDownloads(a *App) downloads.Destination {
 	return downloads.Destination{ConfigDir: a.configDir, Isolated: a.downloadsIsolated}
 }
 
-func (a *App) downloadsDir() (string, error) { return DesktopDownloads(a).Directory() }
-
 func (a *App) saveDownloadFrom(name, mimeType string, write func(io.Writer) error) (string, error) {
 	return DesktopDownloads(a).Save(name, mimeType, write)
 }
 
-// saveDownload writes data under name into downloadsDir without replacing
+// saveDownload writes data under name in Downloads without replacing
 // an existing file, and returns the path it wrote. mimeType is the type
 // the bytes were classified as; it supplies the extension a name without
 // one needs to open in the right program.

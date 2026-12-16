@@ -268,7 +268,8 @@ test('backgrounding a running inline agent returns the turn and the mirror conti
   await advance(harness, mockId, 'finish');
   await expect(paneTimeline.getByText(MIRROR_TEXT)).toBeVisible();
   // ...tool rows included, not just the text.
-  await expect(paneTimeline.getByRole('link', { name: 'Open README.md in editor' })).toBeVisible();
+  const readme = paneTimeline.getByRole('link', { name: 'View README.md' });
+  await expect(readme).toBeVisible();
   // The card is back, at the completion point, settled, with no output
   // error: completion did not try to read the missing output file.
   await expect(timeline.getByTestId('subagent-group')).toHaveCount(1);
@@ -299,4 +300,7 @@ test('backgrounding a running inline agent returns the turn and the mirror conti
       };
     })
     .toEqual({ mirrored: ['tu-agent'], bells: 0, launchLabel: true });
+
+  await readme.click();
+  await expect(page.getByTestId('workspace-file').getByRole('heading', { name: 'fixture' })).toBeVisible();
 });

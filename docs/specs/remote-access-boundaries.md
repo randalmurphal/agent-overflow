@@ -15,12 +15,14 @@ navigate the app window, and the former same-origin design-file route exposed
 unauthenticated HTML and symlink-following file reads. The shared markdown root
 cause was fixed on 2026-08-18: links and images now render only after
 `transformUrl` approval, while path-shaped links use the nonce-protected
-`agent-overflow:open` editor flow. The remaining file-route exposure was removed
+`agent-overflow:open` file flow. The remaining file-route exposure was removed
 with the retired design subsystem on 2026-08-30; the route no longer exists.
 
-The click-time file gate remains `editor.ResolvePath`: existing regular files
-open from anywhere, folder opens are refused (`.vscode/` tasks execute on folder
-open), and UNC paths plus out-of-workspace scaffolding remain refused.
+The [workspace file viewer](./remote-access.md) reads regular text files
+inside a verified checkout. Explicit local editor actions use
+`editor.ResolvePath`, which refuses directory links, UNC paths and new
+files outside the checkout. An SSH editor launch uses the viewing
+desktop's SSH alias and passes remote paths as URI arguments.
 
 **Re-verified 2026-08-30** against the first-party markdown renderer
 (svelte-streamdown was adopted into `src/` since the original audit).
@@ -55,28 +57,24 @@ during parsing and the bytes come from the thread's machine over the
 transport (`GetLocalImage`, route `selected`, `files:read`, then the
 ticketed `GET /attachments/image/{contentID}`), so a paired browser sees
 them too. A local image has the image menu with Copy Path and Copy
-Markdown, which copy the reference as the agent wrote it; Copy Image and
-a browser download read the original (`maxWidth` 0), and Save elsewhere
-is `SaveLocalImage` on the thread's computer (`attachments:write`). A forge
-attachment referenced by PR/MR
-content (a GitLab `/uploads/<hex>/` path, a GitHub user-attachment URL,
+Markdown, which copy the reference as the agent wrote it. Copy Image
+and Save use the original. On the owning desktop, `SaveLocalImage`
+requires `attachments:write`. Other viewers fetch the original
+(`maxWidth` 0) and save it on their device.
+
+A forge attachment referenced by PR/MR content (a GitLab
+`/uploads/<hex>/` path, a GitHub user-attachment URL,
 an `<img>` or `<video>` src, including one inside an HTML wrapper the
 sanitizer handles, where the element is emitted without its `src` and
 the app hydrates the marker) is fetched by the backend with the user's
 `gh`/`glab` login on the computer that owns the pull request and served
 once through a single-use ticket, so the page never presents a forge
 credential and a private asset renders on a paired browser and the
-phone shell. The frontend renders by the kind the backend sniffed from
-the bytes, not by what the reference claimed: `file` kinds are never
-rendered, only saved to the owning computer, downloaded by the browser
-or opened on the forge, and `image/svg+xml` uses a `data:` URL rather
-than a blob URL so a navigated-to SVG cannot run script on the app
-origin. A forge `image` has the image menu (`stores/imageMenuActions.ts`):
-Copy Image rasterises the original to PNG (the bytes the page holds, or
-a fetch of the original when it painted a display-size derivative), and the
-save row runs the same activation as a file chip, labelled "Open on
-GitHub" or "Open on GitLab" where that activation opens the forge page
-instead of saving. The element is found by the nonce-gated href it
+phone shell. The backend identifies the file type from its bytes.
+File chips save to the viewing device. SVGs use a `data:` URL so
+a navigated-to SVG cannot run script on the app origin. The forge
+image menu copies the original as PNG and saves it through the same
+path as a file chip. The element is found by the nonce-gated href it
 carries, so forge-written HTML cannot name one.
 
 The same-origin bootstrap credential is closed: as of 2026-08-31
