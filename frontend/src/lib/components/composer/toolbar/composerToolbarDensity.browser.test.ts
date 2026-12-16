@@ -144,6 +144,30 @@ it('keeps its rung while its container has no width, and reads again when it has
   }
 });
 
+it('keeps the roomiest rung when it reads while scrolled wholly left of the window', async () => {
+  const { target, toolbar } = mountToolbar(WIDE_PX);
+  try {
+    await frames(4);
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+    // The toolbar holds children that lay out no box. Each one reports its
+    // rect at the window's origin, which lies right of a toolbar scrolled
+    // past the left edge.
+    expect([...toolbar.children].some(child => child.getClientRects().length === 0)).toBe(true);
+
+    // A pane scrolled off the left of the pane strip, whose toolbar
+    // resizes there (a meter gaining a digit).
+    target.style.position = 'fixed';
+    target.style.left = `${-2 * WIDE_PX}px`;
+    await frames(2);
+    target.style.width = `${WIDE_PX - 20}px`;
+    await frames(4);
+    expect(toolbar.getBoundingClientRect().right).toBeLessThan(0);
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+  } finally {
+    target.remove();
+  }
+});
+
 it('keeps the provider and split Send action reachable alongside the status icons', async () => {
   setCompactLayoutForTest(true);
   const target = document.createElement('div');
