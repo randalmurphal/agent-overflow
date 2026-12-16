@@ -166,6 +166,56 @@ func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
 		}
 		return thread, archive.String()
 	}
+	// A tampered or foreign archive: the import decodes the staged session
+	// with the draft and refuses one that does not validate, as it refuses
+	// other malformed fields, and stores a valid one in its one encoding.
+	staged := `"nextSession":{"kind":"different","provider":"codex","model":"gpt-test"}`
+	for name, tc := range map[string]struct {
+		replacement string
+		refused     bool
+	}{
+		"reordered keys":       {replacement: `"nextSession":{"model":"gpt-test","provider":"codex","kind":"different"}`},
+		"an array":             {replacement: `"nextSession":[{"kind":"different","provider":"codex","model":"gpt-test"}]`, refused: true},
+		"an unknown kind":      {replacement: `"nextSession":{"kind":"same","provider":"codex","model":"gpt-test"}`, refused: true},
+		"an unknown provider":  {replacement: `"nextSession":{"kind":"different","provider":"nobody","model":"gpt-test"}`, refused: true},
+		"a model not a string": {replacement: `"nextSession":{"kind":"different","provider":"codex","model":{}}`, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			thread, archive := exported(t, "T")
+			if strings.Count(archive, staged) != 1 {
+				t.Fatalf("the archive does not carry the staged session once:\n%s", archive)
+			}
+			archive = strings.Replace(archive, staged, tc.replacement, 1)
+			request := transferRequest("T", "copy", "incoming")
+			if _, err := s.CreateThreadTransfer(request); err != nil {
+				t.Fatal(err)
+			}
+			advanceTransfer(t, s, request.ID, "prepared")
+			_, err := s.CommitIncomingThreadTransfer(context.Background(), request.ID, strings.Repeat("b", 64), transferTestSecret(),
+				thread, strings.NewReader(archive))
+			if tc.refused {
+				if !errors.Is(err, sessionswitch.ErrInvalidChoice) {
+					t.Fatalf("the import = %v, want it refused with ErrInvalidChoice", err)
+				}
+				if _, found, err := s.GetThreadDraft("T"); err != nil || found {
+					t.Fatalf("the refused import wrote a draft: found %v, %v", found, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stored string
+			if err := s.db.QueryRow(`SELECT next_session FROM thread_drafts WHERE thread_id = 'T'`).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if want, _ := sessionswitch.Encode(stagedDifferent); stored != want {
+				t.Fatalf("the import stored %s, want the one encoding %s", stored, want)
+			}
+		})
+	}
+
 	for _, kind := range []string{"copy", "move", "return"} {
 		t.Run(kind, func(t *testing.T) {
 			s := newTestStore(t)

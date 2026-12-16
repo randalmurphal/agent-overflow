@@ -156,6 +156,36 @@ func TestAPersonsSendStartsTheSessionItsDraftStaged(t *testing.T) {
 	}
 }
 
+// A client's snapshot names the staged session by its value: a send whose
+// snapshot spells the choice with its keys in another order starts the
+// staged session, and a snapshot whose choice does not validate does not
+// decode, so no send reads it.
+func TestASnapshotNamesTheStagedSessionByItsValue(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first on claude")
+	f.stageDraft(t, "on codex", differentWork)
+	var snapshot DraftSnapshot
+	if err := json.Unmarshal([]byte(`{"content":"on codex","attachmentIds":[],"terminalChips":[],
+		"nextSession":{"model":"gpt-5.4","provider":"codex","kind":"different"}}`), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := f.sendDraft(snapshot, false)
+	if err != nil {
+		t.Fatalf("send of a snapshot naming the staged session in another key order: %v", err)
+	}
+	f.awaitTurnEnd(t, turn)
+	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Provider != string(provider.Codex) {
+		t.Fatalf("after the send the thread runs %s, %v; want the staged Codex session", thread.Provider, err)
+	}
+	for _, choice := range []string{`["codex"]`, `{"kind":"same","provider":"codex","model":"gpt-5.4"}`, `{"kind":"different","provider":"nobody","model":"gpt-5.4"}`} {
+		var refused DraftSnapshot
+		if err := json.Unmarshal([]byte(`{"content":"x","nextSession":`+choice+`}`), &refused); !errors.Is(err, sessionswitch.ErrInvalidChoice) {
+			t.Errorf("a snapshot staging %s decodes with %v; want ErrInvalidChoice", choice, err)
+		}
+	}
+}
+
 // A message that fails after the switch committed keeps the draft's text
 // with nothing staged, and every screen hears that the draft changed: the
 // thread is on its next session, and the next send opens it.
@@ -452,8 +482,16 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 			t.Fatalf("staging %+v = %v; want it refused", choice, err)
 		}
 	}
-	if err := f.app.stageNextSession(t.Context(), f.caller.ID, &sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: "nobody", Model: "m"}); err == nil {
-		t.Fatal("staging a provider that does not exist was accepted")
+	for _, choice := range []sessionswitch.Choice{
+		{Kind: sessionswitch.KindDifferent, Provider: "nobody", Model: "m"},
+		{Kind: sessionswitch.KindDifferent, Provider: string(provider.Codex), Model: " gpt-5.4"},
+	} {
+		if err := f.app.stageNextSession(t.Context(), f.caller.ID, &choice); !errors.Is(err, errSwitchRefused) || !errors.Is(err, sessionswitch.ErrInvalidChoice) {
+			t.Fatalf("staging %+v = %v; want it refused as an invalid choice", choice, err)
+		}
+	}
+	if _, err := f.app.startStagedSession(t.Context(), f.caller.ID, sessionswitch.Choice{Kind: "continue", Provider: string(provider.Codex), Model: "gpt-5.4"}, false); !errors.Is(err, sessionswitch.ErrInvalidChoice) {
+		t.Fatalf("a send's switch of a choice that does not validate = %v; want ErrInvalidChoice", err)
 	}
 	broadcasts.expectSilence("the refused stagings")
 	if _, found, err := f.app.store.GetThreadDraft(f.caller.ID); err != nil || found {
