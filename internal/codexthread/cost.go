@@ -19,18 +19,25 @@ import (
 // because billing can lag execution. Never derive per-turn cost from these totals.
 // Session tokens and rollback epochs fence reads against provider-thread changes.
 func (a *Service) NoteThreadCost(threadID, sessionToken string) {
-	if a.store == nil || threadID == "" || a.lifeCtx().Err() != nil || a.isShuttingDown() {
+	if a.store == nil || threadID == "" {
 		return
 	}
 	a.costMu.Lock()
+	defer a.costMu.Unlock()
+	a.noteThreadCostLocked(threadID, sessionToken)
+}
+
+// noteThreadCostLocked is NoteThreadCost for a caller that holds costMu.
+func (a *Service) noteThreadCostLocked(threadID, sessionToken string) {
+	if a.lifeCtx().Err() != nil || a.isShuttingDown() {
+		return
+	}
 	leave, admitted := a.costWork.Enter()
 	if !admitted {
-		a.costMu.Unlock()
 		return
 	}
 	epoch, ok := a.claimThreadCostReadLocked(threadID, sessionToken)
 	if !ok {
-		a.costMu.Unlock()
 		leave()
 		// A read for this thread is already out. It is NOT enough to drop
 		// this turn: the in-flight request may have been sent — and the
@@ -44,7 +51,6 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 	}
 	ctx, cancel := context.WithCancel(a.lifeCtx())
 	a.costInflight[threadID].cancel = cancel
-	a.costMu.Unlock()
 	a.costWork.GoEntered(leave, func() {
 		defer cancel()
 		token := sessionToken
@@ -67,7 +73,7 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 					retry++
 				}
 			} else {
-				next, nextEpoch, again := a.nextThreadCostRead(threadID)
+				next, nextEpoch, again := a.nextThreadCostRead(ctx, threadID)
 				if !again {
 					return
 				}
@@ -103,7 +109,9 @@ func (a *Service) claimThreadCostReadLocked(threadID, sessionToken string) (uint
 }
 
 // nextCodexThreadCostRead ends one pass: it reports the token and epoch for
-// another one, or RELEASES the slot and reports false.
+// another one, or RELEASES the slot and reports false. A canceled pass
+// releases it, and a rerun owed starts on a context of its own
+// (releaseThreadCostReadLocked).
 //
 // The release and the dirty check are one critical section on purpose. Split
 // apart — take the flag, return, release in a defer — a settle landing in
@@ -111,14 +119,14 @@ func (a *Service) claimThreadCostReadLocked(threadID, sessionToken string) (uint
 // already been told "someone else will re-read for you". The wakeup is lost
 // and the stored figure stays behind the last settled turn until some future
 // turn happens to settle while the slot is free.
-func (a *Service) nextThreadCostRead(threadID string) (string, uint64, bool) {
+func (a *Service) nextThreadCostRead(ctx context.Context, threadID string) (string, uint64, bool) {
 	a.costMu.Lock()
 	defer a.costMu.Unlock()
 	slot, ok := a.costInflight[threadID]
 	if !ok {
 		return "", 0, false
 	}
-	if !slot.dirty {
+	if !slot.dirty || ctx.Err() != nil {
 		a.releaseThreadCostReadLocked(threadID, slot)
 		return "", 0, false
 	}
@@ -171,10 +179,17 @@ func (a *Service) waitThreadCostRead(ctx context.Context, threadID string, epoch
 }
 
 // releaseThreadCostReadLocked frees threadID's read slot and says so to a
-// switch waiting on it (SettleThreadCost). The caller holds costMu.
+// switch waiting on it (SettleThreadCost). A slot released dirty reads
+// again, whoever held it: a settle that marked it was told "someone else
+// will re-read for you" (claimThreadCostReadLocked). The rerun rides the
+// slot's session token, so it reads nothing once that session is gone. The
+// caller holds costMu.
 func (a *Service) releaseThreadCostReadLocked(threadID string, slot *threadCostRead) {
 	delete(a.costInflight, threadID)
 	close(slot.done)
+	if slot.dirty {
+		a.noteThreadCostLocked(threadID, slot.token)
+	}
 }
 
 // SettleThreadCost takes the final cost read of threadID's live Codex
@@ -184,17 +199,19 @@ func (a *Service) releaseThreadCostReadLocked(threadID string, slot *threadCostR
 // read runs against the live session and stores its answer, and the slot
 // stays the switch's: a turn settling meanwhile marks it dirty and starts
 // no loop. release frees it once the switch has committed or failed, so no
-// read for the closed session writes after the move. release(false), for
-// a switch that did not commit, leaves polling as the switch found it: a
-// poll it fenced, or a turn that settled meanwhile, polls again on the
-// session. A read or write that fails, a cancelled one, or no session under
-// sessionToken releases the slot that way and returns the error, so the
-// switch refuses; a state answer (no figure to read) is no error. The
-// figure is what the backend reports at the switch: billing that lags the
-// session's last turn is not re-read once its process is closed.
-func (a *Service) SettleThreadCost(ctx context.Context, threadID, sessionToken string) (release func(committed bool), err error) {
+// read for the closed session writes after the move. The slot starts dirty
+// when the switch fenced a poll, so its release, like a turn that settled
+// meanwhile, polls again under sessionToken: on the session after a switch
+// that did not close it, and nothing after one that did. A switch canceled
+// while it waits for the fenced poll marks that poll's slot dirty
+// instead. A read or write that fails, a cancelled one, or no session under
+// sessionToken releases the slot and returns the error, so the switch
+// refuses; a state answer (no figure to read) is no error. The figure is
+// what the backend reports at the switch: billing that lags the session's
+// last turn is not re-read once its process is closed.
+func (a *Service) SettleThreadCost(ctx context.Context, threadID, sessionToken string) (release func(), err error) {
 	if a.store == nil || threadID == "" {
-		return func(bool) {}, nil
+		return func() {}, nil
 	}
 	fenced := false
 	for {
@@ -217,7 +234,7 @@ func (a *Service) SettleThreadCost(ctx context.Context, threadID, sessionToken s
 		select {
 		case <-done:
 		case <-ctx.Done():
-			a.resumeThreadCost(threadID, sessionToken)
+			a.NoteThreadCost(threadID, sessionToken)
 			return nil, ctx.Err()
 		}
 	}
@@ -227,35 +244,24 @@ func (a *Service) SettleThreadCost(ctx context.Context, threadID, sessionToken s
 		return nil, a.shutdownError()
 	}
 	readCtx, cancel := context.WithCancel(ctx)
-	slot := &threadCostRead{cancel: cancel, token: sessionToken, wake: make(chan struct{}, 1), done: make(chan struct{}), settling: true}
+	slot := &threadCostRead{cancel: cancel, token: sessionToken, wake: make(chan struct{}, 1), done: make(chan struct{}), settling: true, dirty: fenced}
 	a.costInflight[threadID] = slot
 	a.costMu.Unlock()
 	_, readErr := a.readThreadCost(readCtx, threadID, sessionToken, slot.epoch)
 	cancel()
 	leave()
-	release = func(committed bool) {
+	release = func() {
 		a.costMu.Lock()
-		held := a.costInflight[threadID] == slot
-		if held {
+		defer a.costMu.Unlock()
+		if a.costInflight[threadID] == slot {
 			a.releaseThreadCostReadLocked(threadID, slot)
-		}
-		resume, token := held && !committed && (fenced || slot.dirty), slot.token
-		a.costMu.Unlock()
-		if resume {
-			a.resumeThreadCost(threadID, token)
 		}
 	}
 	if readErr != nil {
-		release(false)
+		release()
 		return nil, readErr
 	}
 	return release, nil
-}
-
-// resumeThreadCost polls threadID's figure again after a switch that did
-// not commit: the session it fenced is still the thread's.
-func (a *Service) resumeThreadCost(threadID, sessionToken string) {
-	a.NoteThreadCost(threadID, sessionToken)
 }
 
 // threadCostReadIsCurrentLocked reports whether a read that started at epoch

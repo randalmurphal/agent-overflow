@@ -93,7 +93,7 @@ func (a *Service) claimCodexThreadCostRead(threadID, sessionToken string) (uint6
 }
 
 func (a *Service) nextCodexThreadCostRead(threadID string) (string, uint64, bool) {
-	return a.nextThreadCostRead(threadID)
+	return a.nextThreadCostRead(context.Background(), threadID)
 }
 
 func (a *Service) codexThreadCostReadIsCurrent(threadID string, epoch uint64) bool {
@@ -737,7 +737,7 @@ func TestNewSessionFencesPreviousCostRead(t *testing.T) {
 	if a.threadCostReadIsCurrent("t", epoch) {
 		t.Fatal("old session estimate can overwrite replacement")
 	}
-	token, nextEpoch, again := a.nextThreadCostRead("t")
+	token, nextEpoch, again := a.nextThreadCostRead(context.Background(), "t")
 	if !again || token != "new-session" || !a.threadCostReadIsCurrent("t", nextEpoch) {
 		t.Fatal("replacement lost its read")
 	}
@@ -932,7 +932,7 @@ func TestSettleThreadCostOnAFreshService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release(true)
+	release()
 	a.Close()
 }
 
@@ -986,7 +986,7 @@ func TestSettleThreadCostWaitsForTheReadOut(t *testing.T) {
 	<-entered
 
 	type settled struct {
-		release func(bool)
+		release func()
 		err     error
 	}
 	result := make(chan settled, 1)
@@ -1022,13 +1022,10 @@ func TestSettleThreadCostWaitsForTheReadOut(t *testing.T) {
 	if !held || a.costWork.Members() != 0 {
 		t.Fatalf("a settle during the switch: slot %+v, %d readers; want the switch's slot, dirty, no reader", slot, a.costWork.Members())
 	}
-	got.release(true)
-	a.costMu.Lock()
-	left := len(a.costInflight)
-	a.costMu.Unlock()
-	if left != 0 {
-		t.Fatalf("release left %d slots", left)
-	}
+	// Released dirty, the slot reads again under the switch's token, here
+	// a session still live, and the read ends on its state answer.
+	got.release()
+	waitfor.Until(t, "the settle's rerun to end", func() bool { return lookups.Load() == 3 && !a.costSlotHeld("t") && a.costWork.Members() == 0 })
 }
 
 // costFigureSession is a Codex session whose usage reads answer a figure
@@ -1087,9 +1084,59 @@ func TestAnAbortedSwitchLeavesThePollRunning(t *testing.T) {
 	if reads.Load() != 2 {
 		t.Fatalf("reads after the switch's final read = %d, want 2", reads.Load())
 	}
-	release(false)
+	release()
 	waitfor.Until(t, "the poll to run again", func() bool { return reads.Load() == 3 })
 	if !a.costSlotHeld("t") {
 		t.Fatal("the resumed poll does not hold the slot while billing settles")
 	}
+}
+
+// A switch canceled while it waits for the poll it fenced to exit leaves
+// the poll running: the cancel marks the poll's slot dirty, and a slot
+// released dirty reads again, on a context of its own.
+func TestASwitchCanceledWhileItWaitsLeavesThePollRunning(t *testing.T) {
+	a := newCostTestHarness(t)
+	t.Cleanup(a.Close)
+	if err := a.store.CreateThread(codexCostThread("t", "provider-t")); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate)
+	figure := int64(1_000_000)
+	a.sessions["t"] = LiveSession{Token: "token", Session: codex.NewThreadUsageTestSession(func(context.Context) (codex.ThreadUsage, error) {
+		// The first read outlives its cancel, as a request already on the
+		// wire does.
+		if reads.Add(1) == 1 {
+			close(entered)
+			<-gate
+		}
+		return codex.ThreadUsage{ThreadID: "provider-t", USDMicros: &figure}, nil
+	})}
+	a.costRetryDelays = [3]time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	a.NoteThreadCost("t", "token")
+	<-entered
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := a.SettleThreadCost(ctx, "t", "token")
+		result <- err
+	}()
+	waitfor.Until(t, "the switch to fence the poll", func() bool {
+		a.costMu.Lock()
+		defer a.costMu.Unlock()
+		slot := a.costInflight["t"]
+		return slot != nil && !slot.settling && slot.epoch == 1
+	})
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled switch = %v, want context.Canceled", err)
+	}
+	openGate()
+	// The fenced read stores nothing; the poll then reads once and once per
+	// retry delay, as an ordinary turn's does.
+	waitfor.Until(t, "the poll to run again", func() bool { return reads.Load() == 5 && !a.costSlotHeld("t") })
 }

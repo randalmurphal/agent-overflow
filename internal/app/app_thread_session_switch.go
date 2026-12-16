@@ -58,9 +58,11 @@ var errSwitchRefused = errors.New("start a new session")
 //     the commit (readRequestsToSettle).
 //  5. The facts (readSwitchFacts), with the one-time facts of an opening no
 //     kept turn took (Facts.Carry).
-//  6. A Codex session's final cost read (SettleThreadCost); a failed read
-//     refuses. Its slot is the switch's until it returns, and a switch
-//     that does not commit leaves the session's cost poll as it found it.
+//  6. A Codex session's final cost read (SettleThreadCost), which stores
+//     and emits the figure; a failed read refuses. Its slot is the
+//     switch's until it returns. Released, it polls again if the switch
+//     fenced a poll or a turn settled meanwhile: on the session after a
+//     switch that did not close it, and nothing after one that did.
 //  7. The thread mutation lock, held through the commit, and autonomy again
 //     against the runtime mode read under it: a Claude or Antigravity
 //     permission report changes the mode under that lock alone.
@@ -167,16 +169,13 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		written.Bound()
 		return json.Marshal(written)
 	}
-	// committed tells the final cost read's release whether the session
-	// it read closed; a switch that did not commit leaves its poll running.
-	committed := false
 	sess, hasSession := a.sessionManager().get(threadID)
 	if hasSession && sess.Codex != nil {
 		release, err := a.codexThreadService().SettleThreadCost(ctx, threadID, sess.Token)
 		if err != nil {
 			return store.Thread{}, fmt.Errorf("%w: the final cost read: %w", errSwitchRefused, err)
 		}
-		defer func() { release(committed) }()
+		defer release()
 	}
 	unlockMutable, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
@@ -234,7 +233,6 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
 	}
-	committed = true
 	// A death of the closed session restores nothing now: its restore
 	// waits for the thread action lock, and the queue is the next
 	// session's. A failed commit leaves that restore valid.
