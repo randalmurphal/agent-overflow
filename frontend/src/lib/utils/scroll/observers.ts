@@ -22,8 +22,7 @@ const CONTENT_REFLOW_SETTLE_WINDOW_MS = 250;
 // Trailing corrections after a displaced bottom anchor belong to that
 // remeasurement. Only another displaced anchor starts a new window.
 const PINNED_REMEASURE_SETTLE_WINDOW_MS = 250;
-// A slow initial slice can keep correcting after reveal. The first live
-// update or structural append ends this classification immediately.
+// A slow initial slice can keep correcting after reveal.
 const COLD_LOAD_SETTLE_MAX_MS = 8000;
 
 // Initial measurement and typesetting can both move the end. A settled
@@ -72,6 +71,8 @@ export interface ContentObserver {
   deliverSample(sample: ContentGeometrySample): void;
   /** Reset the warm-up gate: sync-pin mode until quiet/failsafe fires again. */
   beginWarmup(): void;
+  /** An append ends initial-load correction even if layout is delayed. */
+  endColdLoadSettle(): void;
   /** Clear content-geometry correlation baselines for a fresh thread/document swap without detaching listeners. */
   resetBaseline(): void;
   /** Most recent authoritative geometry delivered to this observer (height + width), if any. */
@@ -204,15 +205,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
 
     const delta = nextHeight - prev;
     const widthReflowActive = widthChanged || contentReflowSettleUntil > nowMs();
-    // Genuinely new content retires the cold-load window for good: from
-    // the first live stamp or armed structural append onward, growth is
-    // the bottom advancing and glides own the pane. Checked per delivery
-    // (not via a timer) so the delivery that carries the new content is
-    // itself classified as content, not correction.
-    if (
-      coldLoadSettleUntil !== 0
-      && (deps.liveContentActive() || deps.spring.structuralAppendPending())
-    ) {
+    // Streaming updates can grow an existing row without an append.
+    if (coldLoadSettleUntil !== 0 && deps.liveContentActive()) {
       coldLoadSettleUntil = 0;
     }
     const coldLoadSettleActive = coldLoadSettleUntil > nowMs();
@@ -371,6 +365,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     detach,
     deliverSample,
     beginWarmup,
+    endColdLoadSettle: () => { coldLoadSettleUntil = 0; },
     resetBaseline,
     lastGeometry,
     skipWarmup,

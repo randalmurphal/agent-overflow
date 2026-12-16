@@ -3880,13 +3880,15 @@ describe('createUseStickToBottomController — spring chase', () => {
       await advanceUntil(() => Math.abs(geom.scrollTop - (midGlide - 30)) <= 1);
     });
 
-    it('structural append mark spring-chases the next positive delta even when animation mode is instant', async () => {
+    it.each([0, 550])('glides the first append measured %i ms after its mark without a live stamp', async (delay) => {
       const ro = getRO();
       ro.fire(contentEl, 800);
       await waitMs(150);
       liveContent = false;
 
       controller.markStructuralContentPending();
+      // A delayed layout may outlast both the append mark and the live hold.
+      mockNow += delay;
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
       ro.fire(contentEl, 1000);
