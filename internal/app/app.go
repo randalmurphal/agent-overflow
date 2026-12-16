@@ -680,7 +680,8 @@ type App struct {
 	// sendStageFn runs at two points of a direct send where a turn the
 	// provider starts on its own can land: "placed" (between placement and
 	// the row's persist) and "persisted" (after the allocation lock is
-	// released).
+	// released), and at "switched", after a staged send's switch and before
+	// its placement, where another screen's queued message can land.
 	sendStageFn          func(threadID, stage string)
 	generateBranchNameFn func(store.Thread, string) (string, error)
 	// threadTitleGenerator is the test seam over the one provider-capable

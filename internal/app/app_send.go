@@ -634,7 +634,8 @@ func (a *App) sendMessageLocked(
 	// A person's send whose draft staged the next session starts it before
 	// anything of the message happens, so the message is the next session's
 	// first and carries its opening block. The switch refuses a turn that
-	// has not ended, so this message never queues behind one. Its commit
+	// has not ended, so this message never queues behind one, and it goes
+	// ahead of the messages the queue holds (messagePerson). Its commit
 	// takes the staged session from the draft, and the consume below
 	// compares what is left.
 	if opts.ConsumeDraft != nil && opts.ConsumeDraft.NextSession != nil {
@@ -644,6 +645,9 @@ func (a *App) sendMessageLocked(
 		consumed := *opts.ConsumeDraft
 		consumed.NextSession = nil
 		opts.ConsumeDraft = &consumed
+		if a.sendStageFn != nil {
+			a.sendStageFn(threadID, "switched")
+		}
 	}
 	// Before placement, so a queued message runs in the mode its caller was
 	// authorized for (requireAutonomyForThread judges the override): the
@@ -662,6 +666,9 @@ func (a *App) sendMessageLocked(
 	switch opts.Admission {
 	case admitQueueing:
 		intent = messageComposer
+		if opts.Origin == "" {
+			intent = messagePerson
+		}
 	case admitAtRest:
 		intent = messageAtRest
 	case admitDirect:
@@ -827,7 +834,10 @@ func (a *App) sendMessageLocked(
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: check prior items: %w", err)
 	}
-	if opts.onUserMessageReady != nil {
+	// A message that goes ahead of the queue starts its session before its
+	// row lands: a start that fails leaves no turn whose end would hand
+	// the queue to a start of its own, so the queue waits for the retry.
+	if opts.onUserMessageReady != nil || placement.aheadOfQueue {
 		if _, live := a.sessionManager().get(threadID); !live {
 			if err := a.startSession(ctx, threadID); err != nil {
 				return store.Item{}, fmt.Errorf("send message: start session: %w", err)

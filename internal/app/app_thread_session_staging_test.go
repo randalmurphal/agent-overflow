@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -14,6 +15,7 @@ import (
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
 )
@@ -468,4 +470,214 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 	if draft, err := f.app.GetDraft(f.caller.ID); err != nil || draft.NextSession != nil {
 		t.Fatalf("after the clear the draft reads %+v, %v; want nothing staged", draft, err)
 	}
+}
+
+var nextOnSonnet = NextSessionChoice{Kind: nextSessionDifferent, Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}
+
+// queueWaiting puts two messages of different kinds on the thread's queue,
+// waiting for its next turn boundary or session start: a request another
+// computer's thread sent, accepted and given back (held), and the person's
+// own message a session end put back. It returns the request's token.
+func (f *switchFixture) queueWaiting(t *testing.T) string {
+	t.Helper()
+	token, _ := queueRequestFromAnotherComputer(t, f.requestFixture)
+	f.app.requeueUnconfirmedFlushItems(f.caller.ID, []triage.UnconfirmedFlushItem{{
+		QueueItemID: "queue:mine", Message: "my earlier words", EnqueuedAt: time.Now().UnixMilli(),
+		QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:mine", NoRow: true}},
+		Payload:      flushQueuePayloadJSON(t, flushQueuePayload{SendID: "mine"}),
+	}}, queueRestoredReasonSessionDied)
+	f.requireWaiting(t)
+	return token
+}
+
+// requireWaiting requires the two messages of queueWaiting still waiting
+// in the thread's queue, in their order, with their rows, and none handed
+// to the dispatcher.
+func (f *switchFixture) requireWaiting(t *testing.T) {
+	t.Helper()
+	queued := f.app.triageRouter().QueuedFlushItems(f.caller.ID)
+	if len(queued) != 2 || !strings.Contains(queued[0].Message, "Fix the nil check.") || queued[1].Message != "my earlier words" {
+		t.Fatalf("queued = %+v; want the request, then the person's message", queued)
+	}
+	if n := f.app.flushDispatchItemCount(f.caller.ID); n != 0 {
+		t.Fatalf("the dispatcher holds %d messages, want none", n)
+	}
+	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 2 {
+		t.Fatalf("durable rows = %+v, want both messages'", rows)
+	}
+}
+
+// awaitQueueSent waits until the thread's queue is sent and claude was
+// written last, and returns what claude was written.
+func (f *switchFixture) awaitQueueSent(t *testing.T, last string) []string {
+	t.Helper()
+	var sent []string
+	waitfor.Until(t, "the queue to be sent", func() bool {
+		sent = f.claudeSent(t)
+		rows, err := f.app.store.ListFlushQueueItems(f.caller.ID)
+		return err == nil && len(rows) == 0 && !f.app.hasUndispatchedFlushItems(f.caller.ID) &&
+			len(sent) > 0 && strings.Contains(sent[len(sent)-1], last)
+	})
+	if len(sent) < 3 {
+		t.Fatalf("claude was written %q; want the first message, the person's, then what waited", sent)
+	}
+	return sent
+}
+
+// requireInOrder requires each of parts in text, each after the one before.
+func requireInOrder(t *testing.T, text string, parts ...string) {
+	t.Helper()
+	at := 0
+	for _, part := range parts {
+		i := strings.Index(text[at:], part)
+		if i < 0 {
+			t.Fatalf("%q is not in order in %q; want %q", part, text, parts)
+		}
+		at += i + len(part)
+	}
+}
+
+// A person's send of a staged draft goes ahead of what waits in the
+// queue: its message is the next session's first and carries the opening,
+// whose requests still open name the request that arrives next. The
+// messages that waited follow it in their own order.
+func TestAStagedSendGoesAheadOfWhatWaitsInTheQueue(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	token := f.queueWaiting(t)
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+
+	if _, err := f.sendDraft(snapshot, false); err != nil {
+		t.Fatalf("send of the staged draft: %v", err)
+	}
+	sent := f.awaitQueueSent(t, "my earlier words")
+	opening := sent[1]
+	if !strings.HasPrefix(opening, appMessageOpening+switchBlockOpening) || !strings.HasSuffix(opening, "on sonnet") {
+		t.Fatalf("claude's second message %q; want the person's, opened by the block", opening)
+	}
+	if !strings.Contains(opening, "Requests to you still open: token "+token+` from "Lead" (t-lead)`) {
+		t.Fatalf("the opening %q does not name the request still open", opening)
+	}
+	rest := strings.Join(sent[2:], "\n")
+	t.Logf("the session's first message:\n%s\n\nthen:\n%s", opening, rest)
+	if strings.Contains(rest, switchBlockOpening) {
+		t.Fatalf("a message after the person's carries the opening: %q", rest)
+	}
+	requireInOrder(t, rest, "Fix the nil check.", "my earlier words")
+}
+
+// failStagedSendBeforeItsSession sends a staged draft while two messages
+// wait in the queue, and fails the next session's start: the switch has
+// committed and no session came up. It requires the messages still
+// waiting, the draft's text kept with nothing staged, and no row of the
+// message, and lets the next start run.
+func (f *switchFixture) failStagedSendBeforeItsSession(t *testing.T) {
+	t.Helper()
+	f.send(t, "first")
+	f.queueWaiting(t)
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	f.app.setStartSessionFn(func(string) error { return errors.New("the provider would not start") })
+	if _, err := f.sendDraft(snapshot, false); err == nil || !strings.Contains(err.Error(), "the provider would not start") {
+		t.Fatalf("send of the staged draft = %v; want the start's failure", err)
+	}
+	f.app.setStartSessionFn(nil)
+	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Model != "claude-sonnet-4-6" {
+		t.Fatalf("after the failed start the thread runs %s, %v; want the staged session's", thread.Model, err)
+	}
+	f.requireWaiting(t)
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" || draft.NextSession != "" {
+		t.Fatalf("after the failed start the draft = %+v, want the text with nothing staged", draft)
+	}
+	items, err := f.app.store.ListItems(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Kind == "user_text" && item.Summary == "on sonnet" {
+			t.Fatalf("the failed send wrote its row %+v", item)
+		}
+	}
+}
+
+// A staged send whose session does not come up leaves the queue waiting,
+// so the person's retry is still the session's first message, opened by
+// the block, and what waited follows it in its order.
+func TestAStagedSendThatFailsBeforeItsSessionLeavesTheQueueWaiting(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.failStagedSendBeforeItsSession(t)
+
+	draft, err := f.app.GetDraft(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sendDraft(DraftSnapshot{Content: draft.Content}, false); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	sent := f.awaitQueueSent(t, "my earlier words")
+	if !strings.HasPrefix(sent[1], appMessageOpening+switchBlockOpening) || !strings.HasSuffix(sent[1], "on sonnet") {
+		t.Fatalf("claude's second message %q; want the retry, opened by the block", sent[1])
+	}
+	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words")
+}
+
+// After a staged send whose session did not come up, a message another
+// thread sends is not the person's: it queues behind what waits, as any
+// such message does, and the first of those carries the opening.
+func TestAnAgentsMessageAfterAFailedStagedSendKeepsTheQueueOrder(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.failStagedSendBeforeItsSession(t)
+
+	lead, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.adapter().Send(t.Context(), threadtools.Caller{ThreadID: lead.ID, Title: lead.Title, ComputerID: "local-computer", ComputerName: "This Mac"},
+		threadtools.SendCall{ThreadID: f.caller.ID, Message: "from the lead"}); err != nil {
+		t.Fatalf("thread_send: %v", err)
+	}
+	var sent []string
+	waitfor.Until(t, "the queue to be sent", func() bool {
+		sent = f.claudeSent(t)
+		rows, err := f.app.store.ListFlushQueueItems(f.caller.ID)
+		return err == nil && len(rows) == 0 && !f.app.hasUndispatchedFlushItems(f.caller.ID) && strings.Contains(strings.Join(sent, "\n"), "from the lead")
+	})
+	rest := strings.Join(sent[1:], "\n")
+	if !strings.HasPrefix(rest, appMessageOpening+switchBlockOpening) {
+		t.Fatalf("claude was written %q after the first message; want the opening first", rest)
+	}
+	requireInOrder(t, rest, switchBlockOpening, "Fix the nil check.", "my earlier words", "from the lead")
+}
+
+// A message another screen queues while the person's staged send runs,
+// after its switch and before its message is placed, goes behind the
+// person's message and behind what waited before it: none is lost.
+func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	f.queueWaiting(t)
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	queuedErr := make(chan error, 1)
+	f.app.sendStageFn = func(threadID, stage string) {
+		if threadID != f.caller.ID || stage != "switched" {
+			return
+		}
+		_, err := f.app.RegisterQueueItem(context.Background(), f.caller.ID, "from the other screen", SendMessageOptions{SendID: uuid.NewString()})
+		queuedErr <- err
+	}
+
+	if _, err := f.sendDraft(snapshot, false); err != nil {
+		t.Fatalf("send of the staged draft: %v", err)
+	}
+	if err := <-queuedErr; err != nil {
+		t.Fatalf("the other screen's queued message: %v", err)
+	}
+	sent := f.awaitQueueSent(t, "from the other screen")
+	if !strings.HasPrefix(sent[1], appMessageOpening+switchBlockOpening) || !strings.HasSuffix(sent[1], "on sonnet") {
+		t.Fatalf("claude's second message %q; want the person's, opened by the block", sent[1])
+	}
+	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words", "from the other screen")
 }

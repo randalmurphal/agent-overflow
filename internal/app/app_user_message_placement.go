@@ -15,6 +15,7 @@ type userMessageIntent uint8
 const (
 	messageDirect        userMessageIntent = iota // Internal turn-opening send.
 	messageComposer                               // Queue when the backend is active or starting.
+	messagePerson                                 // messageComposer, ahead of the queue when it opens a switched session.
 	messageAtRest                                 // Refuse when the backend is active or starting.
 	messageFlush                                  // Dispatch an accepted queue item.
 	messageFlushFallback                          // Provider refused steer: start a fresh turn.
@@ -39,6 +40,10 @@ type userMessagePlacement struct {
 	// joinsActiveTurn is a flush delivered while a turn runs: Codex steers it
 	// into that turn and Claude takes it in at its next model call.
 	joinsActiveTurn bool
+	// aheadOfQueue is a person's message that opens the session a switch
+	// started while queued messages wait: it goes first, and they follow
+	// once its session is up (runSessionStart's flush).
+	aheadOfQueue bool
 	// liveStart is the start of the live session, read with the next
 	// turn's index; the zero value for a thread that never switched, and
 	// for a placement that joins the active turn, which opens no turn of
@@ -55,7 +60,7 @@ var errThreadWorking = errors.New("thread is working: a message sent now would q
 func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessageIntent) (userMessagePlacement, error) {
 	var active store.Turn
 	var found bool
-	composer := intent == messageComposer || intent == messageAtRest
+	composer := intent == messageComposer || intent == messagePerson || intent == messageAtRest
 	if composer || intent == messageFlush {
 		var err error
 		active, found, err = a.store.GetActiveTurn(thread.ID)
@@ -70,10 +75,20 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 			return userMessagePlacement{}, err
 		}
 	}
-	if composer && !found {
+	aheadOfQueue := false
+	if composer && !found && a.hasUndispatchedFlushItems(thread.ID) {
 		// An earlier message still queued goes first: a direct send would
-		// reach the provider ahead of it.
-		found = a.hasUndispatchedFlushItems(thread.ID)
+		// reach the provider ahead of it. The person's message that opens
+		// the session a switch started goes ahead instead: the person
+		// started that session for it, and the opening rides with it.
+		found = true
+		if intent == messagePerson {
+			opens, err := a.opensSwitchedSession(thread.ID)
+			if err != nil {
+				return userMessagePlacement{}, err
+			}
+			found, aheadOfQueue = !opens, opens
+		}
 	}
 	if composer && found {
 		if intent == messageAtRest {
@@ -88,7 +103,7 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 	if err != nil {
 		return userMessagePlacement{}, err
 	}
-	placement := userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart}
+	placement := userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart, aheadOfQueue: aheadOfQueue}
 	if intent == messageFlush || intent == messageFlushFallback {
 		placement.persistence = messageDeferUntilEcho
 		if intent == messageFlush && found {
@@ -151,7 +166,7 @@ func (a *App) userMessageItemID(threadID, sendID string, turnIndex int, intent u
 	switch intent {
 	case messageFlush, messageFlushFallback:
 		scope = "flush"
-	case messageDirect, messageComposer, messageAtRest:
+	case messageDirect, messageComposer, messagePerson, messageAtRest:
 	}
 	if sendID != "" {
 		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(sendID)).String()

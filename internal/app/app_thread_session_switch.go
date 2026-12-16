@@ -86,8 +86,9 @@ var errSwitchRefused = errors.New("start a new session")
 //     tracked. Codex terminals have no persisted rows to mark.
 //  9. The session ends, keeping the thread's queue (keepQueue); its
 //     process close ends Claude's background work. From here every exit
-//     sends the queue on: to the next session, or after a failed commit to
-//     the old one, which its next start resumes. The background rows
+//     of a switch no send runs sends the queue on: to the next session, or
+//     after a failed commit to the old one, which its next start resumes.
+//     A send's switch leaves it for the send's session start. The background rows
 //     still marked running are marked ended; a failure is reported in the
 //     thread.
 //  10. Under the settle locks of the requests of step 4, one transaction
@@ -227,9 +228,11 @@ func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string,
 	}
 	// A message the thread had queued goes on whichever way the switch
 	// ends: to the next session, or to the old one, which a failed commit
-	// left the thread on.
+	// left the thread on. A send's switch leaves it queued: the person's
+	// message goes first, and the queue follows once its session is up
+	// (runSessionStart), or waits for the person's retry if none came up.
 	defer func() {
-		if a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
+		if next.Staged == "" && a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
 			a.triageRouter().FlushQueuedItems(threadID)
 		}
 	}()
@@ -505,6 +508,16 @@ func (a *App) openSessionTurn(thread store.Thread, placement userMessagePlacemen
 	joined.meta = meta
 	joined.providerContent = agentmeta.WithAppNote(opening.Block, joined.providerContent)
 	return nil
+}
+
+// opensSwitchedSession reports whether the next turn of threadID opens the
+// session a switch started and its opening is not taken (openingTaken).
+func (a *App) opensSwitchedSession(threadID string) (bool, error) {
+	_, start, err := a.nextSendTurnIndex(threadID)
+	if err != nil {
+		return false, err
+	}
+	return !a.openingTaken(threadID, start), nil
 }
 
 // untakenOpening returns the facts of the switch that started live, when

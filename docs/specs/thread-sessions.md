@@ -64,6 +64,21 @@ workflow, a wake) keeps the draft, carries no snapshot of it, and neither
 switches nor takes the staged session. A switch keeps the thread's runtime
 mode.
 
+The person's message goes ahead of the messages waiting in the queue. The
+switch a send runs leaves the queue as it is, and the message's placement
+does not queue behind it (`messagePerson`): a person's message that opens
+the session a switch started, while no turn runs, goes first, and so does
+the person's next message after one whose session did not come up. Such a
+message starts its session before its row is written, and the waiting
+messages follow in their own order once the session is up
+(`runSessionStart`), behind the person's, which holds the thread action
+lock through its provider write. A message queued meanwhile from another
+screen follows them. If the session does not come up, nothing of the
+message is written, the queue waits as it was, and the draft keeps the text
+with nothing staged. A message the app sends is not the person's: one that
+arrives before the person's retry queues behind what waits, and the queue
+goes with it, the block with its first message.
+
 ## Order
 
 Under the thread action lock, nothing a person or another thread can see
@@ -237,3 +252,6 @@ edge comes with it.
   that only places the row of a message nothing confirmed, a cut inside the
   opening turn after the message that took it, and a write of the fact that
   fails, which the app logs.
+- If the session of a person's message that went ahead of the queue came
+  up and the message then failed, the waiting messages may go before the
+  person's retry, and the block goes with the first of them.

@@ -43,7 +43,7 @@ func TestUserMessagePlacement(t *testing.T) {
 						a.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:7", 7, triage.PendingSendExpectation{})
 					}
 				}
-				for _, intent := range []userMessageIntent{messageDirect, messageComposer, messageAtRest, messageFlush, messageFlushFallback} {
+				for _, intent := range []userMessageIntent{messageDirect, messageComposer, messagePerson, messageAtRest, messageFlush, messageFlushFallback} {
 					got, err := a.resolveUserMessagePlacement(thread, intent)
 					if intent == messageAtRest && (state == "active" || state == "starting") {
 						if !errors.Is(err, errThreadWorking) {
@@ -56,7 +56,7 @@ func TestUserMessagePlacement(t *testing.T) {
 					}
 					want := userMessagePlacement{displayTurn: next, responseTurn: next}
 					switch intent {
-					case messageComposer:
+					case messageComposer, messagePerson:
 						if state == "active" || state == "starting" {
 							want = userMessagePlacement{queue: true}
 						}
