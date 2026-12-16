@@ -43,8 +43,13 @@ stages nothing, so a draft compares as a whole with `==` and two choices
 compare by what they stage, never by the bytes that carried them. An import
 whose draft stages a choice that does not validate is refused. Staging
 also refuses a session the thread could not switch to and a thread that
-never ran a turn (the switch's own check, `store.CheckThreadRanTurn`), and
-the draft announces the write as any draft write. Choosing again replaces
+never ran a turn (`store.SetThreadDraftNextSession`, in its write), and
+the draft announces the write as any draft write. A draft stages a session
+only while its thread has a turn to switch from: a cut that removes the
+last turn (an edit of the first prompt, whether its replacement runs or
+not) clears the staged session in its transaction and announces the draft
+write to every screen, and an import whose draft stages a session on a
+conversation with no turn is refused. Choosing again replaces
 the staged session; a clear removes it. A save of the draft's text keeps
 it (`store.UpsertThreadDraft` does not write the column), and a transfer
 carries it with the draft.
