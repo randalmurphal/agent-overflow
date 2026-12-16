@@ -1,4 +1,5 @@
 import { observePanXIn, unobservePanXIn } from '../../utils/panXFade';
+import { isBodyTable } from '../parser/geometry';
 import type { Tokens } from '../parser/engine';
 import type { RowSnapshot, StreamdownToken, THead, TRow } from '../parser';
 import type { ListItemToken, ListToken } from '../parser/extensions/list';
@@ -29,10 +30,9 @@ export class StreamingRows {
 export function rowGroup(tokens: StreamdownToken[]) {
 	if (tokens.length !== 1) return;
 	if (tokens[0].type === 'list') return { head: tokens[0], rows: tokens[0].tokens };
-	if (tokens[0].type !== 'table') return;
-	const parts = tokens[0].tokens;
-	if (parts.length !== 2 || parts[0].type !== 'thead' || parts[1].type !== 'tbody') return;
-	return { head: parts[0], rows: parts[1].tokens };
+	if (tokens[0].type !== 'table' || !isBodyTable(tokens[0])) return;
+	const [head, body] = tokens[0].tokens;
+	return { head, rows: body.tokens };
 }
 
 export function renderRowFrame(head: THead | ListToken, streamdown: StreamdownContext) {

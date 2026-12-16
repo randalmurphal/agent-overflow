@@ -11,7 +11,7 @@ import { Lexer } from './engine';
 import { getLexOptions, lexCapture } from './lexer';
 import { installDocumentScope } from './documentScope';
 import type { Extension } from './lexer';
-import { lastLineStartOf, sealedLengthOf, tableAppendInfo } from './geometry';
+import { isBodyTable, lastLineStartOf, sealedLengthOf, tableAppendInfo } from './geometry';
 import { parseIncompleteMarkdown } from './incompleteMarkdown';
 import type { IncrementalLexCache, ListTail, TableTail } from './incrementalLex.cache';
 import { tokenizeListItemContent } from './extensions/list';
@@ -198,6 +198,8 @@ const mergeTrailingList = (
 };
 
 export const beginTableAppend = (table: TableToken, source: string): TableTail | null => {
+    if (!isBodyTable(table))
+        return null;
     const info = tableAppendInfo(table, source);
     if (!info)
         return null;
@@ -249,14 +251,7 @@ const mergeTrailingTable = (
             return null;
         raw = append.sealedPrefix + completedMini.slice(append.header.length);
     }
-    const cachedHead = Array.isArray(cachedTable.tokens) ? cachedTable.tokens[0] : null;
-    const cachedBody = Array.isArray(cachedTable.tokens) ? cachedTable.tokens[1] : null;
-    if (cachedHead?.type !== 'thead' ||
-        !Array.isArray(cachedHead.tokens) ||
-        cachedBody?.type !== 'tbody' ||
-        !Array.isArray(cachedBody.tokens) ||
-        !Array.isArray(cachedTable.align))
-        return null;
+    const [cachedHead, cachedBody] = cachedTable.tokens;
     const tailLexer = new Lexer(getLexOptions(extensions));
     installDocumentScope(tailLexer, cache.scope);
     const mini = tokenizeTableTail(completedMini, tailLexer);

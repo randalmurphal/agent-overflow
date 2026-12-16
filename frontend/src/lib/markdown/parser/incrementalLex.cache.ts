@@ -8,8 +8,7 @@
  */
 import type { Tokens } from './engine';
 import type { ListToken } from './extensions/list';
-import type { TableToken } from './engine/table';
-import type { OpenFence } from './geometry';
+import type { BodyTable, OpenFence } from './geometry';
 import type { ProvenAppend } from './provenAppend';
 import type { Extension, LinkTable, StreamdownToken } from './lexer';
 import type { FootnoteMaps } from './extensions/footnotes';
@@ -133,7 +132,7 @@ export type ListTail = {
 };
 export type TableTail = {
     kind: 'table';
-    token: TableToken;
+    token: BodyTable;
     header: string;
     sealedPrefix: string;
     lastRow: string;

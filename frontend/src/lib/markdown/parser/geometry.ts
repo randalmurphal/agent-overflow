@@ -7,6 +7,8 @@
  * still change?". Keeping them in one leaf module is what stops the two
  * layers from drifting into two different answers for the same shape.
  */
+import type { TableToken, THead, TBody } from './engine/table';
+
 // A one-line paragraph whose first word cannot still become this package's
 // alphabetic/Roman list marker is block-stable until a newline arrives. Inline
 // punctuation may still change its token tree, but that belongs to
@@ -172,18 +174,23 @@ export const tablePrefixLength = (table: BlockToken, source: string): number | n
     }
     return prefixLen;
 };
+// Only a plain header and body let both the lexer and the renderer
+// treat the final body row as the open end of the table.
+export type BodyTable = TableToken & { tokens: [THead, TBody] };
+export function isBodyTable(table: BlockToken): table is BodyTable {
+    const parts = table.tokens;
+    return table.type === 'table' && parts?.length === 2 &&
+        parts[0].type === 'thead' && Array.isArray(parts[0].tokens) &&
+        parts[1].type === 'tbody' && Array.isArray(parts[1].tokens) &&
+        'align' in table && Array.isArray(table.align);
+}
 export const tableAppendInfo = (table: BlockToken, source: string): TableAppendInfo | null => {
-    if (table.hasFooter === true ||
-        (table.hasFooter === undefined &&
-            Array.isArray(table.tokens) &&
-            table.tokens.some((section) => section.type === 'tfoot')))
+    if (table.hasFooter)
         return null;
-    const tbody = Array.isArray(table.tokens) ? table.tokens[1] : undefined;
+    // The boundary lexer publishes counts without building section tokens.
     const bodyRowCount = typeof table.bodyRowCount === 'number' && Number.isInteger(table.bodyRowCount)
         ? table.bodyRowCount
-        : tbody?.type === 'tbody' && Array.isArray(tbody.tokens)
-            ? tbody.tokens.length
-            : 0;
+        : isBodyTable(table) ? table.tokens[1].tokens.length : 0;
     if (bodyRowCount < 2)
         return null;
     const prefixLen = tablePrefixLength(table, source);
