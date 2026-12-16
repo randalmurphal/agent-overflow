@@ -38,10 +38,10 @@ type Draft struct {
 	AttachmentIDs      []string            `json:"attachmentIds"`
 	TerminalChips      []TerminalChip      `json:"terminalChips"`
 	SourceProposedPlan *SourceProposedPlan `json:"sourceProposedPlan,omitempty"`
-	// NextSession is the next session the draft's send starts, nil when
+	// NextSession is the next session the draft's send starts, zero when
 	// none is staged (stageNextSession).
-	NextSession *sessionswitch.Choice `json:"nextSession,omitempty"`
-	UpdatedAt   int64                 `json:"updatedAt"`
+	NextSession sessionswitch.Choice `json:"nextSession,omitzero"`
+	UpdatedAt   int64                `json:"updatedAt"`
 }
 
 // DraftSnapshot names the exact persisted composer state a send may consume.
@@ -55,7 +55,7 @@ type DraftSnapshot struct {
 	// NextSession is the next session the draft staged as the client read
 	// it. A send whose snapshot carries one starts it first; one that
 	// differs from what the draft stages refuses the send.
-	NextSession *sessionswitch.Choice `json:"nextSession,omitempty"`
+	NextSession sessionswitch.Choice `json:"nextSession,omitzero"`
 }
 
 // SaveDraft replaces the draft row for a thread.

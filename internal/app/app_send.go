@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/planrevision"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
@@ -642,12 +643,12 @@ func (a *App) sendMessageLocked(
 	// ahead of the messages the queue holds (messagePerson). Its commit
 	// takes the staged session from the draft, and the consume below
 	// compares what is left.
-	if opts.ConsumeDraft != nil && opts.ConsumeDraft.NextSession != nil {
-		if thread, err = a.startStagedSession(ctx, threadID, *opts.ConsumeDraft.NextSession, opts.KillRunningBackgroundTasks); err != nil {
+	if opts.ConsumeDraft != nil && !opts.ConsumeDraft.NextSession.IsZero() {
+		if thread, err = a.startStagedSession(ctx, threadID, opts.ConsumeDraft.NextSession, opts.KillRunningBackgroundTasks); err != nil {
 			return store.Item{}, fmt.Errorf("send message: %w", err)
 		}
 		consumed := *opts.ConsumeDraft
-		consumed.NextSession = nil
+		consumed.NextSession = sessionswitch.Choice{}
 		opts.ConsumeDraft = &consumed
 		if a.sendStageFn != nil {
 			a.sendStageFn(threadID, "switched")

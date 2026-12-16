@@ -378,9 +378,9 @@ type SessionBoundary struct {
 	// settled. Nil writes none.
 	Facts func(settled []string) (json.RawMessage, error)
 	// TakeStagedDraft is the next session the thread's draft staged for the
-	// send that runs this switch (ThreadDraft.NextSession), nil for a
+	// send that runs this switch (ThreadDraft.NextSession), zero for a
 	// switch no draft staged. The commit clears it from the draft.
-	TakeStagedDraft *sessionswitch.Choice
+	TakeStagedDraft sessionswitch.Choice
 }
 
 // SessionRequestSettle is one request a switch settles.
@@ -513,7 +513,7 @@ func (s *Store) StartNextSession(live LiveSession, next ThreadModelSettings, bou
 // account, and its next session runs on the same provider. A switch a
 // draft staged (staged, SessionBoundary.TakeStagedDraft) is refused when
 // the draft no longer stages it (ErrStagedSessionChanged).
-func (s *Store) CheckStartNextSession(live LiveSession, next ThreadModelSettings, staged *sessionswitch.Choice) (err error) {
+func (s *Store) CheckStartNextSession(live LiveSession, next ThreadModelSettings, staged sessionswitch.Choice) (err error) {
 	tx, err := s.reader().Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin the session check of %s: %w", live.threadID, err)
@@ -525,7 +525,7 @@ func (s *Store) CheckStartNextSession(live LiveSession, next ThreadModelSettings
 
 // checkStartNextSessionTx is CheckStartNextSession's checks, and returns
 // the thread's last turn.
-func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSettings, staged *sessionswitch.Choice) (int, error) {
+func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSettings, staged sessionswitch.Choice) (int, error) {
 	id := live.threadID
 	if id == "" {
 		return 0, errors.New("store: start next session: no live session")
@@ -556,7 +556,7 @@ func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSetti
 	if running {
 		return 0, fmt.Errorf("%w: %s", ErrTurnRunning, id)
 	}
-	if staged != nil {
+	if !staged.IsZero() {
 		var stored sql.NullString
 		if err := tx.QueryRow(`SELECT next_session FROM thread_drafts WHERE thread_id = ?`, id).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, fmt.Errorf("store: read the next session the draft of %s staged: %w", id, err)
@@ -565,7 +565,7 @@ func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSetti
 		if err != nil {
 			return 0, fmt.Errorf("store: the next session the draft of %s staged: %w", id, err)
 		}
-		if !sessionswitch.Same(choice, staged) {
+		if choice != staged {
 			return 0, ErrStagedSessionChanged
 		}
 	}
@@ -607,7 +607,7 @@ func (s *Store) startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, n
 		return LiveSession{}, Item{}, nil, err
 	}
 	now := time.Now().UnixMilli()
-	if boundary.TakeStagedDraft != nil {
+	if !boundary.TakeStagedDraft.IsZero() {
 		if _, err := tx.Exec(`UPDATE thread_drafts SET next_session = NULL, updated_at = ? WHERE thread_id = ?`, now, id); err != nil {
 			return LiveSession{}, Item{}, nil, fmt.Errorf("store: take the next session the draft of %s staged: %w", id, err)
 		}

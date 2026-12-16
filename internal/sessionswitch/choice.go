@@ -19,10 +19,12 @@ const KindDifferent = "different"
 var ErrInvalidChoice = errors.New("invalid next session")
 
 // Choice is the next session a thread's draft stages for its send: what
-// the session starts as (Kind), and the provider and model it runs on.
-// Every way in decodes it with UnmarshalJSON or ParseChoice, which validate
-// it, and the store holds Encode's form. Two choices are the same when
-// their values are (Same), whatever bytes carried them.
+// the session starts as (Kind), and the provider and model it runs on. The
+// zero Choice stages nothing (IsZero); it is absent from JSON (omitzero)
+// and NULL in the store. Every way in decodes it with UnmarshalJSON or
+// ParseChoice, which validate any other value, and the store holds
+// Encode's form. A Choice is a comparable value, so == compares what two
+// choices stage, whatever bytes carried them.
 type Choice struct {
 	Kind     string `json:"kind"`
 	Provider string `json:"provider"`
@@ -45,12 +47,21 @@ func (c Choice) Validate() error {
 	return nil
 }
 
-// UnmarshalJSON decodes a JSON object with only Choice's fields, each a
-// string, and validates it. encoding/json refuses data after the value
-// before it calls this, and null or another kind of value fails the decode
-// or the validation.
+// IsZero reports whether c stages nothing.
+func (c Choice) IsZero() bool {
+	return c == Choice{}
+}
+
+// UnmarshalJSON decodes null as nothing staged, and otherwise a JSON object
+// with only Choice's fields, each a string, which it validates.
+// encoding/json refuses data after the value before it calls this, and
+// another kind of value fails the decode.
 func (c *Choice) UnmarshalJSON(raw []byte) error {
 	type fields Choice
+	if string(bytes.TrimSpace(raw)) == "null" {
+		*c = Choice{}
+		return nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var decoded fields
@@ -64,26 +75,29 @@ func (c *Choice) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// ParseChoice decodes a choice as the store holds it (Encode), nil for
-// none.
-func ParseChoice(stored string) (*Choice, error) {
+// ParseChoice decodes a choice as the store holds it (Encode), the zero
+// Choice for none.
+func ParseChoice(stored string) (Choice, error) {
 	if stored == "" {
-		return nil, nil
+		return Choice{}, nil
 	}
 	var c Choice
 	if err := json.Unmarshal([]byte(stored), &c); err != nil {
 		if errors.Is(err, ErrInvalidChoice) {
-			return nil, err
+			return Choice{}, err
 		}
-		return nil, fmt.Errorf("%w: %w", ErrInvalidChoice, err)
+		return Choice{}, fmt.Errorf("%w: %w", ErrInvalidChoice, err)
 	}
-	return &c, nil
+	if c.IsZero() {
+		return Choice{}, fmt.Errorf("%w: a stored null", ErrInvalidChoice)
+	}
+	return c, nil
 }
 
 // Encode is c's one stored form, empty for none: the fields in their
 // declared order, so equal choices encode to the same bytes.
-func Encode(c *Choice) (string, error) {
-	if c == nil {
+func Encode(c Choice) (string, error) {
+	if c.IsZero() {
 		return "", nil
 	}
 	if err := c.Validate(); err != nil {
@@ -94,12 +108,4 @@ func Encode(c *Choice) (string, error) {
 		return "", fmt.Errorf("encode the next session: %w", err)
 	}
 	return string(raw), nil
-}
-
-// Same reports whether a and b stage the same next session, or both none.
-func Same(a, b *Choice) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
 }

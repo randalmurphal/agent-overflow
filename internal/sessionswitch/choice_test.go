@@ -7,7 +7,8 @@ import (
 )
 
 // A choice decodes to the same value whatever order its keys come in, and
-// encodes to one form, which decodes back to it.
+// encodes to one form, which decodes back to it; null and the zero Choice
+// stage nothing.
 func TestAChoiceIsItsValueWhateverItsKeyOrder(t *testing.T) {
 	var declared, reordered Choice
 	if err := json.Unmarshal([]byte(`{"kind":"different","provider":"codex","model":"gpt-5.4"}`), &declared); err != nil {
@@ -16,10 +17,10 @@ func TestAChoiceIsItsValueWhateverItsKeyOrder(t *testing.T) {
 	if err := json.Unmarshal([]byte(` {"model":"gpt-5.4","kind":"different","provider":"codex"} `), &reordered); err != nil {
 		t.Fatal(err)
 	}
-	if !Same(&declared, &reordered) {
+	if declared != reordered {
 		t.Fatalf("%+v and %+v are not the same choice", declared, reordered)
 	}
-	encoded, err := Encode(&reordered)
+	encoded, err := Encode(reordered)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,17 +28,21 @@ func TestAChoiceIsItsValueWhateverItsKeyOrder(t *testing.T) {
 		t.Fatalf("the reordered choice encodes as %s, want %s", encoded, want)
 	}
 	back, err := ParseChoice(encoded)
-	if err != nil || !Same(back, &declared) {
+	if err != nil || back != declared {
 		t.Fatalf("the encoding parses back to %+v, %v; want %+v", back, err, declared)
 	}
-	if none, err := ParseChoice(""); none != nil || err != nil {
+	if none, err := ParseChoice(""); !none.IsZero() || err != nil {
 		t.Fatalf("no stored choice parses to %+v, %v; want none", none, err)
 	}
-	if encoded, err := Encode(nil); encoded != "" || err != nil {
+	if encoded, err := Encode(Choice{}); encoded != "" || err != nil {
 		t.Fatalf("no choice encodes as %q, %v; want empty", encoded, err)
 	}
-	if Same(&declared, nil) || !Same(nil, nil) {
-		t.Fatal("Same reads a choice and none alike, or none and none apart")
+	var none Choice
+	if err := json.Unmarshal([]byte(`null`), &none); err != nil || !none.IsZero() {
+		t.Fatalf("null decodes to %+v, %v; want nothing staged", none, err)
+	}
+	if declared.IsZero() {
+		t.Fatal("a staged choice reads as nothing staged")
 	}
 }
 
@@ -47,7 +52,7 @@ func TestAChoiceIsItsValueWhateverItsKeyOrder(t *testing.T) {
 func TestAChoiceThatDoesNotValidateIsRefused(t *testing.T) {
 	for name, raw := range map[string]string{
 		"an array":                 `[{"kind":"different","provider":"codex","model":"gpt-5.4"}]`,
-		"null":                     `null`,
+		"an empty object":          `{}`,
 		"a string":                 `"different"`,
 		"an unknown kind":          `{"kind":"same","provider":"codex","model":"gpt-5.4"}`,
 		"no kind":                  `{"provider":"codex","model":"gpt-5.4"}`,
@@ -66,10 +71,8 @@ func TestAChoiceThatDoesNotValidateIsRefused(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &c); err == nil {
 				t.Errorf("decode accepted %+v", c)
 			}
-			if raw != "null" {
-				if _, err := ParseChoice(raw); !errors.Is(err, ErrInvalidChoice) {
-					t.Errorf("ParseChoice = %v, want ErrInvalidChoice", err)
-				}
+			if _, err := ParseChoice(raw); !errors.Is(err, ErrInvalidChoice) {
+				t.Errorf("ParseChoice = %v, want ErrInvalidChoice", err)
 			}
 		})
 	}
@@ -78,7 +81,7 @@ func TestAChoiceThatDoesNotValidateIsRefused(t *testing.T) {
 		long[i] = 'm'
 	}
 	for _, c := range []Choice{{Provider: "codex", Model: "m"}, {Kind: KindDifferent, Provider: "Codex", Model: "m"}, {Kind: KindDifferent, Provider: "codex", Model: string(long)}} {
-		if _, err := Encode(&c); !errors.Is(err, ErrInvalidChoice) {
+		if _, err := Encode(c); !errors.Is(err, ErrInvalidChoice) {
 			t.Errorf("Encode(%+v) = %v, want ErrInvalidChoice", c, err)
 		}
 	}

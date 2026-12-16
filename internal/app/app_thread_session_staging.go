@@ -18,18 +18,18 @@ import (
 // the staged session.
 
 // stageNextSession stages choice as the next session of threadID's draft,
-// or clears it when choice is nil, and announces the draft write. It
+// or clears it when choice is the zero Choice, and announces the draft write. It
 // refuses a kind it does not know, a session the thread could not switch
 // to (admitSessionSwitch), and a thread that never ran a turn, which no
 // switch can close (store.CheckThreadRanTurn); the send that runs the
 // switch checks the rest.
-func (a *App) stageNextSession(ctx context.Context, threadID string, choice *sessionswitch.Choice) error {
+func (a *App) stageNextSession(ctx context.Context, threadID string, choice sessionswitch.Choice) error {
 	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if choice != nil {
+	if !choice.IsZero() {
 		if err := choice.Validate(); err != nil {
 			return fmt.Errorf("%w: %w", errSwitchRefused, err)
 		}
@@ -72,7 +72,7 @@ func (a *App) requireSnapshotStagesTheDraftsSession(threadID string, snapshot *D
 	if err != nil {
 		return err
 	}
-	if !sessionswitch.Same(snapshot.NextSession, stored.NextSession) {
+	if snapshot.NextSession != stored.NextSession {
 		return fmt.Errorf("%w: %w", errSwitchRefused, store.ErrStagedSessionChanged)
 	}
 	return nil
@@ -88,5 +88,5 @@ func (a *App) startStagedSession(ctx context.Context, threadID string, staged se
 	return a.startNextThreadSessionLocked(ctx, threadID, nextThreadSession{
 		Provider: staged.Provider, Model: staged.Model,
 		KillRunningBackgroundTasks: killRunningBackgroundTasks,
-	}, &sendSwitch{staged: &staged})
+	}, &sendSwitch{staged: staged})
 }

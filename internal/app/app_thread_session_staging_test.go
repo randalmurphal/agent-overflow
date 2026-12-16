@@ -38,14 +38,14 @@ func (f *switchFixture) stageDraft(t *testing.T, text string, choice sessionswit
 	if err := f.app.SaveDraft(context.Background(), f.caller.ID, text, nil, nil, nil); err != nil {
 		t.Fatalf("save the draft: %v", err)
 	}
-	if err := f.app.stageNextSession(context.Background(), f.caller.ID, &choice); err != nil {
+	if err := f.app.stageNextSession(context.Background(), f.caller.ID, choice); err != nil {
 		t.Fatalf("stage %+v: %v", choice, err)
 	}
 	draft, err := f.app.GetDraft(f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft.Content != text || draft.NextSession == nil || *draft.NextSession != choice {
+	if draft.Content != text || draft.NextSession != choice {
 		t.Fatalf("the staged draft reads %+v, want %q staging %+v", draft, text, choice)
 	}
 	return DraftSnapshot{Content: draft.Content, AttachmentIDs: draft.AttachmentIDs, TerminalChips: draft.TerminalChips, NextSession: draft.NextSession}
@@ -204,7 +204,7 @@ func TestARepeatedQueueFrameAfterStagingIsAnsweredAsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queue the message: %v", err)
 	}
-	if err := f.app.stageNextSession(t.Context(), f.caller.ID, &differentWork); err != nil {
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, differentWork); err != nil {
 		t.Fatalf("another screen stages a session: %v", err)
 	}
 	again, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "queued words", opts)
@@ -214,7 +214,7 @@ func TestARepeatedQueueFrameAfterStagingIsAnsweredAsAccepted(t *testing.T) {
 	if again.SendID != opts.SendID || again.SendID != first.SendID {
 		t.Fatalf("the repeated frame answered %+v, want the message the first frame queued (%+v)", again, first)
 	}
-	if draft, err := f.app.GetDraft(f.caller.ID); err != nil || !sessionswitch.Same(draft.NextSession, &differentWork) {
+	if draft, err := f.app.GetDraft(f.caller.ID); err != nil || draft.NextSession != differentWork {
 		t.Fatalf("after the repeated frame the draft stages %+v, %v; want the staged session kept", draft.NextSession, err)
 	}
 }
@@ -237,7 +237,7 @@ func TestAMessageThatFailsAfterTheSwitchKeepsTheTextWithNothingStaged(t *testing
 	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Provider != string(provider.Codex) {
 		t.Fatalf("after the failed message the thread runs %s, %v; want the next session's codex", thread.Provider, err)
 	}
-	if draft, found := f.storedDraft(t); !found || draft.Content != "on codex" || draft.NextSession != nil {
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on codex" || !draft.NextSession.IsZero() {
 		t.Fatalf("after the failed message the draft = %+v, want the text with nothing staged", draft)
 	}
 	if event := broadcasts.expectOne("the switch's take of the staged session"); event.ThreadID != f.caller.ID {
@@ -362,7 +362,7 @@ func TestASendOfAStagedDraftRefusesBeforeItStopsAnything(t *testing.T) {
 		if _, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, snapshot.Content, opts); !errors.Is(err, errSwitchRefused) {
 			t.Fatalf("queueing the staged draft = %v; want it refused", err)
 		}
-		if draft, found := f.storedDraft(t); !found || draft.NextSession == nil || draft.Content != "after the turn" {
+		if draft, found := f.storedDraft(t); !found || draft.NextSession.IsZero() || draft.Content != "after the turn" {
 			t.Fatalf("the refused queueing changed the draft to %+v", draft)
 		}
 		if err := os.WriteFile(gate, nil, 0o600); err != nil {
@@ -375,7 +375,7 @@ func TestASendOfAStagedDraftRefusesBeforeItStopsAnything(t *testing.T) {
 		f := newSwitchFixture(t)
 		f.send(t, "first")
 		snapshot := f.stageDraft(t, "on codex", differentWork)
-		if err := f.app.stageNextSession(t.Context(), f.caller.ID, &sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}); err != nil {
+		if err := f.app.stageNextSession(t.Context(), f.caller.ID, sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}); err != nil {
 			t.Fatal(err)
 		}
 		f.refusedSend(t, snapshot, false, store.ErrStagedSessionChanged.Error())
@@ -414,14 +414,14 @@ func TestASnapshotThatDisagreesWithTheStagedSessionIsRefused(t *testing.T) {
 	f.send(t, "first on claude")
 	snapshot := f.stageDraft(t, "on codex", differentWork)
 	unaware := snapshot
-	unaware.NextSession = nil
+	unaware.NextSession = sessionswitch.Choice{}
 	f.refusedSend(t, unaware, false, store.ErrStagedSessionChanged.Error())
 	queue := pageSendOptions(uuid.NewString())
 	queue.ConsumeDraft = &unaware
 	if _, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, unaware.Content, queue); !errors.Is(err, store.ErrStagedSessionChanged) {
 		t.Fatalf("queueing a snapshot without the staged session = %v; want ErrStagedSessionChanged", err)
 	}
-	if draft, found := f.storedDraft(t); !found || draft.Content != "on codex" || draft.NextSession == nil {
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on codex" || draft.NextSession.IsZero() {
 		t.Fatalf("the refused queueing changed the draft to %+v", draft)
 	}
 
@@ -438,11 +438,11 @@ func TestASnapshotThatDisagreesWithTheStagedSessionIsRefused(t *testing.T) {
 	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Provider != string(provider.Claude) {
 		t.Fatalf("after a send with no snapshot the thread runs %s, %v; want Claude still", thread.Provider, err)
 	}
-	if draft, found := f.storedDraft(t); !found || draft.Content != "on codex" || draft.NextSession == nil {
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on codex" || draft.NextSession.IsZero() {
 		t.Fatalf("a send with no snapshot took the staged draft: %+v, found %v", draft, found)
 	}
 
-	if err := f.app.stageNextSession(t.Context(), f.caller.ID, nil); err != nil {
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, sessionswitch.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.refusedSend(t, snapshot, false, store.ErrStagedSessionChanged.Error())
@@ -473,7 +473,7 @@ func TestAStagedSessionChangedDuringTheSendRefusesBeforeTheSwitchStopsAnything(t
 	}()
 	waitfor.Until(t, "the switch to wait on the mutation lock", func() bool { return f.app.threadApplication().MutationRefs(id) == 2 })
 	// What another screen's staging writes under the lock it holds.
-	other := &sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}
+	other := sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}
 	if _, err := f.app.store.SetThreadDraftNextSession(id, other, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestAStagedSessionChangedDuringTheSendRefusesBeforeTheSwitchStopsAnything(t
 	if thread, err := f.app.store.GetThread(id); err != nil || thread.Provider != string(provider.Claude) {
 		t.Fatalf("after the refused send the thread runs %s, %v; want Claude still", thread.Provider, err)
 	}
-	if draft, found := f.storedDraft(t); !found || !sessionswitch.Same(draft.NextSession, other) || draft.Content != "on codex" {
+	if draft, found := f.storedDraft(t); !found || draft.NextSession != other || draft.Content != "on codex" {
 		t.Fatalf("after the refused send the draft = %+v, want the text and the other screen's session", draft)
 	}
 }
@@ -500,7 +500,7 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	broadcasts := captureDraftBroadcasts(t, f.app)
-	if err := f.app.stageNextSession(t.Context(), f.caller.ID, &differentWork); !errors.Is(err, errSwitchRefused) || !strings.Contains(err.Error(), "ran no turn") {
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, differentWork); !errors.Is(err, errSwitchRefused) || !strings.Contains(err.Error(), "ran no turn") {
 		t.Fatalf("staging on a thread that never ran a turn = %v; want it refused", err)
 	}
 	if _, err := f.app.store.UpsertItem(store.Item{ID: "ran", ThreadID: f.caller.ID, TurnIndex: 0, Kind: "user_text",
@@ -511,7 +511,7 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 		{Kind: "continue", Provider: string(provider.Codex), Model: "gpt-5.4"},
 		{Kind: sessionswitch.KindDifferent, Provider: string(provider.ClaudeTUI), Model: "claude-opus-4-7"},
 	} {
-		if err := f.app.stageNextSession(t.Context(), f.caller.ID, &choice); !errors.Is(err, errSwitchRefused) {
+		if err := f.app.stageNextSession(t.Context(), f.caller.ID, choice); !errors.Is(err, errSwitchRefused) {
 			t.Fatalf("staging %+v = %v; want it refused", choice, err)
 		}
 	}
@@ -519,7 +519,7 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 		{Kind: sessionswitch.KindDifferent, Provider: "nobody", Model: "m"},
 		{Kind: sessionswitch.KindDifferent, Provider: string(provider.Codex), Model: " gpt-5.4"},
 	} {
-		if err := f.app.stageNextSession(t.Context(), f.caller.ID, &choice); !errors.Is(err, errSwitchRefused) || !errors.Is(err, sessionswitch.ErrInvalidChoice) {
+		if err := f.app.stageNextSession(t.Context(), f.caller.ID, choice); !errors.Is(err, errSwitchRefused) || !errors.Is(err, sessionswitch.ErrInvalidChoice) {
 			t.Fatalf("staging %+v = %v; want it refused as an invalid choice", choice, err)
 		}
 	}
@@ -531,16 +531,16 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 		t.Fatalf("a refused staging wrote a draft: found %v, %v", found, err)
 	}
 
-	if err := f.app.stageNextSession(t.Context(), f.caller.ID, &differentWork); err != nil {
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, differentWork); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
 	broadcasts.expectOne("the staging")
 	broadcasts.events = nil
-	if err := f.app.stageNextSession(t.Context(), f.caller.ID, nil); err != nil {
+	if err := f.app.stageNextSession(t.Context(), f.caller.ID, sessionswitch.Choice{}); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
 	broadcasts.expectOne("the clear")
-	if draft, err := f.app.GetDraft(f.caller.ID); err != nil || draft.NextSession != nil {
+	if draft, err := f.app.GetDraft(f.caller.ID); err != nil || !draft.NextSession.IsZero() {
 		t.Fatalf("after the clear the draft reads %+v, %v; want nothing staged", draft, err)
 	}
 }
@@ -662,7 +662,7 @@ func (f *switchFixture) failStagedSendBeforeItsSession(t *testing.T) {
 		t.Fatalf("after the failed start the thread runs %s, %v; want the staged session's", thread.Model, err)
 	}
 	f.requireWaiting(t)
-	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" || draft.NextSession != nil {
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" || !draft.NextSession.IsZero() {
 		t.Fatalf("after the failed start the draft = %+v, want the text with nothing staged", draft)
 	}
 	if f.hasUserRow(t, "on sonnet") {

@@ -45,7 +45,7 @@ type sendSwitch struct {
 	// (store.ThreadDraft.NextSession). The switch refuses before any effect
 	// when the draft no longer stages it, and its commit takes it from the
 	// draft (store.SessionBoundary.TakeStagedDraft).
-	staged *sessionswitch.Choice
+	staged sessionswitch.Choice
 }
 
 // errSwitchRefused wraps every refusal of a switch that changed nothing.
@@ -139,7 +139,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 // action lock on: a send runs it inside its own critical section
 // (startStagedSession). The caller holds that lock and work admission.
 func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string, next nextThreadSession, send *sendSwitch) (store.Thread, error) {
-	var staged *sessionswitch.Choice
+	var staged sessionswitch.Choice
 	if send != nil {
 		staged = send.staged
 	}
@@ -223,7 +223,7 @@ func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string,
 	// The staged session as the draft holds it now: staging takes the
 	// mutation lock, so another screen's change or clear lands before this
 	// read or after the commit, and refuses here before the first effect.
-	if staged != nil {
+	if !staged.IsZero() {
 		if err := a.store.CheckStartNextSession(live, settings, staged); err != nil {
 			return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 		}
@@ -291,7 +291,7 @@ func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string,
 	a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(boundary)))
 	a.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "reset", ThreadID: threadID}))
 	a.announceThread(triage.ThreadActionFull, threadID)
-	if staged != nil {
+	if !staged.IsZero() {
 		a.announceDraftWrite(clientOf(ctx), threadID, time.Now().UnixMilli(), store.DraftWrite{Changed: true})
 	}
 	return a.store.GetThread(threadID)

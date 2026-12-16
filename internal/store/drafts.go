@@ -23,19 +23,19 @@ import (
 // v31 stays selective and the sidebar visibility carve-out remains
 // scoped to actual plan-implementation drafts.
 //
-// NextSession is the next session the draft's send starts, nil when
-// nothing is staged. The column holds its one encoding
+// NextSession is the next session the draft's send starts, the zero
+// Choice when nothing is staged. The column holds its one encoding
 // (sessionswitch.Encode), and every read decodes and validates it. Its one
 // writer is SetThreadDraftNextSession: UpsertThreadDraft leaves the stored
 // value as it is, so a save that does not know of it cannot clear it.
 type ThreadDraft struct {
-	ThreadID                  string                `json:"threadId"`
-	Content                   string                `json:"content"`
-	Attachments               string                `json:"attachments"`
-	TerminalChips             string                `json:"terminalChips"`
-	PendingPlanImplementation string                `json:"pendingPlanImplementation,omitempty"`
-	NextSession               *sessionswitch.Choice `json:"nextSession,omitempty"`
-	UpdatedAt                 int64                 `json:"updatedAt"`
+	ThreadID                  string               `json:"threadId"`
+	Content                   string               `json:"content"`
+	Attachments               string               `json:"attachments"`
+	TerminalChips             string               `json:"terminalChips"`
+	PendingPlanImplementation string               `json:"pendingPlanImplementation,omitempty"`
+	NextSession               sessionswitch.Choice `json:"nextSession,omitzero"`
+	UpdatedAt                 int64                `json:"updatedAt"`
 }
 
 // stored is the draft as UpsertThreadDraft writes it: an empty attachment or
@@ -57,7 +57,7 @@ func SameDraft(a, b ThreadDraft) bool {
 	a, b = a.stored(), b.stored()
 	return a.Content == b.Content && a.Attachments == b.Attachments &&
 		a.TerminalChips == b.TerminalChips && a.PendingPlanImplementation == b.PendingPlanImplementation &&
-		sessionswitch.Same(a.NextSession, b.NextSession)
+		a.NextSession == b.NextSession
 }
 
 // ErrDraftThreadMissing is a draft write for a thread row that no longer
@@ -262,10 +262,10 @@ func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (Draft
 
 // SetThreadDraftNextSession stages choice as the next session a thread's
 // send starts, in its one encoding (sessionswitch.Encode, which refuses a
-// choice that does not validate), and nil clears it. It writes no other
+// choice that does not validate), and the zero Choice clears it. It writes no other
 // column, so it never lists or unlists the thread, and a clear of a draft
 // that staged nothing writes nothing.
-func (s *Store) SetThreadDraftNextSession(threadID string, choice *sessionswitch.Choice, updatedAt int64) (DraftWrite, error) {
+func (s *Store) SetThreadDraftNextSession(threadID string, choice sessionswitch.Choice, updatedAt int64) (DraftWrite, error) {
 	if threadID == "" {
 		return DraftWrite{}, errors.New("store: stage the next session: thread id is required")
 	}

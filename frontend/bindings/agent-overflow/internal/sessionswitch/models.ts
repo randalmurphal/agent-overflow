@@ -7,10 +7,12 @@ import { Create as $Create } from "@wailsio/runtime";
 
 /**
  * Choice is the next session a thread's draft stages for its send: what
- * the session starts as (Kind), and the provider and model it runs on.
- * Every way in decodes it with UnmarshalJSON or ParseChoice, which validate
- * it, and the store holds Encode's form. Two choices are the same when
- * their values are (Same), whatever bytes carried them.
+ * the session starts as (Kind), and the provider and model it runs on. The
+ * zero Choice stages nothing (IsZero); it is absent from JSON (omitzero)
+ * and NULL in the store. Every way in decodes it with UnmarshalJSON or
+ * ParseChoice, which validate any other value, and the store holds
+ * Encode's form. A Choice is a comparable value, so == compares what two
+ * choices stage, whatever bytes carried them.
  */
 export class Choice {
     "kind": string;

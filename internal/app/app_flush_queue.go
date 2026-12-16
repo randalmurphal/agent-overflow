@@ -2502,7 +2502,7 @@ func (a *App) registerQueueItem(
 	// draft staged a session since. Under the mutation lock that staging
 	// takes. The next session a draft staged starts with a send made once
 	// the turn has ended (sendMessageLocked); a queued message starts none.
-	if opts.ConsumeDraft != nil && opts.ConsumeDraft.NextSession != nil {
+	if opts.ConsumeDraft != nil && !opts.ConsumeDraft.NextSession.IsZero() {
 		return QueuedItem{}, fmt.Errorf("register queue item: %w: a message that starts a new session is sent once the turn has ended, not queued", errSwitchRefused)
 	}
 	if !injected.preserveDraft {
