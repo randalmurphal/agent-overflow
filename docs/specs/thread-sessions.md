@@ -97,12 +97,35 @@ The block names `thread_show` and `thread_search` only when the next
 session has the thread tools; otherwise it says which turns are earlier.
 
 The block is built from the boundary row whenever a message opens a turn of
-the session, until a turn that carried it ends without an error: a first
-turn that failed leaves the next message carrying the same block. A message
-that joins a running turn carries none; a queued message that was to join
-one and opens a turn because that turn ended first carries it. A command
-the provider routes goes as typed. A thread that never switched reads
-nothing more per send.
+the session, until the opening is taken: until the provider accepts a
+message that carried it. A message carries the block and the mark of the
+session it opens together (`usermessage.MergeSessionOpening`), and its send's
+registration reads the mark from the row's meta (`providerSendIdentity`,
+which `TestOneConstructorBuildsEveryExpectation` keeps the one place an
+expectation is built). The provider's acceptance reaches triage's
+send-delivered hook at its first signal, Claude's `started` or the
+message's confirmation, on every provider; the app then records the turn of
+the message's row as the closed session's `thread_sessions.opening_turn`
+(`store.MarkSessionOpeningTaken`), once. A send that carried the block and
+is neither accepted nor refused, whose turn, if one opened for it, is still
+open, holds the opening in flight (`triage.Router.OpeningInFlight`): the
+messages sent meanwhile carry none. A refused or cancelled send, a turn
+that ended with no confirmation of it, a failed start, and a restart all
+leave nothing recorded, so the next message carries the same block. A
+message that joins a running turn carries none; a queued message that was
+to join one and opens a turn because that turn ended first carries it
+unless the opening was taken. A command the provider routes goes as typed.
+
+A cut at or before the opening turn forgets it in the cut's transaction
+(`store.clearCutOpeningTx`). A fork keeps it only when it keeps that turn
+whole, and a transfer carries it with the session rows.
+
+To place its turn and decide its opening, a send runs 3 statements on a
+thread that never switched, as before, and 3 on a switched thread whose
+opening is taken; one whose opening is not taken runs 11, 8 of them to
+build the block. Before, a switched thread whose opening a first turn took
+ran 7, and more for each earlier turn that did not take it
+(`TestTheOpeningDecisionsStatementCounts`).
 
 When a session's block was never taken, the next switch carries its
 one-time facts into its own: the open tasks, the requests settled
@@ -137,7 +160,14 @@ edge comes with it.
   ends, and the switch's read of the session's cost can come before that
   billing lands. The closed session's figure can then miss its last turn's
   billing, and no later read updates a closed session's figure.
-- A queued message that was to join the session's first turn opens a fresh
-  turn when Codex or Agy says no turn is running. If the app has not yet
-  recorded that the first turn ended, the fresh turn carries the block
-  again, even when the first turn took it.
+- A message sent while the one that carried the opening is in flight
+  carries none. If the provider then refuses the carrying message, the
+  block goes with the next message after that.
+- Claude's `started` takes the opening: the message reached the model. If
+  the session dies before the message's echo and cannot be resumed, the
+  next session never received the block.
+- Every other uncertain end counts as not taken, and the block goes again:
+  a Codex turn start whose wait ended and that never echoes, an interrupt
+  that only places the row of a message nothing confirmed, a cut inside the
+  opening turn after the message that took it, and a write of the fact that
+  fails, which the app logs.
