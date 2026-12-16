@@ -178,7 +178,7 @@ func TestAnUnconfirmedSendNeverOutlivesItsSessionMarked(t *testing.T) {
 			dropped(t, f)
 		}},
 		{name: "session dies", end: func(t *testing.T, f *unconfirmedSendFixture) {
-			f.app.sessionEventHandler(f.thread.ID, "tok", string(provider.Claude))(provider.ProviderEvent{
+			f.app.sessionEventHandler(f.thread.ID, "tok", string(provider.Claude), "")(provider.ProviderEvent{
 				Kind: provider.EventSessionStatus, ThreadID: f.thread.ID, Content: "error", Timestamp: time.Now(),
 			})
 			waitForCondition(t, "the death restore", func() bool { return strings.Contains(f.draft(t), unconfirmedSendText) })
@@ -187,7 +187,7 @@ func TestAnUnconfirmedSendNeverOutlivesItsSessionMarked(t *testing.T) {
 			}
 		}},
 		{name: "agent send, session dies", fromAgent: true, end: func(t *testing.T, f *unconfirmedSendFixture) {
-			f.app.sessionEventHandler(f.thread.ID, "tok", string(provider.Claude))(provider.ProviderEvent{
+			f.app.sessionEventHandler(f.thread.ID, "tok", string(provider.Claude), "")(provider.ProviderEvent{
 				Kind: provider.EventSessionStatus, ThreadID: f.thread.ID, Content: "error", Timestamp: time.Now(),
 			})
 			waitForCondition(t, "the death restore", func() bool { return strings.Contains(f.draft(t), unconfirmedSendText) })

@@ -125,6 +125,11 @@ type Capabilities struct {
 	// claude-tui thread cannot, though it shares Claude's login, and
 	// Antigravity is single-account and never can.
 	DedicatedAccounts bool
+	// ReadsDedicatedUsage reports whether the app reads a dedicated account's
+	// usage itself, from the provider's usage endpoint. Claude's sessions
+	// report none, so its is read. A Codex session reports its account's
+	// usage on its own stream, and none is read for it.
+	ReadsDedicatedUsage bool
 	// SessionProcessHoldsAccount reports whether a session of a thread bound
 	// to a dedicated account runs on a process of its own, which holds the
 	// account until it exits. Claude's does. A Codex session runs on a pooled
@@ -295,6 +300,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ResumeTranscript:                 ClaudeProjectsTranscript,
 			OwnThreadHomes:                   true,
 			DedicatedAccounts:                true,
+			ReadsDedicatedUsage:              true,
 			SessionProcessHoldsAccount:       true,
 			SwitchesSessions:                 true,
 			UsageFamily:                      Claude,

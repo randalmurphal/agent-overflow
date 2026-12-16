@@ -127,7 +127,7 @@ func TestFollowFrameCarriesALaterReadStamp(t *testing.T) {
 		}
 	})
 	budget := waitfor.StepBudget(t)
-	handler := f.app.sessionEventHandler(f.thread.ID, "token-live", string(provider.Claude))
+	handler := f.app.sessionEventHandler(f.thread.ID, "token-live", string(provider.Claude), "")
 	announceRace(t, f.app, f.thread.ID, f.rows, func() error {
 		handler(provider.ProviderEvent{Kind: provider.EventWorkspaceChanged, ThreadID: f.thread.ID, ItemID: "tool-wt-1", Meta: meta, Timestamp: time.Now()})
 		wait, err := budget()

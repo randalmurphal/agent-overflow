@@ -173,6 +173,12 @@ type DedicatedRemovalPorts struct {
 	EndSessions func(ctx context.Context) ([]string, error)
 	// Named reports whether a thread names the account.
 	Named func() (bool, error)
+	// Forget drops what is kept of the account outside its login: its usage
+	// reading, the turns that pace it and its usage hold. It runs once the
+	// account is marked removed and no session runs on it, so nothing reads
+	// or marks the account after it. Optional: a caller that keeps nothing
+	// leaves it nil.
+	Forget func()
 }
 
 // RemoveDedicatedAccount removes providerName's dedicated account accountID
@@ -225,6 +231,9 @@ func (m *Manager) RemoveDedicatedAccount(ctx context.Context, providerName, acco
 		err = fmt.Errorf("end the sessions on %s dedicated account %s: %w", providerName, accountID, err)
 		m.audit("%v; its login stays", err)
 		return ended, err
+	}
+	if ports.Forget != nil {
+		ports.Forget()
 	}
 	unlock, err = m.takeDedicatedLock(ctx, providerName)
 	if err != nil {

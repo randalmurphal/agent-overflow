@@ -39,7 +39,7 @@ func startedSessionEventHandler(app *App, threadID, token, providerType string) 
 	if app.triageRouter() != nil {
 		app.triageRouter().MarkThreadActive(threadID, token)
 	}
-	return app.sessionEventHandler(threadID, token, providerType)
+	return app.sessionEventHandler(threadID, token, providerType, "")
 }
 
 // seqEvent is a queue test event whose Content carries seq, padded to size

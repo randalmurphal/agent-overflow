@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,7 +61,7 @@ func exercise() (retErr error) {
 		if err := c.WriteDedicatedCredential(name, "scope", login.Bytes()); err != nil {
 			return err
 		}
-		got, err := c.ReadDedicatedCredential(name, "scope")
+		got, err := c.ReadDedicatedCredential(context.Background(), name, "scope")
 		if err != nil {
 			return err
 		}
@@ -101,7 +102,7 @@ func exercise() (retErr error) {
 	if err := c.RemoveDedicatedHome(name, "scope"); err != nil {
 		return err
 	}
-	if _, err := c.ReadDedicatedCredential(name, "scope"); !provideraccounts.IsCredentialMissing(err) {
+	if _, err := c.ReadDedicatedCredential(context.Background(), name, "scope"); !provideraccounts.IsCredentialMissing(err) {
 		return fmt.Errorf("removed home still has a login: %v", err)
 	}
 	return errors.Join(c.RemoveAccount(name, "saved"), c.RemoveAccount(name, "split"))

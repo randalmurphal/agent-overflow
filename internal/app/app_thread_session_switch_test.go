@@ -1707,7 +1707,7 @@ func TestADeathRestoreWaitingBehindASwitch(t *testing.T) {
 				switched <- err
 			}()
 			waitfor.Until(t, "the switch to wait on the thread", func() bool { return f.app.threadLocks().Refs(id) == 2 })
-			f.app.sessionEventHandler(id, sess.Token, string(provider.Claude))(provider.ProviderEvent{
+			f.app.sessionEventHandler(id, sess.Token, string(provider.Claude), "")(provider.ProviderEvent{
 				Kind: provider.EventSessionStatus, ThreadID: id, Content: "error", Timestamp: time.Now(),
 			})
 			waitfor.Until(t, "the death restore to wait behind the switch", func() bool { return f.app.threadLocks().Refs(id) == 3 })

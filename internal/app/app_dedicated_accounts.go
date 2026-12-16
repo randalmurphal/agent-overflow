@@ -28,6 +28,14 @@ func (a *App) dedicatedAccounts() bool {
 	return a.dedicatedAccountsOn
 }
 
+// startDedicatedUsagePoll starts the dedicated accounts' usage poll while
+// they are on. While they are off, no timer runs for them.
+func (a *App) startDedicatedUsagePoll() {
+	if a.dedicatedAccounts() {
+		a.providerLifecycleService().StartDedicatedPoll()
+	}
+}
+
 // threadAccountID is the dedicated account thread runs on: empty for the
 // pool, and for every thread while dedicated accounts are off, which reads
 // nothing. A thread that no longer runs on thread's provider is refused.
@@ -205,6 +213,7 @@ func (a *App) removeDedicatedAccount(ctx context.Context, providerName, accountI
 	return a.providerAccounts.RemoveDedicatedAccount(ctx, providerName, accountID, provideraccountapp.DedicatedRemovalPorts{
 		EndSessions: func(context.Context) ([]string, error) { return a.endDedicatedSessions(providerName, accountID) },
 		Named:       func() (bool, error) { return a.store.AccountNamedByThreads(accountID) },
+		Forget:      func() { a.providerLifecycleService().ForgetDedicated(providerName, accountID) },
 	})
 }
 

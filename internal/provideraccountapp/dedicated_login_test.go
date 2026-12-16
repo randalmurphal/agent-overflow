@@ -63,7 +63,7 @@ func dedicatedAttempt(t *testing.T, manager *Manager, credentials *provideraccou
 
 func dedicatedLoginBytes(t *testing.T, credentials *provideraccounts.Credentials, providerName, accountID string) []byte {
 	t.Helper()
-	login, err := credentials.ReadDedicatedCredential(providerName, accountID)
+	login, err := credentials.ReadDedicatedCredential(t.Context(), providerName, accountID)
 	if err != nil {
 		t.Fatal(err)
 	}

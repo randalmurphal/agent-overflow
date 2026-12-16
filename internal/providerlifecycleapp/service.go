@@ -54,6 +54,15 @@ type AccountDeps struct {
 	Account           func(providerName, accountID string) (provideraccounts.Account, bool)
 	List              func(providerName string) []provideraccounts.Account
 	RememberRateLimit func(providerName, accountID string, snapshot provider.RateLimitsSnapshot) error
+	// Dedicated reports whether accountID is a dedicated account of
+	// providerName. Its readings are cached and published like any other,
+	// but never persisted or passed to OnReading: both belong to the pool.
+	// Nil: no account is dedicated.
+	Dedicated func(providerName, accountID string) bool
+	// ReadDedicatedUsage reads providerName's dedicated account accountID
+	// and hands the reading to publish (provideraccountapp's
+	// ReadDedicatedUsage).
+	ReadDedicatedUsage func(ctx context.Context, providerName, accountID string, publish func(provider.RateLimitsSnapshot)) error
 }
 
 // SessionDeps are the narrow sessionruntime reads/writes used by lifecycle
@@ -64,6 +73,10 @@ type SessionDeps struct {
 	// ActiveWork reports whether a live session of the usage family
 	// providerName has an open turn or running background agent work now.
 	ActiveWork func(providerName string) bool
+	// DedicatedActiveWork is ActiveWork for the live sessions on
+	// providerName's dedicated account accountID; ActiveWork counts none of
+	// them.
+	DedicatedActiveWork func(providerName, accountID string) bool
 }
 
 // ClaudeDeps preserves Claude's HTTP usage path as a provider-specific port.
@@ -96,7 +109,8 @@ type Deps struct {
 	PollInterval func() time.Duration
 	Emit         func(eventchan.Event)
 	// OnReading is called once per reading merged into the cache, for any
-	// account, outside the cache lock and before the reading is published.
+	// account but a dedicated one, outside the cache lock and before the
+	// reading is published.
 	// It runs on the emitter's goroutine and must not block. Optional.
 	OnReading func(providerName, accountID string)
 	Accounts  AccountDeps
@@ -114,6 +128,11 @@ type Service struct {
 
 	activityMu sync.Mutex
 	activity   map[string]time.Time
+
+	// dedicated is the usage pacing of each dedicated account read
+	// (dedicated.go).
+	dedicatedMu sync.Mutex
+	dedicated   map[dedicatedKey]*dedicatedUsage
 
 	backoff usagebackoff.Ledger
 
@@ -133,9 +152,10 @@ type Service struct {
 
 func New(deps Deps) *Service {
 	return &Service{
-		deps:     deps,
-		cache:    make(map[string]provider.RateLimitsSnapshot),
-		activity: make(map[string]time.Time),
+		deps:      deps,
+		cache:     make(map[string]provider.RateLimitsSnapshot),
+		activity:  make(map[string]time.Time),
+		dedicated: make(map[dedicatedKey]*dedicatedUsage),
 	}
 }
 

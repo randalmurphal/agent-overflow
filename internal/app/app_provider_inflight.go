@@ -9,8 +9,9 @@ import (
 )
 
 // providerActiveWork lists the live threads of a usage family
-// (provider.UsageProviderFamily) that currently have an open turn or running
-// non-parked background subagents, along with the models running in each.
+// (provider.UsageProviderFamily) on the pool that currently have an open
+// turn or running non-parked background subagents, along with the models
+// running in each. A thread on a dedicated account is not the pool's demand.
 // A Claude session's runtime turn counter never moves, so open turn is
 // triage's open turn or round for every provider.
 func (a *App) providerActiveWork(family string) []accountswitch.ThreadModel {
@@ -20,7 +21,7 @@ func (a *App) providerActiveWork(family string) []accountswitch.ThreadModel {
 	family = provider.UsageProviderFamily(family)
 	var active []accountswitch.ThreadModel
 	for threadID, entry := range a.sessionManager().snapshot() {
-		if provider.UsageProviderFamily(entry.Provider) != family {
+		if entry.DedicatedAccount || provider.UsageProviderFamily(entry.Provider) != family {
 			continue
 		}
 		openTurn := a.triageRouter().HasInFlightTurnOrRound(threadID)
@@ -73,17 +74,37 @@ func (a *App) providerActiveWork(family string) []accountswitch.ThreadModel {
 }
 
 // providerHasActiveWork reports whether any live session of a usage family
-// has an open turn or running non-parked background agent work. Checks
-// in-memory open turns and live Codex agents across all sessions first to
-// avoid store reads while any turn is open.
+// on the pool has an open turn or running non-parked background agent work.
+// A session on a dedicated account counts only for its own account
+// (dedicatedHasActiveWork).
 func (a *App) providerHasActiveWork(family string) bool {
+	family = provider.UsageProviderFamily(family)
+	return a.sessionsHaveActiveWork(func(entry session) bool {
+		return !entry.DedicatedAccount && provider.UsageProviderFamily(entry.Provider) == family
+	})
+}
+
+// dedicatedHasActiveWork is providerHasActiveWork for the live sessions of
+// a usage family on its dedicated account accountID.
+func (a *App) dedicatedHasActiveWork(family, accountID string) bool {
+	family = provider.UsageProviderFamily(family)
+	return a.sessionsHaveActiveWork(func(entry session) bool {
+		return entry.DedicatedAccount && entry.CredentialAccountID == accountID &&
+			provider.UsageProviderFamily(entry.Provider) == family
+	})
+}
+
+// sessionsHaveActiveWork reports whether any live session that counts has
+// an open turn or running non-parked background agent work. Checks
+// in-memory open turns and live Codex agents across those sessions first to
+// avoid store reads while any turn is open.
+func (a *App) sessionsHaveActiveWork(counts func(session) bool) bool {
 	if a.triageRouter() == nil {
 		return false
 	}
-	family = provider.UsageProviderFamily(family)
 	var idle []string
 	for threadID, entry := range a.sessionManager().snapshot() {
-		if provider.UsageProviderFamily(entry.Provider) != family {
+		if !counts(entry) {
 			continue
 		}
 		if a.triageRouter().HasInFlightTurnOrRound(threadID) || a.triageRouter().HasLiveCodexRunningAgent(threadID) {

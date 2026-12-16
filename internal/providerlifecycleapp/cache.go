@@ -50,12 +50,16 @@ func (s *Service) RememberEvent(evt eventchan.Event) {
 		s.cache[cacheKey] = merged
 	}
 	s.cacheMu.Unlock()
-	if changed && incoming.AccountID != "" && s.deps.Accounts.RememberRateLimit != nil {
+	// A dedicated account's reading is served from the cache alone; the
+	// persisted readings and auto-switch are the pool's.
+	dedicated := incoming.AccountID != "" && s.deps.Accounts.Dedicated != nil &&
+		s.deps.Accounts.Dedicated(providerName, incoming.AccountID)
+	if changed && incoming.AccountID != "" && !dedicated && s.deps.Accounts.RememberRateLimit != nil {
 		if err := s.deps.Accounts.RememberRateLimit(providerName, incoming.AccountID, merged); err != nil {
 			log.Printf("rate limits: persist %s account %s: %v", providerName, incoming.AccountID, err)
 		}
 	}
-	if s.deps.OnReading != nil {
+	if s.deps.OnReading != nil && !dedicated {
 		s.deps.OnReading(providerName, incoming.AccountID)
 	}
 }
@@ -229,6 +233,9 @@ func (s *Service) Reset() {
 	s.activityMu.Lock()
 	clear(s.activity)
 	s.activityMu.Unlock()
+	s.dedicatedMu.Lock()
+	clear(s.dedicated)
+	s.dedicatedMu.Unlock()
 	s.backoff.Clear()
 	if s.deps.Emit == nil {
 		return

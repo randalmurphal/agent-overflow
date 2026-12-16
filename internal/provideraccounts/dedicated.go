@@ -1,6 +1,7 @@
 package provideraccounts
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -161,14 +162,14 @@ func (c *Credentials) dedicatedLogin(providerName, accountID string) (dir, file 
 }
 
 // ReadDedicatedCredential reads the login of providerName's dedicated
-// account accountID from its home.
-func (c *Credentials) ReadDedicatedCredential(providerName, accountID string) (CredentialSnapshot, error) {
+// account accountID from its home. A Keychain read ends when ctx ends.
+func (c *Credentials) ReadDedicatedCredential(ctx context.Context, providerName, accountID string) (CredentialSnapshot, error) {
 	dir, file, err := c.dedicatedLogin(providerName, accountID)
 	if err != nil {
 		return CredentialSnapshot{}, err
 	}
 	if kc, ok := c.keychainFor(providerName); ok {
-		data, err := kc.read(dir, false)
+		data, err := kc.readContext(ctx, dir, false)
 		return NewCredentialSnapshot(data), err
 	}
 	return readCredentialSnapshot(file)

@@ -14,7 +14,11 @@ import (
 	"agent-overflow/internal/provider/claude"
 )
 
-func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) func(provider.ProviderEvent) {
+// sessionEventHandler handles the events of the session sessionToken of
+// threadID. dedicatedAccountID is the dedicated account the session runs
+// on, or "" on the pool: a turn's completion paces that account's usage
+// reads, or the pool's.
+func (a *App) sessionEventHandler(threadID, sessionToken, providerType, dedicatedAccountID string) func(provider.ProviderEvent) {
 	// deathReported flips true if the read loop emits a session_status
 	// "error" — the wire-typed signal for an abnormal exit (signal, crash,
 	// clean exit-0 we didn't initiate). Captured in the closure so the
@@ -180,7 +184,11 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			// turns. Per-turn probing multiplied across parallel sessions
 			// and machines sharing one account earned server 429s on the
 			// usage endpoint.
-			a.providerLifecycleService().NoteTurnActivity(providerType)
+			if dedicatedAccountID != "" {
+				a.providerLifecycleService().NoteDedicatedTurnActivity(providerType, dedicatedAccountID)
+			} else {
+				a.providerLifecycleService().NoteTurnActivity(providerType)
+			}
 			// The idle edge is where a peer rename deferred mid-turn
 			// converges. Stateless: syncPeerSessionName re-derives the
 			// wanted name and no-ops when it already matches, which is the
@@ -248,7 +256,7 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		// read, so they stay on the provider's goroutine; everything else
 		// runs on the thread's worker, in emission order.
 		evt.SessionToken = sessionToken
-		evt = a.providerLifecycleService().PrepareEvent(threadID, sessionToken, evt)
+		evt = a.providerLifecycleService().PrepareEvent(threadID, sessionToken, dedicatedAccountID, evt)
 		prev := cachedQueue.Load()
 		var next *providerEventQueue
 		if evt.Kind == provider.EventSessionStatus && evt.Content == "error" && a.triageRouter() != nil {

@@ -100,7 +100,7 @@ func TestARequestRunningAtADeathAfterADeferredSoftCloseSettlesWithTheDeath(t *te
 	q := newQueuedRequestsIn(t, true)
 	// The fixture marked the session active and admitted it; marking it
 	// again, as startedSessionEventHandler does, would start a new record.
-	w := &targetWire{q: q, parser: claude.NewParser(), handle: q.f.app.sessionEventHandler(q.target.ID, q.session, string(provider.Claude))}
+	w := &targetWire{q: q, parser: claude.NewParser(), handle: q.f.app.sessionEventHandler(q.target.ID, q.session, string(provider.Claude), "")}
 	r := q.queue(t, 1, 1)
 	r.bind(t)
 	w.echo(t, r)
@@ -133,7 +133,7 @@ func TestARemindedPostReachesItsRequester(t *testing.T) {
 	q := newQueuedRequestsIn(t, true)
 	// The fixture marked the session active and admitted it; marking it
 	// again, as startedSessionEventHandler does, would start a new record.
-	w := &targetWire{q: q, parser: claude.NewParser(), handle: q.f.app.sessionEventHandler(q.target.ID, q.session, string(provider.Claude))}
+	w := &targetWire{q: q, parser: claude.NewParser(), handle: q.f.app.sessionEventHandler(q.target.ID, q.session, string(provider.Claude), "")}
 	r := q.queue(t, 1, 1)
 	r.bind(t)
 	w.feed(t, requestAnswer, wireSoftClose)

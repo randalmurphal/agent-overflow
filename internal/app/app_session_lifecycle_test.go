@@ -45,7 +45,7 @@ func TestStaleSessionDisconnectDoesNotRemoveReplacement(t *testing.T) {
 		return nil
 	})
 
-	app.sessionEventHandler(thread.ID, "session-stale", "")(provider.ProviderEvent{
+	app.sessionEventHandler(thread.ID, "session-stale", "", "")(provider.ProviderEvent{
 		Kind:      provider.EventSessionStatus,
 		ThreadID:  thread.ID,
 		Content:   "disconnected",
