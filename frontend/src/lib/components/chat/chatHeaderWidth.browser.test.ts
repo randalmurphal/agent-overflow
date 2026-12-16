@@ -346,7 +346,10 @@ it('restores the branch label when the checkout gets shorter without a resize', 
   expectNothingPastTheHeader(header);
 });
 
-it('fits the same rung when it reads while scrolled wholly left of the window', async () => {
+it('steps down and back up while scrolled wholly left of the window', async () => {
+  host.style.position = 'fixed';
+  host.style.left = '0px';
+  host.style.top = '0px';
   const { header } = await mountHeader(1200);
   const identity = header.querySelector<HTMLElement>('.chat-identity')!;
   // The title group is display: contents: it lays out no box of its own.
@@ -354,22 +357,24 @@ it('fits the same rung when it reads while scrolled wholly left of the window', 
   const frames = async () => {
     for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame);
   };
-  host.style.width = '1100px';
+  host.style.width = `${NARROWEST_PANE_PX}px`;
   await frames();
   const narrower = identity.dataset.density;
   host.style.width = '1200px';
   await frames();
   const wider = identity.dataset.density;
+  expect(narrower, 'the two widths fit different rungs').not.toBe(wider);
 
   // A pane scrolled off the left of the pane strip, resized there.
-  host.style.position = 'fixed';
   host.style.left = '-2400px';
   await frames();
-  host.style.width = '1100px';
+  expect(header.getBoundingClientRect().right).toBeLessThan(0);
+  host.style.width = `${NARROWEST_PANE_PX}px`;
   await frames();
   expect(header.getBoundingClientRect().right).toBeLessThan(0);
   expect(identity.dataset.density).toBe(narrower);
   host.style.width = '1200px';
   await frames();
+  expect(header.getBoundingClientRect().right).toBeLessThan(0);
   expect(identity.dataset.density).toBe(wider);
 });

@@ -82,7 +82,9 @@ it.each([
   });
   try {
     // As in the first test: the grouped child ends 3px into the roomier
-    // rungs' end padding, and only the dense rung holds it.
+    // rungs' end padding, which scrollWidth does not report, and only the
+    // dense rung holds it.
+    expect(el.scrollWidth).toBe(el.clientWidth);
     expect(measureDensity(el, RUNGS)).toBe('dense');
     el.querySelector<HTMLElement>('.wide')!.style.width = '170px';
     expect(measureDensity(el, RUNGS)).toBe('roomy');

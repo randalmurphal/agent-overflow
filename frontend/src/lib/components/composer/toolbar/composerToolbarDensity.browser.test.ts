@@ -144,22 +144,32 @@ it('keeps its rung while its container has no width, and reads again when it has
   }
 });
 
-it('keeps the roomiest rung when it reads while scrolled wholly left of the window', async () => {
-  const { target, toolbar } = mountToolbar(WIDE_PX);
+it('steps down and back up while scrolled wholly left of the window', async () => {
+  const { target, toolbar } = mountToolbar(NARROW_PX);
+  target.style.position = 'fixed';
+  target.style.left = '0px';
+  target.style.top = '0px';
   try {
     await frames(4);
+    const narrow = toolbar.dataset.density;
+    target.style.width = `${WIDE_PX}px`;
+    await frames(4);
     expect(toolbar).toHaveAttribute('data-density', 'full');
+    expect(narrow, 'the two widths fit different rungs').not.toBe('full');
     // The toolbar holds children that lay out no box. Each one reports its
     // rect at the window's origin, which lies right of a toolbar scrolled
     // past the left edge.
     expect([...toolbar.children].some(child => child.getClientRects().length === 0)).toBe(true);
 
-    // A pane scrolled off the left of the pane strip, whose toolbar
-    // resizes there (a meter gaining a digit).
-    target.style.position = 'fixed';
+    // A pane scrolled off the left of the pane strip, resized there.
     target.style.left = `${-2 * WIDE_PX}px`;
     await frames(2);
-    target.style.width = `${WIDE_PX - 20}px`;
+    expect(toolbar.getBoundingClientRect().right).toBeLessThan(0);
+    target.style.width = `${NARROW_PX}px`;
+    await frames(4);
+    expect(toolbar.getBoundingClientRect().right).toBeLessThan(0);
+    expect(toolbar).toHaveAttribute('data-density', narrow);
+    target.style.width = `${WIDE_PX}px`;
     await frames(4);
     expect(toolbar.getBoundingClientRect().right).toBeLessThan(0);
     expect(toolbar).toHaveAttribute('data-density', 'full');
