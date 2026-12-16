@@ -101,6 +101,29 @@ func TestTheBlockNamesThreadToolsOnlyWhenTheSessionHasThem(t *testing.T) {
 	}
 }
 
+// The block is the switch's record and then the line on the earlier
+// turns; the record reads nothing a send decides, so the same switch words
+// it the same with or without the thread tools.
+func TestTheBlockIsTheRecordAndTheEarlierTurns(t *testing.T) {
+	t.Parallel()
+	opening := Opening{ThreadID: "thread-1", From: Side{Provider: "claude"}, To: Side{Provider: "codex"}, LastTurn: 7,
+		Facts: Facts{OpenTasks: []string{"wire the parser"}}}
+	record := Record(opening)
+	for _, tools := range []bool{false, true} {
+		o := opening
+		o.ThreadTools = tools
+		if Record(o) != record {
+			t.Errorf("the record with thread tools %v:\n%s\nwant:\n%s", tools, Record(o), record)
+		}
+		if block := Block(o); !strings.HasPrefix(block, record+"\n\nEarlier turns are in this thread (") {
+			t.Errorf("the block with thread tools %v:\n%s\nwant the record, then the earlier turns", tools, block)
+		}
+	}
+	if strings.Contains(record, "Earlier turns") || !strings.Contains(record, "wire the parser") {
+		t.Errorf("the record:\n%s\nwant the facts and no line on the earlier turns", record)
+	}
+}
+
 // Bound counts UTF-8 bytes and cuts on a rune boundary: a title of
 // three-byte characters keeps at most MaxTextBytes bytes, all whole.
 func TestBoundCutsMultibyteTextToItsByteBound(t *testing.T) {

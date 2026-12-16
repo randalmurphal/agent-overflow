@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
 )
@@ -56,14 +57,29 @@ type payloadRead struct {
 // payload's. A window of 1 to utf8.UTFMax-1 bytes is read as utf8.UTFMax,
 // so every read of a window short of the end returns at least one byte. A
 // window of 0 reads nothing and reports the size.
-func (a *App) payloadText(threadID, payloadID string, offset, maxBytes int) (payloadRead, error) {
+func (a *App) payloadText(threadID string, payload threadPayload, offset, maxBytes int) (payloadRead, error) {
 	offset = max(offset, 0)
 	if maxBytes > 0 {
 		maxBytes = max(maxBytes, utf8.UTFMax)
 	}
-	data, total, complete, err := a.store.GetPayloadChunk(threadID, payloadID, offset, maxBytes)
-	if err != nil {
-		return payloadRead{}, err
+	var data []byte
+	var total int
+	var complete bool
+	if payload.meta.Kind == store.PayloadKindSessionFacts {
+		block, err := a.payloadSource(threadID, payload)
+		if err != nil {
+			return payloadRead{}, err
+		}
+		total = len(block)
+		start := min(offset, total)
+		end := start + min(max(maxBytes, 0), total-start)
+		data, complete = block[start:end], end >= total
+	} else {
+		var err error
+		data, total, complete, err = a.store.GetPayloadChunk(threadID, payload.meta.ID, offset, maxBytes)
+		if err != nil {
+			return payloadRead{}, err
+		}
 	}
 	if !complete {
 		data = data[:stringsx.CompleteRunePrefix(data)]
@@ -79,11 +95,11 @@ func (a *App) GetPayloadPreview(threadID string, payloadID string, maxBytes int)
 	if err := a.readyThreadHistory(threadID); err != nil {
 		return PayloadPreview{}, err
 	}
-	meta, err := a.getThreadPayloadMeta(threadID, payloadID)
+	payload, err := a.threadPayloadOf(threadID, payloadID)
 	if err != nil {
 		return PayloadPreview{}, err
 	}
-	read, err := a.payloadText(threadID, payloadID, 0, maxBytes)
+	read, err := a.payloadText(threadID, payload, 0, maxBytes)
 	if err != nil {
 		return PayloadPreview{}, err
 	}
@@ -92,7 +108,7 @@ func (a *App) GetPayloadPreview(threadID string, payloadID string, maxBytes int)
 		NextOffset: len(read.data),
 		TotalSize:  read.total,
 		IsComplete: read.complete,
-		PatchSpans: a.persistedPayloadPatchSpans(threadID, meta.Kind, payloadID),
+		PatchSpans: a.persistedPayloadPatchSpans(threadID, payload.meta.Kind, payloadID),
 	}, nil
 }
 
@@ -104,10 +120,11 @@ func (a *App) GetPayloadChunk(threadID string, payloadID string, offset int, max
 	if err := a.readyThreadHistory(threadID); err != nil {
 		return PayloadChunk{}, err
 	}
-	if _, err := a.getThreadPayloadMeta(threadID, payloadID); err != nil {
+	payload, err := a.threadPayloadOf(threadID, payloadID)
+	if err != nil {
 		return PayloadChunk{}, err
 	}
-	read, err := a.payloadText(threadID, payloadID, offset, maxBytes)
+	read, err := a.payloadText(threadID, payload, offset, maxBytes)
 	if err != nil {
 		return PayloadChunk{}, err
 	}
@@ -130,18 +147,37 @@ func (a *App) GetPayloadData(threadID string, payloadID string) (PayloadContent,
 	if err := a.readyThreadHistory(threadID); err != nil {
 		return PayloadContent{}, err
 	}
-	meta, err := a.getThreadPayloadMeta(threadID, payloadID)
+	payload, err := a.threadPayloadOf(threadID, payloadID)
 	if err != nil {
 		return PayloadContent{}, err
 	}
-	data, err := a.store.GetPayloadData(threadID, payloadID)
+	data, err := a.payloadSource(threadID, payload)
 	if err != nil {
 		return PayloadContent{}, err
 	}
 	return PayloadContent{
 		Data:       string(data),
-		PatchSpans: a.persistedPayloadPatchSpans(threadID, meta.Kind, payloadID),
+		PatchSpans: a.persistedPayloadPatchSpans(threadID, payload.meta.Kind, payloadID),
 	}, nil
+}
+
+// payloadSource is the whole text the payload reads serve for payload.
+// A session row's facts (store.PayloadKindSessionFacts) are served as the
+// switch's record (sessionswitch.Record), the part of the block a send of
+// the session that row started carries that the stored row alone decides,
+// so no client reads the facts themselves and every read of the row
+// returns the same bytes. Every other payload is its stored bytes.
+func (a *App) payloadSource(threadID string, payload threadPayload) ([]byte, error) {
+	if payload.meta.Kind != store.PayloadKindSessionFacts {
+		return a.store.GetPayloadData(threadID, payload.meta.ID)
+	}
+	// The row is in its session's boundary turn, the turn before the
+	// first turn of the session the switch started.
+	opening, err := a.openingOf(threadID, payload.row.TurnIndex+1)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(sessionswitch.Record(opening)), nil
 }
 
 // readyThreadHistory prepares a read of a thread's history or payloads:
@@ -163,30 +199,42 @@ func (a *App) readyThreadHistory(threadID string) error {
 }
 
 func (a *App) getThreadPayloadMeta(threadID string, payloadID string) (store.PayloadMeta, error) {
+	payload, err := a.threadPayloadOf(threadID, payloadID)
+	return payload.meta, err
+}
+
+// threadPayload is a payload a thread's timeline references: the row that
+// links it and the payload's kind and meta.
+type threadPayload struct {
+	row  store.Item
+	meta store.PayloadMeta
+}
+
+func (a *App) threadPayloadOf(threadID string, payloadID string) (threadPayload, error) {
 	if threadID == "" {
-		return store.PayloadMeta{}, fmt.Errorf("thread id is required")
+		return threadPayload{}, fmt.Errorf("thread id is required")
 	}
 	if payloadID == "" {
-		return store.PayloadMeta{}, fmt.Errorf("payload id is required")
+		return threadPayload{}, fmt.Errorf("payload id is required")
 	}
 	item, err := a.findThreadItemByPayloadID(threadID, payloadID)
 	if err != nil {
-		return store.PayloadMeta{}, err
+		return threadPayload{}, err
 	}
 	// GetThreadItemByPayloadID already joins payloads for item.PayloadID,
 	// so primary payloads carry Kind and Meta without a second SQLite read.
 	if item.PayloadID == payloadID && item.PayloadKind != "" {
-		return store.PayloadMeta{
+		return threadPayload{row: item, meta: store.PayloadMeta{
 			ID:   item.PayloadID,
 			Kind: item.PayloadKind,
 			Meta: item.PayloadMeta,
-		}, nil
+		}}, nil
 	}
 	meta, err := a.store.GetPayloadMeta(threadID, payloadID)
 	if err != nil {
-		return store.PayloadMeta{}, err
+		return threadPayload{}, err
 	}
-	return meta, nil
+	return threadPayload{row: item, meta: meta}, nil
 }
 
 func (a *App) findThreadItemByPayloadID(threadID string, payloadID string) (store.Item, error) {
