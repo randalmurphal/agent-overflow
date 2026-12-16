@@ -25,7 +25,6 @@ export type {
   MathToken,
   AlertToken,
   SubSupToken,
-  CitationToken,
   MdxToken,
   HtmlRegionToken,
   TableToken,

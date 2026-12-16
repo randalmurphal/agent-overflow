@@ -367,5 +367,5 @@ type LexOptions = LexerOptions & {
 		startInline: NonNullable<NonNullable<LexerOptions['extensions']>['startInline']>;
 	};
 };
-export type { MathToken, AlertToken, FootnoteToken, SubSupToken, BrToken, HrToken, AlignToken, CitationToken, MdxToken };
+export type { MathToken, AlertToken, FootnoteToken, SubSupToken, BrToken, HrToken, AlignToken, MdxToken };
 export type { DetailsToken, DetailsSummaryToken, HtmlInlineToken, HtmlRegionToken, InlineDiffToken, LabelChipToken, CodeSnippetToken };
