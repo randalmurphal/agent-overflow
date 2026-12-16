@@ -863,6 +863,12 @@ type App struct {
 	// event worker as each event's handling begins, so a test can hold an
 	// event the read loop has already seen.
 	providerEventHandleForTest func(threadID string, evt provider.ProviderEvent)
+	// providerSessionSpawnedForTest, when set, runs in a session start
+	// once the provider session is spawned and before it is registered.
+	providerSessionSpawnedForTest func(threadID string, sess session)
+	// providerSessionRegisteredForTest, when set, runs in a session start
+	// once the session is registered and before its events are published.
+	providerSessionRegisteredForTest func(threadID string)
 	// agentWatchRefusedForTest, when set, runs in a long-running watch's
 	// supervisor after the pause refused its process start and before the
 	// supervisor returns (superviseAgentWatch).

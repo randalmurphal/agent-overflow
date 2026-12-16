@@ -390,3 +390,25 @@ func TestProbeAccountRequiresWorkDir(t *testing.T) {
 		}
 	}
 }
+
+// A probe reads only the account fields it always read: an apiKeySource it
+// cannot read changes nothing in its answer.
+func TestProbeAccountIgnoresAnUnreadableAPIKeySource(t *testing.T) {
+	probe := func(account string) provider.AccountInfo {
+		t.Helper()
+		info, err := ProbeAccount(context.Background(), ProbeConfig{
+			Reaper:    procutiltest.Reaper(),
+			Retention: HomeRetention(providertest.Home(), 0),
+			WorkDir:   probeWorkDir,
+			Binary:    writeMockClaudeInitScript(t, t.TempDir(), account, "success", ""),
+		})
+		if err != nil {
+			t.Fatalf("ProbeAccount of %s: %v", account, err)
+		}
+		return info
+	}
+	got := probe(`{"email":"a@example.com","apiProvider":"firstParty","apiKeySource":5}`)
+	if want := probe(`{"email":"a@example.com","apiProvider":"firstParty"}`); got != want {
+		t.Fatalf("probe = %+v, want %+v as without the field", got, want)
+	}
+}

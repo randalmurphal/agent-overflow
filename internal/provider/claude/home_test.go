@@ -32,7 +32,7 @@ func TestNewSessionRefusesAConfigWithNoClaudeHome(t *testing.T) {
 		"no home":      {provider.Home{}, provider.ErrNoHome},
 		"a Codex home": {codexHome, provider.ErrNotInHome},
 	} {
-		_, err := NewSession(t.Context(), testThread, Config{
+		_, err := startSession(t, t.Context(), Config{
 			Home:    tc.home,
 			Binary:  filepath.Join(t.TempDir(), "must-not-spawn"),
 			WorkDir: t.TempDir(),
@@ -40,7 +40,7 @@ func TestNewSessionRefusesAConfigWithNoClaudeHome(t *testing.T) {
 			Cleanup: CleanupDays(0),
 		}, func(provider.ProviderEvent) {})
 		if !errors.Is(err, tc.want) {
-			t.Errorf("%s: NewSession error = %v, want %v", name, err, tc.want)
+			t.Errorf("%s: start error = %v, want %v", name, err, tc.want)
 		}
 	}
 }
@@ -159,7 +159,7 @@ func TestNewSessionRefusesAMirrorOfAnotherHome(t *testing.T) {
 		"a dedicated home with another workspace's": {home, mirror, t.TempDir()},
 		"the canonical home with a mirror":          {providertest.Home(), mirror, workspace},
 	} {
-		_, err := NewSession(t.Context(), testThread, Config{
+		_, err := startSession(t, t.Context(), Config{
 			Home:           tc.home,
 			MainHomeMirror: tc.mirror,
 			Binary:         filepath.Join(t.TempDir(), "must-not-spawn"),

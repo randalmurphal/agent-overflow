@@ -178,7 +178,7 @@ func (a *App) dialCodexSession(dialCtx context.Context, cfg codex.ConnConfig, ac
 	if release != nil {
 		a.holdConnectionUntilExit(conn, release)
 	}
-	if accountSelection.AccountID != "" && (account == nil || accountSelection.Account.Email != "") {
+	if accountSelection.AccountID != "" {
 		accountCtx, cancelAccountRead := context.WithTimeout(
 			dialCtx,
 			codexAccountReadTimeout,

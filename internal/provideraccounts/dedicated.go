@@ -341,13 +341,17 @@ func (s *Store) SettleDedicatedReservations(
 // AddDedicated saves a dedicated account of providerName whose home the
 // caller has written, and clears its reservation. The id must be one this
 // data root reserved (ReserveDedicatedHome), so no record names a home that
-// was not reserved first.
+// was not reserved first. The account names its email, which a session in
+// its home checks the login against.
 func (s *Store) AddDedicated(providerName string, account DedicatedAccount) (DedicatedAccount, error) {
 	if _, err := dedicatedProvider(providerName); err != nil {
 		return DedicatedAccount{}, err
 	}
 	if !safeAccountID.MatchString(account.ID) {
 		return DedicatedAccount{}, fmt.Errorf("provideraccounts: invalid dedicated account id %q", account.ID)
+	}
+	if account.Email == "" {
+		return DedicatedAccount{}, fmt.Errorf("provideraccounts: dedicated account %q names no email", account.ID)
 	}
 	account.RemovedAt = 0
 	if account.AddedAt == 0 {
