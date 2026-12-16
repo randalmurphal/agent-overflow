@@ -126,7 +126,7 @@ func TestATemporaryHomeHasOneSpelling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}()
-	launch, err := provider.DedicatedHome(provider.Claude, home.Path)
+	launch, err := provider.ClaudeSignInHome(home.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

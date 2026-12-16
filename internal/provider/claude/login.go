@@ -60,15 +60,19 @@ type LoginConfig struct {
 	Binary string
 	// Reaper ends the process if the backend dies first. Required.
 	Reaper procutil.Reaper
-	// ConfigDir is the isolated CLAUDE_CONFIG_DIR the sign-in writes its
-	// credential into. Required: this flow must never land in the canonical
-	// home, because the adoption epilogue decides which slot it belongs in.
-	ConfigDir string
+	// Home is the temporary home the sign-in writes its credential into, a
+	// home that names its configuration directory: provider.ClaudeSignInHome
+	// for a pool sign-in, provider.DedicatedHome for a dedicated account's,
+	// whose launch withholds what its sessions withhold. Required: this flow
+	// must never land in the canonical home, because the adoption epilogue
+	// decides which slot it belongs in.
+	Home provider.Home
 	// Env is the rest of the environment this invocation runs with, the same
 	// map an account probe takes. It matters for the same reason it matters
 	// there: an ANTHROPIC_BASE_URL that changes which backend answers must
 	// change which backend the person signs in TO, or the account adopted is
-	// not the account they authenticated. ConfigDir is applied over it.
+	// not the account they authenticated. Home's launch rule is applied over
+	// it.
 	Env provider.EnvInput
 }
 
@@ -124,7 +128,7 @@ type controlOutcome struct {
 
 // StartLogin spawns the sign-in process and begins reading its control
 // channel. Nothing has been authenticated when it returns and nothing
-// credential-shaped exists in ConfigDir yet; call Authenticate next.
+// credential-shaped exists in its home yet; call Authenticate next.
 //
 // The caller owns the returned session and MUST Close it.
 func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
@@ -132,19 +136,15 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 	if binary == "" {
 		binary = "claude"
 	}
-	if strings.TrimSpace(cfg.ConfigDir) == "" {
-		return nil, errors.New("claude: sign-in requires an isolated config directory")
+	if _, named, err := cfg.Home.ClaudeLaunchConfigDir(); err != nil || !named {
+		return nil, errors.Join(errors.New("claude: sign-in requires a home that names its own configuration directory"), err)
 	}
 	// Plain cancel (instant SIGKILL) is deliberate, as it was for the old
 	// `auth login` spawn: the config dir is always a fresh ephemeral
 	// directory, so a kill mid-exchange abandons a brand-new grant. It cannot
 	// brick a saved account the way killing an account PROBE can, which is
 	// what GracefulCancel exists for.
-	home, err := provider.DedicatedHome(provider.Claude, cfg.ConfigDir)
-	if err != nil {
-		return nil, fmt.Errorf("claude: sign-in home: %w", err)
-	}
-	line, err := NewCommandLine(HomeRetention(home, 0), "", loginArgs()...)
+	line, err := NewCommandLine(HomeRetention(cfg.Home, 0), "", loginArgs()...)
 	if err != nil {
 		return nil, err
 	}

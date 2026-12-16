@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/settings"
 )
@@ -36,7 +37,7 @@ func newTestManagerAt(t *testing.T, dir string) (*Manager, *provideraccounts.Sto
 		Context:         t.Context,
 		Reaper:          procutiltest.Reaper(),
 		ProviderBinary:  func(string) string { return isolation.PoisonedBinary },
-		ClaudeRetention: func(string) claude.Retention { return claude.UserHomeRetention(0) },
+		ClaudeRetention: func(string) claude.Retention { return claude.HomeRetention(providertest.Home(), 0) },
 		// A test that makes a provider request answers it itself.
 		HTTPClient: func() *http.Client { return &http.Client{Transport: refuseProviderRequests{}} },
 	})

@@ -12,7 +12,12 @@ package.
 additive `PATH` values from the scrubbed base. Every variable a spawn path
 pins, defaults or clears is a `ReservedEnv` from the table in `envtable.go`;
 a spawn cannot name one outside it, and settings refuses a custom value from
-the same table.
+the same table. A Claude launch in a dedicated account's home also
+withholds `ClaudeOtherLogins`, the one table of login and data-location
+families, from the environment it is given (inherited, defaulted and
+custom), but not from its own pins; a pool sign-in's home names its
+directory and withholds nothing. A settings file's `env` block reaches the
+child after it starts and is not covered by the table.
 
 `Spawn` takes a required `Lifetime`: `Watched` for a process that runs until
 its owner closes it, `Bounded` for one that finishes within its context's

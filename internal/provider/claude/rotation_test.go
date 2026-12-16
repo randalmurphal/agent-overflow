@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -73,7 +74,7 @@ func TestProbeAccountWaitsForAnExpectedRotationToLand(t *testing.T) {
 
 	if _, err := ProbeAccount(context.Background(), ProbeConfig{
 		Reaper:         procutiltest.Reaper(),
-		Retention:      UserHomeRetention(0),
+		Retention:      HomeRetention(providertest.Home(), 0),
 		WorkDir:        probeWorkDir,
 		Binary:         binary,
 		ReadCredential: func() ([]byte, error) { return os.ReadFile(credentialPath) },
@@ -107,7 +108,7 @@ func TestProbeAccountDoesNotWaitWhenNoRotationIsExpected(t *testing.T) {
 	started := time.Now()
 	if _, err := ProbeAccount(context.Background(), ProbeConfig{
 		Reaper:         procutiltest.Reaper(),
-		Retention:      UserHomeRetention(0),
+		Retention:      HomeRetention(providertest.Home(), 0),
 		WorkDir:        probeWorkDir,
 		Binary:         binary,
 		ReadCredential: func() ([]byte, error) { return os.ReadFile(credentialPath) },
@@ -152,7 +153,7 @@ func TestProbeAccountWaitsForRotationEvenWhenTheProbeFails(t *testing.T) {
 
 	if _, err := ProbeAccount(context.Background(), ProbeConfig{
 		Reaper:         procutiltest.Reaper(),
-		Retention:      UserHomeRetention(0),
+		Retention:      HomeRetention(providertest.Home(), 0),
 		WorkDir:        probeWorkDir,
 		Binary:         path,
 		ReadCredential: func() ([]byte, error) { return os.ReadFile(credentialPath) },
@@ -194,7 +195,7 @@ func TestProbeAccountLetsARotationLandAfterCallerCancellation(t *testing.T) {
 	defer cancel()
 	if _, err := ProbeAccount(ctx, ProbeConfig{
 		Reaper:         procutiltest.Reaper(),
-		Retention:      UserHomeRetention(0),
+		Retention:      HomeRetention(providertest.Home(), 0),
 		WorkDir:        probeWorkDir,
 		Binary:         path,
 		ReadCredential: func() ([]byte, error) { return os.ReadFile(credentialPath) },

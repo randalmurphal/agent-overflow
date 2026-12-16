@@ -513,11 +513,15 @@ func (m *Manager) openClaudeLoginFlow(
 	notice string,
 ) (loginFlow, string, error) {
 	if run.claude == nil {
+		home, err := run.attempt.claudeHome()
+		if err != nil {
+			return loginFlow{}, "", err
+		}
 		session, err := claude.StartLogin(ctx, claude.LoginConfig{
-			Binary:    run.attempt.binary,
-			ConfigDir: run.attempt.home.Path,
-			Env:       m.providerLoginEnv(run.provider, nil),
-			Reaper:    m.deps.Reaper,
+			Binary: run.attempt.binary,
+			Home:   home,
+			Env:    m.providerLoginEnv(run.provider, nil),
+			Reaper: m.deps.Reaper,
 		})
 		if err != nil {
 			return loginFlow{}, "", err

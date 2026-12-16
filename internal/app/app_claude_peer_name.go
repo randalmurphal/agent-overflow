@@ -15,13 +15,14 @@ import (
 // app_claude_peer_name.go — the name a thread answers to inside Claude
 // Code's cross-session peer registry, and how it stays current.
 //
-// The registry is machine-wide and keyed on the shared
-// `CLAUDE_CONFIG_DIR`, which AO deliberately does not override: an AO
-// thread and a `claude` session the user ran in a terminal see each other
-// in `ListAgents`. That makes the name the ONLY thing distinguishing one
-// AO thread from another in a peer's list, and the CLI's own default —
-// the workspace directory's basename — would give every thread of a
-// project the identical name.
+// The registry is keyed on the configuration directory. A pool thread runs
+// in the user's own, so it and a `claude` session the user ran in a
+// terminal see each other in `ListAgents`; a thread bound to a dedicated
+// account runs in that account's home and sees only the sessions there.
+// That makes the name the ONLY thing distinguishing one AO thread from
+// another in a peer's list, and the CLI's own default, the workspace
+// directory's basename, would give every thread of a project the
+// identical name.
 
 // claudeCrossSessionOption converts the settings shape into the provider
 // transport shape, resolving the inbound policy on the way. Mirrors

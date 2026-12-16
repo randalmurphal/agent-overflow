@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,6 +134,115 @@ var (
 	ClaudeMCPDescriptionLengthEnv   = reserve("claude", "CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "")
 	ClaudeMCPAutoBackgroundEnv      = reserve("claude", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "")
 )
+
+// EnvWithholding is a set of variable names a launch keeps from its child
+// whatever their source: inherited, a default, or the user's custom
+// environment (EnvInput.Withhold). Its only non-zero value is
+// ClaudeOtherLogins.
+type EnvWithholding struct{ table *withheldTable }
+
+type withheldTable struct {
+	name     string
+	families []withheldFamily
+}
+
+// withheldFamily is one family of withheld names: exact names, and every
+// name under a prefix except the names and prefixes it keeps.
+type withheldFamily struct {
+	names        []string
+	prefixes     []string
+	keepNames    []string
+	keepPrefixes []string
+}
+
+func (t *withheldTable) covers(name string) bool {
+	for _, family := range t.families {
+		if family.covers(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f withheldFamily) covers(name string) bool {
+	if slices.Contains(f.names, name) {
+		return true
+	}
+	if !slices.ContainsFunc(f.prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+		return false
+	}
+	return !slices.Contains(f.keepNames, name) &&
+		!slices.ContainsFunc(f.keepPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+}
+
+// ClaudeOtherLogins is what a Claude launch in a dedicated account's home
+// withholds from the environment it is given (inherited, defaulted and
+// custom): every variable the CLI reads as a login source, and every
+// variable that moves its data out of the configuration directory. It does
+// not reach a settings file's `env` block, which the CLI applies inside the
+// child after it starts. A cloud credential (AWS_*, GOOGLE_*) is not
+// withheld: the CLI reads one only for a provider a withheld variable
+// selects, and the session's own shell commands use them.
+var ClaudeOtherLogins = EnvWithholding{&withheldTable{
+	name: "claude-other-logins",
+	families: []withheldFamily{
+		{
+			// Anthropic API keys, tokens, headers and endpoints; the model choices stay.
+			prefixes:  []string{"ANTHROPIC_"},
+			keepNames: []string{"ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"},
+			keepPrefixes: []string{
+				"ANTHROPIC_DEFAULT_",
+				"ANTHROPIC_CUSTOM_MODEL_OPTION",
+			},
+		},
+		{
+			// OAuth tokens and sign-in endpoints.
+			names:    []string{"CLAUDE_CODE_CUSTOM_OAUTH_URL", "CLAUDE_CODE_SESSION_ACCESS_TOKEN"},
+			prefixes: []string{"CLAUDE_CODE_OAUTH_", "CLAUDE_LOCAL_OAUTH_"},
+		},
+		{
+			// API keys handed over by descriptor or helper.
+			prefixes: []string{"CLAUDE_CODE_API_KEY_"},
+		},
+		{
+			// The account the CLI records before it reads its login.
+			names: []string{"CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_ACCOUNT_UUID", "CLAUDE_CODE_ORGANIZATION_UUID"},
+		},
+		{
+			// Another API endpoint.
+			names: []string{"CLAUDE_CODE_API_BASE_URL"},
+		},
+		{
+			// Another provider or a gateway, which brings its own login.
+			names: []string{
+				"CLAUDE_CODE_USE_BEDROCK",
+				"CLAUDE_CODE_USE_VERTEX",
+				"CLAUDE_CODE_USE_FOUNDRY",
+				"CLAUDE_CODE_USE_ANTHROPIC_AWS",
+				"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+				"CLAUDE_CODE_USE_MANTLE",
+				"CLAUDE_CODE_USE_GATEWAY",
+				"CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+			},
+			prefixes: []string{"CLAUDE_CODE_GATEWAY_"},
+		},
+		{
+			// A host application's login, credentials and configuration directory.
+			prefixes: []string{"CLAUDE_CODE_HOST_"},
+		},
+		{
+			// Data kept outside the configuration directory.
+			names: []string{
+				"CLAUDE_CODE_PLUGIN_DIRS",
+				"CLAUDE_CODE_PLUGIN_CACHE_DIR",
+				"CLAUDE_CODE_PLUGIN_SEED_DIR",
+				// Honored only while CLAUDE_CONFIG_DIR is set: it puts every
+				// workspace's transcripts in one project folder.
+				"CLAUDE_CODE_PROJECT_DIR_NAME",
+			},
+		},
+	},
+}}
 
 // ClaudeMCPDescriptionLengthLimit is the value AO defaults
 // ClaudeMCPDescriptionLengthEnv to. The variable caps, in characters, both an

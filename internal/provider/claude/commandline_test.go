@@ -72,12 +72,12 @@ func TestNewCommandLinePutsTheSettingsBlockFirst(t *testing.T) {
 		settings  string
 		want      []string
 	}{
-		{"period alone", UserHomeRetention(90), "", []string{"--settings", `{"cleanupPeriodDays":90}`, "doctor"}},
-		{"no period, no block", UserHomeRetention(0), "", []string{"doctor"}},
-		{"negative period sends none", UserHomeRetention(-3), "", []string{"doctor"}},
-		{"after the launch's own keys", UserHomeRetention(90), `{"fastMode":true}`, []string{"--settings", `{"fastMode":true,"cleanupPeriodDays":90}`, "doctor"}},
-		{"own keys alone", UserHomeRetention(0), `{"fastMode":true}`, []string{"--settings", `{"fastMode":true}`, "doctor"}},
-		{"an empty object sends none", UserHomeRetention(0), `{}`, []string{"doctor"}},
+		{"period alone", HomeRetention(providertest.Home(), 90), "", []string{"--settings", `{"cleanupPeriodDays":90}`, "doctor"}},
+		{"no period, no block", HomeRetention(providertest.Home(), 0), "", []string{"doctor"}},
+		{"negative period sends none", HomeRetention(providertest.Home(), -3), "", []string{"doctor"}},
+		{"after the launch's own keys", HomeRetention(providertest.Home(), 90), `{"fastMode":true}`, []string{"--settings", `{"fastMode":true,"cleanupPeriodDays":90}`, "doctor"}},
+		{"own keys alone", HomeRetention(providertest.Home(), 0), `{"fastMode":true}`, []string{"--settings", `{"fastMode":true}`, "doctor"}},
+		{"an empty object sends none", HomeRetention(providertest.Home(), 0), `{}`, []string{"doctor"}},
 		{"no sweep carries none", NoSweepRetention(), "", []string{"doctor"}},
 		{"a sign-in's home carries none", HomeRetention(namedHome("/tmp/x"), 0), "", []string{"doctor"}},
 		{"a home carries its period", HomeRetention(namedHome("/tmp/x"), 90), "", []string{"--settings", `{"cleanupPeriodDays":90}`, "doctor"}},
@@ -98,7 +98,7 @@ func TestNewCommandLinePutsTheSettingsBlockFirst(t *testing.T) {
 // is one that is not a JSON object.
 func TestNewCommandLineRefusesASettingsBlockItDoesNotOwn(t *testing.T) {
 	for _, settings := range []string{`{"cleanupPeriodDays":7}`, `[1]`, `not json`} {
-		if _, err := NewCommandLine(UserHomeRetention(90), settings); err == nil {
+		if _, err := NewCommandLine(HomeRetention(providertest.Home(), 90), settings); err == nil {
 			t.Errorf("NewCommandLine(%q) built a command line", settings)
 		}
 	}
@@ -121,7 +121,7 @@ func TestNewCommandLineEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, retention := range []Retention{UserHomeRetention(90), NoSweepRetention(), HomeRetention(namedHome("/tmp/x"), 0), HomeRetention(canonical, 90)} {
+	for _, retention := range []Retention{HomeRetention(providertest.Home(), 90), NoSweepRetention(), HomeRetention(namedHome("/tmp/x"), 0), HomeRetention(canonical, 90)} {
 		line, err := NewCommandLine(retention, "")
 		if err != nil {
 			t.Fatal(err)
@@ -130,7 +130,7 @@ func TestNewCommandLineEnvironment(t *testing.T) {
 			t.Errorf("%+v Env = %+v, want the custom environment with clears %v", retention, got, want)
 		}
 	}
-	user, _ := NewCommandLine(UserHomeRetention(0), "")
+	user, _ := NewCommandLine(HomeRetention(providertest.Home(), 0), "")
 	if got := user.Env(provider.EnvInput{}); got.Pins != nil {
 		t.Errorf("user-home Env pins %v, want none", got.Pins)
 	}
@@ -144,6 +144,56 @@ func TestNewCommandLineEnvironment(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(named.Args(), " "), "--settings") {
 		t.Error("a sign-in's home sent a settings block")
+	}
+}
+
+// A launch in a home that names its configuration directory keeps the
+// project folder name and the API key from the child, inherited or custom,
+// and keeps the model; a launch in the canonical home passes all three as
+// before. The CLI honors the project folder name only while
+// CLAUDE_CONFIG_DIR is set, which is what the named launch sets.
+func TestANamedLaunchWithholdsTheProjectFolderName(t *testing.T) {
+	const projectDirName, apiKey, model = "CLAUDE_CODE_PROJECT_DIR_NAME", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"
+	t.Setenv(projectDirName, "inherited")
+	t.Setenv(apiKey, "inherited")
+	custom := map[string]string{projectDirName: "user", model: "user"}
+	childEnv := func(retention Retention) map[string]string {
+		t.Helper()
+		line, err := NewCommandLine(retention, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := map[string]string{}
+		for _, entry := range provider.BuildEnvironment(line.Env(provider.EnvInput{Custom: custom})) {
+			name, value, _ := strings.Cut(entry, "=")
+			values[name] = value
+		}
+		return values
+	}
+	named := childEnv(HomeRetention(namedHome(t.TempDir()), 0))
+	for _, name := range []string{projectDirName, apiKey} {
+		if got, ok := named[name]; ok {
+			t.Errorf("a named launch passes %s=%q", name, got)
+		}
+	}
+	if named[model] != "user" {
+		t.Errorf("a named launch passes %s=%q, want the user's", model, named[model])
+	}
+	signInDir := t.TempDir()
+	signInHome, err := provider.ClaudeSignInHome(signInDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := childEnv(HomeRetention(signInHome, 0))
+	if signIn["CLAUDE_CONFIG_DIR"] != signInDir {
+		t.Errorf("a sign-in launch sets CLAUDE_CONFIG_DIR=%q, want %q", signIn["CLAUDE_CONFIG_DIR"], signInDir)
+	}
+	for name, launch := range map[string]map[string]string{"canonical": childEnv(HomeRetention(providertest.Home(), 0)), "sign-in": signIn} {
+		for variable, want := range map[string]string{projectDirName: "user", apiKey: "inherited", model: "user"} {
+			if launch[variable] != want {
+				t.Errorf("a %s launch passes %s=%q, want %q", name, variable, launch[variable], want)
+			}
+		}
 	}
 }
 

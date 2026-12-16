@@ -99,8 +99,11 @@ func (u UserHome) DedicatedHomeDir(kind ProviderKind, accountID string) (string,
 // derive a path the provider would not use.
 //
 // A Home does not choose the HOME a spawned process runs under: the process
-// inherits that from its environment. A dedicated launch names the
-// configuration directory of the provider it runs.
+// inherits that from its environment. What a Home does decide is what a
+// launch in it takes from it (homeLaunch): whether a Claude launch names its
+// configuration directory (ClaudeLaunchConfigDir), and whether the home is a
+// dedicated account's (Dedicated), whose Claude launch also withholds
+// ClaudeOtherLogins and whose Codex launch names CODEX_HOME.
 //
 // The zero value names no home, and every API that takes a Home refuses it
 // (ErrNoHome).
@@ -113,9 +116,27 @@ type Home struct {
 	claudeDir  string
 	claudeJSON string
 	codexDir   string
-	// A dedicated launch names its configuration directory explicitly.
-	dedicated bool
+	// launch is what a launch in the home takes from it.
+	launch homeLaunch
 }
+
+// homeLaunch is what a launch takes from its home.
+type homeLaunch int
+
+const (
+	// homeLaunchDefault names no directory: the canonical home, where a
+	// Claude launch leaves CLAUDE_CONFIG_DIR unset and a Codex launch clears
+	// CODEX_HOME.
+	homeLaunchDefault homeLaunch = iota
+	// homeLaunchNamed names the Claude configuration directory and keeps the
+	// configured environment: a pool sign-in's temporary home
+	// (ClaudeSignInHome).
+	homeLaunchNamed
+	// homeLaunchDedicated is a dedicated account's home (DedicatedHome): a
+	// launch names the configuration directory, and a Claude launch also
+	// withholds ClaudeOtherLogins from the environment it is given.
+	homeLaunchDedicated
+)
 
 // ErrNoHome is the refusal of an operation that was given no provider home.
 var ErrNoHome = errors.New("no provider home was resolved for this operation")
@@ -143,12 +164,12 @@ func DedicatedHome(kind ProviderKind, configDir string) (Home, error) {
 	if !filepath.IsAbs(configDir) {
 		return Home{}, fmt.Errorf("dedicated %s home %q is not an absolute path", kind, configDir)
 	}
-	dir := filepath.Clean(configDir)
 	switch kind {
 	case Claude:
-		return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json"), dedicated: true}, nil
+		return claudeConfigDirHome(configDir, homeLaunchDedicated), nil
 	case Codex:
-		return Home{root: dir, codexDir: dir, dedicated: true}, nil
+		dir := filepath.Clean(configDir)
+		return Home{root: dir, codexDir: dir, launch: homeLaunchDedicated}, nil
 	case ClaudeTUI, Agy:
 		return Home{}, fmt.Errorf("provider %q has no dedicated home", kind)
 	default:
@@ -156,8 +177,30 @@ func DedicatedHome(kind ProviderKind, configDir string) (Home, error) {
 	}
 }
 
-// Dedicated reports whether this home has its own provider configuration.
-func (h Home) Dedicated() bool { return h.dedicated }
+// ClaudeSignInHome is the temporary home of a pool sign-in and of the probe
+// of its login: configDir, which must be absolute, as a dedicated Claude
+// home, except that a launch in it keeps the configured environment, whose
+// endpoint is part of the login's identity.
+func ClaudeSignInHome(configDir string) (Home, error) {
+	if !filepath.IsAbs(configDir) {
+		return Home{}, fmt.Errorf("sign-in %s home %q is not an absolute path", Claude, configDir)
+	}
+	return claudeConfigDirHome(configDir, homeLaunchNamed), nil
+}
+
+// claudeConfigDirHome is the Claude home whose configuration directory is
+// configDir, an absolute path, launched as launch says. Claude keeps its
+// `.claude.json` inside that directory when CLAUDE_CONFIG_DIR is set.
+func claudeConfigDirHome(configDir string, launch homeLaunch) Home {
+	dir := filepath.Clean(configDir)
+	return Home{root: dir, claudeDir: dir, claudeJSON: filepath.Join(dir, ".claude.json"), launch: launch}
+}
+
+// Dedicated reports that h is a dedicated account's home (DedicatedHome): a
+// Codex launch in it names CODEX_HOME, and a Claude launch names
+// CLAUDE_CONFIG_DIR and withholds ClaudeOtherLogins from the environment it
+// is given.
+func (h Home) Dedicated() bool { return h.launch == homeLaunchDedicated }
 
 // IsZero reports whether h names no home.
 func (h Home) IsZero() bool { return h.root == "" }
@@ -180,14 +223,15 @@ func (h Home) ClaudeConfigDir() (string, error) {
 }
 
 // ClaudeLaunchConfigDir is the CLAUDE_CONFIG_DIR a Claude launch in h sets:
-// the configuration directory of a home DedicatedHome made, with named
-// true. The canonical home names none: Claude takes the variable's presence,
-// whatever its value, as a home other than the default, which on macOS
-// names another Keychain item, so a launch there must leave it unset. A
-// home with no Claude directory refuses (ErrNotInHome).
+// the configuration directory of a home DedicatedHome or ClaudeSignInHome
+// made, with named true. The canonical home names none: Claude takes the
+// variable's presence, whatever its value, as a home other than the
+// default, which on macOS names another Keychain item, so a launch there
+// must leave it unset. A home with no Claude directory refuses
+// (ErrNotInHome).
 func (h Home) ClaudeLaunchConfigDir() (dir string, named bool, err error) {
 	dir, err = h.ClaudeConfigDir()
-	if err != nil || !h.dedicated {
+	if err != nil || h.launch == homeLaunchDefault {
 		return "", false, err
 	}
 	return dir, true, nil

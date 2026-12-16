@@ -610,10 +610,11 @@ func describeLoginExpiry(providerName string, credential []byte) string {
 	return time.UnixMilli(expiresAt).Format(time.RFC3339)
 }
 
-func (m *Manager) probeProviderAccountAtHome(ctx context.Context, providerName, binary, home string) (provider.AccountInfo, error) {
+func (m *Manager) probeProviderAccountAtHome(ctx context.Context, attempt *loginAttempt) (provider.AccountInfo, error) {
+	providerName, binary, home := attempt.provider, attempt.binary, attempt.home.Path
 	switch providerName {
 	case string(provider.Claude):
-		claudeHome, err := provider.DedicatedHome(provider.Claude, home)
+		claudeHome, err := attempt.claudeHome()
 		if err != nil {
 			return provider.AccountInfo{}, err
 		}

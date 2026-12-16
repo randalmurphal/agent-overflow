@@ -88,12 +88,23 @@ func newLoginFake(t *testing.T) *loginFake {
 
 func (f *loginFake) start(t *testing.T) *LoginSession {
 	t.Helper()
-	session, err := StartLogin(t.Context(), LoginConfig{Reaper: procutiltest.Reaper(), Binary: f.binary, ConfigDir: f.configDir})
+	session, err := StartLogin(t.Context(), LoginConfig{Reaper: procutiltest.Reaper(), Binary: f.binary, Home: f.signInHome(t)})
 	if err != nil {
 		t.Fatalf("StartLogin: %v", err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	return session
+}
+
+// signInHome is the pool sign-in home of the fake's configuration
+// directory.
+func (f *loginFake) signInHome(t *testing.T) provider.Home {
+	t.Helper()
+	home, err := provider.ClaudeSignInHome(f.configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
 }
 
 // capture is the fake's argv-and-environment record: argv, CLAUDE_CONFIG_DIR,
@@ -164,9 +175,9 @@ func TestStartLoginUsesTheHeadlessControlChannelArgvAndIsolatedHome(t *testing.T
 func TestStartLoginCarriesTheConfiguredEnvironmentUnderTheHomePin(t *testing.T) {
 	fake := newLoginFake(t)
 	session, err := StartLogin(t.Context(), LoginConfig{
-		Reaper:    procutiltest.Reaper(),
-		Binary:    fake.binary,
-		ConfigDir: fake.configDir,
+		Reaper: procutiltest.Reaper(),
+		Binary: fake.binary,
+		Home:   fake.signInHome(t),
 		Env: provider.EnvInput{Custom: map[string]string{
 			"ANTHROPIC_BASE_URL": "https://backend.example.test",
 			// The pin outranks whatever the caller's map says, so a stale
@@ -191,9 +202,53 @@ func TestStartLoginCarriesTheConfiguredEnvironmentUnderTheHomePin(t *testing.T) 
 	}
 }
 
+// A dedicated account's sign-in runs under its sessions' rule: the pin
+// stays, and no inherited or configured login variable reaches the child.
+func TestADedicatedSignInWithholdsOtherLogins(t *testing.T) {
+	fake := newLoginFake(t)
+	t.Setenv("ANTHROPIC_BASE_URL", "https://inherited.example.test")
+	home, err := provider.DedicatedHome(provider.Claude, fake.configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, env := range map[string]provider.EnvInput{
+		"inherited":  {},
+		"configured": {Custom: map[string]string{"ANTHROPIC_BASE_URL": "https://backend.example.test"}},
+	} {
+		session, err := StartLogin(t.Context(), LoginConfig{Reaper: procutiltest.Reaper(), Binary: fake.binary, Home: home, Env: env})
+		if err != nil {
+			t.Fatalf("%s: StartLogin: %v", name, err)
+		}
+		if _, err := session.Authenticate(t.Context()); err != nil {
+			t.Fatalf("%s: Authenticate: %v", name, err)
+		}
+		lines := fake.capture(t)
+		if err := session.Close(); err != nil {
+			t.Logf("%s: close: %v", name, err)
+		}
+		if err := os.Remove(fake.argvPath); err != nil {
+			t.Fatal(err)
+		}
+		if lines[1] != fake.configDir {
+			t.Errorf("%s: CLAUDE_CONFIG_DIR = %q, want the pin %q", name, lines[1], fake.configDir)
+		}
+		if lines[3] != "<unset>" {
+			t.Errorf("%s: ANTHROPIC_BASE_URL = %q, want it withheld", name, lines[3])
+		}
+	}
+}
+
+// A sign-in is refused a home that names no configuration directory: the
+// canonical one, or none.
 func TestStartLoginRefusesWithoutAnIsolatedConfigDir(t *testing.T) {
-	if _, err := StartLogin(t.Context(), LoginConfig{Reaper: procutiltest.Reaper(), Binary: "claude"}); err == nil {
-		t.Fatal("StartLogin with no config dir returned nil error")
+	canonical, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, home := range map[string]provider.Home{"none": {}, "canonical": canonical} {
+		if _, err := StartLogin(t.Context(), LoginConfig{Reaper: procutiltest.Reaper(), Binary: "claude", Home: home}); err == nil {
+			t.Errorf("StartLogin in %s home returned nil error", name)
+		}
 	}
 }
 

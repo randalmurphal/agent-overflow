@@ -26,8 +26,6 @@ type retentionHome int
 
 const (
 	retentionUnanswered retentionHome = iota
-	// retentionUserHome may run the sweep over the user's home.
-	retentionUserHome
 	// retentionUserHomeNoSweep runs against the user's home and is proven
 	// never to start the sweep.
 	retentionUserHomeNoSweep
@@ -36,25 +34,20 @@ const (
 	retentionInHome
 )
 
-// UserHomeRetention answers for a launch against the user's home that can
-// run the sweep. days is a CleanupPeriodOverride result for the launch's
-// working directory: the process carries it, or nothing when it is 0.
-func UserHomeRetention(days int) Retention {
-	return Retention{home: retentionUserHome, days: max(days, 0)}
-}
-
 // NoSweepRetention answers for a command against the user's home that is
 // proven never to start the sweep (`claude mcp list`). It carries nothing.
 func NoSweepRetention() Retention {
 	return Retention{home: retentionUserHomeNoSweep}
 }
 
-// HomeRetention answers for a launch in home, carrying days as
-// UserHomeRetention does. The launch names home's configuration directory
-// as CLAUDE_CONFIG_DIR exactly when home says it does
-// (provider.Home.ClaudeLaunchConfigDir); this is the one way a Claude launch
-// sets that variable. A sign-in's temporary home holds no transcripts and
-// takes 0.
+// HomeRetention answers for a launch in home that can run the sweep. days
+// is a CleanupPeriodOverride result for the launch's working directory: the
+// process carries it, or nothing when it is 0; a sign-in's temporary home
+// holds no transcripts and takes 0. The launch names home's configuration
+// directory as CLAUDE_CONFIG_DIR exactly when home says it does
+// (provider.Home.ClaudeLaunchConfigDir), and in a dedicated account's home
+// withholds provider.ClaudeOtherLogins from the environment it is given.
+// This is the one way a Claude launch sets that variable.
 func HomeRetention(home provider.Home, days int) Retention {
 	return Retention{home: retentionInHome, days: max(days, 0), in: home}
 }
@@ -96,9 +89,10 @@ var errNoRetention = errors.New("claude: the launch gives no transcript retentio
 // to build one, and every process the app starts from the Claude binary
 // takes its arguments and environment from one.
 type CommandLine struct {
-	args   []string
-	pins   map[provider.ReservedEnv]string
-	clears []provider.ReservedEnv
+	args     []string
+	pins     map[provider.ReservedEnv]string
+	clears   []provider.ReservedEnv
+	withheld provider.EnvWithholding
 }
 
 // NewCommandLine builds a launch's command line from its Retention, its own
@@ -130,15 +124,19 @@ func NewCommandLine(retention Retention, settings string, args ...string) (Comma
 	if named {
 		line.pins = map[provider.ReservedEnv]string{provider.ClaudeConfigDirEnv: configDir}
 	}
+	if retention.home == retentionInHome && retention.in.Dedicated() {
+		line.withheld = provider.ClaudeOtherLogins
+	}
 	return line, nil
 }
 
 // Args returns the arguments after the binary.
 func (c CommandLine) Args() []string { return append([]string(nil), c.args...) }
 
-// Env returns in with the variables the launch clears and pins added.
+// Env returns in with the variables the launch clears, withholds and pins
+// added.
 func (c CommandLine) Env(in provider.EnvInput) provider.EnvInput {
-	in = in.Clear(c.clears...)
+	in = in.Clear(c.clears...).Withhold(c.withheld)
 	for env, value := range c.pins {
 		in = in.Pin(env, value)
 	}

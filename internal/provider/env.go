@@ -37,6 +37,10 @@ type EnvInput struct {
 	Clears []ReservedEnv
 	// PathPrepend, when set, goes in front of the inherited PATH.
 	PathPrepend string
+	// Withheld removes the names it covers from the inherited environment,
+	// Defaults and Custom; Pins still apply. The zero value withholds
+	// nothing.
+	Withheld EnvWithholding
 }
 
 // Pin returns a copy of in with env pinned to value.
@@ -48,6 +52,15 @@ func (in EnvInput) Pin(env ReservedEnv, value string) EnvInput {
 // Default returns a copy of in with value as env's default.
 func (in EnvInput) Default(env ReservedEnv, value string) EnvInput {
 	in.Defaults = withEntry(in.Defaults, env, value)
+	return in
+}
+
+// Withhold returns a copy of in that withholds what w covers; the zero w
+// changes nothing.
+func (in EnvInput) Withhold(w EnvWithholding) EnvInput {
+	if w.table != nil {
+		in.Withheld = w
+	}
 	return in
 }
 
@@ -78,6 +91,9 @@ func (in EnvInput) Fingerprint() string {
 	if in.PathPrepend != "" {
 		parts["pathPrepend"] = in.PathPrepend
 	}
+	if in.Withheld.table != nil {
+		parts["withhold:"+in.Withheld.table.name] = ""
+	}
 	return EnvFingerprint(parts)
 }
 
@@ -89,22 +105,27 @@ func withEntry(m map[ReservedEnv]string, env ReservedEnv, value string) map[Rese
 }
 
 // BuildEnvironment returns the current process environment, scrubbed of the
-// AppImage launch artifacts, with in applied: Clears remove inherited values,
-// then Defaults, Custom and Pins set theirs, a later kind replacing an earlier
-// one's value, and PathPrepend goes in front of the inherited PATH. Each name
-// appears once. The PATH prefix is read against the scrubbed base, so the
-// mount's bin directory cannot re-enter through it.
+// AppImage launch artifacts, with in applied: Clears and Withheld remove
+// inherited values, then Defaults and Custom outside Withheld, and Pins, set
+// theirs, a later kind replacing an earlier one's value, and PathPrepend goes
+// in front of the inherited PATH. Each name appears once. The PATH prefix is
+// read against the scrubbed base, so the mount's bin directory cannot
+// re-enter through it.
 //
 // This is the ONE env rule every provider process gets: Spawn applies it, and
 // the paths that launch a process themselves call it directly. Two env rules
 // across providers is how an injected variable goes missing on one of them.
 func BuildEnvironment(in EnvInput) []string {
 	base := appimage.Scrub(os.Environ())
+	withheld := in.Withheld.table
 	values := make(map[string]string, len(in.Defaults)+len(in.Custom)+len(in.Pins)+1)
 	for env, value := range in.Defaults {
 		values[env.Name()] = value
 	}
 	maps.Copy(values, in.Custom)
+	if withheld != nil {
+		maps.DeleteFunc(values, func(name, _ string) bool { return withheld.covers(name) })
+	}
 	for env, value := range in.Pins {
 		values[env.Name()] = value
 	}
@@ -126,7 +147,7 @@ func BuildEnvironment(in EnvInput) []string {
 	out := make([]string, 0, len(base)+len(values))
 	for _, entry := range base {
 		name, _, _ := strings.Cut(entry, "=")
-		if _, drop := removed[name]; !drop {
+		if _, drop := removed[name]; !drop && (withheld == nil || !withheld.covers(name)) {
 			out = append(out, entry)
 		}
 	}

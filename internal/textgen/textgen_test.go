@@ -17,11 +17,12 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/waitfor"
 )
 
 // userHome answers the transcript sweep for a test run with no period.
-func userHome(string) claude.Retention { return claude.UserHomeRetention(0) }
+func userHome(string) claude.Retention { return claude.HomeRetention(providertest.Home(), 0) }
 
 func TestLimitPromptSection_NoopBelowBudget(t *testing.T) {
 	in := "short diff"
@@ -492,9 +493,9 @@ func TestRunClaude_CarriesCleanupPeriodDays(t *testing.T) {
 	forWorkspace := func(days int) func(string) claude.Retention {
 		return func(workspace string) claude.Retention {
 			if workspace != "/workspace" {
-				return claude.UserHomeRetention(0)
+				return claude.HomeRetention(providertest.Home(), 0)
 			}
-			return claude.UserHomeRetention(days)
+			return claude.HomeRetention(providertest.Home(), days)
 		}
 	}
 	for _, tc := range []struct {

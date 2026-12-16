@@ -85,6 +85,21 @@ func (m *Manager) beginSingleAccountLogin(providerName, binary string) (*loginAt
 	return &loginAttempt{provider: providerName, binary: binary, canonical: true}, nil
 }
 
+// claudeHome is the Claude home of the attempt's temporary directory: a
+// dedicated account's sign-in runs under that account's sessions' rule
+// (provider.DedicatedHome), a pool sign-in keeps the configured environment
+// (provider.ClaudeSignInHome). The sign-in and the probe of its login both
+// launch in it.
+func (a *loginAttempt) claudeHome() (provider.Home, error) {
+	if a.home == nil {
+		return provider.Home{}, provider.ErrNoHome
+	}
+	if a.dedicated != nil {
+		return provider.DedicatedHome(provider.Claude, a.home.Path)
+	}
+	return provider.ClaudeSignInHome(a.home.Path)
+}
+
 // cleanup removes the temporary home. Adoption cleans up as soon as it has
 // read everything it needs, so the coordinator's own teardown call is usually
 // a no-op — which is exactly why it is safe on every exit path.
@@ -383,7 +398,7 @@ func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ Mana
 // sign-in's temporary home, refused when it is no signed-in account.
 func (m *Manager) probeSignInHome(ctx context.Context, attempt *loginAttempt) (provider.AccountInfo, error) {
 	providerName := attempt.provider
-	info, err := m.probeProviderAccountAtHome(ctx, providerName, attempt.binary, attempt.home.Path)
+	info, err := m.probeProviderAccountAtHome(ctx, attempt)
 	if err != nil {
 		return info, fmt.Errorf("verify %s login: %w", providerName, err)
 	}

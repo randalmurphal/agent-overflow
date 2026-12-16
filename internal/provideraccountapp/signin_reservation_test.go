@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claude/claudefake"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/provideraccounts"
 )
 
@@ -50,7 +51,7 @@ func signInManagerWith(
 		Context:         t.Context,
 		Reaper:          procutiltest.Reaper(),
 		ProviderBinary:  func(string) string { return probe },
-		ClaudeRetention: func(string) claude.Retention { return claude.UserHomeRetention(0) },
+		ClaudeRetention: func(string) claude.Retention { return claude.HomeRetention(providertest.Home(), 0) },
 		HTTPClient:      func() *http.Client { return &http.Client{Transport: claudefake.Transport{}} },
 		Accounts:        &recordingAccountSink{},
 	})

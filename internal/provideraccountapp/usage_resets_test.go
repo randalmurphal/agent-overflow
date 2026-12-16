@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
@@ -151,7 +152,7 @@ func newResetRig(t *testing.T, restartOf *resetRig) resetRig {
 	manager := NewManager(Deps{
 		Context:         t.Context,
 		Reaper:          procutiltest.Reaper(),
-		ClaudeRetention: func(string) claude.Retention { return claude.UserHomeRetention(0) },
+		ClaudeRetention: func(string) claude.Retention { return claude.HomeRetention(providertest.Home(), 0) },
 	})
 	if err := manager.Attach(store, creds, ""); err != nil {
 		t.Fatal(err)

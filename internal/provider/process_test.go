@@ -1525,3 +1525,67 @@ exec cat`, os.Getpid())
 		t.Fatalf("ReadLine after resume = (%q, %v), want (after-resume, nil)", got, err)
 	}
 }
+
+// Every name of every withheld family, and a name under each family prefix,
+// is kept from the child whether inherited, defaulted or set in the custom
+// environment; a pin still applies. A name a family keeps passes, and so
+// does every name of an input that withholds nothing.
+func TestAWithholdingKeepsEveryFamilyNameFromTheChild(t *testing.T) {
+	var withheld, kept []string
+	for index, family := range ClaudeOtherLogins.table.families {
+		withheld = append(withheld, family.names...)
+		for _, prefix := range family.prefixes {
+			withheld = append(withheld, prefix+"AO_TEST_SAMPLE")
+		}
+		kept = append(kept, family.keepNames...)
+		for _, prefix := range family.keepPrefixes {
+			kept = append(kept, prefix+"AO_TEST_SAMPLE")
+		}
+		if len(family.names)+len(family.prefixes) == 0 {
+			t.Errorf("family %d withholds nothing", index)
+		}
+	}
+	for _, name := range append(slices.Clone(withheld), kept...) {
+		t.Setenv(name, "inherited")
+	}
+	custom := make(map[string]string, len(withheld)+len(kept))
+	for _, name := range append(slices.Clone(withheld), kept...) {
+		custom[name] = "user"
+	}
+	in := EnvInput{
+		Custom:   custom,
+		Defaults: map[ReservedEnv]string{ClaudeBaseURLEnv: "default"},
+	}
+
+	values := envValues(BuildEnvironment(in.Withhold(ClaudeOtherLogins)))
+	for _, name := range withheld {
+		if got, ok := values[name]; ok {
+			t.Errorf("%s = %q, want it withheld", name, got)
+		}
+	}
+	if got, ok := values[ClaudeBaseURLEnv.Name()]; ok {
+		t.Errorf("a withheld default reached the child as %q", got)
+	}
+	for _, name := range kept {
+		if got := values[name]; got != "user" {
+			t.Errorf("%s = %q, want the kept custom value", name, got)
+		}
+	}
+	pinned := envValues(BuildEnvironment(in.Withhold(ClaudeOtherLogins).Pin(ClaudeBaseURLEnv, "pinned")))
+	if got := pinned[ClaudeBaseURLEnv.Name()]; got != "pinned" {
+		t.Errorf("a pin of a withheld name = %q, want the pin", got)
+	}
+
+	everything := envValues(BuildEnvironment(in))
+	for _, name := range append(slices.Clone(withheld), kept...) {
+		if _, ok := everything[name]; !ok {
+			t.Errorf("%s is missing from an input that withholds nothing", name)
+		}
+	}
+	if in.Fingerprint() == in.Withhold(ClaudeOtherLogins).Fingerprint() {
+		t.Error("withholding leaves the fingerprint unchanged")
+	}
+	if in.Fingerprint() != in.Withhold(EnvWithholding{}).Fingerprint() {
+		t.Error("the zero withholding changes the fingerprint")
+	}
+}

@@ -30,10 +30,14 @@ import (
 func startClaudeLoginMock(t *testing.T) (*claude.LoginSession, string) {
 	t.Helper()
 	configDir := t.TempDir()
+	home, err := provider.ClaudeSignInHome(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	session, err := claude.StartLogin(t.Context(), claude.LoginConfig{
-		Reaper:    procutiltest.Reaper(),
-		Binary:    mockBin,
-		ConfigDir: configDir,
+		Reaper: procutiltest.Reaper(),
+		Binary: mockBin,
+		Home:   home,
 	})
 	if err != nil {
 		t.Fatalf("StartLogin: %v", err)
