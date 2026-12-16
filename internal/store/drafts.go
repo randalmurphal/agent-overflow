@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"agent-overflow/internal/sessionswitch"
+
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -21,18 +23,19 @@ import (
 // v31 stays selective and the sidebar visibility carve-out remains
 // scoped to actual plan-implementation drafts.
 //
-// NextSession is the next session the draft's send starts, as the app
-// encoded it, or empty when nothing is staged. Its one writer is
-// SetThreadDraftNextSession: UpsertThreadDraft leaves the stored value as
-// it is, so a save that does not know of it cannot clear it.
+// NextSession is the next session the draft's send starts, nil when
+// nothing is staged. The column holds its one encoding
+// (sessionswitch.Encode), and every read decodes and validates it. Its one
+// writer is SetThreadDraftNextSession: UpsertThreadDraft leaves the stored
+// value as it is, so a save that does not know of it cannot clear it.
 type ThreadDraft struct {
-	ThreadID                  string `json:"threadId"`
-	Content                   string `json:"content"`
-	Attachments               string `json:"attachments"`
-	TerminalChips             string `json:"terminalChips"`
-	PendingPlanImplementation string `json:"pendingPlanImplementation,omitempty"`
-	NextSession               string `json:"nextSession,omitempty"`
-	UpdatedAt                 int64  `json:"updatedAt"`
+	ThreadID                  string                `json:"threadId"`
+	Content                   string                `json:"content"`
+	Attachments               string                `json:"attachments"`
+	TerminalChips             string                `json:"terminalChips"`
+	PendingPlanImplementation string                `json:"pendingPlanImplementation,omitempty"`
+	NextSession               *sessionswitch.Choice `json:"nextSession,omitempty"`
+	UpdatedAt                 int64                 `json:"updatedAt"`
 }
 
 // stored is the draft as UpsertThreadDraft writes it: an empty attachment or
@@ -54,7 +57,7 @@ func SameDraft(a, b ThreadDraft) bool {
 	a, b = a.stored(), b.stored()
 	return a.Content == b.Content && a.Attachments == b.Attachments &&
 		a.TerminalChips == b.TerminalChips && a.PendingPlanImplementation == b.PendingPlanImplementation &&
-		a.NextSession == b.NextSession
+		sessionswitch.Same(a.NextSession, b.NextSession)
 }
 
 // ErrDraftThreadMissing is a draft write for a thread row that no longer
@@ -86,7 +89,9 @@ func getThreadDraft(q sqlQueryer, threadID string) (ThreadDraft, bool, error) {
 	if pendingPlan.Valid {
 		d.PendingPlanImplementation = pendingPlan.String
 	}
-	d.NextSession = nextSession.String
+	if d.NextSession, err = sessionswitch.ParseChoice(nextSession.String); err != nil {
+		return ThreadDraft{}, false, fmt.Errorf("store: get thread draft %s: the next session: %w", threadID, err)
+	}
 	return d, true, nil
 }
 
@@ -201,7 +206,9 @@ func upsertThreadDraft(q sqlQueryer, d ThreadDraft) (DraftWrite, error) {
 // was there to remove (Changed) and whether that unlisted the thread. Missing rows are not an error — clearing something that
 // was never there is a no-op, and it is one nothing needs to hear about.
 // A non-nil expected snapshot is compared atomically with deletion, so another
-// client saving while a send is in flight cannot lose its newer draft. A nil
+// client saving while a send is in flight cannot lose its newer draft. Its
+// staged session is compared by its one encoding, which is the column's
+// (sessionswitch.Encode): equal choices encode alike. A nil
 // one never deletes a draft that stages a next session: only a send that
 // read the staged session may take it.
 func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (DraftWrite, error) {
@@ -211,12 +218,16 @@ func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (Draft
 		query += ` AND next_session IS NULL`
 	} else {
 		e := expected.stored()
+		staged, err := sessionswitch.Encode(e.NextSession)
+		if err != nil {
+			return DraftWrite{}, fmt.Errorf("store: delete thread draft %s: %w", threadID, err)
+		}
 		var plan any
 		if e.PendingPlanImplementation != "" {
 			plan = e.PendingPlanImplementation
 		}
 		query += ` AND content = ? AND attachments = ? AND terminal_chips = ? AND pending_plan_implementation IS ? AND next_session IS ?`
-		args = append(args, e.Content, e.Attachments, e.TerminalChips, plan, nilIfEmpty(e.NextSession))
+		args = append(args, e.Content, e.Attachments, e.TerminalChips, plan, nilIfEmpty(staged))
 	}
 
 	tx, err := s.db.Begin()
@@ -249,13 +260,18 @@ func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (Draft
 	return write, nil
 }
 
-// SetThreadDraftNextSession stages the next session a thread's send starts:
-// nextSession is the app's encoding, and empty clears it. It writes no other
+// SetThreadDraftNextSession stages choice as the next session a thread's
+// send starts, in its one encoding (sessionswitch.Encode, which refuses a
+// choice that does not validate), and nil clears it. It writes no other
 // column, so it never lists or unlists the thread, and a clear of a draft
 // that staged nothing writes nothing.
-func (s *Store) SetThreadDraftNextSession(threadID, nextSession string, updatedAt int64) (DraftWrite, error) {
+func (s *Store) SetThreadDraftNextSession(threadID string, choice *sessionswitch.Choice, updatedAt int64) (DraftWrite, error) {
 	if threadID == "" {
 		return DraftWrite{}, errors.New("store: stage the next session: thread id is required")
+	}
+	nextSession, err := sessionswitch.Encode(choice)
+	if err != nil {
+		return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, err)
 	}
 	query := `UPDATE thread_drafts SET next_session = NULL, updated_at = ?2
 		 WHERE thread_id = ?1 AND next_session IS NOT NULL RETURNING thread_id`
@@ -268,7 +284,7 @@ func (s *Store) SetThreadDraftNextSession(threadID, nextSession string, updatedA
 		args = append(args, nextSession)
 	}
 	var written string
-	err := s.db.QueryRow(query, args...).Scan(&written)
+	err = s.db.QueryRow(query, args...).Scan(&written)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DraftWrite{}, nil
 	}

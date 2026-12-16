@@ -67,6 +67,9 @@ import * as remotejobs$0 from "../remotejobs/models.js";
 import * as reviewdiffapp$0 from "../reviewdiffapp/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as sessionswitch$0 from "../sessionswitch/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as settings$0 from "../settings/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -2166,7 +2169,7 @@ export class Draft {
      * NextSession is the next session the draft's send starts, nil when
      * none is staged (stageNextSession).
      */
-    "nextSession"?: NextSessionChoice | null;
+    "nextSession"?: sessionswitch$0.Choice | null;
     "updatedAt": number;
 
     /** Creates a new Draft instance. */
@@ -2231,7 +2234,7 @@ export class DraftSnapshot {
      * it. A send whose snapshot carries one starts it first; one that
      * differs from what the draft stages refuses the send.
      */
-    "nextSession"?: NextSessionChoice | null;
+    "nextSession"?: sessionswitch$0.Choice | null;
 
     /** Creates a new DraftSnapshot instance. */
     constructor($$source: Partial<DraftSnapshot> = {}) {
@@ -4098,39 +4101,6 @@ export class NewTrackerConnection {
     static createFrom($$source: any = {}): NewTrackerConnection {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new NewTrackerConnection($$parsedSource as Partial<NewTrackerConnection>);
-    }
-}
-
-/**
- * NextSessionChoice is the next session a draft stages for its send: what
- * the session starts as (Kind), and the provider and model it runs on.
- */
-export class NextSessionChoice {
-    "kind": string;
-    "provider": string;
-    "model": string;
-
-    /** Creates a new NextSessionChoice instance. */
-    constructor($$source: Partial<NextSessionChoice> = {}) {
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("provider" in $$source)) {
-            this["provider"] = "";
-        }
-        if (!("model" in $$source)) {
-            this["model"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new NextSessionChoice instance from a string or object.
-     */
-    static createFrom($$source: any = {}): NextSessionChoice {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new NextSessionChoice($$parsedSource as Partial<NextSessionChoice>);
     }
 }
 
@@ -12709,7 +12679,7 @@ const $$createType32 = TerminalChip.createFrom;
 const $$createType33 = $Create.Array($$createType32);
 const $$createType34 = store$0.ProposedPlanSourceRef.createFrom;
 const $$createType35 = $Create.Nullable($$createType34);
-const $$createType36 = NextSessionChoice.createFrom;
+const $$createType36 = sessionswitch$0.Choice.createFrom;
 const $$createType37 = $Create.Nullable($$createType36);
 const $$createType38 = EditDiffEntry.createFrom;
 const $$createType39 = $Create.Array($$createType38);
