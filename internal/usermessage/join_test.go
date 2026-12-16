@@ -422,3 +422,29 @@ func TestMergeHandOffBlockKeepsTheMeta(t *testing.T) {
 		t.Fatalf("an empty block = %q %v", same, err)
 	}
 }
+
+// A session's opening merges its block and the session it opens in one
+// write, beside what the meta holds, and the send's registration reads
+// both back (SendOfRow). An opening with no session is refused.
+func TestASessionOpeningMarksTheSendThatCarriesIt(t *testing.T) {
+	merged, err := MergeSessionOpening(`{"sendId":"s1"}`, SessionOpening{Block: "block", EndTurn: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := FromItem(store.Item{Meta: merged})
+	if err != nil || meta.HandOffBlock != "block" || meta.OpensSession != 4 || meta.SendID != "s1" {
+		t.Fatalf("merged meta = %+v, %v", meta, err)
+	}
+	if members, opens := SendOfRow(merged); !slices.Equal(members, []string{"s1"}) || opens != 4 {
+		t.Fatalf("the send of the row = %v, opens %d; want [s1], 4", members, opens)
+	}
+	if members, opens := SendOfRow(`{"handOffBlock":"an assistant's"}`); !slices.Equal(members, []string{""}) || opens != 0 {
+		t.Fatalf("a handoff's send = %v, opens %d; want a person's, opening nothing", members, opens)
+	}
+	if same, err := MergeSessionOpening(`{"sendId":"s1"}`, SessionOpening{}); err != nil || same != `{"sendId":"s1"}` {
+		t.Fatalf("no opening = %q %v", same, err)
+	}
+	if _, err := MergeSessionOpening(`{}`, SessionOpening{Block: "block"}); err == nil {
+		t.Fatal("an opening of no session merged")
+	}
+}
