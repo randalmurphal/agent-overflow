@@ -82,25 +82,51 @@ func writeFakeAgyMemoryBinary(t *testing.T) (binary, state string) {
 	return binary, state
 }
 
-// readFakeAgyLines decodes every line of the fake's log name.
+// readFakeAgyLines decodes every line of the fake's log name, read once the
+// fake has finished writing it: a line without its newline fails the test.
 func readFakeAgyLines[T any](t *testing.T, state, name string) []T {
+	t.Helper()
+	lines, partial := decodeFakeAgyLines[T](t, state, name)
+	if partial != "" {
+		t.Fatalf("%s ends in a line without its newline: %q", name, partial)
+	}
+	return lines
+}
+
+// pollFakeAgyLines decodes the lines the fake has finished writing to its
+// log name, for a poll that runs while the fake may be writing the next
+// one. The fake writes each line with its newline in one write, so a line
+// without its newline is still being written.
+func pollFakeAgyLines[T any](t *testing.T, state, name string) []T {
+	t.Helper()
+	lines, _ := decodeFakeAgyLines[T](t, state, name)
+	return lines
+}
+
+// decodeFakeAgyLines decodes each newline-terminated line of the fake's log
+// name and returns the text after the last newline as partial.
+func decodeFakeAgyLines[T any](t *testing.T, state, name string) (lines []T, partial string) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(state, name))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, ""
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []T
-	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+	text := string(raw)
+	end := strings.LastIndexByte(text, '\n')
+	if end < 0 {
+		return nil, text
+	}
+	for line := range strings.SplitSeq(text[:end], "\n") {
 		var v T
 		if err := json.Unmarshal([]byte(line), &v); err != nil {
 			t.Fatalf("%s line %q: %v", name, line, err)
 		}
-		out = append(out, v)
+		lines = append(lines, v)
 	}
-	return out
+	return lines, text[end+1:]
 }
 
 type fakeAgy struct {
@@ -140,6 +166,9 @@ func (f *fakeAgy) result(id json.RawMessage, result any) error {
 	return f.out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
 
+// log appends v to the log name as one line. The line and its newline go
+// in one write, and the newline is what pollFakeAgyLines reads as the line
+// being complete.
 func (f *fakeAgy) log(name string, v any) error {
 	f.logMu.Lock()
 	defer f.logMu.Unlock()
