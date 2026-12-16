@@ -44,6 +44,12 @@ export async function openComputerPreview(
   if (!owner || owner.status.status !== 'connected') throw new Error('Reconnect to this computer to open the preview.');
   if (!hasScope('preview:open', key)) throw new Error('This device cannot open previews on this computer.');
   if (threadId && previewOwner(threadId) !== key) throw new Error('The conversation moved. Open the preview again.');
+  if (target.kind === 'file' && key === HOME_BACKEND && threadId && canPresentNativeBrowser(threadId)) {
+    const address = target.path.startsWith('/') ? target.path : `${target.workspace}/${target.path}`;
+    const failure = await openBrowserTab(threadId, { address });
+    if (failure) throw new Error(failure.error, { cause: failure.cause });
+    return;
+  }
   const native = key !== HOME_BACKEND && !!threadId && canPresentNativeBrowser(threadId);
   if (automatic && (!native || !automatic())) return;
   const tab = native ? null : reserveTab();

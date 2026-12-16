@@ -337,6 +337,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3197504008: 'thread', // MintAttachmentDownloadTicket
 	1857144453: 'thread', // MintAttachmentUploadTicket
 	2696897270: 'thread', // MintBrowserPreviewURL
+	4272143675: 'home', // MintDesktopDownloadTicket
 	400809065: 'home', // MintDevicePairing
 	355445930: 'home', // MintDevicePairingOnNetwork
 	2050197827: 'selected', // MintDictationChunkTicket
@@ -366,6 +367,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	110447601: 'workspace', // OpenPRCommitDiff
 	4075510992: 'workspace', // OpenPRDiff
 	2660387675: 'selected', // OpenPRThread
+	870177942: 'home', // OpenSSHWorkspace
 	2247958725: 'thread', // OpenTerminal
 	4215069807: 'home', // OpenTrackerTokenPage
 	4078889536: 'thread', // OpenTurnEditsDiff
@@ -403,6 +405,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3285994337: 'thread', // ReadShellAttachmentOutput
 	2424974671: 'thread', // ReadThreadRemoteLog
 	751780983: 'home', // ReadTrackerWorklogDays
+	492777069: 'workspace', // ReadWorkspaceText
 	4079519754: 'home', // RecheckAgyAccount
 	2274850917: 'home', // RecheckClaudeAccount
 	227978482: 'home', // RecheckCodexAccount

@@ -67,7 +67,7 @@ describe('<ReadGroupRow>', () => {
       'baz_test.ts',
     ]);
     expect(links[0].className).toContain('break-all');
-    expect(links[0].getAttribute('title')).toBe('Open foo.ts in editor');
+    expect(links[0].getAttribute('title')).toBe('View foo.ts');
     expect(getByTestId('read-group-row-label').textContent).toBe('read');
   });
 
@@ -161,7 +161,7 @@ describe('<ReadGroupRow>', () => {
       'frontend/src/lib/paging_test.go',
     ]);
     expect(links[0].getAttribute('title')).toBe(
-      'Open internal/store/paging_test.go in editor',
+      'View internal/store/paging_test.go',
     );
   });
 
@@ -218,8 +218,8 @@ describe('<ReadGroupRow>', () => {
       'src/events.ts',
     ]);
     expect(links.map((el) => el.getAttribute('aria-label'))).toEqual([
-      'Open events.ts:10 in editor',
-      'Open events.ts:40 in editor',
+      'View events.ts:10',
+      'View events.ts:40',
     ]);
   });
 

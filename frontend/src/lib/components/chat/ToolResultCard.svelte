@@ -177,7 +177,7 @@
         <div class="mt-2 flex flex-wrap gap-1.5" data-testid="tool-result-inline-diffs">
           {#each inlinePreviewFiles as file, fileIndex (inlinePreviewFileKeys[fileIndex] ?? fileIndex)}
             <span class="group/chip inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border-subtle px-2 py-1 text-[0.6875rem] {kindClasses(file)}">
-              <span class="font-mono">{fileLabel(file)}</span>
+              <EditorLink backend={threadMachine(item.threadId, pane?.thread?.projectId)} path={file.path} workspacePath={paneWorkspacePath(pane)} label={fileLabel(file)} tone="inherit" class="font-mono" />
               {#if file.insertions || file.deletions}
                 <span class="text-text-secondary">{fileStats(file)}</span>
               {/if}

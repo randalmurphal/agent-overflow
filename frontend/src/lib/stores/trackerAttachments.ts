@@ -2,14 +2,9 @@
 // one, and the images its text shows in place (docs/specs/issues.md,
 // "Ticket").
 //
-// Saving follows `fileSaveAction` with no browser URL, since the tracker
-// gives an attachment none of its own: the computer that holds the ticket
-// writes it into its Downloads (`SaveTrackerAttachment`) for its own
-// desktop and for a webview or phone that cannot run a browser download,
-// and a connected browser downloads it. That download holds the file in
-// memory, so above `BROWSER_SAVE_MAX_BYTES` the page opens the ticket in
-// the tracker instead, where the file saves without passing through here.
-//
+// The owner's desktop writes directly. Other devices fetch the file into
+// memory, so above BROWSER_SAVE_MAX_BYTES they open the tracker instead.
+
 // The bytes come through the ticket's subscription on its computer: the
 // download ticket names it, and the computer finds the attachment on the
 // ticket as its subscribers were last told. An image in the ticket's text
@@ -35,11 +30,9 @@ import { onTrackerTicketClosed, trackerTicketSubscription, type TrackerTicketRef
 import { mediaAttachment, previewsInApp } from './trackerTicketModel';
 import { fetchTrackerAttachmentBytes } from '../transport/attachmentTransfer';
 import { withBackendTarget } from '../transport/backends';
-import { downloadBlob } from '../utils/blobDownload';
 import { errString } from '../utils/errors';
 import { handleExternalURL, safeExternalURL } from './externalLinks';
-import { attachedBackendNameNow } from './attachedBackends.svelte';
-import { fileSaveAction, savedFileMessage } from '../utils/fileSaveAction';
+import { fileSaveAction } from '../utils/fileSaveAction';
 import type { MarkdownImageSource, MarkdownImageVariant } from './markdownImageSource';
 import { acquireMediaBlob, discardMediaBlobs, objectOrDataUrl } from '../utils/mediaBlobCache';
 import { createStore } from '../utils/store.svelte';
@@ -62,7 +55,7 @@ export interface TrackerAttachmentTicket {
 export type TrackerAttachmentSave = 'computer' | 'browser' | 'tracker';
 
 export function trackerAttachmentSave(ticket: TrackerAttachmentTicket, attachment: Pick<AttachmentView, 'size'>): TrackerAttachmentSave {
-  if (fileSaveAction(ticket.ref.backend, null) !== 'download') return 'computer';
+  if (fileSaveAction(ticket.ref.backend) !== 'download') return 'computer';
   return attachment.size > BROWSER_SAVE_MAX_BYTES ? 'tracker' : 'browser';
 }
 
@@ -86,14 +79,14 @@ export async function saveTrackerAttachment(ticket: TrackerAttachmentTicket, att
       await openTicketInTracker(ticket, attachment.name);
       return;
     }
-    const action = fileSaveAction(ticket.ref.backend, null);
-    if (save === 'computer' && (action === 'save-here' || action === 'save-there')) {
+    if (save === 'computer') {
       const id = subscriptionOf(ticket);
       const path = await withBackendTarget(ticket.ref.backend, () => SaveTrackerAttachment(id, attachment.id));
-      addToast('success', savedFileMessage(action, attachedBackendNameNow(ticket.ref.backend) ?? ticket.ref.backend, path));
+      addToast('success', `Saved to ${path}`);
       return;
     }
-    downloadBlob(await fetchTrackerAttachment(ticket, attachment), attachment.name);
+    const { saveViewerBlob } = await import('./viewerDownload');
+    await saveViewerBlob(await fetchTrackerAttachment(ticket, attachment), attachment.name);
   } catch (err) {
     addErrorToast(`Could not save ${attachment.name}: ${errString(err)}`, err);
   }

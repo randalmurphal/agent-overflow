@@ -152,7 +152,7 @@ test('one turn launches 100 background agents; each streams to its own scope and
     })
     .toEqual({ scopes: AGENTS, rowsPerScope: [3], sampleRead: tu(SAMPLE) });
   // Not one child row on the main timeline, and still no card.
-  await expect(timeline.getByRole('link', { name: /^Open shard-\d+\.txt in editor$/ })).toHaveCount(0);
+  await expect(timeline.getByRole('link', { name: /^View shard-\d+\.txt$/ })).toHaveCount(0);
   await expect(timeline.getByText(scanning(SAMPLE))).toHaveCount(0);
   await expect(timeline.getByTestId('subagent-group')).toHaveCount(0);
   await expect(trayRows).toHaveCount(AGENTS);
@@ -166,8 +166,8 @@ test('one turn launches 100 background agents; each streams to its own scope and
   const pane = page.getByTestId('companion-pane-agent-body');
   const paneTimeline = pane.getByTestId('agent-pane-timeline');
   await expect(paneTimeline.getByText(scanning(SAMPLE))).toBeVisible();
-  await expect(paneTimeline.getByRole('link', { name: `Open shard-${SAMPLE}.txt in editor` })).toBeVisible();
-  await expect(paneTimeline.getByRole('link', { name: /^Open shard-\d+\.txt in editor$/ })).toHaveCount(1);
+  await expect(paneTimeline.getByRole('link', { name: `View shard-${SAMPLE}.txt` })).toBeVisible();
+  await expect(paneTimeline.getByRole('link', { name: /^View shard-\d+\.txt$/ })).toHaveCount(1);
   await expect(paneTimeline.getByText(scanning(SAMPLE + 1))).toHaveCount(0);
   await expect(pane.getByTestId('agent-pane-working')).toBeVisible();
 

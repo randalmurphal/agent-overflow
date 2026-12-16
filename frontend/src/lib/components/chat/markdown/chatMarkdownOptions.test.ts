@@ -47,8 +47,8 @@ describe('chatMarkdownForgeOptions', () => {
 
   it('interns identical path-link extensions and extension arrays across row mounts', () => {
     const forge = chatMarkdownForgeOptions(null, false);
-    const extA = buildPathLinkExtension([{ path: 'src/a.ts' }, { path: 'src/b.ts' }], '/repo', 'editor');
-    const extB = buildPathLinkExtension([{ path: 'src/b.ts' }, { path: 'src/a.ts' }], '/repo', 'editor');
+    const extA = buildPathLinkExtension([{ path: 'src/a.ts' }, { path: 'src/b.ts' }], '/repo', 'files');
+    const extB = buildPathLinkExtension([{ path: 'src/b.ts' }, { path: 'src/a.ts' }], '/repo', 'files');
     expect(extA).toBeDefined();
     expect(extB).toBe(extA);
 

@@ -599,6 +599,7 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		// reads its attachment store per call, so the store opening during
 		// ServiceStartup is not a problem this config has to sequence.
 		AttachmentTransfer: appservice.AttachmentTransfer(appService),
+		SaveDownload:       appservice.DesktopDownloads(appService).Save,
 		// Dictation recordings, uploaded in pieces while the client records.
 		DictationTransfer: appservice.DictationTransfer(appService),
 		// Read-aloud audio, synthesized when its URL is fetched.

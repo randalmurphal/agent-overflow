@@ -142,9 +142,11 @@ to the attachments root and referenced by path in the prompt.
   (`components/chat/ImageMenuHost.svelte`). Both act on the
   original bytes from the download route, never the thumbnail. Copy writes
   `image/png`, the one image type every engine can put on the clipboard; any
-  other image is re-encoded through a canvas first. Save follows
-  `utils/fileSaveAction.ts`: a browser download in a connected browser,
-  otherwise `SaveAttachment` on the owning computer. The menu sits in the
+  other image is re-encoded through a canvas first. Save writes to the
+  viewing device. A local desktop uses
+  `SaveAttachment`. A paired desktop streams the original to its own
+  Downloads folder, a browser downloads it, and Android uses the
+  system document picker. The menu sits in the
   transient layer above the lightbox, and closing it leaves the lightbox
   open. File chips have no menu. The same menu serves forge images in PR
   and MR content and images an agent wrote as a local path
@@ -182,7 +184,7 @@ as `AGENT_OVERFLOW_WIN_DOWNLOADS`; otherwise it is `~/Downloads`, or
 (harness, tests) always uses the data directory. A name with no extension
 gets the one its classified type calls for, so a GitHub asset saved under
 its opaque id still opens. `SaveForgeAttachment` shares this folder and
-naming (`internal/app/app_downloads.go`).
+naming (`internal/downloads/save.go`).
 
 ## Verification
 

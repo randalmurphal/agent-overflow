@@ -30,7 +30,7 @@
     DeleteProject,
     ProjectDeletionPreview as fetchDeletionPreview,
   } from '../../stores/bindings';
-  import { openInEditor } from '../../stores/openInEditor';
+  import { openWorkspaceInEditor } from '../../stores/openInEditor';
   import { deleteProjectLocal, removeProjectLocal } from '../../stores/projects.svelte';
   import { closePanesShowingThreads } from '../../stores/panes.svelte';
   import { removeDeletedThread } from '../../stores/threads.svelte';
@@ -83,7 +83,7 @@
   let ungrantedTitle = $derived(grantBlockedTitle(operateGrant));
   let newTerminalGrant = $derived(projectScopeGrant('terminal:operate', target.id));
   // The one gated entry here opens an editor on the host desktop.
-  let noHost = $derived(!hasScope('host', target.backend));
+  let noHost = $derived(!hasScope('host'));
 
   // What this menu's dialogs show: the row's current run, whose target and
   // preview are its own. A run the user replaced is not here to be shown.
@@ -128,7 +128,7 @@
       // Project path is already absolute; workspacePath is unused.
       // Empty editorID → the user's default editor.
       const project = target;
-      await openInEditor(project.backend, project.path, 0, 0, '', '');
+      await openWorkspaceInEditor(project.backend, project.path, '');
     } catch (err) {
       addErrorToast(userFacingError(err), err);
     }

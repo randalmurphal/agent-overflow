@@ -46,7 +46,7 @@ function forgeExtensions(pr: PRRef, webBase = '', embeddedHtml = true): Ext[] {
 
 function fullStack(pr: PRRef, webBase = '', embeddedHtml = true): Ext[] {
   const list: Ext[] = [...forgeExtensions(pr, webBase, embeddedHtml)];
-  const pathLink = buildPathLinkExtension([], '/repo', 'editor');
+  const pathLink = buildPathLinkExtension([], '/repo', 'files');
   if (pathLink) list.push(pathLink as unknown as Ext);
   if (embeddedHtml) list.push(...(embeddedHtmlFor(pr.forge).extensions as unknown as Ext[]));
   return list;

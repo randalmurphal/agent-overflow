@@ -41,7 +41,7 @@ describe('<ChatMarkdown> path-link rendering', () => {
       expect(href).toContain('path=src%2Ffoo.ts');
       expect(href).toContain('line=42');
       expect(href).toContain('workspace=%2Frepo');
-      expect(anchor?.getAttribute('title')).toBe('Open src/foo.ts:42 in editor');
+      expect(anchor?.getAttribute('title')).toBe('View src/foo.ts:42');
     });
   });
 
@@ -296,7 +296,7 @@ describe('<ChatMarkdown> path-link rendering', () => {
       const anchor = container.querySelector('a[href^="agent-overflow:open"]');
       expect(anchor).not.toBeNull();
       expect(anchor?.getAttribute('href')).toContain('path=%2Fhome%2Fuser%2F.claude%2Fx.md');
-      expect(anchor?.getAttribute('title')).toBe('Open /home/user/.claude/x.md in editor');
+      expect(anchor?.getAttribute('title')).toBe('View /home/user/.claude/x.md');
     });
     expect(container.querySelector('a[href="/home/user/.claude/x.md"]')).toBeNull();
   });
@@ -315,7 +315,7 @@ describe('<ChatMarkdown> path-link rendering', () => {
       expect(anchor).not.toBeNull();
       expect(anchor?.getAttribute('href')).toContain('path=%2Frepo%2Fmodels%2Fevent.py');
       expect(anchor?.getAttribute('href')).toContain('line=42');
-      expect(anchor?.getAttribute('title')).toBe('Open /repo/models/event.py:42 in editor');
+      expect(anchor?.getAttribute('title')).toBe('View /repo/models/event.py:42');
     });
     expect(container.textContent).not.toContain('[blocked]');
     expect(container.querySelector('[data-streamdown-link-blocked]')).toBeNull();

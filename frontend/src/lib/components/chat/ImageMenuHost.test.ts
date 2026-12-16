@@ -29,7 +29,6 @@ import {
   copyMenuImage,
   copyRepositoryImagePath,
   saveMenuImage,
-  saveMenuImageLabel,
 } from '../../stores/imageMenuActions';
 import { attachmentImageMenuTag, localImageMenuTag, repositoryImageMenuTag } from '../../utils/imageMenuTags';
 import { __reportImageBoxForTest } from '../../stores/imageTiers';
@@ -49,7 +48,6 @@ vi.mock('../../stores/imageMenuActions', async (importOriginal) => ({
   copyRepositoryImagePath: vi.fn(async () => {}),
   saveMenuImage: vi.fn(async () => {}),
   saveMenuImageGrant: vi.fn((): ScopeGrant => 'granted'),
-  saveMenuImageLabel: vi.fn(() => 'Save Image'),
 }));
 
 const image = {
@@ -133,7 +131,6 @@ describe('<ImageMenuHost>', () => {
     vi.mocked(copyLocalImageMarkdown).mockReset().mockResolvedValue(undefined);
     vi.mocked(saveMenuImage).mockReset().mockResolvedValue(undefined);
     vi.mocked(saveMenuImageGrant).mockReset().mockReturnValue('granted');
-    vi.mocked(saveMenuImageLabel).mockReset().mockReturnValue('Save Image');
     for (const t of Array.from(getToasts())) removeToast(t.id);
   });
 
@@ -243,13 +240,6 @@ describe('<ImageMenuHost>', () => {
       expect(menu()).toBeNull();
     });
 
-    it('names the save row by what it will do', async () => {
-      vi.mocked(saveMenuImageLabel).mockReturnValue('Open on GitHub');
-      await openOnTile();
-      expect(saveMenuImageLabel).toHaveBeenCalledWith(REF);
-      await fireEvent.click(item('Open on GitHub'));
-      expect(saveMenuImage).toHaveBeenCalledWith(REF);
-    });
 
     it('Save is inert and says why when this device may not write there', async () => {
       vi.mocked(saveMenuImageGrant).mockReturnValue('refused');
@@ -419,7 +409,6 @@ describe('<ImageMenuHost>', () => {
       await fireEvent.click(item('Save Image'));
       expect(saveMenuImage).toHaveBeenCalledWith(REPOSITORY);
       expect(saveMenuImageGrant).toHaveBeenCalledWith(REPOSITORY);
-      expect(saveMenuImageLabel).toHaveBeenCalledWith(REPOSITORY);
       expect(copyLocalImagePath).not.toHaveBeenCalled();
     });
 

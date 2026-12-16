@@ -2546,9 +2546,9 @@ third breakpoint, not a new app. Compact rules:
   affordance) and its jump-to-message role moves to a long-press on the
   scroll indicator later if wanted. Scroll, reveal-queue, spring and
   fade behaviors are the same code; touch inertia is the platform's.
-- Hidden on the phone because they cannot exist there: the in-app
-  browser (a native page view on the host), "open in editor" path links
-  (become copy-path), and host-window controls. The terminal IS shown
+- Phones use the external browser for HTML and the in-app viewer for
+  text and images. Editor launch and host-window controls are desktop
+  actions. The terminal IS shown
   and is a first-class phone surface (user ruling: running simple
   commands from the phone is a headline use). It is the same xterm.js
   drawer over `terminal:operate`; what compact adds is what every phone
@@ -3240,19 +3240,28 @@ loaded history. Runtime and catalog boundaries strip these fields from
 older peers too. Per-project target preferences migrate through project IDs;
 retired URL/commit preference keys are discarded without matching on them.
 
-Path links and open-in-editor from a UI that is not on the thread's
-host default to copy/preview, with "open on <machine>" as the explicit
-secondary. The recommended posture for real remote editing is the
-editor's own remote mode over the tailnet (VS Code Remote-SSH against
-the host's tailnet name and the like): a per-machine editor command
-template lets the local UI open the *local* editor pointed at the
-remote checkout (`vscode://vscode-remote/ssh-remote+<host><path>`
-deep links — the editor's own SSH does the work). The backend
-self-probes before advertising remote-open targets: no `sshd`
-listening means no link offered (a clear "no SSH route" beats a
-hanging deep link), and offered hosts are ordered
-most-reachable-first (tailnet name, then mDNS `.local`). We do not
-build a file-open protocol.
+Workspace links open on the viewing device. `ReadWorkspaceText` checks
+`files:read` on the owner, verifies the checkout and reads a regular UTF-8
+file up to 2 MiB inside it. Markdown up to 128 KiB of text renders by
+default unless a line was requested. HTML retains the separate preview
+grant and origin. Images use the existing ticketed routes.
+
+An explicit desktop editor action goes to the viewing host.
+`OpenInEditor` handles a local checkout. `OpenSSHWorkspace` launches
+the local editor with a remote URI. The local SSH profile supplies the
+alias when possible. An explicit choice overrides it for that computer
+on this device. The editor manages authentication and window selection.
+VS Code and Zed receive the workspace and file together so they can reuse
+the project window. A file outside the checkout opens by itself. File
+links with a line request cursor placement in both editors.
+
+Save writes to the viewing device. Local desktop saves can write directly.
+For a remote file the viewer reads the original with its existing grant.
+A desktop exchanges a host-only `MintDesktopDownloadTicket` for one
+size-checked PUT into its Downloads directory. The connected browser
+downloads the blob and Android uses the system document picker. The
+desktop and Android transfers accept up to 256 MiB. Larger tracker files
+open the ticket's web page.
 
 **Additions from the 2026-09-03 merge of main** (any-file attachments,
 workspace-keyed git RPCs, thread groups, the settings search index):

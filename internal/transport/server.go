@@ -279,6 +279,8 @@ type Config struct {
 	// That is every boot before the App's startup wires it, and every test
 	// that does not ask for byte transfer.
 	AttachmentTransfer AttachmentTransfer
+	// SaveDownload writes a desktop download authorized by a host-only mint.
+	SaveDownload func(string, string, func(io.Writer) error) (string, error)
 	// DictationTransfer receives the pieces of a recording uploaded for
 	// dictation (dictationroutes.go). Nil answers that route 404.
 	DictationTransfer DictationTransfer
@@ -640,6 +642,7 @@ type Server struct {
 	// different shapes of traffic.
 	attachmentDownloadTickets *ticketBook
 	attachmentUploadTickets   *ticketBook
+	desktopDownloadTickets    *ticketBook
 	// forgeAttachmentTickets is a THIRD book, not a reuse of the
 	// download one: a ticket minted for a thread-owned attachment and a
 	// ticket minted for a forge cache entry admit different things, and
@@ -755,6 +758,7 @@ func New(cfg Config) (*Server, error) {
 		wsTickets:      newSubjectTicketBook(maxOutstandingWSTickets, maxWSTicketsPerSession, wsTicketTTL),
 
 		attachmentDownloadTickets: newTicketBook(maxOutstandingAttachmentTickets, attachmentTicketTTL),
+		desktopDownloadTickets:    newTicketBook(maxOutstandingAttachmentTickets, attachmentTicketTTL),
 		attachmentUploadTickets:   newTicketBook(maxOutstandingAttachmentTickets, attachmentTicketTTL),
 		forgeAttachmentTickets:    newTicketBook(maxOutstandingAttachmentTickets, attachmentTicketTTL),
 		localImageTickets:         newTicketBook(maxOutstandingAttachmentTickets, attachmentTicketTTL),

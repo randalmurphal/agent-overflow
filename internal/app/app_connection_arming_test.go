@@ -69,6 +69,7 @@ var notPerConnectionMethods = map[string]string{
 	"EditOpenAIKeyFile":              "creates the key file and opens it in the user's editor, a process of its own",
 	"OpenExternalURL":                "hands an address to the system browser",
 	"OpenInEditor":                   "starts the user's editor, a process of its own",
+	"OpenSSHWorkspace":               "starts the viewing desktop editor as its own process, like OpenInEditor",
 	"OpenTrackerTokenPage":           "hands an address to the system browser",
 	"OpenPRThread":                   "creates a thread row, which outlives every connection",
 	"OpenTerminal":                   "starts a terminal of the thread; every client shows it, and CloseTerminal or the thread's end closes it",

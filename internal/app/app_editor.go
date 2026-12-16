@@ -15,12 +15,7 @@ import (
 // to any code that can read settings, including future remote
 // surfaces. The frontend only needs ID / Name / Available to render
 // the picker.
-type EditorInfo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Available   bool   `json:"available"`
-	EnvFallback bool   `json:"envFallback,omitempty"`
-}
+type EditorInfo = editor.Info
 
 // ListAvailableEditors returns every editor the open-in-editor
 // pipeline knows about. Available rows are launchable; unavailable
@@ -38,17 +33,7 @@ type EditorInfo struct {
 //ao:scope settings:read
 //ao:route selected
 func (a *App) ListAvailableEditors() ([]EditorInfo, error) {
-	detected := editor.DetectEditors(a.lifeCtx())
-	out := make([]EditorInfo, 0, len(detected))
-	for _, e := range detected {
-		out = append(out, EditorInfo{
-			ID:          e.ID,
-			Name:        e.Name,
-			Available:   e.Available,
-			EnvFallback: e.EnvFallback,
-		})
-	}
-	return out, nil
+	return editor.List(a.lifeCtx()), nil
 }
 
 // OpenInEditor launches an editor against `path`, optionally placing
@@ -103,32 +88,32 @@ func (a *App) OpenInEditor(path string, line, col int, workspacePath, editorID s
 		return err
 	}
 
+	return a.launchEditor(editorID, func(ctx context.Context, chosen *editor.Editor) error {
+		return editor.Open(ctx, editor.SpawnOptions{Editor: chosen, Path: path, Line: line, Column: col, WorkspacePath: workspacePath})
+	})
+}
+
+// OpenSSHWorkspace runs the viewing desktop's chosen IDE. The SSH config
+// alias is chosen locally, never taken from a file link or a peer route.
+//
+//ao:scope host
+//ao:route home
+//ao:remote
+func (a *App) OpenSSHWorkspace(ctx context.Context, alias, workspace, path string, line, col int, editorID string) error {
+	return a.launchEditor(editorID, func(ctx context.Context, chosen *editor.Editor) error {
+		return editor.OpenSSH(ctx, chosen, alias, workspace, path, line, col)
+	})
+}
+
+func (a *App) launchEditor(editorID string, launch func(context.Context, *editor.Editor) error) error {
 	// Detached: the spawn runs the editor under this context, and the
 	// editor outlives the app by design.
 	ctx := context.WithoutCancel(a.lifeCtx())
-	detected := editor.DetectEditors(ctx)
-
-	var chosen *editor.Editor
-	var err error
-	if editorID != "" {
-		chosen, err = editor.ResolveExact(detected, editorID)
-	} else {
-		preference := ""
-		if a.settings != nil {
-			preference = a.settings.Get().Editor.Preference
-		}
-		chosen, err = editor.Resolve(detected, preference)
-	}
+	chosen, err := editor.Choose(ctx, editorID, a.GetEditorSettings().Preference)
 	if err != nil {
 		return err
 	}
-	return editor.Open(ctx, editor.SpawnOptions{
-		Editor:        chosen,
-		Path:          path,
-		Line:          line,
-		Column:        col,
-		WorkspacePath: workspacePath,
-	})
+	return launch(ctx, chosen)
 }
 
 // GetEditorSettings returns the user's persisted open-in-editor

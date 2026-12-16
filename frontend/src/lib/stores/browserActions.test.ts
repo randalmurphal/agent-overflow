@@ -32,6 +32,7 @@ import { getToasts } from './toast.svelte';
 import { canPresentNativeBrowser, canUseNativeBrowser } from './browserCompanion.svelte';
 import { forgetBackendEntities, forgetThread, noteThread } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
+import { openComputerPreview } from './previewOpen';
 import { stageBackend } from '../../test/helpers/backends';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import { applySettingsSnapshot } from './settings.svelte';
@@ -76,6 +77,19 @@ describe('the chat header browser button', () => {
     expect(read).not.toHaveBeenCalled();
     expect(act).toHaveBeenCalledTimes(1);
     expect(act.mock.calls[0][1]).toMatchObject({ kind: 'show-browser', pageId: '' });
+    expect(companionForSource('main', 'browser')).not.toBeNull();
+  });
+
+  it('opens a local HTML link as a file in the thread browser without a download ticket', async () => {
+    stageBackend({ id: '', backendId: 'home' });
+    enableBrowser();
+    const mint = setBindingMock('MintFilePreviewURL', vi.fn());
+    const act = setBindingMock('BrowserCompanionDo', vi.fn(async () => shown(1)));
+    await openComputerPreview('', 'thread-browser', {
+      kind: 'file', path: '.evidence/report.html', workspace: '/repo',
+    });
+    expect(mint).not.toHaveBeenCalled();
+    expect(act.mock.calls[0][1]).toMatchObject({ kind: 'new', address: '/repo/.evidence/report.html' });
     expect(companionForSource('main', 'browser')).not.toBeNull();
   });
 

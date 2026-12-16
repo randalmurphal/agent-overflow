@@ -50,7 +50,7 @@ describe('App integration: image lightbox', () => {
     const first = preview('first');
     openImageLightbox(first);
     await flush();
-    const dialog = view.getByRole('dialog', { name: 'first.png' });
+    const dialog = await view.findByRole('dialog', { name: 'first.png' });
     expect(view.getByRole('img', { name: 'first.png' }).getAttribute('src')).toBe('blob:first');
 
     const second = preview('second');

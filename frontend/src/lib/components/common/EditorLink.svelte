@@ -1,30 +1,17 @@
 <script lang="ts">
   import type { BackendKey } from '../../transport/backendKey';
-  // Reusable open-in-editor affordance. Two render modes:
-  //   - inline: <a> styled like a path link (used in copy, plan hints,
-  //     ChatHeader badge sibling).
-  //   - asIcon: small icon button suitable for hover-revealed actions
-  //     next to a clickable parent (Diff card headers, file rows in the
-  //     changed-files tree, terminal tab strip).
-  //
-  // `stopPropagation` exists for the asIcon variant in click-conflict
-  // surfaces — the parent button is the toggle / open / select handler,
-  // and we don't want the editor launch to also fire it. Inline links
-  // sit on their own row so propagation generally doesn't matter, but
-  // the prop is honoured in either mode for symmetry.
-  //
-  // Errors flow through addErrorToast. The Go binding produces user-friendly
-  // strings ("no editor available — install VS Code or set $EDITOR")
-  // so we surface them verbatim rather than wrapping in a generic
-  // "Failed to open editor" prefix.
+  // A path reads the file in AO. An icon explicitly requests the editor.
+  // Both use the checkout and computer that own the original link.
 
   import Edit3 from '@lucide/svelte/icons/edit-3';
   import Icon from '../primitives/Icon.svelte';
-  import { openInEditor } from '../../stores/openInEditor';
+  import { openFile } from '../../stores/fileOpen';
+  import { openInEditor, openWorkspaceInEditor } from '../../stores/openInEditor';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
   import { openInEditorLabel } from '../../utils/editorLinkLabel';
-  import { hasScope } from '../../transport/scopes';
+  import { grantBlockedTitle } from '../../transport/scopeRefusal';
+  import { hasScope, scopeGrant } from '../../transport/scopes';
 
   interface Props {
     backend: BackendKey;
@@ -41,6 +28,7 @@
     /** When true, renders as a 16px icon button. Used in click-conflict
      *  surfaces where a parent button also handles clicks. */
     asIcon?: boolean;
+    folder?: boolean;
     /** Stop the click event from bubbling so a wrapping button's
      *  onclick (toggle, expand, select) doesn't also fire. */
     stopPropagation?: boolean;
@@ -67,6 +55,7 @@
     col = 0,
     workspacePath = '',
     asIcon = false,
+    folder = false,
     stopPropagation = false,
     label,
     openLabel,
@@ -77,9 +66,10 @@
   }: Props = $props();
 
   // Opening a file in an editor acts on the host desktop.
-  let noHost = $derived(!hasScope('host', backend));
+  const grant = $derived(scopeGrant('files:read', backend));
+  const disabled = $derived(asIcon ? !hasScope('host') : grant !== 'granted');
   const targetLabel = $derived(openLabel ?? label ?? path);
-  const generatedAriaLabel = $derived(openInEditorLabel(targetLabel, line, col));
+  const generatedAriaLabel = $derived(asIcon ? openInEditorLabel(targetLabel, line, col) : `View ${targetLabel}`);
   const effectiveAriaLabel = $derived(ariaLabel ?? generatedAriaLabel);
   const effectiveTitle = $derived(title ?? effectiveAriaLabel);
   const inlineToneClass = $derived(
@@ -92,27 +82,27 @@
     // failure.
     e.preventDefault();
     if (stopPropagation) e.stopPropagation();
-    if (noHost) return;
+    if (disabled) return;
     try {
-      // Empty editorID → the user's default editor. Inline path links
-      // never target a specific editor.
-      await openInEditor(backend, path, line, col, workspacePath, '');
+      if (folder) await openWorkspaceInEditor(backend, path, '');
+      else if (asIcon) await openInEditor(backend, path, line, col, workspacePath, '');
+      else await openFile(e, e.currentTarget as Element, { backend, path, line, col, workspacePath });
     } catch (err) {
       addErrorToast(errString(err), err);
     }
   }
 </script>
 
-{#if noHost && !asIcon}
+{#if disabled && !asIcon}
   <span
     data-testid="editor-link-disabled"
     data-path={path}
     class={['text-inherit', className].join(' ')}
-    title="Local only"
+    title={grantBlockedTitle(grant)}
   >
     {label ?? path}
   </span>
-{:else if !noHost && asIcon}
+{:else if !disabled && asIcon}
   <button
     type="button"
     onclick={handleClick}
@@ -130,7 +120,7 @@
   >
     <Icon icon={Edit3} size={12} strokeWidth={2} class="opacity-90" />
   </button>
-{:else if !noHost}
+{:else if !disabled}
   <!-- The brief calls for `<a href="#">` semantics (focusable inline link
        look). Svelte's a11y rule rejects href="#"; a <button> with
        role="link" keeps the inline-link affordance without the unsafe

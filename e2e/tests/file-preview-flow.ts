@@ -28,11 +28,13 @@ export function filePreviewFlow(): void {
           '.evidence/demo.html': '<h1>Agent preview</h1><script src="demo.js"></script>',
           '.evidence/demo.js': 'document.title = "Evidence ready";',
           'assets/style.css': 'h1 { color: rgb(10, 20, 30); }',
+          'docs/readme.md': '# Workspace notes\n\n[script](../assets/main.js:1:3)',
+          '.evidence/shot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="green"/></svg>',
           'assets/main.js': 'document.querySelector("#script").textContent = "Script ready";',
           'sw.js': 'self.addEventListener("fetch", () => {});',
           '.private.html': 'secret',
         } }] },
-        threads: [{ title: 'Generated report', provider: 'claude', turns: [{ userText: 'Make a report', items: [{ kind: 'assistant_text', summary: `[Open report](pages/report.html), [Demo](.evidence/demo.html) and [source](assets/main.js)\n\n![Screenshot](.ao-screenshots/${captureName})` }] }] }],
+        threads: [{ title: 'Generated report', provider: 'claude', turns: [{ userText: 'Make a report', items: [{ kind: 'assistant_text', summary: `[Open report](pages/report.html), [Demo](.evidence/demo.html) [source](docs/readme.md) and [picture](.evidence/shot.svg)\n\n![Screenshot](.ao-screenshots/${captureName})` }] }] }],
       }] });
       const workspace = seed.projects[0].path;
 
@@ -64,7 +66,22 @@ export function filePreviewFlow(): void {
       await confirmOnHost(harness, await redeemOnScreen(page, await mintInvite(harness, 'full'), 'HTML preview phone'));
       await expect(page.getByTestId('thread-row')).toHaveCount(1);
       await surface.openThread(page, 'Generated report');
-      await expect(page.getByRole('link', { name: 'source', exact: true })).toHaveCount(0);
+      await page.getByRole('link', { name: 'picture', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: 'shot.svg' })).toBeVisible();
+      await page.getByRole('button', { name: 'Close Image Preview' }).click();
+      await page.getByRole('link', { name: 'source', exact: true }).click();
+      const file = page.getByTestId('workspace-file');
+      await expect(file.getByRole('heading', { name: 'Workspace notes' })).toBeVisible();
+      await page.getByRole('button', { name: 'Source', exact: true }).click();
+      await expect(file.locator('pre')).toContainText('# Workspace notes');
+      await page.getByRole('button', { name: 'Preview', exact: true }).click();
+      await file.getByRole('link', { name: 'script' }).click();
+      await expect(file.locator('mark[data-line="1"]')).toContainText('Script ready');
+      await page.getByRole('button', { name: 'Add reference to draft' }).click();
+      const composer = page.getByLabel('Message Input');
+      await expect(composer).toHaveValue('assets/main.js:1 ');
+      await composer.fill('');
+      if (surface === DESKTOP_SURFACE) await page.getByRole('button', { name: 'Close file' }).click();
       const image = page.locator('img[data-markdown-image-src]');
       await expect(image).toBeVisible();
       await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);

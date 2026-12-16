@@ -152,8 +152,6 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/app/app_dedicated_accounts.go", "App.useThreadAccount", homeKindDedicatedHome}:       {1, "the seam: a bound thread's home with its account held, for a session start"},
 
 	{"internal/app/app_startup.go", "App.initStores", homeKindUserHomeDir}: {1, "the data root's fallback when os.UserConfigDir fails, not a provider home"},
-	{"internal/app/app_downloads.go", "App.downloadsDir", homeKindUserHomeDir}: {1, "the Downloads folder a saved file lands in, not a provider home; " +
-		"an isolated boot never reads it"},
 	{"internal/app/app_provider_update.go", "App.providerUpdateService", homeKindUserHomeDir}: {1, "the working directory a provider CLI update runs in, " +
 		"not a provider home"},
 

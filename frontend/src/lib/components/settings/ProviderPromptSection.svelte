@@ -14,7 +14,8 @@
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Icon from '../primitives/Icon.svelte';
   import { settingsComputer } from './settingsComputer';
-  const { getSettings, updateSettingsPatch, backend, onHost: onThisHost } = settingsComputer();
+  import { hasScope } from '../../transport/scopes';
+  const { getSettings, updateSettingsPatch, backend } = settingsComputer();
   import { openInEditor } from '../../stores/openInEditor';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
@@ -104,11 +105,7 @@
     void writeEntries(withEntryAdded(entries));
   }
 
-  // The prompt file lives on the computer these settings belong to, and the
-  // editor opens on that computer's desktop, so the control is offered only
-  // where the page can act there. The path and the copied instructions are
-  // shown everywhere: an agent on that computer can still be pointed at them.
-  let canOpenFiles = $derived(onThisHost());
+  const canOpenFiles = $derived(hasScope('host'));
 
   async function openPromptFile(path: string): Promise<void> {
     try {

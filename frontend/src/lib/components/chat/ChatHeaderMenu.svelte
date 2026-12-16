@@ -22,8 +22,10 @@
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { openMessageSearch } from '../../stores/messageSearch.svelte';
   import { hasPaneFindProvider } from '../../stores/paneFind.svelte';
-  import { openInEditor } from '../../stores/openInEditor';
+  import { openWorkspaceInEditor } from '../../stores/openInEditor';
   import { getProject } from '../../stores/projects.svelte';
+  import { HOME_BACKEND } from '../../transport/backendKey';
+  import { chooseEditorHost } from '../../stores/editorHost.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { openTerminalThread, terminalPaneReachable } from '../../stores/threadCreation.svelte';
   import { regenerateThreadTitle, titleGenerationPending } from '../../stores/threadTitleGeneration.svelte';
@@ -147,7 +149,7 @@
     if (pane.threadId) void regenerateThreadTitle(pane.threadId);
   }
 
-  // Open in editor acts on the host desktop, at the project root. One row
+  // Open in editor acts on the host desktop, at the current checkout. One row
   // per installed editor, the default first; picking another opens there
   // this once and leaves the saved default (Settings) alone. A row that
   // names an editor opens that one. Before the catalog loads there is one
@@ -157,41 +159,38 @@
   // The rows are read when the menu opens and stay as they are until it
   // closes: a catalog or a default that changes under an open menu would
   // otherwise move or rename the row the keyboard is on.
-  //
-  // projectId is a primitive first so the project lookup re-runs only when
-  // the id changes, not on every row sync that mints a new thread object.
-  let projectId = $derived(pane.thread?.projectId ?? null);
-  let projectPath = $derived(projectId ? (getProject(projectId)?.project.path ?? null) : null);
+  const project = $derived(pane.thread?.projectId ? getProject(pane.thread.projectId)?.project : null);
+  const projectPath = $derived(project ? pane.thread?.workspacePath || project.path : null);
   let backend = $derived(threadMachine(pane.threadId ?? '', pane.thread?.projectId));
-  let canOpenInEditor = $derived(projectPath !== null && hasScope('host', backend));
+  let canOpenInEditor = $derived(projectPath !== null && hasScope('host'));
   interface EditorRow { id: string; label: string }
   let editorRows: EditorRow[] = $state.raw([]);
 
   function readEditorRows(): EditorRow[] {
     if (!canOpenInEditor) return [];
-    const resolved = getResolvedEditor(backend);
+    const resolved = getResolvedEditor();
     const rows = [{ id: resolved?.id ?? '', label: resolved ? `Open in ${resolved.name}` : 'Open in editor' }];
-    for (const editor of getAvailableEditors(backend)) {
+    for (const editor of getAvailableEditors()) {
       if (editor.id !== resolved?.id) rows.push({ id: editor.id, label: `Open in ${editor.name}` });
     }
     return rows;
   }
 
   $effect(() => {
-    if (canOpenInEditor) void ensureEditorsLoaded(backend);
+    if (canOpenInEditor) void ensureEditorsLoaded();
   });
 
   async function openIn(editorId: string): Promise<void> {
     const target = backend;
     if (projectPath === null) return;
     try {
-      await openInEditor(target, projectPath, 0, 0, '', editorId);
+      await openWorkspaceInEditor(target, projectPath, editorId);
     } catch (err) {
       addErrorToast(errString(err), err);
     } finally {
       // An open is a useful revalidation edge once the shared catalog
       // snapshot passes its TTL.
-      void ensureEditorsLoaded(target);
+      void ensureEditorsLoaded();
     }
   }
 
@@ -350,6 +349,9 @@
         {#each editorRows as editor (editor.id)}
           <MenuItem label={editor.label} onSelect={() => pick(() => void openIn(editor.id))} />
         {/each}
+        {#if backend !== HOME_BACKEND}
+          <MenuItem label="Editor SSH host…" onSelect={() => pick(() => void chooseEditorHost(backend, true))} />
+        {/if}
       {/if}
       {#if compact && gitAvailable}
         <MenuDivider />

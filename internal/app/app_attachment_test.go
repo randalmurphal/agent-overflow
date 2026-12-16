@@ -97,11 +97,14 @@ func uploadTestAttachment(t *testing.T, app *App, threadID, filename, mimeType s
 func attachmentTransportApp(t *testing.T) (*App, string) {
 	t.Helper()
 	app := newAttachmentTestApp(t)
+	app.downloadsIsolated = true
+	app.configDir = t.TempDir()
 	srv, err := transport.New(transport.Config{
 		Dispatcher:         transport.NewDispatcher(),
 		EventBus:           transport.NewEventBus(8),
 		Token:              "attachment-transfer-test-token",
 		AttachmentTransfer: AttachmentTransfer(app),
+		SaveDownload:       DesktopDownloads(app).Save,
 	})
 	if err != nil {
 		t.Fatalf("transport.New: %v", err)

@@ -18,6 +18,7 @@
 import type { Thread } from '../types/models';
 import {
   closeCompanion,
+  setReviewFile,
   closeCompanionsForSource,
   companionForSource,
   isCompanionOpen,
@@ -50,6 +51,8 @@ export async function openReviewCompanion(
   subject: ReviewSubject,
   opts: OpenReviewCompanionOpts = {},
 ): Promise<ReviewPaneState | null> {
+  const previous = companionForSource(sourcePaneId, 'review');
+  if (previous?.file) setReviewFile(previous);
   const companion = openCompanion(sourcePaneId, 'review');
   if (!companion) return null;
   const hasExplicitSelection = opts.scope !== undefined || opts.editItemId !== undefined;

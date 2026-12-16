@@ -50,6 +50,9 @@ import * as devscan$0 from "./internal/devscan/models.js";
 import * as dirbrowse$0 from "./internal/dirbrowse/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as editor$0 from "./internal/editor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as flushqueue$0 from "./internal/flushqueue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -4253,6 +4256,14 @@ export function MintBrowserPreviewURL(threadID: string, offerID: string): $Cance
 }
 
 /**
+ * MintDesktopDownloadTicket lets the host stream a file it already fetched
+ * from another computer to this desktop's Downloads folder.
+ */
+export function MintDesktopDownloadTicket(filename: string, mimeType: string, size: number): $CancellablePromise<string> {
+    return $Call.ByID(4272143675, filename, mimeType, size);
+}
+
+/**
  * MintDevicePairing issues a pairing link for a new device of the named
  * class and access level, and returns the URL that device should open.
  * 
@@ -4602,6 +4613,14 @@ export function OpenPRThread(req: app$0.OpenPRThreadRequest): $CancellablePromis
     return $Call.ByID(2660387675, req).then(($result: any) => {
         return $$createType231($result);
     });
+}
+
+/**
+ * OpenSSHWorkspace runs the viewing desktop's chosen IDE. The SSH config
+ * alias is chosen locally, never taken from a file link or a peer route.
+ */
+export function OpenSSHWorkspace(alias: string, workspace: string, path: string, line: number, col: number, editorID: string): $CancellablePromise<void> {
+    return $Call.ByID(870177942, alias, workspace, path, line, col, editorID);
 }
 
 /**
@@ -5081,6 +5100,15 @@ export function ReadThreadRemoteLog(threadID: string, computerID: string, reques
  */
 export function ReadTrackerWorklogDays(connectionID: string, timeZone: string): $CancellablePromise<void> {
     return $Call.ByID(751780983, connectionID, timeZone);
+}
+
+/**
+ * ReadWorkspaceText reads the current checkout, including unchanged files.
+ * ResolveWorkspace authenticates the root independently of the link. The
+ * reader keeps the open descriptor inside that root, including symlinks.
+ */
+export function ReadWorkspaceText(ws: app$0.WorkspaceRef, path: string): $CancellablePromise<string> {
+    return $Call.ByID(492777069, ws, path);
 }
 
 /**
@@ -6063,21 +6091,10 @@ export function RunningBackgroundAgents(threadID: string): $CancellablePromise<a
 }
 
 /**
- * SaveAttachment writes one of the thread's image attachments into the
- * Downloads folder of the computer that owns the thread (downloadsDir)
- * and returns the path it wrote. An existing file is never replaced; a
- * repeated save gets the " (2)" suffix.
- * 
- * It exists for a client that cannot run a browser download of the bytes
- * itself: the embedded webview and the phone shell, which write the file
- * on the owning computer and say where. Ownership and kind are checked by
- * the same read the download route relies on (ReadThreadBytes): a stale
- * cross-thread id is refused, and so is a `file`, whose bytes are never
- * handed back through this surface (docs/specs/file-attachments.md).
- * 
- * attachments:write rather than threads:read because it creates a file on
- * the host; an observe-tier session may read an image but not write files
- * to the owner's disk.
+ * SaveAttachment saves an image on the desktop that owns the thread.
+ * ReadThreadBytes checks thread ownership and refuses non-image files.
+ * Writing to Downloads requires attachments:write. Other viewers fetch
+ * the original over the download route and save it on their own device.
  */
 export function SaveAttachment(threadID: string, attachmentID: string): $CancellablePromise<string> {
     return $Call.ByID(2182723789, threadID, attachmentID);
@@ -8849,7 +8866,7 @@ const $$createType169 = store$0.AsyncQuestion.createFrom;
 const $$createType170 = $Create.Array($$createType169);
 const $$createType171 = store$0.Attachment.createFrom;
 const $$createType172 = $Create.Array($$createType171);
-const $$createType173 = app$0.EditorInfo.createFrom;
+const $$createType173 = editor$0.Info.createFrom;
 const $$createType174 = $Create.Array($$createType173);
 const $$createType175 = attachedbackends$0.Attached.createFrom;
 const $$createType176 = $Create.Array($$createType175);

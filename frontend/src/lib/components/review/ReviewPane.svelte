@@ -2,7 +2,7 @@
   import { errString } from '../../utils/errors';
   import { createLifetime } from '../../utils/lifetime';
   import { onDestroy, onMount, setContext, untrack } from 'svelte';
-  import { companionForSource } from '../../stores/companionPanes.svelte';
+  import { companionForSource, setReviewFile } from '../../stores/companionPanes.svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import ReviewCILogView from './ReviewCILogView.svelte';
   import ReviewConflictHeader from './ReviewConflictHeader.svelte';
@@ -113,8 +113,17 @@
   // Back steps out of a view open inside the review before the review
   // goes: the CI log, the conflict view, then on compact the open rail,
   // which covers the diff.
+  setContext('reviewCheckout', () => {
+    if (!ctx?.workspacePath || !review || review.pinned || review.scope === 'pr') return null;
+    return { backend: review.backend, workspacePath: ctx.workspacePath };
+  });
   let rail: ReviewRail | undefined = $state();
   onDestroy(registerPaneBackStep(hostPaneId, () => {
+    const companion = companionPaneId && companionForSource(sourcePaneId, 'review');
+    if (companion && companion.file?.returnToReview) {
+      setReviewFile(companion);
+      return true;
+    }
     if (!review) return false;
     if (review.armedEditorId !== null) review.cancelEditorMove();
     else if (review.ciLogView) review.closeCILogView();

@@ -411,7 +411,7 @@ describe('<DiffFileBlock>', () => {
       },
     });
 
-    await fireEvent.click(getByTestId('editor-link'));
+    await fireEvent.click(getByTestId('editor-link'), { ctrlKey: true });
 
     await waitFor(() => {
       expect(openEditor).toHaveBeenCalledTimes(1);

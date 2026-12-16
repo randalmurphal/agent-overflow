@@ -51,7 +51,7 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 	}
 	cfg := Config{Profiles: profiles, ConfigDir: t.TempDir(), ClientID: "fixture-client", ComputerID: "11111111-1111-4111-8111-111111111111",
 		Assets: fstest.MapFS{"index.html": {Data: []byte("frontend fixture")}}, Version: "test",
-		SSHConfigHome: sshHome, SSHConfigIsolated: true}
+		SSHConfigHome: sshHome, SSHConfigIsolated: true, LoopbackOnly: true}
 	configured := 0
 	cfg.ConfigureUpdater = func(service *appupdate.Service) {
 		if service == nil {
@@ -155,6 +155,34 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 	}
 	if result := call("BookmarkUIRenderTrace"); result.Error != nil || string(result.Result) == `""` {
 		t.Fatalf("ui render trace bookmark: %+v", result)
+	}
+	ticket := call("MintDesktopDownloadTicket", "pair.txt", "text/plain", 4)
+	if !buildvariant.RemoteAccess {
+		for _, reply := range []transport.ServerFrame{ticket, call("OpenSSHWorkspace", "nexus", "/repo", "", 0, 0, "no-editor")} {
+			if reply.Error == nil || !strings.Contains(reply.Error.Message, buildvariant.ErrRemoteAccessUnavailable.Error()) {
+				t.Fatalf("noremote desktop action: %+v", reply)
+			}
+		}
+	} else {
+		var endpoint string
+		if ticket.Error != nil || json.Unmarshal(ticket.Result, &endpoint) != nil {
+			t.Fatalf("desktop ticket: %+v", ticket)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://"+s.Addr()+endpoint, strings.NewReader("test"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(cfg.ConfigDir, "downloads", "pair.txt"))
+		if err != nil || string(data) != "test" || resp.StatusCode != http.StatusOK {
+			t.Fatalf("standalone download: status %d, data %q, err %v", resp.StatusCode, data, err)
+		}
 	}
 	sshHosts := call("ListSSHConfigHosts")
 	if buildvariant.RemoteAccess {

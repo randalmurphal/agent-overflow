@@ -117,7 +117,7 @@
   import type { PathRef } from '../../types/models';
   import { StreamingBoundarySplitter } from '../../markdown/boundary';
   import { getSettings } from '../../stores/settings.svelte';
-  import { hasScope } from '../../transport/scopes';
+  import { scopeGrant } from '../../transport/scopes';
   import { canPreviewFiles } from '../../stores/filePreviews';
   import { isHarnessSession } from '../../transport/harnessMode';
   import { setLiveCodeRowContext, type LiveCodeRowRef } from './markdown/liveCodeRowContext';
@@ -144,10 +144,10 @@
      *  Pass `pane.thread.workspacePath` from per-thread surfaces. It
      *  gates BOTH halves of the extension: relative prose paths resolve
      *  against it at click time, and markdown-link href rewriting
-     *  (`[x](/abs/file.md)` → editor affordance) requires it for every
+     *  (`[x](/abs/file.md)` → file link) requires it for every
      *  shape — a surface with no workspace (PR bodies and review comments)
      *  gets no href rewriting at all, so third-party
-     *  root-relative links can never become editor links there. */
+     *  root-relative links can never become file links there. */
     workspacePath?: string;
     /** The workspace this prose was written in, when its row recorded one
      *  (`getAuthoredWorkspaceFromMeta(item.meta)`): relative image paths
@@ -203,9 +203,7 @@
       code: (...args: Parameters<typeof STREAMDOWN_STATIC_RENDERERS.code>) => (claim.claims(args[0]) ? null : STREAMDOWN_STATIC_RENDERERS.code(...args)),
     };
   });
-  // Path links resolve to an editor open on the host desktop, so a page
-  // that cannot act there emits none.
-  let noHost = $derived(!hasScope('host', threadMachine(threadId, null)));
+  const canReadFiles = $derived(scopeGrant('files:read', threadMachine(threadId, null)) === 'granted');
   const filePreview = $derived(canPreviewFiles(threadMachine(threadId, null)));
   const diagnostics = isHarnessSession();
 
@@ -254,7 +252,7 @@
   // bytes come over the transport (see buildPathLinkExtension).
   // buildPathLinkExtension returns undefined when every half is inert.
   const pathLinkMode = $derived<PathLinkMode>(
-    noHost ? (filePreview ? 'html' : 'off') : filePreview ? 'files' : 'editor',
+    canReadFiles ? 'files' : filePreview ? 'html' : 'off',
   );
   // A string, so a row whose recorded workspace equals the thread's does
   // not rebuild the extension when the record arrives at settle.

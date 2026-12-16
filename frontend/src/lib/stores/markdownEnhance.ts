@@ -9,7 +9,7 @@
 //   - **Markdown-aware copy** — re-exported from
 //     `markdownCopyDelegate.ts`. Installed once per page lifetime.
 //   - **Path-link click** — routes clicks on `agent-overflow:open?…`
-//     anchors to the `OpenInEditor` Go binding. Installed once per
+//     anchors to the shared file opener. Installed once per
 //     page lifetime.
 //   - **Forge-attachment click** — routes clicks on
 //     `agent-overflow:forge?…` anchors through the save / download /
@@ -20,16 +20,13 @@
 // Neither delegate cares which surface mounted the markdown; both
 // match on attributes / classes that any rendered tree can carry.
 
-import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { openInEditor } from './openInEditor';
+import { HOME_BACKEND } from '../transport/backendKey';
+import { openFile } from './fileOpen';
 import { addErrorToast } from './toast.svelte';
 import { errString } from '../utils/errors';
 import { PATH_LINK_HREF_PREFIX, parsePathLinkHref } from '../utils/pathLinkExtension';
 import { FORGE_ATTACHMENT_HREF_PREFIX, parseForgeAttachmentHref } from '../utils/forgeAttachments';
 import { openForgeAttachment } from './forgeAttachmentActions';
-import { hasScope } from '../transport/scopes';
-import { canPreviewFiles, openFilePreview } from './filePreviews';
-import { isHTMLFile } from '../utils/htmlFile';
 import { createStore } from '../utils/store.svelte';
 
 export { ensureMarkdownCopyDelegate } from '../utils/markdownCopyDelegate';
@@ -42,7 +39,7 @@ const forgeAttachmentDelegateInstalled = store.value(() => false);
 
 /**
  * Install the document-level click delegate that intercepts clicks on
- * path-link anchors and forwards them to the `OpenInEditor` binding.
+ * path-link anchors and routes them through the shared file opener.
  * Idempotent: subsequent calls are no-ops.
  */
 export function ensurePathLinkClickDelegate(): void {
@@ -103,16 +100,8 @@ function handlePathLinkClick(event: MouseEvent): void {
   const parsed = parsePathLinkHref(href);
   if (!parsed) return;
   event.preventDefault();
-  // The anchor may have been rendered before bootstrap established where
-  // this page is. Keep the document-level boundary safe across that
-  // transition even though ChatMarkdown stops emitting new path links.
   const backend = link.closest<HTMLElement>('[data-computer]')?.dataset.computer ?? HOME_BACKEND;
-  if (isHTMLFile(parsed.path) && canPreviewFiles(backend)) {
-    void openFilePreview(backend, parsed.path, parsed.workspacePath, link.closest<HTMLElement>('[data-thread-id]')?.dataset.threadId).catch(err => addErrorToast(errString(err), err));
-    return;
-  }
-  if (!hasScope('host', backend)) return;
-  void invokePathLink(backend, parsed.path, parsed.line, parsed.col, parsed.workspacePath);
+  void openFile(event, link, { ...parsed, backend }).catch(err => addErrorToast(errString(err), err));
 }
 
 // Middle/right-button flows on a path-link anchor must not reach the
@@ -120,7 +109,7 @@ function handlePathLinkClick(event: MouseEvent): void {
 // `<a target="_blank">`, so a middle-click "open in new tab" becomes an
 // external-protocol-handler request carrying the link's query if
 // anything on the host ever claims `agent-overflow:`. Only the primary
-// click (above) activates the editor open.
+// click (above) activates the file.
 function suppressPathLinkAuxClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
@@ -129,20 +118,4 @@ function suppressPathLinkAuxClick(event: MouseEvent): void {
   const href = link.getAttribute('href');
   if (!href || !href.startsWith(PATH_LINK_HREF_PREFIX)) return;
   event.preventDefault();
-}
-
-async function invokePathLink(
-  backend: BackendKey,
-  path: string,
-  line: number,
-  col: number,
-  workspacePath: string,
-): Promise<void> {
-  try {
-    // Empty editorID → open in the user's default editor (preference →
-    // catalog → $EDITOR). Path links never target a specific editor.
-    await openInEditor(backend, path, line, col, workspacePath, '');
-  } catch (err) {
-    addErrorToast(errString(err), err);
-  }
 }

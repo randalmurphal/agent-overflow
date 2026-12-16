@@ -506,3 +506,18 @@ export async function keyboardPullPlugin(): Promise<KeyboardPullPlugin | null> {
     return null;
   }
 }
+
+interface FileSavePlugin {
+  begin(options: { name: string; mime: string; size: number }): Promise<{ cancelled: boolean }>;
+  write(options: { data: string }): Promise<void>;
+  finish(options: { commit: boolean }): Promise<void>;
+}
+
+export async function fileSavePlugin(): Promise<FileSavePlugin> {
+  const mod = await loadModule(() => import('@capacitor/core'));
+  const cap = mod?.Capacitor as { isPluginAvailable?: (name: string) => boolean } | undefined;
+  if (!cap?.isPluginAvailable?.('FileSave') || typeof mod?.registerPlugin !== 'function') {
+    throw new Error('Update the Android app to save files to this device.');
+  }
+  return registerCachedPlugin('FileSave', mod.registerPlugin as (name: string) => FileSavePlugin);
+}

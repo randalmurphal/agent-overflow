@@ -1277,8 +1277,12 @@ and anti-changes that live only here:
   and not built); persists across restarts.
 - Spinner sprites: no constant animation (no GIF, no CSS animation); JS
   timer at native cadence, frame-0 freeze on reduced motion.
-- Markdown path links: rewriting happens only on a surface that passes a
-  workspace path; directories are refused everywhere; never pass
+- Workspace links open in AO on the viewing device. Images use the
+  lightbox, HTML uses the browser preview and text uses a read-only file
+  view in the review pane. Preserve an open review while following links.
+  Editor icons, explicit menu actions and Cmd/Ctrl-click request a desktop
+  editor. Remote editing uses the viewing desktop's SSH configuration.
+  Only surfaces with a workspace rewrite paths. Never pass
   `defaultOrigin` to Streamdown.
 - Markdown URLs: nothing an agent shows is withheld unless following it
   would run something. Links render for every scheme except the deny-list
@@ -1307,7 +1311,8 @@ and anti-changes that live only here:
   file. A right-click (long press on compact) offers Copy Image (the
   original bytes, or that tier on compact), Copy Path and Copy Markdown
   (the text the agent wrote, written back as CommonMark that parses) and
-  Save Image (the owning computer's Downloads, or a browser download).
+  Save Image (the viewing desktop's Downloads folder, the Android
+  document picker or a browser download).
   Bytes cross on the ticketed byte routes, never inside a WebSocket frame.
   Local derivatives are files under the data directory's `cache/images`
   (256 MiB, least recently used out), reused across restarts, so a

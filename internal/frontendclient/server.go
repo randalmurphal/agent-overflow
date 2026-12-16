@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/attachedbackends"
+	"agent-overflow/internal/downloads"
 	"agent-overflow/internal/transport"
 )
 
@@ -107,11 +108,13 @@ func Serve(cfg Config) (*Server, error) {
 		Dispatcher: dispatcher, EventBus: bus, Version: cfg.Version,
 		AssetHandler: http.FileServerFS(cfg.Assets), AttachedBackends: computers,
 		DecoratePageURL: decorate,
+		SaveDownload:    downloads.Destination{ConfigDir: cfg.ConfigDir, Isolated: cfg.LoopbackOnly}.Save,
 	})
 	if err != nil {
 		services.close()
 		return nil, err
 	}
+	services.transport = server
 	if err := server.Start(); err != nil {
 		services.close()
 		return nil, err

@@ -65,7 +65,7 @@ describe('<GenericToolCallRow> editor-link wiring', () => {
     // it; displayed accessible name collapses to the basename.
     expect(link.getAttribute('data-path')).toBe('src/lib/foo.ts');
     expect(link.textContent).toBe('foo.ts:12');
-    expect(link.getAttribute('title')).toBe('Open foo.ts:12 in editor');
+    expect(link.getAttribute('title')).toBe('View foo.ts:12');
     expect(queryByTestId('editor-link-icon')).toBeNull();
   });
 
@@ -83,8 +83,8 @@ describe('<GenericToolCallRow> editor-link wiring', () => {
     expect(preview.className).not.toContain('truncate');
     expect(preview.className).toContain('break-all');
     expect(link.getAttribute('data-path')).toBe('frontend/src/lib/components/chat/WaitGroup.svelte');
-    expect(link.getAttribute('title')).toBe('Open WaitGroup.svelte in editor');
-    expect(link.getAttribute('aria-label')).toBe('Open WaitGroup.svelte in editor');
+    expect(link.getAttribute('title')).toBe('View WaitGroup.svelte');
+    expect(link.getAttribute('aria-label')).toBe('View WaitGroup.svelte');
   });
 
   it('keeps the editor-link usable on a non-expandable row', async () => {
@@ -97,7 +97,7 @@ describe('<GenericToolCallRow> editor-link wiring', () => {
     const { getByTestId } = render(GenericToolCallRow, { props: { item } });
 
     expect(getByTestId('tool-call-card-toggle')).toHaveAttribute('aria-disabled', 'true');
-    await fireEvent.click(getByTestId('editor-link'));
+    await fireEvent.click(getByTestId('editor-link'), { ctrlKey: true });
 
     await waitFor(() => {
       expect(openMock).toHaveBeenCalledTimes(1);
@@ -117,7 +117,7 @@ describe('<GenericToolCallRow> editor-link wiring', () => {
 
     expect(queryByTestId('tool-call-card-body')).toBeNull();
     const link = getByTestId('editor-link');
-    await fireEvent.click(link);
+    await fireEvent.click(link, { metaKey: true });
 
     await waitFor(() => {
       expect(openMock).toHaveBeenCalledTimes(1);
@@ -178,7 +178,7 @@ describe('<GenericToolCallRow> editor-link wiring', () => {
       thread: { workspacePath: '/home/user/repo' },
     } as Partial<import('../../stores/thread.svelte').ThreadPane>);
     const { getByTestId } = render(GenericToolCallRow, { props: { pane, item } });
-    await fireEvent.click(getByTestId('editor-link'));
+    await fireEvent.click(getByTestId('editor-link'), { ctrlKey: true });
     await waitFor(() => {
       expect(openMock).toHaveBeenCalledTimes(1);
     });

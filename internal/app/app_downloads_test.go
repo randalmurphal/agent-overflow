@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/downloads"
 	"agent-overflow/internal/forgeattach"
 	"agent-overflow/internal/wsldistro"
 )
@@ -39,8 +40,8 @@ func TestDownloadFileName(t *testing.T) {
 		{"", "image/png", "attachment.png"},
 	}
 	for _, tc := range cases {
-		if got := downloadFileName(tc.in, tc.mimeType); got != tc.want {
-			t.Errorf("downloadFileName(%q, %q) = %q, want %q", tc.in, tc.mimeType, got, tc.want)
+		if got := downloads.FileName(tc.in, tc.mimeType); got != tc.want {
+			t.Errorf("downloads.FileName(%q, %q) = %q, want %q", tc.in, tc.mimeType, got, tc.want)
 		}
 	}
 }
@@ -65,7 +66,7 @@ func TestDownloadExtensionsCoverTheClassifiers(t *testing.T) {
 		if classified.Kind == forgeattach.KindFile {
 			t.Fatalf("%s: classified as a file (%s); the sample no longer exercises a media type", name, classified.MimeType)
 		}
-		if _, ok := downloadExtensions[classified.MimeType]; !ok {
+		if filepath.Ext(downloads.FileName("attachment", classified.MimeType)) == "" {
 			t.Errorf("%s: Classify answered %q, which has no download extension", name, classified.MimeType)
 		}
 	}
@@ -93,12 +94,12 @@ func TestDownloadsDirPrefersTheWindowsDownloadsFolder(t *testing.T) {
 	t.Setenv(wsldistro.DownloadsEnv, windowsDownloads)
 	app := &App{configDir: t.TempDir()}
 
-	got, err := app.downloadsDir()
+	got, err := DesktopDownloads(app).Directory()
 	if err != nil {
-		t.Fatalf("downloadsDir: %v", err)
+		t.Fatalf("Downloads directory: %v", err)
 	}
 	if got != windowsDownloads {
-		t.Fatalf("downloadsDir = %q, want the exported Windows folder %q", got, windowsDownloads)
+		t.Fatalf("Downloads directory = %q, want the exported Windows folder %q", got, windowsDownloads)
 	}
 }
 
@@ -119,12 +120,12 @@ func TestDownloadsDirIgnoresAnUnusableWindowsExport(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(wsldistro.DownloadsEnv, value)
 			app := &App{configDir: t.TempDir()}
-			got, err := app.downloadsDir()
+			got, err := DesktopDownloads(app).Directory()
 			if err != nil {
-				t.Fatalf("downloadsDir: %v", err)
+				t.Fatalf("Downloads directory: %v", err)
 			}
 			if got != homeDownloads {
-				t.Fatalf("downloadsDir = %q, want the home Downloads %q", got, homeDownloads)
+				t.Fatalf("Downloads directory = %q, want the home Downloads %q", got, homeDownloads)
 			}
 		})
 	}
@@ -139,12 +140,12 @@ func TestDownloadsDirStaysInTheDataDirectoryForAnIsolatedBoot(t *testing.T) {
 	app := &App{configDir: t.TempDir()}
 	ConfigureIsolation(app, IsolationConfig{})
 
-	got, err := app.downloadsDir()
+	got, err := DesktopDownloads(app).Directory()
 	if err != nil {
-		t.Fatalf("downloadsDir: %v", err)
+		t.Fatalf("Downloads directory: %v", err)
 	}
 	if want := filepath.Join(app.configDir, "downloads"); got != want {
-		t.Fatalf("downloadsDir = %q, want the isolated %q", got, want)
+		t.Fatalf("Downloads directory = %q, want the isolated %q", got, want)
 	}
 }
 
