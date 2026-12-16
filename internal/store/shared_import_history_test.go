@@ -108,7 +108,7 @@ func TestSharedImportHistoryStructuralCutMaterializesOnlyTargetThread(t *testing
 		}
 	}
 
-	deleted, stamp, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "cut-a"), 1)
+	deleted, stamp, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "cut-a"), 1)
 	if err != nil {
 		t.Fatalf("cut A: %v", err)
 	}

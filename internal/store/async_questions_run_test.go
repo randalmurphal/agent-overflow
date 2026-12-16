@@ -110,7 +110,7 @@ func TestAnAsyncQuestionKeepsTheMarkOfTheRunThatRecordedIt(t *testing.T) {
 		t.Fatalf("the answered question = %+v, %v; want it delivered", rows, err)
 	}
 	requireMark(s, "the answer's echo")
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "q"), "answer"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "q"), "answer"); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := s.ListAsyncQuestions("q", item.ID); err != nil || rows[0].State != "unanswered" {

@@ -292,9 +292,9 @@ func TestPointerForkRevertBeforeTheCutRetracts(t *testing.T) {
 
 			var err error
 			if mode == "turn" {
-				_, _, err = s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2)
+				_, _, _, err = s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2)
 			} else {
-				_, _, err = s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "u2")
+				_, _, _, err = s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "u2")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -317,7 +317,7 @@ func TestPointerForkRevertBeforeTheCutRetracts(t *testing.T) {
 			}
 
 			// Reverting everything the fork inherits unlinks it.
-			if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 0); err != nil {
+			if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 0); err != nil {
 				t.Fatal(err)
 			}
 			requireIDs(t, "F rows", itemIDs(forkRows(t, s, "F")), nil)
@@ -445,11 +445,11 @@ func searchThreadHits(t *testing.T, s *Store, thread string) []string {
 func TestForkRevertPastHiddenRowsLowersItsCut(t *testing.T) {
 	for name, revert := range map[string]func(*Store) error{
 		"from turn": func(s *Store) error {
-			_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2)
+			_, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2)
 			return err
 		},
 		"from item": func(s *Store) error {
-			_, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "u2")
+			_, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "u2")
 			return err
 		},
 	} {

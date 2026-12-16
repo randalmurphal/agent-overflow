@@ -319,10 +319,31 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 	if err := checkTransferredSessionsTx(tx, target.ID); err != nil {
 		return nil, err
 	}
+	if err := checkTransferredStageTx(tx, target.ID); err != nil {
+		return nil, err
+	}
 	if err := bumpHistoryRevTx(tx, target.ID, "transfer history"); err != nil {
 		return nil, fmt.Errorf("transfer: initialize history: %w", err)
 	}
 	return tallies, nil
+}
+
+// checkTransferredStageTx refuses a draft that stages a next session on
+// a conversation with no turn to switch from, a state no source keeps
+// (clearStageOfTurnlessThreadTx). It runs after every record, since the
+// archive may carry the draft before the turns.
+func checkTransferredStageTx(tx *sql.Tx, threadID string) error {
+	var staged bool
+	if err := tx.QueryRow(`SELECT next_session IS NOT NULL FROM thread_drafts WHERE thread_id = ?`, threadID).Scan(&staged); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("transfer: read the next session the draft of %s stages: %w", threadID, err)
+	}
+	if !staged {
+		return nil
+	}
+	if _, err := lastRanTurnQ(tx, threadID); err != nil {
+		return fmt.Errorf("transfer: the draft stages a next session: %w", err)
+	}
+	return nil
 }
 
 // checkTransferredSessionsTx refuses closed sessions the installed history

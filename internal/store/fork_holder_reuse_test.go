@@ -88,7 +88,7 @@ func TestRepeatedRevertsReuseOneHolder(t *testing.T) {
 	views := readerViews(t, s, "F1", "F2")
 	stamps := map[string]HistoryStamp{"F1": historyStampOf(t, s, "F1"), "F2": historyStampOf(t, s, "F2")}
 	for turn := reverts; turn >= 1; turn-- {
-		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err != nil {
+		if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err != nil {
 			t.Fatalf("revert from turn %d: %v", turn, err)
 		}
 		appendSourceTurn(t, s, "S", turn, fmt.Sprintf("n%d", turn))
@@ -134,7 +134,7 @@ func TestNewReaderBetweenRevertsAddsOneLevel(t *testing.T) {
 	views := readerViews(t, s, readers...)
 	revert := func(turn int) {
 		t.Helper()
-		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err != nil {
+		if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err != nil {
 			t.Fatalf("revert from turn %d: %v", turn, err)
 		}
 		appendSourceTurn(t, s, "S", turn, fmt.Sprintf("n%d", turn))
@@ -235,7 +235,7 @@ func TestForkChainDepthCapUnreachableThroughSourceWrites(t *testing.T) {
 		case 0:
 			turn := 1 + rng.IntN(max(lastTurn(), 1))
 			op = fmt.Sprintf("revert from turn %d", turn)
-			if _, _, err = s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err == nil {
+			if _, _, _, err = s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err == nil {
 				next++
 				appendSourceTurn(t, s, "S", turn, fmt.Sprintf("n%d", next))
 			}
@@ -245,7 +245,7 @@ func TestForkChainDepthCapUnreachableThroughSourceWrites(t *testing.T) {
 				continue
 			}
 			op = "revert from item " + id
-			if _, _, err = s.DeleteConversationFromItem(mustLiveSession(t, s, "S"), id); err == nil {
+			if _, _, _, err = s.DeleteConversationFromItem(mustLiveSession(t, s, "S"), id); err == nil {
 				next++
 				appendSourceTurn(t, s, "S", lastTurn()+1, fmt.Sprintf("n%d", next))
 			}
@@ -367,7 +367,7 @@ func TestRetiredForkIsNeverReusedAsAHolder(t *testing.T) {
 	for name, write := range map[string]func(*Store) error{
 		"late write": func(s *Store) error { return s.UpdateItemMeta("S", "x", `{"late":true}`) },
 		"revert": func(s *Store) error {
-			_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
+			_, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
 			return err
 		},
 	} {
@@ -382,7 +382,7 @@ func TestRetiredForkIsNeverReusedAsAHolder(t *testing.T) {
 			mustPointerFork(t, s, "R", "X", ForkCut{})
 			// R reverts to turn 1 and writes turns of its own where S's
 			// rows sit; X keeps reading S's there.
-			if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "R"), 1); err != nil {
+			if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "R"), 1); err != nil {
 				t.Fatal(err)
 			}
 			appendSourceTurn(t, s, "R", 1, "r1")

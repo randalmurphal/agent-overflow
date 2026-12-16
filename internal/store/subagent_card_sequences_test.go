@@ -1152,7 +1152,7 @@ func (q *cardSequence) opCut([]seqRow) (cardSequenceOp, bool) {
 	}
 	from := q.turn - q.rng.Intn(2)
 	return cardSequenceOp{fmt.Sprintf("DeleteConversationFromTurn %d", from), func() error {
-		if _, _, err := q.s.DeleteConversationFromTurn(mustLiveSession(q.t, q.s, q.thread), from); err != nil {
+		if _, _, _, err := q.s.DeleteConversationFromTurn(mustLiveSession(q.t, q.s, q.thread), from); err != nil {
 			return err
 		}
 		q.openTurn(from)

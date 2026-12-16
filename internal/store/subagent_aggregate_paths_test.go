@@ -713,11 +713,11 @@ func TestSubagentAggregateRollbackRecomputesSurvivors(t *testing.T) {
 	}
 	genBefore, _ := subagentStampStateForTest(t, s, thread, "L")
 
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), 4); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), 4); err != nil {
 		t.Fatalf("delete from turn: %v", err)
 	}
 	assertSubagentStampParity(t, s, thread, "cut from turn", true)
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, thread), "L-t3"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, thread), "L-t3"); err != nil {
 		t.Fatalf("delete from item: %v", err)
 	}
 	assertSubagentStampParity(t, s, thread, "cut from item", true)

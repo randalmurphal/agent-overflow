@@ -157,7 +157,7 @@ func TestSearchIndexTracksTheLogicalTimeline(t *testing.T) {
 	}
 
 	// Truncation preserves shared survivors; both arms describe the kept rows.
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t-index"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t-index"), 1); err != nil {
 		t.Fatalf("delete conversation from turn: %v", err)
 	}
 	after := searchIndexRows(t, s, "t-index")

@@ -282,7 +282,7 @@ func TestBlankLegacyTranscriptReachesEveryCopy(t *testing.T) {
 	writeTranscriptCase(t, s, "claude", 0, transcriptCase{id: "shown", tool: "Agent", background: true, kind: "tool_call_result", meta: loadedTranscriptMeta, data: "shown transcript"})
 	writeTranscriptCase(t, s, "claude", 1, transcriptCase{id: "held", tool: "Agent", background: true, kind: "tool_call_result", meta: loadedTranscriptMeta, data: "held transcript"})
 	mustPointerFork(t, s, "claude", "fork", ForkCut{})
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "claude"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "claude"), 1); err != nil {
 		t.Fatal(err)
 	}
 	holders := holderIDs(t, s)

@@ -169,14 +169,14 @@ func TestReusedHolderTakesOverASharedPayload(t *testing.T) {
 	}
 	mustPointerFork(t, s, "S", "F", ForkCut{})
 	view := timelineShape(t, s, "F")
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 2); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 2); err != nil {
 		t.Fatal(err)
 	}
 	requireShape(t, s, "F", view)
 	requireForkPayload(t, s, "F", "base chunk")
 	requireForkPayload(t, s, "S", "base chunk")
 	appendSourceTurn(t, s, "S", 2, "next")
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
 		t.Fatal(err)
 	}
 	requireShape(t, s, "F", view)

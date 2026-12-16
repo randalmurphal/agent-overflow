@@ -572,21 +572,6 @@ func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSetti
 	return lastRanTurnQ(tx, id)
 }
 
-// CheckThreadRanTurn refuses a thread that never ran a turn
-// (ErrInvalidThreadSession): no switch can close its session, since the
-// boundary turn would follow nothing. It is the check StartNextSession
-// makes, so staging a next session (SetThreadDraftNextSession's caller)
-// refuses what the switch would.
-func (s *Store) CheckThreadRanTurn(threadID string) (err error) {
-	tx, err := s.reader().Begin()
-	if err != nil {
-		return fmt.Errorf("store: begin the turn check of %s: %w", threadID, err)
-	}
-	defer rollbackTx(tx, "store: check the thread ran a turn", &err)
-	_, err = lastRanTurnQ(tx, threadID)
-	return err
-}
-
 // lastRanTurnQ returns threadID's last turn, and refuses a thread that
 // never ran one.
 func lastRanTurnQ(q sqlQueryer, threadID string) (int, error) {

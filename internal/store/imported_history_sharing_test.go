@@ -14,7 +14,7 @@ import (
 func TestImportedHistoryDeletedItemCannotBeMutated(t *testing.T) {
 	s := newTestStore(t)
 	importedHistoryFixture(t, s, "source", 20)
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "source"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "source"), 1); err != nil {
 		t.Fatal(err)
 	}
 	// The retained prefix keeps this chunk attached. Deleted rows still exist
@@ -174,7 +174,7 @@ func TestImportedHistoryCutsKeepSharedPrefix(t *testing.T) {
 			}
 			want := 70
 			if message {
-				kept, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "fork"), "item-075")
+				kept, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "fork"), "item-075")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -184,7 +184,7 @@ func TestImportedHistoryCutsKeepSharedPrefix(t *testing.T) {
 				}
 				want = 75
 			} else {
-				if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "fork"), 7); err != nil {
+				if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "fork"), 7); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -318,7 +318,7 @@ func TestImportedDescendantsKeepWireDecorationAndAncestorRevisions(t *testing.T)
 	if !found {
 		t.Fatalf("held imported child lost parent refresh: %+v", behind)
 	}
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "source"), "item-002"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "source"), "item-002"); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.ListWireItems("source", []string{launch.ID})
@@ -354,7 +354,7 @@ func TestHolderSplitOfImportedChildrenStampsTheirParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "source"), "item-002"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "source"), "item-002"); err != nil {
 		t.Fatal(err)
 	}
 	if held := holderIDs(t, s); len(held) != 1 {
@@ -389,7 +389,7 @@ func TestImportedHistoryCutCollectsPrivatePayloadOverrides(t *testing.T) {
 	if data, err := s.GetPayloadData("fork", "item-011"); err != nil || string(data) != "private override" {
 		t.Fatalf("fork ignored private payload override: %q %v", data, err)
 	}
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "source"), "item-011"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "source"), "item-011"); err != nil {
 		t.Fatal(err)
 	}
 	var count int

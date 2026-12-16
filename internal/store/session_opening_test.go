@@ -87,27 +87,27 @@ func TestACutAtOrBeforeTheOpeningTurnForgetsIt(t *testing.T) {
 		want int
 	}{
 		{"from the turn after it", func(s *Store, live LiveSession) error {
-			_, _, err := s.DeleteConversationFromTurn(live, 9)
+			_, _, _, err := s.DeleteConversationFromTurn(live, 9)
 			return err
 		}, 8},
 		{"from its turn", func(s *Store, live LiveSession) error {
-			_, _, err := s.DeleteConversationFromTurn(live, 8)
+			_, _, _, err := s.DeleteConversationFromTurn(live, 8)
 			return err
 		}, -1},
 		{"from the turn before it", func(s *Store, live LiveSession) error {
-			_, _, err := s.DeleteConversationFromTurn(live, 7)
+			_, _, _, err := s.DeleteConversationFromTurn(live, 7)
 			return err
 		}, -1},
 		{"from a row of the turn after it", func(s *Store, live LiveSession) error {
-			_, _, err := s.DeleteConversationFromItem(live, "T-9-0")
+			_, _, _, err := s.DeleteConversationFromItem(live, "T-9-0")
 			return err
 		}, 8},
 		{"from a row of its turn", func(s *Store, live LiveSession) error {
-			_, _, err := s.DeleteConversationFromItem(live, "T-8-1")
+			_, _, _, err := s.DeleteConversationFromItem(live, "T-8-1")
 			return err
 		}, -1},
 		{"from a row of the turn before it", func(s *Store, live LiveSession) error {
-			_, _, err := s.DeleteConversationFromItem(live, "T-7-0")
+			_, _, _, err := s.DeleteConversationFromItem(live, "T-7-0")
 			return err
 		}, -1},
 	} {

@@ -36,6 +36,7 @@ func mustDraft(t *testing.T, s *Store, threadID string) ThreadDraft {
 func TestADraftStagesItsNextSessionApartFromItsText(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
+	appendTurns(t, s, "T", 0, 1)
 
 	if write := mustStageNextSession(t, s, "T", sessionswitch.Choice{}); write.Changed {
 		t.Fatal("a clear of a draft that staged nothing reported a change")
@@ -86,6 +87,7 @@ func TestADraftStagesItsNextSessionApartFromItsText(t *testing.T) {
 func TestTwoReadsOfAStagedDraftAreEqual(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
+	appendTurns(t, s, "T", 0, 1)
 	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +103,7 @@ func TestTwoReadsOfAStagedDraftAreEqual(t *testing.T) {
 func TestAConsumingDeleteComparesTheStagedSession(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
+	appendTurns(t, s, "T", 0, 1)
 	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}

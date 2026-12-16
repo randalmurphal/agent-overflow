@@ -104,7 +104,7 @@ func TestSourceRevertCostsTheRowsItMoves(t *testing.T) {
 		t.Helper()
 		s := readersFixture(t, prefix+moved, readers)
 		cost := measureWrite(t, s, func() error {
-			_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), prefix/10)
+			_, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), prefix/10)
 			return err
 		})
 		var held int
@@ -169,7 +169,7 @@ func BenchmarkSourceRevertWithReaders(b *testing.B) {
 				b.StopTimer()
 				s := readersFixture(b, rows, readers)
 				b.StartTimer()
-				if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(b, s, "S"), 0); err != nil {
+				if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(b, s, "S"), 0); err != nil {
 					b.Fatal(err)
 				}
 			}

@@ -167,7 +167,7 @@ func TestPointerForkViewChangesRecomputeCopiedStamps(t *testing.T) {
 			}
 		}},
 		{"revert of inherited rows", 2, func(t *testing.T, s *Store) {
-			if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2); err != nil {
+			if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -257,7 +257,7 @@ func TestPointerForkTurnErrorsReadTheLineage(t *testing.T) {
 			}
 		}, false},
 		{"revert of the inherited error", func(t *testing.T, s *Store) {
-			if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "err"); err != nil {
+			if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "err"); err != nil {
 				t.Fatal(err)
 			}
 		}, false},
@@ -322,7 +322,7 @@ func TestPointerForkTurnErrorTriggersKeepInheritedErrors(t *testing.T) {
 			if got := forkTurnErrorAt(t, s, "F"); got.Valid {
 				t.Fatalf("fixture: a new turn left the pair at %v", got)
 			}
-			if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2); err != nil {
+			if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 2); err != nil {
 				t.Fatal(err)
 			}
 		}},

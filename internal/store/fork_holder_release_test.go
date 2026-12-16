@@ -12,18 +12,18 @@ func TestForkRevertBelowAHolder(t *testing.T) {
 	s := newTestStore(t)
 	seedLinearSource(t, s, "S", 3)
 	mustPointerFork(t, s, "S", "F", ForkCut{})
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
 		t.Fatal(err)
 	}
 	h := holderOf(t, s, "F")
 	source := timelineShape(t, s, "S")
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "a2"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "a2"); err != nil {
 		t.Fatal(err)
 	}
 	requireIDs(t, "F rows", itemIDs(forkRows(t, s, "F")), []string{"u0", "a0", "u1", "a1", "u2"})
 	released := 0
 	s.OnHoldersReleased(func() { released++ })
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 1); err != nil {
 		t.Fatal(err)
 	}
 	requireIDs(t, "F rows", itemIDs(forkRows(t, s, "F")), []string{"u0", "a0"})

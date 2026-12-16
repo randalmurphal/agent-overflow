@@ -171,7 +171,7 @@ func TestLateSettleOfATurnReadPastANearerCut(t *testing.T) {
 	mustPointerFork(t, s, "S", "F", ForkCut{})
 	mustPointerFork(t, s, "F", "G", ForkCut{})
 	views := readerViews(t, s, "G")
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "a1"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "F"), "a1"); err != nil {
 		t.Fatal(err)
 	}
 	requireViews(t, s, views, "after F's revert")

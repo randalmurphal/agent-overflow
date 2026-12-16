@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -21,8 +22,8 @@ import (
 // or clears it when choice is the zero Choice, and announces the draft write. It
 // refuses a kind it does not know, a session the thread could not switch
 // to (admitSessionSwitch), and a thread that never ran a turn, which no
-// switch can close (store.CheckThreadRanTurn); the send that runs the
-// switch checks the rest.
+// switch can close (store.SetThreadDraftNextSession refuses it in its
+// write); the send that runs the switch checks the rest.
 func (a *App) stageNextSession(ctx context.Context, threadID string, choice sessionswitch.Choice) error {
 	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
@@ -44,12 +45,12 @@ func (a *App) stageNextSession(ctx context.Context, threadID string, choice sess
 		if err := a.admitSessionSwitch(thread, settings); err != nil {
 			return err
 		}
-		if err := a.store.CheckThreadRanTurn(threadID); err != nil {
-			return fmt.Errorf("%w: %w", errSwitchRefused, err)
-		}
 	}
 	now := time.Now().UnixMilli()
 	write, err := a.store.SetThreadDraftNextSession(threadID, choice, now)
+	if errors.Is(err, store.ErrInvalidThreadSession) {
+		return fmt.Errorf("%w: %w", errSwitchRefused, err)
+	}
 	if err != nil {
 		return err
 	}

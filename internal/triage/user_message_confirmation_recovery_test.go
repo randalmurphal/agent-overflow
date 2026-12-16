@@ -100,7 +100,7 @@ func TestOccupiedDeferredConfirmationKeepsFirstEchoPlacementOnRecovery(t *testin
 			if prompt.CreatedAt != firstEcho.UnixMilli() || prompt.TurnIndex != 1 {
 				t.Fatalf("lost first-echo timestamp/turn: %+v", prompt)
 			}
-			if _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), row.ID); err != nil {
+			if _, _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), row.ID); err != nil {
 				t.Fatal(err)
 			}
 			if _, found, _ := st.GetThreadItem("t1", "prefix"); !found {

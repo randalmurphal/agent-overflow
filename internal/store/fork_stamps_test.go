@@ -209,7 +209,7 @@ func TestForkStampsIgnoreEverySourceWrite(t *testing.T) {
 			}
 		}},
 		{"a source revert of rows the forks show", func() {
-			if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
+			if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1); err != nil {
 				t.Fatal(err)
 			}
 		}},
