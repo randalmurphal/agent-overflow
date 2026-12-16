@@ -306,3 +306,33 @@ func TestUsageBackoffLedgerHonorsProviderRetryAfterInterface(t *testing.T) {
 		t.Fatalf("Remaining(agy, headerless 429) = %v, want %v", got, initialProbeBackoff)
 	}
 }
+
+// Forget drops an account's hold and its strikes, on disk too, and leaves
+// every other account's.
+func TestUsageBackoffLedgerForgetDropsTheAccount(t *testing.T) {
+	now := time.Date(2026, 8, 16, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "usage-backoff.json")
+	ledger := newBackoffLedgerForTest(&now)
+	ledger.Load(path)
+	claudeName := string(provider.Claude)
+	ledger.Note(claudeName, "gone", &claude.RateLimitedError{})
+	ledger.Note(claudeName, "kept", &claude.RateLimitedError{RetryAfter: time.Hour})
+
+	ledger.Forget(claudeName, "gone")
+	if got := ledger.Remaining(claudeName, "gone"); got != 0 {
+		t.Fatalf("Remaining(gone) = %v, want 0", got)
+	}
+	restarted := newBackoffLedgerForTest(&now)
+	restarted.Load(path)
+	if got := restarted.Remaining(claudeName, "gone"); got != 0 {
+		t.Fatalf("Remaining(gone) after a restart = %v, want 0", got)
+	}
+	if got := restarted.Remaining(claudeName, "kept"); got != time.Hour {
+		t.Fatalf("Remaining(kept) after a restart = %v, want 1h", got)
+	}
+	// The strike went with the hold: the next headerless 429 starts over.
+	restarted.Note(claudeName, "gone", &claude.RateLimitedError{})
+	if got := restarted.Remaining(claudeName, "gone"); got != initialProbeBackoff {
+		t.Fatalf("hold after Forget = %v, want the first step %v", got, initialProbeBackoff)
+	}
+}
