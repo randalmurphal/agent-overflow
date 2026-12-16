@@ -51,11 +51,7 @@ export function measureDensity<T extends string>(el: HTMLElement, rungs: readonl
     // fitting while its last control sat on the padding (Send 9px off its
     // column at a 360px phone width). Measure the children's end against
     // the content box as well.
-    let childrenEnd = boxLeft;
-    for (const child of el.children) {
-      childrenEnd = Math.max(childrenEnd, child.getBoundingClientRect().right);
-    }
-    return childrenEnd <= contentEnd + OVERFLOW_EPSILON_PX;
+    return boxesEnd(el.children, boxLeft) <= contentEnd + OVERFLOW_EPSILON_PX;
   };
 
   // Fast path: when the element is already at the roomiest rung and fits,
@@ -80,6 +76,23 @@ export function measureDensity<T extends string>(el: HTMLElement, rungs: readonl
     else el.dataset.density = previous;
   }
   return result;
+}
+
+// The furthest right edge of the boxes that `elements` lay out in their
+// row, starting from `end`. An element with no box (`display: none`,
+// `hidden`) occupies no space; getBoundingClientRect reports it at the
+// window's origin, which lies past every edge of a row scrolled wholly left
+// of the window. A `display: contents` element has no box either, but its
+// children are laid out in the row, so they are measured in its place.
+function boxesEnd(elements: HTMLCollection, end: number): number {
+  for (const element of elements) {
+    if (element.getClientRects().length > 0) {
+      end = Math.max(end, element.getBoundingClientRect().right);
+    } else if (getComputedStyle(element).display === 'contents') {
+      end = boxesEnd(element.children, end);
+    }
+  }
+  return end;
 }
 
 /**
