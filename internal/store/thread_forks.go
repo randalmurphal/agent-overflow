@@ -87,6 +87,10 @@ type ForkCut struct {
 	// interrupt-promoted anchor its turn's content successors (the rule
 	// DeleteConversationFromItem applies to a revert).
 	BeforeItemID string
+	// FreshSession marks a fork whose provider session starts fresh: it
+	// has not taken the opening of its live session's switch, whatever its
+	// source recorded, so its first message carries the block.
+	FreshSession bool
 }
 
 // forkCut is a resolved cut: the first position the fork does not inherit,
@@ -194,7 +198,7 @@ func (s *Store) linkPointerForkTx(tx *sql.Tx, forkID, forkProvider string, sourc
 	if err != nil {
 		return err
 	}
-	if err := copyForkSessionsTx(tx, forkID, source, plan); err != nil || plan.empty {
+	if err := copyForkSessionsTx(tx, forkID, source, plan, cut.FreshSession); err != nil || plan.empty {
 		return err
 	}
 	if depth >= forkLineageMaxDepth {

@@ -737,7 +737,7 @@ func insertClosedSessionTx(tx *sql.Tx, c storedSession, figure ProviderThreadCos
 // them. A fork cut there starts its live session with no ref. A fork
 // that keeps nothing keeps no closed turn, so a source with closed
 // sessions refuses it.
-func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkCut) error {
+func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkCut, freshSession bool) error {
 	live, err := liveSessionQ(tx, source.threadID)
 	if err != nil {
 		return err
@@ -781,6 +781,11 @@ func copyForkSessionsTx(tx *sql.Tx, forkID string, source LiveSession, cut forkC
 		if !past {
 			keptWhole++
 		}
+	}
+	// A fork whose provider session starts fresh keeps no opening of the
+	// live session's switch; an earlier session's is before its first turn.
+	if freshSession {
+		keptWhole = min(keptWhole, live.firstTurn)
 	}
 	// The copies keep no provider figure: a fork copies none of its
 	// source's usage rows, so the spend of these sessions is the source's.
