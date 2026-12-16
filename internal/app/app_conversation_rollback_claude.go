@@ -21,43 +21,47 @@ import (
 // can still commit a lazy fork's own session ref, so the resume state is
 // re-read here: the cut must act on the session the next start resumes,
 // which is still the session the caller read.
-func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, live store.LiveSession, home provider.Home, anchor store.MessageAnchor, userItem store.Item) error {
-	live, err := a.rereadLiveSession(live)
+//
+// startFresh reports a cut that keeps no message of the session: the
+// caller clears the session reference in the truncation's transaction
+// (store.DeleteConversationFromItemStartingFresh), so a revert interrupted
+// before that commit still finds the session on its retry.
+func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, live store.LiveSession, home provider.Home, anchor store.MessageAnchor, userItem store.Item) (startFresh bool, err error) {
+	live, err = a.rereadLiveSession(live)
 	if err != nil {
-		return fmt.Errorf("claude rollback: %w", err)
+		return false, fmt.Errorf("claude rollback: %w", err)
 	}
 	ownMessage, err := a.unstartedForkOwnsMessage(live, userItem)
 	if err != nil {
-		return fmt.Errorf("claude rollback: %w", err)
+		return false, fmt.Errorf("claude rollback: %w", err)
 	}
 	if ownMessage {
 		// The fork's pending resume state already ends before this message,
 		// so it is the rolled-back provider history as it stands.
-		return nil
+		return false, nil
 	}
 	midTurn, err := claudeMidTurnAnchor(userItem)
 	if err != nil {
-		return fmt.Errorf("claude rollback: %w", err)
+		return false, fmt.Errorf("claude rollback: %w", err)
 	}
 	// A rollback to the row that opens the live session's first turn keeps
-	// nothing: drop the session reference and let the next send start
-	// fresh. An anchor deeper in that turn (a flush message queued during
-	// the session's first turn) keeps the turn's prefix, so it needs the
-	// session slice like any later turn.
+	// nothing: the next send starts fresh. An anchor deeper in that turn (a
+	// flush message queued during the session's first turn) keeps the
+	// turn's prefix, so it needs the session slice like any later turn.
 	if anchor.TurnIndex == live.FirstTurn() && !midTurn {
-		return a.writeSessionRef(thread.ID, "")
+		return true, nil
 	}
 	sourceSessionRef := live.ResolvedSessionRef()
 	if sourceSessionRef == "" {
-		return fmt.Errorf("claude rollback: anchor for turn %d requires Claude session reference", anchor.TurnIndex)
+		return false, fmt.Errorf("claude rollback: anchor for turn %d requires Claude session reference", anchor.TurnIndex)
 	}
 	projectsDir, err := home.ClaudeProjectsDir()
 	if err != nil {
-		return fmt.Errorf("claude rollback: %w", err)
+		return false, fmt.Errorf("claude rollback: %w", err)
 	}
 	srcPath, err := sessionfork.LocateSessionFile(projectsDir, sourceSessionRef, thread.WorkspacePath)
 	if err != nil {
-		return fmt.Errorf("locate claude session: %w", err)
+		return false, fmt.Errorf("locate claude session: %w", err)
 	}
 	// Prefer UUID-keyed slicing when the anchor carries a wire id: it
 	// is immune to synthetic-entry ordinal drift (e.g.
@@ -71,8 +75,13 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, live store.Live
 	// so the fallback is correct as long as the wire shape stays in its
 	// documented set.
 	newID, newPath, err := a.writeRolledBackClaudeSession(srcPath, live, anchor, userItem, midTurn)
+	if errors.Is(err, sessionfork.ErrNothingKept) {
+		// The session holds nothing before the message, as when the
+		// session's first message sits past its first turn.
+		return true, nil
+	}
 	if err != nil {
-		return fmt.Errorf("write rolled-back session: %w", err)
+		return false, fmt.Errorf("write rolled-back session: %w", err)
 	}
 	// The slice keeps every uuid, so the surviving rows' stored provider
 	// ids already name entries in the new file; SessionRef is the only
@@ -80,9 +89,9 @@ func (a *App) rollbackClaudeThreadToMessage(thread store.Thread, live store.Live
 	// failed commit removes the slice so no file outlives the attempt.
 	if err := a.writeSessionRef(thread.ID, newID); err != nil {
 		a.removeAbandonedSessionSlice(newPath)
-		return fmt.Errorf("persist rolled-back claude state: %w", err)
+		return false, fmt.Errorf("persist rolled-back claude state: %w", err)
 	}
-	return nil
+	return false, nil
 }
 
 // removeAbandonedSessionSlice deletes a Claude slice file whose rollback

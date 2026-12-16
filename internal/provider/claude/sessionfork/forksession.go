@@ -13,6 +13,13 @@ import (
 // entries (no transcript types, or every entry is a sidechain).
 var ErrSessionEmpty = errors.New("sessionfork: source session has no messages to fork")
 
+// ErrNothingKept is returned when a cut before a message keeps no entry
+// of its session: the message has no parent and no top-level entry
+// precedes it in the file. A caller starts the next session fresh on it. It is distinct from
+// ErrMessageNotFound (the transcript has no such message) and
+// ErrSessionEmpty (the transcript has nothing to fork).
+var ErrNothingKept = errors.New("sessionfork: the cut keeps no entry of the session")
+
 // ErrMessageNotFound is returned when upToMessageUUID does not appear in
 // the source transcript.
 var ErrMessageNotFound = errors.New("sessionfork: upToMessageUUID not found in source")
@@ -82,10 +89,9 @@ func WriteForkFileFullTranscript(
 // silently falling back to the ordinal walk; a wrong-source revert is
 // worse than no revert.
 //
-// Returns `ErrSessionEmpty` when the message is the very first real
-// prompt in the transcript — mirrors `SliceUUIDForLastKeptTurn(-1)`
-// so `revertClaudeThreadToMessage` can route through its
-// "anchor.TurnIndex == 0" branch identically.
+// Returns `ErrNothingKept` when the message has no parent and no
+// top-level entry precedes it, so the cut keeps nothing: the caller starts
+// fresh (cutParentUUID).
 //
 // One anchored shape rewinds further than the message's parent: a
 // successful `/compact` command echo, whose effects (compact_boundary
@@ -106,9 +112,9 @@ func WriteForkFileForUserMessageUUID(
 		if err != nil {
 			return "", err
 		}
-		upToParentUUID, _ := anchored["parentUuid"].(string)
-		if upToParentUUID == "" {
-			return "", ErrSessionEmpty
+		upToParentUUID, err := cutParentUUID(transcript, anchored, upToUserMessageUUID)
+		if err != nil {
+			return "", err
 		}
 		return compactCommandSliceAnchor(transcript, anchored, upToParentUUID), nil
 	})
@@ -312,6 +318,37 @@ func entryForUserMessageUUIDInTranscript(transcript []map[string]any, messageUUI
 		return attachmentEntry, nil
 	}
 	return nil, fmt.Errorf("%w: user message uuid %q", ErrMessageNotFound, messageUUID)
+}
+
+// cutParentUUID is the entry a cut before anchored keeps through: its
+// parent. An anchor with no parent (absent, null or empty) keeps nothing
+// only when no top-level transcript entry precedes it in the file
+// (ErrNothingKept). A parentless anchor with entries before it, a sidechain
+// anchor, or a parent that is not a string is refused: the file does not
+// say where a cut there falls.
+func cutParentUUID(transcript []map[string]any, anchored map[string]any, messageUUID string) (string, error) {
+	if sidechain, _ := anchored["isSidechain"].(bool); sidechain {
+		return "", fmt.Errorf("sessionfork: user message %q is a sidechain entry, not a prompt of the session", messageUUID)
+	}
+	switch parent := anchored["parentUuid"].(type) {
+	case string:
+		if parent != "" {
+			return parent, nil
+		}
+	case nil:
+	default:
+		return "", fmt.Errorf("sessionfork: user message %q has a parentUuid that is not a string (%T)", messageUUID, parent)
+	}
+	anchorUUID, _ := anchored["uuid"].(string)
+	for _, entry := range transcript {
+		if id, _ := entry["uuid"].(string); id == anchorUUID {
+			return "", ErrNothingKept
+		}
+		if sidechain, _ := entry["isSidechain"].(bool); !sidechain {
+			return "", fmt.Errorf("sessionfork: user message %q has no parent, but entry %q precedes it in the session", messageUUID, entry["uuid"])
+		}
+	}
+	return "", fmt.Errorf("sessionfork: user message %q is not in the transcript it was read from", messageUUID)
 }
 
 // sliceUUIDInTranscript walks an already-parsed transcript and returns
