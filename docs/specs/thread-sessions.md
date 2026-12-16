@@ -91,17 +91,19 @@ What a send with nothing staged reads for this, beyond main:
 
 - A send or a queueing that consumes the draft with a snapshot reads the
   draft row once (one statement), to refuse a snapshot that leaves out a
-  session another screen staged before anything happens.
+  session another screen staged before anything happens. A composer send
+  that resolves to Queue reads it twice (two statements). Both reads are
+  needed: the send's read (`sendMessageLocked`) refuses before the nudge,
+  the switch and the runtime-mode write, and the queue's read
+  (`registerQueueItem`) is the one made under the thread mutation lock that
+  staging takes, so a session staged between the two is still refused.
 - A person's composer send that finds messages waiting while no turn runs
-  and none awaits its start reads the live session's first turn (one
-  statement); a thread that never switched reads nothing more. On a thread
-  that switched, it reads the next turn (three statements: the fork
-  lineage depth, the last turn index, and the live session's first turn)
-  and, for each turn of the live session up to the first whose message
-  took the opening, the turn (one statement) and, for a turn that ended
-  without an error or runs, or while a send is in flight, its user rows
-  (three statements, four on a pointer fork). A message that goes ahead
-  reuses these reads for its placement.
+  and none awaits its start reads the live session's start (one
+  statement); a thread that never switched, or whose opening is taken,
+  reads nothing more. Otherwise it reads the next turn (three statements:
+  the fork lineage depth, the last turn index, and the live session's
+  start), and a message that goes ahead reuses these reads for its
+  placement.
 
 ## Order
 
