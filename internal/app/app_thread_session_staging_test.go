@@ -219,6 +219,35 @@ func TestARepeatedQueueFrameAfterStagingIsAnsweredAsAccepted(t *testing.T) {
 	}
 }
 
+// A queued /review that Claude ran is answered as accepted when its frame
+// comes again after another screen switched the thread to Codex, where a
+// fresh /review needs an idle thread and is refused.
+func TestARepeatedQueuedReviewAfterASwitchToCodexIsAnsweredAsAccepted(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first on claude")
+	next, err := f.app.store.NextTurnIndex(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := pageSendOptions(uuid.NewString())
+	if _, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "/review", opts); err != nil {
+		t.Fatalf("queue /review on Claude: %v", err)
+	}
+	f.awaitTurnEnd(t, next)
+	f.switchTo(t, string(provider.Codex), "gpt-5.4")
+	again, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "/review", opts)
+	if err != nil {
+		t.Fatalf("the repeated frame = %v; want the accepted message", err)
+	}
+	if again.SendID != opts.SendID {
+		t.Fatalf("the repeated frame answered %+v, want the message the first frame queued", again)
+	}
+	if _, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "/review", pageSendOptions(uuid.NewString())); err == nil || !strings.Contains(err.Error(), "/review needs an idle thread") {
+		t.Fatalf("a fresh /review on Codex = %v; want it refused", err)
+	}
+}
+
 // A message that fails after the switch committed keeps the draft's text
 // with nothing staged, and every screen hears that the draft changed: the
 // thread is on its next session, and the next send opens it.
