@@ -536,6 +536,7 @@ func TestStagingANextSessionRefusesWhatNoSwitchRuns(t *testing.T) {
 		Role: "user", Status: "completed", Summary: "hi", CreatedAt: 1, UpdatedAt: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
+	insertCompletedTurnForAppTest(t, f.app, f.caller.ID, "ran-turn", 1, 2)
 	for _, choice := range []sessionswitch.Choice{
 		{Kind: "continue", Provider: string(provider.Codex), Model: "gpt-5.4"},
 		{Kind: sessionswitch.KindDifferent, Provider: string(provider.ClaudeTUI), Model: "claude-opus-4-7"},

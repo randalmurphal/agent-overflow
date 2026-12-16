@@ -183,6 +183,7 @@ func TestAFailedEditAndResendKeepsTheStagedSessionAndRecoversTheEdit(t *testing.
 	t.Parallel()
 	app, _ := newResendTestApp(t)
 	thread, workspace := seedResendThread(t, app, "t-resend-staged")
+	seedResendTurnRows(t, app, thread.ID)
 	if _, err := app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: thread.ID, Content: "half-typed follow-up", UpdatedAt: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
@@ -907,6 +908,7 @@ func editFirstPromptForTest(t *testing.T, choice sessionswitch.Choice, failStart
 	app, bus := newResendTestApp(t)
 	thread, _ := seedResendThread(t, app, "t-resend-first")
 	seedMessageAnchor(t, app.store, thread.ID, "user:0", 0, "u0", "")
+	seedResendTurnRows(t, app, thread.ID)
 	if _, err := app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: thread.ID, Content: "half-typed follow-up", UpdatedAt: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
@@ -980,4 +982,20 @@ func assertCutDraftFrame(t *testing.T, events []string) {
 		}
 	}
 	t.Fatalf("events = %v, want a draft frame naming no screen", events)
+}
+
+// seedResendTurnRows writes the turn rows the provider wrote when it ran
+// the two turns of a resend thread, which a draft needs to stage a next
+// session.
+func seedResendTurnRows(t *testing.T, app *App, threadID string) {
+	t.Helper()
+	for turn := range 2 {
+		id := fmt.Sprintf("%s:%d", threadID, turn)
+		if err := app.store.InsertTurn(store.Turn{TurnID: id, ThreadID: threadID, TurnIndex: turn, StartedAt: int64(turn + 1)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.store.UpdateTurnCompleted(id, int64(turn+2), "end_turn", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -21,6 +21,16 @@ func mustStageNextSession(t *testing.T, s *Store, threadID string, choice sessio
 	return write
 }
 
+// appendRanTurns adds the rows of each turn in [from, to) and the turn row
+// a provider writes when it starts the turn.
+func appendRanTurns(t *testing.T, s *Store, threadID string, from, to int) {
+	t.Helper()
+	appendTurns(t, s, threadID, from, to)
+	for turn := from; turn < to; turn++ {
+		insertTurnAt(t, s, threadID, fmt.Sprintf("%s-turn-%d", threadID, turn), turn, 1, 2)
+	}
+}
+
 func mustDraft(t *testing.T, s *Store, threadID string) ThreadDraft {
 	t.Helper()
 	draft, _, err := s.GetThreadDraft(threadID)
@@ -37,7 +47,7 @@ func mustDraft(t *testing.T, s *Store, threadID string) ThreadDraft {
 func TestADraftStagesItsNextSessionApartFromItsText(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
-	appendTurns(t, s, "T", 0, 1)
+	appendRanTurns(t, s, "T", 0, 1)
 
 	if write := mustStageNextSession(t, s, "T", sessionswitch.Choice{}); write.Changed {
 		t.Fatal("a clear of a draft that staged nothing reported a change")
@@ -88,7 +98,7 @@ func TestADraftStagesItsNextSessionApartFromItsText(t *testing.T) {
 func TestTwoReadsOfAStagedDraftAreEqual(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
-	appendTurns(t, s, "T", 0, 1)
+	appendRanTurns(t, s, "T", 0, 1)
 	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +114,7 @@ func TestTwoReadsOfAStagedDraftAreEqual(t *testing.T) {
 func TestAConsumingDeleteComparesTheStagedSession(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
-	appendTurns(t, s, "T", 0, 1)
+	appendRanTurns(t, s, "T", 0, 1)
 	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +142,7 @@ func TestAConsumingDeleteComparesTheStagedSession(t *testing.T) {
 func TestASwitchTakesTheSessionItsDraftStaged(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "T")
-	appendTurns(t, s, "T", 0, 1)
+	appendRanTurns(t, s, "T", 0, 1)
 	if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
