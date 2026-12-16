@@ -33,6 +33,10 @@ type steeredThread struct {
 	// once every write the app made to the provider before the call has
 	// reached it.
 	sentAgain func(t *testing.T) int
+	// interrupts counts the interrupts the provider was sent, read after
+	// sentAgain; nil for a fake that never reports the cut turn's end,
+	// after which a second interrupt is the rest's to send.
+	interrupts func(t *testing.T) int
 }
 
 // steerProviders are the providers whose interrupt drops a steered message
@@ -71,8 +75,9 @@ func steerIntoRunningCodexTurn(t *testing.T, a *App) steeredThread {
 	})
 	waitForSteerFrames(t, capture, 1)
 	requireUnconfirmedSteer(t, a, thread.ID)
-	// A turn/start is answered before Send returns, so the frame file
-	// already holds every one the app wrote.
+	// Every request is answered before the call that wrote it returns, so
+	// the frame file already holds every one the app wrote. The fake never
+	// reports a turn's end, so the turn an interrupt cut stays open.
 	return steeredThread{Thread: thread, sentAgain: func(t *testing.T) int {
 		count := 0
 		for _, text := range codexTurnStartTexts(t, capture) {
@@ -137,16 +142,21 @@ func steerIntoRunningAgyTurn(t *testing.T, a *App) steeredThread {
 	if _, err := a.sendMessageWithOptions(ctx, thread.ID, steerText, sendMessageOptions{SendID: uuid.NewString(), Admission: admitQueueing}); err != nil {
 		t.Fatal(err)
 	}
-	prompts := func() int {
+	lines := func(match ...string) int {
 		raw, _ := os.ReadFile(wireLog)
 		count := 0
 		for line := range strings.SplitSeq(string(raw), "\n") {
-			if strings.Contains(line, `"method":"session/prompt"`) && strings.Contains(line, steerText) {
+			all := true
+			for _, m := range match {
+				all = all && strings.Contains(line, m)
+			}
+			if all {
 				count++
 			}
 		}
 		return count
 	}
+	prompts := func() int { return lines(`"method":"session/prompt"`, steerText) }
 	waitfor.Until(t, "the steer to reach agy", func() bool { return prompts() == 1 })
 	requireUnconfirmedSteer(t, a, thread.ID)
 	// A write reaches the fake agy after the call that made it returns, so
@@ -160,7 +170,7 @@ func steerIntoRunningAgyTurn(t *testing.T, a *App) steeredThread {
 			return strings.Contains(string(raw), probe)
 		})
 		return prompts() - 1
-	}}
+	}, interrupts: func(*testing.T) int { return lines(`"method":"session/cancel"`) }}
 }
 
 // writeAgyProbe writes a request naming probe on the agy process that served
@@ -195,6 +205,14 @@ func assertEndedWithoutResend(t *testing.T, a *App, thread steeredThread) {
 	}
 	if again := thread.sentAgain(t); again != 0 {
 		t.Fatalf("a stop that ends the session sent the steer again as a new turn %d times", again)
+	}
+	if thread.interrupts != nil {
+		if n := thread.interrupts(t); n != 1 {
+			t.Errorf("a stop that ends the session interrupted the provider %d times, want once", n)
+		}
+	}
+	if labels := stopRowLabels(t, a, thread.ID); len(labels) != 1 {
+		t.Errorf("stop rows = %q, want the one stop", labels)
 	}
 	if a.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Error("the steer's pending send outlived the session")
@@ -293,6 +311,36 @@ func TestAWorkerStopDoesNotResendAnUnconfirmedSteer(t *testing.T) {
 				stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, token)
 				if err != nil || stop.Outcome != threadAgentStopped || len(stop.Failures) != 0 {
 					t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+				}
+
+				assertEndedWithoutResend(t, f.app, worker)
+				if draftHolds(t, f.app, worker.ID) {
+					t.Error("the dropped steer went to the composer")
+				}
+			})
+		}
+	}
+}
+
+// An agent's thread_cancel by thread id of a thread it spawned brings that
+// thread to rest, ending its session as a Stop in the Agents tray does: the
+// unconfirmed steer is not sent again, and goes with the dropped queue.
+func TestAThreadCancelOfASpawnedThreadDoesNotResendAnUnconfirmedSteer(t *testing.T) {
+	t.Parallel()
+	for _, p := range steerProviders {
+		for _, ownsTurn := range []bool{false, true} {
+			name := p.name + "/spawn accepted"
+			if ownsTurn {
+				name = p.name + "/spawn owns the running turn"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f := newRequestFixture(t)
+				worker := p.steer(t, f.app)
+				seedSpawn(t, f, worker.ID, ownsTurn)
+
+				if _, err := f.adapter().Cancel(t.Context(), f.callerIdentity(), threadtools.CancelCall{ThreadID: worker.ID}); err != nil {
+					t.Fatalf("Cancel by thread id: %v", err)
 				}
 
 				assertEndedWithoutResend(t, f.app, worker)

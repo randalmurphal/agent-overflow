@@ -1534,9 +1534,14 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 	}
 	// A stop that ends the whole session (a Stop of a worker, turning
 	// assistants off) tears it down next, so a resend would start a turn
-	// whose work is thrown away. The sends stay pending, and the teardown
-	// settles them with the rest of the queue.
+	// whose work is thrown away. The sends stay pending, held for the
+	// teardown, which settles them with the rest of the queue.
 	if endsSession {
+		ids := make([]string, len(persisted))
+		for i, p := range persisted {
+			ids[i] = p.UserItemID
+		}
+		a.triageRouter().HoldSendsForSessionEnd(threadID, ids)
 		return
 	}
 

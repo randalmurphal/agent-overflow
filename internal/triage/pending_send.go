@@ -226,6 +226,13 @@ type pendingSend struct {
 	// OpensSession is PendingSendExpectation.OpensSession.
 	OpensSession int
 
+	// HeldForSessionEnd marks a steered send an interrupt cut and did not
+	// send again because the stop that made it ends the session next
+	// (HoldSendsForSessionEnd). The session's teardown settles it; until
+	// then it opens no turn, so nothing reads it as a send the provider is
+	// about to start.
+	HeldForSessionEnd bool
+
 	Confirmation *userMessageConfirmation
 }
 
@@ -736,7 +743,7 @@ func (r *Router) turnOpeningPendingSend(threadID string) (pendingSend, bool) {
 // write) or whose index a turn start already used has no turn left to
 // open.
 func (p pendingSend) canOpenTurn() bool {
-	return p.Shape != sendShapeSteer && !p.OpenedTurn && !p.EchoConsumed
+	return p.Shape != sendShapeSteer && !p.OpenedTurn && !p.EchoConsumed && !p.HeldForSessionEnd
 }
 
 // consumePendingSendByProviderID pops the entry registered under the wire id
@@ -1023,10 +1030,7 @@ func (r *Router) RetireFailedPendingSendByProviderItemID(threadID, providerItemI
 // non-steered sends (including TurnInput flush rows and post-interrupt resends)
 // after an ACP session/cancel settles before any provider update arrived.
 // Steered flush sends (DeferredItem != nil && !TurnInput) are left for
-// EagerPersistDeferredFlushSends + resend. So is a steered send an earlier
-// interrupt eager-persisted and did not resend (WasDeferred && !TurnInput):
-// that interrupt's stop ends the session, and its teardown settles the send
-// and its row. Fenced by tok.threadEpoch.
+// EagerPersistDeferredFlushSends + resend. Fenced by tok.threadEpoch.
 func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampToken) {
 	if threadID == "" {
 		return
@@ -1049,7 +1053,7 @@ func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampTok
 		// EagerPersistDeferredFlushSends will persist them into the timeline
 		// and eagerPersistFlushSendsOnInterrupt clears TurnInput entries while
 		// codexResendAfterInterrupt clears and re-sends steered entries.
-		if entry.Shape == sendShapeFlush && (entry.DeferredItem != nil || (entry.WasDeferred && !entry.TurnInput)) {
+		if entry.Shape == sendShapeFlush && entry.DeferredItem != nil {
 			filtered = append(filtered, entry)
 			continue
 		}
@@ -1755,6 +1759,23 @@ func (r *Router) markPendingSendsAnchoredAtInterrupt(threadID string, ids map[st
 // paths mark themselves.
 func (r *Router) MarkPendingSendAnchoredAtInterrupt(threadID, aoItemID string) {
 	r.markPendingSendsAnchoredAtInterrupt(threadID, map[string]struct{}{aoItemID: {}})
+}
+
+// HoldSendsForSessionEnd marks the sends aoItemIDs names as held for the
+// session's teardown (pendingSend.HeldForSessionEnd): an interrupt cut them,
+// and its stop ends the session instead of sending them again.
+func (r *Router) HoldSendsForSessionEnd(threadID string, aoItemIDs []string) {
+	if threadID == "" || len(aoItemIDs) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pending := r.pendingSendsLocked(threadID)
+	for i := range pending {
+		if slices.Contains(aoItemIDs, pending[i].AOItemID) {
+			pending[i].HeldForSessionEnd = true
+		}
+	}
 }
 
 // ClearPendingSendsByItemIDs removes pending send entries whose

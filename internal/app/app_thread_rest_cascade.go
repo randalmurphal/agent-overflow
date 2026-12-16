@@ -125,21 +125,20 @@ func (a *App) stopAgentRequestBy(ctx context.Context, row store.ThreadRequest, v
 		}
 		return result
 	}
-	// A spawn whose thread this Stop brings to rest below ends its session
-	// there, so the turn the request's cancel cuts is the session's end.
-	cancel := by
-	if spawned && !visited[current.TargetThreadID] {
-		cancel = by.endingSession()
-	}
-	if !settled {
-		effect, err := a.stopThreadRequestWorkBy(ctx, current.Token, by.answer, func(store.ThreadRequestReceipt) turnStop { return cancel.turn })
+	// A spawn whose thread this Stop brings to rest below is cancelled by
+	// the rest, with every other request on the thread, before it ends the
+	// session (stopRequestsOnRestingThread): only the rest decides whether
+	// the session ends, so only the rest cuts the spawn's turn.
+	rests := spawned && !visited[current.TargetThreadID]
+	if !settled && !rests {
+		effect, err := a.stopThreadRequestWorkBy(ctx, current.Token, by.answer, func(store.ThreadRequestReceipt) turnStop { return by.turn })
 		if err != nil {
 			result.Outcome = threadAgentFailed
 			result.Failures = append(result.Failures, "cancel the request: "+err.Error())
 		}
 		result.Interrupted = effect == threadtools.EffectInterrupted
 	}
-	if !spawned || visited[current.TargetThreadID] {
+	if !rests {
 		return result
 	}
 	visited[current.TargetThreadID] = true
