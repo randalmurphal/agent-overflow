@@ -116,10 +116,26 @@ func MockClaudeStreamedText(msgID, text string) []string {
 // wait for any answer to it.
 func WriteMockClaudeScript(t *testing.T, dir string, responses [][]string) string {
 	t.Helper()
+	return writeMockClaudeScript(t, dir, responses, false)
+}
+
+// WriteMockLoginClaudeScript is WriteMockClaudeScript for a session in a
+// dedicated home, which sends initialize first: it answers initialize
+// out-of-band with the account mockClaudeAccountShell derives.
+func WriteMockLoginClaudeScript(t *testing.T, dir string, responses [][]string) string {
+	t.Helper()
+	return writeMockClaudeScript(t, dir, responses, true)
+}
+
+func writeMockClaudeScript(t *testing.T, dir string, responses [][]string, answerLogin bool) string {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("#!/bin/bash\n")
 	b.WriteString("idx=0\n")
 	b.WriteString("pending=''\n")
+	if answerLogin {
+		b.WriteString(mockClaudeAccountShell)
+	}
 	// emit prints one wire line and remembers a can_use_tool request id
 	// until the app answers it, so an interrupt can abandon it.
 	b.WriteString("emit() {\n")
@@ -144,6 +160,13 @@ func WriteMockClaudeScript(t *testing.T, dir string, responses [][]string) strin
 	b.WriteString("      fi\n")
 	b.WriteString("      continue\n")
 	b.WriteString("      ;;\n")
+	if answerLogin {
+		b.WriteString("    *'\"subtype\":\"initialize\"'*)\n")
+		b.WriteString("      reqid=$(printf '%s' \"$line\" | sed -n 's/.*\"request_id\":\"\\([^\"]*\\)\".*/\\1/p')\n")
+		b.WriteString("      printf '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"%s\",\"response\":{\"account\":%s}}}\\n' \"$reqid\" \"$(mock_account)\"\n")
+		b.WriteString("      continue\n")
+		b.WriteString("      ;;\n")
+	}
 	b.WriteString("    *'\"type\":\"control_response\"'*)\n")
 	b.WriteString("      pending=''\n")
 	b.WriteString("      ;;\n")
@@ -176,6 +199,38 @@ func WriteMockClaudeScript(t *testing.T, dir string, responses [][]string) strin
 
 	return writeMockShellScript(t, dir, "mock-claude-script.sh", b.String())
 }
+
+// mockClaudeAccountShell defines mock_account, which prints the account a
+// Claude CLI reports in its initialize answer for the login it resolved. It
+// applies the env the CLI reads before it answers: the process environment,
+// the project's .claude/settings.json and the --settings argument, where a
+// name anywhere in the text counts as set. It models only what tests use;
+// the two token answers are the CLI's own (claude-wire.md §`initialize`
+// account):
+//
+//   - CLAUDE_CODE_USE_BEDROCK: another provider, nothing else reported.
+//   - ANTHROPIC_AUTH_TOKEN: a first-party login on that token.
+//   - ANTHROPIC_API_KEY: that key, with no login token.
+//   - otherwise the subscription login, with the email its config's
+//     oauthAccount record names when it has one.
+const mockClaudeAccountShell = `settings_text="$*"
+if [ -f .claude/settings.json ]; then settings_text="$settings_text $(cat .claude/settings.json)"; fi
+mock_uses() {
+  [ -n "$(printenv "$1")" ] && return 0
+  case "$settings_text" in *"\"$1\""*) return 0 ;; esac
+  return 1
+}
+mock_account() {
+  if mock_uses CLAUDE_CODE_USE_BEDROCK; then printf '{"apiProvider":"bedrock"}'; return; fi
+  if mock_uses ANTHROPIC_AUTH_TOKEN; then printf '{"tokenSource":"ANTHROPIC_AUTH_TOKEN","apiProvider":"firstParty"}'; return; fi
+  if mock_uses ANTHROPIC_API_KEY; then printf '{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}'; return; fi
+  config="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+  email=$(sed -n 's/.*"emailAddress": *"\([^"]*\)".*/\1/p' "$config" 2>/dev/null | head -n 1)
+  key=''
+  if [ -n "$email" ]; then key=",\"email\":\"$email\""; fi
+  printf '{"apiProvider":"firstParty","subscriptionType":"Claude Max"%s}' "$key"
+}
+`
 
 const mockWaitForFilePrefix = "\x00wait-for-file:"
 

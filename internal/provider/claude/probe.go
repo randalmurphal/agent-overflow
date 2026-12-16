@@ -143,8 +143,28 @@ const probeInitRequestID = "ao-probe-init"
 // CLI returns success but the account object is empty (older CLI
 // versions or unauthenticated environments).
 func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, error) {
-	if err := provider.ValidateProbeWorkDir("claude", cfg.WorkDir); err != nil {
+	response, err := probeInitialize(ctx, cfg)
+	if err != nil {
 		return provider.AccountInfo{}, err
+	}
+	return response.Account, nil
+}
+
+// ProbeDedicatedLogin is ProbeAccount for a dedicated account's sign-in: it
+// fails unless the login passes CheckDedicatedLogin, without an email, read
+// from the same answer a session's check reads.
+func ProbeDedicatedLogin(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, error) {
+	response, err := probeInitialize(ctx, cfg)
+	if err != nil {
+		return provider.AccountInfo{}, err
+	}
+	return checkInitAnswer(response.Payload, "", "")
+}
+
+// probeInitialize runs the probe and returns its initialize answer.
+func probeInitialize(ctx context.Context, cfg ProbeConfig) (initResponse, error) {
+	if err := provider.ValidateProbeWorkDir("claude", cfg.WorkDir); err != nil {
+		return initResponse{}, err
 	}
 	binary := cfg.Binary
 	if binary == "" {
@@ -178,7 +198,7 @@ func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, e
 
 	line, err := probeCommandLine(cfg)
 	if err != nil {
-		return provider.AccountInfo{}, err
+		return initResponse{}, err
 	}
 	proc, err := provider.Spawn(spawnCtx, provider.Bounded(cfg.Reaper), provider.SpawnConfig{
 		Binary: binary,
@@ -191,7 +211,7 @@ func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, e
 		GracefulCancel: true,
 	})
 	if err != nil {
-		return provider.AccountInfo{}, fmt.Errorf("claude: probe spawn: %w", err)
+		return initResponse{}, fmt.Errorf("claude: probe spawn: %w", err)
 	}
 	// readers joins the ReadLine goroutine inside readControlInitResponse.
 	// Registered BEFORE proc.Close so LIFO defer order closes the
@@ -216,15 +236,15 @@ func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, e
 	}
 	reqLine, err := json.Marshal(req)
 	if err != nil {
-		return provider.AccountInfo{}, fmt.Errorf("claude: probe marshal initialize: %w", err)
+		return initResponse{}, fmt.Errorf("claude: probe marshal initialize: %w", err)
 	}
 	if err := proc.WriteLine(reqLine); err != nil {
-		return provider.AccountInfo{}, fmt.Errorf("claude: probe write initialize: %w", err)
+		return initResponse{}, fmt.Errorf("claude: probe write initialize: %w", err)
 	}
 
 	response, err := readControlInitResponse(readCtx, proc, &readers)
 	if err != nil {
-		return provider.AccountInfo{}, err
+		return initResponse{}, err
 	}
 	if cfg.OnModels != nil {
 		cfg.OnModels(response.Models, response.ModelsErr)
@@ -232,7 +252,7 @@ func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, e
 	if cfg.OnCommands != nil {
 		cfg.OnCommands(response.Commands, response.CommandsErr)
 	}
-	return response.Account, nil
+	return response, nil
 }
 
 // probeCommandLine returns the command line ProbeAccount runs. Kept
@@ -268,7 +288,9 @@ func probeCommandLine(cfg ProbeConfig) (CommandLine, error) {
 // one, or share the probe's): one unreadable array must not report the other,
 // or the account, as broken.
 type initResponse struct {
-	Account     provider.AccountInfo
+	Account provider.AccountInfo
+	// Payload is the answer itself, for ProbeDedicatedLogin's check.
+	Payload     json.RawMessage
 	Models      []WireModel
 	ModelsErr   error
 	Commands    []provider.SlashCommand
@@ -371,6 +393,7 @@ func tryParseControlInitResponse(line []byte) (initResponse, bool, error) {
 	}
 	return initResponse{
 		Account:     account,
+		Payload:     envelope.Response.Response,
 		Models:      models,
 		ModelsErr:   modelsErr,
 		Commands:    commands,

@@ -143,7 +143,9 @@ type sessionStart = sessionruntime.Start
 //     abandoning it costs nothing; the leader is unaffected and its start
 //     runs to completion either way. (The leader's own wait is the provider
 //     IO inside start(), which deliberately stays uncancellable — a
-//     cancelled spawn/send is indistinguishable from a delivered one.)
+//     cancelled spawn/send is indistinguishable from a delivered one. The
+//     one exception is the wait for a dedicated Claude login, which sends
+//     nothing the CLI acts on and ends with the leader's ctx.)
 func (a *App) runRegisteredSessionStart(ctx context.Context, threadID string, start func() error) (session, error) {
 	startState, leader := a.sessionManager().beginStart(threadID)
 	if !leader {

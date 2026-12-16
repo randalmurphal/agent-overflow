@@ -207,18 +207,27 @@ func TestSettlingDedicatedReservationsKeepsEveryHomeWithARecord(t *testing.T) {
 	}
 }
 
-// Only an id this data root reserved can be saved, and only once.
+// Only an id this data root reserved can be saved, only once, and only with
+// its email.
 func TestADedicatedAccountNeedsItsReservation(t *testing.T) {
 	store, credentials := newDedicatedFixture(t)
-	if _, err := store.AddDedicated("codex", DedicatedAccount{ID: "never-reserved"}); !errors.Is(err, ErrDedicatedHomeNotReserved) {
+	if _, err := store.AddDedicated("codex", DedicatedAccount{ID: "never-reserved", Email: "a@example.com"}); !errors.Is(err, ErrDedicatedHomeNotReserved) {
 		t.Fatalf("saving an id never reserved = %v, want ErrDedicatedHomeNotReserved", err)
 	}
 	account := addDedicated(t, store, credentials, "codex", "a@example.com")
-	if _, err := store.AddDedicated("codex", DedicatedAccount{ID: account.ID}); err == nil {
+	if _, err := store.AddDedicated("codex", DedicatedAccount{ID: account.ID, Email: "a@example.com"}); err == nil {
 		t.Fatal("saving a saved account again succeeded")
 	}
 	if _, ok := store.Dedicated("codex", "never-reserved"); ok {
 		t.Fatal("a refused id was saved")
+	}
+	homeOf := func(id string) (string, error) { return credentials.DedicatedHomeDir("codex", id) }
+	id, err := store.ReserveDedicatedHome("codex", homeOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddDedicated("codex", DedicatedAccount{ID: id}); err == nil {
+		t.Fatal("an account with no email was saved")
 	}
 }
 

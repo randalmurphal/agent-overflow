@@ -133,7 +133,7 @@ func (r *dedicatedRig) addAccount(t *testing.T, providerName string) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.accounts.AddDedicated(providerName, provideraccounts.DedicatedAccount{ID: id}); err != nil {
+	if _, err := r.accounts.AddDedicated(providerName, provideraccounts.DedicatedAccount{ID: id, Email: "dedicated@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -863,6 +863,7 @@ func TestARemovalWaitsForAStartThenEndsItsSession(t *testing.T) {
 		`"method":"initialize"`:   `{"jsonrpc":"2.0","id":%s,"result":{}}`,
 		`"method":"thread/start"`: `{"jsonrpc":"2.0","id":%s,"result":{"thread":{"id":"codex-starting"}}}`,
 		`"method":"config/read"`:  `{"jsonrpc":"2.0","id":%s,"result":{"config":{},"origins":{}}}`,
+		`"method":"account/read"`: `{"jsonrpc":"2.0","id":%s,"result":{"account":{"type":"chatgpt","email":"dedicated@example.com"}}}`,
 	})
 	// The provider answers nothing until the gate opens, so the start is
 	// held before it registers its session.
@@ -1057,7 +1058,7 @@ func TestARemovalWaitsForAReconnectsCloseBeforeItDeletesTheLogin(t *testing.T) {
 func heldOpenClaude(t *testing.T) (binary, trigger, closed, gate string) {
 	t.Helper()
 	dir := t.TempDir()
-	mock := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	mock := testutil.WriteMockLoginClaudeScript(t, t.TempDir(), nil)
 	trigger, closed, gate = filepath.Join(dir, "trigger"), filepath.Join(dir, "closed"), filepath.Join(dir, "gate")
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	binary = mockexec.Write(t, filepath.Join(dir, "held-open-claude.sh"), fmt.Sprintf(`#!/bin/bash
@@ -1148,7 +1149,7 @@ func TestABoundClaudeSessionWithholdsOtherLoginsFromItsEnvironment(t *testing.T)
 	app := rig.app
 	app.dedicatedAccountsOn = true
 	dumps := t.TempDir()
-	mock := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	mock := testutil.WriteMockLoginClaudeScript(t, t.TempDir(), nil)
 	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "env-claude.sh"), fmt.Sprintf(`#!/bin/bash
 env > %[1]s/"$CLAUDE_CODE_TASK_LIST_ID"
 exec %[2]s "$@"
@@ -1241,7 +1242,7 @@ func TestABoundClaudeSessionMirrorsTheMainHome(t *testing.T) {
 	app := rig.app
 	app.dedicatedAccountsOn = true
 	dumps := t.TempDir()
-	mock := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	mock := testutil.WriteMockLoginClaudeScript(t, t.TempDir(), nil)
 	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "args-claude.sh"), fmt.Sprintf(`#!/bin/bash
 out=%[1]s/"$CLAUDE_CODE_TASK_LIST_ID"
 prev=

@@ -11,7 +11,21 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
+	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/mockexec"
 )
+
+// writeArgvRecordingLoginClaude is writeArgvRecordingClaude for a session in
+// a dedicated home: after recording its argv it runs as
+// testutil.WriteMockLoginClaudeScript, which answers the login check.
+func writeArgvRecordingLoginClaude(t *testing.T, argvPath string) string {
+	t.Helper()
+	script := "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > " + stringsx.ShellQuote(argvPath+".tmp") + "\n" +
+		"mv " + stringsx.ShellQuote(argvPath+".tmp") + " " + stringsx.ShellQuote(argvPath) + "\n" +
+		"exec " + stringsx.ShellQuote(testutil.WriteMockLoginClaudeScript(t, t.TempDir(), nil)) + " \"$@\"\n"
+	return mockexec.Write(t, filepath.Join(t.TempDir(), "claude-argv.sh"), script)
+}
 
 // assertForkRunsIn checks that fork is bound to accountID and that every
 // operation on it resolves home.
@@ -82,7 +96,7 @@ func TestAForkOfABoundClaudeThreadRunsInItsAccountsHome(t *testing.T) {
 	assertForkRunsIn(t, app, tail, rig.claudeID, home)
 
 	argvPath := filepath.Join(t.TempDir(), "argv.txt")
-	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": writeArgvRecordingClaude(t, argvPath)}); err != nil {
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": writeArgvRecordingLoginClaude(t, argvPath)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.startSessionTakingLock(context.Background(), tail.ID); err != nil {

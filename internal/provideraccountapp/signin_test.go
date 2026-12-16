@@ -24,8 +24,15 @@ import (
 // email, whichever home it runs in.
 func writeClaudeIdentityProbe(t *testing.T, email string) string {
 	t.Helper()
+	return writeClaudeProbeAnswering(t, `{"email":"`+email+`","subscriptionType":"Claude Max"}`)
+}
+
+// writeClaudeProbeAnswering writes a Claude probe whose initialize answer
+// carries account, a JSON object.
+func writeClaudeProbeAnswering(t *testing.T, account string) string {
+	t.Helper()
 	response := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-probe-init",` +
-		`"response":{"account":{"email":"` + email + `","subscriptionType":"Claude Max"}}}}`
+		`"response":{"account":` + account + `}}}`
 	return mockexec.Write(t, filepath.Join(t.TempDir(), "mock-claude"),
 		"#!/bin/bash\nread -r _ || true\nprintf '%s\\n' '"+response+"'\nexit 0\n")
 }
@@ -380,6 +387,8 @@ func TestASignInLaunchesUnderItsAccountsRule(t *testing.T) {
 		return settings.Settings{ClaudeCustomEnv: []settings.ProviderEnvVar{{Name: "ANTHROPIC_BASE_URL", Value: "https://custom.test"}}}
 	}
 	identity := writeClaudeIdentityProbe(t, staleProbeEmail)
+	// A dedicated sign-in's probe must also report the first-party login.
+	loginIdentity := writeClaudeProbeAnswering(t, `{"email":"`+staleProbeEmail+`","subscriptionType":"Claude Max","apiProvider":"firstParty"}`)
 	dir := t.TempDir()
 	dumping := func(name, then string) string {
 		return mockexec.Write(t, filepath.Join(dir, name+".sh"),
@@ -418,7 +427,11 @@ func TestASignInLaunchesUnderItsAccountsRule(t *testing.T) {
 		if run.claude != nil {
 			_ = run.claude.Close()
 		}
-		attempt.binary = dumping(tc.name+"-probe", "exec "+stringsx.ShellQuote(identity)+` "$@"`)
+		probe := identity
+		if tc.dedicated != nil {
+			probe = loginIdentity
+		}
+		attempt.binary = dumping(tc.name+"-probe", "exec "+stringsx.ShellQuote(probe)+` "$@"`)
 		if _, err := manager.probeProviderAccountAtHome(t.Context(), attempt); err != nil {
 			t.Fatalf("%s: probe: %v", tc.name, err)
 		}

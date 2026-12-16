@@ -174,9 +174,12 @@ type AccountInfo struct {
 	DisplayName      string `json:"displayName,omitempty"`
 	SubscriptionType string `json:"subscriptionType,omitempty"`
 	TokenSource      string `json:"tokenSource,omitempty"`
-	APIProvider      string `json:"apiProvider,omitempty"`
-	OrgID            string `json:"orgId,omitempty"`
-	OrgName          string `json:"orgName,omitempty"`
+	// APIKeySource is the Claude CLI's report of an API key it would use,
+	// read only by the dedicated-login check and never persisted.
+	APIKeySource string `json:"-"`
+	APIProvider  string `json:"apiProvider,omitempty"`
+	OrgID        string `json:"orgId,omitempty"`
+	OrgName      string `json:"orgName,omitempty"`
 	// OrgNameReported marks an answer that states the organization name
 	// whenever the login has one, so a blank OrgName means "none" rather
 	// than "unknown" and clears a saved name. Only Codex sets it, on a

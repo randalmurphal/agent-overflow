@@ -618,7 +618,13 @@ func (m *Manager) probeProviderAccountAtHome(ctx context.Context, attempt *login
 		if err != nil {
 			return provider.AccountInfo{}, err
 		}
-		return claude.ProbeAccount(ctx, m.claudeProbeConfigIn(binary, claudeHome))
+		cfg := m.claudeProbeConfigIn(binary, claudeHome)
+		// A dedicated sign-in's login must be one a session in the account's
+		// home accepts (claude.NewDedicatedSession).
+		if attempt.dedicated != nil {
+			return claude.ProbeDedicatedLogin(ctx, cfg)
+		}
+		return claude.ProbeAccount(ctx, cfg)
 	case string(provider.Codex):
 		return codex.ProbeAccount(ctx, m.codexProbeConfig(
 			binary,

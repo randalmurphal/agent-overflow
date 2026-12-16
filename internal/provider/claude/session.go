@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"sync"
@@ -30,6 +31,9 @@ type Session struct {
 	workers  workgroup.Group
 	// start is how this process's start ended (AwaitStart).
 	start *startOutcome
+	// admission holds a dedicated session's events until PublishEvents;
+	// nil for any other session.
+	admission *admission
 	// lostWrites holds a system/session_writes_lost the CLI sent, for the
 	// app to report after the process ends (TakeLostWritesError).
 	lostWrites lostWrites
@@ -228,12 +232,64 @@ type Session struct {
 
 // NewSession spawns a Claude CLI process and starts the stdout reader
 // goroutine. It returns once the process is launched; AwaitStart reports
-// whether the start reached its conversation.
+// whether the start reached its conversation. A session in a dedicated home
+// starts with NewDedicatedSession.
 func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(provider.ProviderEvent)) (*Session, error) {
+	if cfg.Home.Dedicated() {
+		return nil, errors.New("claude: a session in a dedicated home starts with NewDedicatedSession")
+	}
+	return newSession(ctx, threadID, cfg, onEvent, nil)
+}
+
+// NewDedicatedSession is NewSession for a session in a dedicated home. It
+// returns once the CLI has reported the account's own login
+// (dedicated_login.go) and closes a session that does not. ctx is the
+// process's, as for NewSession; start bounds the wait for the login, and its
+// cancellation is the cause of the error. The session holds its events until
+// PublishEvents.
+func NewDedicatedSession(ctx, start context.Context, threadID string, cfg Config, onEvent func(provider.ProviderEvent)) (*Session, error) {
+	if !cfg.Home.Dedicated() {
+		return nil, errors.New("claude: NewDedicatedSession starts only a session in a dedicated home")
+	}
+	s, err := newSession(ctx, threadID, cfg, onEvent, newAdmission(onEvent))
+	if err != nil {
+		return nil, err
+	}
+	wait := cfg.loginWait
+	if wait <= 0 {
+		wait = DedicatedLoginWait
+	}
+	if err := s.checkDedicatedLogin(start, cfg.DedicatedEmail, wait); err != nil {
+		var refusal *DedicatedLoginError
+		if errors.As(err, &refusal) {
+			log.Printf("claude: thread %s: dedicated login refused: %s", threadID, refusal.Detail)
+		}
+		if closeErr := s.Close(); closeErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("claude: close the refused session: %w", closeErr))
+		}
+		return nil, err
+	}
+	return s, nil
+}
+
+// PublishEvents delivers, in order, the events a dedicated session held
+// since it started, then passes each later one straight on. Its owner calls
+// it once the session is registered, so the events it handles find the
+// session. After Close, and on any later call, it delivers nothing. A
+// session from NewSession holds nothing.
+func (s *Session) PublishEvents() {
+	if s.admission != nil {
+		s.admission.publish()
+	}
+}
+
+// newSession is NewSession and NewDedicatedSession: gate, when not nil,
+// holds the session's events.
+func newSession(ctx context.Context, threadID string, cfg Config, onEvent func(provider.ProviderEvent), gate *admission) (*Session, error) {
 	if onEvent == nil {
 		return nil, fmt.Errorf("claude: onEvent callback is required")
 	}
-	if err := checkMainHomeMirror(cfg); err != nil {
+	if err := checkDedicatedHome(cfg); err != nil {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
 	mcpServers, err := sessionMCPServers(cfg)
@@ -332,6 +388,10 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	s.parser.agentLaunchLookup = cfg.AgentLaunchByTask
 	s.parser.sessionStart = sessionStart
 
+	if gate != nil {
+		s.admission = gate
+		s.onEvent = gate.emit
+	}
 	s.workers.Go(s.readLoop)
 
 	return s, nil
@@ -407,8 +467,13 @@ func (s *Session) MarkClosing() {
 
 // Close shuts down the CLI process gracefully.
 // Closes stdin first for graceful shutdown, then cancels the context as fallback.
+// Nothing is delivered after it returns: a dedicated session's publication
+// in progress ends first, and one not yet published never delivers.
 func (s *Session) Close() error {
 	s.closing.Store(true)
+	if s.admission != nil {
+		s.admission.close()
+	}
 	s.clearPendingApprovals()
 	s.clearPendingControlRequests()
 	err := s.proc.Close()

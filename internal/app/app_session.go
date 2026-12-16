@@ -223,13 +223,14 @@ func taskListID(live store.LiveSession) string {
 // through StartSession / runSessionStart so concurrent start attempts
 // share a single spawn instead of racing.
 func (a *App) startSessionNow(threadID string) error {
-	return a.startSessionNowHolding(threadID, nil)
+	return a.startSessionNowHolding(a.lifeCtx(), threadID, nil)
 }
 
 // startSessionNowHolding is startSessionNow for a caller that holds held, a
 // use of the thread's dedicated account, across the start; nil takes the
-// start's own use (sessionThreadHome).
-func (a *App) startSessionNowHolding(threadID string, held *provideraccountapp.DedicatedUse) error {
+// start's own use (sessionThreadHome). ctx is the start's: it ends the wait
+// for a dedicated Claude login, and nothing else.
+func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held *provideraccountapp.DedicatedUse) error {
 	endAdmission, admitErr := a.workAdmission.begin(a.lifeCtx())
 	if admitErr != nil {
 		return admitErr
@@ -472,7 +473,7 @@ func (a *App) startSessionNowHolding(threadID string, held *provideraccountapp.D
 	if account != nil && provider.CapabilitiesForProvider(t.Provider).SessionProcessHoldsAccount {
 		releaseHold = account.HoldForSession()
 	}
-	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, posts, onEvent)
+	newSess, err := a.spawnProviderSession(ctx, threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, posts, onEvent)
 	if err != nil {
 		if releaseHold != nil {
 			releaseHold()
@@ -493,6 +494,9 @@ func (a *App) startSessionNowHolding(threadID string, held *provideraccountapp.D
 		return fmt.Errorf("start session: %w", err)
 	}
 
+	if hook := a.providerSessionSpawnedForTest; hook != nil {
+		hook(threadID, newSess)
+	}
 	if mem.Hook != nil {
 		newSess.MemoryPlan = mem.Plan
 	}
@@ -522,6 +526,14 @@ func (a *App) startSessionNowHolding(threadID string, held *provideraccountapp.D
 			}
 		}
 		return fmt.Errorf("start session: %w", errAgyProcessGuardFailed)
+	}
+	// A dedicated Claude session's events are held until now, so the worker
+	// that handles them always finds its entry.
+	if hook := a.providerSessionRegisteredForTest; hook != nil {
+		hook(threadID)
+	}
+	if newSess.Claude != nil {
+		newSess.Claude.PublishEvents()
 	}
 	registeredTools = true
 	if !a.shuttingDown.Load() {
@@ -720,6 +732,7 @@ func (a *App) sessionProcessEnv(providerName string) provider.EnvInput {
 // constructor. Returns a populated session wrapper ready to register in
 // a.sessions.
 func (a *App) spawnProviderSession(
+	ctx context.Context,
 	threadID, sessionToken string,
 	t store.Thread,
 	home provider.Home,
@@ -802,6 +815,7 @@ func (a *App) spawnProviderSession(
 			if err != nil {
 				return session{}, err
 			}
+			cfg.DedicatedEmail = accountSelection.Account.Email
 		}
 		cfg.Cleanup = a.claudeCleanup(home, cfg.WorkDir)
 		// The peer-visible name rides the Config rather than the options
@@ -821,7 +835,17 @@ func (a *App) spawnProviderSession(
 		}
 		// Detached: the session ends with its context, and Shutdown closes
 		// it in order at Step 4, after Step 1b cancels the app context.
-		sess, err := claude.NewSession(context.WithoutCancel(a.lifeCtx()), threadID, cfg, onEvent)
+		var sess *claude.Session
+		if home.Dedicated() {
+			// The start's context, or shutdown, ends the wait for the login.
+			startCtx, endStart := context.WithCancelCause(ctx)
+			stopOnShutdown := context.AfterFunc(a.lifeCtx(), func() { endStart(ErrShuttingDown) })
+			sess, err = claude.NewDedicatedSession(context.WithoutCancel(a.lifeCtx()), startCtx, threadID, cfg, onEvent)
+			stopOnShutdown()
+			endStart(nil)
+		} else {
+			sess, err = claude.NewSession(context.WithoutCancel(a.lifeCtx()), threadID, cfg, onEvent)
+		}
 		if err != nil {
 			return session{}, err
 		}

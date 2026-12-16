@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"time"
 
 	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/logging"
@@ -270,6 +271,13 @@ type Config struct {
 	// take. NewSession refuses a dedicated home's session without that
 	// home's mirror, and a mirror in any other home. Stamped at spawn.
 	MainHomeMirror claudeconfig.Mirror
+	// DedicatedEmail is the email of the account a dedicated home holds.
+	// NewSession requires it for a dedicated home and refuses it for any
+	// other, and checks the login the CLI reports against it
+	// (dedicated_login.go).
+	DedicatedEmail string
+	// loginWait replaces DedicatedLoginWait in this package's tests.
+	loginWait time.Duration
 	// AgentLaunchByTask returns the agent launch the thread's persisted
 	// history holds for a local_agent task id: its tool_use id, the effort
 	// it named and its model. The parser asks only for a §E6 resume whose
@@ -513,10 +521,10 @@ func WriteMCPConfigFile(dir string, mcpServers map[string]any) (string, error) {
 	return path, nil
 }
 
-// checkMainHomeMirror refuses a session in a dedicated home that does not carry
-// that home's mirror of the main home for the session's workspace, and a
-// mirror in any other home.
-func checkMainHomeMirror(cfg Config) error {
+// checkDedicatedHome refuses a session in a dedicated home that does not carry
+// that home's mirror of the main home for the session's workspace or the
+// email of the account it holds, and a mirror or an email in any other home.
+func checkDedicatedHome(cfg Config) error {
 	dir, err := cfg.Home.ClaudeConfigDir()
 	if err != nil {
 		return err
@@ -527,6 +535,12 @@ func checkMainHomeMirror(cfg Config) error {
 	}
 	if !dedicated && !cfg.MainHomeMirror.IsZero() {
 		return fmt.Errorf("the home %s is not a dedicated home, and only a dedicated home mirrors the main home", dir)
+	}
+	if dedicated && cfg.DedicatedEmail == "" {
+		return fmt.Errorf("a session in the dedicated home %s starts only with the email of the account that home holds", dir)
+	}
+	if !dedicated && cfg.DedicatedEmail != "" {
+		return fmt.Errorf("the home %s is not a dedicated home, and only a dedicated home's session names its account's email", dir)
 	}
 	return nil
 }

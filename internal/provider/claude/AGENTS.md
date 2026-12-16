@@ -15,8 +15,17 @@ through the inline `--settings` payload, with their names reserved from user
 environment overrides.
 A session in a dedicated home carries that home's mirror of the main home
 (`Config.MainHomeMirror`): its plugins as `--plugin-dir`, its servers in the
-`--mcp-config` file. NewSession refuses a dedicated session without it and a
+`--mcp-config` file. A start refuses a dedicated session without it and a
 mirror in any other home.
+NewSession starts a pooled session; its ctx is the process's. A dedicated
+session starts with NewDedicatedSession, which has the CLI report its login
+through `initialize`, bounds that wait by its separate start ctx, and closes
+a session whose login fails `CheckDedicatedLogin`
+([claude-wire.md](../../../docs/references/claude-wire.md#initialize-control_response-account-and-the-dedicated-login-check)).
+Its events are held (`admission`) until the caller has registered it and
+calls `PublishEvents`. Like any session, it delivers nothing after its Close
+returns: closed first, it drops what it held; closed during the
+publication, Close waits for it.
 Every launch of the CLI against the user's home carries the transcript
 retention period, including probes and launches built outside this package.
 `retention.go` lists them and gives the reason.

@@ -382,7 +382,7 @@ func (a *App) startRegisteredSessionHolding(ctx context.Context, threadID string
 		}
 	}
 	return a.runRegisteredSessionStart(ctx, threadID, func() error {
-		start := func(threadID string) error { return a.startSessionNowHolding(threadID, held) }
+		start := func(threadID string) error { return a.startSessionNowHolding(ctx, threadID, held) }
 		if fn := a.loadStartSessionFn(); fn != nil {
 			start = fn
 		}
