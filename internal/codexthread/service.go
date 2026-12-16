@@ -3,6 +3,7 @@ package codexthread
 import (
 	"context"
 	"sync"
+	"time"
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider/codex"
@@ -46,6 +47,9 @@ type Service struct {
 	// costInflight is each thread's cost read slot; New makes it, so the
 	// first cost operation can be a switch's settle.
 	costInflight map[string]*threadCostRead
+	// costRetryDelays are the waits before each re-read of a figure while
+	// billing settles (NoteThreadCost).
+	costRetryDelays [3]time.Duration
 }
 
 // threadCostRead is one thread's in-flight cumulative-cost read slot.
@@ -66,7 +70,10 @@ type threadCostRead struct {
 
 // New constructs a Codex provider-thread service.
 func New(deps Deps) *Service {
-	return &Service{deps: deps, store: deps.Store, costInflight: make(map[string]*threadCostRead)}
+	return &Service{
+		deps: deps, store: deps.Store, costInflight: make(map[string]*threadCostRead),
+		costRetryDelays: [...]time.Duration{15 * time.Second, 60 * time.Second, 120 * time.Second},
+	}
 }
 
 func (a *Service) lifeCtx() context.Context {

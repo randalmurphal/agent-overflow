@@ -601,6 +601,56 @@ func TestASwitchWhoseReadFailsChangesNothing(t *testing.T) {
 	})
 }
 
+// A switch that ends after its final cost read without committing leaves
+// the session's cost poll running: here the Codex terminal clean fails,
+// the session stays live, and the poll the read fenced reads again.
+func TestASwitchThatDoesNotCommitLeavesTheCostPollRunning(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	codex := writeSwitchCodexAnswering(t, f.codexLog, `  if /bin/echo "$line" | /usr/bin/grep -q '"method":"initialize"'; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"userAgent":"codex_cli_rs/0.149.0 (Ubuntu 24.04; x86_64) app_server"}}\n' "$id"
+    continue
+  fi
+  if /bin/echo "$line" | /usr/bin/grep -q '"method":"account/usage/read"'; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"threadUsage":{"threadId":"%s","estimatedUsageCreditsMicros":0,"estimatedUsageUsdMicros":1000,"groups":[]}}}\n' "$id" "$thread"
+    continue
+  fi
+  if /bin/echo "$line" | /usr/bin/grep -q '"method":"thread/backgroundTerminals/clean"'; then
+    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"clean refused"}}\n' "$id"
+    continue
+  fi
+`)
+	if _, err := f.app.settings.Update(map[string]any{"codexBinaryPath": codex}); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "first")
+	f.switchTo(t, string(provider.Codex), "gpt-5.4")
+	f.send(t, "on codex")
+	// The turn's poll stored a figure, so it waits for billing to settle.
+	waitfor.Until(t, "the turn's cost read to store its figure", func() bool {
+		_, found, err := f.app.store.GetProviderThreadCost(f.caller.ID)
+		return err == nil && found
+	})
+	if reads := codexMethods(t, f.codexLog)["account/usage/read"]; reads != 1 {
+		t.Fatalf("usage reads before the switch %d, want 1", reads)
+	}
+	next, err := f.app.store.NextTurnIndex(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.store.AppendItem(store.Item{
+		ID: "codex-bg-1", ThreadID: f.caller.ID, TurnIndex: next - 1, Kind: "tool_call", Role: "assistant",
+		Status: "running", IsBackground: true, Summary: "Bash: serve", ToolName: "Bash",
+		CreatedAt: time.Now().UnixMilli(), UpdatedAt: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.startNextThreadSession(t.Context(), f.caller.ID, nextThreadSession{Provider: string(provider.Claude), Model: "claude-opus-4-7", KillRunningBackgroundTasks: true}); err == nil || !strings.Contains(err.Error(), "clean refused") {
+		t.Fatalf("switch = %v; want the clean's failure", err)
+	}
+	waitfor.Until(t, "the poll to read again", func() bool { return codexMethods(t, f.codexLog)["account/usage/read"] >= 3 })
+}
+
 // A commit that fails leaves the thread on its old session: the provider
 // and its session ref are kept, the queued message goes to the old
 // provider, the request the session read stays open, and the killed

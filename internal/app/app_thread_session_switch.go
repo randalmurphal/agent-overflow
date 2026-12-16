@@ -60,7 +60,8 @@ var errSwitchRefused = errors.New("start a new session")
 //  5. The facts (readSwitchFacts), with the one-time facts of an opening no
 //     kept turn took (Facts.Carry).
 //  6. A Codex session's final cost read (SettleThreadCost); a failed read
-//     refuses. Its slot is the switch's until it returns.
+//     refuses. Its slot is the switch's until it returns, and a switch
+//     that does not commit leaves the session's cost poll as it found it.
 //  7. The thread mutation lock, held through the commit.
 //
 // Effects:
@@ -152,13 +153,16 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("%w: encode the facts: %w", errSwitchRefused, err)
 	}
+	// committed tells the final cost read's release whether the session
+	// it read closed; a switch that did not commit leaves its poll running.
+	committed := false
 	sess, hasSession := a.sessionManager().get(threadID)
 	if hasSession && sess.Codex != nil {
 		release, err := a.codexThreadService().SettleThreadCost(ctx, threadID, sess.Token)
 		if err != nil {
 			return store.Thread{}, fmt.Errorf("%w: the final cost read: %w", errSwitchRefused, err)
 		}
-		defer release()
+		defer func() { release(committed) }()
 	}
 	unlockMutable, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
@@ -195,6 +199,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
 	}
+	committed = true
 	if _, err := a.settleRequestsRead(toSettle, interruptedSettlement(threadtools.Cause{Code: threadtools.CauseSessionEndedUnanswered}, "")); err != nil {
 		a.reportSwitchStep(threadID, "settle the requests the session read", err)
 	}

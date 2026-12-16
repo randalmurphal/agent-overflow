@@ -471,6 +471,9 @@ func classifyThreadUsageError(err error) error {
 // callers should not: the estimate only moves when a turn settles, and the
 // app-server forwards every call to the ChatGPT backend.
 func (s *Session) ReadThreadUsage(ctx context.Context) (ThreadUsage, error) {
+	if s.threadUsageFn != nil {
+		return s.threadUsageFn(ctx)
+	}
 	if !s.appServerAtLeast(threadUsageMinimumCodexVersion) {
 		return ThreadUsage{}, fmt.Errorf(
 			"%w: codex %q predates %s params on %s",
