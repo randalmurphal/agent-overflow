@@ -205,12 +205,14 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			// a replacement that called MarkThreadActive but has not registered
 			// its provider session yet, and a committed session switch
 			// (SessionSwitched), whose next session starts with the next send.
+			// The router is installed before any session starts, so without
+			// one there is no death to recover.
 			deathRestoreGuard = func() bool {
 				if current, ok := a.sessionManager().get(threadID); ok {
 					return current.Token == sessionToken
 				}
 				router := a.triageRouter()
-				return router == nil || router.ThreadEpoch(threadID) == deathEpoch
+				return router != nil && router.ThreadEpoch(threadID) == deathEpoch
 			}
 			a.flushDispatch.wg.Go(func() {
 				a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, deathRestoreGuard)

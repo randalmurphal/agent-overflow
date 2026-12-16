@@ -211,6 +211,7 @@ func TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath(t *testing.T) {
 		sessionRef   string
 		statuses     []string
 		shuttingDown bool
+		noRouter     bool
 		want         bool
 	}{
 		// The "error" → "disconnected" pair is an abnormal exit, and a
@@ -226,10 +227,16 @@ func TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath(t *testing.T) {
 		// A death arriving concurrently with a.Stop() must not resurrect the
 		// provider after the app has begun teardown.
 		{name: "shutting down", sessionRef: "claude-resume-shutdown", statuses: []string{"error", "disconnected"}, shuttingDown: true},
+		// The death guard reads the triage epoch, which only a router keeps;
+		// with none it holds nothing, and the death recovers nothing.
+		{name: "no router", sessionRef: "claude-resume-norouter", statuses: []string{"error", "disconnected"}, noRouter: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			app := newTestAppWithStore(t)
+			if !tc.noRouter {
+				app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
+			}
 			thread := testThread("thread-auto-reconnect")
 			thread.SessionRef = tc.sessionRef
 			if err := app.store.CreateThread(thread); err != nil {
