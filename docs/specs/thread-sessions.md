@@ -45,11 +45,18 @@ whose draft stages a choice that does not validate is refused. Staging
 also refuses a session the thread could not switch to and a thread that
 never ran a turn (`store.SetThreadDraftNextSession`, in its write), and
 the draft announces the write as any draft write. A draft stages a session
-only while its thread has a turn to switch from: a cut that removes the
-last turn (an edit of the first prompt, whether its replacement runs or
-not) clears the staged session in its transaction and announces the draft
-write to every screen, and an import whose draft stages a session on a
-conversation with no turn is refused. Choosing again replaces
+only while its thread shows a turn a provider ran: a turn row of its own
+or one its fork lineage shows (`timeline_turns`). A send's row lands
+before its provider starts the turn, so staging is refused until the
+first turn starts; a send the provider retires unrun has its row deleted
+and its text returned to the composer, and never made the thread
+stageable. Only a cut removes a turn row a thread shows: a cut that
+removes the last one (an edit of the first prompt, whether its
+replacement runs or not) clears the staged session in its transaction
+and announces the draft write to every screen. An import whose draft
+stages a session on a conversation that shows no such turn is refused.
+The switch's own check accepts any timeline row, so staging is the
+stricter of the two. Choosing again replaces
 the staged session; a clear removes it. A save of the draft's text keeps
 it (`store.UpsertThreadDraft` does not write the column), and a transfer
 carries it with the draft.
