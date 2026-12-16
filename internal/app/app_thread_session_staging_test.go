@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -584,6 +586,9 @@ func (f *switchFixture) failStagedSendBeforeItsSession(t *testing.T) {
 		t.Fatalf("send of the staged draft = %v; want the start's failure", err)
 	}
 	f.app.setStartSessionFn(nil)
+	if next, start, err := f.app.store.NextTurn(f.caller.ID); err != nil || next != start.FirstTurn {
+		t.Fatalf("after the failed start the next turn is %d, the session's first %d, %v; want no turn left behind", next, start.FirstTurn, err)
+	}
 	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Model != "claude-sonnet-4-6" {
 		t.Fatalf("after the failed start the thread runs %s, %v; want the staged session's", thread.Model, err)
 	}
@@ -726,4 +731,117 @@ func TestAShellCommandAfterAFailedStagedSendQueuesBehindWhatWaits(t *testing.T) 
 		return err == nil && len(rows) == 0 && !f.app.hasUndispatchedFlushItems(f.caller.ID) && strings.Contains(strings.Join(sent, "\n"), "echo hi")
 	})
 	requireInOrder(t, strings.Join(sent[1:], "\n"), switchBlockOpening, "Fix the nil check.", "my earlier words", "echo hi")
+}
+
+// On Codex, the messages that waited follow the person's staged message
+// into its running turn as turn/steer, in their order.
+func TestAStagedSendOnCodexIsFollowedByWhatWaitedThroughSteer(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	if _, err := f.app.settings.Update(map[string]any{"codexBinaryPath": writeSwitchCodexSteering(t, f.codexLog)}); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "first")
+	f.queueWaiting(t)
+	snapshot := f.stageDraft(t, "on codex", differentWork)
+	running := make(chan struct{})
+	var once sync.Once
+	f.app.flushGroupCommitForTest = func(threadID string, committed bool) {
+		if threadID == f.caller.ID && !committed {
+			once.Do(func() { <-running })
+		}
+	}
+	release := sync.OnceFunc(func() { close(running) })
+	t.Cleanup(release)
+	if _, err := f.sendDraft(snapshot, false); err != nil {
+		t.Fatalf("send of the staged draft: %v", err)
+	}
+	if !f.hasUserRow(t, "on codex") {
+		t.Fatal("the person's staged message was queued; want it sent ahead of what waits")
+	}
+	waitfor.Until(t, "the person's turn to run", func() bool {
+		_, active, err := f.app.store.GetActiveTurn(f.caller.ID)
+		return err == nil && active
+	})
+	release()
+	var inputs []codexInput
+	waitfor.Until(t, "what waited to be steered", func() bool {
+		inputs = codexInputs(t, f.codexLog)
+		return len(inputs) >= 2 && !f.app.hasUndispatchedFlushItems(f.caller.ID)
+	})
+	if inputs[0].method != "turn/start" || !strings.Contains(inputs[0].text, switchBlockOpening) || !strings.HasSuffix(inputs[0].text, "on codex") {
+		t.Fatalf("codex's first input %+v; want the person's turn/start, opened by the block", inputs[0])
+	}
+	var rest []string
+	for _, input := range inputs[1:] {
+		if input.method != "turn/steer" {
+			t.Fatalf("codex inputs %+v; want what waited steered into the person's turn", inputs)
+		}
+		rest = append(rest, input.text)
+	}
+	joined := strings.Join(rest, "\n")
+	if strings.Contains(joined, switchBlockOpening) {
+		t.Fatalf("a steered message carries the opening: %q", joined)
+	}
+	requireInOrder(t, joined, "Fix the nil check.", "my earlier words")
+}
+
+// codexInput is one turn/start or turn/steer the mock Codex was sent.
+type codexInput struct{ method, text string }
+
+// codexInputs is the text of each turn/start and turn/steer the mock Codex
+// was sent, in order.
+func codexInputs(t *testing.T, logPath string) []codexInput {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	var out []codexInput
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		var request struct {
+			Method string `json:"method"`
+			Params struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &request) != nil || (request.Method != "turn/start" && request.Method != "turn/steer") {
+			continue
+		}
+		var text []string
+		for _, input := range request.Params.Input {
+			text = append(text, input.Text)
+		}
+		out = append(out, codexInput{method: request.Method, text: strings.Join(text, "\n")})
+	}
+	return out
+}
+
+// writeSwitchCodexSteering is writeSwitchCodex whose turn runs until two
+// turn/steers reached it: turn/start starts the turn and echoes its
+// message, each turn/steer echoes the steered message, and the second ends
+// the turn.
+func writeSwitchCodexSteering(t *testing.T, logPath string) string {
+	t.Helper()
+	return writeSwitchCodexAnswering(t, logPath, `  if /bin/echo "$line" | /usr/bin/grep -q '"method":"turn/start"'; then
+    turn=$((turn+1)); steers=0
+    client=$(printf '%s' "$line" | sed -n 's/.*"clientUserMessageId":"\([^"]*\)".*/\1/p')
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"turn":{"id":"turn-%s"}}}\n' "$id" "$turn"
+    printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"%s","turn":{"id":"turn-%s"}}}\n' "$thread" "$turn"
+    printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"%s","turnId":"turn-%s","item":{"id":"user-%s","type":"userMessage","clientId":"%s","content":[{"type":"text","text":"echo"}]}}}\n' "$thread" "$turn" "$turn" "$client"
+    continue
+  fi
+  if /bin/echo "$line" | /usr/bin/grep -q '"method":"turn/steer"'; then
+    client=$(printf '%s' "$line" | sed -n 's/.*"clientUserMessageId":"\([^"]*\)".*/\1/p')
+    printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+    printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"%s","turnId":"turn-%s","item":{"id":"steer-%s","type":"userMessage","clientId":"%s","content":[{"type":"text","text":"echo"}]}}}\n' "$thread" "$turn" "$id" "$client"
+    steers=$((steers+1))
+    if [ "$steers" -lt 2 ]; then continue; fi
+    printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"%s","turnId":"turn-%s","item":{"id":"msg-%s","type":"agentMessage","text":"done"}}}\n' "$thread" "$turn" "$turn"
+    printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"%s","turn":{"id":"turn-%s","status":"completed"}}}\n' "$thread" "$turn"
+    continue
+  fi
+`)
 }
