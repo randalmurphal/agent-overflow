@@ -607,7 +607,7 @@ func TestTransferRefusesAMalformedBoundaryTurn(t *testing.T) {
 			mustExec(t, s.db, `UPDATE payloads SET kind = 'text' WHERE id = 'T-boundary-6'`)
 		}},
 		{"a boundary labeled as a notification", func(t *testing.T, s *Store) {
-			mustExec(t, s.db, `UPDATE items SET kind = 'notification', payload_id = NULL WHERE id = 'T-boundary-6'`)
+			mustExec(t, s.db, `UPDATE items SET kind = 'notification' WHERE id = 'T-boundary-6'`)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
