@@ -147,10 +147,9 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err := a.readSwitchFacts(thread, toSettle, &facts); err != nil {
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
-	if untaken, found, err := a.untakenOpening(threadID, live.FirstTurn()); err != nil {
+	untaken, carry, err := a.untakenOpening(threadID, live.FirstTurn())
+	if err != nil {
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
-	} else if found {
-		facts.Carry(untaken)
 	}
 	why := interruptedSettlement(threadtools.Cause{Code: threadtools.CauseSessionEndedUnanswered}, "")
 	settles := make([]store.SessionRequestSettle, 0, len(toSettle))
@@ -160,12 +159,16 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		settles = append(settles, store.SessionRequestSettle{Token: token, Settlement: settlement})
 	}
 	// The facts list as settled only the requests the commit settled; one
-	// answered meanwhile is not.
+	// answered meanwhile is not. The one-time facts carried from an opening
+	// no turn took were settled by an earlier switch and are added after.
 	factsFor := func(settled []string) (json.RawMessage, error) {
 		written := facts
 		written.SettledUnanswered = slices.DeleteFunc(slices.Clone(facts.SettledUnanswered), func(ask sessionswitch.Ask) bool {
 			return !slices.Contains(settled, ask.Token)
 		})
+		if carry {
+			written.Carry(untaken)
+		}
 		written.Bound()
 		return json.Marshal(written)
 	}

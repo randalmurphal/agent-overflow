@@ -237,7 +237,13 @@ func (f *switchFixture) claudeSent(t *testing.T) []string {
 // closedSession is the closed session that holds turn.
 func (f *switchFixture) closedSession(t *testing.T, turn int) store.ClosedSession {
 	t.Helper()
-	owner, err := f.app.store.SessionForTurn(f.caller.ID, turn)
+	return closedSessionOf(t, f.app, f.caller.ID, turn)
+}
+
+// closedSessionOf is the closed session of threadID that holds turn.
+func closedSessionOf(t *testing.T, a *App, threadID string, turn int) store.ClosedSession {
+	t.Helper()
+	owner, err := a.store.SessionForTurn(threadID, turn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1012,54 +1018,74 @@ func TestTheBlockRidesUntilATurnTakesIt(t *testing.T) {
 // A switch of a session that ran no turn closes it like any other: the
 // closed session holds only its boundary turn, the first switch's boundary
 // row keeps its facts, the one-time facts of the opening no turn took ride
-// on to the next session's block, and the next Claude session keeps a task
-// list of its own.
+// on to the next session's block (the open tasks, the background tasks
+// ended, and a request the first switch settled), and the next Claude
+// session keeps a task list of its own.
 func TestASwitchOfASessionThatRanNoTurnClosesIt(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
+	gate := filepath.Join(t.TempDir(), "turn")
 	f.claudeTurns(t,
-		append(restShellLaunch("bg-1", "task-1", "Watching."), mockClaudeResultLine),
+		append(restShellLaunch("bg-1", "task-1", "Watching.")[1:], testutil.MockWaitForFile(gate), mockClaudeResultLine),
 		[]string{`{"type":"assistant","message":{"id":"msg-2","role":"assistant","content":[{"type":"text","text":"ok"}]}}`, mockClaudeResultLine},
 	)
-	f.send(t, "watch the deploy")
-	if err := f.app.store.SetThreadLiveTodo(f.caller.ID, store.ThreadLiveTodo{Steps: []store.ThreadLiveTodoStep{
+	ack, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{Prompt: "watch the deploy"})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	worker := ack.ThreadID
+	f.awaitTurnRunning(t, ack.Token)
+	f.armLoop(t, worker, "deploy")
+	release(t, gate)
+	awaitThreadTurnEnd(t, f.app, worker, 0)
+	f.awaitRestHold(t, ack)
+	if err := f.app.store.SetThreadLiveTodo(worker, store.ThreadLiveTodo{Steps: []store.ThreadLiveTodoStep{
 		{Step: "wire the parser", Status: "in_progress"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.app.startNextThreadSession(t.Context(), f.caller.ID, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4", KillRunningBackgroundTasks: true}); err != nil {
+	if _, err := f.app.startNextThreadSession(t.Context(), worker, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4", KillRunningBackgroundTasks: true}); err != nil {
 		t.Fatalf("switch to codex: %v", err)
 	}
-	first := f.closedSession(t, 0)
-	firstFacts, err := f.app.store.GetPayloadData(f.caller.ID, first.BoundaryItemID)
+	if receipt := f.receipt(t, ack.Token); receipt.State != store.ThreadReceiptInterrupted {
+		t.Fatalf("receipt after the first switch %+v; want it settled unanswered", receipt)
+	}
+	first := closedSessionOf(t, f.app, worker, 0)
+	firstFacts, err := f.app.store.GetPayloadData(worker, first.BoundaryItemID)
 	if err != nil || len(firstFacts) == 0 {
 		t.Fatalf("the first boundary row's facts %q, %v", firstFacts, err)
 	}
 
-	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	if _, err := f.app.startNextThreadSession(t.Context(), worker, nextThreadSession{Provider: string(provider.Claude), Model: "claude-sonnet-4-6"}); err != nil {
+		t.Fatalf("switch to claude: %v", err)
+	}
 
-	live, err := f.app.store.LiveSession(f.caller.ID)
+	live, err := f.app.store.LiveSession(worker)
 	if err != nil || live.Seq() != 2 || live.FirstTurn() != 3 || live.Provider() != string(provider.Claude) {
 		t.Fatalf("live session %+v, %v; want seq 2 on claude from turn 3", live, err)
 	}
-	second := f.closedSession(t, 2)
+	second := closedSessionOf(t, f.app, worker, 2)
 	if second.Seq != 1 || second.FirstTurn != 2 || second.EndTurn != 3 || second.Provider != string(provider.Codex) {
 		t.Fatalf("second closed session %+v; want seq 1 on codex holding only its boundary turn 2", second)
 	}
-	boundary, found, err := f.app.store.GetThreadItem(f.caller.ID, second.BoundaryItemID)
+	boundary, found, err := f.app.store.GetThreadItem(worker, second.BoundaryItemID)
 	if err != nil || !found || boundary.TurnIndex != 2 || boundary.Summary != "New session: codex gpt-5.4 -> claude claude-sonnet-4-6" {
 		t.Fatalf("second boundary row %+v found=%v err=%v", boundary, found, err)
 	}
-	if after, err := f.app.store.GetPayloadData(f.caller.ID, first.BoundaryItemID); err != nil || string(after) != string(firstFacts) {
+	if after, err := f.app.store.GetPayloadData(worker, first.BoundaryItemID); err != nil || string(after) != string(firstFacts) {
 		t.Fatalf("the first boundary row's facts became %q, %v; want %q unchanged", after, err, firstFacts)
 	}
 
-	f.send(t, "back on claude")
+	if _, err := f.app.SendMessageWithOptions(t.Context(), worker, "back on claude", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	awaitThreadTurnEnd(t, f.app, worker, 3)
 	sent := f.claudeSent(t)
 	if len(sent) != 2 || !strings.HasPrefix(sent[1], appMessageOpening+switchBlockOpening+"codex gpt-5.4 -> claude claude-sonnet-4-6.") {
 		t.Fatalf("claude was written %q; want the block of the second switch", sent)
 	}
-	for _, carried := range []string{"- Background tasks ended with the previous session: 1\n", "wire the parser"} {
+	settled := `- Requests you had read, now settled unanswered: token ` + ack.Token + ` from "` + f.caller.Title + `" (` + f.caller.ID + `)` + "\n"
+	for _, carried := range []string{"- Background tasks ended with the previous session: 1\n", "wire the parser", settled} {
 		if !strings.Contains(sent[1], carried) {
 			t.Fatalf("claude was written %q; want the carried fact %q", sent[1], carried)
 		}
@@ -1071,7 +1097,7 @@ func TestASwitchOfASessionThatRanNoTurnClosesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(strings.TrimSpace(string(tasks)), "\n"); lines[len(lines)-1] != f.caller.ID+"-session-2" {
+	if lines := strings.Split(strings.TrimSpace(string(tasks)), "\n"); lines[len(lines)-1] != worker+"-session-2" {
 		t.Fatalf("the Claude task lists %q; want the last on session 2", lines)
 	}
 }
