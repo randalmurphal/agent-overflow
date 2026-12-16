@@ -30,26 +30,10 @@
  * detection, and rowspan chains — the merge verifies the first two are
  * byte-stable and declines both of the last two.
  *
- * Reference-link definitions are the one cross-item dependency: marked
- * collects them per-Lexer (`tokens.links`, first definition wins) and
- * resolves every reflink usage against that table when the inline queue
- * drains. Two rules keep the merge exact:
- *   - The tail lexer is SEEDED with the links captured by the last full
- *     lex, so a definition inside a sealed item still resolves usages in
- *     the live tail (a fresh full parse would see the same table — no
- *     definition can have been added since without tripping the bail).
- *   - A definition DECLARED in the tail bails to a full re-lex, every
- *     tick it remains there. Seeding cannot express it: first-wins would
- *     freeze the value a still-growing definition line had at the last
- *     full lex. The bail keeps the table current instead; the window is
- *     the definition's own item, and definitions inside list items are
- *     rare (a def after a paragraph line is paragraph continuation, so
- *     only the blank-line-in-loose-item form reaches the lexer at all).
- * Footnote definitions bail the same way (see declaresDefs for why the
- * extension's mutate-the-ref mechanism cannot survive a still-streaming
- * def line), while footnote USAGE only needs the maps carried: a sealed
- * definition resolves a ref arriving in the tail through the seeded
- * maps' footnotes lookup, exactly as one full-document lexer would.
+ * A definition in one item can resolve references in other items.
+ * Reuse the last full lex's link and footnote maps only while the open
+ * item contains no possible definition. Both adding and losing one
+ * require a full pass, including references in already sealed items.
  * Definitions in other blocks arrive through the `DocumentScope`
  * (documentScope.ts), which the tail lexer inherits like a full lex; these
  * mechanisms only close the divergence WITHIN the trailing block.
@@ -185,7 +169,9 @@ const beginTail = (
     completed: string,
     complete: ((markdown: string) => string) | null
 ): AppendTail | null => {
-    if (tokens.length !== 1)
+    // A leading blank line is omitted from the tokens. Their row offsets
+    // would then address the wrong characters in the source.
+    if (tokens.length !== 1 || /^[ \t]*\n/.test(base))
         return null;
     const head = tokens[0];
     // Lexer.lex normalizes CR and CRLF after completion. Offsets in those

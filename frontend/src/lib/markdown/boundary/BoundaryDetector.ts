@@ -339,6 +339,15 @@ export class BoundaryDetector {
         tempContext = withFootnoteEnded(tempContext)
       }
 
+      // A later delimiter can turn every line since a pipe into a
+      // multiline header, even a line that looks like a heading or quote.
+      // No table crosses a blank line. Still track any fence or list in
+      // the meantime in case this turns out to be ordinary prose.
+      const complete = i < lines.length - 1
+      const continuesTable = tempContext.possibleTable && (!complete || !isEmptyLine(line))
+      const possibleTable = continuesTable || (complete && !wasInFencedCode && !wasInContainer && line.includes('|'))
+      if (!!tempContext.possibleTable !== possibleTable) tempContext = { ...tempContext, possibleTable }
+
       // 在 updateContext 之前检查明确的块边界
       // 如果当前行是代码块 fence 开始、新标题开始或分割线，且前一行不在 fenced code 中
       // 则应该标记前一个 block 为完成（即使在最后一行）
@@ -352,7 +361,7 @@ export class BoundaryDetector {
 
       // 排除 Setext 下划线，因为它应该被视为标题的一部分，而不是独立块边界
       // 排除在列表中的情况，因为这些可能是列表项的内容
-      if (!wasInFencedCode && !wasInContainer && !wasInList && hasExplicitBlockBoundary && !isSetextUnderline) {
+      if (!continuesTable && !wasInFencedCode && !wasInContainer && !wasInList && hasExplicitBlockBoundary && !isSetextUnderline) {
         // 前一个 block 已完成，可以标记为稳定边界
         stableLine = i - 1
         stableContext = tempContext
@@ -362,6 +371,7 @@ export class BoundaryDetector {
 
       // 写入缓存：第 i 行结束后的 context
       this.contextCache.set(i, tempContext)
+      if (continuesTable) continue
 
       if (listBoundaryBeforeLine >= 0) {
         stableLine = listBoundaryBeforeLine

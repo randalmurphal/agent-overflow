@@ -33,14 +33,14 @@ import {
     appendParseBlockRaw,
     replaceParseBlockRaw,
     rowSuffix,
-    trailingBlockMayMergeBackward,
+    reopenedHeaderStart,
+    trailingRawStart,
     alignmentBefore,
     truncateParseBlocksCache,
     updateTrailingBlockRecord
 } from './parseBlocks.cache';
 import type { ParseBlocksCache, ParseBlocksLexPath, TrailingRows } from './parseBlocks.cache';
 import { parseListSource } from './extensions/list';
-import { startsWithListItem } from './listMarker';
 import { parseTableBlockSource } from './extensions/tableSource';
 import { parseBlockquoteSource } from './extensions/blockquoteSource';
 const BLANK_BLOCK = /^\s+$/;
@@ -125,10 +125,7 @@ export const parseBlocks = (
             // available independently of the full document, just as for prose.
             cache.source.retainFrom(Math.max(0, cache.trailingBlock.blockStart - 1));
         } else if (cache.blockRawIndexes.length > 0) {
-            // Backward-merging markers need two rendered blocks plus the byte
-            // preceding them. All intervening omitted source stays exact too.
-            const slack = trailingBlockMayMergeBackward(cache) ? 2 : 1;
-            const rawIndex = cache.blockRawIndexes[Math.max(0, cache.blockRawIndexes.length - slack)];
+            const rawIndex = trailingRawStart(cache);
             cache.source.retainFrom(Math.max(0, cache.rawStarts[rawIndex] - 1));
         }
     }
@@ -177,13 +174,12 @@ const parseBlocksCached = (
         // candidate without lexing. A mismatch falls through to the
         // standard append path.
         const t = cache.trailingBlock;
-        if (t && t.rawIndex < cache.raws.length) {
+        const header = reopenedHeaderStart(cache, appendDelta);
+        if (header === undefined && t && t.rawIndex < cache.raws.length) {
             const blockStart = cache.rawStarts[t.rawIndex];
             const priorRaw = cache.raws[t.rawIndex];
             if ((t.kind === 'paragraph' || t.kind === 'line-block') &&
                 blockStart === t.blockStart &&
-                (blockStart === 0 || cache.source.charAt(blockStart - 1) === '\n' || cache.source.charAt(blockStart - 1) === '\r') &&
-                !t.endsWithNewline &&
                 !/[\r\n]/.test(appendDelta) &&
                 !extensions.some(({ level, applyInBlockParsing }) => level === 'block' && applyInBlockParsing)) {
                 const blockAppend = createProvenAppend(priorRaw, appendDelta);
@@ -192,15 +188,9 @@ const parseBlocksCached = (
                 cache.lastPath = t.kind === 'paragraph' ? 'paragraph-append' : 'line-block-append';
                 return cache.blocks;
             }
-            // The delta extends the table's last line, or after a row's line
-            // ending starts the next row. The table grammar admits no blank
-            // line, so one in the raw is the tokenizer's trailing blank
-            // line: what follows it opens a new block.
             if (t.kind === 'table-line' &&
                 blockStart === t.blockStart &&
-                priorRaw.length >= t.prefixLen &&
                 !/[\r\n]/.test(appendDelta) &&
-                !t.hasBlankLine &&
                 (!t.endsWithNewline || /^ {0,3}\|/.test(appendDelta)) &&
                 !extensions.some(({ level, applyInBlockParsing }) => level === 'block' && applyInBlockParsing)) {
                 const blockAppend = createProvenAppend(priorRaw, appendDelta);
@@ -230,11 +220,7 @@ const parseBlocksCached = (
                 const appended = t.normalized
                     ? priorRaw.slice(0, -1) + priorSourceWhitespace + appendDelta
                     : priorRaw + appendDelta;
-                // A lone marker is an empty item; text right after it makes
-                // the line a paragraph.
-                const hasListItem = (!t.normalized && t.startsWithListItem) ||
-                    startsWithListItem(appended);
-                if (combinedTrailingWhitespace <= 1 && hasListItem) {
+                if (combinedTrailingWhitespace <= 1) {
                     const blockAppend = createProvenAppend(priorRaw, appendDelta);
                     let nextRaw = t.normalized ? appended : blockAppend.next;
                     const normalized = combinedTrailingWhitespace === 1;
@@ -248,7 +234,6 @@ const parseBlocksCached = (
                     if (!t.normalized && !normalized && nextRaw === blockAppend.next)
                         cache.lastBlockAppend = blockAppend;
                     t.normalized = normalized;
-                    t.startsWithListItem = true;
                     cache.lastPath = 'list-line-append';
                     return cache.blocks;
                 }
@@ -309,17 +294,7 @@ const parseBlocksCached = (
                 }
             }
         }
-        // Append-only update: seal everything except the last SEAL_SLACK rendered
-        // blocks and re-lex only the tail. Token raws can normalize whitespace,
-        // so verify that the lengths still match before trusting offsets.
-        const sealSlack = trailingBlockMayMergeBackward(cache) ? 2 : 1;
-        let cut = cache.raws.length;
-        let liveBlocks = 0;
-        while (cut > 0 && liveBlocks < sealSlack) {
-            cut--;
-            if (cache.keep[cut])
-                liveBlocks++;
-        }
+        const cut = header ?? trailingRawStart(cache);
         const offset = cut < cache.rawStarts.length
             ? cache.rawStarts[cut]
             : previous.length;

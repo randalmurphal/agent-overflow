@@ -43,6 +43,21 @@ it('publishes committed lineage only for the current append and clears it across
   expect(matchesProvenAppend(markdownAppend(split.prefix), '', markdownText(split.prefix))).toBe(true);
 });
 
+it.each(['# Heading', ' > Quote', '1. first\n1. second'])(
+  'keeps a multiline table header together when %j looks like a separate block',
+  (continuation) => {
+    const splitter = new StreamingBoundarySplitter();
+    const intro = 'Intro.\n\n';
+    const table = `Group | Value\n${continuation}\n| --- | --- |\n| time | ms |`;
+    let source = intro;
+    for (const char of table) {
+      source += char;
+      expect(splitText(splitter, source).prefix.length).toBeLessThanOrEqual(intro.length);
+    }
+    expect(splitText(splitter, source + '\n\nDone.')).toEqual({ prefix: source + '\n\n', tail: 'Done.' });
+  },
+);
+
 it.each(['-', '+', '*', '12.', '3)', 'b.', 'XIV)'])(
   'keeps a loose list together across each incomplete %s marker',
   (marker) => {

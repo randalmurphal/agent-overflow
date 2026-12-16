@@ -233,6 +233,8 @@ describe('table cells', () => {
 	it('counts empty cells and literal pipes when the first row defines the width', () => {
 		expect(cells('| `a|b` | last |\n| c | last |')).toEqual([['`a|b`', 'last'], ['c', 'last']]);
 		expect(cells('| x |   | last |\n| y | z | last |')).toEqual([['x', '', 'last'], ['y', 'z', 'last']]);
+		expect(cells('|| last |\n| first | last |')).toEqual([['', 'last'], ['first', 'last']]);
+		expect(cells('| A | B |\n| - | - |\n|| last |')).toEqual([['', 'last']]);
 	});
 
 	it('keeps a trailing caret literal at a section boundary or after an escape', () => {

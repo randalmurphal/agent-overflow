@@ -9,6 +9,7 @@
 
 export interface BlockContext {
   readonly inFencedCode: boolean;
+  readonly possibleTable?: boolean;
   readonly fenceChar?: string;
   readonly fenceLength?: number;
   readonly listDepth: number;

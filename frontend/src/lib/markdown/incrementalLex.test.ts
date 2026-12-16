@@ -63,6 +63,11 @@ const CORPUS: CorpusDoc[] = [
     descent: 'list-append',
   },
   {
+    name: 'blank line before a list',
+    descent: null,
+    text: '\n- one\n- two\n- three',
+  },
+  {
     name: 'loose bullets (blank-line separated)',
     text: bullets(16, (i) => `- Loose item ${i} with *emphasis* and detail.`).replaceAll('\n', '\n\n'),
     descent: 'list-append',
@@ -141,6 +146,11 @@ const CORPUS: CorpusDoc[] = [
       '- Fifth item closes the stream with plain text.',
     ].join('\n'),
     descent: 'list-append',
+  },
+  {
+    name: 'the table in a list absorbs a provisional link definition',
+    text: '2. See\n1. status\n| A | B |\n[label]: /here\nSee below\n --- | ---\n| done | yes |',
+    descent: null,
   },
   {
     name: 'footnote defined inside an item, cited before and after',
@@ -319,6 +329,22 @@ describe('incrementalLex streamed equivalence', () => {
   });
 
   for (const doc of CORPUS) {
+    it(`commits ${doc.name} from any live row`, () => {
+      const cache = createIncrementalLexCache();
+      const reference = lex(doc.text);
+      const expected = JSON.stringify(reference);
+      for (const prefix of prefixes(doc.text, [1])) {
+        incrementalLex(prefix, [], cache, parseIncompleteMarkdown);
+        const live = snapshotRows(cache);
+        if (!live) continue;
+        const { tokens } = lexCommittedBlock(doc.text, [], null, live);
+        if (JSON.stringify(tokens) !== expected) {
+          expect.fail(`commit after ${prefix.length} characters: ` + describeFirstDivergence(tokens, reference));
+        }
+      }
+    });
+
+
     for (const chunking of CHUNKINGS) {
       for (const complete of [true, false]) {
         it(`${doc.name} / ${chunking.name} / complete=${complete}`, () => {

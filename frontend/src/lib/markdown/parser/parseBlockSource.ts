@@ -15,8 +15,8 @@ export class ParseBlockSource {
         return this.fullSource;
     }
 
-    // A lexer can omit source, e.g. a duplicate link definition. The
-    // content is still current, but its raw offsets cannot seed an append.
+    // A lexer can normalize whitespace. If the length changes, its
+    // raw offsets cannot seed an append.
     reset(text: string, rawLength = text.length): void {
         this.contiguous = rawLength === text.length;
         this.fullSource = text;

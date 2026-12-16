@@ -62,13 +62,17 @@ export function splitCells(source: string, count: number | null): WorkingRow {
     if (i < source.length && (ch !== '|' || fence)) continue;
 
     const text = source.slice(start, i).trim();
+    // The outer pipe opens the row. In "|| value |" the next pipe
+    // closes an empty cell and must not extend it into the value column.
+    if (!text && start === 0) {
+      start = i + 1;
+      continue;
+    }
+    if (!text && i === source.length) break;
     let colspan = 1;
     while (source[i + colspan] === '|') colspan++;
-    // A single outer pipe delimits the row. Repeated pipes extend a cell.
-    if (text || colspan > 1 || (start > 0 && i < source.length)) {
-      cells.push({ position, rowspan: 1, colspan, text: text.replace(/\\\|/g, '|') });
-      position += colspan;
-    }
+    cells.push({ position, rowspan: 1, colspan, text: text.replace(/\\\|/g, '|') });
+    position += colspan;
     i += colspan - 1;
     start = i + 1;
   }

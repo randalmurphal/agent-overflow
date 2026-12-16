@@ -117,8 +117,9 @@ const TRANSITION_CORPUS = [
 ];
 
 describe('parseBlocks append differential', () => {
-  it('discards blocks on a reset even after the lexer omitted a duplicate definition', () => {
+  it('keeps duplicate definition boundaries consistent across appends and resets', () => {
     const source = '[ref]: /first\n\nBody.\n\n[ref]: /ignored\n\nLast.';
+    expectAppendEquivalent(source, [1]);
     const cache = createParseBlocksCache();
     parseBlocks(source, [], cache);
     const append = createProvenAppend(source, ' More.');
@@ -312,6 +313,27 @@ describe('parseBlocks append differential', () => {
     expectAppendEquivalent(table, [1]);
     expect(parseBlocks(table)).toEqual([table]);
     expectFullLexEquivalent(table);
+  });
+
+  it.each([
+    '| Key | Value |\n| --- | --- |\n- next',
+    '| Key | Value |\n| --- | --- |\n  # Heading',
+    'Details here.\n2. See below\n- next',
+    'Intro\n  - detail\n --',
+  ])('preserves block boundaries as a possible delimiter turns into a new block in %j', (source) => {
+    expectAppendEquivalent(source, [1]);
+    expectAppendEquivalent(source, [source.lastIndexOf('\n') + 1, source.length]);
+  });
+
+  it.each([
+    '| Group | Value |\n  | Label | Unit |',
+    'Group | Value\n1. first\n1. second\n1. third',
+  ])('reopens the whole header when a delimiter arrives after %j', (header) => {
+    const table = `${header}\n| --- | --- |\n| time | ms |`;
+    expect(parseBlocks(table)).toEqual([table]);
+    expectFullLexEquivalent(table);
+    expectAppendEquivalent(table, [1]);
+    expectAppendEquivalent(table, [header.length, table.length]);
   });
 
   it('keeps a pipe in a list item when the next bullet resembles a table delimiter', () => {

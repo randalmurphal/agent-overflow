@@ -14,6 +14,7 @@ import type { ProvenAppend } from './provenAppend';
 import { blockExtensionsOf, isKeptType } from './lexer';
 import type { Extension } from './lexer';
 import {
+    lastLineStartOf,
     openFenceInfo,
     paragraphAppendSafe,
     sealedLengthOf,
@@ -177,14 +178,21 @@ export const updateParseBlockStringMaterialization = (cache: ParseBlocksCache, e
     cache.materializedBlocks.length = cache.blocks.length;
     cache.dirtyBlockStart = cache.blocks.length;
 };
-// Only the final rendered block normally changes when bytes append. A partial
-// table delimiter or setext underline is the exception: marked can expose that
-// marker as its own provisional block, then merge it backward once the line
-// becomes valid. Keep the preceding block live only for marker-only tails.
-// Ignored space/footnote tokens after the rendered block stay in the same raw
-// suffix. This avoids feeding marked an unrelated prior list/table on every
-// prose reveal while preserving the backward-merge transition.
 const BLANK_LINE_CACHE = /(?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r)/;
+
+// A table delimiter or setext underline can join several provisional
+// blocks into a single header. Extending the marker can undo the join.
+// Recheck the unbroken paragraph only on those transitions.
+export function reopenedHeaderStart(cache: ParseBlocksCache, delta: string): number | undefined {
+    const tail = cache.trailingBlock;
+    if (cache.blocks.length < 2 || tail?.kind === 'table' || tail?.kind === 'table-line') return;
+    const last = cache.blockRawIndexes[cache.blocks.length - 1];
+    if (!/^(?:[ |:]*-[ |:-]*| *=+ *)$/m.test(delta) &&
+        (tail || !/(?:^|[\r\n]) {0,3}(?:-+|=+) *[\r\n]*$/.test(cache.raws[last]))) return;
+    let first = last;
+    while (first > 0 && !BLANK_LINE_CACHE.test(cache.raws[first - 1])) first--;
+    return first < last ? first : undefined;
+}
 
 const endsWithLineBreak = (raw: string): boolean => {
     if (raw.length === 0) return false;
@@ -192,29 +200,26 @@ const endsWithLineBreak = (raw: string): boolean => {
     return last === 10 || last === 13;
 };
 const BACKWARD_MERGE_MARKER = /^[|:=_*\- \t\r\n]+$/;
-export const trailingBlockMayMergeBackward = (cache: ParseBlocksCache): boolean => {
-    for (let i = cache.raws.length - 1; i >= 0; i--) {
-        if (!cache.keep[i])
-            continue;
-        const raw = cache.raws[i];
-        if (raw.trim().length > 0 && BACKWARD_MERGE_MARKER.test(raw))
-            return true;
-        const previous = cache.blocks.at(-2);
-        // Until its closing pipe arrives, a row of a headerless table
-        // looks like a separate paragraph, even after its first word.
-        if (raw[0] === '|' && previous?.[0] === '|')
-            return true;
-        if (previous && isPartialListMarker(raw) && (startsWithListItem(previous) || isPartialListMarker(previous)))
-            return true;
-        const start = cache.rawStarts[i];
-        // The simple-table extension can provisionally stop at a closing pipe
-        // and expose the rest of that same source line as another block. A later
-        // pipe merges both. Any kept token beginning mid-line therefore keeps
-        // its predecessor live until a newline seals the split.
-        return start > 0 && cache.source.charAt(start - 1) !== '\n' && cache.source.charAt(start - 1) !== '\r';
-    }
-    return false;
-};
+// The final rendered block owns any ignored tokens after it. A provisional
+// marker can also reopen the preceding block.
+export function trailingRawStart(cache: ParseBlocksCache): number {
+    const i = cache.blockRawIndexes.at(-1);
+    const preceding = cache.blockRawIndexes.at(-2);
+    if (i === undefined) return 0;
+    if (preceding === undefined) return i;
+    const raw = cache.raws[i];
+    const previous = cache.raws[preceding];
+    if (BACKWARD_MERGE_MARKER.test(raw) && raw.trim()) return preceding;
+    // Until its closing pipe arrives, a row of a headerless table
+    // looks like a separate paragraph, even after its first word.
+    if (raw[0] === '|' && previous[0] === '|') return preceding;
+    if (isPartialListMarker(raw) && (startsWithListItem(previous) || isPartialListMarker(previous)))
+        return preceding;
+    // A simple table can provisionally stop mid-line at a pipe, then
+    // consume the rest of that line when another pipe arrives.
+    const before = cache.source.charAt(cache.rawStarts[i] - 1);
+    return before === '\n' || before === '\r' ? i : preceding;
+}
 // A single live block consumes the exact source even when the block
 // tokenizer normalized its trailing space. Simple tables are excluded:
 // another pipe on the same line can split a row into multiple blocks.
@@ -240,6 +245,12 @@ export function canExtendIsolatedBlock(cache: ParseBlocksCache, extensions?: Ext
 export function rowSuffix(source: string, raw: string, start: number): { tail: string; exact: boolean } {
     const tail = source.slice(start);
     return { tail, exact: tail === raw.slice(start) };
+}
+
+function singleLineKind(token: BlockToken) {
+    if (token.type === 'paragraph' && paragraphAppendSafe(token.raw)) return 'paragraph';
+    if ((token.type === 'heading' || token.type === 'blockquote') && !/[\r\n]/.test(token.raw)) return 'line-block';
+    return null;
 }
 
 // The tokens cover the source from tokensOffset to the end. After
@@ -295,15 +306,16 @@ export const updateTrailingBlockRecord = (
                 };
                 return;
             }
-            const prefixLen = tablePrefixLength(token, token.raw);
-            if (prefixLen !== null) {
+            // Only a pipe-led row is stable. A bare dash or hash can
+            // still grow into a bullet or a heading outside the table.
+            const endsWithNewline = endsWithLineBreak(token.raw);
+            if (tablePrefixLength(token, token.raw) !== null && !BLANK_LINE_CACHE.test(token.raw) &&
+                (endsWithNewline || /^ {0,3}\|/.test(token.raw.slice(lastLineStartOf(token.raw))))) {
                 cache.trailingBlock = {
                     kind: 'table-line',
                     rawIndex: rawIndex + i,
                     blockStart,
-                    prefixLen,
-                    endsWithNewline: endsWithLineBreak(token.raw),
-                    hasBlankLine: BLANK_LINE_CACHE.test(token.raw)
+                    endsWithNewline
                 };
                 return;
             }
@@ -325,51 +337,29 @@ export const updateTrailingBlockRecord = (
         const startsOnLine = blockStart === 0 ||
             cache.source.charAt(blockStart - 1) === '\n' ||
             cache.source.charAt(blockStart - 1) === '\r';
-        if (token.type === 'paragraph' &&
-            !prior &&
-            startsOnLine &&
-            paragraphAppendSafe(token.raw)) {
-            cache.trailingBlock = {
-                kind: 'paragraph',
-                rawIndex: rawIndex + i,
-                blockStart,
-                endsWithNewline: false
-            };
+        if (prior || !startsOnLine) break;
+        const kind = singleLineKind(token);
+        if (kind) {
+            cache.trailingBlock = { kind, rawIndex: rawIndex + i, blockStart };
             return;
         }
-        if (!prior &&
-            startsOnLine &&
-            !/[\r\n]/.test(token.raw) &&
-            (token.type === 'heading' || token.type === 'blockquote')) {
-            cache.trailingBlock = {
-                kind: 'line-block',
-                rawIndex: rawIndex + i,
-                blockStart,
-                endsWithNewline: false
-            };
-            return;
-        }
-        if (token.type === 'list' &&
-            !prior &&
-            startsOnLine) {
+        if (token.type === 'list') {
             const sourceEnd = blockStart + token.raw.length - 1;
             const sourceEndChar = cache.source.charAt(sourceEnd);
             const normalized = token.raw.endsWith('\n') &&
                 (sourceEndChar === ' ' || sourceEndChar === '\t') &&
                 !/[\r\n]/.test(token.raw.slice(0, -1));
-            if (!/[\r\n]/.test(token.raw) || normalized) {
+            if (startsWithListItem(token.raw) && (!/[\r\n]/.test(token.raw) || normalized)) {
                 cache.trailingBlock = {
                     kind: 'list-line',
                     rawIndex: rawIndex + i,
                     blockStart,
-                    normalized,
-                    startsWithListItem: startsWithListItem(token.raw)
+                    normalized
                 };
                 return;
             }
         }
-        cache.trailingBlock = null;
-        return;
+        break;
     }
     cache.trailingBlock = null;
 };
@@ -427,9 +417,7 @@ export type ParseBlocksCache = {
         kind: 'table-line';
         rawIndex: number;
         blockStart: number;
-        prefixLen: number;
         endsWithNewline: boolean;
-        hasBlankLine: boolean;
     } | {
         kind: 'fence';
         rawIndex: number;
@@ -443,21 +431,14 @@ export type ParseBlocksCache = {
             lineStart: number;
         };
     } | {
-        kind: 'paragraph';
+        kind: 'paragraph' | 'line-block';
         rawIndex: number;
         blockStart: number;
-        endsWithNewline: boolean;
-    } | {
-        kind: 'line-block';
-        rawIndex: number;
-        blockStart: number;
-        endsWithNewline: boolean;
     } | {
         kind: 'list-line';
         rawIndex: number;
         blockStart: number;
         normalized: boolean;
-        startsWithListItem: boolean;
     } | null;
     /** proven append applied to the last rendered block by the latest call */
     lastBlockAppend?: ProvenAppend;

@@ -79,28 +79,6 @@ const replaceTail = <T extends ReusableToken>(previous: T[], next: T[]): T[] => 
     return result;
 };
 
-// Does this slice DECLARE any definitions — reference links or footnotes?
-// Link defs: block-only pass (they register during block tokenization),
-// gated behind a cheap substring probe so def-free tails — nearly all of
-// them — never pay it. Footnote defs: a textual line test, because the
-// hazard is not the def itself but the maps: a still-streaming def line
-// tokenizes as a REF until its colon arrives, hijacking the shared
-// refs-map slot, so the def's later in-place mutation lands on that
-// discarded transient token instead of the sealed ref. Bailing every
-// tick the def sits in the tail keeps sealed refs refreshed by full
-// lexes instead (a fence line shaped like a def only costs a fallback).
-const FOOTNOTE_DEF_LINE = /(^|\n)[ \t]*\[\^[^\]\n]+\]:/;
-const declaresDefs = (src: string, extensions: Extension[]): boolean => {
-    if (!src.includes(']:'))
-        return false;
-    if (FOOTNOTE_DEF_LINE.test(src))
-        return true;
-    const lexer = new Lexer(getLexOptions(extensions));
-    lexer.blockTokens(src, []);
-    for (const _ in lexer.tokens.links)
-        return true;
-    return false;
-};
 // Mirror of finalizeList's loose branch for standalone-lexed tail items:
 // paragraph-wrapped block tokens per item, then the inline pass the outer
 // lex() would have run over its queue — seeded like the merge lexer so
@@ -181,9 +159,12 @@ const mergeTrailingList = (
 ): ListTail | null => {
     const { token: cachedList, sealedPrefix } = append;
     const tailSrc = append.tailSrc + appendDelta;
-    const completedTail = complete ? complete(tailSrc) : tailSrc;
-    if (declaresDefs(completedTail, extensions))
+    // A definition in the open item can change or cease to be a
+    // definition as it grows. Reuse only the sealed items' link and
+    // footnote maps. A parse of the new tail alone cannot see a removal.
+    if (tailSrc.includes(']:'))
         return null;
+    const completedTail = complete ? complete(tailSrc) : tailSrc;
     const result = lexCapture(completedTail, extensions, cache.links, cache.footnotes, cache.scope);
     addReads(cache, result.reads);
     const tailTokens = result.tokens;

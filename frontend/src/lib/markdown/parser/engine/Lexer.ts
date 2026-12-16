@@ -360,11 +360,10 @@ export class Lexer {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
           lastToken.text += '\n' + token.raw;
           this.inlineQueue.at(-1)!.src = lastToken.text;
-        } else if (!this.tokens.links[token.tag]) {
-          this.tokens.links[token.tag] = {
-            href: token.href,
-            title: token.title,
-          };
+        } else {
+          // The first target wins, but each definition owns source bytes.
+          // Dropping a duplicate would shift every later block offset.
+          this.tokens.links[token.tag] ??= { href: token.href, title: token.title };
           tokens.push(token);
         }
         continue;
