@@ -43,11 +43,12 @@ var errSwitchRefused = errors.New("start a new session")
 // startNextThreadSession ends threadID's live provider session and makes
 // next its session, in the same thread. Nothing a person or another thread
 // can see changes until every check and every read that can fail has
-// passed; after the first step that cannot be undone, each step either
+// passed, apart from the cost figure the final cost read stores and
+// announces; after the first step that cannot be undone, each step either
 // cannot fail or leaves the thread sendable with its queue moving. The
 // thread action lock is held throughout.
 //
-// Checks and reads, which change nothing:
+// Checks and reads, which change nothing but the stored cost figure (6):
 //  1. Admission (admitSessionSwitch) and autonomy, against the thread's
 //     runtime mode, which the switch does not change.
 //  2. The turn has ended (requireTurnEndedForSwitch), and running background
@@ -64,8 +65,9 @@ var errSwitchRefused = errors.New("start a new session")
 //     fenced a poll or a turn settled meanwhile: on the session after a
 //     switch that did not close it, and nothing after one that did.
 //  7. The thread mutation lock, held through the commit, and autonomy again
-//     against the runtime mode read under it: a Claude or Antigravity
-//     permission report changes the mode under that lock alone.
+//     against the runtime mode read under it, before step 8: a Claude or
+//     Antigravity permission report changes the mode under that lock
+//     alone. The final cost read of step 6 comes before it.
 //
 // Effects:
 //  8. A Codex session's background terminals are cleaned while it is

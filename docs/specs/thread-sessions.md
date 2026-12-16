@@ -34,7 +34,8 @@ changes until every check and every read that can fail has passed:
 admission and autonomy, the turn-ended checks, consent for the background
 kill, the store's own refusals (`store.CheckStartNextSession`), the requests
 the session read and did not answer, the facts, and Codex's final cost
-read. A failure of any of them refuses the switch with nothing changed.
+read, which stores and announces the session's cost figure. A failure of
+any of them refuses the switch with nothing else changed.
 
 Then the effects run in order: Codex's background terminals are cleaned
 while its session is live, the session ends and keeps the thread's queue,
@@ -58,8 +59,9 @@ send. A failed commit leaves that recovery in force.
 A switch never changes the thread's runtime mode: its commit does not write
 the column (`store.StartNextSession` refuses settings that name one), so a
 mode change that lands during the switch stays. The switch authorizes again
-against the mode it reads under the thread mutation lock, before any
-effect. The picked model's profile gives the next session's effort and its
+against the mode it reads under the thread mutation lock, before the
+terminal clean and every step after it; Codex's final cost read, which
+stores the figure, comes before it. The picked model's profile gives the next session's effort and its
 other settings.
 
 ## Closed sessions
