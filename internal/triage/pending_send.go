@@ -485,10 +485,11 @@ func (r *Router) HasPendingSendForThread(threadID string) bool {
 // OpeningInFlight reports whether a send registered on threadID carries the
 // opening of the session that starts at endTurn and may still be taken in:
 // written, or about to be, neither accepted, which records the opening as
-// taken, nor refused, and its turn, if one opened for it, still open. An
-// entry outlives a turn that ended without its confirmation, in case a late
-// one arrives (canOpenTurn); that turn did not take the message in as far
-// as anything shows, so the opening is not in flight.
+// taken, nor refused, and its turn, if one opened for it, still open or
+// still opening (threadState.startClaim). An entry outlives a turn that
+// ended without its confirmation, in case a late one arrives
+// (canOpenTurn); that turn did not take the message in as far as anything
+// shows, so the opening is not in flight.
 func (r *Router) OpeningInFlight(threadID string, endTurn int) bool {
 	if r == nil || endTurn <= 0 {
 		return false
@@ -503,7 +504,8 @@ func (r *Router) OpeningInFlight(threadID string, endTurn int) bool {
 		if send.OpensSession != endTurn {
 			continue
 		}
-		if !send.OpenedTurn || (st.openTurnSet && st.openTurn == send.TurnIndex) {
+		if !send.OpenedTurn || (st.openTurnSet && st.openTurn == send.TurnIndex) ||
+			(st.startClaimSet && st.startClaim == send.TurnIndex) {
 			return true
 		}
 	}
@@ -548,6 +550,8 @@ func (r *Router) claimTurnOpeningPendingSend(threadID string) (int, bool, bool) 
 	for i := range queue {
 		if queue[i].canOpenTurn() {
 			reopen := queue[i].ReopenTurn
+			st := r.state(threadID)
+			st.startClaim, st.startClaimSet = queue[i].TurnIndex, true
 			queue[i].OpenedTurn = true
 			queue[i].StartedAtClaim = queue[i].Started
 			queue[i].ReopenTurn = false

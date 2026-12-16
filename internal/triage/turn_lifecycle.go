@@ -1352,6 +1352,7 @@ func (r *Router) beginTurnStart(evt provider.ProviderEvent) (started, published 
 			r.mu.Lock()
 			if st := r.threadStateIfPresent(threadID); st != nil && st.turnStarting == starting {
 				st.turnStarting = nil
+				st.startClaimSet = false
 			}
 			r.mu.Unlock()
 			close(starting)

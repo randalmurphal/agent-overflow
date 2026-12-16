@@ -54,6 +54,12 @@ type threadState struct {
 	// when it returns. SampleInterrupt waits on it so an interrupt
 	// never samples the turn between its row and its open turn.
 	turnStarting chan struct{}
+	// startClaim is the turn index of the pending send the start under way
+	// claimed (claimTurnOpeningPendingSend), until that start sets its open
+	// turn or ends, so a read between the claim and the open turn finds
+	// the send's turn opening, not ended (OpeningInFlight).
+	startClaim    int
+	startClaimSet bool
 	// turnOpenings counts the turn opens under way (markTurnOpeningLocked),
 	// each from before it claims the send its turn opens, or settles the
 	// round before it, until its round is published, so a live read finds
