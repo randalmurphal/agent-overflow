@@ -281,6 +281,46 @@ it('visits retained rows only when the lexer revises them', async () => {
   }
 });
 
+it.each([
+  ['list', '- **fixed**', '\n- ', 'ul > li'],
+  ['table', '| Name |\n| --- |\n| **fixed**', '\n| ', 'tbody > tr'],
+])('reconciles corrections across static and component %s rows', async (_, start, separator, selector) => {
+  const image = '![alt](https://example.test/test.jpg)';
+  const block = (...items: string[]) => [start, ...items].join(separator);
+  const { target, input, dispose } = mountStreamingBlock(block('old', 'extra'), new rows.StreamingRows(vi.fn()));
+  const fixed = target.querySelector('strong');
+  const values = () => Array.from(target.querySelectorAll(selector), row => row.textContent?.trim());
+  try {
+    expect(values()).toEqual(['fixed', 'old', 'extra']);
+    input.content = block(image, 'new');
+    flushSync();
+    expect(values()).toEqual(['fixed', '', 'new']);
+    const img = target.querySelector('img');
+    expect(img).toHaveAttribute('alt', 'alt');
+    input.content = block(image);
+    flushSync();
+    expect(target.querySelector('img')).toBe(img);
+    expect(values()).toEqual(['fixed', '']);
+    input.content = block('corrected');
+    flushSync();
+    expect(target.querySelector('img')).toBeNull();
+    expect(values()).toEqual(['fixed', 'corrected']);
+    expect(target.querySelector('strong')).toBe(fixed);
+
+    input.content = block(image, 'last');
+    flushSync();
+    input.prefix = input.content;
+    input.content = '';
+    flushSync();
+    expect(values()).toEqual(['fixed', '', 'last']);
+    expect(target.querySelectorAll('img')).toHaveLength(1);
+    expect(target.querySelector('img')).toHaveAttribute('alt', 'alt');
+    expect(target.querySelector('[data-streamdown-direct-append-safe]')).toBeNull();
+  } finally {
+    await dispose();
+  }
+});
+
 it('keeps an image mounted without retrying it when the following list item grows', async () => {
   const serialize = vi.spyOn(staticHtml, 'renderStaticTokenHtml');
   const { target, input, dispose } = mountStreamingBlock(

@@ -7,50 +7,9 @@
 
 <script lang="ts">
   import { threadMachine } from '../../stores/attachedBackends.svelte';
-  // Streaming-aware markdown renderer.
-  //
-  // Powered by `lib/markdown/`, which mounts a Svelte component tree
-  // directly off marked tokens — every paragraph, code block, math block,
-  // diagram, etc. is its own keyed Svelte child. The DOM is reactive but
-  // node identity is preserved across content updates, so:
-  //   - text selection survives streaming chunks
-  //   - highlighted code blocks don't flash back to plain text
-  //     between updates
-  //   - mermaid SVGs render once and stay mounted
-  //   - katex output isn't re-typeset on every chunk
-  //
-  // Replaces the legacy `marked → DOMPurify → {@html}` wholesale-replace
-  // pipeline plus our hand-rolled `enhanceMarkdown` post-processor for
-  // highlight / mermaid / katex / copy buttons. The library handles all
-  // four natively as opt-in components.
-  //
-  // **Path linkification** is now part of the initial markdown parse:
-  // `pathLinkExtension.ts` builds a marked inline extension that turns
-  // each server-validated path in `pathRefs` into a real markdown `link`
-  // token. By the time the DOM exists, the anchor is already settled —
-  // no post-render walker, no visible "shift" when streaming ends. A
-  // document-level click delegate (installed by markdownEnhance.ts)
-  // intercepts clicks on `agent-overflow:open?path=…` hrefs and forwards
-  // to the `OpenInEditor` binding.
-  //
-  // **Forge attachments** arrive by CONTEXT, not by prop: the PR a body
-  // belongs to is the review pane's fact, and five call sites under it
-  // would otherwise thread the same value through two intermediate
-  // components. With the context set, image and link tokens pointing at
-  // forge-hosted media are claimed by `forgeAttachmentExtension.ts` and
-  // rendered by `markdown/ForgeAttachmentHost.svelte`. Media a forge
-  // wrote inside an HTML wrapper is one html block with no token to
-  // claim, so the sanitizer marks it instead and
-  // `markdown/EmbeddedHtmlHost.svelte` hydrates the marks. Without the
-  // context (agent chat, settings previews) nothing changes.
-  //
-  // **Markdown-aware copy** still runs through the document-level copy
-  // delegate, reading `.markdown-body` and serializing the selected
-  // range back to markdown. Outer wrapper still carries that class.
-  // The clipboard also gets a `text/html` flavor built from that same
-  // markdown (`utils/markdownClipboard.ts`), so a paste into a rich
-  // target keeps the structure this component renders.
-
+  // Chat supplies path and attachment policy, copy support and reader
+  // interaction across the committed prefix and the live tail. Streamdown
+  // owns parsing and keeps completed rows in place through handoff.
   import { getContext, untrack } from 'svelte';
   import {
     Streamdown,
@@ -462,40 +421,10 @@
   const footnoteSection = $derived(documentContext?.footnoteSection ?? null);
 </script>
 
-<!--
-  Both Streamdown instances share identical theme / extensions / safety
-  config; only `content` and `parseIncompleteMarkdown` differ between
-  the committed prefix (parsed once, completed) and the volatile tail
-  (re-parses with incomplete-markdown auto-close while streaming).
-  The snippet keeps the props in one place so a future tweak (theme,
-  link allowlist, host component) can't silently miss one half.
-
-  The volatile tail uses deferred hosts for math and mermaid: KaTeX and
-  mermaid render only on the committed prefix, so a half-typed matrix /
-  diagram in the tail never enters typesetting mid-chunk. Without this,
-  per-chunk KaTeX re-renders produced contentRO height deltas the
-  stick-to-bottom spring chased across the viewport. Code and prose
-  still stream live (code blocks keep their throttled backend-span
-  path, prose keeps incremental markdown).
-
-  `wrapperClass` (`md-committed` / `md-volatile`) marks each Streamdown's
-  root div. The committed instance also stamps its already-rendered last outer
-  block type there, so app.css can pair it with the volatile root's direct
-  first `<p>` and re-establish a paragraph→paragraph gap without a
-  descendant-sensitive `:has()` selector.
-  The two instances are separate
-  containers, so the adjacent-sibling `p + p` spacing rule can't match
-  across them and a p→p gap (paragraphs are `margin: 0`) would otherwise
-  collapse until the next block commits. Non-paragraph seams need no rule —
-  their blocks' intrinsic margins collapse across the (plain) container
-  boundary to the correct gap on their own. A settled (non-streaming)
-  message renders as a single `md-committed` container and never matches
-  the seam rule.
--->
-<!-- Declared outside the component so it can be passed CONDITIONALLY: with
-     `embeddedHtml` off the snippet must be absent, or the compact static
-     renderer would hand every html token to a component island on surfaces
-     that render no HTML at all. -->
+<!-- Share the theme, extension policy and host components across the
+     prefix and tail. Defer math and diagrams until their block commits
+     so partial typesetting cannot move the scroll target every frame.
+     With HTML disabled, omit the snippet so static HTML needs no host. -->
 {#snippet embeddedHtmlFragment({
   token,
   content,

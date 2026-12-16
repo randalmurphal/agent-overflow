@@ -79,10 +79,11 @@ function textOffsetAt(root: HTMLElement, node: Node, offset: number): number {
   return prefix.toString().length;
 }
 
-function inLiveBlock(root: HTMLElement, node: Node): boolean {
-  if (!root.contains(node)) return false;
+function inVolatileTail(root: HTMLElement, node: Node): boolean {
+  // Open lists and tables inside the committed prefix protect their
+  // own changing rows. Only the separate tail can remount on every tick.
   const element = node instanceof Element ? node : node.parentElement;
-  return !!element?.closest('.md-volatile');
+  return element?.closest('.md-volatile')?.parentElement === root;
 }
 
 function captureEndpoint(root: HTMLElement, node: Node, offset: number): SelectionEndpoint {
@@ -98,7 +99,7 @@ export function captureStreamingAssistantSelection(
   const focus = selection?.focusNode;
   if (!selection || !anchor || !focus) return null;
   if (change === 'tail'
-    ? !inLiveBlock(root, anchor) && !inLiveBlock(root, focus)
+    ? !inVolatileTail(root, anchor) && !inVolatileTail(root, focus)
     : !root.contains(anchor) && !root.contains(focus)
   ) return null;
   const snapshot = {

@@ -93,18 +93,22 @@ export class OpenRows {
 
 	update(streamdown: StreamdownContext, refresh: boolean, beforeRewrite: () => void) {
 		const group = this.source.group;
-		const recheck = refresh || group.generation !== this.painted?.generation;
-		const count = this.staticCount;
 		const { rows } = group;
-		// Only the last row can change within an incremental pass. A row
-		// with an image or a nested block starts a component-owned suffix.
-		const components = this.tail?.kind === 'components';
-		let index = recheck ? 0 : count;
-		if (index && !components) index--;
+		const count = this.staticCount;
+		// Either a component suffix starts after the static rows, or the
+		// last static row is still open. Its literal host belongs to it.
+		const open = this.tail?.kind === 'components' ? count : Math.max(0, count - 1);
+		let index = open;
+		if (refresh || group.generation !== this.painted?.generation) {
+			index = 0;
+			if (!refresh) {
+				while (index + 1 < rows.length && this.sealed(index, rows[index])) index++;
+			}
+		}
+		// Protect the whole affected suffix before the first write. Reading
+		// selection between writes forces layout for each replaced row.
+		if ((index < count || this.tail) && hasInteraction(this.body, index)) beforeRewrite();
 
-		// The first changed row covers the entire remaining suffix. Reading
-		// selection again after a write can force layout for every row.
-		let checkedInteraction = false;
 		let literal: Tokens.Text | undefined;
 		let lastHtml: string | undefined;
 		for (; index < rows.length; index++) {
@@ -121,17 +125,10 @@ export class OpenRows {
 			if (html === null) break;
 			if (index + 1 === rows.length) lastHtml = html;
 			if (index + 1 === count && html === this.lastHtml) continue;
-			if (!checkedInteraction && (components || index < count)) {
-				if (hasInteraction(this.body, index)) beforeRewrite();
-				checkedInteraction = true;
-			}
-			if (index === count || (index === count - 1 && !components)) {
-				this.closeTail();
-			}
+			if (index === open) this.closeTail();
 			this.paint(index, html);
 		}
 		if (index < count) {
-			if (!checkedInteraction && hasInteraction(this.body, index)) beforeRewrite();
 			this.closeTail();
 			for (let i = count; i > index; i--) this.body.lastElementChild!.remove();
 		}

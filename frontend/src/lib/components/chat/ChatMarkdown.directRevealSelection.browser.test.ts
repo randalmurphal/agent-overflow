@@ -99,6 +99,15 @@ describe('direct markdown reveal selection', () => {
     await harness.append('\n- next item');
     expect(selection.toString()).toBe('selected');
     expect(selection.anchorNode).toBe(text);
+
+    // Sealed rows stay mounted even while the containing list is live.
+    const readText = vi.spyOn(strong.closest('.markdown-body')!, 'textContent', 'get');
+    try {
+      await harness.append(' with **markup**');
+      expect(readText).not.toHaveBeenCalled();
+    } finally {
+      readText.mockRestore();
+    }
     await harness.append('\n\nDone.');
     expect(selection.toString()).toBe('selected');
     expect(selection.anchorOffset).toBeGreaterThan(selection.focusOffset);
