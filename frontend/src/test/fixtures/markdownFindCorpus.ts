@@ -183,6 +183,8 @@ export const CORPUS = [
   '<details open>\n<summary>Tight</summary>\nbody with **stars** and `code`\n</details>',
   '<figure><img src="https://example.invalid/f.png" alt="fig"><figcaption>Figure caption</figcaption></figure>\n\n<section><img src="https://example.invalid/s.png" alt="s">Section text</section>',
   'Display $$a^2+b^2=c^2$$ in a line',
+  // An empty leading cell keeps a vertical merge in the second column.
+  '| Area | Task | Status |\n| --- | --- | --- |\n|| build | active |\n| here | time ^ | done |\n| check | test | ready |\n|| count ^ | yes |',
 ];
 
 // Markdown pieces whose reading depends on what is around them, for the
