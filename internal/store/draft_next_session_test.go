@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -170,6 +171,12 @@ func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
 		there := newTestStore(t)
 		mustCreateThread(t, there, id)
 		appendTurns(t, there, id, 0, 1)
+		insertTurnAt(t, there, id, id+"-turn-0", 0, 1, 2)
+		if _, err := there.UpdateSessionRef(id, "first-ref"); err != nil {
+			t.Fatal(err)
+		}
+		mustStartNextSession(t, there, id, codexSession, id+"-boundary-1")
+		appendTurns(t, there, id, 2, 3)
 		if _, err := there.UpsertThreadDraft(ThreadDraft{ThreadID: id, Content: "text", UpdatedAt: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -183,6 +190,12 @@ func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
 			t.Fatal(err)
 		}
 		return thread, archive.String()
+	}
+	// The archive carries a completed turn and a closed session ahead of
+	// the draft, so a refused import has history rows to leave behind.
+	if _, archive := exported(t, "T"); !strings.Contains(archive, `"kind":"turn"`) || !strings.Contains(archive, `"kind":"session"`) ||
+		strings.Index(archive, `"kind":"session"`) > strings.Index(archive, `"kind":"draft"`) {
+		t.Fatalf("the archive does not carry a turn and a session ahead of the draft:\n%s", archive)
 	}
 	// A tampered or foreign archive: the import decodes the staged session
 	// with the draft and refuses one that does not validate, as it refuses
@@ -268,5 +281,100 @@ func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
 				t.Fatalf("the transferred draft = %+v, want the text and the staged session", got)
 			}
 		})
+	}
+}
+
+// A cut that removes the thread's last turn clears the next session its
+// draft staged, in the cut's transaction, and reports the draft write; a
+// cut that leaves a turn keeps it. The thread then refuses a new stage.
+func TestACutThatLeavesNoTurnClearsTheStagedSession(t *testing.T) {
+	for name, cut := range map[string]func(*Store, LiveSession, int) (DraftWrite, error){
+		"from a turn": func(s *Store, live LiveSession, turn int) (DraftWrite, error) {
+			_, _, draft, err := s.DeleteConversationFromTurn(live, turn)
+			return draft, err
+		},
+		"from an item": func(s *Store, live LiveSession, turn int) (DraftWrite, error) {
+			_, _, draft, err := s.DeleteConversationFromItem(live, fmt.Sprintf("T-%d-0", turn))
+			return draft, err
+		},
+		"from an item, starting fresh": func(s *Store, live LiveSession, turn int) (DraftWrite, error) {
+			_, _, _, draft, err := s.DeleteConversationFromItemStartingFresh(live, fmt.Sprintf("T-%d-0", turn))
+			return draft, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			mustCreateThread(t, s, "T")
+			appendTurns(t, s, "T", 0, 2)
+			insertTurnAt(t, s, "T", "turn-0", 0, 1, 2)
+			insertTurnAt(t, s, "T", "turn-1", 1, 3, 4)
+			if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
+				t.Fatal(err)
+			}
+			mustStageNextSession(t, s, "T", stagedDifferent)
+
+			draft, err := cut(s, mustLiveSession(t, s, "T"), 1)
+			if err != nil || draft.Changed {
+				t.Fatalf("a cut that keeps turn 0 = %+v, %v; want the draft untouched", draft, err)
+			}
+			if got := mustDraft(t, s, "T"); got.NextSession != stagedDifferent {
+				t.Fatalf("after a cut that keeps turn 0, the draft = %+v, want the session still staged", got)
+			}
+
+			draft, err = cut(s, mustLiveSession(t, s, "T"), 0)
+			if err != nil || !draft.Changed {
+				t.Fatalf("a cut of the last turn = %+v, %v; want the draft changed", draft, err)
+			}
+			if got := mustDraft(t, s, "T"); !got.NextSession.IsZero() || got.Content != "text" {
+				t.Fatalf("after a cut of the last turn, the draft = %+v, want the text and nothing staged", got)
+			}
+			if _, err := s.SetThreadDraftNextSession("T", stagedDifferent, 9); !errors.Is(err, ErrInvalidThreadSession) {
+				t.Fatalf("a stage on the thread with no turn = %v, want ErrInvalidThreadSession", err)
+			}
+			if got := mustDraft(t, s, "T"); !got.NextSession.IsZero() {
+				t.Fatalf("the refused stage wrote %+v", got.NextSession)
+			}
+		})
+	}
+}
+
+// An archive whose draft stages a next session on a conversation with no
+// turn is refused whole: no source keeps that state, so the import does
+// not install it.
+func TestATransferRefusesAStagedSessionWithNoTurn(t *testing.T) {
+	there := newTestStore(t)
+	mustCreateThread(t, there, "T")
+	staged, err := sessionswitch.Encode(stagedDifferent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := there.db.Exec(`INSERT INTO thread_drafts (thread_id, content, updated_at, has_content, next_session) VALUES ('T', 'text', 1, 1, ?)`, staged); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := there.GetThread("T")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive strings.Builder
+	if err := there.ExportThreadHistory(context.Background(), "T", &archive); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestStore(t)
+	request := transferRequest("T", "copy", "incoming")
+	if _, err := s.CreateThreadTransfer(request); err != nil {
+		t.Fatal(err)
+	}
+	advanceTransfer(t, s, request.ID, "prepared")
+	_, err = s.CommitIncomingThreadTransfer(context.Background(), request.ID, strings.Repeat("b", 64), transferTestSecret(),
+		thread, strings.NewReader(archive.String()))
+	if !errors.Is(err, ErrInvalidThreadSession) {
+		t.Fatalf("the import = %v, want it refused with ErrInvalidThreadSession", err)
+	}
+	if _, err := s.GetThread("T"); err == nil {
+		t.Fatal("the refused import left the thread")
+	}
+	if _, found, err := s.GetThreadDraft("T"); err != nil || found {
+		t.Fatalf("the refused import wrote a draft: found %v, %v", found, err)
 	}
 }
