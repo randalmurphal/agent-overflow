@@ -83,7 +83,6 @@ async function mountHeader(width: number, title = LONG_TITLE) {
   await new Promise(requestAnimationFrame);
   return {
     pane,
-    facts: q('chat-header-facts'),
     branch: q('branch-picker-trigger'),
     env: q('env-picker-trigger'),
     header: q('chat-header'),
@@ -122,14 +121,16 @@ it.each([1200, 1000, 900])('shows the whole project name and truncates the title
   expectNothingPastTheHeader(header);
 });
 
-it.each([720, 620, NARROWEST_PANE_PX])('collapses the workspace into a single trigger at %ipx', async width => {
-  const { header, crumb, title, branch, env, facts } = await mountHeader(width);
+it.each([720, 620, NARROWEST_PANE_PX])('keeps the branch label and direct worktree button at %ipx', async width => {
+  const { header, crumb, title, branch, env } = await mountHeader(width);
   expect(crumb.textContent?.trim()).toBe(PROJECT);
   expect(crumb.querySelector('span')!.clientWidth).toBeGreaterThan(0);
-  expect(facts.offsetWidth).toBeGreaterThan(0);
-  expect(branch.offsetWidth).toBe(0);
-  expect(env.offsetWidth).toBe(0);
-  expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
+  expect(branch.textContent?.trim()).toBe('feature/header');
+  expect(branch.offsetWidth).toBeGreaterThan(70);
+  expect(env.offsetWidth).toBeGreaterThanOrEqual(20);
+  expect(env.innerText.trim()).toBe('');
+  expect(env.title).toContain('Base');
+  expect(title.clientWidth).toBeGreaterThan(40);
   expectOneRow(header);
   expectNothingPastTheHeader(header);
 });
@@ -141,7 +142,7 @@ it('retains a truncated project label at split widths', async () => {
   const label = crumb.querySelector('span')!;
   expect(label.clientWidth).toBeGreaterThan(0);
   expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
-  expect(title.getBoundingClientRect().width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);
+  expect(title.clientWidth).toBeGreaterThan(80);
   expect(prBadge.getBoundingClientRect().top).toBeLessThan(title.getBoundingClientRect().bottom);
   expectOneRow(header);
   expectNothingPastTheHeader(header);
@@ -253,43 +254,42 @@ it('gives the cluster a second row in a header narrower than the pane minimum, w
 
 it('fits the pickers to the title and responds to a resize without changing the pane', async () => {
   const { header, pane } = await mountHeader(720, 'Ops');
-  const visible = (id: string) => (header.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.offsetWidth ?? 0) > 0;
-  expect(visible('env-picker-trigger')).toBe(true);
+  const env = header.querySelector<HTMLElement>('[data-testid="env-picker-trigger"]')!;
+  expect(env.innerText.trim()).toBe('Base');
   await pane.switchThread(makeThread({ id: 'thread-2', title: LONG_TITLE }));
-  await expect.poll(() => visible('chat-header-facts')).toBe(true);
-  expect(visible('env-picker-trigger')).toBe(false);
-  expect(visible('chat-header-project')).toBe(true);
+  await expect.poll(() => env.innerText.trim()).toBe('');
   expectOneRow(header);
   host.style.width = '1200px';
-  await expect.poll(() => visible('env-picker-trigger')).toBe(true);
-  expect(visible('branch-picker-trigger')).toBe(true);
-  expect(visible('chat-header-facts')).toBe(false);
+  await expect.poll(() => env.innerText.trim()).toBe('Base');
 });
 
-it('keeps the computer accessible when only the branch and worktree fit', async () => {
+it('hides the computer label before the worktree label and keeps both buttons', async () => {
   stageBackend();
   noteThread('thread-1', '');
-  const { header, env, facts: menu, prBadge } = await mountHeader(1200, 'Ops');
+  const { header, env, branch, prBadge } = await mountHeader(1200, 'Ops');
   const machine = header.querySelector<HTMLElement>('[data-testid="machine-picker-trigger"]')!;
-  expect(machine.offsetWidth).toBeGreaterThan(0);
+  const name = machine.innerText.trim();
+  expect(name).not.toBe('');
   const spare = prBadge.getBoundingClientRect().left - env.getBoundingClientRect().right;
   host.style.width = `${header.clientWidth - spare - machine.offsetWidth / 2}px`;
-  await expect.poll(() => machine.offsetWidth).toBe(0);
-  expect(env.offsetWidth).toBeGreaterThan(0);
-  expect(menu.offsetWidth).toBeGreaterThan(0);
-  menu.click();
-  await expect.poll(() => document.querySelector('[data-testid="chat-header-machine"]')).not.toBeNull();
-  expect(document.querySelectorAll('[data-testid="chat-header-project"]')).toHaveLength(1);
+  await expect.poll(() => machine.innerText.trim()).toBe('');
+  expect(machine.title).toContain(name);
+  expect(machine.offsetWidth).toBeGreaterThanOrEqual(20);
+  expect(env.innerText.trim()).toBe('Base');
+  host.style.width = '560px';
+  await expect.poll(() => env.innerText.trim()).toBe('');
+  expect(env.offsetWidth).toBeGreaterThanOrEqual(20);
+  expect(branch.textContent?.trim()).toBe('feature/header');
+  expectNothingPastTheHeader(header);
   host.style.width = '1200px';
-  await expect.poll(() => machine.offsetWidth).toBeGreaterThan(0);
-  await expect.poll(() => document.querySelector('[data-testid="workspace-menu"]')).toBeNull();
+  await expect.poll(() => machine.innerText.trim()).toBe(name);
 });
 
 it('keeps an open branch picker anchored to the visible control across a resize', async () => {
   setBindingMock('GitListBranches', async () => []);
   setBindingMock('GitMaybeFetchRemotes', async () => false);
   setBindingMock('GitListTags', async () => []);
-  const { branch, facts } = await mountHeader(1200, 'Ops');
+  const { branch, env } = await mountHeader(1200, 'Ops');
   branch.click();
   const menu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Branches"]');
   const anchored = (trigger: HTMLElement) => {
@@ -300,20 +300,21 @@ it('keeps an open branch picker anchored to the visible control across a resize'
   };
   await expect.poll(() => anchored(branch)).toBe(true);
   host.style.width = '560px';
-  await expect.poll(() => anchored(facts)).toBe(true);
+  await expect.poll(() => env.innerText.trim()).toBe('');
+  await expect.poll(() => anchored(branch)).toBe(true);
 });
 
 it('keeps the branch name editor focused and usable when a pane narrows', async () => {
   addProject(LONG_PROJECT);
-  const { header, pane, crumb, title, facts } = await mountHeader(1300);
+  const { header, pane, crumb, title, branch, env } = await mountHeader(1300);
   enterCreateBranchMode(pane.thread!, 'new-branch');
   await tick();
   const input = header.querySelector<HTMLInputElement>('[data-testid="worktree-branch-name-input"]')!;
   input.focus();
   host.style.width = '560px';
-  await expect.poll(() => facts.offsetWidth).toBeGreaterThan(0);
+  await expect.poll(() => env.innerText.trim()).toBe('');
   const row = title.getBoundingClientRect();
-  for (const control of [crumb, facts]) {
+  for (const control of [crumb, branch, env]) {
     const box = control.getBoundingClientRect();
     expect(box.top).toBeLessThan(row.bottom);
     expect(box.bottom).toBeGreaterThan(row.top);
@@ -326,24 +327,38 @@ it('keeps the branch name editor focused and usable when a pane narrows', async 
   expectNothingPastTheHeader(header);
 });
 
-it('restores the branch label when the checkout gets shorter without a resize', async () => {
-  const { header, pane, title, facts } = await mountHeader(720);
+it('uses spare space for the branch and preserves both ends when even the short title cannot make it fit', async () => {
+  const { header, pane, branch, env } = await mountHeader(1400, 'Ops');
   const checkout = (branch: string) => __seedGitStatusForTest('/tmp/workspace', { ...pane.gitStatus.status!, branch });
-  // Size the pane for the short branch and the title at its floor.
-  checkout('main');
-  await expect.poll(() => facts.innerText.trim()).toBe('main');
-  host.style.width = `${header.clientWidth - title.clientWidth + TITLE_FLOOR_PX + 8}px`;
-  await new Promise(requestAnimationFrame);
-  await new Promise(requestAnimationFrame);
-  expect(facts.innerText.trim()).toBe('main');
-  checkout('feature/a-very-long-branch-that-would-take-up-the-whole-header');
-  await expect.poll(() => facts.textContent).toContain('feature/a-very-long-branch');
-  await expect.poll(() => facts.innerText.trim()).toBe('');
-  expect(facts.offsetWidth).toBeGreaterThan(0);
-  checkout('main');
-  await expect.poll(() => facts.innerText.trim()).toBe('main');
-  expectOneRow(header);
+  const long = 'feature/a-very-long-branch-that-would-take-up-the-whole-header';
+  checkout(long);
+  await expect.poll(() => branch.offsetWidth).toBeGreaterThan(300);
+  host.style.width = '720px';
+  await expect.poll(() => env.innerText.trim()).toBe('');
+  expect(branch.title).toContain(long);
+  const head = branch.querySelector<HTMLElement>('[data-branch-head]')!;
+  expect(head.scrollWidth).toBeGreaterThan(head.clientWidth);
+  expect(head.clientWidth).toBeGreaterThan(20);
+  expect(head.nextElementSibling!.clientWidth).toBeGreaterThan(20);
   expectNothingPastTheHeader(header);
+  checkout('main');
+  await expect.poll(() => env.innerText.trim()).toBe('Base');
+  expect(branch.textContent?.trim()).toBe('main');
+  expectOneRow(header);
+});
+
+it('only suppresses a linked worktree label while it repeats the live branch', async () => {
+  const { pane, env } = await mountHeader(1400, 'Ops');
+  const status = pane.gitStatus.status!;
+  __seedGitStatusForTest('/tmp/feature-header', status);
+  await pane.switchThread(makeThread({ id: 'thread-2', title: 'Ops', projectPath: '/tmp/base', workspacePath: '/tmp/feature-header', branch: 'feature/header' }));
+  await expect.poll(() => env.title).toContain('feature-header');
+  expect(env.innerText.trim()).toBe('');
+  const checkout = (branch: string) => __seedGitStatusForTest('/tmp/feature-header', { ...status, branch });
+  checkout('other');
+  await expect.poll(() => env.innerText.trim()).toBe('feature-header');
+  checkout('feature-header');
+  await expect.poll(() => env.innerText.trim()).toBe('');
 });
 
 it('steps down and back up while scrolled wholly left of the window', async () => {

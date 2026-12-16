@@ -796,6 +796,7 @@ export function createUseStickToBottomController(
     observe,
     markStructuralContentPending: () => {
       if (intent.owner !== 'following') return;
+      observers.endColdLoadSettle();
       spring.markStructuralAppend();
     },
     autoScrollInFlight() {

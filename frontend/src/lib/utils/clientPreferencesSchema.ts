@@ -67,6 +67,7 @@ export const CLIENT_PREFERENCE_DEFAULTS = {
   confirmDelete: true,
   autoPinNewThreads: true,
   defaultThreadEnvMode: 'local',
+  projectHeader: 'name',
   projectSortMode: 'lastActivity',
 } satisfies ClientPreferences;
 
@@ -97,6 +98,7 @@ export const CLIENT_PREFERENCE_KEYS = [
   'monoFont',
   'paneDensity',
   'paneDensityCustomPx',
+  'projectHeader',
   'projectSortMode',
   'sansFont',
   'spinnerAnimationsEnabled',
@@ -126,6 +128,7 @@ export const CLIENT_PREFERENCE_OPTIONS: Partial<Record<keyof ClientPreferences, 
   composerMeterStyle: ['rings', 'bars'],
   composerMeterLabel: ['window', 'percent', 'icon-percent'],
   activityRunLiveDefault: ['collapsed', 'expanded'],
+  projectHeader: ['name', 'icon'],
   projectSortMode: ['createdAt', 'lastActivity', 'manual'],
   usagePeriod: ['all', 'day', 'month', 'week'],
 };

@@ -80,8 +80,8 @@ owns the cues that read it again.
 
 Use the stepped working indicator. Do not add a continuously animated spinner.
 
-ChatHeader keeps the project beside the desktop title and folds workspace
-pickers into a menu as space runs out. Phones use the menu for all pickers.
+ChatHeader keeps the project and individual workspace pickers beside the
+desktop title. Phones use a single menu for all pickers.
 Keep shortcuts available while that menu is closed. The agent pane's workspace
 summary stays inert.
 

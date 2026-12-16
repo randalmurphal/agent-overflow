@@ -32,7 +32,8 @@
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { userFacingError } from '../../utils/userFacingError';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import ProjectIcon from '../shared/ProjectIcon.svelte';
+  import { projectIcon } from '../../stores/projectIcons.svelte';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Plus from '@lucide/svelte/icons/plus';
   import { openNewAssistantDialog } from '../../stores/newAssistant.svelte';
@@ -128,6 +129,7 @@
   // the full height of its thread list, and a menu anchored to it opens
   // under the last thread instead of under the header the user clicked.
   let headerEl: HTMLDivElement | undefined = $state(undefined);
+  let icon = $derived(projectIcon(entry.id));
   let contextMenuOpen = $state(false);
   let lastNewThreadContextMenuAt = 0;
 
@@ -457,7 +459,7 @@
         </span>
       {/if}
     </div>
-    <Icon icon={FolderOpen} size={13} strokeWidth={2} class="shrink-0 text-accent/80 opacity-100" />
+    <ProjectIcon {icon} size={icon ? 15 : 13} />
     {#if renameRun}
       {@const run = renameRun}
       <!-- svelte-ignore a11y_autofocus -->

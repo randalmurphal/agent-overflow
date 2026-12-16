@@ -23,6 +23,7 @@ import {
   removeProjectLocal,
   updateProjectLocal,
 } from './projects.svelte';
+import { projectIcon, setProjectIcon } from './projectIcons.svelte';
 import { buildSidebarEntries } from '../components/sidebar/sidebarEntries';
 import { noteProject } from '../transport/entityIndex';
 import { stageBackend } from '../../test/helpers/backends';
@@ -73,6 +74,28 @@ beforeEach(() => {
 });
 
 describe('a row whose key moves', () => {
+  it('keeps a local icon when verification groups two computers and when one copy goes away', () => {
+    addOn(HOME_BACKEND, mkProject('p'));
+    settle();
+    const icon = { kind: 'symbol', symbol: 'Code', color: 'Blue' } as const;
+    expect(setProjectIcon('p', icon)).toBe(true);
+    updateProjectLocal(mkProject('p', { repositoryID: REPO }));
+    settle();
+    addOn('laptop', mkProject('remote', { repositoryID: REPO }));
+    addOn(HOME_BACKEND, mkProject('same-name'));
+    settle();
+    expect(projectIcon('remote')).toEqual(icon);
+    expect(projectIcon('same-name')).toBeNull();
+    deleteProjectLocal('p');
+    settle();
+    expect(projectIcon('remote')).toEqual(icon);
+    deleteProjectLocal('remote');
+    settle();
+    addOn(HOME_BACKEND, mkProject('new', { repositoryID: REPO }));
+    settle();
+    expect(projectIcon('new')).toBeNull();
+  });
+
   it('keeps its fold and limit when its identity arrives, and keeps them persisted under the new key', async () => {
     addOn(HOME_BACKEND, mkProject('p'));
     settle();

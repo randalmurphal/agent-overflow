@@ -6,7 +6,6 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2';
   import Icon from '../primitives/Icon.svelte';
   import ChatHeaderFactsLine from '../chat/ChatHeaderFactsLine.svelte';
-  import type { HeaderDensity } from '../chat/headerSegmentClasses';
   import { composerTriggerClasses } from './triggerClasses';
   import {
     attachedBackendEntry,
@@ -24,7 +23,6 @@
     pane: ThreadPane;
     /** Inert presentation for read-only hosts: no pointer, no focus. */
     readonly?: boolean;
-    density?: HeaderDensity;
     /**
      * Replaces the thread usage chip in the right slot (readonly hosts
      * show the scoped entity's own numbers, not the thread's). Empty
@@ -33,7 +31,7 @@
     usageLabel?: string;
   }
 
-  let { pane, density = 'full', readonly = false, usageLabel = '' }: Props = $props();
+  let { pane, readonly = false, usageLabel = '' }: Props = $props();
   // An ask's copy (Thread.askCopy) is watched and stopped, never steered:
   // the pickers would move it or check out the workspace it shares, so only
   // its usage shows.
@@ -100,7 +98,7 @@
     </div>
   {:else}
     <div class="header-workspace flex shrink-0 items-center gap-1 text-[0.6875rem] text-fg-muted" data-testid="composer-workspace-strip">
-      <ChatHeaderFactsLine {pane} {density} />
+      <ChatHeaderFactsLine {pane} desktop />
     </div>
   {/if}
 {/if}
