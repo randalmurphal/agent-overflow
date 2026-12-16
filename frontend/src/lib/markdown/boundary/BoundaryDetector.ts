@@ -341,8 +341,8 @@ export class BoundaryDetector {
 
       // A later delimiter can turn every line since a pipe into a
       // multiline header, even a line that looks like a heading or quote.
-      // No table crosses a blank line. Still track any fence or list in
-      // the meantime in case this turns out to be ordinary prose.
+      // Release the hold at the first complete blank line. Keep tracking
+      // fences and lists in case this turns out to be ordinary prose.
       const complete = i < lines.length - 1
       const continuesTable = tempContext.possibleTable && (!complete || !isEmptyLine(line))
       const possibleTable = continuesTable || (complete && !wasInFencedCode && !wasInContainer && line.includes('|'))

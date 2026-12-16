@@ -58,6 +58,16 @@ it.each(['# Heading', ' > Quote', '1. first\n1. second'])(
   },
 );
 
+it.each(['Read a | b', '| A | B |\n| - | - |\n| one | two |'])(
+  'holds %j through an adjacent fence until the blank line is complete',
+  (start) => {
+    const splitter = new StreamingBoundarySplitter();
+    const body = start + '\n```js\nrun()\n```\n';
+    expect(splitText(splitter, body)).toEqual({ prefix: '', tail: body });
+    expect(splitText(splitter, body + '\nMore')).toEqual({ prefix: body + '\n', tail: 'More' });
+  },
+);
+
 it.each(['-', '+', '*', '12.', '3)', 'b.', 'XIV)'])(
   'keeps a loose list together across each incomplete %s marker',
   (marker) => {
