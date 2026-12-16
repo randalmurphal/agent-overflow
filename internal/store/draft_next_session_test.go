@@ -21,6 +21,16 @@ func mustStageNextSession(t *testing.T, s *Store, threadID string, choice sessio
 	return write
 }
 
+// insertWarningRow adds a warning row at turn, the row an app notice such
+// as an outside worktree removal writes, which no provider turn holds.
+func insertWarningRow(t *testing.T, s *Store, threadID string, turn int) {
+	t.Helper()
+	if err := insertCarded(s, Item{ID: threadID + "-warning", ThreadID: threadID, TurnIndex: turn, Kind: "error", Role: "system",
+		Status: "completed", Summary: "worktree is gone", Meta: "{}", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // appendRanTurns adds the rows of each turn in [from, to) and the turn row
 // a provider writes when it starts the turn.
 func appendRanTurns(t *testing.T, s *Store, threadID string, from, to int) {
@@ -296,7 +306,9 @@ func TestATransferCarriesTheSessionItsDraftStages(t *testing.T) {
 
 // A cut that removes the thread's last turn clears the next session its
 // draft staged, in the cut's transaction, and reports the draft write; a
-// cut that leaves a turn keeps it. The thread then refuses a new stage.
+// cut that leaves a turn keeps it. The thread then refuses a new stage. A
+// warning row ahead of the first turn survives the cut and is not a turn,
+// as the warning an outside worktree removal posts is not.
 func TestACutThatLeavesNoTurnClearsTheStagedSession(t *testing.T) {
 	for name, cut := range map[string]func(*Store, LiveSession, int) (DraftWrite, error){
 		"from a turn": func(s *Store, live LiveSession, turn int) (DraftWrite, error) {
@@ -315,23 +327,22 @@ func TestACutThatLeavesNoTurnClearsTheStagedSession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newTestStore(t)
 			mustCreateThread(t, s, "T")
-			appendTurns(t, s, "T", 0, 2)
-			insertTurnAt(t, s, "T", "turn-0", 0, 1, 2)
-			insertTurnAt(t, s, "T", "turn-1", 1, 3, 4)
+			insertWarningRow(t, s, "T", 0)
+			appendRanTurns(t, s, "T", 1, 3)
 			if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: "T", Content: "text", UpdatedAt: 1}); err != nil {
 				t.Fatal(err)
 			}
 			mustStageNextSession(t, s, "T", stagedDifferent)
 
-			draft, err := cut(s, mustLiveSession(t, s, "T"), 1)
+			draft, err := cut(s, mustLiveSession(t, s, "T"), 2)
 			if err != nil || draft.Changed {
-				t.Fatalf("a cut that keeps turn 0 = %+v, %v; want the draft untouched", draft, err)
+				t.Fatalf("a cut that keeps turn 1 = %+v, %v; want the draft untouched", draft, err)
 			}
 			if got := mustDraft(t, s, "T"); got.NextSession != stagedDifferent {
-				t.Fatalf("after a cut that keeps turn 0, the draft = %+v, want the session still staged", got)
+				t.Fatalf("after a cut that keeps turn 1, the draft = %+v, want the session still staged", got)
 			}
 
-			draft, err = cut(s, mustLiveSession(t, s, "T"), 0)
+			draft, err = cut(s, mustLiveSession(t, s, "T"), 1)
 			if err != nil || !draft.Changed {
 				t.Fatalf("a cut of the last turn = %+v, %v; want the draft changed", draft, err)
 			}
@@ -344,16 +355,20 @@ func TestACutThatLeavesNoTurnClearsTheStagedSession(t *testing.T) {
 			if got := mustDraft(t, s, "T"); !got.NextSession.IsZero() {
 				t.Fatalf("the refused stage wrote %+v", got.NextSession)
 			}
+			if _, found, err := s.GetThreadItem("T", "T-warning"); err != nil || !found {
+				t.Fatalf("the warning row: found %v, %v; want it kept by the cut", found, err)
+			}
 		})
 	}
 }
 
 // An archive whose draft stages a next session on a conversation with no
 // turn is refused whole: no source keeps that state, so the import does
-// not install it.
+// not install it. Its warning row is not a turn.
 func TestATransferRefusesAStagedSessionWithNoTurn(t *testing.T) {
 	there := newTestStore(t)
 	mustCreateThread(t, there, "T")
+	insertWarningRow(t, there, "T", 0)
 	staged, err := sessionswitch.Encode(stagedDifferent)
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +383,9 @@ func TestATransferRefusesAStagedSessionWithNoTurn(t *testing.T) {
 	var archive strings.Builder
 	if err := there.ExportThreadHistory(context.Background(), "T", &archive); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(archive.String(), `"kind":"item"`) || strings.Contains(archive.String(), `"kind":"turn"`) {
+		t.Fatalf("the archive does not carry a row and no turn:\n%s", archive.String())
 	}
 
 	s := newTestStore(t)

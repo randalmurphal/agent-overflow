@@ -48,9 +48,8 @@ the draft announces the write as any draft write. A draft stages a session
 only while its thread shows a turn a provider ran: a turn row of its own
 or one its fork lineage shows (`timeline_turns`). A send's row lands
 before its provider starts the turn, so staging is refused until the
-first turn starts; a send the provider retires unrun has its row deleted
-and its text returned to the composer, and never made the thread
-stageable. Only a cut removes a turn row a thread shows: a cut that
+first turn starts, and the composer restore that deletes the row of a
+send the provider retires unrun removes no turn row. Only a cut removes a turn row a thread shows: a cut that
 removes the last one (an edit of the first prompt, whether its
 replacement runs or not) clears the staged session in its transaction
 and announces the draft write to every screen. An import whose draft
