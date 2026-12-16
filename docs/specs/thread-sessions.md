@@ -122,13 +122,14 @@ turn. The fold that joins their rows keeps the block and the mark on the
 joined row (`usermessage.JoinMetas`) and records the opening in that row's
 turn in its own transaction (`store.FoldUserTextRows`), whether or not an
 acceptance recorded it earlier in the carrying message's own turn; an
-acceptance after the fold changes nothing. A cut that keeps no message of
-the live session starts the next Claude session fresh, including one
-whose earlier turns a fold emptied.
+acceptance after the fold changes nothing. A fold whose row carries no
+opening runs no statement for it (`TestAFoldWithoutAnOpeningRunsNoStatementForIt`).
 
 A cut at or before the opening turn forgets it in the cut's transaction
 (`store.clearCutOpeningTx`). A fork keeps it only when it keeps that turn
-whole, and a transfer carries it with the session rows.
+whole and its provider session resumes: a Claude tail fork whose capture
+finds no transcript leaf starts fresh and keeps none (`store.ForkCut.FreshSession`).
+A transfer carries it with the session rows.
 
 To place its turn and decide its opening, a send runs 3 statements on a
 thread that never switched, as before, and 3 on a switched thread whose
