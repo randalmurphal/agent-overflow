@@ -488,3 +488,26 @@ func parentUUIDForUserMessageUUIDInTranscript(transcript []map[string]any, messa
 	parent, _ := entry["parentUuid"].(string)
 	return parent, nil
 }
+
+// A cut before the message that opens its chain keeps nothing, which the
+// cut reports as ErrNothingKept; a message the transcript does not hold
+// and a transcript that cannot be read report their own errors.
+func TestACutBeforeTheFirstMessageReportsNothingKept(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.jsonl")
+	if err := os.WriteFile(src, []byte(simple3TurnsJSONL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := WriteForkFileForUserMessageUUID(src, "u1", ""); !errors.Is(err, ErrNothingKept) {
+		t.Fatalf("a cut before the first message: %v, want ErrNothingKept", err)
+	}
+	if _, _, err := WriteForkFileForUserMessageUUID(src, "no-such-uuid", ""); !errors.Is(err, ErrMessageNotFound) || errors.Is(err, ErrNothingKept) {
+		t.Fatalf("a cut at a message the transcript does not hold: %v, want ErrMessageNotFound", err)
+	}
+	if _, _, err := WriteForkFileForUserMessageUUID(filepath.Join(dir, "missing.jsonl"), "u1", ""); err == nil || errors.Is(err, ErrNothingKept) {
+		t.Fatalf("a cut of a transcript that cannot be read: %v, want an error other than ErrNothingKept", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("the refused cuts left %d files (%v), want only the source", len(entries), err)
+	}
+}
