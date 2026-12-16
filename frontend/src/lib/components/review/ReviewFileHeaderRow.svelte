@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import type { BackendKey } from '../../transport/backendKey';
+  import EditorLink from '../common/EditorLink.svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Icon from '../primitives/Icon.svelte';
@@ -41,6 +44,8 @@
 
   let { file, collapsed, onToggle, first = false, overlay = false, onJump, rendered, onToggleRendered }: Props = $props();
 
+  const readCheckout = getContext<() => { backend: BackendKey; workspacePath: string } | null>('reviewCheckout');
+  const checkout = $derived(readCheckout?.());
   const pathSplit = $derived.by(() => {
     const slash = file.path.lastIndexOf('/');
     if (slash < 0) return { dir: '', base: file.path };
@@ -111,6 +116,9 @@
         <span class="shrink-0 text-[0.6875rem] tabular-nums text-error">-{file.deletions}</span>
       {/if}
     </button>
+    {#if checkout && file.kind !== 'deleted'}
+      <EditorLink {...checkout} path={file.path} asIcon class="mr-2" />
+    {/if}
     {#if rendered !== undefined}
       <!-- A text SVG's one toggle: its text diff by default, the image
            (an <img>, never inlined) when on. -->

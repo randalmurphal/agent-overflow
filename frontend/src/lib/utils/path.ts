@@ -12,3 +12,17 @@ function normalizePath(path: string | null | undefined): string {
   const withoutTrailingSlash = trimmed.replace(/\/+$/, '');
   return withoutTrailingSlash || '/';
 }
+
+// Lexical normalization for rooted paths. File access is checked on the owner.
+export function normalizePathSegments(segments: string[]): string[] {
+  const normalized: string[] = [];
+  for (const segment of segments) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      if (normalized.length > 0) normalized.pop();
+      continue;
+    }
+    normalized.push(segment);
+  }
+  return normalized;
+}

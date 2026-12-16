@@ -24,7 +24,6 @@
   import MenuItem from '../primitives/MenuItem.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
-  import { createLifetime } from '../../utils/lifetime';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import {
     saveMenuImageGrant,
@@ -33,8 +32,8 @@
     copyMenuImage,
     copyRepositoryImagePath,
     saveMenuImage,
-    saveMenuImageLabel,
   } from '../../stores/imageMenuActions';
+  import { createLifetime } from '../../utils/lifetime';
   import { taggedMenuImage, type ImageMenuTarget } from '../../utils/imageMenuTags';
 
   type MenuState = {
@@ -48,8 +47,8 @@
   };
 
   let menu = $state<MenuState | null>(null);
+
   const saveGrant = $derived(menu ? saveMenuImageGrant(menu.target) : 'granted');
-  const saveLabel = $derived(menu ? saveMenuImageLabel(menu.target) : 'Save Image');
 
   // Set by a press outside a menu raised over a dialog; spent by the click
   // that press produces.
@@ -193,7 +192,7 @@
       <MenuItem label="Copy Path" onSelect={copyPath} />
     {/if}
     <MenuItem
-      label={saveLabel}
+      label="Save Image"
       disabled={saveGrant !== 'granted'}
       title={grantBlockedTitle(saveGrant)}
       onSelect={saveImage}

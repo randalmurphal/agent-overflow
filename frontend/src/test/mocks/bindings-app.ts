@@ -712,6 +712,9 @@ export class WSLDistro {
 // internal/settings/models.js + models.js (not aliased), so tests use
 // the real generated classes — only the RPC functions need stubs.
 export const OpenInEditor = dispatch('OpenInEditor');
+export const OpenSSHWorkspace = dispatch('OpenSSHWorkspace');
+export const ReadWorkspaceText = dispatch('ReadWorkspaceText');
+export const MintDesktopDownloadTicket = dispatch('MintDesktopDownloadTicket');
 export const OpenExternalURL = dispatch('OpenExternalURL');
 export const ListAvailableEditors = dispatch('ListAvailableEditors');
 

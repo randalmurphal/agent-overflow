@@ -303,6 +303,8 @@ const EMPTY = createEditors(HOME_BACKEND);
 function syncComputers(): void {
   synced.current = true;
   const live = new Set(attachedBackends().map((entry) => entry.id));
+  // A standalone desktop still owns the local editor catalog.
+  live.add(HOME_BACKEND);
   for (const backend of live) {
     if (computers.has(backend)) continue;
     const state = createEditors(backend);

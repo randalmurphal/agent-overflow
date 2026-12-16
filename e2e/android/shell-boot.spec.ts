@@ -1102,6 +1102,34 @@ test('a timeline pull and a successful Send dismiss the system keyboard', async 
   await expect.poll(() => keyboardShown(device)).toBe(false);
 });
 
+test('Save Image writes the original from a paired computer to an Android document', async ({ device, harness, page }) => {
+  test.skip(HUMAN_LOCK, 'this case drives the emulator document picker and checks its Downloads directory');
+  const name = `ao-${Date.now()}.svg`;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="green"/></svg>';
+  await harness.rpc('HarnessSeed', {
+    projects: [{
+      name: 'shell-download',
+      repo: { commits: [{ message: 'chart', files: { [name]: svg } }] },
+      threads: [{ title: 'Save chart', provider: 'claude', turns: [{
+        userText: 'hi', items: [{ kind: 'assistant_text', summary: `![Chart](${name})` }],
+      }] }],
+    }],
+  });
+  await pairAndUnlock(harness, page, device);
+  await page.getByTestId('thread-row').filter({ hasText: 'Save chart' }).click();
+  const image = page.locator('img[data-markdown-image-src]');
+  await expect(image).toBeVisible();
+  await image.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 64, clientY: 128 });
+  await page.getByRole('menuitem', { name: 'Save Image' }).click({ noWaitAfter: true });
+  const path = `/sdcard/Download/${name}`;
+  try {
+    await tapNode(device, { text: /^(SAVE|Save)$/, enabled: true });
+    await expect.poll(async () => (await device.shell(`cat ${path}`)).toString()).toBe(svg);
+  } finally {
+    await device.shell(`rm -f ${path}`);
+  }
+});
+
 test('a remote website waits for confirmation and opens outside the Android shell', async ({ device, harness, page }) => {
   const { projects: [project] } = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{

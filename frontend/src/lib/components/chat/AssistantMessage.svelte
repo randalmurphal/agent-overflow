@@ -29,7 +29,7 @@
   } from './markdown/streamingAssistantLiteralOwner';
   import type { StreamingAssistantRenderContext } from '../../stores/streamingAssistantReveal';
   import { previewRewriteKey } from '../../stores/devServers.svelte';
-  import { hasScope } from '../../transport/scopes';
+  import { scopeGrant } from '../../transport/scopes';
   import { threadMachine, verifiedThreadMachine } from '../../stores/attachedBackends.svelte';
   import { isHarnessSession } from '../../transport/harnessMode';
   import { createLifetime } from '../../utils/lifetime';
@@ -182,7 +182,7 @@
     const nextVolatileTailVisible = !nextStreaming || getSettings().streamingEnabled;
     // The same per-machine question ChatMarkdown asks for its own path
     // links, so the two decisions cannot disagree on one row.
-    const nextPathLinksInert = !hasScope('host', threadMachine(threadId, null));
+    const nextPathLinksInert = scopeGrant('files:read', threadMachine(threadId, null)) !== 'granted';
     const nextWorkspacePath = workspacePath;
     const nextPreviewKey = previewRewriteKey(threadId);
     if (

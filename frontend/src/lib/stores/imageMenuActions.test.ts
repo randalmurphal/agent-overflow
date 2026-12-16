@@ -8,7 +8,6 @@ import {
   copyRepositoryImagePath,
   downloadName,
   saveMenuImage,
-  saveMenuImageLabel,
 } from './imageMenuActions';
 import { attachmentImageMenuTag, forgeImageMenuTag, localImageMenuTag, repositoryImageMenuTag, taggedMenuImage, type ImageMenuTarget, type LocalMenuImage } from '../utils/imageMenuTags';
 import { buildForgeAttachmentHref, parseForgeAttachmentHref } from '../utils/forgeAttachments';
@@ -26,25 +25,12 @@ import { prKey } from '../utils/prReference';
 import { composeWorkspaceKey } from '../utils/workspaceKey';
 import type { WorkspaceRef } from '../types/git';
 
-const nativeShell = vi.hoisted(() => ({ value: false }));
-const webviewHosted = vi.hoisted(() => ({ value: false }));
-// Back to the desktop page before the between-test steps reset the
-// computers, which attach the page's own by what the platform says.
-afterEach(() => {
-  nativeShell.value = false;
-  webviewHosted.value = false;
-});
 const scopes = vi.hoisted(() => ({ host: false, write: true, git: true, files: true }));
 const forgeCache = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn(), original: vi.fn() }));
 const openForge = vi.hoisted(() => vi.fn(async () => {}));
 const toasts = vi.hoisted(() => [] as Array<[string, string]>);
-const openedExternally = vi.hoisted(() => [] as string[]);
 const toastErrors = vi.hoisted(() => [] as unknown[]);
 
-vi.mock('../transport/pageHost', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../transport/pageHost')>()),
-  isWebviewHosted: () => webviewHosted.value,
-}));
 const scopeHeld = vi.hoisted(() => (scope: string) =>
   scope === 'host'
     ? scopes.host
@@ -66,13 +52,6 @@ vi.mock('./forgeAttachmentCache', async (importOriginal) => ({
 vi.mock('./forgeAttachmentActions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./forgeAttachmentActions')>()),
   openForgeAttachment: (...args: unknown[]) => openForge(...(args as [])),
-}));
-vi.mock('./externalLinks', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./externalLinks')>()),
-  handleExternalURL: async (url: string) => {
-    openedExternally.push(url);
-    return true;
-  },
 }));
 vi.mock('./toast.svelte', () => ({
   addToast: (kind: string, message: string) => {
@@ -198,8 +177,6 @@ describe('copying an attachment image', () => {
 
 describe('saving an attachment image', () => {
   beforeEach(() => {
-    nativeShell.value = false;
-    webviewHosted.value = false;
     scopes.host = false;
     scopes.write = true;
     toasts.length = 0;
@@ -217,22 +194,6 @@ describe('saving an attachment image', () => {
     await saveMenuImage(REF);
     expect(save).toHaveBeenCalledWith('thread-1', 'att-1');
     expect(toasts).toEqual([['success', 'Saved to /home/u/Downloads/shot.webp']]);
-  });
-
-  it('writes it on the owning computer, and says so, from a webview or the phone', async () => {
-    for (const shell of ['webview', 'phone'] as const) {
-      toasts.length = 0;
-      webviewHosted.value = shell === 'webview';
-      nativeShell.value = shell === 'phone';
-      const save = setBindingMock('SaveAttachment', async () => '/home/u/Downloads/shot.webp');
-      const clicks = vi.spyOn(HTMLAnchorElement.prototype, 'click');
-      await saveMenuImage(REF);
-      expect(save).toHaveBeenCalledWith('thread-1', 'att-1');
-      expect(clicks).not.toHaveBeenCalled();
-      expect(toasts).toHaveLength(1);
-      expect(toasts[0][0]).toBe('success');
-      expect(toasts[0][1]).toMatch(/^Saved on .+: \/home\/u\/Downloads\/shot\.webp$/);
-    }
   });
 
   it('downloads the original bytes under the attachment name in a connected browser', async () => {
@@ -300,8 +261,6 @@ describe('saving an attachment image', () => {
 
 describe('whether this page may save', () => {
   beforeEach(() => {
-    nativeShell.value = false;
-    webviewHosted.value = false;
     scopes.host = false;
     scopes.write = false;
   });
@@ -310,8 +269,7 @@ describe('whether this page may save', () => {
     // Connected browser: a download reads through the same route the
     // lightbox does, so no write grant is involved.
     expect(saveMenuImageGrant(REF)).toBe('granted');
-    // Phone shell or webview on another computer: the backend writes.
-    nativeShell.value = true;
+    scopes.host = true;
     expect(saveMenuImageGrant(REF)).toBe('refused');
     scopes.write = true;
     expect(saveMenuImageGrant(REF)).toBe('granted');
@@ -331,8 +289,6 @@ describe('the browser download name', () => {
 describe('forge images', () => {
   const originalClipboard = navigator.clipboard;
   beforeEach(() => {
-    nativeShell.value = false;
-    webviewHosted.value = false;
     scopes.host = false;
     scopes.git = true;
     forgeCache.acquire.mockReset();
@@ -436,16 +392,6 @@ describe('forge images', () => {
     expect(saveMenuImageGrant(FORGE)).toBe('granted');
   });
 
-  it('says Open on the forge where the action opens the browser instead of saving', () => {
-    expect(saveMenuImageLabel(FORGE)).toBe('Save Image');
-    nativeShell.value = true;
-    expect(saveMenuImageLabel(FORGE)).toBe('Open on GitHub');
-    // Opening a page needs no grant.
-    scopes.git = false;
-    expect(saveMenuImageGrant(FORGE)).toBe('granted');
-    // A thread attachment has no forge page: its save is always a save.
-    expect(saveMenuImageLabel(REF)).toBe('Save Image');
-  });
 });
 
 describe('local images', () => {
@@ -469,8 +415,6 @@ describe('local images', () => {
   }
 
   beforeEach(() => {
-    nativeShell.value = false;
-    webviewHosted.value = false;
     scopes.host = false;
     scopes.write = true;
     scopes.files = true;
@@ -633,21 +577,6 @@ describe('local images', () => {
       expect(toasts).toEqual([['success', 'Saved to /home/u/Downloads/shot one.png']]);
     });
 
-    it('writes it on that computer, and says so, from a webview or the phone', async () => {
-      for (const shell of ['webview', 'phone'] as const) {
-        toasts.length = 0;
-        webviewHosted.value = shell === 'webview';
-        nativeShell.value = shell === 'phone';
-        const save = setBindingMock('SaveLocalImage', async () => '/home/u/Downloads/shot one.png');
-        const read = mockLocalImage();
-        await saveMenuImage(LOCAL);
-        expect(save).toHaveBeenCalledWith('/repo/docs/shot one.png', '/repo');
-        expect(read).not.toHaveBeenCalled();
-        expect(toasts).toHaveLength(1);
-        expect(toasts[0][0]).toBe('success');
-        expect(toasts[0][1]).toMatch(/^Saved on .+: \/home\/u\/Downloads\/shot one\.png$/);
-      }
-    });
 
     it("downloads the file's original under its own name in a connected browser", async () => {
       vi.useFakeTimers({ toFake: ['setTimeout'] });
@@ -710,11 +639,6 @@ describe('local images', () => {
       expect(saveMenuImageGrant(LOCAL)).toBe('granted');
     });
 
-    it('is always labelled Save Image: a local file has no page to open instead', () => {
-      expect(saveMenuImageLabel(LOCAL)).toBe('Save Image');
-      nativeShell.value = true;
-      expect(saveMenuImageLabel(LOCAL)).toBe('Save Image');
-    });
   });
 });
 
@@ -756,14 +680,11 @@ describe('repository images', () => {
   }
 
   beforeEach(() => {
-    nativeShell.value = false;
-    webviewHosted.value = false;
     scopes.host = false;
     scopes.write = true;
     scopes.files = true;
     toasts.length = 0;
     toastErrors.length = 0;
-    openedExternally.length = 0;
     noteForgeFactsWorkspace(composeWorkspaceKey('gpu', prKey(PR)), WORKSPACE);
   });
   afterEach(() => {
@@ -849,21 +770,6 @@ describe('repository images', () => {
       expect(toasts).toEqual([['success', 'Saved to /home/u/Downloads/a shot.png']]);
     });
 
-    it('opens the file on the forge from a webview or the phone, and says so', async () => {
-      const save = setBindingMock('SaveGitBlobImage', async () => '/unused');
-      for (const shell of ['webview', 'phone'] as const) {
-        webviewHosted.value = shell === 'webview';
-        nativeShell.value = shell === 'phone';
-        expect(saveMenuImageLabel(REPOSITORY)).toBe('Open on GitHub');
-        const gitlab: ImageMenuTarget = { kind: 'repository', image: { ...CLAIM, pr: { ...PR, forge: 'gitlab', host: 'gitlab.com' } } };
-        expect(saveMenuImageLabel(gitlab)).toBe('Open on GitLab');
-        await saveMenuImage(REPOSITORY);
-      }
-      expect(openedExternally).toEqual([CLAIM.browserUrl, CLAIM.browserUrl]);
-      expect(save).not.toHaveBeenCalled();
-      expect(toasts).toEqual([]);
-    });
-
     it("downloads the blob's original under the file's name in a connected browser", async () => {
       vi.useFakeTimers({ toFake: ['setTimeout'] });
       const mint = mockGitBlobImage(() => ({ blob: new Blob(['full-size'], { type: 'image/png' }) }));
@@ -878,7 +784,6 @@ describe('repository images', () => {
       vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
         clicks.push([this.getAttribute('href') ?? '', this.getAttribute('download') ?? '']);
       });
-      expect(saveMenuImageLabel(REPOSITORY)).toBe('Save Image');
       await saveMenuImage(REPOSITORY);
       expect(save).not.toHaveBeenCalled();
       expect(mint).toHaveBeenCalledWith(WORKSPACE, OID, 0);
@@ -921,24 +826,6 @@ describe('repository images', () => {
       expect(saveMenuImageGrant(REPOSITORY)).toBe('refused');
       scopes.write = true;
       expect(saveMenuImageGrant(REPOSITORY)).toBe('granted');
-      // Opening the forge page needs no grant.
-      scopes.write = false;
-      scopes.host = false;
-      nativeShell.value = true;
-      expect(saveMenuImageGrant(REPOSITORY)).toBe('granted');
     });
   });
-});
-
-let capacitorDescriptor: PropertyDescriptor | undefined;
-beforeEach(() => {
-  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
-  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
-    isNativePlatform: () => nativeShell.value,
-    getPlatform: () => 'web',
-  };
-});
-afterEach(() => {
-  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
-  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

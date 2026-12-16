@@ -39,6 +39,7 @@ import {
 import { deleteSideChatThread } from './sideChatThread';
 import { closeTicketPane } from './ticketPanes.svelte';
 import { closeToolPane, toolKindOf } from './toolPanes.svelte';
+import type { FileLocation } from '../types/fileLocation';
 import { createStore } from '../utils/store.svelte';
 
 export type CompanionKind = CompanionPaneKind;
@@ -57,7 +58,16 @@ function isEphemeralCompanionKind(kind: CompanionKind): boolean {
   return kind === 'take-control' || kind === 'browser' || kind === 'side-chat' || kind === 'agent-thread';
 }
 
+export type ReviewFileLocation = FileLocation & { subject: string; returnToReview: boolean };
+
+export function setReviewFile(companion: CompanionPaneState, file?: ReviewFileLocation): void {
+  if (companion.kind !== 'review' || companion.file === file
+      || companionForSource(companion.sourcePaneId, 'review') !== companion) return;
+  registerCompanionPane({ ...companion, file });
+}
+
 export interface CompanionPaneState {
+  file?: ReviewFileLocation;
   paneId: string;
   kind: CompanionKind;
   sourcePaneId: string;

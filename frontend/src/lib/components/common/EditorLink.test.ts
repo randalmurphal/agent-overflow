@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import EditorHostDialog from './EditorHostDialog.svelte';
+import { openWorkspaceInEditor } from '../../stores/openInEditor';
+import { saveComputerSSH } from '../../stores/computerSSH.svelte';
 import EditorLink from './EditorLink.svelte';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
@@ -18,6 +21,28 @@ describe('<EditorLink>', () => {
 
   afterEach(() => {
     setPageGrantsFromBootstrap(false);
+  });
+
+  it('asks once for a local SSH alias and opens the selected file only on confirmation', async () => {
+    const launch = setBindingMock('OpenSSHWorkspace', vi.fn(async () => undefined));
+    saveComputerSSH('other', { target: 'user@server', binary: 'agent-overflow' });
+    setBindingMock('ListSSHConfigHosts', async () => ['server-alias']);
+    const dialog = render(EditorHostDialog);
+    const view = render(EditorLink, { props: {
+      asIcon: true, backend: 'other', path: 'src/a.ts', workspacePath: '/two', line: 42, col: 7,
+    } });
+    const link = view.getByTestId('editor-link-icon');
+    await fireEvent.click(link);
+    await fireEvent.click(await dialog.findByText('Cancel'));
+    expect(launch).not.toHaveBeenCalled();
+    await fireEvent.click(link);
+    const alias = await dialog.findByLabelText('SSH host for other');
+    await fireEvent.input(alias, { target: { value: 'server-alias' } });
+    await fireEvent.click(dialog.getByText('Save and open'));
+    await waitFor(() => expect(launch).toHaveBeenCalledWith('server-alias', '/two', 'src/a.ts', 42, 7, ''));
+    await openWorkspaceInEditor('other', '/three', 'zed');
+    expect(launch).toHaveBeenLastCalledWith('server-alias', '/three', '', 0, 0, 'zed');
+    expect(launch).toHaveBeenCalledTimes(2);
   });
 
   it('renders inline with the path as text by default', () => {
@@ -48,7 +73,7 @@ describe('<EditorLink>', () => {
   ])('%s', async (_case, props, args) => {
     const mock = setBindingMock('OpenInEditor', vi.fn(async () => undefined));
     const { getByTestId } = render(EditorLink, { props: { backend: '', ...props } });
-    await fireEvent.click(getByTestId('editor-link'));
+    await fireEvent.click(getByTestId('editor-link'), { ctrlKey: true });
     await waitFor(() => {
       expect(mock).toHaveBeenCalledTimes(1);
     });
@@ -60,7 +85,7 @@ describe('<EditorLink>', () => {
       throw new Error('no editor available — set $EDITOR');
     }));
     const { getByTestId } = render(EditorLink, { props: { backend: '', path: 'a.ts' } });
-    await fireEvent.click(getByTestId('editor-link'));
+    await fireEvent.click(getByTestId('editor-link'), { ctrlKey: true });
     await waitFor(() => {
       const toasts = getToasts();
       const match = toasts.find((t) => t.message === 'no editor available — set $EDITOR');
@@ -92,7 +117,7 @@ describe('<EditorLink>', () => {
     setBindingMock('OpenInEditor', vi.fn(async () => undefined));
     const { getByTestId } = render(EditorLink, { props: { backend: '', path: 'a.ts' } });
     const link = getByTestId('editor-link');
-    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
     link.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     // Ensure the binding was still invoked despite preventDefault.
@@ -109,8 +134,8 @@ describe('<EditorLink>', () => {
     });
     const link = getByTestId('editor-link');
     expect(link.textContent).toBe('c.ts');
-    expect(link.getAttribute('title')).toBe('Open c.ts in editor');
-    expect(link.getAttribute('aria-label')).toBe('Open c.ts in editor');
+    expect(link.getAttribute('title')).toBe('View c.ts');
+    expect(link.getAttribute('aria-label')).toBe('View c.ts');
   });
 
   it('does not duplicate line and column suffixes in labelled editor tooltips', () => {
@@ -119,7 +144,7 @@ describe('<EditorLink>', () => {
       props: { backend: '', path: 'src/lib/foo.ts', line: 12, col: 4, label: 'foo.ts:12:4' },
     });
     expect(getByTestId('editor-link').getAttribute('title')).toBe(
-      'Open foo.ts:12:4 in editor',
+      'View foo.ts:12:4',
     );
   });
 

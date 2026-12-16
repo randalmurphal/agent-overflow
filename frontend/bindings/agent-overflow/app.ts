@@ -50,6 +50,9 @@ import * as devscan$0 from "./internal/devscan/models.js";
 import * as dirbrowse$0 from "./internal/dirbrowse/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as editor$0 from "./internal/editor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as flushqueue$0 from "./internal/flushqueue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -4253,6 +4256,14 @@ export function MintBrowserPreviewURL(threadID: string, offerID: string): $Cance
 }
 
 /**
+ * MintDesktopDownloadTicket lets the host stream a file it already fetched
+ * from another computer to this desktop's Downloads folder.
+ */
+export function MintDesktopDownloadTicket(filename: string, mimeType: string, size: number): $CancellablePromise<string> {
+    return $Call.ByID(4272143675, filename, mimeType, size);
+}
+
+/**
  * MintDevicePairing issues a pairing link for a new device of the named
  * class and access level, and returns the URL that device should open.
  * 
@@ -4602,6 +4613,14 @@ export function OpenPRThread(req: app$0.OpenPRThreadRequest): $CancellablePromis
     return $Call.ByID(2660387675, req).then(($result: any) => {
         return $$createType231($result);
     });
+}
+
+/**
+ * OpenSSHWorkspace runs the viewing desktop's chosen IDE. The SSH config
+ * alias is chosen locally, never taken from a file link or a peer route.
+ */
+export function OpenSSHWorkspace(alias: string, workspace: string, path: string, line: number, col: number, editorID: string): $CancellablePromise<void> {
+    return $Call.ByID(870177942, alias, workspace, path, line, col, editorID);
 }
 
 /**
@@ -5081,6 +5100,15 @@ export function ReadThreadRemoteLog(threadID: string, computerID: string, reques
  */
 export function ReadTrackerWorklogDays(connectionID: string, timeZone: string): $CancellablePromise<void> {
     return $Call.ByID(751780983, connectionID, timeZone);
+}
+
+/**
+ * ReadWorkspaceText reads the current checkout, including unchanged files.
+ * ResolveWorkspace authenticates the root independently of the link. The
+ * reader keeps the open descriptor inside that root, including symlinks.
+ */
+export function ReadWorkspaceText(ws: app$0.WorkspaceRef, path: string): $CancellablePromise<string> {
+    return $Call.ByID(492777069, ws, path);
 }
 
 /**
@@ -8849,7 +8877,7 @@ const $$createType169 = store$0.AsyncQuestion.createFrom;
 const $$createType170 = $Create.Array($$createType169);
 const $$createType171 = store$0.Attachment.createFrom;
 const $$createType172 = $Create.Array($$createType171);
-const $$createType173 = app$0.EditorInfo.createFrom;
+const $$createType173 = editor$0.Info.createFrom;
 const $$createType174 = $Create.Array($$createType173);
 const $$createType175 = attachedbackends$0.Attached.createFrom;
 const $$createType176 = $Create.Array($$createType175);

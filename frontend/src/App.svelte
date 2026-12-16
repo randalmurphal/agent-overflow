@@ -150,7 +150,8 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   import { setAppShellWidth } from './lib/stores/layoutMetrics.svelte';
   import DiagramInteractionHost from './lib/components/chat/DiagramInteractionHost.svelte';
   import ImageMenuHost from './lib/components/chat/ImageMenuHost.svelte';
-  import ExpandedImageDialog from './lib/components/chat/ExpandedImageDialog.svelte';
+  import { errString as imageError } from './lib/utils/errors';
+  import { editorHostChoice } from './lib/stores/editorHost.svelte';
   import { closeImageLightbox, imageLightbox } from './lib/stores/imageLightbox.svelte';
   import FootnotePopoverHost from './lib/components/chat/FootnotePopoverHost.svelte';
   import ExternalLinkContextHost from './lib/components/shared/ExternalLinkContextHost.svelte';
@@ -853,7 +854,16 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
 <ExternalLinkContextHost />
 <!-- The ticket finder a thread's Link ticket… or Change ticket… opens. -->
 <ThreadTicketFinderHost />
+<LazyOverlay
+  load={() => import('./lib/components/common/EditorHostDialog.svelte')}
+  active={editorHostChoice() !== null}
+  props={{}}
+/>
 <!-- The one image lightbox; any image opens it through stores/imageLightbox. -->
 {#if lightbox}
-  <ExpandedImageDialog preview={lightbox} onClose={closeImageLightbox} />
+  {#await import('./lib/components/chat/ExpandedImageDialog.svelte') then { default: ExpandedImageDialog }}
+    <ExpandedImageDialog preview={lightbox} onClose={closeImageLightbox} />
+  {:catch err}
+    <button class="fixed inset-0 z-50 bg-surface-1 text-error" onclick={closeImageLightbox}>Could not show image. {imageError(err)}</button>
+  {/await}
 {/if}

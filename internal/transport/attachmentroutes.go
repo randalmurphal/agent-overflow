@@ -357,6 +357,62 @@ func (s *Server) MintAttachmentUploadTicket(threadID, filename, mimeType string,
 	return fmt.Sprintf("/attachments/upload?%s=%s", AttachmentTicketParam, url.QueryEscape(ticket)), nil
 }
 
+// MintDesktopDownloadTicket uses the same streamed PUT endpoint, but
+// only the viewing desktop can grant a write to its Downloads directory.
+// Keeping this separate from attachment tickets prevents an upload from
+// changing destinations by supplying a special thread id.
+func (s *Server) MintDesktopDownloadTicket(filename, mimeType string, size int64) (string, error) {
+	if s.cfg.SaveDownload == nil {
+		return "", errors.New("desktop downloads are unavailable")
+	}
+	if size < 0 || size > 256<<20 {
+		return "", errors.New("file exceeds the 256 MiB download limit")
+	}
+	if filename == "" || len(filename) > 1024 || len(mimeType) > 256 || strings.Contains(filename+mimeType, attachmentSubjectSeparator) {
+		return "", errors.New("invalid download name or content type")
+	}
+	ticket, err := s.desktopDownloadTickets.mint(strings.Join([]string{strconv.FormatInt(size, 10), mimeType, filename}, attachmentSubjectSeparator))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("/attachments/upload?%s=%s", AttachmentTicketParam, url.QueryEscape(ticket)), nil
+}
+
+func (s *Server) receiveDesktopDownload(w http.ResponseWriter, r *http.Request, subject string) {
+	fields := strings.SplitN(subject, attachmentSubjectSeparator, 3)
+	if len(fields) != 3 {
+		http.NotFound(w, r)
+		return
+	}
+	size, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil || size < 0 || (r.ContentLength >= 0 && r.ContentLength != size) {
+		http.Error(w, "size mismatch", http.StatusBadRequest)
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, size)
+	path, err := s.cfg.SaveDownload(fields[2], fields[1], func(out io.Writer) error {
+		n, err := io.Copy(out, body)
+		if err != nil {
+			return err
+		}
+		if n != size {
+			return io.ErrUnexpectedEOF
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("transport: desktop download: %v", err)
+		http.Error(w, "could not write to Downloads", http.StatusInternalServerError)
+		return
+	}
+	WriteSecurityHeaders(w.Header(), s.csp)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(path); err != nil {
+		log.Printf("transport: confirm desktop download: %v", err)
+	}
+}
+
 // handleAttachmentDownload answers AttachmentDownloadPath.
 //
 // http.ServeContent does the response: Range, If-Modified-Since, If-Range
@@ -431,12 +487,17 @@ func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request
 // because a declared length is a claim and the bytes are the verdict — a
 // chunked body declares nothing at all.
 func (s *Server) handleAttachmentUpload(w http.ResponseWriter, r *http.Request) {
+	ticket := r.URL.Query().Get(AttachmentTicketParam)
+	if subject, ok := s.desktopDownloadTickets.consume(ticket); ok {
+		s.receiveDesktopDownload(w, r, subject)
+		return
+	}
 	transfer := s.cfg.AttachmentTransfer
 	if transfer == nil {
 		http.NotFound(w, r)
 		return
 	}
-	subject, ok := s.attachmentUploadTickets.consume(r.URL.Query().Get(AttachmentTicketParam))
+	subject, ok := s.attachmentUploadTickets.consume(ticket)
 	if !ok {
 		http.NotFound(w, r)
 		return

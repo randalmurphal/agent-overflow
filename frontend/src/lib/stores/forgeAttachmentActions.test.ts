@@ -5,20 +5,13 @@ import { buildForgeAttachmentHref, parseForgeAttachmentHref } from '../utils/for
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { PRRef } from '../utils/prReference';
 
-const nativeShell = vi.hoisted(() => ({ value: false }));
-const webviewHosted = vi.hoisted(() => ({ value: false }));
 const hostScope = vi.hoisted(() => ({ value: false }));
 const toasts = vi.hoisted(() => [] as Array<[string, string]>);
 const toastErrors = vi.hoisted(() => [] as unknown[]);
-const externalOpens = vi.hoisted(() => [] as string[]);
 const release = vi.hoisted(() => vi.fn());
 const acquired = vi.hoisted(() => ({ value: Promise.resolve({}) as Promise<unknown> }));
 const original = vi.hoisted(() => vi.fn(async () => new Blob(['full'], { type: 'image/png' })));
 
-vi.mock('../transport/pageHost', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../transport/pageHost')>()),
-  isWebviewHosted: () => webviewHosted.value,
-}));
 vi.mock('../transport/scopes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/scopes')>()),
   hasScope: () => hostScope.value,
@@ -27,16 +20,9 @@ vi.mock('../transport/backends', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/backends')>()),
   withBackendTarget: <T>(_backend: string, run: () => T): T => run(),
 }));
-vi.mock('./attachedBackends.svelte', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./attachedBackends.svelte')>()),
-  attachedBackendNameNow: (key: string) => (key === 'gpu' ? 'gpu-box' : null),
-}));
 vi.mock('./toast.svelte', () => ({
   addToast: (kind: string, message: string) => { toasts.push([kind, message]); return 'id'; },
   addErrorToast: (message: string, err: unknown) => { toasts.push(['error', message]); toastErrors.push(err); return 'id'; },
-}));
-vi.mock('./externalLinks', () => ({
-  handleExternalURL: async (url: string) => { externalOpens.push(url); return true; },
 }));
 vi.mock('./forgeAttachmentCache', () => ({
   acquirePaintedForgeAttachment: () => ({ value: acquired.value, release }),
@@ -46,7 +32,6 @@ vi.mock('./forgeAttachmentCache', () => ({
 const HEX = '0123456789abcdef0123456789abcdef';
 const MR: PRRef = { forge: 'gitlab', host: 'gitlab.com', namespace: 'group', repo: 'widget', number: 3 };
 const WEB = 'https://gitlab.example.test/group/widget/-/merge_requests/3';
-const FORGE_URL = `https://gitlab.example.test/group/widget/uploads/${HEX}/report.pdf`;
 const WIRE_REF = { Forge: 'gitlab', Host: 'gitlab.com', Namespace: 'group', Repo: 'widget', Number: 3 };
 
 function parsed(webBase = WEB) {
@@ -69,16 +54,14 @@ function spyAnchorClicks(): Array<[string, string]> {
 
 describe('activating a forge attachment', () => {
   beforeEach(() => {
-    nativeShell.value = false;
-    webviewHosted.value = false;
     hostScope.value = false;
     toasts.length = 0;
     toastErrors.length = 0;
-    externalOpens.length = 0;
     release.mockClear();
     original.mockClear();
     acquired.value = Promise.resolve({
       url: 'blob:forge-1',
+      blob: new Blob(['pdf']),
       mimeType: 'application/octet-stream',
       kind: 'file',
       sizeBytes: 3,
@@ -89,35 +72,6 @@ describe('activating a forge attachment', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     document.body.innerHTML = '';
-  });
-
-  it('opens the forge in the phone shell, where the user is already signed in', async () => {
-    nativeShell.value = true;
-    hostScope.value = true;
-    await openForgeAttachment(parsed());
-    expect(externalOpens).toEqual([FORGE_URL]);
-    expect(toasts).toEqual([]);
-  });
-
-  it("opens the forge from the desktop webview showing another computer's PR", async () => {
-    webviewHosted.value = true;
-    const clicks = spyAnchorClicks();
-    await openForgeAttachment(parsed());
-    expect(externalOpens).toEqual([FORGE_URL]);
-    // No blob download is attempted: the webview has nothing to service it.
-    expect(clicks).toEqual([]);
-    expect(toasts).toEqual([]);
-  });
-
-  it('saves on the owning computer, and says which, from a webview with no forge URL', async () => {
-    webviewHosted.value = true;
-    const save = setBindingMock('SaveForgeAttachment', async () => '/home/u/Downloads/report.pdf');
-    const clicks = spyAnchorClicks();
-    await openForgeAttachment(parsed(''));
-    expect(externalOpens).toEqual([]);
-    expect(clicks).toEqual([]);
-    expect(save).toHaveBeenCalledWith(WIRE_REF, `/uploads/${HEX}/report.pdf`);
-    expect(toasts).toEqual([['success', 'Saved on gpu-box: /home/u/Downloads/report.pdf']]);
   });
 
   it('writes the file on the computer that owns the PR when this page may act there', async () => {
@@ -142,7 +96,7 @@ describe('activating a forge attachment', () => {
   it('downloads through the browser when there is no desktop to write to', async () => {
     const downloads = spyAnchorClicks();
     await openForgeAttachment(parsed());
-    expect(downloads).toEqual([['blob:forge-1', 'report.pdf']]);
+    expect(downloads).toEqual([[expect.stringMatching(/^blob:/), 'report.pdf']]);
     expect(original).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledTimes(1);
     // Nothing is left behind in the document.
@@ -187,17 +141,4 @@ describe('activating a forge attachment', () => {
     expect(toastErrors).toEqual([expect.any(Error)]);
     expect(release).toHaveBeenCalledTimes(1);
   });
-});
-
-let capacitorDescriptor: PropertyDescriptor | undefined;
-beforeEach(() => {
-  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
-  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
-    isNativePlatform: () => nativeShell.value,
-    getPlatform: () => 'web',
-  };
-});
-afterEach(() => {
-  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
-  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

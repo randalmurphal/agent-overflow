@@ -1,23 +1,13 @@
-// Marked inline extension that turns server-validated path tokens
-// into clickable links DURING the initial markdown parse — replacing
-// the legacy post-render DOM walker — and rewrites path-shaped
-// markdown-link hrefs to the same editor scheme.
-//
-// For PROSE tokens, the Go side (`internal/pathlinks`) is the only
-// thing that decides whether a token is really a path on disk. This
-// file never invents prose matches on its own. Markdown-link HREFS
-// (`[label](/abs/file.md)`) are the deliberate exception: they are
-// explicit link destinations the user must click, so they become
-// editor affordances without render-time validation and the backend
-// (`editor.ResolvePath`) is the gate at click time — see
-// `parsePathShapedHref`.
+// Prose paths come only from the server-validated allowlist. Explicit
+// Markdown destinations need no render-time I/O. The chosen viewer
+// validates them on click.
 //
 // Token shape: emits a marked `link` token whose `href` is
 // `agent-overflow:open?path=…&line=…&col=…&workspace=…`. Streamdown's
 // built-in Link element renders this as a plain `<a href=…>` once the
 // parent passes `agent-overflow:` through `allowedLinkPrefixes`. A
 // document-level click delegate in `markdownEnhance.ts` intercepts
-// clicks on those anchors and forwards to the `OpenInEditor` binding.
+// clicks on those anchors and routes them through the shared file opener.
 //
 // Why marked + token-time, not a post-render walker:
 //   - The walker ran after `streaming` flipped false, replacing text
@@ -32,7 +22,6 @@
 
 import type { DestinationHook, Token, Tokens, TokensList } from '../markdown';
 import type { PathRef } from '../types/models';
-import { openInEditorLabel } from './editorLinkLabel';
 import { isHTMLFile } from './htmlFile';
 import { MARKDOWN_HREF_NONCE } from './markdownHrefNonce';
 
@@ -151,40 +140,25 @@ interface ParsedPathTarget {
  * local-image scheme in every mode, because the bytes are fetched from
  * the thread's machine over the RPC transport rather than acted on here.
  *
- * - `editor`: open in the host desktop's editor.
- * - `files`: editor, plus HTML files open as an authenticated preview.
+ * - `files`: view workspace links in AO.
  * - `html`: only HTML previews (no host desktop, but a preview origin).
  * - `off`: no link affordance at all; prose and hrefs stay as written.
  */
-export type PathLinkMode = 'editor' | 'files' | 'html' | 'off';
+export type PathLinkMode = 'files' | 'html' | 'off';
 
 /**
  * Build a marked inline extension that linkifies the allowlisted
  * paths in PROSE, rewrites path-shaped markdown-link HREFS
  * (`[label](/abs/file.md)`, `[x](~/notes.md)`, `[x](docs/foo.md)`)
- * to the same nonce'd editor scheme, and rewrites path-shaped IMAGE
+ * to the same nonce'd file scheme, and rewrites path-shaped IMAGE
  * srcs (`![x](/tmp/shot.png)`, `![x](file:///…)`, `![x](docs/a.png)`)
  * to the guarded local-image scheme.
- *
- * The two halves have different trust models, on purpose:
- *   - Prose linkification only ever consumes the server-validated
- *     allowlist — this file never invents prose matches on its own.
- *   - Markdown-link hrefs are agent- or third-party-authored
- *     destinations the user must CLICK; the rewrite makes them an
- *     editor affordance and the backend (`editor.ResolvePath`)
- *     enforces openability at click time — an existing regular file
- *     anywhere, new files only inside the workspace, folder opens
- *     never. A refused click surfaces as a toast. Without the rewrite
- *     these hrefs are worse than useless: a raw `/`-leading href is a
- *     same-tab navigation onto the SPA origin (a 404), so the
- *     markdown renderer's Link element refuses to render raw anchors
- *     for them at all.
  *
  * Href rewriting requires a non-empty `workspacePath` for EVERY shape
  * (see parsePathShapedHref); a surface with no workspace gets href
  * rewriting disabled entirely, so PR bodies / review comments —
  * third-party text full of `/owner/repo/...` root-relative links —
- * never grow editor affordances.
+ * never grow file links.
  *
  * Returns undefined when BOTH halves would be inert (empty allowlist
  * and no workspace): callers hand marked no extension at all then,
@@ -204,7 +178,7 @@ export type PathLinkMode = 'editor' | 'files' | 'html' | 'off';
 export function buildPathLinkExtension(
   pathRefs: readonly PathRef[],
   workspacePath: string,
-  mode: PathLinkMode = 'editor',
+  mode: PathLinkMode = 'files',
   imageWorkspacePath: string = workspacePath,
 ): PathLinkExtension | undefined {
   // Dedupe by path (multiple refs for the same file may exist when
@@ -307,7 +281,7 @@ export function buildPathLinkExtension(
     type: 'link',
     raw,
     href: buildPathLinkHref(path, line, col, workspacePath),
-    title: pathLinkTitle(path, line, col, mode),
+    title: pathLinkTitle(path, line, col),
     text: inner,
     tokens: [{ type: childKind, raw, text: inner }],
   });
@@ -609,12 +583,12 @@ function localResourceDestination(
   return {
     ...token,
     href: buildPathLinkHref(parsed.path, parsed.line, parsed.col, workspacePath),
-    title: pathLinkTitle(parsed.path, parsed.line, parsed.col, mode),
+    title: pathLinkTitle(parsed.path, parsed.line, parsed.col),
   };
 }
 
-function pathLinkTitle(path: string, line: number | undefined, col: number | undefined, mode: string): string {
-  return mode !== 'editor' && isHTMLFile(path) ? `Preview ${path}` : openInEditorLabel(path, line, col);
+function pathLinkTitle(path: string, line: number | undefined, col: number | undefined): string {
+  return isHTMLFile(path) ? `Preview ${path}` : `View ${path}${line ? ':' + line : ''}${col ? ':' + col : ''}`;
 }
 
 function splitPathSuffix(target: string): ParsedPathTarget {
@@ -665,13 +639,8 @@ function parseLocalFileHref(href: unknown, workspacePath: string): ParsedPathTar
  * Decide whether a markdown link's href is a local filesystem path and
  * split off an optional `:line[:col]` suffix. Returns null for
  * anything that is not path-shaped:
- *   - EVERY shape when no workspace is available. This is a security
- *     boundary, not just a UX call: surfaces without a workspace are
- *     the third-party ones (PR bodies, review comments, full of
- *     GitHub root-relative `/owner/repo/...` links), and a
- *     workspace-less href would reach `editor.ResolvePath`'s
- *     stat-free project-open pass-through. Requiring a workspace
- *     guarantees every click lands on the stat-gated branch.
+ *   - all paths without a workspace. Third-party PR bodies and comments
+ *     can contain root-relative web links that resemble absolute files.
  *   - hrefs with a scheme (`https:`, `mailto:`, forged
  *     `agent-overflow:` — the nonce check rejects those downstream)
  *   - network-path references (`//host/x`) and UNC shapes (`\\host\x`)
@@ -681,10 +650,6 @@ function parseLocalFileHref(href: unknown, workspacePath: string): ParsedPathTar
  * opens `docs/a.md`), and the path is percent-decoded — the standard
  * markdown spelling of a path with a space is `/a%20b.md`.
  *
- * Everything path-shaped becomes an editor affordance. Existence is
- * deliberately NOT checked here — the backend stats at click time and
- * a refused open surfaces as a toast, so a hallucinated path costs one
- * click, not a render-time stat per link.
  */
 function parsePathShapedHref(href: unknown, workspacePath: string): ParsedPathTarget | null {
   const target = pathShapedTarget(href, workspacePath);

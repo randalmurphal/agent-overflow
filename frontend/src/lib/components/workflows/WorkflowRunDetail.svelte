@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { workflowItemBackend, HOME_BACKEND } from '../../transport/entityIndex';
+  import { workflowItemBackend } from '../../transport/entityIndex';
   // Run detail (UI-SPEC §4) — the resolution surface. Header block, the
   // two-row digest, per-state evidence, the run map, the outputs block, and
   // the fixed action-row footer.
@@ -44,7 +44,8 @@
   let item = $derived(getWorkflowRun(itemId));
   let detail = $derived(getWorkflowDetail(itemId));
   // The only gated affordance is opening a run artifact in an editor.
-  let noHost = $derived(!hasScope('host', workflowItemBackend(itemId) ?? HOME_BACKEND));
+  const owner = $derived(workflowItemBackend(itemId));
+  const noHost = $derived(!hasScope('host') || owner === undefined);
   // Enter's expansion is per-run: stepping the sweep to the next run must not
   // silently expand a file the human never asked about.
   let expandFirstDiff = $derived.by(() => (void itemId, false));
@@ -81,9 +82,9 @@
   });
 
   async function openArtifact(path: string): Promise<void> {
-    if (noHost) return;
+    if (noHost || owner === undefined) return;
     try {
-      await openInEditor(workflowItemBackend(itemId) ?? HOME_BACKEND, path, 0, 0, '', '');
+      await openInEditor(owner, path, 0, 0, '', '');
     } catch (err) {
       addErrorToast(userFacingError(err, 'Could not open that file.'), err);
     }

@@ -55,6 +55,7 @@ public class MainActivity extends BridgeActivity {
         androidx.core.splashscreen.SplashScreen.installSplashScreen(this);
         registerPlugin(BundlePlugin.class);
         registerPlugin(KeyboardPullPlugin.class);
+        registerPlugin(FileSavePlugin.class);
         registerPlugin(dev.agentoverflow.app.network.NetworkPlugin.class);
         registerPlugin(dev.agentoverflow.app.push.PushPlugin.class);
         registerPlugin(dev.agentoverflow.app.speech.SpeechPlugin.class);

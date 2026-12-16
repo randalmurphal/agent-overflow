@@ -297,6 +297,8 @@ export {
 
   // Host app launchers: editor, browser URL opener, catalog, persistence.
   OpenInEditor,
+  OpenSSHWorkspace,
+  ReadWorkspaceText,
   OpenExternalURL,
   ListAvailableEditors,
   GetEditorSettings,

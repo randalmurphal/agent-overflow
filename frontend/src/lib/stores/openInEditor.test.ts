@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { setPageGrantsFromBootstrap } from '../transport/scopes';
-import { openInEditor } from './openInEditor';
+import { saveComputerSSH } from './computerSSH.svelte';
+import { openInEditor, openWorkspaceInEditor } from './openInEditor';
 
 describe('openInEditor', () => {
   beforeEach(() => {
@@ -36,4 +37,12 @@ describe('openInEditor', () => {
       ['last.ts', 0, 0, '/repo', ''],
     ]);
   });
+});
+
+it('opens the selected checkout using an existing local SSH profile', async () => {
+  const launch = vi.fn();
+  setBindingMock('OpenSSHWorkspace', launch);
+  saveComputerSSH('paired', { target: 'office', binary: 'agent-overflow' });
+  await openWorkspaceInEditor('paired', '/work/tree', 'code');
+  expect(launch).toHaveBeenCalledWith('office', '/work/tree', '', 0, 0, 'code');
 });

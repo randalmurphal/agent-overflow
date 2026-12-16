@@ -27,6 +27,7 @@ import { RequestNotSentError } from './computerRoutes';
 
 import {
   MintAttachmentDownloadTicket,
+  MintDesktopDownloadTicket,
   MintAttachmentUploadTicket,
   MintDictationChunkTicket,
   MintTrackerAttachmentDownloadTicket,
@@ -36,7 +37,7 @@ import type { WriteView } from '../../../bindings/agent-overflow/internal/tracke
 import { backendCredentials, backendTransferUrl } from './homeEndpoint';
 import { requireEntityBackend, withBackendTarget } from './backends';
 import { resolveThreadBackend } from './entityIndex';
-import type { BackendKey } from './backendKey';
+import { HOME_BACKEND, type BackendKey } from './backendKey';
 import type { Attachment } from '../types/attachment';
 
 /**
@@ -278,3 +279,14 @@ function answeredRefusal(detail: string): { code: string; message: string } | nu
 
 /** The body of Go's `http.NotFound`. */
 const PLAIN_NOT_FOUND = '404 page not found';
+
+// The same one-shot stream as an attachment upload, with a host-only mint.
+// A peer can provide bytes but cannot issue a ticket for this computer.
+export async function saveDesktopDownload(blob: Blob, filename: string): Promise<string> {
+  const url = await MintDesktopDownloadTicket(filename, blob.type, blob.size);
+  const response = await putTicketedBytes(HOME_BACKEND, url, blob);
+  if (!response.ok) throw new Error((await transferFailure(response, 'Save failed')).message);
+  const path: unknown = await response.json();
+  if (typeof path !== 'string' || !path) throw new Error('The desktop did not confirm the download.');
+  return path;
+}

@@ -394,6 +394,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "MintAttachmentDownloadTicket", ID: 3197504008, Scope: "threads:read", Route: "thread"},                                           // main.App.MintAttachmentDownloadTicket
 	{Name: "MintAttachmentUploadTicket", ID: 1857144453, Scope: "attachments:write", Route: "thread"},                                        // main.App.MintAttachmentUploadTicket
 	{Name: "MintBrowserPreviewURL", ID: 2696897270, Scope: "preview:open", Route: "thread", Remote: true},                                    // main.App.MintBrowserPreviewURL
+	{Name: "MintDesktopDownloadTicket", ID: 4272143675, Scope: "host", Route: "home", Remote: true},                                          // main.App.MintDesktopDownloadTicket
 	{Name: "MintDevicePairing", ID: 400809065, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                             // main.App.MintDevicePairing
 	{Name: "MintDevicePairingOnNetwork", ID: 355445930, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                    // main.App.MintDevicePairingOnNetwork
 	{Name: "MintDictationChunkTicket", ID: 2050197827, Scope: "threads:operate", Route: "selected", CallerBound: true},                       // main.App.MintDictationChunkTicket
@@ -423,6 +424,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "OpenPRCommitDiff", ID: 110447601, Scope: "git:operate", Route: "workspace"},                                                      // main.App.OpenPRCommitDiff
 	{Name: "OpenPRDiff", ID: 4075510992, Scope: "git:operate", Route: "workspace"},                                                           // main.App.OpenPRDiff
 	{Name: "OpenPRThread", ID: 2660387675, Scope: "git:operate", Route: "selected", Budget: 12 * time.Minute},                                // main.App.OpenPRThread
+	{Name: "OpenSSHWorkspace", ID: 870177942, Scope: "host", Route: "home", Remote: true},                                                    // main.App.OpenSSHWorkspace
 	{Name: "OpenTerminal", ID: 2247958725, Scope: "terminal:operate", Route: "thread"},                                                       // main.App.OpenTerminal
 	{Name: "OpenTrackerTokenPage", ID: 4215069807, Scope: "host", Route: "home"},                                                             // main.App.OpenTrackerTokenPage
 	{Name: "OpenTurnEditsDiff", ID: 4078889536, Scope: "threads:read", Route: "thread", CallerBound: true},                                   // main.App.OpenTurnEditsDiff
@@ -460,6 +462,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ReadShellAttachmentOutput", ID: 3285994337, Scope: "threads:read", Route: "thread"},                                              // main.App.ReadShellAttachmentOutput
 	{Name: "ReadThreadRemoteLog", ID: 2424974671, Scope: "terminal:operate", Route: "thread"},                                                // main.App.ReadThreadRemoteLog
 	{Name: "ReadTrackerWorklogDays", ID: 751780983, Scope: "tracker:read", Route: "home"},                                                    // main.App.ReadTrackerWorklogDays
+	{Name: "ReadWorkspaceText", ID: 492777069, Scope: "files:read", Route: "workspace"},                                                      // main.App.ReadWorkspaceText
 	{Name: "RecheckAgyAccount", ID: 4079519754, Scope: "access:admin", Route: "home"},                                                        // main.App.RecheckAgyAccount
 	{Name: "RecheckClaudeAccount", ID: 2274850917, Scope: "access:admin", Route: "home"},                                                     // main.App.RecheckClaudeAccount
 	{Name: "RecheckCodexAccount", ID: 227978482, Scope: "access:admin", Route: "home"},                                                       // main.App.RecheckCodexAccount

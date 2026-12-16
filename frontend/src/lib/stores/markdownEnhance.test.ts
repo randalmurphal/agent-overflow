@@ -34,7 +34,7 @@ describe('ensurePathLinkClickDelegate', () => {
     const mock = setBindingMock('OpenInEditor', vi.fn(async () => undefined));
     ensurePathLinkClickDelegate();
 
-    mountAnchor(href).click();
+    mountAnchor(href).dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
 
     await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
     expect(mock.mock.calls[0]).toEqual(want);
@@ -94,7 +94,7 @@ describe('ensurePathLinkClickDelegate', () => {
     ensurePathLinkClickDelegate();
     const link = mountAnchor(buildPathLinkHref('src/foo.ts', undefined, undefined, ''));
 
-    link.click();
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
 
     await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
   });

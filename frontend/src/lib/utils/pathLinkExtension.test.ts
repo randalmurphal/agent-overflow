@@ -50,10 +50,10 @@ describe('HTML preview links', () => {
     expect(previews.map(link => link.title)).toEqual(['Preview report.html', 'Preview docs/one.HTML']);
   });
 
-  it('preserves editor labels for source files while offering HTML previews locally', () => {
+  it('shows view labels for source files while offering HTML previews locally', () => {
     const links = findLinks(lex('[page](index.html) [source](src/main.ts)', buildPathLinkExtension([], '/repo', 'files')));
     expect(links[0].title).toBe('Preview index.html');
-    expect(links[1].title).toContain('editor');
+    expect(links[1].title).toContain('View ');
   });
 });
 
@@ -164,7 +164,7 @@ describe('buildPathLinkExtension', () => {
     expect(links[0].href).toContain('path=src%2Flib%2Ffoo.ts');
     expect(links[0].href).toContain('workspace=%2Fworkspace');
     expect(links[0].href.startsWith(PATH_LINK_HREF_PREFIX)).toBe(true);
-    expect(links[0].title).toBe('Open src/lib/foo.ts in editor');
+    expect(links[0].title).toBe('View src/lib/foo.ts');
   });
 
   it('extracts :line:col suffix from the matched text', () => {
@@ -174,7 +174,7 @@ describe('buildPathLinkExtension', () => {
     expect(links[0].raw).toBe('src/foo.ts:42:7');
     expect(links[0].href).toContain('line=42');
     expect(links[0].href).toContain('col=7');
-    expect(links[0].title).toBe('Open src/foo.ts:42:7 in editor');
+    expect(links[0].title).toBe('View src/foo.ts:42:7');
   });
 
   it('extracts :line without col', () => {
@@ -442,7 +442,7 @@ describe('buildPathLinkExtension', () => {
       expect(links[0].href).toContain('path=%2Fworkspace%2Fmodels%2Fevent.py');
       expect(links[0].href).toContain('line=42');
       expect(links[0].href).toContain('col=7');
-      expect(links[0].title).toBe('Open /workspace/models/event.py:42:7 in editor');
+      expect(links[0].title).toBe('View /workspace/models/event.py:42:7');
     });
 
     it('reads GitHub-style line fragments from local file URIs', () => {
@@ -650,7 +650,7 @@ describe('buildPathLinkExtension', () => {
       ['/tmp/frame:12', '/tmp/frame:12'],
       ['docs/flow.png?raw=1#top', 'docs/flow.png'],
     ];
-    for (const mode of ['editor', 'files', 'html', 'off'] as const) {
+    for (const mode of ['files', 'html', 'off'] as const) {
       const ext = buildPathLinkExtension([], '/workspace', mode);
       for (const [href, path] of cases) {
         const images = findImages(lex(`![shot](${href})`, ext));
@@ -688,7 +688,7 @@ describe('buildPathLinkExtension', () => {
   });
 
   it('resolves images against the workspace the prose was written in, and links against the thread', () => {
-    const ext = buildPathLinkExtension([{ path: 'src/foo.ts' }] as never, '/thread', 'editor', '/written-in');
+    const ext = buildPathLinkExtension([{ path: 'src/foo.ts' }] as never, '/thread', 'files', '/written-in');
     const tokens = lex('![shot](shots/a.png) ![abs](/tmp/b.png) [doc](docs/a.md) src/foo.ts', ext);
     expect(findImages(tokens).map(image => parseLocalImageHref(image.href))).toEqual([
       { path: 'shots/a.png', workspacePath: '/written-in', sourceHref: 'shots/a.png' },
@@ -701,8 +701,8 @@ describe('buildPathLinkExtension', () => {
 
   it('resolves images against the thread workspace when the prose recorded none', () => {
     for (const ext of [
-      buildPathLinkExtension([], '/thread', 'editor'),
-      buildPathLinkExtension([], '/thread', 'editor', ''),
+      buildPathLinkExtension([], '/thread', 'files'),
+      buildPathLinkExtension([], '/thread', 'files', ''),
     ]) {
       const images = findImages(lex('![shot](shots/a.png)', ext));
       expect(parseLocalImageHref(images[0].href)?.workspacePath).toBe('/thread');
@@ -710,10 +710,10 @@ describe('buildPathLinkExtension', () => {
   });
 
   it('does not rewrite an image on a surface with no workspace, whatever the prose recorded', () => {
-    const ext = buildPathLinkExtension([{ path: 'main.ts' }] as never, '', 'editor', '/written-in');
+    const ext = buildPathLinkExtension([{ path: 'main.ts' }] as never, '', 'files', '/written-in');
     const images = findImages(lex('![x](shots/a.png)', ext));
     expect(images[0].href).toBe('shots/a.png');
-    expect(buildPathLinkExtension([], '', 'editor', '/written-in')).toBeUndefined();
+    expect(buildPathLinkExtension([], '', 'files', '/written-in')).toBeUndefined();
   });
 
   it('in off mode rewrites no link and linkifies no prose, images aside', () => {
@@ -893,7 +893,7 @@ describe('path-link start() performance contract', () => {
 });
 
 describe('tokenizesAlike', () => {
-  const build = (paths: string[], workspace = '/repo', mode: Parameters<typeof buildPathLinkExtension>[2] = 'editor') => {
+  const build = (paths: string[], workspace = '/repo', mode: Parameters<typeof buildPathLinkExtension>[2] = 'files') => {
     const extension = buildPathLinkExtension(paths.map((path) => ({ path })), workspace, mode);
     if (!extension) throw new Error('extension must not be undefined');
     return extension;
@@ -969,7 +969,7 @@ describe('tokenizesAlike', () => {
   it('refuses when the workspace, the mode, or the predecessor is not comparable', () => {
     const source = 'Plain prose.';
     expect(build(['a.ts'], '/other').tokenizesAlike(build(['a.ts']), source)).toBe(false);
-    expect(build(['a.ts'], '/repo', 'files').tokenizesAlike(build(['a.ts']), source)).toBe(false);
+    expect(build(['a.ts'], '/repo', 'html').tokenizesAlike(build(['a.ts']), source)).toBe(false);
     expect(build(['a.ts']).tokenizesAlike({ name: 'pathLink' }, source)).toBe(false);
   });
 

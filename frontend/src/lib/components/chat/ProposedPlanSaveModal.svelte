@@ -31,7 +31,7 @@
       {#if workspacePath}
         <span class="inline-flex items-center gap-1 align-baseline">
           <code class="font-mono text-[0.75rem] bg-surface-2/50 px-1 rounded">{workspacePath}</code>
-          <EditorLink {backend} path={workspacePath} asIcon class="opacity-70 hover:opacity-100" />
+          <EditorLink {backend} folder path={workspacePath} asIcon class="opacity-70 hover:opacity-100" />
         </span>
       {:else}
         <code class="font-mono text-[0.75rem] bg-surface-2/50 px-1 rounded">the workspace</code>

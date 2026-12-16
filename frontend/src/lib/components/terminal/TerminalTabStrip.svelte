@@ -198,7 +198,7 @@
          affordance correct after the user `cd`s — we point at the
          original workspace root, not a derived current directory. -->
     <div class="mr-1" data-testid="terminal-open-in-editor">
-      <EditorLink {backend}
+      <EditorLink {backend} folder
         path={workspacePath}
         asIcon
         ariaLabel="Open Workspace in Editor"

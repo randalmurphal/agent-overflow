@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/downloads"
 	"agent-overflow/internal/forgeattach"
 	"agent-overflow/internal/wsldistro"
 )
@@ -39,8 +40,8 @@ func TestDownloadFileName(t *testing.T) {
 		{"", "image/png", "attachment.png"},
 	}
 	for _, tc := range cases {
-		if got := downloadFileName(tc.in, tc.mimeType); got != tc.want {
-			t.Errorf("downloadFileName(%q, %q) = %q, want %q", tc.in, tc.mimeType, got, tc.want)
+		if got := downloads.FileName(tc.in, tc.mimeType); got != tc.want {
+			t.Errorf("downloads.FileName(%q, %q) = %q, want %q", tc.in, tc.mimeType, got, tc.want)
 		}
 	}
 }
@@ -65,7 +66,7 @@ func TestDownloadExtensionsCoverTheClassifiers(t *testing.T) {
 		if classified.Kind == forgeattach.KindFile {
 			t.Fatalf("%s: classified as a file (%s); the sample no longer exercises a media type", name, classified.MimeType)
 		}
-		if _, ok := downloadExtensions[classified.MimeType]; !ok {
+		if filepath.Ext(downloads.FileName("attachment", classified.MimeType)) == "" {
 			t.Errorf("%s: Classify answered %q, which has no download extension", name, classified.MimeType)
 		}
 	}

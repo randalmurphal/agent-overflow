@@ -29,7 +29,6 @@
 
 import type { ColorScheme, ColorSchemeSources, DestinationHook, EmbeddedImageToken, Extension, Tokens } from '../markdown';
 import { colorSchemeOnly, readVideo, type Lexer } from '../markdown';
-import { fileSaveAction } from './fileSaveAction';
 import {
   buildForgeAttachmentHref,
   browserUrlForForgeAttachment,
@@ -84,16 +83,7 @@ export function buildForgeAttachmentExtension(opts: ForgeAttachmentSource & { em
   const rewrite = (href: string): string =>
     buildForgeAttachmentHref({ href, pr, backend, webBase });
 
-  // The verb is the click's own decision (`fileSaveAction`), so the
-  // tooltip never promises a download that turns out to open the forge.
-  const linkTitle = (href: string): string => {
-    const name = forgeAttachmentName(pr, href) || 'attachment';
-    const action = fileSaveAction(
-      backend,
-      browserUrlForForgeAttachment(forge, href, webBase, pr),
-    );
-    return `${action === 'open-externally' ? 'Open' : 'Download'} ${name}`;
-  };
+  const linkTitle = (href: string): string => `Download ${forgeAttachmentName(pr, href) || 'attachment'}`;
 
   // `label` is a Markdown label's inline tokens, from which the renderer
   // takes the plain alt (render/imageAlt.ts). The authored title is kept;

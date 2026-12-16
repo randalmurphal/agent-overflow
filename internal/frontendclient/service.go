@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/editor"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/externalurl"
 	"agent-overflow/internal/forgeapi"
@@ -35,6 +36,7 @@ import (
 // Only these methods are registered on the local controller. Their names use
 // the existing App wire IDs; all actual behavior stays in its owning package.
 type service struct {
+	transport     *transport.Server
 	ctx           context.Context
 	cancel        context.CancelFunc
 	cfg           Config
@@ -455,4 +457,23 @@ func (s *service) deviceNameChanged(name string) {
 
 func (s *service) DiscoverComputers(ctx context.Context) ([]attachedbackends.DiscoveredComputer, error) {
 	return s.computers.Discover(ctx, nil)
+}
+
+func (s *service) MintDesktopDownloadTicket(ctx context.Context, filename, mimeType string, size int64) (string, error) {
+	return s.transport.MintDesktopDownloadTicket(filename, mimeType, size)
+}
+
+func (s *service) ListAvailableEditors() ([]editor.Info, error) {
+	return editor.List(s.ctx), nil
+}
+
+func (s *service) GetEditorSettings() settings.EditorSettings { return settings.EditorSettings{} }
+
+func (s *service) OpenSSHWorkspace(ctx context.Context, alias, workspace, path string, line, col int, editorID string) error {
+	detached := context.WithoutCancel(s.ctx)
+	chosen, err := editor.Choose(detached, editorID, "")
+	if err != nil {
+		return err
+	}
+	return editor.OpenSSH(detached, chosen, alias, workspace, path, line, col)
 }

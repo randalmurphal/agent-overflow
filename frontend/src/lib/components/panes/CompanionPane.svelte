@@ -9,7 +9,7 @@
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const COMPANION_LOADERS: Record<CompanionPanelKind, CachedComponentLoader<any>> = {
     plan: createCachedComponentLoader(() => import('../chat/PlanSidebar.svelte')),
-    review: createCachedComponentLoader(() => import('../review/ReviewPane.svelte')),
+    review: createCachedComponentLoader(() => import('../review/ReviewCompanion.svelte')),
     agent: createCachedComponentLoader(() => import('../agent/AgentPane.svelte')),
     browser: createCachedComponentLoader(() => import('../browser/BrowserPane.svelte')),
   };

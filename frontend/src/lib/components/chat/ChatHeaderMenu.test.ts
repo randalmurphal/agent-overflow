@@ -457,7 +457,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     expect(regenerate).not.toHaveBeenCalled();
   });
 
-  it('names the one installed editor and opens the project root in it', async () => {
+  it('names the one installed editor and opens the current checkout in it', async () => {
     addProject();
     await seedEditors([ed('code', 'Visual Studio Code')]);
     const open = setBindingMock('OpenInEditor', async () => undefined);
@@ -466,7 +466,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
     // The row names an editor, so it opens that one, whatever the host's
     // default is by the time the call lands.
-    expect(open.mock.calls[0]).toEqual(['/tmp/proj', 0, 0, '', 'code']);
+    expect(open.mock.calls[0]).toEqual(['/tmp/ws', 0, 0, '', 'code']);
   });
 
   it('leaves the open menu\'s editor row alone when the catalog arrives, and lists the editors on the next open', async () => {
@@ -488,7 +488,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     expect(queryRow('Open in Cursor')).toBeNull();
     await fireEvent.click(before);
     await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    expect(open.mock.calls[0]).toEqual(['/tmp/proj', 0, 0, '', '']);
+    expect(open.mock.calls[0]).toEqual(['/tmp/ws', 0, 0, '', '']);
 
     await reopen(view);
     expect(rows().slice(-2)).toEqual(['Open in Visual Studio Code', 'Open in Cursor']);
@@ -513,7 +513,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     expect(row('Open in Visual Studio Code')).toBe(code);
     await fireEvent.click(code);
     await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    expect(open.mock.calls[0]).toEqual(['/tmp/proj', 0, 0, '', 'code']);
+    expect(open.mock.calls[0]).toEqual(['/tmp/ws', 0, 0, '', 'code']);
 
     await reopen(view);
     expect(rows().slice(-2)).toEqual(['Open in Cursor', 'Open in Visual Studio Code']);
@@ -528,7 +528,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     expect(rows().slice(3)).toEqual(['Open in Cursor', 'Open in Visual Studio Code', 'Open in Zed']);
     await fireEvent.click(row('Open in Zed'));
     await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    expect(open.mock.calls[0]).toEqual(['/tmp/proj', 0, 0, '', 'zed']);
+    expect(open.mock.calls[0]).toEqual(['/tmp/ws', 0, 0, '', 'zed']);
   });
 
   it('keeps a working editor row when none is installed', async () => {
@@ -540,7 +540,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     // editor available" error.
     await fireEvent.click(row('Open in editor'));
     await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    expect(open.mock.calls[0]).toEqual(['/tmp/proj', 0, 0, '', '']);
+    expect(open.mock.calls[0]).toEqual(['/tmp/ws', 0, 0, '', '']);
   });
 
   it('has no editor row for a thread outside every project', async () => {

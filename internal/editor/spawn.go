@@ -330,12 +330,15 @@ func Open(ctx context.Context, opts SpawnOptions) error {
 	}
 	opts.Path = resolvedPath
 
-	resolved, err := resolveSpawnBinary(opts.Editor)
+	return launch(ctx, opts.Editor, buildArgs(opts))
+}
+
+func launch(ctx context.Context, e *Editor, args []string) error {
+	resolved, err := resolveSpawnBinary(e)
 	if err != nil {
 		return err
 	}
 
-	args := buildArgs(opts)
 	cmd := exec.CommandContext(ctx, resolved, args...)
 	// The editor inherits our environment, minus the AppImage launch
 	// artifacts: an editor started from an AppImage build would otherwise
@@ -354,14 +357,14 @@ func Open(ctx context.Context, opts SpawnOptions) error {
 
 	if err := startCmd(cmd); err != nil {
 		_ = devNull.Close()
-		return fmt.Errorf("editor: launch %s: %w", opts.Editor.Name, err)
+		return fmt.Errorf("editor: launch %s: %w", e.Name, err)
 	}
 	// Hand the dev-null FD off to the child via Stdout/Stderr; we
 	// can drop our own copy now. The child keeps the fd it was dup'd
 	// into via os/exec, so closing here doesn't break the editor.
 	_ = devNull.Close()
 
-	return observeFastExit(cmd, opts.Editor.Name)
+	return observeFastExit(cmd, e.Name)
 }
 
 // defaultObserveFastExit watches the spawned child for fastExitWindow

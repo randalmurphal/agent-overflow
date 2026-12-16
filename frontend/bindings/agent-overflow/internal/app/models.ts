@@ -19,6 +19,9 @@ import * as attachedbackends$0 from "../attachedbackends/models.js";
 import * as deviceclient$0 from "../deviceclient/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as editor$0 from "../editor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as flushqueue$0 from "../flushqueue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -2437,35 +2440,18 @@ export class EditDiffVerifyFile {
  * surfaces. The frontend only needs ID / Name / Available to render
  * the picker.
  */
-export class EditorInfo {
-    "id": string;
-    "name": string;
-    "available": boolean;
-    "envFallback"?: boolean;
+export const EditorInfo = editor$0.Info;
 
-    /** Creates a new EditorInfo instance. */
-    constructor($$source: Partial<EditorInfo> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("available" in $$source)) {
-            this["available"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EditorInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EditorInfo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new EditorInfo($$parsedSource as Partial<EditorInfo>);
-    }
-}
+/**
+ * EditorInfo is the wire shape of an editor row exposed to the
+ * frontend by ListAvailableEditors. We deliberately publish a subset
+ * of editor.Editor — ResolvedPath stays internal because it would
+ * leak filesystem layout (e.g. "/mnt/c/Users/<actual-username>/...")
+ * to any code that can read settings, including future remote
+ * surfaces. The frontend only needs ID / Name / Available to render
+ * the picker.
+ */
+export type EditorInfo = editor$0.Info;
 
 /**
  * ErrorLogLines answers an error report: the backend log lines leading up

@@ -6,6 +6,7 @@ import {
   fetchAttachmentBytes,
   fetchTicketedBytes,
   fetchTrackerAttachmentBytes,
+  saveDesktopDownload,
   uploadAttachmentBytes,
   uploadTrackerAttachmentBytes,
 } from './attachmentTransfer';
@@ -47,6 +48,18 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+});
+
+it('sends downloaded bytes to the viewing desktop even when a peer is selected', async () => {
+  stageBackend({ id: 'peer', backendId: 'remote' });
+  const mint = setBindingMock('MintDesktopDownloadTicket', () => '/attachments/upload?ticket=save');
+  answerWith(() => Response.json('/Downloads/shot (2).png'));
+  const path = await withBackendTarget('peer', () => saveDesktopDownload(new Blob([PNG], { type: 'image/png' }), 'shot.png'));
+  expect(mint).toHaveBeenCalledWith('shot.png', 'image/png', PNG.length);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.url).toBe('http://page.test/attachments/upload?ticket=save');
+  expect(new Uint8Array(await requests[0]!.arrayBuffer())).toEqual(PNG);
+  expect(path).toBe('/Downloads/shot (2).png');
 });
 
 describe('uploadAttachmentBytes', () => {

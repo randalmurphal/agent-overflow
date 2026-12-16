@@ -61,7 +61,7 @@ export async function seedPull(harness: HarnessApp, forge: Forge, name: string, 
     projects: [{
       name: `${name}-${forge}`,
       repo: { commits: [{ message: 'init', files: { 'README.md': '# Comments\n', 'src/values.ts': BASE } }] },
-      threads: threadTitle ? [{ title: threadTitle, turns: [{ userText: 'Hello.', items: [{ kind: 'assistant_text', summary: 'Hi.' }] }] }] : [],
+      threads: threadTitle ? [{ title: threadTitle, turns: [{ userText: 'Hello.', items: [{ kind: 'assistant_text', summary: '[Readme](README.md)' }] }] }] : [],
     }],
   });
   await publishPullRequest(harness, seed.projects[0].path, {
