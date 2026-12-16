@@ -112,6 +112,51 @@ func TestPluginServers_projectScopedInstallMatchesExactPath(t *testing.T) {
 	}
 }
 
+// An enabled plugin whose only installation belongs to another project is
+// not loaded in this workspace: no loaded plugin, no server and no skill.
+// In its own project it is all three.
+func TestAPluginInstalledForAnotherProjectIsNotLoaded(t *testing.T) {
+	f := newPluginFixture(t, `{"enabledPlugins": {"ralph@market": true}}`, "")
+	dir := f.installPlugin(t, "ralph", `{"mcpServers": {"loop": {"command": "x"}}}`)
+	writeSkill(t, dir, "plan", "---\nname: plan\n---\n")
+	writeFile(t, filepath.Join(f.home, "plugins", "installed_plugins.json"), `{
+  "version": 2,
+  "plugins": {
+    "ralph@market": [{"scope": "project", "projectPath": "/repos/orc", "installPath": `+quoteJSON(dir)+`}]
+  }
+}`)
+
+	for workspace, want := range map[string]struct {
+		loaded        []loadedPlugin
+		server, skill string
+	}{
+		"/repos/orc":       {[]loadedPlugin{{id: "ralph@market", name: "ralph", path: dir}}, "plugin:ralph:loop", "ralph:plan"},
+		"/repos/elsewhere": {nil, "", ""},
+	} {
+		loaded, err := f.store.loadedPlugins(workspace)
+		if err != nil {
+			t.Fatalf("%s: loadedPlugins: %v", workspace, err)
+		}
+		if len(loaded) != len(want.loaded) || (len(loaded) == 1 && loaded[0] != want.loaded[0]) {
+			t.Errorf("%s: loaded plugins = %+v, want %+v", workspace, loaded, want.loaded)
+		}
+		servers, err := f.store.pluginServers(workspace)
+		if err != nil {
+			t.Fatalf("%s: pluginServers: %v", workspace, err)
+		}
+		if got := strings.Join(pluginNames(servers), ","); got != want.server {
+			t.Errorf("%s: servers = %q, want %q", workspace, got, want.server)
+		}
+		skills, err := f.store.ListSkills(workspace)
+		if err != nil {
+			t.Fatalf("%s: ListSkills: %v", workspace, err)
+		}
+		if got := strings.Join(skillNames(skills), ","); got != want.skill {
+			t.Errorf("%s: skills = %q, want %q", workspace, got, want.skill)
+		}
+	}
+}
+
 func TestPluginServers_workspaceSettingsOverrideUserSettings(t *testing.T) {
 	f := newPluginFixture(t, `{"enabledPlugins": {"pw@market": false}}`, "")
 	dir := f.installPlugin(t, "pw", `{"playwright": {"command": "npx"}}`)

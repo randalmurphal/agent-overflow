@@ -23,6 +23,38 @@ import (
 // a broken manifest also breaks the plugin in Claude Code itself, so
 // surfacing the file name beats silently hiding servers.
 func (s *Store) pluginServers(workspacePath string) ([]Server, error) {
+	installs, err := s.loadedPlugins(workspacePath)
+	if err != nil {
+		return nil, err
+	}
+	var out []Server
+	for _, install := range installs {
+		names, err := pluginServerNames(install.path)
+		if err != nil {
+			return nil, fmt.Errorf("plugin %s: %w", install.id, err)
+		}
+		for _, name := range names {
+			out = append(out, Server{
+				Name:   "plugin:" + install.name + ":" + name,
+				Source: SourcePlugin,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// loadedPlugin is one installed plugin a session loads: id is its
+// `<plugin>@<marketplace>` key, name the plugin part and path the
+// installation directory relevant to the workspace.
+type loadedPlugin struct {
+	id, name, path string
+}
+
+// loadedPlugins lists, by id, the plugins a session started in
+// workspacePath loads: enabled in the merged settings (enabledPlugins)
+// and installed with an installation relevant to the workspace.
+func (s *Store) loadedPlugins(workspacePath string) ([]loadedPlugin, error) {
 	enabled, err := s.enabledPlugins(workspacePath)
 	if err != nil {
 		return nil, err
@@ -34,7 +66,7 @@ func (s *Store) pluginServers(workspacePath string) ([]Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Server
+	var out []loadedPlugin
 	for pluginID, entries := range installs {
 		if !enabled[pluginID] {
 			continue
@@ -50,21 +82,11 @@ func (s *Store) pluginServers(workspacePath string) ([]Server, error) {
 				break
 			}
 		}
-		if installPath == "" {
-			continue
-		}
-		names, err := pluginServerNames(installPath)
-		if err != nil {
-			return nil, fmt.Errorf("plugin %s: %w", pluginID, err)
-		}
-		for _, name := range names {
-			out = append(out, Server{
-				Name:   "plugin:" + pluginName + ":" + name,
-				Source: SourcePlugin,
-			})
+		if installPath != "" {
+			out = append(out, loadedPlugin{id: pluginID, name: pluginName, path: installPath})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
 	return out, nil
 }
 
