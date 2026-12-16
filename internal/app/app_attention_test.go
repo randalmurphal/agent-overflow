@@ -498,8 +498,9 @@ func (h *turnHarness) send(rowID, uuid, meta string) {
 	}); err != nil {
 		h.t.Fatal(err)
 	}
+	members, _ := usermessage.SendOfRow(meta)
 	h.app.triageRouter().RegisterPendingSendWithExpectation(h.thread, rowID, 1, triage.PendingSendExpectation{
-		ProviderItemID: uuid, Members: usermessage.MemberSendIDsOfRow(meta),
+		ProviderItemID: uuid, Members: members,
 	})
 	h.lifecycle(uuid, provider.CommandQueued)
 }

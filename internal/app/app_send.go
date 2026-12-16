@@ -841,7 +841,7 @@ func (a *App) sendMessageLocked(
 	}
 	defer releaseAllocation()
 	turnIndex := placement.displayTurn
-	next, liveFirst, nextErr := a.nextSendTurnIndex(threadID)
+	next, liveStart, nextErr := a.nextSendTurnIndex(threadID)
 	if nextErr != nil {
 		err = nextErr
 		return store.Item{}, fmt.Errorf("send message: resolve turn index: %w", err)
@@ -857,15 +857,23 @@ func (a *App) sendMessageLocked(
 	// opens it, ahead of the message's text. A command the provider routes
 	// goes as typed: text before it would turn it into prose.
 	guardSlashCommand := !opts.ExpandComposerCommands || resolved.command != ""
-	var opening string
+	var block string
+	var opening usermessage.SessionOpening
 	if prepared.handOff != nil && *prepared.handOff != nil {
-		opening = (*prepared.handOff).block
-	} else if opening, err = a.sessionOpeningBlock(threadID, liveFirst, next); err != nil {
+		block = (*prepared.handOff).block
+	} else if opening, err = a.sessionOpeningBlock(threadID, liveStart); err != nil {
 		return store.Item{}, fmt.Errorf("send message: %w", err)
+	} else {
+		block = opening.Block
 	}
-	if opening != "" && !routesToCommand(thread.Provider, providerContent, guardSlashCommand, isCodexReview) {
-		providerContent = agentmeta.WithAppNote(opening, providerContent)
-		if userMeta, err = usermessage.MergeHandOffBlock(userMeta, opening); err != nil {
+	if block != "" && !routesToCommand(thread.Provider, providerContent, guardSlashCommand, isCodexReview) {
+		providerContent = agentmeta.WithAppNote(block, providerContent)
+		if opening.Block != "" {
+			userMeta, err = usermessage.MergeSessionOpening(userMeta, opening)
+		} else {
+			userMeta, err = usermessage.MergeHandOffBlock(userMeta, block)
+		}
+		if err != nil {
 			return store.Item{}, fmt.Errorf("send message: record the opening block: %w", err)
 		}
 	}
@@ -1831,13 +1839,17 @@ func (a *App) refreshProposedPlanItem(threadID, itemID string) {
 // (claude-tui echoes id-less, which the registry's head-pop carve-out
 // absorbs). Codex callers, which never mint a uuid, pass sendUUID "".
 // rowMeta is the row's meta, whose members the send's delivery names
-// (triage.SendDelivery.Members).
+// (triage.SendDelivery.Members), and which says whether the message
+// carries a session's opening (usermessage.MergeSessionOpening): the
+// registration reads it here, from the meta the block is in, so no send
+// carries the block unmarked. TestOneConstructorBuildsEveryExpectation
+// keeps this the one place the app builds an expectation.
 func providerSendIdentity(sess session, rowID, rowMeta, sendUUID string) (clientUserMessageID string, expect triage.PendingSendExpectation) {
-	members := usermessage.MemberSendIDsOfRow(rowMeta)
+	members, opens := usermessage.SendOfRow(rowMeta)
 	if sess.Codex != nil {
-		return rowID, triage.PendingSendExpectation{ByClientID: true, Members: members}
+		return rowID, triage.PendingSendExpectation{ByClientID: true, Members: members, OpensSession: opens}
 	}
-	return "", triage.PendingSendExpectation{ProviderItemID: sendUUID, Members: members}
+	return "", triage.PendingSendExpectation{ProviderItemID: sendUUID, Members: members, OpensSession: opens}
 }
 
 // sendToProvider forwards the user content to the active provider

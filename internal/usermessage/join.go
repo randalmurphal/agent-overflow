@@ -365,6 +365,7 @@ func (m Meta) isZero() bool {
 		len(m.JoinedParts) == 0 &&
 		m.TextBeforeReviewComments == nil &&
 		m.HandOffBlock == "" &&
+		m.OpensSession == 0 &&
 		!m.ExpandComposerCommands
 }
 
@@ -393,6 +394,7 @@ var metaTypedKeys = []string{
 	"joinedParts",
 	"textBeforeReviewComments",
 	"handOffBlock",
+	"opensSession",
 }
 
 // MergeJoinedMeta rewrites the typed usermessage fields of `existing` to those

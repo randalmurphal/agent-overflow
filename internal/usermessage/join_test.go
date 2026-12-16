@@ -57,6 +57,8 @@ func nonZeroValue(t *testing.T, typ reflect.Type) reflect.Value {
 		return reflect.ValueOf("x").Convert(typ)
 	case reflect.Bool:
 		return reflect.ValueOf(true).Convert(typ)
+	case reflect.Int:
+		return reflect.ValueOf(1).Convert(typ)
 	case reflect.Pointer:
 		return reflect.New(typ.Elem())
 	case reflect.Slice:

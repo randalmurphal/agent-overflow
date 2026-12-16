@@ -14,6 +14,7 @@ package usermessage
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -106,6 +107,12 @@ type Meta struct {
 	// Overflow's (App.wireText); the row's text is the person's alone, so
 	// no view of the row shows it.
 	HandOffBlock string `json:"handOffBlock,omitempty"`
+	// OpensSession is set when HandOffBlock is the opening of the session
+	// a switch started: the turn where the closed session ends, which is
+	// that session's first (SessionOpening). Its send's registration
+	// carries it, and the provider's acceptance of the message records the
+	// opening as taken. 0 for every other message.
+	OpensSession int `json:"opensSession,omitempty"`
 }
 
 // TextWithoutReviewComments is the text of the row whose summary is
@@ -182,14 +189,16 @@ func MemberSendIDs(meta Meta) []string {
 	return []string{meta.SendID}
 }
 
-// MemberSendIDsOfRow is MemberSendIDs of a row's encoded meta. Meta that
-// does not decode names one member with no id: a person's.
-func MemberSendIDsOfRow(meta string) []string {
+// SendOfRow is what the send of a row with encoded meta registers: the
+// send id of each message it carries (MemberSendIDs), and the session
+// whose opening it carries (Meta.OpensSession). Meta that does not decode
+// names one member with no id, a person's, and opens nothing.
+func SendOfRow(meta string) (members []string, opensSession int) {
 	decoded, err := FromItem(store.Item{Meta: meta})
 	if err != nil {
-		return []string{""}
+		return []string{""}, 0
 	}
-	return MemberSendIDs(decoded)
+	return MemberSendIDs(decoded), decoded.OpensSession
 }
 
 // Input is the per-entry-point projection Marshal encodes. A struct
@@ -413,12 +422,39 @@ func MergeProviderItemID(existing, providerItemID string) (string, error) {
 	return MergeProviderIDs(existing, providerItemID, "")
 }
 
+// SessionOpening is the opening block of the session a switch started, as
+// a message carries it: the block, and the turn where the switch's closed
+// session ends. MergeSessionOpening is the one way a message carries it.
+type SessionOpening struct {
+	Block   string
+	EndTurn int
+}
+
+// MergeSessionOpening records that a message carries opening: its block
+// (Meta.HandOffBlock) and the session it opens (Meta.OpensSession), in one
+// write, so a message never carries the block without the mark its send
+// registers. The zero SessionOpening returns existing.
+func MergeSessionOpening(existing string, opening SessionOpening) (string, error) {
+	if opening.Block == "" {
+		return existing, nil
+	}
+	if opening.EndTurn <= 0 {
+		return "", fmt.Errorf("a session opening with no session: end turn %d", opening.EndTurn)
+	}
+	return mergeHandOff(existing, map[string]any{"handOffBlock": opening.Block, "opensSession": opening.EndTurn})
+}
+
 // MergeHandOffBlock records the handoff block a message carries
-// (Meta.HandOffBlock), keeping every other field of existing.
+// (Meta.HandOffBlock), keeping every other field of existing. A session's
+// opening goes through MergeSessionOpening.
 func MergeHandOffBlock(existing, block string) (string, error) {
 	if block == "" {
 		return existing, nil
 	}
+	return mergeHandOff(existing, map[string]any{"handOffBlock": block})
+}
+
+func mergeHandOff(existing string, fields map[string]any) (string, error) {
 	merged := map[string]any{}
 	if trimmed := strings.TrimSpace(existing); trimmed != "" {
 		if err := json.Unmarshal([]byte(trimmed), &merged); err != nil {
@@ -428,7 +464,7 @@ func MergeHandOffBlock(existing, block string) (string, error) {
 			merged = map[string]any{}
 		}
 	}
-	merged["handOffBlock"] = block
+	maps.Copy(merged, fields)
 	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return "", fmt.Errorf("encode handoff meta: %w", err)

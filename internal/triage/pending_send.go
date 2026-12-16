@@ -223,6 +223,9 @@ type pendingSend struct {
 	// Members is PendingSendExpectation.Members.
 	Members []string
 
+	// OpensSession is PendingSendExpectation.OpensSession.
+	OpensSession int
+
 	Confirmation *userMessageConfirmation
 }
 
@@ -323,6 +326,13 @@ type PendingSendExpectation struct {
 	// one per queue row it was dispatched from (FlushQueueMember). Empty
 	// for a send of one queued message, which is its queue item's.
 	QueueMembers []FlushQueueMember
+
+	// OpensSession is the end turn of the closed session whose switch's
+	// opening block the send carries (usermessage.Meta.OpensSession), 0
+	// for one that carries none. Its delivery names it
+	// (SendDelivery.OpensSession), and while it is registered the opening
+	// is in flight (OpeningInFlight).
+	OpensSession int
 }
 
 // RegisterPendingSendWithExpectation registers a direct send: the
@@ -448,6 +458,7 @@ func (r *Router) registerPendingSend(threadID, aoItemID string, turnIndex int, q
 		WrittenDuringTurn:          writtenDuring,
 		Members:                    expect.Members,
 		QueueMembers:               queueMembersOf(queueItemID, expect.QueueMembers),
+		OpensSession:               expect.OpensSession,
 	})
 	// The ledger outlives the FIFO entry on purpose: a merge is recognised
 	// from the SURVIVOR's echo, by which time the earlier members' entries
@@ -469,6 +480,34 @@ func (r *Router) HasPendingSendForThread(threadID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.pendingSendsLocked(threadID)) > 0
+}
+
+// OpeningInFlight reports whether a send registered on threadID carries the
+// opening of the session that starts at endTurn and may still be taken in:
+// written, or about to be, neither accepted, which records the opening as
+// taken, nor refused, and its turn, if one opened for it, still open. An
+// entry outlives a turn that ended without its confirmation, in case a late
+// one arrives (canOpenTurn); that turn did not take the message in as far
+// as anything shows, so the opening is not in flight.
+func (r *Router) OpeningInFlight(threadID string, endTurn int) bool {
+	if r == nil || endTurn <= 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	for _, send := range st.pendingSends {
+		if send.OpensSession != endTurn {
+			continue
+		}
+		if !send.OpenedTurn || (st.openTurnSet && st.openTurn == send.TurnIndex) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasPendingSend reports whether aoItemID's send is registered on threadID.

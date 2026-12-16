@@ -149,7 +149,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err := a.readSwitchFacts(thread, toSettle, &facts); err != nil {
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
-	untaken, carry, err := a.untakenOpening(threadID, live.FirstTurn())
+	untaken, carry, err := a.untakenOpening(threadID, live)
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
@@ -406,73 +406,84 @@ func (a *App) readSwitchFacts(thread store.Thread, settling []string, facts *ses
 	return nil
 }
 
-// sessionOpeningBlock is the block a send that opens turn next of
+// sessionOpeningBlock is the opening a send that opens a turn of
 // threadID's live session carries ahead of its text: the block of the
 // switch that started the session (sessionswitch.Block), built from the
-// boundary row it stored, until a turn of the session that carried it has
-// ended without an error, which means its provider took it in. liveFirst is
-// the live session's first turn, which the send read with next
-// (store.NextTurn); a thread that never switched has 0 and reads nothing
-// more.
-func (a *App) sessionOpeningBlock(threadID string, liveFirst, next int) (string, error) {
-	if liveFirst == 0 {
-		return "", nil
+// boundary row it stored, until the opening is taken (openingTaken).
+// start is the live session's start, which the send read with its turn
+// (store.NextTurn); a thread that never switched reads nothing more.
+func (a *App) sessionOpeningBlock(threadID string, start store.SessionStart) (usermessage.SessionOpening, error) {
+	if a.openingTaken(threadID, start) {
+		return usermessage.SessionOpening{}, nil
 	}
-	taken, err := a.sessionTookOpening(threadID, liveFirst, next)
-	if err != nil || taken {
-		return "", err
-	}
-	opening, err := a.openingOf(threadID, liveFirst)
+	opening, err := a.openingOf(threadID, start.FirstTurn)
 	if err != nil {
-		return "", err
+		return usermessage.SessionOpening{}, err
 	}
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
-		return "", fmt.Errorf("the opening block: %w", err)
+		return usermessage.SessionOpening{}, fmt.Errorf("the opening block: %w", err)
 	}
 	opening.ThreadTools = a.threadReadToolsOn(thread)
-	return sessionswitch.Block(opening), nil
+	return usermessage.SessionOpening{Block: sessionswitch.Block(opening), EndTurn: start.FirstTurn}, nil
+}
+
+// openingTaken reports whether the live session that start describes needs
+// no opening: a thread that never switched, a session whose opening a
+// message took, which its provider accepted (store.MarkSessionOpeningTaken,
+// recordOpeningTaken), and one whose opening a registered send carries
+// now, which is not yet accepted or refused (triage.OpeningInFlight). A
+// refused send leaves the registry without recording anything, so the
+// next message carries the opening.
+func (a *App) openingTaken(threadID string, start store.SessionStart) bool {
+	return start.FirstTurn == 0 || start.OpeningTaken || a.triageRouter().OpeningInFlight(threadID, start.FirstTurn)
+}
+
+// recordOpeningTaken records that the provider accepted a message carrying
+// the opening of a session (triage.SendDelivery.OpensSession), at the
+// first delivery signal, whether or not its turn has opened. A failed
+// write is logged; the next message carries the opening again.
+func (a *App) recordOpeningTaken(threadID string, delivery triage.SendDelivery) {
+	if delivery.OpensSession == 0 {
+		return
+	}
+	if _, err := a.store.MarkSessionOpeningTaken(threadID, delivery.OpensSession, delivery.RowTurn); err != nil {
+		log.Printf("thread sessions: %s: the provider accepted the opening in %s, not recorded, so the next message carries it again: %v",
+			threadID, delivery.UserItemID, err)
+	}
 }
 
 // openSessionTurn puts the opening block (sessionOpeningBlock) ahead of
 // joined when placement opens a turn: on the wire text and in the row's
-// metadata together. A message that joins the running turn opens nothing,
-// and a command the provider routes goes as typed.
+// metadata together (usermessage.MergeSessionOpening). A message that
+// joins the running turn opens nothing, and a command the provider routes
+// goes as typed.
 func (a *App) openSessionTurn(thread store.Thread, placement userMessagePlacement, joined *joinedFlushMessage) error {
 	if placement.joinsActiveTurn {
 		return nil
 	}
-	opening, err := a.sessionOpeningBlock(thread.ID, placement.liveFirstTurn, placement.displayTurn)
-	if err != nil || opening == "" || routesToCommand(thread.Provider, joined.providerContent, joined.guardSlashCommand, false) {
+	opening, err := a.sessionOpeningBlock(thread.ID, placement.liveStart)
+	if err != nil || opening.Block == "" || routesToCommand(thread.Provider, joined.providerContent, joined.guardSlashCommand, false) {
 		return err
 	}
-	meta, err := usermessage.MergeHandOffBlock(joined.meta, opening)
+	meta, err := usermessage.MergeSessionOpening(joined.meta, opening)
 	if err != nil {
 		return fmt.Errorf("record the opening block: %w", err)
 	}
 	joined.meta = meta
-	joined.providerContent = agentmeta.WithAppNote(opening, joined.providerContent)
+	joined.providerContent = agentmeta.WithAppNote(opening.Block, joined.providerContent)
 	return nil
 }
 
-// untakenOpening returns the facts of the switch that started threadID's
-// live session, which starts at liveFirst, when no kept turn of the
-// session took its block: a session that never sent, or whose turns that
-// took it a revert cut. found is false for a thread that never switched
-// and for a session that took its block.
-func (a *App) untakenOpening(threadID string, liveFirst int) (_ sessionswitch.Facts, found bool, _ error) {
-	if liveFirst == 0 {
+// untakenOpening returns the facts of the switch that started live, when
+// its opening is not taken (openingTaken): a session that never sent, or
+// whose message that took it a revert cut. found is false for a thread
+// that never switched and for a session whose opening is taken.
+func (a *App) untakenOpening(threadID string, live store.LiveSession) (_ sessionswitch.Facts, found bool, _ error) {
+	if a.openingTaken(threadID, live.Start()) {
 		return sessionswitch.Facts{}, false, nil
 	}
-	next, err := a.store.NextTurnIndex(threadID)
-	if err != nil {
-		return sessionswitch.Facts{}, false, err
-	}
-	taken, err := a.sessionTookOpening(threadID, liveFirst, next)
-	if err != nil || taken {
-		return sessionswitch.Facts{}, false, err
-	}
-	opening, err := a.openingOf(threadID, liveFirst)
+	opening, err := a.openingOf(threadID, live.FirstTurn())
 	if err != nil {
 		return sessionswitch.Facts{}, false, err
 	}
@@ -521,34 +532,4 @@ func (a *App) openingOf(threadID string, liveFirst int) (sessionswitch.Opening, 
 		LastTurn: closed.EndTurn - 2,
 		Facts:    facts,
 	}, nil
-}
-
-// sessionTookOpening reports whether a turn of the live session, from
-// liveFirst up to next, ended without an error after a user message that
-// carried the opening block. The search ends at the first such turn, which
-// is the session's first in the usual case.
-func (a *App) sessionTookOpening(threadID string, liveFirst, next int) (bool, error) {
-	for turnIndex := liveFirst; turnIndex < next; turnIndex++ {
-		turn, found, err := a.store.GetTurnByThreadIndex(threadID, turnIndex)
-		if err != nil {
-			return false, fmt.Errorf("the opening block: %w", err)
-		}
-		if !found || turn.CompletedAt == nil || turn.ErrorMessage != "" {
-			continue
-		}
-		rows, err := a.store.ListTurnItemsOfKind(threadID, turnIndex, "user_text")
-		if err != nil {
-			return false, fmt.Errorf("the opening block: %w", err)
-		}
-		for _, row := range rows {
-			meta, err := usermessage.FromItem(row)
-			if err != nil {
-				return false, fmt.Errorf("the opening block: decode user row %s: %w", row.ID, err)
-			}
-			if meta.HandOffBlock != "" {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
 }

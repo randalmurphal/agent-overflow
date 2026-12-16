@@ -310,10 +310,14 @@ type RouterConfig struct {
 	// reported before; never on an interrupt's anchoring. Same calling
 	// contract as FlushUserTextConfirmed.
 	FlushSendConsumed func(threadID string, sends []ConsumedSend)
-	// SendDelivered is told once per queued send which turn it was
-	// delivered into (send_delivery.go). It runs on the provider read
-	// loop, at times under the thread's flush anchor lock, so it must not
-	// take that lock or wait on the thread's event worker.
+	// SendDelivered is told of the delivery of every registered send,
+	// direct, steered or queued, at its first delivery signal (Claude's
+	// `started` or a confirmation), and which turn it was delivered into
+	// (send_delivery.go): once with the turn, or, when the turn has not
+	// opened yet, once with AwaitingTurn and again with the turn when it
+	// opens. It runs on the provider read loop, at times under the
+	// thread's flush anchor lock, so it must not take that lock or wait on
+	// the thread's event worker.
 	SendDelivered func(threadID string, delivery SendDelivery)
 	// SendUndelivered is told that a thread has sends the provider
 	// cancelled without running (retireUnrunSend); the app drains them
