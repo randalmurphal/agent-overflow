@@ -180,6 +180,8 @@ export const updateParseBlockStringMaterialization = (cache: ParseBlocksCache, e
 };
 const BLANK_LINE_CACHE = /(?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r)/;
 
+const HEADER_MARKER = /^(?:[ |:]*-[ |:-]*| *=+ *)$/m;
+
 // A table delimiter or setext underline can join several provisional
 // blocks into a single header. Extending the marker can undo the join.
 // Recheck the unbroken paragraph only on those transitions.
@@ -187,8 +189,13 @@ export function reopenedHeaderStart(cache: ParseBlocksCache, delta: string): num
     const tail = cache.trailingBlock;
     if (cache.blocks.length < 2 || tail?.kind === 'table' || tail?.kind === 'table-line') return;
     const last = cache.blockRawIndexes[cache.blocks.length - 1];
-    if (!/^(?:[ |:]*-[ |:-]*| *=+ *)$/m.test(delta) &&
-        (tail || !/(?:^|[\r\n]) {0,3}(?:-+|=+) *[\r\n]*$/.test(cache.raws[last]))) return;
+    if (!HEADER_MARKER.test(delta)) {
+        if (tail) return;
+        // An unfinished alignment such as "| --- | :" can turn the
+        // provisional table back into the paragraph before its header.
+        const raw = cache.raws[last];
+        if (!HEADER_MARKER.test(raw.slice(lastLineStartOf(raw)))) return;
+    }
     let first = last;
     while (first > 0 && !BLANK_LINE_CACHE.test(cache.raws[first - 1])) first--;
     return first < last ? first : undefined;

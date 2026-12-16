@@ -316,6 +316,8 @@ describe('parseBlocks append differential', () => {
   });
 
   it.each([
+    'Intro\na|b\n| --- | :--- |',
+    'Intro\nA | B\n--- | :---:',
     '| Key | Value |\n| --- | --- |\n- next',
     '| Key | Value |\n| --- | --- |\n  # Heading',
     'Details here.\n2. See below\n- next',
