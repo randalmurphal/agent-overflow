@@ -65,19 +65,20 @@ switches nor takes the staged session. A switch keeps the thread's runtime
 mode.
 
 The person's message goes ahead of the messages waiting in the queue. The
-switch a send runs leaves the queue as it is, and the message's placement
-does not queue behind it (`messagePerson`): a person's message that opens
-the session a switch started, while no turn runs, goes first, and so does
-the person's next message after one whose session did not come up. Such a
-message starts its session before its row is written, and the waiting
-messages follow in their own order once the session is up
-(`runSessionStart`), behind the person's, which holds the thread action
-lock through its provider write. A message queued meanwhile from another
-screen follows them. If the session does not come up, nothing of the
-message is written, the queue waits as it was, and the draft keeps the text
-with nothing staged. A message the app sends is not the person's: one that
-arrives before the person's retry queues behind what waits, and the queue
-goes with it, the block with its first message.
+switch a send runs keeps the queue for the send, and the composer's send
+(`admitPerson`, placed as `messagePerson`) does not queue behind it: a
+person's message that opens the session a switch started, while no turn
+runs, goes first, and so does the person's next message after one whose
+session did not come up. Such a message starts its session before its row
+is written, and the waiting messages follow in their own order once the
+session is up (`runSessionStart`), behind the person's, which holds the
+thread action lock through its provider write. A message queued meanwhile
+from another screen follows them. If the session does not come up, nothing
+of the message is written, the queue waits as it was, and the draft keeps
+the text with nothing staged. A message the app sends, a shell command's
+output included, is not the person's: one that arrives before the person's
+retry queues behind what waits, and the queue goes with it, the block with
+its first message.
 
 ## Order
 

@@ -118,9 +118,13 @@ const (
 	// admitDirect opens a turn of its own. Every app-internal send that
 	// does not come from a person or an agent uses it.
 	admitDirect sendAdmission = iota
-	// admitQueueing queues behind the work: a composer, an agent's request
-	// and a shell command's output.
+	// admitQueueing queues behind the work: an agent's request, a shell
+	// command's output and the harness's send.
 	admitQueueing
+	// admitPerson is the person's composer send: it queues behind the work
+	// as admitQueueing does, except that the message that opens the session
+	// a switch started goes ahead of the queue (messagePerson).
+	admitPerson
 	// admitAtRest refuses, recording nothing, so an accepted message's row
 	// is placed in a turn of its own: the harness's awaited send.
 	admitAtRest
@@ -666,9 +670,8 @@ func (a *App) sendMessageLocked(
 	switch opts.Admission {
 	case admitQueueing:
 		intent = messageComposer
-		if opts.Origin == "" {
-			intent = messagePerson
-		}
+	case admitPerson:
+		intent = messagePerson
 	case admitAtRest:
 		intent = messageAtRest
 	case admitDirect:

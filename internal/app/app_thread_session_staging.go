@@ -133,6 +133,6 @@ func (a *App) startStagedSession(ctx context.Context, threadID string, staged Ne
 	}
 	return a.startNextThreadSessionLocked(ctx, threadID, nextThreadSession{
 		Provider: staged.Provider, Model: staged.Model,
-		KillRunningBackgroundTasks: killRunningBackgroundTasks, Staged: encoded,
-	})
+		KillRunningBackgroundTasks: killRunningBackgroundTasks,
+	}, &sendSwitch{staged: encoded})
 }

@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/attachment"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
@@ -516,7 +518,7 @@ func (f *switchFixture) awaitQueueSent(t *testing.T, last string) []string {
 		sent = f.claudeSent(t)
 		rows, err := f.app.store.ListFlushQueueItems(f.caller.ID)
 		return err == nil && len(rows) == 0 && !f.app.hasUndispatchedFlushItems(f.caller.ID) &&
-			len(sent) > 0 && strings.Contains(sent[len(sent)-1], last)
+			strings.Contains(strings.Join(sent, "\n"), last)
 	})
 	if len(sent) < 3 {
 		t.Fatalf("claude was written %q; want the first message, the person's, then what waited", sent)
@@ -589,14 +591,8 @@ func (f *switchFixture) failStagedSendBeforeItsSession(t *testing.T) {
 	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" || draft.NextSession != "" {
 		t.Fatalf("after the failed start the draft = %+v, want the text with nothing staged", draft)
 	}
-	items, err := f.app.store.ListItems(f.caller.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range items {
-		if item.Kind == "user_text" && item.Summary == "on sonnet" {
-			t.Fatalf("the failed send wrote its row %+v", item)
-		}
+	if f.hasUserRow(t, "on sonnet") {
+		t.Fatal("the failed send wrote its row")
 	}
 }
 
@@ -680,4 +676,54 @@ func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
 		t.Fatalf("claude's second message %q; want the person's, opened by the block", sent[1])
 	}
 	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words", "from the other screen")
+}
+
+// A staged send with nothing waiting writes its row before its start, as
+// any send does: a start that fails leaves the row with a failed turn,
+// which took nothing, and the retry carries the block.
+func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	f.app.setStartSessionFn(func(string) error { return errors.New("the provider would not start") })
+	if _, err := f.sendDraft(snapshot, false); err == nil {
+		t.Fatal("the send whose start failed was accepted")
+	}
+	f.app.setStartSessionFn(nil)
+	f.send(t, "the retry")
+	sent := f.claudeSent(t)
+	if last := sent[len(sent)-1]; !strings.HasPrefix(last, appMessageOpening+switchBlockOpening) || !strings.HasSuffix(last, "the retry") {
+		t.Fatalf("claude's last message %q; want the retry opened by the block", last)
+	}
+}
+
+// A shell command that finishes after a staged send whose session did not
+// come up is not the person's message: its output queues behind what
+// waits, as any such message does.
+func TestAShellCommandAfterAFailedStagedSendQueuesBehindWhatWaits(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	attachments, err := attachment.NewStore(attachment.Config{RootDir: filepath.Join(t.TempDir(), "attachments")}, f.app.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.attachments = attachments
+	f.failStagedSendBeforeItsSession(t)
+	output := filepath.Join(t.TempDir(), "output")
+	if err := os.WriteFile(output, []byte("hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.finishShellCommand(t.Context(), shellrun.Result{
+		ThreadID: f.caller.ID, RunID: uuid.NewString(), Command: "echo hi", OutputPath: output,
+	}); err != nil {
+		t.Fatalf("finish the shell command: %v", err)
+	}
+	var sent []string
+	waitfor.Until(t, "the queue to be sent", func() bool {
+		sent = f.claudeSent(t)
+		rows, err := f.app.store.ListFlushQueueItems(f.caller.ID)
+		return err == nil && len(rows) == 0 && !f.app.hasUndispatchedFlushItems(f.caller.ID) && strings.Contains(strings.Join(sent, "\n"), "echo hi")
+	})
+	requireInOrder(t, strings.Join(sent[1:], "\n"), switchBlockOpening, "Fix the nil check.", "my earlier words", "echo hi")
 }

@@ -75,20 +75,21 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 			return userMessagePlacement{}, err
 		}
 	}
-	aheadOfQueue := false
 	if composer && !found && a.hasUndispatchedFlushItems(thread.ID) {
 		// An earlier message still queued goes first: a direct send would
 		// reach the provider ahead of it. The person's message that opens
 		// the session a switch started goes ahead instead: the person
 		// started that session for it, and the opening rides with it.
-		found = true
 		if intent == messagePerson {
-			opens, err := a.opensSwitchedSession(thread.ID)
+			opens, next, liveStart, err := a.opensSwitchedSession(thread.ID)
 			if err != nil {
 				return userMessagePlacement{}, err
 			}
-			found, aheadOfQueue = !opens, opens
+			if opens {
+				return userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart, aheadOfQueue: true}, nil
+			}
 		}
+		found = true
 	}
 	if composer && found {
 		if intent == messageAtRest {
@@ -103,7 +104,7 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 	if err != nil {
 		return userMessagePlacement{}, err
 	}
-	placement := userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart, aheadOfQueue: aheadOfQueue}
+	placement := userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart}
 	if intent == messageFlush || intent == messageFlushFallback {
 		placement.persistence = messageDeferUntilEcho
 		if intent == messageFlush && found {
