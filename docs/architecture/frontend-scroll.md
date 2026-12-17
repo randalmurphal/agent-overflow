@@ -729,8 +729,10 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
   recovery compares the entry sequence with the current one. A
   `ScrollShiftMark` captures the pre-layout top, known position and
   clamp history together. Only clamps since that mark can reduce a
-  negative shift. A displacement already measured after layout has
-  already absorbed any clamp.
+  negative shift. A displacement measured after layout has already
+  absorbed any clamp. For public offset reads, `positionRevision()`
+  counts both kinds of commit. A list measurement stays current until
+  the controller accepts a newer position, even at the same offset.
 - External targets round the content and viewport heights separately
   to match CSSOM integer geometry. The spring verifies against live
   geometry at sentinel entry and final arrival to avoid a fractional

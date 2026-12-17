@@ -2784,49 +2784,50 @@ describe('controller-backed virtualizer contracts', () => {
     expect(scrollEl.querySelector('[data-virtual-footer]')).toBeNull();
   });
 
-  it('answers getScrollOffset from knownScrollTop after a silent ledger resync while preserving fresher live-synced mirror', async () => {
-    let ledgerKnown: number | null = 900;
-    let liveTop = 900;
+  it('captures the last accepted reading position even if it revisits the same offset', async () => {
     const controller = createUseStickToBottomController();
-    const { harness: controlled, scrollEl: controlledEl } = mountHarness({
+    const host = controller.virtualizerHost;
+    const { harness, scrollEl } = mountHarness({
       initialRows: makeRows(40),
-      estimate: { at: () => ROW_PX },
-      controlledHost: {
-        ...controller.virtualizerHost,
-        knownScrollTop: () => ledgerKnown,
-        liveScrollTopForMutation: () => liveTop,
-      },
+      renderAll: true,
+      controlledHost: host,
     });
-    controller.attach(controlledEl, 'virtualizer');
+    controller.attach(scrollEl, 'virtualizer');
     onTestFinished(controller.detach);
-    await waitForStableGeometry(controlledEl, 'controlled mount');
-    const controlledHandle = controlled.handle()!;
+    await waitForStableGeometry(scrollEl, 'controlled mount');
+    const list = harness.handle()!;
+    controller.readAt(400);
+    await waitForStableGeometry(scrollEl, 'reading at 400');
 
-    controlledEl.scrollTop = 900;
-    controller.virtualizerHost.applyScrollTarget(900);
-    await waitForStableGeometry(controlledEl, 'scroll to 900');
-    expect(controlledHandle.getScrollOffset()).toBe(900);
+    // Before the write echoes, the list measures 20 px of upward travel.
+    host.onCompensation({ kind: 'head-splice', target: 500, delta: 100 }, host.captureShiftMark(400));
+    expect(scrollEl.scrollTop).toBe(500);
+    scrollEl.scrollTop = 480;
+    list.revalidate();
+    expect(list.getScrollOffset()).toBe(480);
 
-    // Silent ledger resync (e.g. retireUnacked at quiescence) without a scroll event or write callback.
-    ledgerKnown = 640;
-    expect(controlledHandle.getScrollOffset()).toBe(640);
+    // Hiding retires the pending write by sampling the DOM. Its 500 is
+    // newer than the list measurement, even without a scroll event.
+    scrollEl.scrollTop = 500;
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    let saved: number;
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      saved = list.getScrollOffset();
+    } finally {
+      hidden.mockRestore();
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    expect(saved).toBe(500);
+    const index = list.findItemIndex(saved);
+    const offset = saved - list.getItemOffset(index);
+    controller.readAt(900);
+    controller.readAt({ list, index, offset, align: 'start' });
+    await waitForStableGeometry(scrollEl, 'restored reading position');
+    expect(scrollEl.scrollTop).toBe(500);
+  });
 
-    // If syncLiveScrollBeforeMutation advances the internal mirror ahead of a stale
-    // ledger offset (unobserved scroll followed by a below-viewport resize on mounted row-14),
-    // getScrollOffset() keeps returning the fresher mirror until the ledger moves.
-    liveTop = 420;
-    controlled.resizeRow('row-14', ROW_PX + 40);
-    await waitForStableGeometry(controlledEl, 'below-viewport resize ahead of scroll event');
-    expect(controlledHandle.getScrollOffset()).toBe(420);
-    // Once the ledger updates to a new value (e.g. retireUnacked or observe), ledger wins again.
-    ledgerKnown = 410;
-    expect(controlledHandle.getScrollOffset()).toBe(410);
-
-    // When knownScrollTop returns null (unseeded/detached), fall back to the mirror.
-    ledgerKnown = null;
-    expect(controlledHandle.getScrollOffset()).toBe(420);
-
-    // Uncontrolled virtualizer (no knownScrollTop prop) uses its internal mirror directly.
+  it('reports a standalone placement before its scroll event', async () => {
     const { harness: uncontrolled, scrollEl: uncontrolledEl } = mountHarness({
       initialRows: makeRows(40),
       estimate: { at: () => ROW_PX },

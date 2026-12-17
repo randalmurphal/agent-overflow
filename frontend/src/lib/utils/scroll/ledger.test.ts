@@ -434,6 +434,7 @@ describe('createScrollLedger', () => {
     const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 });
     const ledger = createScrollLedger();
     ledger.claimPosition(el, 1400);
+    const before = ledger.positionRevision();
     expect(ledger.clampSeq()).toBe(0);
 
     state.scrollHeight = 1600; // maxScroll = 1000
@@ -442,10 +443,13 @@ describe('createScrollLedger', () => {
     expect(obs.kind).toBe('clamp');
     expect(ledger.clampSeq()).toBe(1);
     expect(ledger.knownTop()).toBe(1000);
+    const clamped = ledger.positionRevision();
+    expect(clamped).toBeGreaterThan(before);
 
     // Subsequent write does not erase clampSeq.
     ledger.claimPosition(el, 1000);
     expect(ledger.clampSeq()).toBe(1);
+    expect(ledger.positionRevision()).toBeGreaterThan(clamped);
   });
 
   it('retireUnacked resyncs knownTop and clears pending shift on quiescence', () => {

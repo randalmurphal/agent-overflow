@@ -123,6 +123,8 @@ export interface ScrollLedger {
   knownTop(): number | null;
   /** Current position for hot-path consumers (cached when valid, else live read). */
   currentTop(scrollEl: HTMLElement | undefined): number;
+  /** Advances at every accepted position, including a clamp or a repeated value. */
+  positionRevision(): number;
   /** Monotonic clamp counter; sentinel checks `clampSeq() !== seqAtEntry`. */
   clampSeq(): number;
   /** Opaque shrink-clamp mark for scoping negative `writeShift` calls. */
@@ -700,12 +702,12 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
   }
 
   function reset(): void {
+    // Keep both revision counters monotonic across reattachment. A list
+    // can outlive this controller's connection to its scroll element.
     knownTop = null;
-    nonClampKnownTopSeq = 0;
     clearUnackedShifts();
     pendingPreShiftTravel = 0;
     subpixelShiftResidual = 0;
-    clampSeq = 0;
     lastClampPreNonClampSeq = 0;
     totalClampDelta = 0;
     cachedClientHeight = undefined;
@@ -715,6 +717,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
   return {
     knownTop: () => knownTop,
     currentTop,
+    positionRevision: () => nonClampKnownTopSeq + clampSeq,
     clampSeq: () => clampSeq,
     captureShiftMark: (preTop) => ({
       preTop,

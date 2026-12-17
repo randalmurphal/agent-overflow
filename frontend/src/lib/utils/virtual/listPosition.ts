@@ -39,9 +39,9 @@ type PendingShift = { change: EngineCompensation } & (
 export function createListPosition(source: ListPositionSource) {
   const { engine } = source;
   let pending: PendingShift | null = null;
-  // A mutation may sample travel before the scroll event reaches the
-  // ledger. Ignore that one stale ledger value until it catches up.
-  let staleTop: number | null = null;
+  // Measurements can precede scroll delivery. A later clamp or silent
+  // ledger resync wins even if it returns to the same numeric position.
+  let measuredAt: number | undefined;
 
   const layout = createScrollLayout((delta, _el, before) => {
     // A shrink can clamp the viewport as soon as the margin leaves.
@@ -80,10 +80,14 @@ export function createListPosition(source: ListPositionSource) {
   }
 
   function offset(): number {
-    const known = ledger()?.knownScrollTop();
-    if (known == null || known === staleTop) return top();
-    staleTop = null;
-    return known;
+    const host = ledger();
+    if (!host || measuredAt === host.positionRevision()) return top();
+    return host.knownScrollTop() ?? top();
+  }
+
+  function observeLayout(live: number): void {
+    measuredAt = ledger()?.positionRevision();
+    layout.observe(live);
   }
 
   function liveTop(): number {
@@ -110,17 +114,14 @@ export function createListPosition(source: ListPositionSource) {
     const before = top();
     if (Math.abs(live - before) <= READBACK_TOLERANCE) return;
     if (checkClamp && live < before && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return;
-    layout.observe(live);
-    staleTop = ledger()?.knownScrollTop() ?? null;
+    observeLayout(live);
     engine.noteScrollOffset(engineOffset(live));
   }
 
   function revalidate(el: HTMLElement): void {
     const host = ledger();
-    const known = host?.knownScrollTop() ?? null;
-    const live = host?.liveScrollTopForMutation() ?? known ?? Math.max(0, el.scrollTop);
-    layout.observe(live);
-    staleTop = known !== null && Math.abs(live - known) > READBACK_TOLERANCE ? known : null;
+    const live = host?.liveScrollTopForMutation() ?? host?.knownScrollTop() ?? Math.max(0, el.scrollTop);
+    observeLayout(live);
     update(engine.applyScroll(engineOffset(live)));
   }
 
@@ -130,7 +131,6 @@ export function createListPosition(source: ListPositionSource) {
 
   function publishScroll(next: number, moved: boolean): void {
     if (moved && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
-    staleTop = null;
     update(engine.applyScroll(engineOffset(next)));
     source.onScroll(next);
   }
@@ -142,7 +142,6 @@ export function createListPosition(source: ListPositionSource) {
   // A placement replaces the view. A spring frame can land between a
   // prepend and its DOM commit and still needs the pending correction.
   function noteScrollTopWritten(next: number, kind: ScrollWriteKind): void {
-    staleTop = null;
     layout.place(next);
     engine.noteScrollOffset(engineOffset(next));
     if (kind === 'shift') return;
@@ -249,7 +248,6 @@ export function createListPosition(source: ListPositionSource) {
     }
     if (landed === undefined) return;
     // A clamp or redirect can change the window without a new scroll event.
-    staleTop = null;
     layout.place(landed);
     update(engine.reconcileScrollOffset(engineOffset(landed)));
   }

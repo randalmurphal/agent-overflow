@@ -42,10 +42,9 @@ tap can prepare a reading reference without detaching the reader.
    writes and publishes actual readback. `grid.ts` applies platform writes.
 2. `components/virtual/TimelineVirtualizer.svelte` observes the result
    during bubbling. Before a mutation, `utils/virtual/listPosition.ts`
-   can already see a new offset. It retains the previous ledger value in
-   `staleTop`, updates the engine and reports the difference to
-   `utils/scroll/layout.ts`. The later event must count that travel zero
-   additional times for layout, even if intent has yet to see it.
+   can already see a new offset. It records the controller revision and
+   lets `utils/scroll/layout.ts` count the movement. A later event can
+   still attribute the input without counting the same movement again.
 3. `utils/virtual/engine.ts` classifies a batch against old row geometry,
    then applies sizes. It previews the next window at the predicted target
    to avoid unmounting survivors. The adapter writes the spacer before
