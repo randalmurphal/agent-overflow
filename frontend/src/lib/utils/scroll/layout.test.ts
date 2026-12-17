@@ -12,17 +12,19 @@ function fixture() {
   const box = document.createElement('div');
   el.append(box);
   Object.defineProperty(el, 'clientHeight', { value: 600 });
+  Object.defineProperty(el, 'scrollHeight', { value: 5000 });
   const moved = vi.fn((delta: number) => {
     expect(box.style.marginTop).toBe('');
     el.scrollTop += delta;
+    layout.place(el.scrollTop);
   });
   const layout = createScrollLayout(moved);
+  layout.place(0);
   const detach = layout.attach(el);
   onTestFinished(detach);
   function travel(top: number) {
-    const delta = top - el.scrollTop;
     el.scrollTop = top;
-    layout.noteScroll(top, delta);
+    layout.scroll(top);
   }
   return { el, box, moved, layout, travel, detach };
 }
@@ -56,6 +58,7 @@ describe('content shifts during native scrolling', () => {
   it.each(['wheel', 'PageUp'])('protects the first %s step before the first scroll event', (input) => {
     const { el, box, layout, travel, moved } = fixture();
     el.scrollTop = 500;
+    layout.place(el.scrollTop);
     el.dispatchEvent(input === 'wheel'
       ? new WheelEvent('wheel', { deltaY: 120 })
       : new KeyboardEvent('keydown', { key: input }));
@@ -71,6 +74,7 @@ describe('content shifts during native scrolling', () => {
   it('needs no end event for an input without travel before a placement', () => {
     const { el, box, layout, moved } = fixture();
     el.scrollTop = 300;
+    layout.place(el.scrollTop);
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
     expect(layout.shift(box, 300, 40)).toBeNull();
     vi.advanceTimersByTime(10_000);
@@ -92,6 +96,7 @@ describe('content shifts during native scrolling', () => {
   it.each([160, -160, 3200])('keeps Home aimed at the real start through a %i px change', (delta) => {
     const { el, box, layout, travel } = fixture();
     el.scrollTop = 1000;
+    layout.place(el.scrollTop);
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
     travel(900);
     expect(layout.shift(box, 900, delta)).toBe(0);
@@ -104,6 +109,7 @@ describe('content shifts during native scrolling', () => {
   it('preserves the reading point when a wheel takes over from Home', () => {
     const { el, box, layout, travel } = fixture();
     el.scrollTop = 1000;
+    layout.place(el.scrollTop);
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
     travel(50);
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -50 }));
@@ -117,6 +123,7 @@ describe('content shifts during native scrolling', () => {
   it('does not hold for zoom, canceled input or input consumed by a nested scroller', () => {
     const { el, box, layout } = fixture();
     el.scrollTop = 300;
+    layout.place(el.scrollTop);
     const child = document.createElement('div');
     box.append(child);
     onTestFinished(registerNestedScroller(child));
@@ -177,7 +184,7 @@ describe('content shifts during native scrolling', () => {
     travel(1800);
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -160 }));
     expect(layout.shift(box, 1800, 120)).toBeNull();
-    layout.noteScroll(1800, 0);
+    layout.scroll(1800);
     el.dispatchEvent(new Event('scrollend'));
     expect(moved).not.toHaveBeenCalled();
     travel(1640);

@@ -75,13 +75,14 @@ describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
     const { scroller, track } = mountOutsidePlacementScrollbar(layout.settle);
     const box = scroller.firstElementChild as HTMLElement;
     onTestFinished(layout.attach(scroller));
+    layout.place(scroller.scrollTop);
     scroller.scrollTop = 120;
     await waitFor(() => track.dataset.shown === 'true', 'scroll exposes the thumb');
     const thumb = track.querySelector<HTMLElement>('[data-testid="overlay-scrollbar-thumb"]')!;
     const rect = thumb.getBoundingClientRect();
     // More content has loaded above. The visible range is still the old
     // one until the press returns the held distance to the scroller.
-    layout.noteScroll(scroller.scrollTop, 120);
+    layout.scroll(scroller.scrollTop);
     box.style.height = '1600px';
     layout.shift(box, scroller.scrollTop, 800);
     expect(scroller.scrollHeight).toBe(800);

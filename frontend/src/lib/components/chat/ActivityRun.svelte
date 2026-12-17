@@ -335,15 +335,13 @@
   // needed to follow late payloads or hold a reading position.
   let settledFollowing = false;
   let pendingRestoreTop: number | null = null;
-  // Keep the last placement until input claims the move, even across
-  // a driver change. Wheel distance starts at the last observed position,
-  // including scrolls that happened before the gesture.
+  // Keep the last placement until input claims the move, even if the
+  // driver changes. Layout still observes scrolls before paging arms.
   let attributedTop: number | null = null;
-  let observedTop: number | null = null;
   let pagingArmed = false;
   function notePlacement(top: number | null): void {
     attributedTop = top;
-    observedTop = top;
+    layout.place(top);
     pagingArmed = false;
   }
 
@@ -496,11 +494,12 @@
     const clip = clipEl;
     if (!clip) return;
     const top = observedScrollTopFromEvent(event) ?? clip.scrollTop;
-    const travel = dragOwner === null && observedTop !== null ? top - observedTop : 0;
-    observedTop = top;
-    if (!pagingArmed) return;
-    recordReaderPosition(clip, top);
-    layout.noteScroll(top, travel);
+    if (!pagingArmed || dragOwner !== null) layout.place(top);
+    if (pagingArmed) layout.scroll(top, publishClipScroll);
+  }
+
+  function publishClipScroll(top: number): void {
+    if (clipEl) recordReaderPosition(clipEl, top);
   }
 
   function recordReaderPosition(clip: HTMLElement, scrollTop: number): void {

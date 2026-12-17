@@ -745,7 +745,7 @@ describe('exact leading header', () => {
   });
 
   it('counts wheel travel across a correction whose scroll event is still pending', async () => {
-    const { scrollEl, harness, shifts } = await readingThroughHeaderResize(60, 260, 420);
+    const { scrollEl, harness, list, shifts } = await readingThroughHeaderResize(60, 260, 420);
     scrollEl.dispatchEvent(new Event('scrollend'));
     expect(shifts).toEqual([200]);
     expect(scrollEl.scrollTop).toBe(620);
@@ -759,7 +759,10 @@ describe('exact leading header', () => {
     scrollEl.dispatchEvent(new Event('scrollend'));
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
 
-    // Measurement sees the first 20 px before the next scroll event.
+    // A host resize and a header measurement see 10 px each before
+    // the next scroll event. Its echo contributes no further movement.
+    scrollEl.scrollTop = 610;
+    list.revalidate();
     scrollEl.scrollTop = 600;
     harness.setHeaderSize(360);
     await tick();
@@ -772,6 +775,21 @@ describe('exact leading header', () => {
     scrollEl.dispatchEvent(new Event('scroll'));
     expect(shifts).toEqual([200, 100]);
     expect(scrollEl.scrollTop).toBe(690);
+  });
+
+  it.each(['host', 'event'])('excludes a resize clamp from a wheel step seen first by the %s', async (first) => {
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize(60, 220, 700);
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+    scrollEl.style.height = '1500px';
+    expect(scrollEl.scrollTop).toBe(600);
+    if (first === 'host') list.revalidate();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(shifts).toEqual([]);
+
+    scrollEl.scrollTop -= 100;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(660);
   });
 
   it('restores the full range before computing an index placement', async () => {

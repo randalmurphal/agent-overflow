@@ -5,14 +5,18 @@
 // full range is needed. Time without events says nothing about travel
 // still in the browser's queue.
 import { createLifetime } from '../lifetime';
-import { remainingShift } from './ledger';
+import { remainingShift, travelSinceLayout } from './ledger';
 import { inScrollbarGutter, navigationKeyScrollDelta } from './readerInput';
 import { wheelConsumedBelow } from './wheelAttribution';
 
 export function createScrollLayout(
   applyShift: (delta: number, el: HTMLElement, before: number) => void,
+  readbackTolerance = 0,
 ) {
   let viewport: HTMLElement | undefined;
+  // A measurement can see native travel before the scroll event. Count
+  // changes from the last observation, independently of input attribution.
+  let observedTop: number | null = null;
   let motion: 'relative' | 'home' | undefined;
   let awaitingTravel = false;
   let touching = false;
@@ -107,20 +111,31 @@ export function createScrollLayout(
     };
   }
 
-  // Count each native change of the owner's position once. A layout
-  // read can see it first, leaving zero travel for the scroll event.
-  // App writes also produce trusted events but never pay down a step.
-  function noteTravel(delta: number): void {
-    if (!delta) return;
-    awaitingTravel = false;
-    if (upwardRemaining !== undefined) upwardRemaining = Math.max(0, upwardRemaining + delta);
+  // Placements and their trusted scroll echoes never pay down a wheel step.
+  function place(top: number | null): void {
+    observedTop = top;
   }
 
-  function noteScroll(top: number, travel: number): void {
+  // A resize can shorten the range before either the measurement or the
+  // scroll event runs. Only a change toward the start can be a shrink clamp.
+  function observe(top: number): number {
+    const before = observedTop;
+    observedTop = top;
+    if (before === null || Math.abs(top - before) <= readbackTolerance) return 0;
+    const delta = viewport ? travelSinceLayout(viewport, before, top) : top - before;
+    if (!delta) return 0;
+    awaitingTravel = false;
+    if (upwardRemaining !== undefined) upwardRemaining = Math.max(0, upwardRemaining + delta);
+    return delta;
+  }
+
+  function scroll(top: number, publish?: (top: number, moved: boolean) => void): void {
     // A measurement alone can also see a clamp. Only input and
     // delivered scroll events start motion.
+    const travel = observe(top);
     if (travel) motion ??= 'relative';
-    noteTravel(travel);
+    // Save anchors while the event and the content still share a frame.
+    publish?.(top, travel !== 0);
     if (motion === 'home' && top <= 0) motion = undefined;
     if (origin && needsRange(top, origin)) settle();
   }
@@ -142,7 +157,8 @@ export function createScrollLayout(
   }
 
   return {
-    attach, noteTravel, noteScroll, shift, settle,
+    attach, place, observe, scroll, shift, settle,
+    get top() { return observedTop; },
     get origin() { return origin; },
     get touching() { return touching; },
   };

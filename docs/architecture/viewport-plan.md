@@ -250,9 +250,9 @@ Subtract actual reader travel separately. At a clamp, use the portion
 that landed. Exclude the mounted plane's local origin from this equation.
 It is an internal rendering transform.
 
-The three existing owners should cease computing `noteTravel` increments
-themselves. Preserve their distinct attribution rules. Move ordering into
-the attachment before trying to retire `eventObservation.ts` or `staleTop`.
+Preserve the distinct attribution rules for lists and measured bodies.
+Move ordering into the attachment before retiring `eventObservation.ts`
+or `staleTop`.
 Remove the event bridge once all consumers use one captured observation.
 A stale read can still exist with only one writer.
 

@@ -16,6 +16,8 @@ import type {
   VirtualizerScrollHost,
 } from './types';
 
+const READBACK_TOLERANCE = 0.01;
+
 interface ListPositionSource {
   readonly engine: VirtualEngine;
   readonly host: VirtualizerScrollHost;
@@ -26,6 +28,7 @@ interface ListPositionSource {
   reconcile(): void;
   invalidate(): void;
   onPlacement(): void;
+  onScroll(offset: number): void;
 }
 
 type PendingShift = { change: EngineCompensation } & (
@@ -35,7 +38,6 @@ type PendingShift = { change: EngineCompensation } & (
 
 export function createListPosition(source: ListPositionSource) {
   const { engine } = source;
-  let top = 0;
   let pending: PendingShift | null = null;
   // A mutation may sample travel before the scroll event reaches the
   // ledger. Ignore that one stale ledger value until it catches up.
@@ -44,15 +46,19 @@ export function createListPosition(source: ListPositionSource) {
   const layout = createScrollLayout((delta, _el, before) => {
     // A shrink can clamp the viewport as soon as the margin leaves.
     // Include any travel that reached the DOM before its scroll event.
-    top = before;
+    layout.place(before);
     shiftAfterCommit(delta);
-  });
+  }, READBACK_TOLERANCE);
+
+  function top(): number {
+    return layout.top ?? 0;
+  }
 
   function rowStart(): number {
     return source.header + layout.origin;
   }
 
-  function readingEdge(offset = top): number {
+  function readingEdge(offset = top()): number {
     return offset - rowStart();
   }
 
@@ -75,14 +81,14 @@ export function createListPosition(source: ListPositionSource) {
 
   function offset(): number {
     const known = ledger()?.knownScrollTop();
-    if (known == null || known === staleTop) return top;
+    if (known == null || known === staleTop) return top();
     staleTop = null;
     return known;
   }
 
   function liveTop(): number {
     const el = source.scroller;
-    if (!el) return top;
+    if (!el) return top();
     const host = ledger();
     return host?.liveScrollTopForMutation() ?? host?.knownScrollTop() ?? Math.max(0, el.scrollTop);
   }
@@ -101,42 +107,44 @@ export function createListPosition(source: ListPositionSource) {
     const el = source.scroller;
     if (!el) return;
     const live = liveTop();
-    if (Math.abs(live - top) <= 0.01) return;
-    if (checkClamp && live < top && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return;
-    layout.noteTravel(live - top);
+    const before = top();
+    if (Math.abs(live - before) <= READBACK_TOLERANCE) return;
+    if (checkClamp && live < before && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return;
+    layout.observe(live);
     staleTop = ledger()?.knownScrollTop() ?? null;
-    top = live;
-    engine.noteScrollOffset(engineOffset(top));
+    engine.noteScrollOffset(engineOffset(live));
   }
 
   function revalidate(el: HTMLElement): void {
     const host = ledger();
     const known = host?.knownScrollTop() ?? null;
-    top = host?.liveScrollTopForMutation() ?? known ?? Math.max(0, el.scrollTop);
-    staleTop = known !== null && Math.abs(top - known) > 0.01 ? known : null;
-    update(engine.applyScroll(engineOffset(top)));
+    const live = host?.liveScrollTopForMutation() ?? known ?? Math.max(0, el.scrollTop);
+    layout.observe(live);
+    staleTop = known !== null && Math.abs(live - known) > READBACK_TOLERANCE ? known : null;
+    update(engine.applyScroll(engineOffset(live)));
   }
 
   function eventTop(event: Event, el: HTMLElement): number {
     return ledger()?.knownScrollTop() ?? observedScrollTopFromEvent(event) ?? Math.max(0, el.scrollTop);
   }
 
-  function observe(next: number, notify?: (offset: number) => void): void {
-    const travel = Math.abs(next - top) > 0.01 ? next - top : 0;
-    if (travel && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
+  function publishScroll(next: number, moved: boolean): void {
+    if (moved && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
     staleTop = null;
-    top = next;
-    update(engine.applyScroll(engineOffset(top)));
-    notify?.(next);
-    layout.noteScroll(next, travel);
+    update(engine.applyScroll(engineOffset(next)));
+    source.onScroll(next);
+  }
+
+  function observe(next: number): void {
+    layout.scroll(next, publishScroll);
   }
 
   // A placement replaces the view. A spring frame can land between a
   // prepend and its DOM commit and still needs the pending correction.
   function noteScrollTopWritten(next: number, kind: ScrollWriteKind): void {
     staleTop = null;
-    top = next;
-    engine.noteScrollOffset(engineOffset(top));
+    layout.place(next);
+    engine.noteScrollOffset(engineOffset(next));
     if (kind === 'shift') return;
     engine.clearAnchorBoundary();
     if (kind !== 'follow') {
@@ -154,7 +162,7 @@ export function createListPosition(source: ListPositionSource) {
   function capture(change: EngineCompensation): PendingShift {
     const host = source.host;
     return host.kind === 'controlled'
-      ? { change, host, mark: host.captureShiftMark(top) }
+      ? { change, host, mark: host.captureShiftMark(top()) }
       : { change, host, mark: null };
   }
 
@@ -165,7 +173,7 @@ export function createListPosition(source: ListPositionSource) {
   }
 
   function headerChanged(previous: number): void {
-    if (pending || top >= previous + layout.origin) queue(leadingShift(source.header - previous));
+    if (pending || top() >= previous + layout.origin) queue(leadingShift(source.header - previous));
   }
 
   function queueUpdate(result: EngineUpdate | null): void {
@@ -186,9 +194,9 @@ export function createListPosition(source: ListPositionSource) {
     if (shift) {
       const { host, change } = shift;
       const reading = host.onCompensation && (host.kind === 'standalone' || !host.followsBottom());
-      const delta = layout.shift(reading ? box : undefined, top, change.delta);
+      const delta = layout.shift(reading ? box : undefined, top(), change.delta);
       if (delta === null) {
-        engine.noteScrollOffset(engineOffset(top));
+        engine.noteScrollOffset(engineOffset(top()));
       } else {
         if (delta !== change.delta) shift.change = leadingShift(delta);
         write(shift);
@@ -203,13 +211,13 @@ export function createListPosition(source: ListPositionSource) {
   function preserveScrollAnchor(delta: number, box: HTMLElement | undefined): void {
     navigation.clear();
     syncBeforeMutation(false);
-    shiftAfterCommit(layout.shift(box, top, delta));
+    shiftAfterCommit(layout.shift(box, top(), delta));
   }
 
   // After the row flush, publish the new extent even if the same rows
   // stay mounted. A held shift changes the window without a scroll echo.
   function shiftAfterCommit(delta: number | null): void {
-    if (delta === null) engine.reconcileScrollOffset(engineOffset(top));
+    if (delta === null) engine.reconcileScrollOffset(engineOffset(top()));
     else write(capture(leadingShift(delta)));
     source.invalidate();
   }
@@ -217,9 +225,10 @@ export function createListPosition(source: ListPositionSource) {
   function write({ change, host, mark }: PendingShift): void {
     const el = source.scroller;
     const live = liveTop();
-    let base = top;
-    if (el && Math.abs(live - top) > 0.01) {
-      base = change.delta < 0 ? top + travelSinceLayout(el, top, live) : live;
+    const before = top();
+    let base = before;
+    if (el && Math.abs(live - before) > READBACK_TOLERANCE) {
+      base = change.delta < 0 ? before + travelSinceLayout(el, before, live) : live;
     }
     const effective = { ...change, target: Math.max(0, base + change.delta) };
     let landed: number | undefined;
@@ -241,8 +250,8 @@ export function createListPosition(source: ListPositionSource) {
     if (landed === undefined) return;
     // A clamp or redirect can change the window without a new scroll event.
     staleTop = null;
-    top = landed;
-    update(engine.reconcileScrollOffset(engineOffset(top)));
+    layout.place(landed);
+    update(engine.reconcileScrollOffset(engineOffset(landed)));
   }
 
   const navigation = createIndexScrollConvergence({
@@ -254,7 +263,7 @@ export function createListPosition(source: ListPositionSource) {
     readerInputRevision: () => source.host.readerInputRevision(),
     applyScrollTarget(target) {
       source.host.applyScrollTarget(target);
-      return top;
+      return top();
     },
   });
 
@@ -272,7 +281,7 @@ export function createListPosition(source: ListPositionSource) {
     attach: layout.attach,
     restoreRange: layout.settle,
     clearNavigation: navigation.clear,
-    get top() { return top; },
+    get top() { return top(); },
     rowStart, readingEdge, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
     syncBeforeMutation, revalidate, eventTop, observe, noteScrollTopWritten,
     headerChanged, queueUpdate, update, commit, preserveScrollAnchor, scrollToIndex,
