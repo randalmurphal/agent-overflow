@@ -354,6 +354,13 @@ edge comes with it.
   start returns. If the app dies during that start, the draft is the only
   copy of the message's text, and text the person types meanwhile, once
   autosaved, replaces it.
+- When a message sent ahead of waiting messages finds that an assistant's
+  saved session is gone, the waiting text and the message go back to the
+  composer and move with the handoff. In that case, text the composer
+  saves at the same moment can replace them. A message another screen
+  queues during the start is ordered ahead of the sent one. The
+  successor's handoff note counts no carried message. If the return to
+  the composer fails, the messages stay queued on the old thread.
 - When a standing assistant's session is lost and the automatic handoff
   moves the draft's text to the successor thread, the staged session is
   deleted with the source draft and does not move with the text.
