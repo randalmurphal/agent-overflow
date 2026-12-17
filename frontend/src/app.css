@@ -646,16 +646,20 @@ pre, code, kbd, samp, .ansi-body {
  * centered column, so a gutter would inset its rows relative to the
  * prose above and below and knock them off the rail the run draws.
  *
- * Scoped deliberately. Other nested boxes in the app have the same
- * latent shift; adopting the overlay bar there is a separate, visible
- * change.
+ * A measured list also needs a stable wrap width. ListViewport uses
+ * the same overlay scrollbar without reserving composited tiles.
  */
 .pane-scroll-surface {
   will-change: scroll-position;
+}
+
+.pane-scroll-surface,
+.list-scroll-surface {
   scrollbar-width: none;
 }
 
-.pane-scroll-surface::-webkit-scrollbar {
+.pane-scroll-surface::-webkit-scrollbar,
+.list-scroll-surface::-webkit-scrollbar {
   width: 0;
   height: 0;
 }

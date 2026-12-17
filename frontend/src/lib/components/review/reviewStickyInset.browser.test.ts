@@ -1,7 +1,3 @@
-// The sticky file bar over the review diff stops at the scroller's
-// scrollbar, in real Chromium: the inset is measured when the scroller
-// mounts and follows its resizes.
-
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mount, unmount } from 'svelte';
 import '../../../app.css';
@@ -42,41 +38,51 @@ afterEach(() => {
   files = [];
 });
 
-describe('the sticky file bar', () => {
-  // Headless Chromium reserves no width for a scrollbar, even under
-  // app.css's ::-webkit-scrollbar. The inset is read as offsetWidth less
-  // clientWidth, which a right border widens the same way, so a border
-  // stands in for the scrollbar here.
-  it('stops at the scroller\'s scrollbar, and follows it when it goes', async () => {
-    const bar = document.head.appendChild(document.createElement('style'));
-    bar.textContent = '[data-testid="review-scroll"] { border-right: 7px solid transparent; }';
-    try {
-      files = parseReviewFiles(patchOf(3, 200));
-      const props = rawProps({
-        subjectId: 'subject',
-        spanOwner: 'thread-1',
-        scope: 'workspace',
-        files,
-        viewMode: 'stacked' as 'stacked' | 'split',
-        wordWrap: false,
-        collapsedPaths: new Set<string>() as ReadonlySet<string>,
-        onToggleCollapsed: () => {},
-      });
-      app = mount(ReviewDiffBody, { target: host, props });
-      const scrollEl = host.querySelector<HTMLElement>('[data-testid="review-scroll"]')!;
-      await waitFor(() => scrollEl.scrollHeight > scrollEl.clientHeight * 4, 'the diff laid out');
-      expect(scrollEl.offsetWidth - scrollEl.clientWidth).toBe(7);
-      scrollEl.scrollTop = 1200;
-      const stickyBar = () => host.querySelector<HTMLElement>('[data-testid="review-sticky-header"]');
-      await waitFor(() => stickyBar() !== null, 'the sticky bar');
-      const sticky = stickyBar()!;
-      expect(sticky.style.right).toBe('calc(7px + var(--review-slab-inset))');
-
-      bar.remove();
-      await waitFor(() => scrollEl.offsetWidth === scrollEl.clientWidth, 'the stand-in scrollbar gone');
-      await waitFor(() => sticky.style.right === 'calc(0px + var(--review-slab-inset))', 'the bar at the edge');
-    } finally {
-      bar.remove();
+describe('the review diff viewport', () => {
+  it('keeps the sticky header on the slab and the scrollbar in its margin', async () => {
+    files = parseReviewFiles(patchOf(3, 200));
+    const props = rawProps({
+      subjectId: 'subject',
+      spanOwner: 'thread-1',
+      scope: 'workspace',
+      files,
+      viewMode: 'stacked' as 'stacked' | 'split',
+      wordWrap: false,
+      collapsedPaths: new Set<string>() as ReadonlySet<string>,
+      onToggleCollapsed: () => {},
+    });
+    app = mount(ReviewDiffBody, { target: host, props });
+    const scroll = host.querySelector<HTMLElement>('[data-testid="review-scroll"]')!;
+    const bar = host.querySelector<HTMLElement>('[role="scrollbar"]')!;
+    expect(bar).not.toBeNull();
+    await waitFor(() => bar.dataset.visible === 'true', 'overflowing diff');
+    expect(bar.getAttribute('aria-controls')).toBe(scroll.id);
+    const width = scroll.clientWidth;
+    expect(width).toBe(scroll.offsetWidth);
+    expect(getComputedStyle(scroll).scrollbarWidth).toBe('none');
+    scroll.scrollTop = 1200;
+    const sticky = () => host.querySelector<HTMLElement>('[data-testid="review-sticky-header"]');
+    await waitFor(() => sticky() !== null && bar.dataset.shown === 'true', 'sticky bar and thumb');
+    function checkEdges() {
+      const slab = host.querySelector<HTMLElement>('[data-testid="review-line-block"]')!.getBoundingClientRect();
+      const head = sticky()!.getBoundingClientRect();
+      expect(head.left).toBe(slab.left);
+      expect(head.right).toBe(slab.right);
+      expect(head.right).toBeLessThanOrEqual(bar.getBoundingClientRect().left);
     }
+    checkEdges();
+    const before = scroll.scrollTop;
+    bar.dispatchEvent(new WheelEvent('wheel', { deltaY: 45, bubbles: true, cancelable: true }));
+    expect(scroll.scrollTop).toBe(before + 45);
+
+    host.classList.add('layout-compact');
+    checkEdges();
+    props.collapsedPaths = new Set(files.map((f) => f.path));
+    await waitFor(() => bar.dataset.visible === 'false' && scroll.scrollHeight === scroll.clientHeight, 'the collapsed diff fits');
+    expect(scroll.clientWidth).toBe(width);
+    expect(sticky()).toBeNull();
+    props.collapsedPaths = new Set();
+    await waitFor(() => bar.dataset.visible === 'true', 'overflow after expanding');
+    expect(scroll.clientWidth).toBe(width);
   });
 });

@@ -310,6 +310,18 @@ function pipelineRow(index: number): PipelineRowView {
 }
 
 describe('PipelinesList', () => {
+  it('keeps the scrollbar accurate when the status below the rows changes', async () => {
+    const { props, host, scrollEl } = mountPipelines([]);
+    const bar = host.querySelector<HTMLElement>('[role="scrollbar"]')!;
+    expect(bar.getAttribute('aria-label')).toBe('Scroll pipelines');
+    await settle(scrollEl);
+    expect(bar.dataset.visible).toBe('false');
+    props.error = 'Unable to load this project. '.repeat(150);
+    await waitFor(() => scrollEl.scrollHeight > scrollEl.clientHeight && bar.dataset.visible === 'true', 'the status overflows');
+    props.error = null;
+    await waitFor(() => scrollEl.scrollHeight === scrollEl.clientHeight && bar.dataset.visible === 'false', 'the empty list fits');
+  });
+
   it('mounts the rows near the viewport of thousands and reports the last row once scrolled to', async () => {
     const { host, reports, scrollEl } = mountPipelines(
       Array.from({ length: 5_000 }, (_, index) => pipelineRow(index)),

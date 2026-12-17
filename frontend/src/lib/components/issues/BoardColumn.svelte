@@ -17,6 +17,7 @@
   // reads the column's geometry through `carryColumn`, which asks the
   // virtualizer, not the DOM, where a slot falls.
   import { untrack } from 'svelte';
+  import ListViewport from '../virtual/ListViewport.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import BoardCard from './BoardCard.svelte';
   import StatusMark from './StatusMark.svelte';
@@ -208,11 +209,13 @@
       <span class="ml-auto shrink-0 tabular-nums text-fg-muted" data-testid="issues-column-count">{count}</span>
     </header>
   {/if}
-  <div
-    bind:this={scrollEl}
-    class="relative min-h-0 flex-1 overflow-y-auto px-1 focus:outline-none"
-    style:overflow-anchor="none"
-    tabindex="-1"
+  <ListViewport
+    bind:scroller={scrollEl}
+    owner={scrollHost}
+    list={listRef}
+    scrollbarLabel={`Scroll ${column.name} cards`}
+    class="px-1"
+    tabindex={-1}
     data-pane-scroller
     data-testid="issues-column-cards"
     data-carry-list={list}
@@ -260,16 +263,18 @@
     {#if slotY !== null}
       <div class="pointer-events-none absolute left-1 right-1 top-0 h-0.5 rounded-full bg-accent" style:transform="translateY({Math.max(0, slotY - 4)}px)" data-testid="issues-column-slot"></div>
     {/if}
-    {#if paging}
-      <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-loading">{column.unread ? 'Loading…' : 'Loading more…'}</p>
-    {:else if failed}
-      <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-failed">{column.unread ? 'Could not read this column.' : 'Could not read more of this column.'}</p>
-    {:else if column.unread}
-      <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-unread">Not read yet</p>
-    {:else if rows.length === 0}
-      <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-empty">{firstRead ? 'Reading…' : !filtered ? 'Nothing here' : more ? 'No matching cards among those loaded' : 'No matching cards'}</p>
-    {/if}
-  </div>
+    {#snippet after()}
+      {#if paging}
+        <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-loading">{column.unread ? 'Loading…' : 'Loading more…'}</p>
+      {:else if failed}
+        <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-failed">{column.unread ? 'Could not read this column.' : 'Could not read more of this column.'}</p>
+      {:else if column.unread}
+        <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-unread">Not read yet</p>
+      {:else if rows.length === 0}
+        <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-empty">{firstRead ? 'Reading…' : !filtered ? 'Nothing here' : more ? 'No matching cards among those loaded' : 'No matching cards'}</p>
+      {/if}
+    {/snippet}
+  </ListViewport>
   {#if dropNote !== null}
     <div class="pointer-events-none absolute inset-x-0 bottom-0 top-8 z-[2] flex items-start justify-center rounded-[var(--radius-field)] border border-dashed border-border bg-surface-0/80 p-3" data-testid="issues-column-drop-note">
       <p class="text-center text-sm text-fg-muted" role="status">{dropNote}</p>

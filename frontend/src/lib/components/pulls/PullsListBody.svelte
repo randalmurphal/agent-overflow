@@ -1,5 +1,6 @@
 <script lang="ts" generics="R extends { key: string }">
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+  import ListViewport from '../virtual/ListViewport.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import PullsGroupHeader from './PullsGroupHeader.svelte';
   import PullsProjectError from './PullsProjectError.svelte';
@@ -32,6 +33,7 @@
 
   interface Props {
     testid: string;
+    scrollbarLabel: string;
     items: readonly PullsListItem<R>[];
     /** A row's estimated height; the virtualizer measures the rows it mounts. */
     rowEstimatePx: number;
@@ -48,7 +50,7 @@
     after?: Snippet;
   }
 
-  let { testid, items, rowEstimatePx, shown, orderKey = '', onVisible, onRetry, retrying, row: renderRow, after }: Props = $props();
+  let { testid, scrollbarLabel, items, rowEstimatePx, shown, orderKey = '', onVisible, onRetry, retrying, row: renderRow, after }: Props = $props();
 
   // Stable identity for the virtualizer's constructor; reads the current items.
   const estimate: RowEstimate = {
@@ -159,11 +161,14 @@
   });
 </script>
 
-<div
-  bind:this={scrollEl}
-  class="min-h-0 flex-1 overflow-y-auto border-t border-border-subtle focus:outline-none"
-  style:overflow-anchor="none"
-  tabindex="-1"
+<ListViewport
+  bind:scroller={scrollEl}
+  owner={scrollHost}
+  list={listRef}
+  {after}
+  {scrollbarLabel}
+  class="border-t border-border-subtle"
+  tabindex={-1}
   data-pane-scroller
   data-testid={testid}
 >
@@ -196,5 +201,4 @@
       {/if}
     {/snippet}
   </LongListVirtualizer>
-  {@render after?.()}
-</div>
+</ListViewport>
