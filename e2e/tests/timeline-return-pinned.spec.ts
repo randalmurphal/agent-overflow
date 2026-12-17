@@ -6,6 +6,7 @@
 // the older page and the diagram renderer to grow that tail while the page
 // is pending, then release the prepend. Neither fetching nor measurement
 // can strand the viewport above the end.
+import { holdDiagramRender } from './timeline-follow-helpers.js';
 import type { Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 import {
@@ -112,21 +113,6 @@ async function holdOlderPages(page: Page, threadId: string) {
       for (const message of held.splice(0)) send?.(message);
     },
   };
-}
-
-// Holds the flowchart renderer's code, which mermaid imports on its first
-// flowchart render, until released. The diagram keeps its placeholder
-// height until then.
-async function holdDiagramRender(page: Page) {
-  let requested = false;
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(/\/flowDiagram-[\w-]+\.js(?:\?|$)/, async (route) => {
-    requested = true;
-    await released;
-    await route.continue();
-  });
-  return { requested: () => requested, release: () => release() };
 }
 
 async function geometry(page: Page) {

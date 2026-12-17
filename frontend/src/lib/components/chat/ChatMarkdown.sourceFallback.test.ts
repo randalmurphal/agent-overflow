@@ -55,6 +55,7 @@ describe('<ChatMarkdown> math source-text fallback', { shuffle: false }, () => {
       '.math-display.math-host-with-fallback',
     )!;
     expect(wrapper.getAttribute('data-math-source')).toBe('x_{fallback}^2');
+    expect(wrapper.hasAttribute('data-reading-anchor-reflow')).toBe(true);
 
     // Fallback pre carrying the unrendered source text — this is the
     // load-bearing piece for the spring distance fix.

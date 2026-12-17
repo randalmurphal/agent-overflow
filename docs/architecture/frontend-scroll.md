@@ -797,28 +797,25 @@ describe in `timelineVirtualizer.browser.test.ts`.
 
 ### The row that spans the viewport top
 
-Rows entirely above the top compensate by their exact size delta; rows at
-or below it need nothing. The at-most-one row **straddling** the top is
-neither: growth in its off-screen-above part shifts everything visible
-down, growth below the top is ordinary reflow, and whole-row
-`[index, height]` cannot say which happened. It historically compensated
-nothing, leaving up to one row's worth of uncompensated shift whenever a
-tall row's off-screen head grew (late KaTeX/mermaid, a decoding image, a
-width reflow re-wrapping the window).
+A resize above the viewport shifts the reading position by its full size
+change. A resize below the top needs no correction. For the one row that
+spans the top, only changes above the reading point should move the
+scroller. `utils/virtual/readingAnchor.ts` measures the anchor relative to
+the top of its own row, so earlier rows are counted only once.
 
-`utils/virtual/readingAnchor.ts` supplies the missing split by hit-testing
-the element painted at the viewport top and recording its offset **from
-the top of its own row**. Row-relative is the whole trick: rows are
-absolutely positioned at engine offsets, so a row's own position is a pure
-function of the above-rows arithmetic that is already exact. Anything that
-moves the anchor *within* its row is intra-row growth above the reading
-position and nothing else, so the two corrections compose without any
-chance of double-counting.
+Sample the center of the visible row one pixel inside the top of the
+scroller. A WebKit timeline can have a wider scroll box than its content.
+A margin between blocks hits their parent, which can stay still while
+the paragraphs move. Use the caret at that point to locate the adjacent
+blocks and anchor the next one when the point falls in the gap. Keep
+that sample across input that stays within the gap or the block.
 
 When the row width changes, keep the same fraction of the way through
-the sampled element. This keeps a rewrapped paragraph under the reader
-when a pane widens and narrows again. At the same width, growth inside
-the element leaves the reading offset alone.
+a rewrapped paragraph. At a fixed width, new text can grow below the
+reader. A diagram or display formula replaces its placeholder as a unit.
+Track the stable host and hold its bottom when visible so the text below
+stays in place. If the host fills the viewport, keep the same fraction
+through it. See `timeline-reading-position.spec.ts`.
 
 The engine stays DOM-free: `applyMeasurements` takes an optional measurer
 and calls it only for the straddling row, only when that row's height

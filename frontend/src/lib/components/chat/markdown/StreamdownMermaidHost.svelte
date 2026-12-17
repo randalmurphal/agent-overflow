@@ -169,6 +169,7 @@
   {@attach watchMermaidRendered}
   class={['mermaid', 'streamdown-mermaid-host', 'mermaid-host-with-fallback']}
   class:mermaid-rendered={mermaidRendered}
+  data-reading-anchor-reflow
   data-mermaid-source={token.text}
   data-find-skip
   style:--mermaid-cached-min-h={cachedRenderedHeight ? `${cachedRenderedHeight}px` : null}

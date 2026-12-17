@@ -3,7 +3,7 @@
 // query starts from it (stores/reviewFind.svelte.ts `readingPosition`).
 
 /** The caret at a viewport point, or null where the engine offers none. */
-function caretAt(x: number, y: number): { node: Node; offset: number } | null {
+export function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   const doc = document as Document & {
     caretPositionFromPoint?(x: number, y: number): { offsetNode: Node; offset: number } | null;
     caretRangeFromPoint?(x: number, y: number): Range | null;

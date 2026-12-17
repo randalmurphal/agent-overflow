@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * The timeline scroller that holds `element`. The thread and an open agent
@@ -39,4 +39,19 @@ export async function escapeTimelineFollow(timeline: Locator): Promise<void> {
       message: `the timeline did not leave ${Math.round(before)} for the upward key`,
     }).toBeLessThan(before);
   }
+}
+
+// Holds the flowchart renderer's code, which mermaid imports on its first
+// flowchart render, until released. The diagram keeps its placeholder
+// height until then.
+export async function holdDiagramRender(page: Page) {
+  let requested = false;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(/\/flowDiagram-[\w-]+\.js(?:\?|$)/, async (route) => {
+    requested = true;
+    await released;
+    await route.continue();
+  });
+  return { requested: () => requested, release: () => release() };
 }

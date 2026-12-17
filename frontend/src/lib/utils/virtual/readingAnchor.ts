@@ -1,42 +1,17 @@
-// Sub-row attribution for the ONE row that can span the viewport top.
-//
-// The engine compensates rows lying entirely above the viewport top: their
-// growth moves the reading position by exactly the size delta, so an equal
-// scroll shift makes it invisible. Rows at or below the top need no
-// compensation — growth there pushes content down, which is what the eye
-// expects.
-//
-// A row STRADDLING the top is neither. Part of it is above the reading
-// position and part below, and the two halves need opposite responses:
-// growth in the off-screen-above part shifts everything visible down by
-// that amount; growth in the visible part is ordinary reflow. The engine
-// only ever sees whole-row `[index, height]` pairs from the adapter's
-// ResizeObserver, so it cannot tell the two apart and has historically
-// compensated neither — leaving up to one row's worth of uncompensated
-// shift whenever a tall row's off-screen head grows (late KaTeX, mermaid,
-// a decoding image, or a width reflow re-wrapping the whole window).
-//
-// This module supplies the missing information by measuring the DOM, and
-// it measures ROW-RELATIVE on purpose: the offset of an anchor element
-// from the top of its OWN row. Rows are absolutely positioned at engine
-// offsets, so a row's own position is a pure function of the engine's
-// above-rows arithmetic — which is already exact. Anything that moves the
-// anchor relative to its row top is, by construction, intra-row growth
-// above the reading position and nothing else. That makes the two
-// corrections independent and impossible to double-count.
-//
-// Failure is always safe. No hit, an anchor that is the row itself, or a
-// detached anchor all yield "no information", and the engine falls back to
-// the historical behavior of compensating nothing for that row.
+import { caretAt } from '../findReadingEdge';
 
-/**
- * Marker attribute for containers whose descendant DOM nodes are reused across
- * distinct content items (such as Streamdown's index-keyed streaming tail).
- * `sampleReadingAnchor` rejects hits inside such containers instead of mistaking
- * node reassignment for intra-row growth above the reading point.
- */
+// For the one row spanning the viewport top, measure movement relative to
+// its own top. The engine already accounts for changes in preceding rows.
+// Keep the sampled layout until ResizeObserver can compare it with the new
+// one, including when a scroll event arrives between them.
+
+// The streaming tail can reuse a node for a different block.
 export const READING_ANCHOR_UNSTABLE_ATTR = 'data-reading-anchor-unstable';
 const READING_ANCHOR_UNSTABLE_SELECTOR = `[${READING_ANCHOR_UNSTABLE_ATTR}]`;
+// A diagram or display formula replaces its contents as a unit. Its host
+// survives the swap and can keep a reading point inside the placeholder.
+const REFLOW_ATTR = 'data-reading-anchor-reflow';
+const ANCHOR_SCOPE = `${READING_ANCHOR_UNSTABLE_SELECTOR},[${REFLOW_ATTR}]`;
 
 export interface ReadingAnchor {
   /** Scroll position in the same layout as the sampled element. */
@@ -46,16 +21,18 @@ export interface ReadingAnchor {
   /** Size of the row when the anchor was sampled. */
   rowWidth: number;
   rowHeight: number;
-  /** Deepest element painted at the viewport top. Always a strict
-   *  descendant of `rowEl` — an anchor equal to the row carries no
-   *  sub-row information, so sampling rejects it. */
+  /** Element at the reading point or the block just below a gap. */
   anchorEl: HTMLElement;
   /** `anchorEl` top minus `rowEl` top, in px, at sample time. */
   intraRowOffset: number;
-  /** Distance from `anchorEl`'s top to the sampled reading point, in px. */
+  /** Distance from the element top to the reading point. Negative in a leading gap. */
   offsetWithinAnchor: number;
+  /** The gap above the block belongs to it while scrolling across its edge. */
+  leadingGap: number;
   /** `anchorEl` height in px at sample time. */
   anchorHeight: number;
+  /** A whole-block replacement can preserve the text below its visible end. */
+  keepBottom: boolean;
 }
 
 export interface ReadingAnchorDeps {
@@ -65,6 +42,38 @@ export interface ReadingAnchorDeps {
   row: HTMLElement;
   scrollTop: number;
   previous: ReadingAnchor | null;
+}
+
+// Include the margin even when sampling on the first line. An upward
+// scroll can enter it before the next scroll event reaches the page.
+function gapBefore(block: HTMLElement, top: number): number {
+  let before = block.previousSibling;
+  while (before && !(before instanceof Element)) {
+    if (before instanceof Text && /\S/.test(before.data)) return 0;
+    before = before.previousSibling;
+  }
+  const box = before?.getBoundingClientRect();
+  return box && box.height > 0 ? Math.max(0, top - box.bottom) : 0;
+}
+
+// Margins hit the parent, whose top can stay fixed while every visible
+// paragraph moves. Ask the browser for the nearby caret and check just the
+// two adjacent blocks, even in a message with thousands of paragraphs.
+function blockAfterGap(hit: HTMLElement, x: number, y: number, bottom: number) {
+  if (!hit.firstElementChild?.nextElementSibling) return null;
+  const caret = caretAt(x, y);
+  if (!caret || !hit.contains(caret.node)) return null;
+  let child: Node | null = caret.node === hit ? hit.childNodes.item(caret.offset) : caret.node;
+  while (child && child.parentNode !== hit) child = child.parentNode;
+  if (!(child instanceof HTMLElement)) return null;
+
+  const rect = child.getBoundingClientRect();
+  const next = rect.bottom <= y ? child.nextElementSibling : child;
+  if (!(next instanceof HTMLElement) || next.hasAttribute(READING_ANCHOR_UNSTABLE_ATTR)) return null;
+  const box = next === child ? rect : next.getBoundingClientRect();
+  if (box.top <= y || box.top >= bottom || box.height <= 0 || x < box.left || x >= box.right) return null;
+  const leadingGap = gapBefore(next, box.top);
+  return box.top - y <= leadingGap ? { anchorEl: next, box, leadingGap } : null;
 }
 
 /** Keep a reading point in one coordinate system until its resize is measured. */
@@ -87,36 +96,46 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   // landing in the scroller's own padding resolves to no row, which
   // correctly yields null rather than a bogus anchor.
   const y = scrollerRect.top + scroller.clientTop + 1;
-  // Horizontal center — row gutters and margins sit at the edges, where a
-  // hit would resolve to the row wrapper instead of its content.
-  const x = scrollerRect.left + scrollerRect.width / 2;
+  // WebKit can use a wide, clipped scroller to tile a narrow timeline.
+  // Sample the visible part of the row, clear of the gutters on either side.
+  const left = Math.max(0, scrollerRect.left, rowRect.left);
+  const right = Math.min(window.innerWidth, scrollerRect.right, rowRect.right);
+  if (left >= right) return null;
+  const x = (left + right) / 2;
 
-  const hit = document.elementFromPoint(x, y);
-  if (!(hit instanceof HTMLElement)) return null;
-  if (hit.closest(READING_ANCHOR_UNSTABLE_SELECTOR)) return null;
+  const target = document.elementFromPoint(x, y);
+  if (!target) return null;
+  const host = target.closest(ANCHOR_SCOPE);
+  if (host?.closest(READING_ANCHOR_UNSTABLE_SELECTOR)) return null;
+  const hit = host ?? target;
+  if (!(hit instanceof HTMLElement) || !row.contains(hit)) return null;
 
-  if (hit === row || !row.contains(hit)) return null;
-
-  const hitRect = hit.getBoundingClientRect();
+  const bottom = Math.min(scrollerRect.bottom, window.innerHeight);
+  const gap = host ? null : blockAfterGap(hit, x, y, bottom);
+  const anchorEl = gap?.anchorEl ?? hit;
+  if (anchorEl === row) return null;
+  const hitRect = gap?.box ?? anchorEl.getBoundingClientRect();
   return {
     scrollTop,
     rowEl: row,
     rowWidth: rowRect.width,
     rowHeight: rowRect.height,
-    anchorEl: hit,
+    anchorEl,
     intraRowOffset: hitRect.top - rowRect.top,
     offsetWithinAnchor: y - hitRect.top,
+    leadingGap: gap?.leadingGap ?? gapBefore(anchorEl, hitRect.top),
     anchorHeight: hitRect.height,
+    keepBottom: host !== null && hitRect.bottom <= bottom,
   };
 }
 
 /** Would this scroll position still land in the element before the resize? */
 export function readingAnchorContainsOffset(
-  anchor: Pick<ReadingAnchor, 'scrollTop' | 'offsetWithinAnchor' | 'anchorHeight'>,
+  anchor: Pick<ReadingAnchor, 'scrollTop' | 'offsetWithinAnchor' | 'anchorHeight' | 'leadingGap'>,
   scrollTop: number,
 ): boolean {
   const next = anchor.offsetWithinAnchor + (scrollTop - anchor.scrollTop);
-  return next >= 0 && next < anchor.anchorHeight;
+  return next >= -anchor.leadingGap && next < anchor.anchorHeight;
 }
 
 /**
@@ -134,10 +153,15 @@ export function measureReadingAnchorShift(
   const row = anchor.rowEl.getBoundingClientRect();
   const hit = anchor.anchorEl.getBoundingClientRect();
   let shift = hit.top - row.top - anchor.intraRowOffset;
-  // A narrower or wider pane can rewrap the paragraph under the reader.
-  // Preserve progress through it so shortening it cannot hand the anchor
-  // to the next element. At a fixed width, new text can grow below the reader.
-  if (row.width !== anchor.rowWidth && anchor.anchorHeight > 0) {
+  // Keep the first stable text under a replaced block in place. For a
+  // viewport filled by that block, keep progress as for rewrapped prose.
+  // Ordinary appends can grow below the reading point.
+  if (anchor.keepBottom) {
+    shift += hit.height - anchor.anchorHeight;
+  } else if (
+    anchor.offsetWithinAnchor > 0 && anchor.anchorHeight > 0 &&
+    (row.width !== anchor.rowWidth || anchor.anchorEl.hasAttribute(REFLOW_ATTR))
+  ) {
     const progress = anchor.offsetWithinAnchor / anchor.anchorHeight;
     shift += progress * (hit.height - anchor.anchorHeight);
   }
