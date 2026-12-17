@@ -1,6 +1,7 @@
 // A native wheel or Page Up can still be moving when layout shifts. Measure
 // a line on screen, since a correct change in scrollTop includes both.
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import type { HarnessApp } from '../src/harness.js';
 import { waitForBottomArrival, waitForScrollSettle, waitForWebFonts } from '../src/scroll.js';
 import { expect, test } from './fixtures.js';
 import { openScrollableConversation } from './review-conversation-live-flow.js';
@@ -9,6 +10,30 @@ import { openScrollableConversation } from './review-conversation-live-flow.js';
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
 const replyParagraph = '[data-testid="assistant-message-body"] p';
+
+async function openHistory(page: Page, harness: HarnessApp, replies: string[][]): Promise<Locator> {
+  const turns = replies.map((lines, i) => ({
+    userText: `Prompt ${i}.`,
+    items: [{ kind: 'assistant_text', summary: lines.join('\n\n') }],
+  }));
+  await harness.rpc('HarnessSeed', {
+    projects: [{ name: 'Travel', repo: {}, threads: [{ title: 'History', provider: 'claude', turns }] }],
+  });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const list = page.getByTestId('message-timeline-scroll');
+  await expect(list.getByText(replies.at(-1)!.at(-1)!, { exact: true })).toBeAttached();
+  await waitForWebFonts(page);
+  await waitForBottomArrival(list);
+  return list;
+}
+
+async function leaveFollow(page: Page, list: Locator): Promise<void> {
+  await page.getByTestId('message-timeline-viewport').hover();
+  await page.mouse.wheel(0, -98);
+  await expect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(20);
+  await waitForScrollSettle(list);
+}
 
 async function travelDuringResize(
   list: Locator, selector: string, input: () => Promise<void>,
@@ -65,18 +90,7 @@ async function travelDuringResize(
 
 test.describe('native navigation in a long reply', () => {
   test.beforeEach(async ({ page, harness }) => {
-    const summary = Array.from({ length: 90 }, (_, i) => `Reading ${i}.`).join('\n\n');
-    await harness.rpc('HarnessSeed', {
-      projects: [{ name: 'Travel', repo: {}, threads: [{
-        title: 'Long reply', turns: [{ userText: 'Explain.', items: [{ kind: 'assistant_text', summary }] }],
-      }] }],
-    });
-    await harness.open(page);
-    await page.getByTestId('thread-row').click();
-    const list = page.getByTestId('message-timeline-scroll');
-    await expect(list.getByText('Reading 78.', { exact: true })).toBeAttached();
-    await waitForWebFonts(page);
-    await waitForBottomArrival(list);
+    await openHistory(page, harness, [Array.from({ length: 90 }, (_, i) => `Reading ${i}.`)]);
   });
 
   for (const key of ['wheel', 'PageUp']) {
@@ -108,33 +122,47 @@ test.describe('native navigation in a long reply', () => {
   });
 });
 
-test.describe('crossing the boundary between replies', () => {
+test.describe('scrolling across replies', () => {
   test.use({ deviceScaleFactor: 1.25 });
+
+  test('measuring older replies preserves every wheel step in an idle thread', async ({ page, harness }) => {
+    const replies = Array.from({ length: 55 }, (_, i) =>
+      Array.from({ length: 3 + i % 11 }, (_, j) => `Turn ${i} line ${j}.`));
+    const list = await openHistory(page, harness, replies);
+    await leaveFollow(page, list);
+    // Move beyond the initially measured tail. The replies coming into
+    // view grow naturally from their estimated sizes.
+    await list.evaluate((el) => { el.scrollTop /= 2; });
+    await waitForScrollSettle(list);
+    const initialHeight = await list.evaluate((el) => el.scrollHeight);
+    const step = 490;
+    for (let i = 0; i < 3; i++) {
+      const before = await list.evaluate((el, selector) => {
+        const box = el.getBoundingClientRect();
+        const line = [...el.querySelectorAll(selector)].find((p) => p.getBoundingClientRect().top >= box.top + 50);
+        if (!line?.textContent || line.getBoundingClientRect().bottom > box.bottom) {
+          throw new Error('Expected a visible reply line');
+        }
+        return { text: line.textContent, top: line.getBoundingClientRect().top };
+      }, replyParagraph);
+      await page.mouse.wheel(0, -step);
+      await waitForScrollSettle(list);
+      const top = await list.getByText(before.text, { exact: true }).evaluate((p) => p.getBoundingClientRect().top);
+      expect(Math.abs(top - before.top - step), before.text).toBeLessThanOrEqual(1);
+    }
+    expect(await list.evaluate((el) => el.scrollHeight)).toBeGreaterThan(initialHeight);
+  });
 
   test('a wheel entering a resizing reply keeps the next line at its expected position', async ({ page, harness }) => {
     // Use fractional row boxes as well as fractional physical pixels.
     await page.addInitScript(() => {
       localStorage.setItem('agent-overflow:frontend:preferences', JSON.stringify({ fontSize: 15 }));
     });
-    const turns = ['First', 'Second'].map((name) => ({
-      userText: name,
-      items: [{ kind: 'assistant_text', summary: Array.from({ length: 45 }, (_, i) => `${name} ${i}.`).join('\n\n') }],
-    }));
-    await harness.rpc('HarnessSeed', {
-      projects: [{ name: 'Travel', repo: {}, threads: [{ title: 'Replies', turns }] }],
-    });
-    await harness.open(page);
-    await page.getByTestId('thread-row').click();
-    const list = page.getByTestId('message-timeline-scroll');
-    await expect(list.getByText('Second 43.', { exact: true })).toBeAttached();
+    const replies = ['First', 'Second'].map((name) => Array.from({ length: 45 }, (_, i) => `${name} ${i}.`));
+    const list = await openHistory(page, harness, replies);
     expect(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)))
       .toBeCloseTo(15 * 16 / 13, 2);
-    await waitForWebFonts(page);
-    await waitForBottomArrival(list);
-    await page.getByTestId('message-timeline-viewport').hover();
-    await page.mouse.wheel(0, -98);
-    await expect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(20);
-    await waitForScrollSettle(list);
+    await leaveFollow(page, list);
     await list.evaluate((el) => { el.scrollTop = 0; });
     await expect(list.getByText('First 0.', { exact: true })).toBeAttached();
     await waitForScrollSettle(list);
