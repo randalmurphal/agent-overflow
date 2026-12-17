@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
@@ -739,6 +740,40 @@ func TestAWorkerThatAnswersDuringItsStopTellsTheSpawnerOnce(t *testing.T) {
 	}
 }
 
+// A Stop All pressed while a Stop's rest is under way, after the worker
+// answered, stops the same stopping of the worker: the spawner is told once,
+// whichever Stop finishes first.
+func TestAStopAllDuringAStopOfAWorkerThatAnsweredTellsTheSpawnerOnce(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.holdCallerTurn(t)
+	f.mockClaudeHoldingTheTurn(t, "working")
+	ack := f.runningRequest(t, "deploy it and keep watching")
+	var replyErr, stopAllErr error
+	replied := false
+	f.app.restRunsListedForTest = func([]store.WorkItem) {
+		if replied {
+			return
+		}
+		replied = true
+		if _, replyErr = f.adapter().Reply(context.Background(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{Token: ack.Token, Text: "Deployed; still watching."}); replyErr != nil {
+			return
+		}
+		_, stopAllErr = f.app.StopThreadAgentRows(context.Background(), f.caller.ID)
+	}
+
+	stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, ack.Token)
+	if !replied || replyErr != nil || stopAllErr != nil {
+		t.Fatalf("the reply and the Stop All during the rest: ran %v, %v, %v", replied, replyErr, stopAllErr)
+	}
+	if err != nil || len(stop.Failures) != 0 {
+		t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+	}
+	if got := workerStoppedMessages(t, f.app, f.caller.ID, ack.Token); got != 1 {
+		t.Errorf("the spawner was told %d times that the user stopped its worker, want once", got)
+	}
+}
+
 // Turning assistants off ends the calls the thread's turn parked on its own
 // requests, as the interrupt of a request's turn on it did: the turn is cut
 // with the session, and a wait left behind would hold the answer it waited
@@ -909,7 +944,8 @@ func TestAStopThatEndsASessionSettlesEachKindOfRequestOnIt(t *testing.T) {
 
 // steerIntoRunningClaudeTurn gives a new Claude thread a live session with a
 // turn running and steers steerText into it. Claude never confirms it, and
-// acks each interrupt, which interrupts counts.
+// acks each interrupt, which interrupts counts; sentAgain counts the user
+// messages carrying the steer written to Claude after the first.
 func steerIntoRunningClaudeTurn(t *testing.T, a *App) steeredThread {
 	t.Helper()
 	thread := testThread("steer-" + uuid.NewString())
@@ -918,10 +954,11 @@ func steerIntoRunningClaudeTurn(t *testing.T, a *App) steeredThread {
 	if err := a.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	interruptLog := filepath.Join(t.TempDir(), "interrupts.log")
+	dir := t.TempDir()
+	stdinLog, interruptLog := filepath.Join(dir, "stdin.log"), filepath.Join(dir, "interrupts.log")
 	sess, err := claude.NewSession(context.Background(), thread.ID,
 		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0),
-			Binary: writeClaudeInterruptRecorderBinary(t, interruptLog), WorkDir: thread.WorkspacePath},
+			Binary: writeClaudeStdinAndInterruptRecorder(t, stdinLog, interruptLog), WorkDir: thread.WorkspacePath},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("claude.NewSession: %v", err)
@@ -939,8 +976,17 @@ func steerIntoRunningClaudeTurn(t *testing.T, a *App) steeredThread {
 	dispatchThroughWorker(t, a, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:steered", Message: steerText, Payload: json.RawMessage(`{}`)},
 	})
+	waitForRecordedUserEnvelopes(t, stdinLog, 1)
 	requireUnconfirmedSteer(t, a, thread.ID)
-	return steeredThread{Thread: thread, sentAgain: func(*testing.T) int { return 0 }, interrupts: func(t *testing.T) int {
+	return steeredThread{Thread: thread, sentAgain: func(t *testing.T) int {
+		count := 0
+		for _, envelope := range recordedUserEnvelopes(t, stdinLog) {
+			if text, _ := envelopeText(t, envelope); strings.Contains(text, steerText) {
+				count++
+			}
+		}
+		return count - 1
+	}, interrupts: func(t *testing.T) int {
 		raw, err := os.ReadFile(interruptLog)
 		if errors.Is(err, os.ErrNotExist) {
 			return 0
@@ -950,6 +996,29 @@ func steerIntoRunningClaudeTurn(t *testing.T, a *App) steeredThread {
 		}
 		return strings.Count(string(raw), "\n")
 	}}
+}
+
+// writeClaudeStdinAndInterruptRecorder writes a fake Claude CLI that logs
+// every line it reads to stdinLog, and each interrupt to interruptLog, which
+// it acks.
+func writeClaudeStdinAndInterruptRecorder(t *testing.T, stdinLog, interruptLog string) string {
+	t.Helper()
+	script := fmt.Sprintf(`#!/bin/sh
+set -u
+while IFS= read -r line; do
+    printf '%%s\n' "$line" >> %s
+    case "$line" in
+        *'"subtype":"interrupt"'*)
+            printf '%%s\n' "$line" >> %s
+            reqid=$(printf '%%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%%s","response":{}}}\n' "$reqid"
+            ;;
+    esac
+done
+`, stringsx.ShellQuote(stdinLog), stringsx.ShellQuote(interruptLog))
+	path := filepath.Join(t.TempDir(), "claude-stdin-recorder.sh")
+	mockexec.Write(t, path, script)
+	return path
 }
 
 // Claude takes a message sent during a turn without confirming it, and its

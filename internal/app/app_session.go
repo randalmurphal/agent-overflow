@@ -1834,10 +1834,11 @@ func (a *App) teardownAndCloseSessionHoldingMutations(threadID string, sess sess
 
 // teardownAndCloseSessionRestoringQueue is the teardown of a stop nobody
 // asked for in the thread itself: a removed worktree, a reconnect, turning
-// assistants off, a Stop of a spawned thread from its spawner's Agents tray
-// or thread_cancel. The thread's queued and unconfirmed messages go back to
-// the composer, as they do when a session dies. The caller holds the thread
-// action lock and not its mutation lock.
+// assistants off. The thread's queued and unconfirmed messages go back to
+// the composer, as they do when a session dies. A Stop of a spawned thread
+// from its spawner's Agents tray or thread_cancel uses
+// teardownAndCloseStoppedSession. The caller holds the thread action lock
+// and not its mutation lock.
 func (a *App) teardownAndCloseSessionRestoringQueue(threadID string, sess session) error {
 	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, false, restoreQueue)
 }
