@@ -496,7 +496,7 @@ func TestInterruptTurnDropsIntentThatWaitedAcrossCodexRevert(t *testing.T) {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("read interrupt log: %v", err)
 	}
-	if !router.DecideTurnEnd(thread.ID, "codex-stale-interrupt-token", nil) {
+	if !router.DecideTurnEnd(thread.ID, "codex-stale-interrupt-token", nil, triage.NoPause) {
 		t.Fatal("a Stop that was not sent left the posts turn stopped")
 	}
 }

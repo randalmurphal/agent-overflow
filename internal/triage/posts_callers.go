@@ -48,9 +48,7 @@ const (
 // said refuses it at once; a call that names its tool call is then placed
 // by that tool's row alone.
 func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCaller) callerVerdict {
-	if caller.Parent != "" ||
-		(caller.Conversation != "" && st.postsRoot != "" && caller.Conversation != st.postsRoot) ||
-		(caller.Turn != "" && pt.providerTurn != "" && caller.Turn != pt.providerTurn) {
+	if st.postsChildLocked(caller) || (caller.Turn != "" && pt.providerTurn != "" && caller.Turn != pt.providerTurn) {
 		return callerNotMain
 	}
 	if caller.ToolUse != "" {
@@ -72,6 +70,13 @@ func (st *threadState) postsCallerLocked(pt *postsTurn, caller provider.ToolCall
 		return callerUnconfirmed
 	}
 	return callerMain
+}
+
+// postsChildLocked reports whether caller names itself another
+// conversation than the session's own: a child's, which names a parent,
+// or one whose conversation is not the one the session's init named.
+func (st *threadState) postsChildLocked(caller provider.ToolCaller) bool {
+	return caller.Parent != "" || (caller.Conversation != "" && st.postsRoot != "" && caller.Conversation != st.postsRoot)
 }
 
 // notePostsRoot records conversation, the session's own as its top-level

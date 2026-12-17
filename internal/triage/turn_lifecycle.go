@@ -1453,6 +1453,9 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 	st.turnEndChecked = false
 	st.turnEndRefused = false
 	stampPosts := st.enterPostsTurnLocked(turnIndex, providerTurn)
+	if pt := st.postsTurns[turnIndex]; pt != nil {
+		pt.waiting = false
+	}
 	r.mu.Unlock()
 	if scheduleNotify != nil {
 		scheduleNotify(threadID)

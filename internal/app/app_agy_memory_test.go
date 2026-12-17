@@ -63,6 +63,13 @@ func (f agyMemoryFixture) thread(t *testing.T, mode provider.RuntimeMode) store.
 // session the reply came from.
 func (f agyMemoryFixture) send(t *testing.T, thread store.Thread, text string) string {
 	t.Helper()
+	return f.sendThen(t, thread, text, func() {})
+}
+
+// sendThen is send that runs between, while the reply may still be
+// coming, once the send was accepted.
+func (f agyMemoryFixture) sendThen(t *testing.T, thread store.Thread, text string, between func()) string {
+	t.Helper()
 	before, err := f.app.store.ListItems(thread.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +83,7 @@ func (f agyMemoryFixture) send(t *testing.T, thread store.Thread, text string) s
 	if _, err := f.app.SendMessageWithOptions(context.Background(), thread.ID, text, opts); err != nil {
 		t.Fatalf("send %q: %v", text, err)
 	}
+	between()
 	session := ""
 	waitfor.Until(t, "the reply to "+text, func() bool {
 		items, err := f.app.store.ListItems(thread.ID)

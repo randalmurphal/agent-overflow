@@ -46,7 +46,12 @@ import (
 // After each reply, before the prompt's response, it runs the Stop
 // handlers as agy 1.5.29 does (agy-wire.md, "Stop hook") and records what
 // they printed as a line in <state>/stops.jsonl; it does not act on a
-// block.
+// block. A prompt holding "please launch a subagent" or "please launch a
+// daemon" first starts that background work as agy 1.5.32 does, waits for
+// the test to write the FIFO <state>/gate, and ends with a Stop whose
+// fullyIdle is false; the reply
+// is then the wake within the same prompt, as agy 1.5.32 runs it. A
+// prompt holding "skip the last check" ends with no Stop after its reply.
 const fakeAgyMemorySubcommand = "__fake-agy-memory"
 
 // fakeAgyCall is one hook call the fake made.
@@ -247,12 +252,17 @@ func (f *fakeAgy) handle(line []byte) error {
 		if err := f.prompt(p.SessionID, strings.Join(text, "\n")); err != nil {
 			return err
 		}
+		if err := f.launch(p.SessionID, strings.Join(text, "\n")); err != nil {
+			return err
+		}
 		if err := f.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.SessionID,
 			"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Reply from " + p.SessionID}}}}); err != nil {
 			return err
 		}
-		if err := f.stop(p.SessionID); err != nil {
-			return err
+		if !strings.Contains(strings.Join(text, "\n"), "skip the last check") {
+			if err := f.stop(p.SessionID, strings.Join(text, "\n"), true); err != nil {
+				return err
+			}
 		}
 		return f.result(msg.ID, map[string]any{"stopReason": "end_turn"})
 	default:
@@ -443,6 +453,43 @@ func (f *fakeAgy) invoke(conversation, root string, db *sql.DB, text string) ([]
 	return call.Messages, nil
 }
 
+// launch starts the background work text asks for in session, as agy
+// 1.5.32's frames start it: an invoke_subagent call it reports completed
+// at once, or a daemon run_command that runs on. It then waits for the
+// test to write <state>/gate and ends the turn with fullyIdle false.
+func (f *fakeAgy) launch(session, text string) error {
+	var frames []map[string]any
+	switch {
+	case strings.Contains(text, "please launch a subagent"):
+		args := map[string]any{"Prompt": "Run a long command, then reply done.", "Role": "Runner", "TypeName": "self"}
+		for _, status := range []string{"in_progress", "completed"} {
+			kind := "tool_call_update"
+			if status == "in_progress" {
+				kind = "tool_call"
+			}
+			frames = append(frames, map[string]any{"sessionUpdate": kind, "toolCallId": "call_subagent", "name": "invoke_subagent",
+				"args": args, "rawInput": args, "status": status, "kind": "other", "title": "Run invoke_subagent"})
+		}
+	case strings.Contains(text, "please launch a daemon"):
+		args := map[string]any{"CommandLine": "serve", "IsDaemon": true, "toolSummary": "Serve"}
+		frames = append(frames, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_daemon", "name": "run_command",
+			"args": args, "rawInput": args, "status": "in_progress", "kind": "execute", "title": "serve"})
+	default:
+		return nil
+	}
+	for _, frame := range frames {
+		if err := f.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session, "update": frame}}); err != nil {
+			return err
+		}
+	}
+	// The gate is a FIFO the test made: the read ends once the test has
+	// opened and closed it.
+	if _, err := os.ReadFile(filepath.Join(f.state, "gate")); err != nil {
+		return err
+	}
+	return f.stop(session, text, false)
+}
+
 // fakeAgyStop is one turn end the fake ran the Stop handlers of.
 type fakeAgyStop struct {
 	Conversation string   `json:"conversation"`
@@ -451,11 +498,25 @@ type fakeAgyStop struct {
 
 // stop runs every registered Stop handler for the end of conversation's
 // turn, each through /bin/sh in its folder with the captured input shape.
-func (f *fakeAgy) stop(conversation string) error {
-	input, err := json.Marshal(map[string]any{
+// A prompt saying "end as a subagent" ends with the input of a subagent of
+// another conversation, and one saying "end in error" with the input of a
+// system error (antigravity.google/docs/hooks). fullyIdle is idle, and
+// missing from a prompt's that says "leave idle unsaid".
+func (f *fakeAgy) stop(conversation, text string, idle bool) error {
+	fields := map[string]any{
 		"conversationId": conversation, "rootConversationId": conversation, "hookEventName": "Stop",
-		"continuationActive": false, "executionNum": 0, "terminationReason": "NO_TOOL_CALL",
-	})
+		"continuationActive": false, "executionNum": 0, "terminationReason": "NO_TOOL_CALL", "fullyIdle": idle,
+	}
+	if strings.Contains(text, "leave idle unsaid") {
+		delete(fields, "fullyIdle")
+	}
+	if strings.Contains(text, "end as a subagent") {
+		fields["rootConversationId"] = "agy-root-elsewhere"
+	}
+	if strings.Contains(text, "end in error") {
+		fields["terminationReason"], fields["error"] = "ERROR", "model unavailable"
+	}
+	input, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}

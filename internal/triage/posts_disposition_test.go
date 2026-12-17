@@ -28,9 +28,11 @@ func attentionOf(t *testing.T, st *store.Store) *store.ThreadAttention {
 
 // A posts turn its main agent ended ordinarily with neither a post nor a
 // quiet end raises the thread's flag, and the round's completion says so.
-// A turn that posted or ended quiet, one the person stopped, one that was
+// A turn that posted or ended quiet, one the person stopped, one whose main
+// agent's last check paused it to wait on background agents, one that was
 // cut or ended otherwise, and a plain session's turn raise nothing; a flag
-// already pending stands.
+// already pending stands. A child's check does not end the pause; the main
+// agent's next check does.
 func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 	for name, tc := range map[string]struct {
 		posts bool
@@ -47,7 +49,35 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 		"ended quiet": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
 			r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_main"})
 		}},
-		"stopped":             {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) { r.SetPostsTurnStopped("t1", 0, true) }},
+		"stopped": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) { r.SetPostsTurnStopped("t1", 0, true) }},
+		"paused for background agents": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) {
+			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
+		}},
+		"paused, then a child's end": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) {
+			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
+			r.DecideTurnEnd("t1", "s", &provider.ToolCaller{Conversation: "child", Parent: "root"}, NoPause)
+		}},
+		"paused, then ended": {posts: true, end: ordinaryEnd(), flag: true, setup: func(_ *testing.T, r *Router, _ *store.Store) {
+			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
+			r.DecideTurnEnd("t1", "s", nil, NoPause)
+		}},
+		"paused, then ended reminded": {posts: true, end: ordinaryEnd(), flag: true, setup: func(_ *testing.T, r *Router, _ *store.Store) {
+			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
+			r.DecideTurnEnd("t1", "s", nil, NoPause)
+			r.DecideTurnEnd("t1", "s", nil, NoPause)
+		}},
+		"paused, then posted": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
+			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
+			if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."}); err != nil || result.Refusal != PostTaken {
+				t.Fatalf("post %+v %v", result, err)
+			}
+			r.DecideTurnEnd("t1", "s", nil, NoPause)
+		}},
+		"paused, then ended quiet": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
+			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
+			r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_main"})
+			r.DecideTurnEnd("t1", "s", nil, NoPause)
+		}},
 		"cut":                 {posts: true, end: &provider.WireTurnCompleteMeta{StopReason: "interrupted", OrdinaryModelEnd: true}},
 		"not an ordinary end": {posts: true, end: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}},
 		"a plain session":     {end: ordinaryEnd()},
@@ -662,7 +692,7 @@ func TestARefusedRoundEndLeavesItsReplacedTurnsPostUnreported(t *testing.T) {
 func TestACheckThatLandsOnTheReplacedTurnLeavesTheSuccessorFlagged(t *testing.T) {
 	r, st, emissions := postsDeferralThread(t, "s", true)
 	postAs(t, r, "toolu_before", "Done: PR ready.")
-	if r.DecideTurnEnd("t1", "s", nil) {
+	if r.DecideTurnEnd("t1", "s", nil, NoPause) {
 		t.Fatal("reminded a turn that posted")
 	}
 	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")

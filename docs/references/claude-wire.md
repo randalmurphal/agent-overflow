@@ -690,12 +690,26 @@ timeout is in seconds. A Stop group with a matcher was not captured.
   `session_crons`. `stop_hook_active` is true on the run that follows a
   block. `prompt_id` changes with each invocation: a message, or a wake
   after a background task.
+- A subagent's end runs SubagentStop, not Stop. Its input adds
+  `agent_id`, `agent_type` and `agent_transcript_path`; `agent_id` names
+  the subagent or in-process teammate a hook fires in (public hooks
+  reference, code.claude.com/docs/en/hooks; not captured). The check lets
+  an input that is not `Stop`, or names an `agent_id`, end
+  (`claude.TurnEndCaller`).
 - The hook runs 23 to 32 ms after the main agent's `message_delta`
   `end_turn` and before `result`. A block continues the same turn, and
   the hook runs again at its next end with `stop_hook_active` true. One
   `result` covers the invocation, continuation included. With a
   background agent running, the hook still runs and `result` follows
   the allow while the agent runs.
+- `background_tasks` lists the work in flight, running or pending, that
+  wakes the session when it ends, `[]` when none; each entry has `id`,
+  `type` (`shell`, `subagent`, `monitor`, `workflow` or another task
+  kind), `status` and `description` (the 2.1.335 bundle's Stop input
+  schema; not captured). `session_crons` lists the session's scheduled
+  wakes. The check reads a `subagent` entry as the main agent pausing for
+  a background agent and lets that end happen without a reminder; no
+  other entry or cron is a pause (`claude.TurnEndCaller`).
 - Exit 0 with `{"decision":"block","reason":"<text>"}` on stdout blocks;
   exit 0 with no output allows; exit 2 blocks with stderr as the
   feedback, `Stop hook feedback:\n[<command>]: <text>\n`. Exit 1 lets

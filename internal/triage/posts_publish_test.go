@@ -71,7 +71,7 @@ func TestThePostOfTheMainAgentIsWrittenIntoItsTurn(t *testing.T) {
 	if pt := postsTurnState(r, 1); pt.committed != 1 || pt.publishing != 0 {
 		t.Fatalf("turn counts: committed %d, publishing %d", pt.committed, pt.publishing)
 	}
-	if r.DecideTurnEnd("t1", "posts", nil) {
+	if r.DecideTurnEnd("t1", "posts", nil, NoPause) {
 		t.Fatal("a turn that posted was reminded")
 	}
 
@@ -83,7 +83,7 @@ func TestThePostOfTheMainAgentIsWrittenIntoItsTurn(t *testing.T) {
 	if pt := postsTurnState(r, 2); !pt.quiet || pt.committed != 0 {
 		t.Fatalf("quiet turn state %+v", pt)
 	}
-	if r.DecideTurnEnd("t1", "quiet", nil) {
+	if r.DecideTurnEnd("t1", "quiet", nil, NoPause) {
 		t.Fatal("a turn that ended quiet was reminded")
 	}
 	if n := len(postRows(t, st)); n != 1 {

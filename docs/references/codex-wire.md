@@ -2267,6 +2267,11 @@ captured.
   `transcript_path`, `cwd`, `hook_event_name` (`Stop`), `model`,
   `permission_mode`, `stop_hook_active` and `last_assistant_message`.
   `stop_hook_active` is true on the run after a block.
+- A spawned child's end runs SubagentStop, not Stop: its input names the
+  root's `session_id`, the child's own `turn_id`, and the child's thread
+  as `agent_id` (`codex-rs/core/src/hook_runtime.rs`,
+  `codex-rs/hooks/src/schema.rs` at `rust-v0.178.0`; not captured). The
+  check lets an input that is not `Stop` end (`codex.TurnEndCaller`).
 - The hook runs after the final `agentMessage` and before
   `turn/completed`. Its run is reported with id
   `stop:0:/<session-flags>/config.toml`, `eventName` `stop`, `scope`

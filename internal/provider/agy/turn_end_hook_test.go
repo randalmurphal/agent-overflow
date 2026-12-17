@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"agent-overflow/internal/provider"
@@ -37,6 +38,46 @@ func TestTurnEndConversation(t *testing.T) {
 		if got, err := TurnEndConversation([]byte(input)); err == nil {
 			t.Errorf("%s: conversation %q, want an error", input, got)
 		}
+	}
+}
+
+// A Stop input of a top-level conversation names its caller by the
+// conversation; a subagent's, whose root is another conversation, and one
+// a system error ended are not ends the check decides
+// (antigravity.google/docs/hooks). An input missing either conversation
+// id names no caller. terminationReason is not read. Only fullyIdle
+// false says background work runs; true, null or missing does not.
+func TestTurnEndCaller(t *testing.T) {
+	t.Parallel()
+	for input, pending := range map[string]provider.TurnEndPending{
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":true}`:  provider.PendingNone,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":false}`: provider.PendingBackground,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","fullyIdle":null}`:                                                                                            provider.PendingNone,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"MAX_INVOCATIONS"}`:                                                                       provider.PendingNone,
+	} {
+		got, err := TurnEndCaller([]byte(input))
+		if err != nil || got.Caller == nil || *got.Caller != (provider.ToolCaller{Conversation: "conv-1"}) || got.Pending != pending {
+			t.Fatalf("%s: %+v, %v; want pending %d", input, got, err, pending)
+		}
+	}
+	for name, input := range map[string]string{
+		"a subagent's end": `{"conversationId":"conv-sub","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","fullyIdle":false}`,
+		"a system error":   `{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"ERROR","error":"model unavailable"}`,
+	} {
+		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {
+			t.Errorf("%s: %v, want ErrTurnEndNotChecked", name, err)
+		}
+	}
+	for name, input := range map[string]string{
+		"no conversation": `{"rootConversationId":"conv-1"}`,
+		"no root":         `{"conversationId":"conv-1"}`,
+	} {
+		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrNoToolCaller) {
+			t.Errorf("%s: %v, want ErrNoToolCaller", name, err)
+		}
+	}
+	if _, err := TurnEndCaller([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
+		t.Fatalf("unreadable input: %v", err)
 	}
 }
 

@@ -33,19 +33,32 @@ func TestMCPToolCallerReadsTheThreadAndParent(t *testing.T) {
 }
 
 // The turn-end check's caller is the Stop hook input's thread and turn
-// (codex-wire.md, Stop hook).
+// (codex-wire.md, Stop hook). A SubagentStop, which names the parent's
+// session and the child's own turn and agent, or any other event, is not
+// an end the check decides (codex-rs/hooks/src/schema.rs at rust-v0.178.0).
 func TestTurnEndCallerReadsTheThreadAndTurn(t *testing.T) {
 	got, err := TurnEndCaller([]byte(`{"session_id":"thread-1","turn_id":"turn-1","hook_event_name":"Stop","stop_hook_active":false}`))
-	if err != nil || got != (provider.ToolCaller{Conversation: "thread-1", Turn: "turn-1"}) {
-		t.Fatalf("caller %+v, %v", got, err)
+	if err != nil || got.Caller == nil || *got.Caller != (provider.ToolCaller{Conversation: "thread-1", Turn: "turn-1"}) || got.Pending != provider.PendingNone {
+		t.Fatalf("turn end %+v, %v", got, err)
 	}
-	if _, err := TurnEndCaller([]byte(`{"turn_id":"turn-1"}`)); !errors.Is(err, provider.ErrNoToolCaller) {
-		t.Fatalf("no session_id: %v, want ErrNoToolCaller", err)
+	for name, input := range map[string]string{
+		"a subagent's end": `{"session_id":"thread-1","turn_id":"turn-c","hook_event_name":"SubagentStop","agent_id":"thread-c","agent_type":"worker"}`,
+		"another event":    `{"session_id":"thread-1","turn_id":"turn-1","hook_event_name":"PostToolUse"}`,
+	} {
+		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {
+			t.Errorf("%s: %v, want ErrTurnEndNotChecked", name, err)
+		}
 	}
-	if _, err := TurnEndCaller([]byte(`{"session_id":"thread-1"}`)); !errors.Is(err, provider.ErrNoToolCaller) {
-		t.Fatalf("no turn_id: %v, want ErrNoToolCaller", err)
+	for name, input := range map[string]string{
+		"no session_id": `{"turn_id":"turn-1","hook_event_name":"Stop"}`,
+		"no turn_id":    `{"session_id":"thread-1","hook_event_name":"Stop"}`,
+		"no event":      `{"session_id":"thread-1","turn_id":"turn-1"}`,
+	} {
+		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrNoToolCaller) {
+			t.Errorf("%s: %v, want ErrNoToolCaller", name, err)
+		}
 	}
-	if _, err := TurnEndCaller([]byte(`not json`)); err == nil {
-		t.Fatal("unreadable input read as a caller")
+	if _, err := TurnEndCaller([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
+		t.Fatalf("unreadable input: %v", err)
 	}
 }
