@@ -83,10 +83,11 @@ session. A repeated frame of a message already accepted is answered as
 accepted before every refusal that reads the draft or what a switch
 changes (a draft another screen moved, the staged session, and Codex's
 `/review` admission, which reads the provider), so a screen that lost the
-first answer does not restore text the thread has. Every refusal that
-reads only the input and the provider the message goes to, Codex's
-`/review` admission included, runs before the switch's first effect; a
-staged send's provider is the staged one. The switch's commit clears the staged session from the draft and
+first answer does not restore text the thread has. Two refusals that read
+only the input and the provider the message goes to run before the
+switch's first effect: an empty message (`validateUserMessageInput`) and
+Codex's `/review` admission, for which a staged send's provider is the
+staged one. The switch's commit clears the staged session from the draft and
 keeps its text, so a message that fails after the commit leaves the text
 with nothing staged. A message the app sends (a thread tool, a notice, a
 workflow, a wake) keeps the draft, carries no snapshot of it, and neither
@@ -106,11 +107,17 @@ from another screen follows them.
 
 A message that opens the session a switch started, the staged send
 included, starts that session before its row is written. A start that
-fails, or an app that dies during it, writes nothing of the message: the
-queue waits as it was, the draft keeps the text with nothing staged, and
-the retry carries the block. After a restart, a replay of the staged
-send's id is refused, since the draft no longer stages the session its
-snapshot names, and the composer keeps the text for the retry.
+fails writes nothing of the message: the queue waits as it was, the draft
+keeps the text with nothing staged, and the retry carries the block. A
+start that finds a standing assistant's session gone fails as a send whose
+row landed does: the handoff carries the message, which leaves the draft,
+and the client is told so (`sendStartFailed`). An app that dies during the
+start writes nothing of the message either, and the next boot restores
+the composers as after any death (`restoreComposersAtBoot`): the person's
+queued messages go back to the composer ahead of the draft's text, the
+app's go back to their owners or are dropped, and the queue is emptied.
+After the restart, a replay of the staged send's id is refused, since the
+draft no longer stages the session its snapshot names.
 
 A message the app sends, a shell command's output included, is not the
 person's: one that arrives before the person's retry queues behind what
@@ -333,3 +340,14 @@ edge comes with it.
 - When a standing assistant's session is lost and the automatic handoff
   moves the draft's text to the successor thread, the staged session is
   deleted with the source draft and does not move with the text.
+
+## Open items
+
+- The composer's control for staging a session. When a staged send is
+  refused because the draft no longer stages the session its snapshot
+  names (`store.ErrStagedSessionChanged`), as a replay after a restart is,
+  the composer re-reads the draft instead of restoring its own copy of
+  the text: the draft already holds the text, and a boot may have put
+  queued messages ahead of it. It also re-reads the staged choice after a
+  staged send fails, since the switch's draft broadcast names the sending
+  screen.
