@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -112,8 +113,8 @@ func TestTheBootKeepsAWorkerStoppedNoticeOutOfTheComposer(t *testing.T) {
 // A worker whose only leftover at a restart is the notice that the user
 // stopped a worker it spawned comes to rest at the boot, so the request that
 // spawned it settles: the notice is dropped, not held for a start nothing
-// makes. P spawns W, W spawns C, the user stops C, W's session cannot take
-// the notice in, and the app restarts.
+// makes. P spawns W, W spawns C, C finishes, the user stops C, W's session
+// cannot take the notice in, and the app restarts.
 func TestAWorkerLeftOnlyAStopNoticeRestsAfterARestart(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
@@ -123,16 +124,27 @@ func TestAWorkerLeftOnlyAStopNoticeRestsAfterARestart(t *testing.T) {
 	installMockClaudeTurns(t, f.app, [][]string{gatedTurn(workerGate, "Started a helper.")})
 	ack := f.spawnWorker(t, "run the board")
 	f.awaitTurnRunning(t, ack.Token)
-	helper, err := f.adapter().Spawn(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.SpawnCall{Prompt: "help", Notify: true})
-	if err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
 	// Nothing W is sent reaches its session.
 	caller, worker := f.caller.ID, ack.ThreadID
 	f.app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		if threadID != caller && threadID != worker {
 			f.app.enqueueFlushDispatch(threadID, items)
 		}
+	})
+	// C's session runs a turn of its own that is not held.
+	installMockClaudeTurns(t, f.app, [][]string{echoedTurn("helper", "Helper done.")})
+	helper, err := f.adapter().Spawn(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.SpawnCall{Prompt: "help", Notify: true})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	// C finishes before the restart, and its answer waits on W's queue,
+	// which the boot gives back to C's request. The first run keeps running
+	// beside the restarted one, so an answer it queued after the boot would
+	// be a second leftover that no restart leaves.
+	f.awaitRequestState(t, helper.Token, store.ThreadRequestFinished)
+	answer := threadWakeSendID(helper.Token)
+	waitUntil(t, 20*time.Second, func() bool {
+		return slices.ContainsFunc(durableQueueRows(t, f.app, worker), func(row store.FlushQueueItem) bool { return row.SendID == answer })
 	})
 	queueWorkerStoppedNoticeOn(t, f, worker, helper.ThreadID)
 	release(t, workerGate)
