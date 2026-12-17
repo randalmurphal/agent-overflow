@@ -816,7 +816,7 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 		t.Fatalf("InsertTurn: %v", err)
 	}
 	sess, err := claude.NewSession(context.Background(), d.thread.ID,
-		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, d.logPath), WorkDir: d.thread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinAndInterruptRecorder(t, d.logPath, filepath.Join(t.TempDir(), "interrupts.log")), WorkDir: d.thread.WorkspacePath},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("claude.NewSession: %v", err)
@@ -1276,8 +1276,8 @@ func TestUndeliveredDirectSendRestoresTheTextWithoutItsReviewComments(t *testing
 // A loop's fire joined with a person's message that sends review comments,
 // taken back unconfirmed, gives the person their own text alone and their
 // comments back as drafts, and the fire to its loop: by a session death, by
-// a later death of the message requeued after a restore that failed, and by
-// a boot that finds it unconfirmed.
+// a later death of the message requeued after a restore that failed, by a
+// Stop from outside the thread, and by a boot that finds it unconfirmed.
 func TestATakenBackJoinOfAWakeGivesThePersonTheirTextWithoutTheirReviewComments(t *testing.T) {
 	t.Parallel()
 	person := reviewMessage{text: reviewDispatchText, bodies: []string{"Rename the counter.", "Check the nil map."}}
@@ -1315,6 +1315,21 @@ func TestATakenBackJoinOfAWakeGivesThePersonTheirTextWithoutTheirReviewComments(
 				wantTakenBack(t, d, d.app, "after the second session death")
 			})
 		}
+		t.Run(order+"/outside Stop", func(t *testing.T) {
+			t.Parallel()
+			d := startReviewDispatchOf(t, "joined-wake-review-stop", messages...)
+			// What a Stop from the spawner's Agents tray or thread_cancel
+			// runs on the thread.
+			var stop ThreadAgentStop
+			d.app.restThreadHere(t.Context(), d.thread.ID, userRestStop(), map[string]bool{}, &stop)
+			if len(stop.Failures) != 0 {
+				t.Fatalf("the rest failed: %v", stop.Failures)
+			}
+			wantTakenBack(t, d, d.app, "after the Stop")
+			if durable, memory := queuedSendIDs(t, d.app, d.thread.ID); len(durable)+len(memory) != 0 {
+				t.Fatalf("queued after the Stop: durable %q, memory %q; want none", durable, memory)
+			}
+		})
 		t.Run(order+"/boot", func(t *testing.T) {
 			t.Parallel()
 			d := startReviewDispatchOf(t, "joined-wake-review-boot", messages...)
