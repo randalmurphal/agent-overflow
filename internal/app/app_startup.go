@@ -819,11 +819,10 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	// running — and it never re-dispatches. See
 	// restoreDurableFlushQueueAtBoot.
 	endPhase := a.bootPhase("app.restore_durable_flush_queue", "Restoring queued messages")
-	if err := a.restoreReplacementDraftsAtBoot(); err != nil {
+	if err := a.restoreComposersAtBoot(); err != nil {
 		endPhase()
-		return fmt.Errorf("restore replacement drafts: %w", err)
+		return err
 	}
-	a.restoreDurableFlushQueueAtBoot()
 	if err := a.loadSessionStartFailures(); err != nil {
 		a.bootPhaseFailed(fmt.Errorf("load the threads whose start failed: %w", err))
 	}

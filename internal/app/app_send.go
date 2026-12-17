@@ -840,8 +840,10 @@ func (a *App) sendMessageLocked(
 	// leaves the draft's text and no row.
 	if opts.onUserMessageReady != nil || !a.openingTaken(threadID, placement.liveStart) {
 		if _, live := a.sessionManager().get(threadID); !live {
-			if err := a.startSession(ctx, threadID); err != nil {
-				return store.Item{}, fmt.Errorf("send message: start session: %w", err)
+			if startErr := a.startSession(ctx, threadID); startErr != nil {
+				message := store.Item{ThreadID: threadID, Kind: "user_text", Role: "user", Status: "completed", Summary: content, Meta: userMeta}
+				err = a.sendStartFailed(ctx, threadID, opts, message, false, startErr)
+				return store.Item{}, err
 			}
 		}
 	}
@@ -1004,16 +1006,9 @@ func (a *App) sendMessageLocked(
 	sess, ok := a.sessionManager().get(threadID)
 	if !ok {
 		if startErr := a.startSession(ctx, threadID); startErr != nil {
-			err = fmt.Errorf("start session: %w", startErr)
-			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
-			// The handoff that start set off puts the person's text in the
-			// new thread's composer, so the client keeps it out of this
-			// one's. With no handoff running to take it, the send fails as
-			// any start failure does and the client keeps the text.
-			if errors.Is(startErr, errAssistantSessionGone) && opts.Origin == "" && a.assistantHandOffs.add(threadID, userItem) {
-				return store.Item{}, errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
-			}
-			return store.Item{}, fmt.Errorf("send message: %w", err)
+			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, fmt.Errorf("start session: %w", startErr))
+			err = a.sendStartFailed(ctx, threadID, opts, userItem, true, startErr)
+			return store.Item{}, err
 		}
 		sess, ok = a.sessionManager().get(threadID)
 		if !ok {
@@ -1919,4 +1914,27 @@ func (a *App) sendWorkflowMessage(
 		OutputSchema: outputSchema, onProviderDispatch: onDispatch,
 	})
 	return err
+}
+
+// sendStartFailed is what a send whose session start failed returns, from
+// either start site: before the message's row lands (a message that opens
+// the session a switch started) or after it (written). A start that found
+// an assistant's session gone set off a handoff, which moves this thread's
+// composer to the successor once the send lets go of the thread: the
+// message goes with it, carried, and leaves the draft it was sent from, so
+// its text is in one composer, and the client, told the handoff carries
+// it, keeps it out of this one. With no handoff running to take it, or for
+// a message with no row whose text its caller keeps (PreserveDraft), the
+// send fails as any start failure does and the caller keeps the text.
+func (a *App) sendStartFailed(ctx context.Context, threadID string, opts sendMessageOptions, message store.Item, written bool, startErr error) error {
+	err := fmt.Errorf("start session: %w", startErr)
+	if !errors.Is(startErr, errAssistantSessionGone) || opts.Origin != "" || (!written && opts.PreserveDraft) || !a.assistantHandOffs.add(threadID, message) {
+		return fmt.Errorf("send message: %w", err)
+	}
+	if !written && opts.ConsumeDraft != nil {
+		if draftErr := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); draftErr != nil {
+			log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
+		}
+	}
+	return errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
 }
