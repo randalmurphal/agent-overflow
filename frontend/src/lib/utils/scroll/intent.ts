@@ -10,7 +10,6 @@ import { createLifetime, type Lifetime } from '../lifetime';
 import { createStore } from '../store.svelte';
 import { trace } from './trace';
 import type { ScrollWriteKind, AttributedReaderInput, FollowBlock, ScrollOwner } from './types';
-import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import {
   GESTURE_SESSION_GAP_MS, inScrollbarGutter, navigationKeyScrollDelta, ScrollGesture, TouchDrag, UnclaimedTravel,
 } from './readerInput';
@@ -311,7 +310,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     uncommittedUpwardPx = 0;
     unclaimed.clear();
     changeOwner('following');
-    if (isUiRenderTraceEnabled()) trace('scroll.restick.input', () => {
+    if (trace) trace('scroll.restick.input', () => {
       const el = deps.getScrollEl();
       return {
         source,
@@ -344,7 +343,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const { target, scrollTop, distFromBottom } = deps.readBottomGeometry();
     downIntentShownEnd = target;
     downGestureRequestedPx = startsGesture ? requestedPx : downGestureRequestedPx + requestedPx;
-    if (isUiRenderTraceEnabled()) trace('scroll.intent.down', () => ({
+    if (trace) trace('scroll.intent.down', () => ({
       source,
       recentDownIntentUntil: Math.round(recentDownIntentUntil),
       scrollTop: Math.round(scrollTop),
@@ -397,7 +396,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const previous = owner;
     owner = next;
     deps.ownershipChanged();
-    if (isUiRenderTraceEnabled()) trace('scroll.escape.set', () => ({
+    if (trace) trace('scroll.escape.set', () => ({
       previous, owner, pauseDepth: deps.pauseDepth(),
     }));
   }
@@ -441,7 +440,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     touchReaderScrollActivity();
     deps.spring.clearStructuralAppend();
     if (source !== 'pointer') clearScrollbarDrag();
-    if (owner === 'following' && isUiRenderTraceEnabled()) {
+    if (owner === 'following' && trace) {
       trace('scroll.intent.escape', () => ({
         source,
         scrollTop: Math.round(scrollEl.scrollTop),
@@ -553,7 +552,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
     if (!inScrollbarGutter(scrollEl, e)) return;
 
-    if (isUiRenderTraceEnabled()) trace('scroll.pointer.intent', () => ({
+    if (trace) trace('scroll.pointer.intent', () => ({
       clientX: Math.round(e.clientX),
       scrollbarWidth: Math.round(scrollEl.offsetWidth - scrollEl.clientWidth),
       scrollTop: Math.round(scrollEl.scrollTop),
@@ -595,7 +594,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const now = nowMs();
     const moveDir: -1 | 1 = obs.delta < 0 ? -1 : 1;
 
-    if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent', () => ({
+    if (trace) trace('scroll.scrollEvent', () => ({
       scrollTop: Math.round(obs.top),
       delta: Math.round(obs.delta),
       distFromBottom: Math.round(obs.distFromBottom),
@@ -631,7 +630,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     if (!fromScrollbar && isAttributedMovement(now)) touchReaderScrollActivity();
 
     if (isSelectingInside(scrollEl)) {
-      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.escapeSelection', () => ({
+      if (trace) trace('scroll.scrollEvent.escapeSelection', () => ({
         scrollTop: Math.round(obs.top),
       }));
       touchReaderScrollActivity();

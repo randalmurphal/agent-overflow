@@ -13,7 +13,6 @@ import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
 import type { BottomGeometry, ScrollMetrics, ScrollWriteOutcome, WarmReason } from './types';
 import { atScrollTop, readScrollMetrics } from './overlayScrollbar';
-import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import type { ContentGeometrySample } from '../virtual/types';
 
 // Ignore fractional layout jitter. Width and height may arrive separately.
@@ -113,7 +112,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     warmup = undefined;
     cancelQuiet = undefined;
     deps.setWarmReason(reason);
-    if (reason && reason !== 'skip' && isUiRenderTraceEnabled()) {
+    if (reason && reason !== 'skip' && trace) {
       trace(`scroll.warmup.${reason}`, () => ({ pauseDepth: deps.pauseDepth() }));
     }
   }
@@ -146,7 +145,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   }
 
   function notifyQuietContextSignalChanged(): void {
-    if (isUiRenderTraceEnabled()) trace('scroll.warmup.signalChanged', () => ({
+    if (trace) trace('scroll.warmup.signalChanged', () => ({
       settled: deps.quietContextSettled(),
       haveTimer: !!cancelQuiet,
       warm: deps.warm(),
@@ -192,7 +191,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       const decision = resolveContentDelivery(deps.resolverStateSnapshot(), {
         kind: 'first',
       });
-      if (isUiRenderTraceEnabled()) trace('scroll.contentRO.firstFire', () => ({
+      if (trace) trace('scroll.contentRO.firstFire', () => ({
         nextHeight: Math.round(nextHeight),
         willPin: decision.pin !== null,
         scrollTop: Math.round(scrollEl.scrollTop),
@@ -228,7 +227,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       if (viewportChanged) {
         deps.viewportGeometryChanged(deps.readBottomGeometry());
       }
-      if (widthChanged && isUiRenderTraceEnabled()) trace('scroll.contentRO.widthReflow', () => ({
+      if (widthChanged && trace) trace('scroll.contentRO.widthReflow', () => ({
         prevWidth: prevWidth === undefined ? null : roundCssPx(prevWidth),
         nextWidth: roundCssPx(nextWidth),
         widthDelta: prevWidth === undefined ? null : roundCssPx(nextWidth - prevWidth),
@@ -257,7 +256,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       prefersReducedMotion: deps.prefersReducedMotion(),
     };
     const decision = resolveContentDelivery(deps.resolverStateSnapshot(), observation);
-    if (isUiRenderTraceEnabled()) trace('scroll.contentRO', () => ({
+    if (trace) trace('scroll.contentRO', () => ({
       prev: Math.round(prev),
       next: Math.round(nextHeight),
       delta: Math.round(delta),

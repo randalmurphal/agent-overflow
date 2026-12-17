@@ -170,7 +170,7 @@ export function createUseStickToBottomController(
       event.phase === 'latched'
         ? at - lastRefusalDiagnosticAt >= WRITE_REFUSAL_DIAGNOSTIC_COOLDOWN_MS
         : refusalLatchDiagnosed;
-    const traceEnabled = isUiRenderTraceEnabled();
+    const traceEnabled = trace && isUiRenderTraceEnabled();
     if (!traceEnabled && !wantDiagnostic) return;
     // DOM diagnostics (computed style is a forced style recompute) only
     // when something below will actually record them.
@@ -192,7 +192,7 @@ export function createUseStickToBottomController(
         overflowY = 'unreadable';
       }
     }
-    if (traceEnabled) trace('scroll.writeRefusal', () => ({
+    if (trace) trace('scroll.writeRefusal', () => ({
       phase: event.phase,
       consecutiveRefusals: event.consecutiveRefusals,
       requested: Math.round(event.requested),
@@ -364,7 +364,7 @@ export function createUseStickToBottomController(
       bottomTarget: measureTarget(),
     };
     const caller = resolveEngineCompensation(resolverStateSnapshot(), observation);
-    if (isUiRenderTraceEnabled()) trace('scroll.engineCompensation', () => ({
+    if (trace) trace('scroll.engineCompensation', () => ({
       kind: compensation.kind,
       target: Math.round(compensation.target),
       delta: Math.round(compensation.delta),
@@ -523,7 +523,7 @@ export function createUseStickToBottomController(
 
   function notifyContentMaybeGrew(): void {
     const canPin = scrollEl !== undefined && following();
-    if (isUiRenderTraceEnabled()) trace('scroll.notifyContentMaybeGrew', () => ({
+    if (trace) trace('scroll.notifyContentMaybeGrew', () => ({
       willPin: canPin,
       springActive: spring.isActive(),
       owner: intent.owner,
@@ -559,7 +559,7 @@ export function createUseStickToBottomController(
       && isWarm()
       && !motionReduced()
       && (liveContentActiveNow() || spring.structuralAppendPending());
-    if (isUiRenderTraceEnabled()) trace('scroll.notifyLiveContentMaybeGrew', () => ({
+    if (trace) trace('scroll.notifyLiveContentMaybeGrew', () => ({
       canPin,
       willSpring,
       springActive: spring.isActive(),
@@ -629,7 +629,7 @@ export function createUseStickToBottomController(
 
   function pauseAutoScroll(repin = true): () => void {
     pauseDepth += 1;
-    if (isUiRenderTraceEnabled()) trace('scroll.pause.acquire', () => ({
+    if (trace) trace('scroll.pause.acquire', () => ({
       pauseDepth,
       owner: intent.owner,
     }));
@@ -639,7 +639,7 @@ export function createUseStickToBottomController(
       released = true;
       pauseDepth -= 1;
       const willRepin = repin && following();
-      if (isUiRenderTraceEnabled()) trace('scroll.pause.release', () => ({
+      if (trace) trace('scroll.pause.release', () => ({
         pauseDepth,
         willRepin,
         owner: intent.owner,
@@ -679,7 +679,7 @@ export function createUseStickToBottomController(
     scrollEl = nextScrollEl;
     content = nextContent;
     observers.beginWarmup();
-    if (isUiRenderTraceEnabled()) trace('scroll.attach', () => ({
+    if (trace) trace('scroll.attach', () => ({
       surface: nextScrollEl.dataset?.testid ?? '',
       scrollTop: Math.round(nextScrollEl.scrollTop),
       scrollHeight: Math.round(nextScrollEl.scrollHeight),

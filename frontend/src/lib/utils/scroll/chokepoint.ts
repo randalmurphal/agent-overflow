@@ -115,8 +115,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
 
   function yieldToTravel(caller: FollowWriteCaller, requested: number | null, liveTop: number, travel: number): void {
     deps.waitForScroll();
-    if (!isUiRenderTraceEnabled()) return;
-    trace('scroll.follow.yield', () => ({
+    if (trace) trace('scroll.follow.yield', () => ({
       caller,
       requested: requested === null ? null : Math.round(requested),
       liveTop: Math.round(liveTop),
@@ -136,7 +135,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   }
 
   function traceBefore(el: HTMLElement, caller: ScrollWriteCaller) {
-    if (!shouldTraceWrite(caller)) return;
+    if (!trace || !shouldTraceWrite(caller)) return;
     const beforeTop = el.scrollTop;
     const scrollHeight = el.scrollHeight;
     const clientHeight = el.clientHeight;
@@ -148,7 +147,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     requested: number, before: ReturnType<typeof traceBefore>,
   ): void {
     deps.noteProgrammaticWrite(result, kind);
-    if (before) {
+    if (trace && before) {
       trace('scroll.write', () => ({
         caller: before.caller,
         requested: Math.round(requested),
@@ -233,7 +232,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     const result = ledger.writeShift(scrollEl, delta, mark);
     deps.noteProgrammaticWrite(result, 'shift');
 
-    if (before) {
+    if (trace && before) {
       trace('scroll.write', () => ({
         caller,
         requested: Math.round(before.beforeTop + delta),
