@@ -45,11 +45,15 @@ whose draft stages a choice that does not validate is refused. Staging
 also refuses a session the thread could not switch to and a thread that
 never ran a turn (`store.SetThreadDraftNextSession`, in its write), and
 the draft announces the write as any draft write. A draft stages a session
-only while its thread shows a turn a provider ran: a turn row of its own
-or one its fork lineage shows (`timeline_turns`). A send's row lands
-before its provider starts the turn, so staging is refused until the
-first turn starts, and the composer restore that deletes the row of a
-send the provider retires unrun removes no turn row. Only a cut removes a turn row a thread shows: a cut that
+only while its thread shows a turn: a turn row of its own or one its fork
+lineage shows (`timeline_turns`). A turn row lands when the provider
+starts the turn, or when the app records a send whose provider failed to
+start as a failed turn, so a thread whose first message failed to start
+can stage a different session. A send's row lands before its provider
+starts the turn, so staging is refused until the first turn starts or
+fails to, and the composer restore that deletes the row of a send the
+provider retires unrun removes no turn row. Only a cut removes a turn row
+a thread shows: a cut that
 removes the last one (an edit of the first prompt, whether its
 replacement runs or not) clears the staged session in its transaction
 and announces the draft write to every screen. An import whose draft
@@ -76,10 +80,13 @@ background work needs the consent the send carries
 (`SendMessageOptions.KillRunningBackgroundTasks`). A refused send changes
 neither the thread nor the draft. A message cannot be queued with a staged
 session. A repeated frame of a message already accepted is answered as
-accepted before every refusal that reads what a switch changes (the
-staged session, and Codex's `/review` admission, which reads the thread's
-provider), so a screen that lost the first answer does not restore text
-the thread has. The switch's commit clears the staged session from the draft and
+accepted before every refusal that reads the draft or what a switch
+changes (a draft another screen moved, the staged session, and Codex's
+`/review` admission, which reads the provider), so a screen that lost the
+first answer does not restore text the thread has. Every refusal that
+reads only the input and the provider the message goes to, Codex's
+`/review` admission included, runs before the switch's first effect; a
+staged send's provider is the staged one. The switch's commit clears the staged session from the draft and
 keeps its text, so a message that fails after the commit leaves the text
 with nothing staged. A message the app sends (a thread tool, a notice, a
 workflow, a wake) keeps the draft, carries no snapshot of it, and neither
@@ -97,13 +104,13 @@ session is up (`runSessionStart`), behind the person's, which holds the
 thread action lock through its provider write. A message queued meanwhile
 from another screen follows them.
 
-Which failure keeps the draft's text depends on whether messages wait. With
-messages waiting, a start that fails writes nothing of the message: the
+A message that opens the session a switch started, the staged send
+included, starts that session before its row is written. A start that
+fails, or an app that dies during it, writes nothing of the message: the
 queue waits as it was, the draft keeps the text with nothing staged, and
-the retry goes first and carries the block. With nothing waiting, the send
-writes its row and consumes the draft before the start, as any send does:
-a start that fails leaves the row with a failed turn, and the retry carries
-the block.
+the retry carries the block. After a restart, a replay of the staged
+send's id is refused, since the draft no longer stages the session its
+snapshot names, and the composer keeps the text for the retry.
 
 A message the app sends, a shell command's output included, is not the
 person's: one that arrives before the person's retry queues behind what
@@ -112,9 +119,9 @@ waits, and the queue goes with it, the block with its first message.
 What a send with nothing staged reads for this, beyond main:
 
 - A send or a queueing that consumes the draft with a snapshot reads the
-  draft row once (one statement), to refuse a snapshot that leaves out a
-  session another screen staged before anything happens. A composer send
-  that resolves to Queue reads it twice (two statements). Both reads are
+  draft's `next_session` column once (one statement), to refuse a snapshot
+  that leaves out a session another screen staged before anything happens.
+  A composer send that resolves to Queue reads it twice (two statements). Both reads are
   needed: the send's read (`sendMessageLocked`) refuses before the nudge,
   the switch and the runtime-mode write, and the queue's read
   (`registerQueueItem`) is the one made under the thread mutation lock that
@@ -126,6 +133,15 @@ What a send with nothing staged reads for this, beyond main:
   the fork lineage depth, the last turn index, and the live session's
   start), and a message that goes ahead reuses these reads for its
   placement.
+- `TestWhatAPersonsSendReadsOnAThreadThatNeverStaged` counts each path:
+  a queued message 16 statements (15 on main), a send while a message
+  waits 34 (31), a send while a turn runs 33 (31), and a direct send 76
+  (75).
+- Queue admission holds the global handoff mutex across its replay lookup
+  and its refusals. The hold runs 13 statements on a queued message where
+  main ran 11: the `next_session` read and the moved-draft read, which runs
+  after the replay lookup so a repeated frame is answered first. Both read
+  one row by its primary key.
 
 ## Order
 
