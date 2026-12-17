@@ -12,9 +12,8 @@ import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
-import { canConsumeDelta, canConsumeMetricsDelta } from './wheelAttribution';
 import type {
-  ContentGeometrySample, ControlledVirtualizerScrollHost, EngineCompensation, VirtualizerConnection,
+  ContentGeometrySample, ControlledVirtualizerScrollHost, ScrollCorrection, VirtualizerConnection,
 } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
@@ -355,7 +354,7 @@ export function createUseStickToBottomController(
   // can redirect one to the bottom while following. If native travel wins
   // that race, the shift still belongs to the reader.
   function applyEngineCompensation(
-    compensation: EngineCompensation,
+    compensation: ScrollCorrection,
     mark: ScrollShiftMark,
   ): ScrollWriteOutcome {
     if (!scrollEl) return { status: 'declined', reason: 'detached' };
@@ -423,15 +422,6 @@ export function createUseStickToBottomController(
       intent.noteOverlayScrollbarEnd(atBottom);
     },
   };
-
-  function canConsumeWheelDelta(delta: number): boolean {
-    if (!scrollEl) return false;
-    const metrics = ledger.cachedMetrics();
-    if (metrics && content === 'virtualizer') {
-      return canConsumeMetricsDelta(metrics, delta);
-    }
-    return canConsumeDelta(scrollEl, delta);
-  }
 
   function readAt(position: ReadingPosition): void {
     intent.escape();
@@ -843,7 +833,6 @@ export function createUseStickToBottomController(
     applyMeasuredShift: (delta) => applyShift(delta, 'activityRun.prepend', 'measured'),
     overlayScrollbarControl,
     liveScrollTopForMutation,
-    canConsumeWheelDelta,
     virtualizerHost,
   };
 }

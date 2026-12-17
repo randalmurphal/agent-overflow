@@ -42,7 +42,6 @@
     type ReviewRow,
   } from '../../utils/reviewRows';
   import type { RowEstimate } from '../../utils/virtual/types';
-  import { shiftWithContent } from '../../utils/scroll/ledger';
   import { standaloneScrollHost } from '../../utils/scroll/list';
   import type { LineRange } from '../../utils/reviewRange';
   import type { LineCommentGate } from '../../stores/reviewRangeComments';
@@ -260,14 +259,6 @@
       const target = saved === undefined ? readingAnchor : saved;
       if (target) restoreAnchor(target, 'open');
       else if (saved === null) restoreTop();
-      // The engine tail-seeds its window until its first scroll input
-      // (chat's bottom-anchored mount seeding). This surface is
-      // TOP-anchored, and neither a restore that lands on the current
-      // scrollTop (reopen at offset 0) nor a fresh geometry key with no
-      // saved position fires a scroll event: the window would sit at the
-      // diff's tail while the viewport shows the top (blank until the
-      // user scrolls). Feed the engine its real offset explicitly.
-      listRef?.revalidate();
     });
   });
 
@@ -349,7 +340,7 @@
     if (ref.holds(position.index)) {
       const top = () => Math.max(0, ref.getItemOffset(position.index) + position.offset);
       if (action === 'open') scrollHost.applyScrollTarget(top);
-      else shiftWithContent(el, top() - el.scrollTop);
+      else scrollHost.preserveScrollAnchor(top() - el.scrollTop);
     } else {
       ref.scrollToIndex(position.index, { offset: position.offset });
     }
@@ -429,7 +420,7 @@
     if (!el || !ref || index < 0) return false;
     const top = editorTop(keep.id);
     if (top === null) ref.scrollToIndex(index, { offset: -keep.top });
-    else if (top !== keep.top) shiftWithContent(el, top - keep.top);
+    else if (top !== keep.top) scrollHost.preserveScrollAnchor(top - keep.top);
     const control = (): HTMLElement | null => {
       const node = editorNode(keep.id);
       const same = keep.control ? node?.querySelector<HTMLElement>(`[data-editor-control="${CSS.escape(keep.control)}"]:not(:disabled)`) : null;
@@ -439,7 +430,7 @@
     refocus = focusWhenShown(control, (area) => {
       if (keep.selection && area instanceof HTMLTextAreaElement) area.setSelectionRange(...keep.selection);
       const now = editorTop(keep.id);
-      if (now !== null && now !== keep.top) shiftWithContent(el, now - keep.top);
+      if (now !== null && now !== keep.top) scrollHost.preserveScrollAnchor(now - keep.top);
     });
     return true;
   }

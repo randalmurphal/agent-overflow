@@ -8,30 +8,17 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import GenericToolCallRow from './GenericToolCallRow.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { makeItem, makeThread } from '../../../test/helpers/chat';
+import { makeItem, makeThread, rowUiForTest } from '../../../test/helpers/chat';
 import { noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { replaceAllThreads } from '../../stores/threads.svelte';
 import { clearThreadStatus, projectSendResolved, projectSendStarted, setThreadStatus } from '../../stores/threadStatuses.svelte';
-import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
 import type { Item } from '../../types/models';
 import { applyThreadAgentRowsChanged, applyThreadAgentRowsGap } from '../../stores/eventsThreadAgentRows';
 
 /** The pane surface the row reads: its expansion registry and its timeline. */
 function paneWith(items: Item[]): never {
-  const cache = new Map<string, ReturnType<typeof createPayloadExpansion>>();
-  return {
-    items,
-    threadId: THREAD,
-    expansionStateFor(item: Item) {
-      let handle = cache.get(item.id);
-      if (!handle) {
-        handle = createPayloadExpansion(() => item.payloadId, () => item.threadId);
-        cache.set(item.id, handle);
-      }
-      return handle;
-    },
-  } as never;
+  return { items, threadId: THREAD, ...rowUiForTest(items) } as never;
 }
 
 const THREAD = 'thread-lead';

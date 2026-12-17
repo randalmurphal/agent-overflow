@@ -147,6 +147,27 @@ describe.each(['desktop', 'compact'] as const)('a comment whose file changed, %s
     await vi.waitFor(() => expect(review.openEditors.some((editor) => editor.id === id)).toBe(false));
   });
 
+  it('keeps a wheel in progress when a reload moves the focused editor', async () => {
+    let current = patch();
+    const { review, top, area } = await focusedEditor(() => current, layout);
+    const el = q<HTMLElement>('[data-testid="review-scroll"]')!;
+    const before = top();
+    const start = el.scrollTop;
+
+    // Input arrived, but the browser has yet to deliver any of its travel.
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+    current = patch(5);
+    await reload(review);
+    expect(document.activeElement).toBe(area);
+    expect(Math.abs(top() - before)).toBeLessThanOrEqual(2);
+    expect(el.scrollTop).toBe(start);
+
+    el.scrollTop += 120;
+    await frames(2);
+    expect(Math.abs(top() - before + 120)).toBeLessThanOrEqual(2);
+    expect(el.scrollTop).toBeGreaterThan(start + 120);
+  });
+
   it('keeps its place, focus and caret when its row moves outside the rows the list holds', async () => {
     let current = patch();
     const { review, id, top } = await focusedEditor(() => current, layout);

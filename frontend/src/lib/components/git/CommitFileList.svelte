@@ -3,7 +3,6 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
   import Check from '@lucide/svelte/icons/check';
   import Icon from '../primitives/Icon.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
@@ -44,13 +43,6 @@
   let listRef: LongListHandle | undefined = $state();
 
   const scrollHost = standaloneScrollHost(() => scrollEl, 'row');
-
-  // The engine tail-seeds until its first scroll input; the list opens at
-  // its top.
-  $effect(() => {
-    const ref = listRef;
-    if (ref) untrack(() => ref.revalidate());
-  });
 
   let indexByPath = $derived(new Map(files.map((file, index) => [file.path, index])));
   let activeIndex = $derived(active === null ? -1 : indexByPath.get(active) ?? -1);

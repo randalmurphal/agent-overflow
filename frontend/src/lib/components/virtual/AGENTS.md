@@ -29,7 +29,11 @@ whole list. Only held rows have scroll offsets.
   geometry for the lifetime of each list. A surface can override
   `followsBottom` for its bottom-follow policy. Static lists choose the offset,
   reading row or reading row with a pinned start in
-  `standaloneScrollHost` (`utils/scroll/list.ts`). `getScrollOffset()` answers from
+  `standaloneScrollHost` (`utils/scroll/list.ts`). Standalone lists open at
+  the actual scroller offset on their first sized box. Pass `shown` to
+  `LongListVirtualizer` for compact screens that cover a mounted list.
+  Controller-backed lists seed the tail until placement.
+  `getScrollOffset()` answers from
   `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
   offset reads, while the internal mirror stays pre-clamp for shift accounting.
   Follow steps (`kind === 'follow'`) preserve queued corrections. A placement

@@ -54,20 +54,8 @@ export interface VirtualEngine {
   /** Scroll position changed. Null when the window is unchanged — the
    * range-equality early-out that makes per-scroll-event work near-free. */
   applyScroll(offset: number): EngineUpdate | null;
-  /**
-   * The controller wrote scrollTop; `offset` is the browser's readback.
-   * Updates the offset every compensation is computed from WITHOUT
-   * recomputing the window — the scroll event that follows still does
-   * that, one frame later, exactly as before.
-   *
-   * Without this the offset lags authored writes by a frame: a spring
-   * glide writes in rAF, the scroll event lands next frame, and a row
-   * re-measuring above the viewport in between computes its
-   * compensation target from the pre-write offset. The controller lands
-   * that target verbatim mid-chase, so the viewport is pulled back by
-   * the glide's last frame of travel (2px at glide start, ~17px at
-   * peak) — the yank the auto-collapse release suite guards against.
-   */
+  /** Use the write readback to classify measurements before the next
+   * scroll event. Leave the rendered window alone until then. */
   noteScrollOffset(offset: number): void;
   /** Reconcile a compensation readback immediately, without ending initial
    * tail seeding. A redirected or unconsumed request may emit no scroll event. */
@@ -114,25 +102,15 @@ export interface VirtualEngine {
   targetOffsetFor(index: number, align?: ScrollToIndexAlign, extraOffset?: number): number;
 }
 
-/**
- * Combine two compensations that landed in the same adapter flush (e.g. a
- * head splice and a measurement batch). Both targets were computed by
- * `compensationFor` from the SAME engine scroll offset — no scroll event
- * lands mid-flush — so the exact combined target is recomputed from the
- * summed deltas. Deriving it from `next.target + prior.delta` instead
- * would inflate the result whenever `next.target` was already clamped at
- * 0 (an above-viewport shrink larger than the current offset, near the
- * top of the thread).
- */
+// Prepending rows preserves the old content even while following.
+// A measurement in the same batch cannot turn that into a bottom pin.
 export function mergeCompensations(
   prior: EngineCompensation,
   next: EngineCompensation,
-  scrollOffset: number,
 ): EngineCompensation {
   return {
     kind: prior.kind === 'head-splice' || next.kind === 'head-splice' ? 'head-splice' : next.kind,
     delta: prior.delta + next.delta,
-    target: Math.max(0, scrollOffset + prior.delta + next.delta),
   };
 }
 
@@ -195,16 +173,12 @@ export function createEngine(options: EngineOptions): VirtualEngine {
     // one empty/intersectless flush and remounts surviving rows. Compute this
     // update from the position the compensation is about to establish. Keep
     // the observed offset itself unchanged until the real scroll event lands.
-    const next = currentWindow(compensation?.target ?? scrollOffset);
+    const next = currentWindow(scrollOffset + (compensation?.delta ?? 0));
     if (!force && !compensation && rangesEqual(next, window)) return null;
     window = next;
     const update: EngineUpdate = { window, totalSize: storeTotalSize(store) };
     if (compensation) update.compensation = compensation;
     return update;
-  }
-
-  function compensationFor(kind: EngineCompensation['kind'], delta: number): EngineCompensation {
-    return { kind, delta, target: Math.max(0, scrollOffset + delta) };
   }
 
   return {
@@ -267,7 +241,7 @@ export function createEngine(options: EngineOptions): VirtualEngine {
       }
 
       return refresh(
-        delta !== 0 ? compensationFor('remeasure-above', delta) : undefined,
+        delta !== 0 ? { kind: 'remeasure-above', delta } : undefined,
         true,
       );
     },
@@ -321,7 +295,7 @@ export function createEngine(options: EngineOptions): VirtualEngine {
           ? storeItemOffset(store, newIndexByOldIndex[survivorOldIndex]) - survivorOldTop
           : 0;
       return refresh(
-        delta !== 0 ? compensationFor('remeasure-above', delta) : undefined,
+        delta !== 0 ? { kind: 'remeasure-above', delta } : undefined,
         true,
       );
     },
@@ -343,7 +317,7 @@ export function createEngine(options: EngineOptions): VirtualEngine {
           const shifted = anchorBoundaryIndex + headSplice;
           anchorBoundaryIndex = shifted >= 0 && shifted < store.length ? shifted : null;
         }
-        compensation = compensationFor('head-splice', delta);
+        compensation = { kind: 'head-splice', delta };
       }
       if (count !== store.length) {
         updateLength(store, count);

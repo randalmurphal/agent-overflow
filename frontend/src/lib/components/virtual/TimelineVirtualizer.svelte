@@ -727,7 +727,7 @@
         resizes.push([index, height]);
       }
     }
-    if (viewportHeight !== undefined) position.update(engine.applyViewportResize(viewportHeight));
+    if (viewportHeight !== undefined) applyViewportSize(viewportHeight);
     if (resizes.length) {
       position.syncBeforeMutation(true);
       // A jump can resume follow between a sample and its measurement.
@@ -747,6 +747,15 @@
     }
   }
 
+  function applyViewportSize(height: number): void {
+    // Standalone lists have no controller to place the first window.
+    // Use the element's actual offset before choosing which rows to mount.
+    if (height > 0 && engine.getViewportSize() === 0 && scrollHost.kind === 'standalone' && observedScroller) {
+      position.revalidate(observedScroller);
+    }
+    position.update(engine.applyViewportResize(height));
+  }
+
   function applyIntrinsicViewportSize(): void {
     const limit = intrinsicViewportLimitPx;
     if (limit === undefined) return;
@@ -755,7 +764,7 @@
       scrollerContentHeight = viewport;
       contentGeometryTrigger++;
     }
-    position.update(engine.applyViewportResize(viewport));
+    applyViewportSize(viewport);
   }
 
   function observeResize(target: Element): void {
@@ -887,6 +896,7 @@
     life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
     life.listen(scroller, 'scroll', handleScroll, passive);
     life.add(position.attach(scroller, beginReading));
+    if (scrollHost.kind === 'standalone') life.add(scrollHost.watchReaderInput(scroller));
     return life.dispose;
   });
 
@@ -913,6 +923,10 @@
     const host = scrollHost;
     return untrack(() => host.connect({
       beginReading,
+      preserveScrollAnchor(delta: number) {
+        position.preserveScrollAnchor(delta, container);
+        beginReading();
+      },
       noteScrollTopWritten: position.noteScrollTopWritten,
       subscribeContentGeometry,
     }));
@@ -942,8 +956,9 @@
     // would poison the engine's viewport).
     const paddingTop = Number.parseFloat(style.paddingTop) || 0;
     const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
-    position.update(engine.applyViewportResize(scroller.clientHeight - paddingTop - paddingBottom));
+    const height = scroller.clientHeight - paddingTop - paddingBottom;
     position.revalidate(scroller);
+    position.update(engine.applyViewportResize(height));
   }
 
   // Replay outside the subscribing effect's dependency tracking.

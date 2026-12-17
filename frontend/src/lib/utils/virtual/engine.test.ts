@@ -92,7 +92,7 @@ describe('noteScrollOffset', () => {
     expect(engine.getScrollOffset()).toBe(702);
     expect(engine.getWindow()).toEqual([5, 9]);
     const update = engine.applyMeasurements([[2, 150]]);
-    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: 50, target: 752 });
+    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: 50 });
   });
 
   it('does not end tail seeding — only a scroll event does', () => {
@@ -112,7 +112,7 @@ describe('compensation readback', () => {
     const engine = mountedEngine();
     engine.applyScroll(700);
     const update = engine.applyKeyedReorder([7, 8, 9, 0, 1, 2, 3, 4, 5, 6]);
-    expect(update?.compensation?.target).toBe(0);
+    expect(update?.compensation?.delta).toBe(-700);
     expect(engine.getWindow()).toEqual([0, 5]);
     expect(engine.reconcileScrollOffset(700)?.window).toEqual([5, 9]);
     expect(engine.reconcileScrollOffset(700)).toBeNull();
@@ -136,7 +136,7 @@ describe('applyMeasurements', () => {
       // stale 700px observation.
       window: [5, 9],
       totalSize: 1050,
-      compensation: { kind: 'remeasure-above', delta: 50, target: 750 },
+      compensation: { kind: 'remeasure-above', delta: 50 },
     });
   });
 
@@ -144,7 +144,7 @@ describe('applyMeasurements', () => {
     const engine = mountedEngine();
     engine.applyScroll(700);
     const update = engine.applyMeasurements([[2, 40]]);
-    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: -60, target: 640 });
+    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: -60 });
     expect(update?.totalSize).toBe(940);
   });
 
@@ -174,17 +174,17 @@ describe('applyMeasurements — straddling-row attribution', () => {
   it.each([
     // Grows by 100; 40 of it landed above 350.
     ['compensates the measured part of the delta that landed above the top', 200, 40,
-      { kind: 'remeasure-above', delta: 40, target: 390 }],
+      { kind: 'remeasure-above', delta: 40 }],
     // A stale anchor claims 400 of a 100px growth landed above the top.
     ['clamps an over-reported shift to the row delta', 200, 400,
-      { kind: 'remeasure-above', delta: 100, target: 450 }],
+      { kind: 'remeasure-above', delta: 100 }],
     // Row grew, measurer says content above the reading position moved UP.
     ['clamps a sign-flipped shift to zero (degrades to compensating nothing)', 200, -400, undefined],
     ['treats a non-finite measurement as no information', 200, NaN, undefined],
     ['shrinking row: compensates the measured part of the shrink', 40, -30,
-      { kind: 'remeasure-above', delta: -30, target: 320 }],
+      { kind: 'remeasure-above', delta: -30 }],
     ['shrinking row: clamps an over-reported shift to the row delta', 40, -400,
-      { kind: 'remeasure-above', delta: -60, target: 290 }],
+      { kind: 'remeasure-above', delta: -60 }],
     ['shrinking row: clamps a sign-flipped shift to zero', 40, 400, undefined],
   ] as const)('%s', (_, size, shift, compensation) => {
     const engine = mountedEngine();
@@ -248,7 +248,7 @@ describe('applyMeasurements — straddling-row attribution', () => {
     // Entirely above: it compensates exactly and the measured path must not
     // double-count it.
     ['does not ask about a row that ends exactly at the viewport top', 400,
-      { kind: 'remeasure-above', delta: 100, target: 500 }],
+      { kind: 'remeasure-above', delta: 100 }],
   ] as const)('%s', (_, scroll, compensation) => {
     const engine = mountedEngine();
     engine.applyScroll(scroll);
@@ -265,7 +265,7 @@ describe('applyMeasurements — straddling-row attribution', () => {
       [0, 150],
       [9, 200],
     ]);
-    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: 50, target: 750 });
+    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: 50 });
     expect(update?.totalSize).toBe(1150);
   });
 
@@ -314,19 +314,19 @@ describe('applyLength', () => {
   // target, not the stale observed offset.
   it.each([
     ['head prepend emits head-splice compensation', 300, 12, 2,
-      [3, 10], 1200, { kind: 'head-splice', delta: 200, target: 500 }],
-    ['clamps the compensation target at 0', 100, 8, -2,
-      [0, 5], 800, { kind: 'head-splice', delta: -200, target: 0 }],
+      [3, 10], 1200, { kind: 'head-splice', delta: 200 }],
+    ['keeps the full shrink while bounding the preview at the start', 100, 8, -2,
+      [0, 5], 800, { kind: 'head-splice', delta: -200 }],
     ['handles a head splice and tail change in one batch', 300, 11, 2,
-      [3, 10], 1100, { kind: 'head-splice', delta: 200, target: 500 }],
+      [3, 10], 1100, { kind: 'head-splice', delta: 200 }],
     // 10 → 12 rows where 2 left the head: 4 rows of tail growth.
     ['handles a head removal and tail growth in one batch', 300, 12, -2,
-      [0, 6], 1200, { kind: 'head-splice', delta: -200, target: 100 }],
+      [0, 6], 1200, { kind: 'head-splice', delta: -200 }],
     // Length stays 10, but 2 rows left the head and 2 arrived at the tail;
     // the first-line guard deliberately admits it because headSplice is
     // nonzero.
     ['handles the net-zero shape: head removal offset by equal tail growth', 300, 10, -2,
-      [0, 6], 1000, { kind: 'head-splice', delta: -200, target: 100 }],
+      [0, 6], 1000, { kind: 'head-splice', delta: -200 }],
   ] as const)('%s', (_, scroll, count, head, window, totalSize, compensation) => {
     const engine = mountedEngine();
     engine.applyScroll(scroll);
@@ -369,7 +369,7 @@ describe('applyLength', () => {
     expect(engine.applyLength(8, -2)).toEqual({
       window: [0, 6],
       totalSize: 800,
-      compensation: { kind: 'head-splice', delta: -200, target: 100 },
+      compensation: { kind: 'head-splice', delta: -200 },
     });
     // Seeding computed the full offsets memo, so the removal reads the
     // memo's already-known removed size instead of calling estimate.
@@ -445,7 +445,7 @@ describe('applyKeyedReorder', () => {
     engine.applyScroll(700);
     // Swap rows 2 and 8: the region above the viewport shrinks by 50px.
     const update = engine.applyKeyedReorder([0, 1, 8, 3, 4, 5, 6, 7, 2, 9]);
-    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: -50, target: 650 });
+    expect(update?.compensation).toEqual({ kind: 'remeasure-above', delta: -50 });
     expect(engine.sizeAt(2)).toBe(100);
     expect(engine.sizeAt(8)).toBe(150);
   });
@@ -482,7 +482,6 @@ describe('applyKeyedReorder', () => {
     expect(update?.compensation).toEqual({
       kind: 'remeasure-above',
       delta: -300,
-      target: 500,
     });
     // Old row 7 now sits at index 5, offset 500 — stationary under the target.
     expect(engine.getItemOffset(5)).toBe(500);
@@ -496,7 +495,6 @@ describe('applyKeyedReorder', () => {
     expect(update?.compensation).toEqual({
       kind: 'remeasure-above',
       delta: 200,
-      target: 1000,
     });
     expect(engine.getItemCount()).toBe(12);
   });
@@ -519,7 +517,6 @@ describe('applyKeyedReorder', () => {
     expect(update?.compensation).toEqual({
       kind: 'remeasure-above',
       delta: -300,
-      target: 150,
     });
     expect(engine.getItemOffset(3)).toBe(300);
   });
@@ -575,39 +572,12 @@ describe('exact-height rows', () => {
 });
 
 describe('mergeCompensations (same-flush adapter merge)', () => {
-  it('recomputes the combined target from summed deltas', () => {
-    // Both targets derive from the same scrollOffset (100).
-    const prior = { kind: 'remeasure-above' as const, delta: 50, target: 150 };
-    const next = { kind: 'remeasure-above' as const, delta: 30, target: 130 };
-    expect(mergeCompensations(prior, next, 100)).toEqual({
-      kind: 'remeasure-above',
-      delta: 80,
-      target: 180,
-    });
-  });
-
-  it('a clamped next-target cannot inflate the merge', () => {
-    // Near the top of the thread: prior grows +100, next shrinks −100.
-    // next.target clamped at 0 (50 − 100 < 0); deriving the merge from
-    // `next.target + prior.delta` would say 100 — the true combined
-    // target is the unchanged 50.
-    const prior = { kind: 'remeasure-above' as const, delta: 100, target: 150 };
-    const next = { kind: 'remeasure-above' as const, delta: -100, target: 0 };
-    expect(mergeCompensations(prior, next, 50)).toEqual({
-      kind: 'remeasure-above',
-      delta: 0,
-      target: 50,
-    });
-  });
-
-  it('clamps the merged target at 0 and keeps head-splice precedence', () => {
-    const prior = { kind: 'head-splice' as const, delta: -300, target: 0 };
-    const next = { kind: 'remeasure-above' as const, delta: 20, target: 120 };
-    expect(mergeCompensations(prior, next, 100)).toEqual({
-      kind: 'head-splice',
-      delta: -280,
-      target: 0,
-    });
+  it('sums opposing changes before clamping and preserves a head splice in either order', () => {
+    const splice = { kind: 'head-splice', delta: -300 } as const;
+    const growth = { kind: 'remeasure-above', delta: 20 } as const;
+    const combined = { kind: 'head-splice', delta: -280 };
+    expect(mergeCompensations(splice, growth)).toEqual(combined);
+    expect(mergeCompensations(growth, splice)).toEqual(combined);
   });
 });
 
@@ -738,7 +708,7 @@ describe('queries', () => {
 
       // Prepend 5 rows (250px estimated). Retained row-0 shifts from index 0 to index 5.
       const splice = engine.applyLength(15, 5);
-      expect(splice?.compensation).toEqual({ kind: 'head-splice', delta: 250, target: 250 });
+      expect(splice?.compensation).toEqual({ kind: 'head-splice', delta: 250 });
       expect(engine.getAnchorBoundary()).toBe(5);
 
       // Simulate a 60px header offset: engine scrollOffset sits at 190, so
@@ -746,7 +716,7 @@ describe('queries', () => {
       // yet it sits strictly before anchorBoundary (5).
       engine.noteScrollOffset(190);
       const measured = engine.applyMeasurements([[4, 80]]);
-      expect(measured?.compensation).toEqual({ kind: 'remeasure-above', delta: 30, target: 220 });
+      expect(measured?.compensation).toEqual({ kind: 'remeasure-above', delta: 30 });
 
       // Clearing the boundary restores normal scrollOffset classification.
       engine.clearAnchorBoundary();

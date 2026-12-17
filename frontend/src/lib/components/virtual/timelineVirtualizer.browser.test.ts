@@ -10,7 +10,7 @@ import TimelineVirtualizerHarness, { type HarnessRow } from './TimelineVirtualiz
 import type {
   ContentGeometrySample,
   ControlledVirtualizerScrollHost,
-  EngineCompensation,
+  ScrollCorrection,
   RowEstimate,
   TimelineVirtualizerHandle,
 } from '../../utils/virtual/types';
@@ -61,9 +61,8 @@ function mountHarness(
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
-    onCompensation: (compensation: EngineCompensation) => void;
+    onCompensation: (compensation: ScrollCorrection) => void;
     applyScrollTarget: (top: number) => void;
-    readerInputRevision: () => number;
     onContentGeometry: (sample: ContentGeometrySample) => void;
     trackReadingAnchor: () => boolean;
     controlledHost: ControlledVirtualizerScrollHost;
@@ -83,6 +82,13 @@ function mountHarness(
   mounted.push({ app: harness, host });
   const scrollEl = host.querySelector('[data-testid="virt-scroll"]') as HTMLElement;
   return { harness, host, scrollEl };
+}
+
+// Observe the controlled list's initial window before its controller places it.
+function mountTailHarness() {
+  const controller = createUseStickToBottomController();
+  onTestFinished(() => controller.detach());
+  return mountHarness({ controlledHost: controller.virtualizerHost });
 }
 
 function mountedRowIndexes(scrollEl: HTMLElement): number[] {
@@ -174,10 +180,33 @@ async function pinToBottomAndSettle(scrollEl: HTMLElement, label: string): Promi
 }
 
 describe('mount + tail seeding', () => {
+  it('opens after a hidden, empty mount and reuses the live offset on replacement', async () => {
+    const { harness, host, scrollEl } = mountHarness({
+      initialRows: [],
+      estimate: { at: () => ROW_PX, isExact: () => true },
+    });
+    host.style.display = 'none';
+    await tick();
+    harness.setRows(makeRows(ROW_COUNT));
+    await tick();
+    await raf();
+    expect(harness.handle()!.getViewportSize()).toBe(0);
+
+    host.style.display = '';
+    await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'first visible rows');
+    scrollEl.scrollTop = 2650;
+    await waitFor(() => rowEl(scrollEl, 'row-26') !== null, 'reader in the middle');
+    harness.setListKey('replacement');
+    await tick();
+    await waitFor(() => harness.handle()!.getViewportSize() > 0, 'replacement viewport');
+    expect(scrollEl.scrollTop).toBe(2650);
+    expect(rowEl(scrollEl, 'row-26')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top).toBe(-50);
+  });
+
   for (const exact of [false, true]) it(`renders the actual viewport after an unchanged-bottom redirect (exact=${exact})`, async () => {
     const controller = createUseStickToBottomController();
     onTestFinished(() => controller.detach());
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const ctx = mountHarness({
       estimate: { at: () => ROW_PX, isExact: () => exact },
       controlledHost: {
@@ -284,7 +313,7 @@ describe('mount + tail seeding', () => {
   });
 
   it('mounts a tail-anchored subset and keeps totalSize === scrollHeight', async () => {
-    const { harness, scrollEl } = mountHarness();
+    const { harness, scrollEl } = mountTailHarness();
     await waitFor(() => mountedRowIndexes(scrollEl).length > 0, 'rows to mount');
 
     const indexes = mountedRowIndexes(scrollEl);
@@ -456,7 +485,7 @@ describe('windowing', () => {
 
 describe('ownership: the adapter never writes scrollTop', () => {
   it('reports an above-viewport remeasure as compensation and leaves scrollTop alone', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       onCompensation: (c) => compensations.push(c),
     });
@@ -479,18 +508,12 @@ describe('ownership: the adapter never writes scrollTop', () => {
   });
 
   it('reports a head splice as compensation and keeps row DOM identity', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       onCompensation: (c) => compensations.push(c),
     });
     await waitForStableGeometry(scrollEl, 'mount');
 
-    // Kick a real scroll input first (see the eviction test note), then
-    // return to the top where the head splice is observable.
-    await pinToBottomAndSettle(scrollEl, 'bottom settle');
-    scrollEl.scrollTop = 0;
-    await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'top rows to mount');
-    await waitForStableGeometry(scrollEl, 'top settle');
     const row0Before = rowEl(scrollEl, 'row-0');
     compensations.length = 0;
 
@@ -978,10 +1001,10 @@ describe('head-splice hold and authored writes', () => {
   const TAKEOVER_PX = 150;
 
   async function mountReadingAtHead(
-    write: (compensation: EngineCompensation) => number = (c) => c.target,
-    afterWrite: (compensation: EngineCompensation) => void = () => {},
+    write: (compensation: ScrollCorrection) => number = (c) => c.target,
+    afterWrite: (compensation: ScrollCorrection) => void = () => {},
   ) {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const ctx = mountHarness({
       // The header offsets the splice so a still-unmeasured inserted row
       // spans the viewport top: the case only the hold corrects.
@@ -1252,21 +1275,13 @@ describe('straddling-row attribution (reading anchor)', () => {
   }
 
   async function mountStraddled(trackReadingAnchor?: () => boolean, clipContentPx?: number) {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       initialRows: straddleRows(clipContentPx),
       onCompensation: (c) => compensations.push(c),
       trackReadingAnchor,
     });
     await waitForStableGeometry(scrollEl, 'mount');
-    // The engine tail-seeds until a real scroll input lands, and mount
-    // leaves the DOM at scrollTop 0 — so assigning 0 fires no scroll event
-    // and the window would stay at the tail. Pin to the bottom first (same
-    // note as the head-splice test), then walk back up.
-    await pinToBottomAndSettle(scrollEl, 'bottom settle');
-    scrollEl.scrollTop = 0;
-    await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'top rows');
-    await waitForStableGeometry(scrollEl, 'top settle');
     scrollEl.scrollTop = STRADDLE_SCROLL_TOP;
     await waitFor(() => rowEl(scrollEl, 'tall') !== null, 'tall row to mount');
     await waitForStableGeometry(scrollEl, 'straddle settle');
@@ -1954,7 +1969,7 @@ describe('content geometry samples (engine-sourced contentRO replacement)', () =
 
 describe('row registration across head splices', () => {
   it('re-indexes mounted rows without re-observing them', async () => {
-    const { harness, scrollEl } = mountHarness();
+    const { harness, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
 
@@ -2372,23 +2387,13 @@ describe('scrollToIndex against the browser scroll range', () => {
 });
 
 describe('revalidate', () => {
-  it('counts as scroll input: a top-anchored surface un-blanks without a scroll event', async () => {
-    // The engine tail-seeds its window until its first scroll input
-    // (chat's bottom-anchored mount seeding). A top-anchored surface
-    // (review pane) that mounts at scrollTop 0 fires no scroll event —
-    // a 0 → 0 restore write doesn't either — so the window sits at the
-    // tail while the viewport shows the top: blank until the user
-    // scrolls. ReviewDiffBody calls revalidate() after position restore;
-    // this pins that revalidate's applyScroll counts as that first input.
-    const { harness, scrollEl } = mountHarness();
+  it('ends tail seeding when a controlled list stops following before its first scroll', async () => {
+    const { harness, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
-    // The bug shape: viewport at the top, window at the tail.
     expect(scrollEl.scrollTop).toBe(0);
     expect(rowEl(scrollEl, 'row-0')).toBeNull();
-
     harness.handle()!.revalidate();
     await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'top rows after revalidate');
-    // The window moved to the true offset — the tail seed evicted.
     expect(rowEl(scrollEl, `row-${ROW_COUNT - 1}`)).toBeNull();
   });
 
@@ -2418,7 +2423,7 @@ describe('revalidate', () => {
 
 describe('hidden pane guard (display:none RO deliveries)', () => {
   it('classifies visibility from the delivered box without reading offsetParent', async () => {
-    const { harness, host, scrollEl } = mountHarness();
+    const { harness, host, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
     const index = ROW_COUNT - 1;
@@ -2621,7 +2626,7 @@ describe('handle reads across a data change the virtualizer has not rendered', (
 
 describe('controller-backed virtualizer contracts', () => {
   it('classifies a row resize against liveScrollTopForMutation when native scroll outruns cached knownTop', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     let staleKnownTop = 0;
     let liveScrollTop: number | null = null;
     const controller = createUseStickToBottomController();
@@ -2662,7 +2667,7 @@ describe('controller-backed virtualizer contracts', () => {
   });
 
   it('preserves a queued head-splice compensation across follow writes, while place writes drop it', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       initialRows: makeRows(20),
       estimate: { at: () => ROW_PX },
@@ -2703,13 +2708,11 @@ describe('controller-backed virtualizer contracts', () => {
     expect(compensations).toEqual([]);
   });
 
-  it('cancels an in-flight scrollToIndex convergence immediately when readerInputRevision bumps without scroll movement', async () => {
-    let inputRev = 0;
+  it('cancels an in-flight scrollToIndex on PageUp before the browser moves', async () => {
     const writes: number[] = [];
     const { harness, scrollEl } = mountHarness({
       initialRows: makeRows(60),
       estimate: { at: () => ROW_PX },
-      readerInputRevision: () => inputRev,
       applyScrollTarget: (top) => {
         writes.push(top);
         scrollEl.scrollTop = top;
@@ -2724,9 +2727,7 @@ describe('controller-backed virtualizer contracts', () => {
     const writesBeforeInput = writes.length;
     expect(writesBeforeInput).toBeGreaterThan(0);
 
-    // Reader emits an attributed input (e.g. wheel/key at an edge or before DOM moves):
-    // scrollTop has NOT changed at all, only readerInputRevision bumped.
-    inputRev += 1;
+    scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
 
     // A row above row 30 grows by 300px while the settle window is still open.
     // Without the readerInputRevision guard, index-scroll convergence would re-write scrollTop

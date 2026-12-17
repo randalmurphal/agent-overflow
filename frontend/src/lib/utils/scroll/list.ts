@@ -1,18 +1,22 @@
 import { resolveScrollDestination } from './layout';
+import { watchReaderScrollInput } from './readerInput';
 import { shiftWithContent } from './ledger';
 import type { ScrollDestination } from './types';
-import type { StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
+import type { StandaloneListConnection, StandaloneVirtualizerScrollHost } from '../virtual/types';
 
 export type ListAnchor = 'offset' | 'row' | 'row-or-start';
 
-/** A list without bottom follow chooses what stays fixed as rows change. */
-export function standaloneScrollHost(
-  scroller: () => HTMLElement | undefined,
-  anchor: ListAnchor,
-  options: Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor' | 'readerInputRevision'> = {},
-) {
-  let list: VirtualizerConnection | undefined;
-  return {
+type Scroller = () => HTMLElement | undefined;
+type Options = Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'>;
+type RowHost = StandaloneVirtualizerScrollHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
+
+/** Only a list that holds rows can refine its anchor after layout. */
+export function standaloneScrollHost(scroller: Scroller, anchor: 'row', options?: Options): RowHost;
+export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options?: Options): StandaloneVirtualizerScrollHost | RowHost;
+export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options: Options = {}): StandaloneVirtualizerScrollHost | RowHost {
+  let revision = 0;
+  let list: StandaloneListConnection | undefined;
+  const host = {
     kind: 'standalone',
     connect(connection) {
       list = connection;
@@ -27,7 +31,10 @@ export function standaloneScrollHost(
       shiftWithContent(el, target - el.scrollTop);
       list?.noteScrollTopWritten(el.scrollTop, 'place');
     },
-    readerInputRevision: options.readerInputRevision,
+    readerInputRevision: () => revision,
+    watchReaderInput(el) {
+      return watchReaderScrollInput(el, () => el, () => { revision++; });
+    },
     trackReadingAnchor: anchor === 'offset' ? () => false : options.trackReadingAnchor,
     onCompensation: anchor === 'offset' ? undefined : (change, liveTop) => {
       if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return 'place';
@@ -36,4 +43,11 @@ export function standaloneScrollHost(
       return 'shift';
     },
   } satisfies StandaloneVirtualizerScrollHost;
+  if (anchor !== 'row') return host;
+  return {
+    ...host,
+    preserveScrollAnchor(delta: number) {
+      if (delta) list?.preserveScrollAnchor(delta);
+    },
+  };
 }

@@ -27,7 +27,7 @@
     type ContentGeometrySample,
     type ControlledVirtualizerScrollHost,
     type ScrollWriteListener,
-    type EngineCompensation,
+    type ScrollCorrection,
     type RowEstimate,
     type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
@@ -48,10 +48,9 @@
      * engine's range (chat's "Load newer messages" footer). */
     footerPx?: number;
     onscroll?: (offset: number) => void;
-    onCompensation?: (compensation: EngineCompensation) => void;
+    onCompensation?: (compensation: ScrollCorrection) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
-    readerInputRevision?: () => number;
     /** Wired through the handle's `subscribeContentGeometry` (the
      * production component no longer has a geometry prop); the fixture
      * keeps the prop shape so suites stay declarative. */
@@ -78,7 +77,6 @@
     onscroll,
     onCompensation,
     applyScrollTarget: applyScrollTargetProp,
-    readerInputRevision,
     onContentGeometry,
     trackReadingAnchor,
     onRowRender,
@@ -156,6 +154,8 @@
   const scrollHost = $derived<VirtualizerScrollHost>(
     controlledHost ?? {
       kind: 'standalone',
+      readerInputRevision: list.readerInputRevision,
+      watchReaderInput: list.watchReaderInput,
       applyScrollTarget(to: ScrollDestination) {
         if (!scrollEl) return;
         if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
@@ -170,7 +170,6 @@
         onCompensation?.(change);
         return 'shift';
       }),
-      readerInputRevision,
       trackReadingAnchor,
     },
   );

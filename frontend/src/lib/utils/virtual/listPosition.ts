@@ -45,8 +45,7 @@ export function createListPosition(source: ListPositionSource) {
     // A shrink can clamp the viewport as soon as the margin leaves.
     // Include any travel that reached the DOM before its scroll event.
     top = before;
-    write(capture(leadingShift(delta)));
-    source.invalidate();
+    shiftAfterCommit(delta);
   });
 
   function rowStart(): number {
@@ -149,7 +148,7 @@ export function createListPosition(source: ListPositionSource) {
   // A change in the leading space translates every row like a head splice.
   // The host must apply this distance even when it has just resumed follow.
   function leadingShift(delta: number): EngineCompensation {
-    return { kind: 'head-splice', delta, target: Math.max(0, top + delta) };
+    return { kind: 'head-splice', delta };
   }
 
   function capture(change: EngineCompensation): PendingShift {
@@ -161,7 +160,7 @@ export function createListPosition(source: ListPositionSource) {
 
   // Share the first pre-layout position and clamp mark across the flush.
   function queue(change: EngineCompensation): void {
-    if (pending) pending.change = mergeCompensations(pending.change, change, top);
+    if (pending) pending.change = mergeCompensations(pending.change, change);
     else pending = capture(change);
   }
 
@@ -199,6 +198,22 @@ export function createListPosition(source: ListPositionSource) {
     return shift !== null;
   }
 
+  // A more precise reference (for example a focused editor inside a row)
+  // supersedes index alignment. Keep the correction relative during motion.
+  function preserveScrollAnchor(delta: number, box: HTMLElement | undefined): void {
+    navigation.clear();
+    syncBeforeMutation(false);
+    shiftAfterCommit(layout.shift(box, top, delta));
+  }
+
+  // After the row flush, publish the new extent even if the same rows
+  // stay mounted. A held shift changes the window without a scroll echo.
+  function shiftAfterCommit(delta: number | null): void {
+    if (delta === null) engine.reconcileScrollOffset(engineOffset(top));
+    else write(capture(leadingShift(delta)));
+    source.invalidate();
+  }
+
   function write({ change, host, mark }: PendingShift): void {
     const el = source.scroller;
     const live = liveTop();
@@ -206,9 +221,7 @@ export function createListPosition(source: ListPositionSource) {
     if (el && Math.abs(live - top) > 0.01) {
       base = change.delta < 0 ? top + travelSinceLayout(el, top, live) : live;
     }
-    // Engine targets exclude the header and travel between queue and write.
-    const target = Math.max(0, base + change.delta);
-    const effective = change.target === target ? change : { ...change, target };
+    const effective = { ...change, target: Math.max(0, base + change.delta) };
     let landed: number | undefined;
     if (mark !== null) {
       const result = host.onCompensation(effective, mark);
@@ -238,7 +251,7 @@ export function createListPosition(source: ListPositionSource) {
     headerSize: rowStart,
     scroller: () => source.scroller,
     viewportTop: liveTop,
-    readerInputRevision: () => source.host.readerInputRevision?.(),
+    readerInputRevision: () => source.host.readerInputRevision(),
     applyScrollTarget(target) {
       source.host.applyScrollTarget(target);
       return top;
@@ -261,6 +274,6 @@ export function createListPosition(source: ListPositionSource) {
     get top() { return top; },
     rowStart, readingEdge, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
     syncBeforeMutation, revalidate, eventTop, observe, noteScrollTopWritten,
-    headerChanged, queueUpdate, update, commit, scrollToIndex,
+    headerChanged, queueUpdate, update, commit, preserveScrollAnchor, scrollToIndex,
   };
 }

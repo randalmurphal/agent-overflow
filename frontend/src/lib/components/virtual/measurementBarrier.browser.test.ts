@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import TimelineVirtualizerHarness from './TimelineVirtualizerHarness.svelte';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 
@@ -8,10 +9,11 @@ it('commits fresh geometry for retained rows and expanded mount windows before c
   const host = document.createElement('div');
   document.body.append(host);
   const errors = captureResizeObserverLoopErrors();
+  const controller = createUseStickToBottomController();
   const app = mount(TimelineVirtualizerHarness, {
     target: host,
     props: { initialRows: Array.from({ length: 60 }, (_, i) => ({ id: `row-${i}`, heightPx: 100, label: `Row ${i}` })),
-      viewportPx: 600, bufferSize: 400 },
+      viewportPx: 600, bufferSize: 400, controlledHost: controller.virtualizerHost },
   });
   try {
     await waitFor(() => Boolean(app.handle()), 'virtualizer handle');
@@ -30,6 +32,7 @@ it('commits fresh geometry for retained rows and expanded mount windows before c
     expect(errors.messages).toEqual([]);
   } finally {
     errors.stop();
+    controller.detach();
     await unmount(app);
     host.remove();
   }

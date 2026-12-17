@@ -1,11 +1,72 @@
 import { describe, expect, it } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
+import { makeItem } from '../../../test/helpers/chat';
+import { createThreadPane } from '../../stores/thread.svelte';
+import { mount, unmount } from 'svelte';
 import LazyContentBlock from './LazyContentBlock.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { MAX_INLINE_BYTES } from '../../utils/inlineThreshold';
-import { DEFAULT_PAYLOAD_CHUNK_BYTES, DEFAULT_PAYLOAD_PREVIEW_BYTES } from '../../stores/payloadExpansion.svelte';
+import { compactPayloadVersion, DEFAULT_PAYLOAD_CHUNK_BYTES, DEFAULT_PAYLOAD_PREVIEW_BYTES } from '../../stores/payloadExpansion.svelte';
 
 describe('<LazyContentBlock>', () => {
+
+  it('keeps expansion with the owning registry when a pane id is reused', async () => {
+    const first = createThreadPane({ paneId: 'same' });
+    const next = createThreadPane({ paneId: 'same' });
+    const props = { pane: first, threadId: 'thread-1', payloadId: 'p1', preview: 'x'.repeat(MAX_INLINE_BYTES + 1) };
+    setBindingMock('GetPayloadPreview', async () => ({
+      data: 'body', nextOffset: 4, totalSize: 4, isComplete: true,
+    }));
+    const { getByTestId, findByTestId, rerender } = render(LazyContentBlock, { props });
+    await fireEvent.click(getByTestId('lazy-content-toggle'));
+    expect((await findByTestId('lazy-content-preview')).textContent).toBe('body');
+    await rerender({ ...props, pane: next });
+    expect(getByTestId('lazy-content-toggle').getAttribute('aria-expanded')).toBe('false');
+    await rerender(props);
+    expect((await findByTestId('lazy-content-preview')).textContent).toBe('body');
+  });
+
+  it('refreshes an open payload in place while its mounted row outlives pruning', async () => {
+    const pane = createThreadPane();
+    const props = { pane, threadId: 'thread-1', payloadId: 'p1', preview: 'x'.repeat(MAX_INLINE_BYTES + 1) };
+    const item = makeItem({ threadId: props.threadId, payloadId: props.payloadId });
+    pane.upsertItem(item);
+    let data = 'original body';
+    setBindingMock('GetPayloadPreview', async () => ({
+      data, nextOffset: data.length, totalSize: data.length, isComplete: true,
+    }));
+    const { getByTestId, findByText, rerender, unmount } = render(LazyContentBlock, { props });
+    await fireEvent.click(getByTestId('lazy-content-toggle'));
+    await findByText(data);
+    pane.pruneRowUiState({ itemIds: new Set(), payloads: new Set(), groupKeys: new Set() });
+    data = 'updated body';
+    await rerender({ ...props, preview: 'new ' + props.preview });
+    expect(getByTestId('lazy-content-toggle').getAttribute('aria-expanded')).toBe('true');
+    await findByText(data);
+    expect(getBindingMock('GetPayloadPreview')).toHaveBeenCalledTimes(2);
+    expect(pane.hasUserExpansionWithin([item.id])).toBe(true);
+    unmount();
+    expect(pane.hasUserExpansionWithin([item.id])).toBe(false);
+  });
+
+  it('releases a row removed before its first mount flush', async () => {
+    const pane = createThreadPane();
+    const item = makeItem({ payloadId: 'p1' });
+    pane.upsertItem(item);
+    const preview = 'x'.repeat(MAX_INLINE_BYTES + 1);
+    setBindingMock('GetPayloadPreview', async () => ({
+      data: 'body', nextOffset: 4, totalSize: 4, isComplete: true,
+    }));
+    await pane.expansionStateForPayload('p1', item.threadId, { payloadVersion: compactPayloadVersion(preview) }).expand();
+    const app = mount(LazyContentBlock, {
+      target: document.createElement('div'),
+      props: { pane, threadId: item.threadId, payloadId: 'p1', preview },
+    });
+    await unmount(app);
+    expect(pane.hasUserExpansionWithin([item.id])).toBe(true);
+    pane.pruneRowUiState({ itemIds: new Set(), payloads: new Set(), groupKeys: new Set() });
+    expect(pane.hasUserExpansionWithin([item.id])).toBe(false);
+  });
 
   it('renders the preview verbatim and no toggle when preview is short', () => {
     const { getByTestId, queryByTestId } = render(LazyContentBlock, {

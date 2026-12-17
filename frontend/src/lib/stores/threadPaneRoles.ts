@@ -59,7 +59,6 @@ import type {
   UserInputRequest,
 } from '../types/events';
 import type { AttachmentPreviewCache } from './attachmentPreview.svelte';
-import type { PayloadExpansionHandle } from './payloadExpansion.svelte';
 import type { RevealBoundary } from '../utils/subagentGrouping';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import type { PaneErrorRow } from './threadPaneErrors.svelte';
@@ -77,8 +76,7 @@ import type {
   ScrollToItemWithdrawal,
 } from './threadPaneShared';
 import type {
-  PayloadExpansionLease,
-  RowExpansionStateOptions,
+  ThreadRowUiState,
   RowUiStateRetention,
 } from './threadRowUiState.svelte';
 import type { SettledTurn, TimelineTurnFacet } from './threadTurnProjection';
@@ -256,24 +254,8 @@ export interface ScrollHost {
  * `ExpandablePayloadBody`, the tool-row family, …).
  */
 export interface RowUiRegistry {
-  readonly expansionStateFor: (
-    item: Item,
-    options?: RowExpansionStateOptions,
-  ) => PayloadExpansionHandle;
-  readonly retainExpansionStateFor: (
-    item: Item,
-    options?: RowExpansionStateOptions,
-  ) => PayloadExpansionLease;
-  readonly expansionStateForPayload: (
-    payloadId: string,
-    threadId: string,
-    options?: unknown,
-  ) => PayloadExpansionHandle;
-  readonly retainExpansionStateForPayload: (
-    payloadId: string,
-    threadId: string,
-    options?: unknown,
-  ) => PayloadExpansionLease;
+  readonly retainExpansionStateFor: ThreadRowUiState['retainExpansionStateFor'];
+  readonly retainExpansionStateForPayload: ThreadRowUiState['retainExpansionStateForPayload'];
   readonly isSubagentGroupExpanded: (groupKey: string) => boolean;
   readonly toggleSubagentGroupExpanded: (groupKey: string) => boolean;
   readonly isUserMessageExpanded: (itemId: string, part?: string) => boolean;

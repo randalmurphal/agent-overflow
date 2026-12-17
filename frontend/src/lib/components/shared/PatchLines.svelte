@@ -5,8 +5,7 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
-  import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
+  import LongListVirtualizer from '../virtual/LongListVirtualizer.svelte';
   import PatchLinesBlock from './PatchLinesBlock.svelte';
   import type { ReviewFile } from '../../utils/patchParser';
   import type { RowEstimate } from '../../utils/virtual/types';
@@ -70,17 +69,9 @@
   function noteWidth(px: number): void {
     if (px > contentWidth) contentWidth = px;
   }
-  let listRef: LongListHandle | undefined = $state();
 
   // This box is the only writer of its scrollTop.
   const scrollHost = standaloneScrollHost(() => scrollEl, 'row');
-
-  // The engine tail-seeds until its first scroll input; this box opens at
-  // its top, so hand it the real offset once mounted.
-  $effect(() => {
-    const ref = listRef;
-    if (ref) untrack(() => ref.revalidate());
-  });
 </script>
 
 <div
@@ -91,7 +82,6 @@
 >
   <div style:min-width="{contentWidth}px">
   <LongListVirtualizer
-    bind:this={listRef}
     data={blocks}
     getKey={(block) => block.start}
     scrollRef={scrollEl}

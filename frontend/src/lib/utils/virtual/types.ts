@@ -6,18 +6,14 @@
 /** Inclusive mounted-row range. `[0, -1]` means "mount nothing". */
 export type ItemsRange = readonly [startIndex: number, endIndex: number];
 
-/**
- * A geometry change that moved content above the viewport top, reported by
- * the engine as an observation. The engine NEVER writes scrollTop — the
- * scroll controller's resolver decides what write `target` becomes
- * (verbatim, or redirected to the controller's own bottom target while
- * pinned at the bottom).
- */
+// Only the binding knows the current scroll position when a batch commits.
 export interface EngineCompensation {
   kind: 'remeasure-above' | 'head-splice';
-  /** px the content above the viewport grew (+) or shrank (−). */
   delta: number;
-  /** Absolute scrollTop that keeps the reading position stationary. */
+}
+
+export interface ScrollCorrection extends EngineCompensation {
+  /** Current scrollTop destination, including header and intervening travel. */
   target: number;
 }
 
@@ -111,7 +107,7 @@ export interface ControlledVirtualizerScrollHost {
   readonly applyScrollTarget: (to: ScrollDestination) => void;
   /** Use the first pre-layout sample for all changes in the same flush. */
   readonly captureShiftMark: (preTop: number) => ScrollShiftMark;
-  readonly onCompensation: (change: EngineCompensation, mark: ScrollShiftMark) => ScrollWriteOutcome;
+  readonly onCompensation: (change: ScrollCorrection, mark: ScrollShiftMark) => ScrollWriteOutcome;
   /** Authoritative bounded scroll position from the position ledger, so a
    * pre-commit scroll event never recenters the window to a stale offset. */
   readonly knownScrollTop: () => number | null;
@@ -125,16 +121,22 @@ export interface ControlledVirtualizerScrollHost {
   readonly followsBottom: () => boolean;
 }
 
+export interface StandaloneListConnection extends VirtualizerConnection {
+  /** Residual movement of a more specific reading point after row layout. */
+  preserveScrollAnchor(delta: number): void;
+}
+
 // Standalone documents use DOM offsets. Only the controller has a ledger,
 // with a pre-layout clamp mark and a separate live position.
 export interface StandaloneVirtualizerScrollHost {
   readonly kind: 'standalone';
   readonly applyScrollTarget: ControlledVirtualizerScrollHost['applyScrollTarget'];
-  readonly connect: ControlledVirtualizerScrollHost['connect'];
+  readonly connect: (list: StandaloneListConnection) => () => void;
   readonly trackReadingAnchor?: (offset?: number) => boolean;
-  readonly readerInputRevision?: () => number;
+  readonly readerInputRevision: ControlledVirtualizerScrollHost['readerInputRevision'];
+  readonly watchReaderInput: (scroller: HTMLElement) => () => void;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
-  readonly onCompensation?: (change: EngineCompensation, liveTop: number) => 'place' | 'shift';
+  readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => 'place' | 'shift';
 }
 
 export type VirtualizerScrollHost =

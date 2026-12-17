@@ -51,7 +51,7 @@
   import { cardURL, filtering, sectionKey, type CardFilter, type HeldBoard } from '../../stores/trackerBoardModel';
   import { markGroup } from '../../stores/statusMarkGroup';
   import {
-    backlogItems,
+    backlogList,
     backlogSections,
     gapItem,
     sectionName,
@@ -124,7 +124,9 @@
   const rowsShown = $derived(shownSections(sections, waiting, filter));
   // An active sprint starts folded.
   const isOpen = (sec: BacklogSection) => backlogSectionOpen(boardRef, sec.list, sec.kind !== 'active');
-  const items = $derived(backlogItems(sections, rowsShown, isOpen, (sec) => !filtered && !sectionErrors.has(sectionKey(sec.section))));
+  const view = $derived(backlogList(sections, rowsShown, isOpen, (sec) => !filtered && !sectionErrors.has(sectionKey(sec.section))));
+
+  const items = $derived(view.items);
 
   // A filter reads the rest of every section while it is on.
   $effect(() => {
@@ -158,8 +160,9 @@
 
   // The gap a carry opens and the place it closes, as item indices; -1
   // for none. Outside every list neither shows.
-  const own = $derived(carrying?.spot ? items.findIndex((it) => it.kind === 'row' && it.row.card.id === carrying!.row.card.id) : -1);
-  const gap = $derived(carrying?.spot && carrying.spot.slot !== null ? gapItem(items, sections, carrying.spot.list, carrying.spot.slot) : -1);
+  const carriedId = $derived(carrying?.row.card.id);
+  const own = $derived(carriedId === undefined ? -1 : items.findIndex((it) => it.kind === 'row' && it.row.card.id === carriedId));
+  const gap = $derived(carrying?.spot && carrying.spot.slot !== null ? gapItem(view, carrying.spot.list, carrying.spot.slot) : -1);
   function shiftOf(i: number): number {
     const c = carrying;
     if (!c?.spot) return 0;
@@ -195,19 +198,10 @@
     const last = ref.findItemIndex(ref.getScrollOffset() + viewport - 1);
     sections.forEach((sec, i) => {
       if (!sec.more || paging.has(sectionKey(sec.section))) return;
-      const end = items.findIndex((it) => it.section === i && (it.kind === 'unread' || it.kind === 'foot'));
-      if (end >= 0 && end - NEAR_END_ROWS <= last) loadMoreOfSection(boardKey, sec.section);
+      const { head, end } = view.ranges[i];
+      if (end > head && end - NEAR_END_ROWS <= last) untrack(() => loadMoreOfSection(boardKey, sec.section));
     });
   }
-  $effect(() => {
-    const ref = listRef;
-    const on = shown;
-    if (!ref) return;
-    untrack(() => {
-      if (on) ref.revalidate();
-      check();
-    });
-  });
   // The section whose header is scrolled past: the one the item at the
   // top is of, unless that item is its header. -1 for none.
   let pinned = $state(-1);
@@ -221,19 +215,15 @@
     check();
   }
   function toPinnedHead(): void {
-    const head = items.findIndex((it) => it.section === pinned && it.kind === 'head');
-    if (head >= 0) listRef?.scrollToIndex(head, { align: 'start' });
+    const range = view.ranges[pinned];
+    if (range) listRef?.scrollToIndex(range.head, { align: 'start' });
   }
   // A page that arrived may leave rows still to read under the viewport:
   // the next one is asked for once the list holds this one, which its
   // handle answers for as soon as the items change. A section whose read
   // failed is not read again from here (the board's store reads it on its
   // next event or Refresh).
-  $effect(() => {
-    void items;
-    void paging;
-    untrack(onScroll);
-  });
+  $effect(onScroll);
   $effect(() => {
     const ref = listRef;
     if (!ref) return;
@@ -297,7 +287,7 @@
         const offset = scroller.scrollTop + y - box.top;
         const i = Math.min(ref.findItemIndex(offset), items.length - 1);
         const below = ref.holds(i) && offset > ref.getItemOffset(i) + ref.getItemSize(i) / 2;
-        return spotAt(items, rowsShown, sections, i, below);
+        return spotAt(view, i, below);
       },
       edgeScroll(_x, y, dt) {
         scroller.scrollTop += mod.edgeSpeed(y, box.top, box.bottom) * dt;
@@ -410,6 +400,7 @@
     {/if}
     <LongListVirtualizer
       bind:this={listRef}
+      {shown}
       data={items}
       {getKey}
       scrollRef={scrollEl}

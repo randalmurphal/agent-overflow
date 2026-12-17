@@ -29,7 +29,7 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
 async function mountHarness(
   rows: LongListRow[],
   limits: HeldLimits | undefined = LIMITS,
-  opts: { anchor?: ListAnchor; readerInputRevision?: () => number } = {},
+  opts: { anchor?: ListAnchor } = {},
 ) {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -44,10 +44,6 @@ async function mountHarness(
   });
   mounted.push({ app: harness, host });
   const scrollEl = host.querySelector('[data-testid="long-scroll"]') as HTMLElement;
-  // The engine tail-seeds until its first scroll input; a top-anchored
-  // consumer feeds it the real offset (ReviewDiffBody's restore).
-  await settle(scrollEl);
-  harness.handle()!.revalidate();
   await settle(scrollEl);
   return { harness, scrollEl };
 }
@@ -84,6 +80,31 @@ function contentPosition(scrollEl: HTMLElement, rowPx: number): number {
 }
 
 describe('LongListVirtualizer', () => {
+  it('publishes the held extent and renders its rows before the wheel moves', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(200));
+    harness.place(2000);
+    await settle(scrollEl);
+    const heights: number[] = [];
+    const off = harness.handle()!.subscribeContentGeometry(({ height }) => heights.push(height));
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    harness.preserveScrollAnchor(5000);
+    await raf();
+    expect(scrollEl.scrollTop).toBe(2000);
+    expect(topRow(scrollEl).index).toBe(70);
+    expect(heights.at(-1)).toBe(15000);
+    off();
+  });
+
+  it.each([
+    ['exact', 100, 100],
+    ['estimated', 1000, 60],
+  ] as const)('opens %s rows at the start without a scroll event', async (_, count, estimate) => {
+    const { scrollEl } = await mountHarness(makeRows(count, 100, estimate));
+    expect(topRow(scrollEl)).toEqual({ id: 'r0', index: 0, into: 0 });
+    expect(scrollEl.querySelector('[data-row-id="r5"]')).not.toBeNull();
+    expect(scrollEl.scrollTop).toBe(0);
+  });
+
   it.each([
     ['row', 'r0', 'r1'],
     ['row-or-start', 'first0', 'r1'],
@@ -288,21 +309,24 @@ describe('LongListVirtualizer', () => {
     await raf();
   });
 
-  it('cancels a deferred off-range scrollToIndex when readerInputRevision changes before tick', async () => {
-    let inputRev = 0;
-    const { harness, scrollEl } = await mountHarness(makeRows(1000), LIMITS, {
-      readerInputRevision: () => inputRev,
-    });
+  it('cancels a deferred off-range scrollToIndex on a wheel before the list renders', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(1000));
     const before = topRow(scrollEl);
     expect(harness.handle()!.holds(900)).toBe(false);
 
-    // Issue a jump outside the held range (schedules the inner scrollToIndex after await tick()),
-    // then simulate a reader gesture landing before that tick resolves.
+    // Only input after the request can revoke it.
+    const wheel = () => scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+    wheel();
     harness.handle()!.scrollToIndex(900);
-    inputRev += 1;
+    wheel();
     await settle(scrollEl);
 
+    expect(harness.handle()!.holds(900)).toBe(false);
     expect(topRow(scrollEl)).toEqual(before);
     expect(scrollEl.scrollTop).toBe(0);
+
+    harness.handle()!.scrollToIndex(900);
+    await settle(scrollEl);
+    expect(topRow(scrollEl).index).toBe(900);
   });
 });
