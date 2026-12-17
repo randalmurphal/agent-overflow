@@ -742,7 +742,6 @@ export const ThreadToolExportChunk = dispatch('ThreadToolExportChunk');
 export const ThreadToolQuery = dispatch('ThreadToolQuery');
 export const ThreadOwnerChanges = dispatch('ThreadOwnerChanges');
 export const ThreadOwnerRecovery = dispatch('ThreadOwnerRecovery');
-export const ThreadToolWatch = dispatch('ThreadToolWatch');
 export const ThreadToolRequestStatus = dispatch('ThreadToolRequestStatus');
 export const ThreadToolResolve = dispatch('ThreadToolResolve');
 export const AgentRosterSeeds = dispatch('AgentRosterSeeds');

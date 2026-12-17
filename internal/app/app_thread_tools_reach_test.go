@@ -568,12 +568,9 @@ type peerFaults struct {
 	// answered, when set, sees each ThreadToolCall this computer answered
 	// before its reply leaves, and can hold the reply there.
 	answered atomic.Pointer[func(ThreadPeerCall)]
-	// watchEnded, when set, is told each time a forwarded thread_status
-	// wait returns here, whichever peer method carried it.
-	watchEnded chan struct{}
-	// beforeWatch, when set, runs as each forwarded thread_status wait
-	// arrives over ThreadToolWatch, before it is served.
-	beforeWatch func()
+	// beforeStatus, when set, runs as each forwarded thread_status read
+	// arrives over ThreadToolQuery, before it is served.
+	beforeStatus func()
 	// exportChunk, when set, sees each export chunk this destination serves
 	// and may change it before it goes back (app_thread_tools_export_test.go).
 	exportChunk func(ctx context.Context, offset int64, chunk *RemoteArtifactChunk)
@@ -602,7 +599,9 @@ func newPeerGate() *peerGate {
 }
 
 func (p *peerFaults) ThreadToolQuery(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
-	defer p.endWatch(call)
+	if p.beforeStatus != nil && call.Tool == "thread_status" {
+		p.beforeStatus()
+	}
 	if gate := p.queryGate.Load(); gate != nil {
 		gate.once.Do(func() { close(gate.held) })
 		select {
@@ -612,20 +611,6 @@ func (p *peerFaults) ThreadToolQuery(ctx context.Context, call ThreadPeerCall) (
 		}
 	}
 	return p.App.ThreadToolQuery(ctx, call)
-}
-
-func (p *peerFaults) ThreadToolWatch(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
-	if p.beforeWatch != nil {
-		p.beforeWatch()
-	}
-	defer p.endWatch(call)
-	return p.App.ThreadToolWatch(ctx, call)
-}
-
-func (p *peerFaults) endWatch(call ThreadPeerCall) {
-	if p.watchEnded != nil && call.Tool == "thread_status" {
-		p.watchEnded <- struct{}{}
-	}
 }
 
 func (p *peerFaults) ThreadToolCall(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
@@ -1308,17 +1293,16 @@ func TestARecoveredRemoteForkRecordsItsInstructions(t *testing.T) {
 	}
 }
 
-// TestThreadToolsStatusWatchesAThreadOnAnotherComputer proves a thread is
+// TestThreadToolsStatusReadsAThreadOnAnotherComputer proves a thread is
 // addressed by its id wherever it lives: thread_status with thread_ids
-// answers for a thread this computer never held, and its wait ends when
-// that thread is at rest there.
-func TestThreadToolsStatusWatchesAThreadOnAnotherComputer(t *testing.T) {
+// answers for a thread this computer never held, as it stands there.
+func TestThreadToolsStatusReadsAThreadOnAnotherComputer(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
 	pair := newReachPair(t)
 	remote := reachThread(t, pair.dest, uuid.NewString(), "Watched from here")
 
-	result := pair.call(t, "thread_status", `{"thread_ids":["`+remote.ID+`"],"wait_seconds":10}`)
+	result := pair.call(t, "thread_status", `{"thread_ids":["`+remote.ID+`"]}`)
 	threads, _ := result["threads"].([]any)
 	if len(threads) != 1 {
 		t.Fatalf("thread_status reported %d threads, want the one it was asked about: %+v", len(threads), result)
@@ -1335,13 +1319,6 @@ func TestThreadToolsStatusWatchesAThreadOnAnotherComputer(t *testing.T) {
 	}
 	if resting, _ := row["resting"].(bool); !resting {
 		t.Fatalf("a thread doing nothing on the destination is reported %+v", row)
-	}
-	// A thread already at rest ends the wait rather than running it out.
-	if woke, _ := result["woke_on"].(string); woke != remote.ID {
-		t.Fatalf("the wait ended on %q, want the thread that is resting", woke)
-	}
-	if timedOut, _ := result["timed_out"].(bool); timedOut {
-		t.Fatal("the wait timed out on a thread that is already resting")
 	}
 }
 

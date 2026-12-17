@@ -8,8 +8,9 @@
 // computer named on its wake with its role line exactly as a local one is;
 // an ask that forks and answers
 // there with only the answer crossing, and a write inside that fork refused
-// there; thread_status and a thread-id prefix resolved across computers; a thread moved between the two resolving to
-// its new owner; a 38k-item thread over there windowed, paged and exported
+// there; thread_status reading a request running there, whose answer then
+// arrives as a message; a thread-id prefix resolved across computers; a
+// thread moved between the two resolving to its new owner; a 38k-item thread over there windowed, paged and exported
 // to a path here; a multi-megabyte tool output over there read by query,
 // range and negative offset; the origin chip naming the other computer on
 // both ends; a destination whose own switch is off still serving a
@@ -78,7 +79,6 @@ import {
   bigThreadFixture,
   expectEffortsPerModel,
   expectOutputTaken,
-  parkedOn,
   plainScenario,
   postTurn,
   releaseAfterBackgrounded,
@@ -841,16 +841,11 @@ test('a write inside the ask fork on the other computer is refused there and onl
   await advanceGate(remote, targetMock.mockId, 'remote-target-busy');
 });
 
-test('thread_status watches a request running on the other computer, and a prefix resolves across computers', async () => {
+test('thread_status reads a request running on the other computer, its answer arrives as a message, and a prefix resolves across computers', async () => {
   test.setTimeout(180_000);
   const caller = await seed(home, 'remote-status-caller', ['Remote status caller']);
   const there = await seed(remote, 'remote-status-target', ['Long remote job'], true);
   const target = there.threadIds[0];
-  // The probe holds for good: it shows when the status wait below has parked.
-  const probe = await seed(home, 'remote-status-probe', ['Status probe']);
-  await setScenario(home, probe.path, threadToolsScenario({
-    name: 'remote-status-probe-script', provider: 'claude', turns: [{ steps: [{ gate: 'remote-status-probe' }], text: 'Never answered.' }], afterTurns: 'silent',
-  }));
 
   await setScenario(
     remote,
@@ -884,8 +879,6 @@ test('thread_status watches a request running on the other computer, and a prefi
       turns: [
         {
           steps: [
-            { call: { tool: 'thread_send', args: { thread_id: probe.threadIds[0], message: 'Hold on.', wait_seconds: 0 } } },
-            { capture: { var: 'PROBE', from: '${MCP_RESULT}', pattern: RESULT_TOKEN_PATTERN } },
             {
               call: {
                 tool: 'thread_send',
@@ -905,15 +898,8 @@ test('thread_status watches a request running on the other computer, and a prefi
           text: 'It is running over there.',
         },
         {
-          steps: [
-            {
-              call: {
-                tool: 'thread_status',
-                args: { tokens: ['${TOKEN}', '${PROBE}'], wait_seconds: 60 },
-                timeoutMs: 120_000,
-              },
-            },
-          ],
+          // Started by the answer's wake.
+          steps: [{ call: { tool: 'thread_status', args: { tokens: ['${TOKEN}'] }, timeoutMs: 60_000 } }],
           text: 'It finished.',
         },
         {
@@ -935,9 +921,9 @@ test('thread_status watches a request running on the other computer, and a prefi
   );
 
   await home.send(caller.threadIds[0], 'give the GPU computer the long job');
-  const probeSend = await awaitToolAnswer<{ token: string }>(home, { tool: 'thread_send', cwd: caller.path, timeoutMs: 60_000 });
-  expect(probeSend.isError, probeSend.text).toBe(false);
-  const probeToken = probeSend.value!.token;
+  const send = await awaitToolAnswer<{ token: string; notify: boolean }>(home, { tool: 'thread_send', cwd: caller.path, timeoutMs: 120_000 });
+  expect(send.isError, send.text).toBe(false);
+  expect(send.value!.notify).toBe(true);
 
   interface StatusAnswer {
     requests?: Array<{
@@ -950,8 +936,6 @@ test('thread_status watches a request running on the other computer, and a prefi
       answer_kind?: string;
       answer?: string;
     }>;
-    woke_on?: string;
-    timed_out?: boolean;
   }
   const running = await awaitToolAnswer<StatusAnswer>(home, {
     tool: 'thread_status',
@@ -964,26 +948,28 @@ test('thread_status watches a request running on the other computer, and a prefi
   expect(row.computer).toBe('GPU computer');
   expect(['accepted', 'running']).toContain(row.state);
 
-  // Let the remote turn finish once the status wait on this computer has
-  // parked: it ends on the settlement the poller brings back, and no wake is
-  // owed. A thread that is still working refuses a send, so each send waits
-  // for the caller's previous turn.
+  // Let the remote turn finish once the caller's turn has ended: the
+  // poller brings the reply back, and the reply reaches the caller as a
+  // message that starts its next turn, which reads the settled request.
   const gate = await awaitGate(remote, 'hold-remote-status', there.path);
   await awaitTurnCompleted(home, caller.threadIds[0]);
-  await expect.poll(() => parkedOn(home, probeToken), { message: 'nothing waits on the probe yet' }).toBe(false);
-  await home.send(caller.threadIds[0], 'watch it until it finishes');
-  await expect.poll(() => parkedOn(home, probeToken), { timeout: 60_000, message: 'the status wait parks' }).toBe(true);
   await advanceGate(remote, gate.mockId, 'hold-remote-status');
+  const wake = await home.waitForEvent<HarnessMockEventData>(
+    'harness:mock',
+    (ev) => ev.report.kind === 'user_input' && ev.cwd === caller.path && (ev.report.input ?? '').includes('The remote job is done.'),
+    150_000,
+  );
+  expect(wake.report.input).toContain(send.value!.token);
 
   const settled = await awaitToolAnswer<StatusAnswer>(home, {
     tool: 'thread_status',
-    timeoutMs: 150_000,
+    timeoutMs: 60_000,
   });
   expect(settled.isError, settled.text).toBe(false);
   const done = settled.value!.requests![0];
+  expect(done.token).toBe(send.value!.token);
   expect(done.state).toBe('replied');
   expect(done.answer).toContain('The remote job is done.');
-  expect(settled.value!.woke_on).toBe(done.token);
 
   // A bare prefix resolves across every paired computer.
   interface ShowAnswer {

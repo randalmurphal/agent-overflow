@@ -50,11 +50,11 @@ All folded into the spec on 2026-09-19; kept here as the record of why.
    run identically for local and remote targets. Names:
    `thread_requests` (what this computer's threads asked for) and
    `thread_request_receipts` (what this computer's threads were asked).
-6. **Wake dismissal.** A settlement collected inline by a parked wait or
-   `thread_status` marks the request delivered before any wake is
-   queued, so no wake is created. A wake that already sits in the
-   thread's durable message queue is not retracted; the `thread_status`
-   reply says the same answer is also arriving as a message. Reaching
+6. **Wake dismissal.** A settlement collected inline by a spawn's,
+   send's or ask's parked wait marks the request delivered before any
+   wake is queued, so no wake is created. `thread_status` only reads: it
+   marks nothing delivered, and its reply says when a message carrying
+   the same answer is already queued. Reaching
    into the queue to delete a row would need a new store path with its
    own draft-merge hazards for a case the agent has already handled.
 7. **Boot settles every open receipt as `interrupted`**, not only
@@ -359,7 +359,7 @@ computer's threads made):
 | `state` | `unconfirmed`, `accepted`, `running`, `replied`, `finished`, `errored`, `cancelled`, `interrupted`, `expired`, `refused`. |
 | `answer`, `answer_kind` | The whole settled text, uncapped (`payloads`-style BLOB, never truncated), and whether it was an explicit `reply`, the `final` assistant text, an `error`, or a reminder `note`. Wakes carry a 24 KB preview; `thread_status` pages the whole. |
 | `late_reply`, `late_reply_at` | A `thread_reply` that arrived after `finished`. Delivered as a second wake. |
-| `revision` | Increments on every settlement and late reply; `thread_status` waits with `after_revision`. |
+| `revision` | Increments on every settlement and late reply; `thread_status` reports it. |
 | `settled_at`, `delivered_at`, `delivered_how`, `late_delivered_at`, `late_delivered_how` | When settlement was stored here; when and how each wake was handed over: `inline` or `queued`. `draft` is a queued wake an earlier version restored into the composer; nothing writes it now. |
 | `expires_at` | From the destination: when the uncollected answer is dropped there. |
 | `next_check`, `attempts`, `issue` | Poller schedule and last error text for remote targets. |
@@ -780,19 +780,14 @@ origin link, then the text capped at a 24 KB preview with a pointer to
 
 ### `thread_status` and `thread_cancel`
 
-`thread_status(tokens | thread_ids, wait_seconds, after_revision,
-cursor, to_file)` reads the source rows or the threads' live state,
-refuses duplicates and the caller's own thread, and waits if asked on
-all of them at once. Waiters are independent: each call registers its
-own waiter per token or thread (a list per key, as `remoteWaits`
-models), so two concurrent calls sharing a token both return. The wait
-ends on the first settlement past `after_revision`, the first listed
-thread resting, or the first `blocked` target; blocked and rest are
-checked at entry and on every live-state change of a local target, and
-on every poll of a remote one. An answer present with `delivered_at`
-null is marked delivered inline after the response is written
-(amendment 6). The whole answer is returned; past `max_bytes` it pages
-by `cursor` or goes to a file. Without tokens or thread ids it lists
+`thread_status(tokens | thread_ids, notify, cursor, to_file)` reads the
+source rows or the threads' live state as they stand and refuses
+duplicates and the caller's own thread. It never waits and marks
+nothing delivered (amendment 6). `notify: true` with one open token
+sets the row's `notify` under the token's settle lock
+(`armRequestNotify`), so a settlement either lands first and is shown,
+or finds the wake armed. The whole answer is returned; past `max_bytes`
+it pages by `cursor` or goes to a file. Without tokens or thread ids it lists
 the caller's rows, open first then newest first, paged by `cursor`.
 
 ### `thread_update` and `thread_group`
@@ -823,8 +818,7 @@ bindings' own `threads:operate` floor is rechecked per call.
 `remind` with `due_at` and the note as the pending answer, state
 `accepted`, `notify = 1`. The poller's sweep (already ticking) collects
 rows whose `due_at` has passed: `collect` settles them `finished` with
-the note and queues the wake, or hands it to a parked `thread_status`
-wait. Restart-safe because it is only a row. `thread_cancel` on the
+the note and queues the wake. Restart-safe because it is only a row. `thread_cancel` on the
 token deletes it. A reminder for a thread that is deleted goes with the
 thread's other requests.
 
@@ -911,9 +905,8 @@ In `app_thread_tools_peer.go`, all `//ao:route selected`:
 
 - `ThreadToolResolve(ctx, prefix string)` `//ao:scope threads:read`
 - `ThreadToolQuery(ctx, call ThreadPeerCall)` `//ao:scope threads:read`
-  (`thread_search`, `thread_show`, `thread_item`, `thread_options`)
-- `ThreadToolWatch(ctx, call ThreadPeerCall)` `//ao:scope threads:read`
-  `//ao:callerbound` (a `thread_status` wait on `thread_ids`)
+  (`thread_search`, `thread_show`, `thread_item`, `thread_options`,
+  `thread_status` on `thread_ids`)
 - `ThreadToolCall(ctx, call ThreadPeerCall)` `//ao:scope terminal:operate`
   (`spawn` including `from_thread`, `send`, `ask`, `cancel`,
   `thread_update`, `thread_group`)
@@ -983,9 +976,9 @@ transfer, which expire with receipts.
   ("computer forgotten") locally, drops their wakes, and proceeds. No
   remote call is made, and the wording says the other computer was not
   told.
-- Caller archived: open requests get `notify = 0`; a later wait or
-  `thread_status` on them re-arms it, and delivery for a re-armed
-  request unarchives the caller (the two spec rules, reconciled).
+- Caller archived: open requests get `notify = 0`; a later
+  `thread_status` with `notify: true` on one still open re-arms it, and
+  delivery for a re-armed request unarchives the caller (the two spec rules, reconciled).
 - Boot (`initSubsystems`): every receipt in `accepted` or `running`
   becomes `interrupted`; every `scratch_threads` row is deleted with its
   thread; the poller resumes; the search build resumes.
@@ -1084,7 +1077,6 @@ Requests and waits:
   through its own polling.
 - Late `thread_reply` after the source collected `finished`: a new
   revision; the poller collects it and the second wake lands.
-- Two `thread_status` calls waiting on the same token: both return.
 - A thread sending to itself: refused at admission.
 - Wake still queued at a restart, left by a session that ended or could
   not start, or dropped unrun by the provider: it goes back to its
@@ -1097,8 +1089,6 @@ Requests and waits:
 - Target blocked on an approval: the wait returns `blocked` at once;
   the request stays open; when the user answers and the turn later
   rests, it settles as usual and the wake lands if `notify` is set.
-- Multi-token wait where one token is already settled at entry:
-  returns immediately with every state.
 - `thread_status` with a token from another caller thread: refused
   `thread_request_not_yours`.
 - `from_thread` on a thread mid-turn: the tail fork settles as

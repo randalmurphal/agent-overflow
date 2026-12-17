@@ -521,9 +521,7 @@ function searchWhat(input: Input, names: AoToolNames): string {
 
 /** What a thread_status call asked about. */
 function statusWhat(input: Input, names: AoToolNames): string {
-  const asked = threadListRef(input, names) || 'all requests';
-  const wait = num(input, 'wait_seconds');
-  return wait ? `${asked} · wait ${wakeInterval(wait)}` : asked;
+  return threadListRef(input, names) || 'all requests';
 }
 
 /** Tool order mirrors `internal/threadtools/schemas.go#ToolNames`. */
@@ -985,7 +983,6 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   thread_search: new Set(['query', 'state', 'group', 'provider', 'spawned_by_me', 'archived']),
   thread_show: new Set(['window', 'turns', 'item_id', 'since']),
   thread_item: new Set(['item_id', 'query', 'lines', 'offset']),
-  thread_status: new Set(['wait_seconds']),
   thread_loop: new Set(['label', 'every_seconds', 'stop']),
   thread_watch: new Set(['label', 'every_seconds', 'long_running', 'stop']),
   // A loop's header shows its label and cadence instead

@@ -337,7 +337,7 @@ func TestProviderMaxWaitSecondsCapInSchemasInstructionsAndCalls(t *testing.T) {
 	shape := soloShape()
 	shape.MaxWaitSeconds = 150
 	byName := toolsByName(t, shape)
-	for _, name := range []string{"thread_spawn", "thread_send", "thread_ask", "thread_status"} {
+	for _, name := range []string{"thread_spawn", "thread_send", "thread_ask"} {
 		prop := schemaProperties(t, byName[name])["wait_seconds"].(map[string]any)
 		if got := prop["maximum"]; got != 150 {
 			t.Errorf("%s wait_seconds maximum = %v, want 150", name, got)
@@ -363,13 +363,32 @@ func TestProviderMaxWaitSecondsCapInSchemasInstructionsAndCalls(t *testing.T) {
 	if _, err := server.Call(context.Background(), caller, "thread_send", json.RawMessage(`{"thread_id":"t-other","message":"hi","wait_seconds":151}`)); err == nil {
 		t.Fatal("thread_send accepted wait_seconds above caller MaxWaitSeconds")
 	}
-	if _, err := server.Call(context.Background(), caller, "thread_status", json.RawMessage(`{"tokens":["tok-1"],"wait_seconds":151}`)); err == nil {
-		t.Fatal("thread_status accepted wait_seconds above caller MaxWaitSeconds")
-	}
 	if _, err := server.Call(context.Background(), caller, "thread_ask", json.RawMessage(`{"thread_id":"t-other","question":"q?"}`)); err != nil {
 		t.Fatalf("thread_ask default wait failed under 150s cap: %v", err)
 	}
 	if len(app.asks) != 1 || app.asks[0].WaitSeconds != 150 {
 		t.Fatalf("thread_ask defaulted to %+v, want WaitSeconds=150", app.asks)
+	}
+}
+
+// TestStatusSchemaReadsAndNeverWaits: thread_status offers notify and no
+// wait in either shape, and its description says what it reads.
+func TestStatusSchemaReadsAndNeverWaits(t *testing.T) {
+	const description = "Read your requests by tokens or live threads by thread_ids (up to 8). Omit both to list requests, loops and watches. With one open request, notify true enables outcome delivery."
+	for _, shape := range []Shape{soloShape(), pairedShape()} {
+		status := toolsByName(t, shape)["thread_status"]
+		properties := schemaProperties(t, status)
+		for _, gone := range []string{"wait_seconds", "after_revision"} {
+			if _, present := properties[gone]; present {
+				t.Errorf("paired=%v: thread_status still offers %s", shape.Paired(), gone)
+			}
+		}
+		notify, _ := properties["notify"].(map[string]any)
+		if notify["type"] != "boolean" || notify["default"] != false {
+			t.Errorf("paired=%v: notify = %v, want a boolean defaulting to false", shape.Paired(), notify)
+		}
+		if got, _ := status["description"].(string); got != description {
+			t.Errorf("paired=%v: description = %q, want %q", shape.Paired(), got, description)
+		}
 	}
 }

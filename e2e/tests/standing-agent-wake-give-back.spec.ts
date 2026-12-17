@@ -63,7 +63,7 @@ function workspaceAway(cwd: string) {
 // A thread request's answer and a remote job's completion still queued when
 // the app quits are not the person's words: the next boot gives them back to
 // their owners instead of the composer. The request is owed and disarmed, and
-// thread_status returns the answer; the watch is pending again, and the
+// thread_status returns the answer without delivering it; the watch is pending again, and the
 // watcher queues the completion again for the next start, which delivers it
 // once. Both are held in the durable queue behind a start that failed, which
 // leaves them there for the crash on both providers.
@@ -315,6 +315,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
         await awaitTurnCompleted(harness!, caller);
       }, 'the completion was delivered again');
       expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
+      // Reading the answer delivers nothing: it stays owed and disarmed.
+      expect(owners().request).toEqual({ delivered: 0, how: '', notify: 0 });
 
       await harness.open(page);
       await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();
@@ -435,6 +437,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
         await awaitTurnCompleted(app, g.caller);
       }, 'the completion was delivered again');
       expect(countInputs(app, g.callerPath, ANSWER)).toBe(0);
+      // Reading the answer delivers nothing: it stays owed and disarmed.
+      expect(g.state().request).toEqual({ delivered: 0, how: '', notify: 0 });
 
       await app.open(page);
       await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();

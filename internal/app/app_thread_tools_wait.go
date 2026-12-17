@@ -24,11 +24,9 @@ import (
 // reply that returns the answer IS the delivery) and ended by the interrupt
 // of the turn that made them.
 //
-// A registration carries several KEYS, because `thread_status` waits on a
-// list of tokens or threads and returns on the first of them, and a channel
-// rather than only a cancel func, because the wait has to know WHICH key
-// woke it in order to report `woke_on`. A remote command's wait uses one key
-// and reads neither, which costs it nothing.
+// A registration carries a set of keys and a wake channel. A spawn, send
+// or ask parks on its one token and re-checks the request on each wake; a
+// remote command's wait uses one key and reads neither.
 
 // threadRequestState is the in-process half of the request ledger.
 type threadRequestState struct {
@@ -149,8 +147,8 @@ type threadRequestWait struct {
 	// thread request. The two are ended by different operations, so the
 	// registry keeps them apart.
 	remote bool
-	// keys are the tokens (and `thread:<id>` watches, and one remote job)
-	// this call is parked on. Any of them ends it.
+	// keys are the tokens (or one remote job) this call is parked on. Any
+	// of them ends it.
 	keys   map[string]struct{}
 	cancel context.CancelCauseFunc
 	// woke carries the key that ended the wait. Buffered so a broadcaster
@@ -530,55 +528,20 @@ func (a *App) runningReceiptTokens(threadID string) ([]string, bool) {
 	return out, true
 }
 
-// waitRequestOutcome is what one parked wait ended with.
-type waitRequestOutcome struct {
-	// WokeOn names the key that ended the wait, empty on a timeout or an
-	// interrupt.
-	WokeOn string
-	// TimedOut is true when the clock ended it. An interrupt is neither
-	// woken nor timed out: the caller's turn is going away and the reply
-	// says the work continues.
-	TimedOut bool
-}
-
-// waitRequest parks until one of the keys settles, the caller's turn is
-// interrupted, or the time runs out.
+// parkRequest parks a spawn, send or ask until its request settles, its
+// target becomes blocked on a person, the caller's turn is interrupted, or
+// the time runs out. The call registered before it dispatched the message
+// (holdNewRequest) and runs this under that registration.
 //
 // It does NOT decide what a settlement is: the caller passes `check`, which
-// runs once at entry and again on every wake, and returns the key it is
-// willing to end on. That is what lets `thread_status` end on a settlement
-// past a revision, on a thread coming to rest, and on a target that became
-// blocked on a person, without this function knowing any of the three.
-//
-// thread_status parks here. A call that starts a request registers before it
-// dispatches the message (holdNewRequest) and parks with parkRequest.
-//
-// The call is registered before its first check, so one that finds the
-// answer already there is held as well as one that parks, and it stays
-// registered until the caller runs the returned release after its reply is
-// written (releaseAfterResponse). The caller runs it on every path,
-// including an error.
-func (a *App) waitRequest(
-	ctx context.Context, threadID string, keys []string, seconds int,
-	check func() (string, bool, error),
-) (waitRequestOutcome, func(), error) {
-	waitCtx, wake, release := a.beginRequestWait(ctx, threadID, keys)
-	outcome, err := parkRequest(waitCtx, wake, seconds, check)
-	return outcome, release, err
-}
-
-// parkRequest is waitRequest's loop, run under a registration the caller
-// holds.
-func parkRequest(
-	waitCtx context.Context, wake <-chan string, seconds int,
-	check func() (string, bool, error),
-) (waitRequestOutcome, error) {
-	woke, done, err := check()
-	if err != nil || done {
-		return waitRequestOutcome{WokeOn: woke}, err
-	}
-	if seconds <= 0 {
-		return waitRequestOutcome{TimedOut: true}, nil
+// runs once at entry and again on every wake and reports whether the wait
+// is over. An interrupt of the caller's turn and a cancelled tool call are
+// the same answer: stop waiting, report the work as still running. The
+// request itself is untouched.
+func parkRequest(waitCtx context.Context, wake <-chan string, seconds int, check func() (bool, error)) error {
+	done, err := check()
+	if err != nil || done || seconds <= 0 {
+		return err
 	}
 
 	timer := time.NewTimer(time.Duration(seconds) * time.Second)
@@ -594,18 +557,11 @@ func parkRequest(
 	for {
 		select {
 		case <-waitCtx.Done():
-			// An interrupt of the caller's turn and a cancelled tool call
-			// are the same answer: stop waiting, report the work as still
-			// running. The request itself is untouched.
-			if woke, done, err := check(); err != nil || done {
-				return waitRequestOutcome{WokeOn: woke}, err
-			}
-			return waitRequestOutcome{}, nil
+			_, err := check()
+			return err
 		case <-timer.C:
-			if woke, done, err := check(); err != nil || done {
-				return waitRequestOutcome{WokeOn: woke}, err
-			}
-			return waitRequestOutcome{TimedOut: true}, nil
+			_, err := check()
+			return err
 		case <-wake:
 		case <-watch.C:
 			if period < threadRequestWatchCap {
@@ -613,8 +569,8 @@ func parkRequest(
 			}
 			watch.Reset(period)
 		}
-		if woke, done, err := check(); err != nil || done {
-			return waitRequestOutcome{WokeOn: woke}, err
+		if done, err := check(); err != nil || done {
+			return err
 		}
 	}
 }

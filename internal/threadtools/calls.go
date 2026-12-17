@@ -117,19 +117,18 @@ const (
 	DecisionDeny  = "deny"
 )
 
-// StatusCall re-attaches to requests or watches threads.
+// StatusCall reads requests or threads as they stand. It never waits.
 type StatusCall struct {
 	Tokens []string `json:"tokens,omitempty"`
 	// ThreadIDs are threads on THIS computer. A reference that resolved to
-	// another computer is watched by forwarding the call there, not by
-	// naming it here.
-	ThreadIDs   []string `json:"thread_ids,omitempty"`
-	WaitSeconds int      `json:"wait_seconds"`
-	// AfterRevision makes a wait skip what the caller has already seen.
-	AfterRevision int64 `json:"after_revision,omitempty"`
-	// ToFile writes the answer of the one token to a file when the call
-	// ends on a settlement newer than AfterRevision; otherwise the call
-	// reports as it would without it.
+	// another computer is read by forwarding the call there, not by naming
+	// it here.
+	ThreadIDs []string `json:"thread_ids,omitempty"`
+	// Notify arms delivery of the one token's outcome as a message when the
+	// request is still open. It never replays a settled answer.
+	Notify bool `json:"notify,omitempty"`
+	// ToFile writes the answer of the one token to a file once the request
+	// has settled; otherwise the call reports as it would without it.
 	ToFile bool `json:"to_file,omitempty"`
 }
 
@@ -283,12 +282,9 @@ type ReplyAck struct {
 type StatusReport struct {
 	Requests []RequestState `json:"requests,omitempty"`
 	Threads  []ThreadState  `json:"threads,omitempty"`
-	// WokeOn names the token or thread id that ended a wait, empty when
-	// the wait ran out.
-	WokeOn string `json:"woke_on,omitempty"`
-	// TimedOut is true when the wait ended on its own clock.
-	TimedOut bool `json:"timed_out,omitempty"`
-	// File is set, and nothing else, when a ToFile call wrote the answer.
+	// File is set when a ToFile call wrote the answer, with that request's
+	// one row in Requests, which is not rendered: it says whether a message
+	// carrying the answer is on its way.
 	File *ExportFile `json:"file,omitempty"`
 }
 
@@ -337,7 +333,7 @@ type RequestState struct {
 	LateReplyExpiredAt int64 `json:"late_reply_expired_at,omitempty"`
 }
 
-// ThreadState is one watched thread's live state.
+// ThreadState is one thread's live state as thread_status reads it.
 type ThreadState struct {
 	ThreadID   string `json:"thread_id"`
 	ComputerID string `json:"computer_id,omitempty"`

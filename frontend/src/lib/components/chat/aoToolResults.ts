@@ -19,6 +19,7 @@ import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatDurationMs, formatTimeOfDay, formatCalendarDate } from '../../utils/format';
 import { formatAmount, unitWord, type DashboardUnit } from '../../utils/dashboardAmount';
 import { formatAttachmentSize } from '../../types/attachment';
+import { isSettledRequestState } from '../../utils/requestStates';
 import {
   FACT_MAX,
   INSTRUCTIONS_FACT_MAX,
@@ -103,8 +104,6 @@ export const LIST_LINES = 8;
 const LINE_TEXT_MAX = 320;
 /** Characters a preview keeps even when shown in full; the copy button has the rest. */
 export const PREVIEW_MAX = 64 * 1024;
-
-const SETTLED_STATES = new Set(['replied', 'finished', 'errored', 'cancelled', 'interrupted', 'expired', 'refused']);
 
 function str(input: Input, key: string): string {
   const value = input[key];
@@ -293,7 +292,7 @@ function threadAckView(tool: string, reply: Input, input: Input, names: AoToolNa
   if (answer) view.preview = { label: `${str(reply, 'answer_kind') || 'answer'}`, text: answer };
   // The note says what to do while the work continues; once the call
   // carried the answer it no longer applies.
-  if (outcome !== 'settled' && !SETTLED_STATES.has(state)) view.note = str(reply, 'note');
+  if (outcome !== 'settled' && !isSettledRequestState(state)) view.note = str(reply, 'note');
   return view;
 }
 
@@ -372,12 +371,7 @@ function threadStatusView(reply: Input, names: AoToolNames): AoResultView {
     threads.length ? plural(threads.length, 'thread') : '',
     wakes.length ? plural(wakes.length, 'loop or watch', 'loops or watches') : '',
   ];
-  const woke = str(reply, 'woke_on');
-  view.outcome = join(
-    counts.filter(Boolean).join(', ') || 'nothing open',
-    reply.timed_out === true ? 'wait ran out' : woke ? 'woke on an answer' : '',
-    reply.more === true ? 'more' : '',
-  );
+  view.outcome = join(counts.filter(Boolean).join(', ') || 'nothing open', reply.more === true ? 'more' : '');
   view.note = str(reply, 'note');
   return view;
 }
@@ -1340,9 +1334,4 @@ export function aoResultView(
     default:
       return null;
   }
-}
-
-/** Whether a request state is one the request will not leave. */
-export function isSettledRequestState(state: string): boolean {
-  return SETTLED_STATES.has(state);
 }

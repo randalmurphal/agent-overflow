@@ -150,7 +150,7 @@ func TestAnOlderPairedComputersFinishedSpawnSaysItsRestIsUnreported(t *testing.T
 	if older.State != store.ThreadRequestFinished || !older.RestUnreported {
 		t.Fatalf("an older computer's spawn %+v; want it finished, its rest unreported", older)
 	}
-	report := f.statusOf(t, older.Token, 0)
+	report := f.statusOf(t, older.Token)
 	if len(report.Requests) != 1 || !report.Requests[0].RestUnreported {
 		t.Fatalf("status %+v; want its rest unreported", report)
 	}

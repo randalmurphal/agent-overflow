@@ -97,9 +97,10 @@ type App interface {
 	// a receipt whose target is the caller's own thread.
 	Reply(ctx context.Context, caller Caller, call ReplyCall) (ReplyAck, error)
 
-	// RequestStates reads, and optionally waits on, the caller's requests
-	// by token, or threads of this computer by id. A watch on another
-	// computer's thread is forwarded to it as its own thread_status call.
+	// RequestStates reads the caller's requests by token, or threads of
+	// this computer by id, as they stand, and arms one open request's
+	// delivery when the call asks to. A read of another computer's thread
+	// is forwarded to it as its own thread_status call.
 	RequestStates(ctx context.Context, caller Caller, call StatusCall) (StatusReport, error)
 
 	// ListRequests lists the caller's own requests, open first then
@@ -176,16 +177,13 @@ type Peer interface {
 	Resolve(ctx context.Context, ref string) (Resolution, error)
 
 	// Query runs one read tool there and returns its JSON result
-	// unchanged: thread_search, thread_show, thread_item, thread_options.
+	// unchanged: thread_search, thread_show, thread_item, thread_options,
+	// and thread_status on thread_ids.
 	Query(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error)
 
 	// Invoke runs one write tool there and returns its JSON result
 	// unchanged: thread_update and thread_group.
 	Invoke(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error)
-
-	// Watch runs one thread_status wait on thread ids there and returns its
-	// JSON result unchanged. The wait there ends when ctx does.
-	Watch(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
 
 	// FetchExport copies a file that peer rendered onto the calling
 	// computer and returns it with a path the caller's model can open. A

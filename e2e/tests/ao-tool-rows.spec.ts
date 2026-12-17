@@ -4,14 +4,16 @@
 // calls; the spec reads its timeline: each row's collapsed header, its
 // expanded result as facts, links and lines rather than JSON, the
 // refusal's message and code, and the spawn and send following their
-// requests until the answers arrive, by a wake or by a status call that
-// collected the answer. The spawn's prompt is over the wire projection's
+// requests until the answers arrive by their wakes, including one a status
+// call read first. The spawn's prompt is over the wire projection's
 // budget, so its header proves the clipped opening survives
 // (internal/itemwire). expandRow opens a row left with its toggle's center
 // less than a pixel above the "Jump to bottom" chip. With AO_E2E_SCREENSHOTS=1,
 // screenshots of every row collapsed and expanded go to the test's output
 // directory.
 
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { expandActivityRuns, expandActivityRunsFor } from './activity-run-helpers.js';
 import {
@@ -29,9 +31,10 @@ import {
 } from './ao-tool-rows-helpers.js';
 import {
   RESULT_TOKEN_PATTERN,
+  advanceGate,
+  awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
-  parkedOn,
   releaseAfterBackgrounded,
   setScenario,
   threadToolsScenario,
@@ -160,28 +163,25 @@ for (const provider of ['claude', 'codex'] as const) {
     expect(run.spawnedThreadId).not.toBe('');
   });
 
-  // A thread_status that collects the answer is its delivery, so no wake row
-  // follows; the send row still reads the answer as arrived rather than
-  // following the target thread (GetThreadRequestStates' answered). The
-  // target answers only once the send has returned and the status call is
-  // parked on its request, so the status call is what collects it.
-  test(`${provider}: a send whose answer a status call collected reads answer arrived`, async ({ harness, page }) => {
-    const tag = `inline-${provider}`;
+  // A thread_status read of a settled answer delivers nothing: the read
+  // shows the answer with its delivery as the wake recorded it, and the
+  // wake row still lands. The send row reads the answer as arrived rather
+  // than following the target thread (GetThreadRequestStates' answered).
+  // The lead holds between its send and its read until the answer's wake
+  // has been handed over, so the read finds the answer settled and owed to
+  // that wake.
+  test(`${provider}: a send whose answer a status call read still gets its wake row`, async ({ harness, page }) => {
+    const tag = `read-${provider}`;
     const seed = await harness.rpc<SeedResult>('HarnessSeed', {
       projects: [
         { name: `ao-rows-lead-${tag}`, repo: {}, threads: [{ title: LEAD_TITLE, provider }] },
         { name: `ao-rows-target-${tag}`, repo: {}, threads: [{ title: TARGET_TITLE, provider }] },
-        { name: `ao-rows-probe-${tag}`, repo: {}, threads: [{ title: 'Probe', provider }] },
       ],
     });
-    const [lead, target, probe] = seed.projects;
+    const [lead, target] = seed.projects;
     const leadId = lead.threadIds[0];
     await setScenario(harness, target.path, threadToolsScenario({
-      name: `ao-rows-target-${tag}`, provider, turns: [{ steps: [{ gate: 'inline-answer' }], text: 'Rebased and green.' }],
-    }));
-    // The probe holds for good: it shows when the status call has parked.
-    await setScenario(harness, probe.path, threadToolsScenario({
-      name: `ao-rows-probe-${tag}`, provider, turns: [{ steps: [{ gate: 'inline-probe' }], text: 'Never answered.' }], afterTurns: 'silent',
+      name: `ao-rows-target-${tag}`, provider, turns: [{ steps: [{ gate: 'read-answer' }], text: 'Rebased and green.' }],
     }));
     await setScenario(harness, lead.path, threadToolsScenario({
       name: `ao-rows-lead-${tag}`,
@@ -190,18 +190,10 @@ for (const provider of ['claude', 'codex'] as const) {
       turns: [
         {
           steps: [
-            { call: { tool: 'thread_send', args: { thread_id: probe.threadIds[0], message: 'Hold on.', wait_seconds: 0 } } },
-            { capture: { var: 'PROBE', from: '${MCP_RESULT}', pattern: RESULT_TOKEN_PATTERN } },
-          ],
-          text: 'Sent the probe.',
-        },
-        {
-          steps: [
             { call: { tool: 'thread_send', args: { thread_id: target.threadIds[0], message: 'Rebase onto main', notify: true } } },
             { capture: { var: 'SEND', from: '${MCP_RESULT}', pattern: RESULT_TOKEN_PATTERN } },
-            // Parks until the target's turn settles the request, and carries
-            // the answer back in its own reply.
-            { call: { tool: 'thread_status', args: { tokens: ['${SEND}', '${PROBE}'], wait_seconds: 60 }, timeoutMs: 90_000 } },
+            { gate: 'read-after-wake' },
+            { call: { tool: 'thread_status', args: { tokens: ['${SEND}'] } } },
           ],
           text: 'Read the answer.',
         },
@@ -209,25 +201,38 @@ for (const provider of ['claude', 'codex'] as const) {
       afterTurns: 'silent',
     }));
 
-    await harness.send(leadId, 'send the probe');
-    const probeSend = await awaitToolAnswer<{ token: string }>(harness, { tool: 'thread_send', cwd: lead.path });
-    expect(probeSend.isError, probeSend.text).toBe(false);
-    const probeToken = probeSend.value!.token;
-    await awaitTurnCompleted(harness, leadId);
-    await expect.poll(() => parkedOn(harness, probeToken), { message: 'nothing waits on the probe yet' }).toBe(false);
     await harness.send(leadId, 'rebase the target');
-    const sent = await awaitToolAnswer<{ outcome: string }>(harness, { tool: 'thread_send', cwd: lead.path });
-    await expect.poll(() => parkedOn(harness, probeToken), { timeout: 30_000, message: 'the status call parks' }).toBe(true);
-    await releaseAfterBackgrounded(sent, { harness, gate: 'inline-answer', cwd: target.path });
-    const status = await awaitToolAnswer<{ requests: { state: string; delivered?: string }[] }>(
-      harness, { tool: 'thread_status', cwd: lead.path, timeoutMs: 90_000 });
+    const sent = await awaitToolAnswer<{ token: string; outcome: string }>(harness, { tool: 'thread_send', cwd: lead.path });
+    await releaseAfterBackgrounded(sent, { harness, gate: 'read-answer', cwd: target.path });
+    const token = sent.value!.token;
+    const delivery = () => {
+      const db = new DatabaseSync(join(harness.bootstrap.dataDir, 'agent-overflow.db'), { readOnly: true });
+      try {
+        return db.prepare('SELECT state, delivered_at IS NOT NULL AS delivered, delivered_how AS how FROM thread_requests WHERE token = ?')
+          .get(token) as { state: string; delivered: number; how: string } | undefined;
+      } finally {
+        db.close();
+      }
+    };
+    await expect.poll(delivery, { timeout: 30_000, message: 'the answer is handed to its wake' })
+      .toMatchObject({ state: 'finished', delivered: 1 });
+    const handed = delivery()!;
+    const held = await awaitGate(harness, 'read-after-wake', lead.path);
+    await advanceGate(harness, held.mockId, 'read-after-wake');
+    const status = await awaitToolAnswer<{ requests: { state: string; answer?: string; delivered?: string }[] }>(
+      harness, { tool: 'thread_status', cwd: lead.path });
     expect(status.isError, status.text).toBe(false);
-    expect(status.value?.requests[0]).toMatchObject({ state: 'finished', delivered: 'inline' });
+    expect(status.value?.requests[0]).toMatchObject({ state: 'finished', answer: 'Rebased and green.', delivered: handed.how });
+    expect(handed.how).not.toBe('inline');
+    await awaitTurnCompleted(harness, leadId);
+    expect(delivery()).toEqual(handed);
 
     await openLead(harness, page, 'send');
     const send = toolRow(page, 'send', `${TARGET_TITLE} · Rebase onto main`);
     await expect(send.getByTestId('tool-call-card-ao-live-hint')).toHaveText('(answer arrived)');
     await expect(page.getByText('Read the answer.', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('agent-message-row')).toHaveCount(0);
+    const wake = page.getByTestId('agent-message-row');
+    await expect(wake).toHaveCount(1);
+    await expect(wake).toContainText('Rebased and green.');
   });
 }

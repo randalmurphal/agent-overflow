@@ -78,11 +78,10 @@ func (f *requestFixture) awaitRestHold(t *testing.T, ack threadtools.RequestAck)
 	}
 }
 
-// statusOf reads one request as thread_status reports it, waiting at most
-// wait seconds.
-func (f *requestFixture) statusOf(t *testing.T, token string, wait int) threadtools.StatusReport {
+// statusOf reads one request as thread_status reports it.
+func (f *requestFixture) statusOf(t *testing.T, token string) threadtools.StatusReport {
 	t.Helper()
-	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}, WaitSeconds: wait})
+	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}})
 	if err != nil {
 		t.Fatalf("RequestStates: %v", err)
 	}
@@ -90,8 +89,8 @@ func (f *requestFixture) statusOf(t *testing.T, token string, wait int) threadto
 }
 
 // The worker's turn ends with its background shell running: the request
-// stays running, a wait on it times out saying the shell is what it waits
-// on, thread_status with its id says it is not at rest, and nothing wakes
+// stays running, thread_status on it says the shell is what it waits on,
+// thread_status with its id says it is not at rest, and nothing wakes
 // the spawner. The shell ends: the request settles `finished` with the
 // worker's last message, and the spawner is woken once.
 func TestASpawnSettlesWhenItsWorkerRests(t *testing.T) {
@@ -110,10 +109,10 @@ func TestASpawnSettlesWhenItsWorkerRests(t *testing.T) {
 	if tokens, _ := f.app.runningReceiptTokens(ack.ThreadID); !slices.Contains(tokens, ack.Token) {
 		t.Fatalf("the held request left the turn-end gate: %v", tokens)
 	}
-	report := f.statusOf(t, ack.Token, 1)
-	if !report.TimedOut || len(report.Requests) != 1 || report.Requests[0].State != threadtools.RequestRunning ||
+	report := f.statusOf(t, ack.Token)
+	if len(report.Requests) != 1 || report.Requests[0].State != threadtools.RequestRunning ||
 		!strings.Contains(report.Requests[0].WaitingOn, "deploy.log") {
-		t.Fatalf("status while the shell runs %+v; want a timed out wait on a running request waiting on the shell", report)
+		t.Fatalf("status while the shell runs %+v; want a running request waiting on the shell", report)
 	}
 	watch, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{ThreadIDs: []string{ack.ThreadID}})
 	if err != nil || len(watch.Threads) != 1 || watch.Threads[0].Resting || !strings.Contains(watch.Threads[0].WaitingOn, "deploy.log") {
@@ -252,7 +251,7 @@ func TestAHeldSpawnWaitsOnItsWorkersOwnSubThread(t *testing.T) {
 	}
 	release(t, gate)
 	f.awaitRestHold(t, ack)
-	if got := f.statusOf(t, ack.Token, 0).Requests[0].WaitingOn; got != "threads it started" {
+	if got := f.statusOf(t, ack.Token).Requests[0].WaitingOn; got != "threads it started" {
 		t.Fatalf("waiting on %q; want its own threads", got)
 	}
 	if _, err := f.app.store.SettleThreadRequest("grand-spawn", store.ThreadRequestOpenStates(), store.ThreadRequestSettlement{
@@ -302,7 +301,7 @@ func TestAHeldSpawnAcrossARestart(t *testing.T) {
 	if row := after.request(t, looped.Token); row.State != store.ThreadRequestRunning {
 		t.Fatalf("request after the boot %+v; want it running while the loop is armed", row)
 	}
-	if got := after.statusOf(t, looped.Token, 0).Requests[0].WaitingOn; got != "Loop · board" {
+	if got := after.statusOf(t, looped.Token).Requests[0].WaitingOn; got != "Loop · board" {
 		t.Fatalf("waiting on %q; want the loop", got)
 	}
 	wakes, err := after.app.store.ListAgentWakes(looped.ThreadID)

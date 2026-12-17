@@ -125,13 +125,19 @@ func TestAStopThatDropsAQueuedWakeLeavesItsRequestsUndelivered(t *testing.T) {
 	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
 		t.Fatalf("queue after a retry pass = %+v, want the dropped wakes left dropped", rows)
 	}
-	// thread_status reports the answer, and reading it there delivers it.
-	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{Tokens: []string{carrier}})
+	// thread_status reports the answer, and reading it there delivers
+	// nothing.
+	ctx, pending := withThreadToolsPending(t.Context())
+	report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{carrier}})
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
+	pending.run(true)
 	if len(report.Requests) != 1 || report.Requests[0].Answer != "the turn ended" ||
-		report.Requests[0].Delivered != store.ThreadWakeInline || report.Requests[0].WakeQueued {
-		t.Fatalf("status = %+v, want the answer delivered by this read", report.Requests)
+		report.Requests[0].Delivered != "" || report.Requests[0].WakeQueued {
+		t.Fatalf("status = %+v, want the answer shown with no delivery", report.Requests)
+	}
+	if row := f.request(t, carrier); row.DeliveredAt != 0 || row.DeliveredHow != "" {
+		t.Fatalf("the read recorded a delivery: %q at %d", row.DeliveredHow, row.DeliveredAt)
 	}
 }

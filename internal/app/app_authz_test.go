@@ -218,7 +218,6 @@ func threadDrivingCalls(app *App) map[string]func(t *testing.T, ctx context.Cont
 var threadDrivingProvenElsewhere = map[string]string{
 	"ThreadToolCall":  "TestThreadToolsWritesNeedAutonomyForAnAutonomousThread",
 	"ThreadToolQuery": "TestThreadToolQueryRunsOnlyReadTools",
-	"ThreadToolWatch": "TestThreadToolWatchRunsOnlyAThreadWait",
 	// A hosted element's thread is created for the dispatch; the mode it
 	// runs in is the one judged.
 	"WorkflowRemoteDispatch": "TestRemoteWorkflowDispatchIsAuthorizedByTheCallersScopes",

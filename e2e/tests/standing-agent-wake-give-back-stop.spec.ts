@@ -235,6 +235,8 @@ test('codex: an answer queued while an archive waits behind a start goes back to
   await awaitTurnCompleted(harness, caller);
   expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
   expect(queued()).toEqual([]);
+  // Reading the answer delivers nothing: it stays owed and disarmed.
+  expect(request()).toEqual({ delivered: 0, how: '', notify: 0 });
 
   await harness.open(page);
   await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();
@@ -399,6 +401,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await awaitTurnCompleted(harness, caller);
       expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
       expect(queued()).toEqual([]);
+      // Reading the answer delivers nothing: it stays owed and disarmed.
+      expect(request()).toEqual({ delivered: 0, how: '', notify: 0 });
 
       await harness.open(page);
       await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();

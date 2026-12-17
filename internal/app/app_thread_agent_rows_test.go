@@ -489,16 +489,24 @@ func TestThreadRequestStatesNameTheConfirmedWake(t *testing.T) {
 	}
 }
 
-// An answer a status reply carried is the delivery and leaves no wake row:
-// the ledger reads it answered once that reply is written, and not while it
-// is on its way or when it never reached the model.
-func TestThreadRequestStatesReadAnAnswerAStatusReplyCarried(t *testing.T) {
+// An answer a waiting spawn's ack carried is the delivery and leaves no
+// wake row: the ledger reads it answered once that reply is written, and
+// not while it is on its way or when it never reached the model.
+func TestThreadRequestStatesReadAnAnswerAnAckCarried(t *testing.T) {
 	t.Parallel()
 	for _, written := range []bool{true, false} {
 		t.Run(map[bool]string{true: "written", false: "dropped"}[written], func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			token := f.settledAnswerOwingAWake(t)
+			f.mockClaude(t, "the index rebuild took nine minutes")
+			ctx, pending := withThreadToolsPending(t.Context())
+			ack, err := f.adapter().Spawn(ctx, f.callerIdentity(), threadtools.SpawnCall{
+				Prompt: "how long did the rebuild take?", WaitSeconds: 30, Notify: true,
+			})
+			if err != nil || ack.Delivered != store.ThreadWakeInline {
+				t.Fatalf("Spawn = %+v, %v; want the answer carried inline", ack, err)
+			}
+			token := ack.Token
 			state := func() ThreadRequestState {
 				t.Helper()
 				got, err := f.app.GetThreadRequestStates(f.caller.ID, []string{token})
@@ -506,15 +514,6 @@ func TestThreadRequestStatesReadAnAnswerAStatusReplyCarried(t *testing.T) {
 					t.Fatalf("GetThreadRequestStates = %+v, %v; want the one request", got, err)
 				}
 				return got[0]
-			}
-			if got := state(); got.Answered {
-				t.Fatalf("state = %+v; an answer nothing delivered reads answered", got)
-			}
-
-			ctx, pending := withThreadToolsPending(t.Context())
-			report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}})
-			if err != nil || report.Requests[0].Delivered != store.ThreadWakeInline {
-				t.Fatalf("RequestStates = %+v, %v; want the answer carried inline", report, err)
 			}
 			if got := state(); got.Answered {
 				t.Fatalf("state = %+v; the reply carrying the answer is still on its way", got)
@@ -529,10 +528,11 @@ func TestThreadRequestStatesReadAnAnswerAStatusReplyCarried(t *testing.T) {
 	}
 }
 
-// A late reply a status call collected inline after the first answer came by
-// a wake is its own delivery: the first answer's route and wake row stand, so
-// the Agents row and the ledger still name that wake.
-func TestALateReplyCollectedInlineKeepsTheFirstAnswersWake(t *testing.T) {
+// A late reply a status call reads after the first answer came by a wake is
+// shown and not delivered: the first answer's route and wake row stand, so
+// the Agents row and the ledger still name that wake, and the late reply is
+// still owed.
+func TestALateReplyReadByStatusKeepsTheFirstAnswersWake(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.app.setStartSessionFn(func(string) error { return nil })
@@ -555,13 +555,13 @@ func TestALateReplyCollectedInlineKeepsTheFirstAnswersWake(t *testing.T) {
 
 	ctx, pending := withThreadToolsPending(t.Context())
 	report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}})
-	if err != nil || report.Requests[0].Delivered != store.ThreadWakeInline || !strings.Contains(report.Requests[0].Answer, "one more thing") {
-		t.Fatalf("RequestStates = %+v, %v; want the late reply carried inline", report, err)
+	if err != nil || report.Requests[0].Delivered == store.ThreadWakeInline || !strings.Contains(report.Requests[0].Answer, "one more thing") {
+		t.Fatalf("RequestStates = %+v, %v; want the late reply shown and not delivered inline", report, err)
 	}
 	pending.run(true)
 
-	if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeQueued || row.LateDeliveredHow != store.ThreadWakeInline || row.LateDeliveredAt == 0 {
-		t.Fatalf("routes: first %q, late %q at %d; want queued, then inline", row.DeliveredHow, row.LateDeliveredHow, row.LateDeliveredAt)
+	if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeQueued || row.LateDeliveredHow != "" || row.LateDeliveredAt != 0 {
+		t.Fatalf("routes: first %q, late %q at %d; want queued, then nothing", row.DeliveredHow, row.LateDeliveredHow, row.LateDeliveredAt)
 	}
 	states, err := f.app.GetThreadRequestStates(f.caller.ID, []string{token})
 	if err != nil || len(states) != 1 || states[0].WakeItemID != wake.ID || !states[0].Answered {
@@ -573,18 +573,17 @@ func TestALateReplyCollectedInlineKeepsTheFirstAnswersWake(t *testing.T) {
 	}
 }
 
-// The other way round: a first answer a status call collected leaves no
-// row, and a late reply that came by a wake names its own.
+// The other way round: a first answer an ack carried inline leaves no row,
+// and a late reply that came by a wake names its own.
 func TestALateReplyByAWakeAfterAnInlineAnswerNamesItsWake(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
-	ctx, pending := withThreadToolsPending(t.Context())
-	if report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}}); err != nil || report.Requests[0].Delivered != store.ThreadWakeInline {
-		t.Fatalf("RequestStates = %+v, %v; want the answer carried inline", report, err)
+	// The mark an ack that carried the answer records (markDeliveredInline).
+	if _, err := f.app.store.MarkThreadRequestDelivered(token, store.ThreadWakeInline, 0, false); err != nil {
+		t.Fatalf("MarkThreadRequestDelivered: %v", err)
 	}
-	pending.run(true)
 	if stored, err := f.app.store.StoreThreadRequestLateReply(token, []byte("one more thing"), time.Now().UnixMilli(), nil, false); err != nil || !stored {
 		t.Fatalf("StoreThreadRequestLateReply: stored=%v err=%v", stored, err)
 	}

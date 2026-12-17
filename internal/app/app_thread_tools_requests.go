@@ -18,16 +18,13 @@ import (
 	"agent-overflow/internal/threadtools"
 )
 
-// thread_status and thread_cancel: reading, waiting on and stopping requests
-// the caller already made.
+// thread_status and thread_cancel: reading and stopping requests the caller
+// already made.
 //
-// Nothing here starts work. What it does own is the other half of delivery:
-// an answer a call returns in its own reply is delivered, and saying so is
-// what keeps a wake from arriving for something the model has already read.
-
-// threadWatchKey is the wait key for a thread id, kept distinct from a token
-// so one registry can hold both without a thread id ever matching a request.
-func threadWatchKey(threadID string) string { return "thread:" + threadID }
+// Nothing here starts work. What it does own is the other half of delivery
+// for a spawn, send or ask: an answer the call returns in its own reply is
+// delivered, and saying so is what keeps a wake from arriving for something
+// the model has already read. thread_status only reads; it delivers nothing.
 
 // threadToolsPending holds work that must not run until the tool response has
 // been written: the inline delivery marks, and the deletion of a scratch
@@ -152,9 +149,8 @@ func (t threadToolsApp) ackRequest(ctx context.Context, caller threadtools.Calle
 		hook(hold.token)
 	}
 	token := hold.token
-	_, err := parkRequest(hold.ctx, hold.woke, waitSeconds,
-		func() (string, bool, error) { return t.settledOrBlocked(token, 0) })
-	if err != nil {
+	if err := parkRequest(hold.ctx, hold.woke, waitSeconds,
+		func() (bool, error) { return t.settledOrBlocked(token) }); err != nil {
 		return threadtools.RequestAck{}, err
 	}
 	row, err := t.readParkedRequest(token, waitSeconds > 0)
@@ -215,42 +211,34 @@ func (t threadToolsApp) readRequestAndArmNotify(token string, waited bool) (stor
 	if !waited || threadRequestSettled(row) {
 		return row, true, nil
 	}
-	if _, err := t.app.store.SetThreadRequestNotify(token, true); err != nil {
-		return store.ThreadRequest{}, false, err
-	}
-	row.Notify = true
-	return row, true, nil
+	row, err = t.armNotifyLocked(row)
+	return row, err == nil, err
 }
 
-// settledOrBlocked is the wait predicate a request is parked on: a settlement
-// the caller has not seen, or a target that has stopped to ask a person
-// something. The second is not a settlement; it ends the wait because the
-// person owns the answer now and the agent should leave it to them.
-func (t threadToolsApp) settledOrBlocked(token string, afterRevision int64) (string, bool, error) {
+// settledOrBlocked is the wait predicate a request is parked on: a
+// settlement, or a target that has stopped to ask a person something. The
+// second is not a settlement; it ends the wait because the person owns the
+// answer now and the agent should leave it to them. A request gone from
+// the store ends it too.
+func (t threadToolsApp) settledOrBlocked(token string) (bool, error) {
 	row, found, err := t.app.store.GetThreadRequest(token)
-	if err != nil {
-		return "", false, err
+	if err != nil || !found {
+		return !found, err
 	}
-	if !found {
-		return "", true, nil
-	}
-	if settledAfter(row, afterRevision) || t.app.threadRequestBlocked(row) {
-		return token, true, nil
-	}
-	return "", false, nil
+	return threadRequestSettled(row) || t.app.threadRequestBlocked(row), nil
 }
 
-// settledAfter reports a settlement newer than the revision the caller has
-// seen.
-func settledAfter(row store.ThreadRequest, afterRevision int64) bool {
-	return threadRequestSettled(row) && row.Revision > afterRevision
-}
-
-// RequestStates reads, and optionally waits on, the caller's requests by
-// token or any threads by id.
+// RequestStates reads the caller's requests by token, or any threads by
+// id, as they stand. It never waits and records no delivery: an answer it
+// shows stays owed to whatever wake the request already armed. With Notify
+// it arms the one token's delivery first, while the request is open.
 func (t threadToolsApp) RequestStates(ctx context.Context, caller threadtools.Caller, call threadtools.StatusCall) (threadtools.StatusReport, error) {
 	if len(call.ThreadIDs) > 0 {
-		return t.watchThreads(ctx, caller, call)
+		var report threadtools.StatusReport
+		for _, threadID := range call.ThreadIDs {
+			report.Threads = append(report.Threads, t.threadRow(ctx, threadID))
+		}
+		return report, nil
 	}
 	if err := refuseForeignLedgerRead(ctx, "a token"); err != nil {
 		return threadtools.StatusReport{}, err
@@ -259,55 +247,101 @@ func (t threadToolsApp) RequestStates(ctx context.Context, caller threadtools.Ca
 		return threadtools.StatusReport{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"to_file writes one request's whole answer, so it needs exactly one token.", nil)
 	}
-	rows, err := t.ownRequests(caller, call.Tokens)
-	if err != nil {
-		return threadtools.StatusReport{}, err
+	if call.Notify && (len(call.Tokens) != 1 || call.ToFile) {
+		return threadtools.StatusReport{}, errorsx.Public(threadtools.CodeInvalidRequest,
+			"notify arms delivery for one open request: pass exactly one token, without to_file.", nil)
 	}
-	// Every token is waited on at once and the first to settle ends the
-	// call: an agent watching three spawns wants the one that finished, not
-	// the one it happened to list first.
-	outcome, release, err := t.app.waitRequest(ctx, caller.ThreadID, call.Tokens, call.WaitSeconds, func() (string, bool, error) {
-		for _, token := range call.Tokens {
-			woke, done, err := t.settledOrBlocked(token, call.AfterRevision)
-			if err != nil || done {
-				return woke, done, err
-			}
-		}
-		return "", false, nil
-	})
-	defer t.releaseAfterResponse(ctx, release)
-	if err != nil {
-		return threadtools.StatusReport{}, err
-	}
-	report := threadtools.StatusReport{WokeOn: outcome.WokeOn, TimedOut: outcome.TimedOut}
-	for index, token := range call.Tokens {
-		// Per token, not only the one that ended the call: every other token
-		// this call waited on is still open and still owes its answer.
-		row, found, err := t.readRequestAndArmNotify(token, call.WaitSeconds > 0)
+	var rows []store.ThreadRequest
+	if call.Notify {
+		row, err := t.armRequestNotify(caller, call.Tokens[0])
 		if err != nil {
 			return threadtools.StatusReport{}, err
 		}
-		if !found {
-			row = rows[index]
+		rows = []store.ThreadRequest{row}
+	} else {
+		var err error
+		if rows, err = t.ownRequests(caller, call.Tokens); err != nil {
+			return threadtools.StatusReport{}, err
 		}
-		// The file is written from the row the wait read, and only for a
-		// settlement the caller has not seen.
-		if call.ToFile && settledAfter(row, call.AfterRevision) {
-			file, written, err := t.exportAnswer(ctx, row)
+	}
+	var report threadtools.StatusReport
+	for _, row := range rows {
+		state, err := t.requestSnapshot(row)
+		if err != nil {
+			return threadtools.StatusReport{}, err
+		}
+		if call.ToFile && threadRequestSettled(row) {
+			file, written, err := t.exportAnswer(row)
 			if err != nil {
 				return threadtools.StatusReport{}, err
 			}
 			if written {
-				return threadtools.StatusReport{File: &file}, nil
+				// The request rides along so the reply can say whether a
+				// message carrying the same answer is on its way.
+				return threadtools.StatusReport{File: &file, Requests: []threadtools.RequestState{state}}, nil
 			}
-		}
-		state, err := t.requestState(ctx, row)
-		if err != nil {
-			return threadtools.StatusReport{}, err
 		}
 		report.Requests = append(report.Requests, state)
 	}
 	return report, nil
+}
+
+// armRequestNotify turns on delivery of one open request's outcome as a
+// message. The read and the write run under the token's settle lock, the
+// same decision readRequestAndArmNotify makes after a wait, so a settlement
+// either lands first and is shown as it stands, or finds notify armed and
+// owes the message. Ownership and eligibility are checked on the row the
+// write reads. Arming twice changes nothing, and a settled request is
+// never touched: its answer is not replayed and a wake it no longer owes
+// is not revived.
+//
+// Arming is new work for the caller's session, so it is admitted the way a
+// spawn or send is (admitWork), before the settle lock: a call that passed
+// authentication before a rest or an archive ended its session arms
+// nothing, and the outcome cannot wake a thread that was put away since.
+func (t threadToolsApp) armRequestNotify(caller threadtools.Caller, token string) (store.ThreadRequest, error) {
+	done, err := t.app.admitWork(caller.ThreadID, caller.Session)
+	if err != nil {
+		return store.ThreadRequest{}, err
+	}
+	defer done()
+	unlock := t.app.threadRequestSettleLock(token)
+	defer unlock()
+	row, found, err := t.app.store.GetThreadRequest(token)
+	if err != nil {
+		return store.ThreadRequest{}, err
+	}
+	if !found {
+		return store.ThreadRequest{}, unknownRequest(token)
+	}
+	if row.CallerThreadID != caller.ThreadID {
+		return store.ThreadRequest{}, errorsx.Public(threadtools.CodeRequestNotYours,
+			fmt.Sprintf("Token %s belongs to a request another thread made.", token), nil)
+	}
+	if row.Kind == store.ThreadRequestRemind {
+		return store.ThreadRequest{}, errorsx.Public(threadtools.CodeInvalidRequest,
+			"A reminder always wakes you when it fires; notify applies to spawn, send and ask requests.", nil)
+	}
+	if threadRequestSettled(row) || row.Notify {
+		return row, nil
+	}
+	return t.armNotifyLocked(row)
+}
+
+// armNotifyLocked records notify on an open row. The caller holds the
+// token's settle lock.
+func (t threadToolsApp) armNotifyLocked(row store.ThreadRequest) (store.ThreadRequest, error) {
+	if _, err := t.app.store.SetThreadRequestNotify(row.Token, true); err != nil {
+		return store.ThreadRequest{}, err
+	}
+	row.Notify = true
+	return row, nil
+}
+
+// unknownRequest refuses a token no request on this computer carries.
+func unknownRequest(token string) error {
+	return errorsx.Public(threadtools.CodeRequestUnknown,
+		fmt.Sprintf("No request on this computer carries token %s. List this thread's requests with thread_status and no arguments.", token), nil)
 }
 
 // ownRequest reads one of the caller's own requests.
@@ -339,8 +373,7 @@ func (t threadToolsApp) ownRequests(caller threadtools.Caller, tokens []string) 
 	for _, token := range tokens {
 		row, ok := byToken[token]
 		if !ok {
-			return nil, errorsx.Public(threadtools.CodeRequestUnknown,
-				fmt.Sprintf("No request on this computer carries token %s. List this thread's requests with thread_status and no arguments.", token), nil)
+			return nil, unknownRequest(token)
 		}
 		if row.CallerThreadID != caller.ThreadID {
 			return nil, errorsx.Public(threadtools.CodeRequestNotYours,
@@ -351,39 +384,10 @@ func (t threadToolsApp) ownRequests(caller threadtools.Caller, tokens []string) 
 	return rows, nil
 }
 
-// watchThreads answers the thread_ids half of thread_status: the live state
-// of threads the caller is interested in, waiting until one of them rests,
-// stops to ask a person something, or can no longer be read here.
-func (t threadToolsApp) watchThreads(ctx context.Context, caller threadtools.Caller, call threadtools.StatusCall) (threadtools.StatusReport, error) {
-	keys := make([]string, 0, len(call.ThreadIDs))
-	for _, threadID := range call.ThreadIDs {
-		keys = append(keys, threadWatchKey(threadID))
-	}
-	outcome, release, err := t.app.waitRequest(ctx, caller.ThreadID, keys, call.WaitSeconds, func() (string, bool, error) {
-		for _, threadID := range call.ThreadIDs {
-			state := t.watchedThread(ctx, threadID)
-			// A thread deleted or moved away will not rest here.
-			if state.Error != "" || state.Resting || state.State == threadtools.StatePendingApproval || state.State == threadtools.StateAwaitingInput {
-				return threadID, true, nil
-			}
-		}
-		return "", false, nil
-	})
-	defer t.releaseAfterResponse(ctx, release)
-	if err != nil {
-		return threadtools.StatusReport{}, err
-	}
-	report := threadtools.StatusReport{WokeOn: outcome.WokeOn, TimedOut: outcome.TimedOut}
-	for _, threadID := range call.ThreadIDs {
-		report.Threads = append(report.Threads, t.watchedThread(ctx, threadID))
-	}
-	return report, nil
-}
-
-// watchedThread is one watched thread's row: its state as it stands, or why
-// it cannot be read here, so a thread deleted or moved away during a wait
-// costs its siblings nothing.
-func (t threadToolsApp) watchedThread(ctx context.Context, threadID string) threadtools.ThreadState {
+// threadRow is one thread's row: its state as it stands, or why it cannot
+// be read here, so a thread deleted or moved away costs its siblings
+// nothing.
+func (t threadToolsApp) threadRow(ctx context.Context, threadID string) threadtools.ThreadState {
 	state, err := t.threadStateNow(ctx, threadID)
 	if err != nil {
 		return threadtools.FailedRow(threadID, err)
@@ -475,8 +479,8 @@ func threadToolsWord(what string, words map[string]string, stored string) string
 	return stored
 }
 
-// requestState renders one source row, and records the inline delivery that
-// rendering it performs.
+// requestState renders one source row for a spawn, send or ask reply, and
+// records the inline delivery that rendering it performs.
 func (t threadToolsApp) requestState(ctx context.Context, row store.ThreadRequest) (threadtools.RequestState, error) {
 	state := t.requestStateView(row)
 	late := len(row.LateReply) > 0
@@ -508,9 +512,9 @@ func (t threadToolsApp) requestState(ctx context.Context, row store.ThreadReques
 }
 
 // requestStateView renders one source row as thread_status reports it, and
-// does nothing else: it records no delivery, so a reader that is not the
-// calling agent (the activity rail) can show a settled answer without
-// taking the wake it owes.
+// does nothing else: it records no delivery, so a reader (thread_status,
+// the activity rail) can show a settled answer without taking the wake it
+// owes.
 func (t threadToolsApp) requestStateView(row store.ThreadRequest) threadtools.RequestState {
 	// The newest revision is the answer: a late reply supersedes the final
 	// message the caller was already told about.
@@ -661,10 +665,10 @@ func (t threadToolsApp) claimInlineDelivery(ctx context.Context, row store.Threa
 	return claim, nil
 }
 
-// markDeliveredInline records that the model read an answer inside this
-// call's own response: the state render and the file export are the same
-// delivery, and both mark it only once the response is written, so nothing is
-// recorded as delivered that the model never received.
+// markDeliveredInline records that the model read an answer inside a spawn's,
+// send's or ask's own response. It marks it only once the response is
+// written, so nothing is recorded as delivered that the model never
+// received.
 func (t threadToolsApp) markDeliveredInline(ctx context.Context, token string, late bool) {
 	t.afterResponse(ctx, func() {
 		unlock := t.app.threadRequestSettleLock(token)
@@ -703,6 +707,51 @@ func (t threadToolsApp) wakeQueued(row store.ThreadRequest, late bool) bool {
 	return confirmed == 0 && !t.app.echoed(threadWakeSendIDFor(carrier, late))
 }
 
+// requestSnapshot is one request as thread_status shows it: the stored
+// state and answer, and whether a message carrying that answer is already
+// on its way. Showing it delivers nothing.
+//
+// A settled, armed row with no delivery mark may be one a wake is writing
+// now. Its in-flight mark and its delivery mark are sampled together under
+// the token's settle lock, which the wake's end takes too (endThreadWake),
+// so the read finds one or the other, never neither, however old the row
+// the caller read first.
+func (t threadToolsApp) requestSnapshot(row store.ThreadRequest) (threadtools.RequestState, error) {
+	if threadRequestSettled(row) && row.Notify && !threadRequestDelivered(row, len(row.LateReply) > 0) {
+		current, inFlight, err := t.deliverySample(row)
+		if err != nil {
+			return threadtools.RequestState{}, err
+		}
+		row = current
+		if inFlight {
+			state := t.requestStateView(row)
+			state.Delivered, state.WakeQueued = store.ThreadWakeQueued, true
+			return state, nil
+		}
+	}
+	state := t.requestStateView(row)
+	state.WakeQueued = t.wakeQueued(row, len(row.LateReply) > 0)
+	return state, nil
+}
+
+// deliverySample reads row again with whether a wake for its newest answer
+// is in flight, under the token's settle lock. It writes nothing. A row
+// deleted since the caller read it is returned as read, with nothing in
+// flight.
+func (t threadToolsApp) deliverySample(row store.ThreadRequest) (store.ThreadRequest, bool, error) {
+	unlock := t.app.threadRequestSettleLock(row.Token)
+	defer unlock()
+	current, found, err := t.app.store.GetThreadRequest(row.Token)
+	if err != nil {
+		return store.ThreadRequest{}, false, fmt.Errorf("thread tools: read request %s for status: %w", row.Token, err)
+	}
+	if !found {
+		return row, false, nil
+	}
+	late := len(current.LateReply) > 0
+	return current, !threadRequestDelivered(current, late) && t.app.threadWakeInFlight(current.Token, late), nil
+}
+
 // ListRequests lists the caller's own requests, open first then newest first.
 func (t threadToolsApp) ListRequests(ctx context.Context, caller threadtools.Caller, call threadtools.ListCall) (threadtools.RequestListing, error) {
 	if err := refuseForeignLedgerRead(ctx, "a thread's requests"); err != nil {
@@ -722,7 +771,7 @@ func (t threadToolsApp) ListRequests(ctx context.Context, caller threadtools.Cal
 		rows = rows[:limit]
 	}
 	for _, row := range rows {
-		state, err := t.requestState(ctx, row)
+		state, err := t.requestSnapshot(row)
 		if err != nil {
 			return threadtools.RequestListing{}, err
 		}
@@ -734,8 +783,9 @@ func (t threadToolsApp) ListRequests(ctx context.Context, caller threadtools.Cal
 // exportAnswer writes the whole answer of one request row to this computer's
 // export directory, for thread_status to_file. The answer outlives the
 // thread that wrote it, so this works after an ask's scratch fork is long
-// gone. A row with no answer writes nothing and reports false.
-func (t threadToolsApp) exportAnswer(ctx context.Context, row store.ThreadRequest) (threadtools.ExportFile, bool, error) {
+// gone. A row with no answer writes nothing and reports false. Writing the
+// file delivers nothing: a wake the request owes still arrives.
+func (t threadToolsApp) exportAnswer(row store.ThreadRequest) (threadtools.ExportFile, bool, error) {
 	late := len(row.LateReply) > 0
 	answer := row.LateReply
 	if !late {
@@ -753,13 +803,6 @@ func (t threadToolsApp) exportAnswer(ctx context.Context, row store.ThreadReques
 		return threadtools.ExportFile{}, false, fmt.Errorf("thread tools: write answer file: %w", err)
 	}
 	digest := sha256.Sum256(answer)
-	if !threadRequestDelivered(row, late) {
-		// The file is the delivery unless a wake is already carrying the
-		// answer; either way the agent asked for the file and gets it.
-		if _, err := t.claimInlineDelivery(ctx, row, late); err != nil {
-			return threadtools.ExportFile{}, false, err
-		}
-	}
 	return threadtools.ExportFile{Path: path, Size: int64(len(answer)), SHA256: hex.EncodeToString(digest[:])}, true, nil
 }
 

@@ -6,12 +6,12 @@ import (
 )
 
 // HarnessRequestWaits answers, from the thread tools' wait registry itself,
-// which of the given request tokens a tool call holds at this moment: a
-// thread_status wait parked on it, or the spawn, send, ask or new assistant
-// that made it, from before its message is dispatched until its response is
-// written. The result names every token given. A spec orders "the call is
-// waiting" before "the responder may reply" on it; nothing persisted, such
-// as an armed wake keeping an Agents row listed, answers that question.
+// which of the given request tokens a tool call holds at this moment: the
+// spawn, send, ask or new assistant that made it, from before its message
+// is dispatched until its response is written. The result names every
+// token given. A spec orders "the call is waiting" before "the responder
+// may reply" on it; nothing persisted, such as an armed wake keeping an
+// Agents row listed, answers that question.
 func (h *Harness) HarnessRequestWaits(tokens []string) (map[string]bool, error) {
 	if h.config.Host == nil {
 		return nil, fmt.Errorf("harness host unavailable")

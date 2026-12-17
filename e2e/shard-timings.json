@@ -30,7 +30,7 @@
   "agent-visibility-notify.spec.ts": 8,
   "agent-visibility-pane.spec.ts": 8,
   "agent-visibility-tree.spec.ts": 12,
-  "agents-tray-late-inline-reply.spec.ts": 3,
+  "agents-tray-late-reply-read.spec.ts": 3,
   "agents-tray-past.spec.ts": 35,
   "agents-tray-worker-lifetime.spec.ts": 7,
   "agents-tray-worker-waiting.spec.ts": 48,

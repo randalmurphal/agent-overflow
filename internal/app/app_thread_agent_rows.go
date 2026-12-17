@@ -545,7 +545,7 @@ func (a *App) parkedRequestTokens() []string {
 			continue
 		}
 		for key := range wait.keys {
-			if !strings.HasPrefix(key, threadWatchKey("")) && !seen[key] {
+			if !seen[key] {
 				seen[key] = true
 				out = append(out, key)
 			}

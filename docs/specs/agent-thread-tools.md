@@ -791,61 +791,52 @@ discarded at the boot.
 
 ### `thread_status`
 
-Re-attaches to requests this thread made, or watches any thread:
-`tokens` (one to eight) or `thread_ids` (one to eight), optional
-`wait_seconds` (default 0). For a token it returns the request's state
-(`unconfirmed` / `accepted` / `running` / `blocked` / `replied` /
-`finished` / `errored` / `cancelled` / `interrupted` / `expired` /
-`refused`), the target thread and computer, the answer kind (`reply`,
-`final`, `error`, `note`) and the answer. For a thread id it returns
-the thread's live state, so an agent can wait for a thread the user is
-running without having sent it anything. A wait returns as soon as any
-listed request settles or any listed thread rests, or as soon as any
-target becomes blocked on a person (a pending approval or a question
-to the user), with the request still open; duplicates and the caller's
-own thread are refused, as is an ambiguous reference. A wait reports
-what it observed, thread by thread. A computer that does not answer
-has its threads read `unavailable` and is named under `errors`. The
-references are looked up together, following a recorded move
-included, under one 10-second bound. A
-reference that matched nothing on the computers that answered while
-another did not answer its lookup reads `unresolved`, named by the
-reference and under a computer only when a recorded move names it,
-with the computers that failed under `errors`. A thread deleted or
-moved away during the wait reads `unavailable` with its own `error`
-and ends the wait, and the threads read after it never take that wake.
-A computer on v0.0.19 refuses the whole wait over one such thread, so
-its threads are then read one by one, together, within three seconds,
-each with its own verdict. Any other refusal a computer answered for
-the wait is the `error` of each of its threads. The other threads keep waiting and are reported as they
-stand; once one ends the wait, the others are read again at once,
-together, within three seconds, and a computer that has not answered
-by then reads as not answering. `timed_out` means a wait ran to its
-end; one that was refused or not answered did not. The call fails
-only when no computer answered. A thread rests when it is at rest
-([at rest](standing-agents.md#at-rest)): its turn over and nothing it
-started still running; one whose turn is over and is not reports
-`resting: false` with what it waits on (`waiting_on`), and an async
-question it asks reads `awaiting_input`. Every request carries a `revision` that
-increases on each settlement and late reply; `after_revision` makes a
-wait skip what the agent has already seen, which is how it waits for a
-late reply on a request already `finished`. This is the
-`remote_status` of thread tools: after a call backgrounded, the agent
-can wait again instead of ending its turn, and after a lost reply from
-another computer it can learn what happened without asking twice. An
-answer collected here is the delivery, so no wake is queued for it; a
-wake already in the queue, or already writing to it, still lands and the
-reply says so. The call holds the token from its first read until its
-reply is written, so no wake is queued while the reply is on its way, and
-a reply that never reaches the agent delivers nothing: the wake is still
-owed. A listing that delivers an answer holds its token the same way.
-The
-answer is returned whole; a long one pages by `cursor` or goes to a
-file with `to_file`, and it stays available for the request's
-lifetime even when the thread that wrote it is gone. `to_file` waits
-like any status call and writes the file only for a settlement newer
-than `after_revision`; otherwise it returns the status report it would
-return without `to_file`.
+Reads requests this thread made, or any thread, as they stand: `tokens`
+(one to eight) or `thread_ids` (one to eight). It never waits. For a
+token it returns the request's state (`unconfirmed` / `accepted` /
+`running` / `blocked` / `replied` / `finished` / `errored` /
+`cancelled` / `interrupted` / `expired` / `refused`), the target thread
+and computer, the answer kind (`reply`, `final`, `error`, `note`), the
+answer and its `revision`, which increases on each settlement and late
+reply. For a thread id it returns the thread's live state, so an agent
+can check a thread the user is running without having sent it anything.
+Duplicates and the caller's own thread are refused, as is an ambiguous
+reference. A read reports what it observed, thread by thread. A
+computer that does not answer has its threads read `unavailable` and is
+named under `errors`. The references are looked up together, following
+a recorded move included, under one 10-second bound. A reference that
+matched nothing on the computers that answered while another did not
+answer its lookup reads `unresolved`, named by the reference and under a
+computer only when a recorded move names it, with the computers that
+failed under `errors`. A thread deleted or moved away since it was
+resolved reads `unavailable` with its own `error`. Any other refusal a
+computer answered for the read is the `error` of each of its threads.
+The call fails only when no computer answered. A thread rests when it is
+at rest ([at rest](standing-agents.md#at-rest)): its turn over and
+nothing it started still running; one whose turn is over and is not
+reports `resting: false` with what it waits on (`waiting_on`), and an
+async question it asks reads `awaiting_input`.
+
+Reading delivers nothing. A token read, a listing and `to_file` show the
+stored answer and leave its delivery as it was: a wake the request owes
+still arrives, and the reply says so when that message is already
+queued. `notify: true` with exactly one token (no `thread_ids`,
+`to_file` or `cursor`) arms delivery of that request's outcome as a
+message while it is still open; it is refused for a reminder, which
+always wakes its thread. Arming is admitted like a spawn: a call from a
+session that has since ended, or from a thread being stopped, archived
+or deleted, arms nothing. The read and the write run under the token's
+settle lock, so a settlement either lands first and is shown as stored,
+or finds the delivery armed. Repeating it changes nothing, and a request
+that already settled is never touched: its answer is not replayed and a
+wake it no longer owes is not revived. Without `notify` a read leaves
+delivery unchanged.
+
+The answer is returned whole; a long one pages by `cursor` or goes to a
+file with `to_file`, and it stays available for the request's lifetime
+even when the thread that wrote it is gone. `to_file` writes the file
+once the request has settled; otherwise it returns the status report it
+would return without `to_file`.
 
 Without `tokens` or `thread_ids` it lists this thread's requests,
 open ones first, newest first, paged by `cursor`, each with its token,
@@ -866,7 +857,8 @@ A request record belongs to the computer whose thread made it, so the
 token and listing branches answer only a local call. A call forwarded
 from another computer names a thread there, not here, and is refused;
 the `thread_ids` branch is the one that forwards, because it reads
-threads rather than the caller's ledger.
+threads rather than the caller's ledger. Arming `notify` stays local for
+the same reason.
 
 ### `thread_cancel` (Q19)
 
@@ -1207,11 +1199,12 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > instead), and the answer will arrive in this thread as a message,
 > badged with the thread and token it came
 > from; one message names several tokens when it answers several of
-> your requests. You do not need to poll. `thread_status` with up to
-> eight `tokens` waits again or checks state; with `thread_ids` it waits
-> for any thread to rest, even one you never messaged, and a thread
-> rests only once nothing it started is running; without either it
-> lists what you have started. A `thread_reply` the call did not carry
+> your requests. You do not need to poll. `thread_status` never waits:
+> with up to eight `tokens` it reads their state, and `notify: true` on
+> one open token has its outcome delivered as a message; with
+> `thread_ids` it reads threads' live state, even one you never
+> messaged, and a thread rests only once nothing it started is running;
+> without either it lists what you have started. A `thread_reply` the call did not carry
 > always arrives as a message, `notify` or not. Pass `notify: true` on a
 > spawn or send with no wait if you also want its last message when it
 > ends without replying. `thread_remind` wakes you later with a
@@ -1422,11 +1415,11 @@ mistaken for the answer the caller asked for.
 A backgrounded reply says which of the two it is, because the agent
 reads it to decide whether to end its turn. With a wake armed it says
 the answer arrives in this thread as a message at the next turn
-boundary, with no polling, and offers `thread_status` on the token to
-wait again. With nothing armed, it says so: that the thread hears back
-only if the other thread calls `thread_reply`, that its last message is
-not delivered when its turn ends, and that `thread_status` on the token
-with `wait_seconds` has the outcome delivered either way. It does not
+boundary, with no polling. With nothing armed, it says so: that the
+thread hears back only if the other thread calls `thread_reply`, that
+its last message is not delivered when its turn ends, and that
+`thread_status` on the token with `notify: true` has the outcome
+delivered either way. It does not
 suggest making the request again, which would start the work twice.
 
 ## Request identity and durability
@@ -1533,7 +1526,8 @@ or not; that is what waiting past the timeout or `notify` opts into. A
 caller archived after the request was made is unarchived by delivery;
 archiving the caller turns `notify` off for its requests (see
 Lifecycle interactions), so only a request made before the archive and
-re-armed by a later wait or `thread_status` reaches it; a reply does
+re-armed while still open by `thread_status` with `notify: true`
+reaches it; a reply does
 not re-arm it. A wake already on its way when the archive lands is not
 written: the queue write requires every request it answers to still be
 armed, and the unarchive is decided under the thread lock the archive
@@ -2051,9 +2045,9 @@ workflow, browser and remote tools). Both providers stamp `meta.mcp` and
   request: the target thread's state (an ask: waiting on the answer) until
   the answer reaches the caller, then "answer arrived". It reaches it in
   its wake row (the user row carrying the request's token, joined or not)
-  or in the reply of a `thread_status` or listing that collected it, which
-  leaves no wake row. The request ledger says whether it has
-  (`GetThreadRequestStates` `answered`: the confirmed wake row, loaded in
+  or in the reply of the spawn, send or ask that collected it, which
+  leaves no wake row; a `thread_status` read is not a delivery. The
+  request ledger says whether it has (`GetThreadRequestStates` `answered`: the confirmed wake row, loaded in
   the pane or not, however long ago it settled, or the recorded inline
   delivery), read for the rows' tokens
   and again on each `thread:agent_rows_changed` frame naming one, a lost
@@ -2155,11 +2149,10 @@ transition writes from the computer's last name onto records that kept
 none.
 
 The peer methods are `ThreadToolCall` (tool name, arguments, and the
-caller's thread identity), `ThreadToolQuery`, `ThreadToolWatch` and
+caller's thread identity), `ThreadToolQuery` and
 `ThreadToolRequestStatus`, gated on wire protocol equality (`transport.ProtocolVersion`)
 so an older destination fails with `protocol_mismatch` before sending the call.
-A `thread_ids` wait is forwarded over `ThreadToolWatch`, which ends there when
-the caller's call ends here. The destination
+A `thread_ids` read is forwarded over `ThreadToolQuery`. The destination
 authorizes every call with the
 authenticated device of the originating computer (the same principal
 that owns remote jobs there) and runs the handler with a caller scope
@@ -2325,7 +2318,7 @@ collects that settlement like any other.
 - Completion means turn rest or error, never a pending approval (Q7).
 - Calls may wait, up to fifteen minutes, then background; anything not
   collected inline arrives as a message that starts a turn (Q8 revised,
-  Q10). `thread_status` re-attaches.
+  Q10). `thread_status` reads state and can arm delivery.
 - Messages steer a running turn; held only in the cases under
   `thread_send` (Q9).
 - Reply tool with a flagged fallback at rest and late-reply delivery,
@@ -2451,8 +2444,8 @@ codex 0.153.4); outcomes recorded in the
       both ends; omitting the project lists that computer's projects.
 - [x] `thread_ask` with the default wait returns the answer inline when
       it arrives in time; a longer answer backgrounds and arrives as a
-      message; `thread_status` on the token waits and returns it, and
-      says the message is also arriving.
+      message; `thread_status` on the token returns it, and says the
+      message is also arriving.
 - [x] `thread_send` with notify into a mid-turn thread lands after the
       boundary with the draft intact; the responder's `thread_reply`
       wakes the caller; a rest-without-reply wake is flagged and a late
@@ -2480,8 +2473,7 @@ codex 0.153.4); outcomes recorded in the
 - [x] `thread_spawn` with `from_thread` yields a visible fork that
       continues from the source's tail.
 - [x] A wait on a target that hits an approval returns `blocked` at
-      once with the request open; `thread_status` with three tokens
-      returns on the first settlement.
+      once with the request open.
 - [x] `thread_update` archives five threads in one call, groups two into
       a new group, pins one of them inside it in the same call, and
       refuses archiving the caller; `thread_group` refuses a pin, renames
@@ -2532,16 +2524,16 @@ codex 0.153.4); outcomes recorded in the
   live switch on both providers, the admission flags on both providers, spawn
   inheritance and overrides including worktree creation, send
   queue-versus-lazy-start, waits (inline settle, timeout to
-  backgrounded, interrupt, `thread_status` re-attach and inline
-  delivery),
+  backgrounded, interrupt), `thread_status` snapshots and `notify`
+  arming,
   reply token lifecycle (one reply, fallback at rest, late reply,
   errored turn, deleted caller, archived caller), scratch forcing
   `read-only`, tail fork mid-turn, deletion once stored, boot prune,
-  cancel scoping, blocked return, multi-token waits, `from_thread`,
+  cancel scoping, blocked return, multi-token reads, `from_thread`,
   organizing refusals, reminders across a restart, cursor paging that
   survives streaming growth, cancel of a queued send removing only that
   message, settlement bound to the consuming turn, self-send refusal,
-  late-reply wait by revision, watching a thread by id, whole answers
+  late replies by revision, reading a thread by id, whole answers
   after the scratch thread is gone.
 - Two isolated computers over a real paired TLS connection, as the
   remote-command extended tests do: the caller's switch, a destination

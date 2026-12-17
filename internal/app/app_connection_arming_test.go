@@ -73,7 +73,6 @@ var notPerConnectionMethods = map[string]string{
 	"OpenTrackerTokenPage":           "hands an address to the system browser",
 	"OpenPRThread":                   "creates a thread row, which outlives every connection",
 	"OpenTerminal":                   "starts a terminal of the thread; every client shows it, and CloseTerminal or the thread's end closes it",
-	"ThreadToolWatch":                "answers one forwarded thread_status wait and holds nothing once it returns",
 }
 
 func TestArmingMethodsAreTiedToTheirConnection(t *testing.T) {

@@ -133,7 +133,7 @@ describe('AO tool presentation', () => {
       ['thread_ask', { thread_id: tid, question: 'which branch?' }, 'ask', 'thread 7f2c9a41 · which branch?'],
       ['thread_reply', { token: 't', text: 'done' }, 'reply', 'done'],
       ['thread_status', { tokens: ['a', 'b'] }, 'status', '2 requests'],
-      ['thread_status', { thread_ids: [named], wait_seconds: 120 }, 'status', 'Release notes · wait 2m'],
+      ['thread_status', { thread_ids: [named] }, 'status', 'Release notes'],
       ['thread_status', {}, 'status', 'all requests'],
       ['thread_cancel', { token: 'abcdef0123456789' }, 'cancel', 'request abcdef01'],
       ['thread_cancel', { thread_id: tid }, 'cancel', 'thread 7f2c9a41'],
