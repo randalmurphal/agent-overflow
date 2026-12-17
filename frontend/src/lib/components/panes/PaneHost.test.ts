@@ -255,22 +255,6 @@ describe('PaneHost', () => {
     for (const divider of rendered.container.querySelectorAll<HTMLElement>('[role="separator"]')) {
       expect(divider.classList.contains('w-0')).toBe(true);
     }
-    // The end handle is the LAST flex child: absolute children extending
-    // past its right edge count as scrollable overflow, so each overlay's
-    // leftward offset must cover its full width (right edge ≤ 0).
-    const spacingPx = (classes: string[], prefix: string): number => {
-      const cls = classes.find((candidate) => candidate.startsWith(prefix));
-      return cls ? Number(cls.slice(prefix.length)) * 4 : 0;
-    };
-    const endHandle = rendered.getByTestId('pane-end-handle');
-    const overlays = endHandle.querySelectorAll<HTMLElement>('div');
-    expect(overlays.length).toBeGreaterThan(0);
-    for (const overlay of overlays) {
-      const classes = [...overlay.classList];
-      const leftOffset = spacingPx(classes, '-left-');
-      const width = spacingPx(classes, 'w-');
-      expect(leftOffset).toBeGreaterThanOrEqual(width);
-    }
   });
 
   // Compact shows the pane last revealed. A shown pane that leaves the
@@ -290,7 +274,8 @@ describe('PaneHost', () => {
 
     expect(companion).toBeInTheDocument();
     expect(review).toBeInTheDocument();
-    // Panel bodies mount through CompanionPane's lazy loader map.
+    // The first review import can include the entire Markdown renderer.
+    await vi.dynamicImportSettled();
     await waitFor(() => {
       expect(rendered.getAllByTestId('stub-companion-panel')).toHaveLength(2);
     });
@@ -370,6 +355,7 @@ describe('PaneHost', () => {
     ]);
 
     const rendered = render(PaneHost);
+    await vi.dynamicImportSettled();
     await waitFor(() => {
       expect(rendered.getByTestId('stub-companion-panel')).toBeInTheDocument();
     });

@@ -9,7 +9,8 @@
 // so those keys scroll it and typing never reaches the composer left, and
 // the move back (Alt+H) takes the caret out of the diff into the thread's
 // composer; a click on the timeline then type-to-focus puts the caret in the composer,
-// where Escape keeps it and PageDown is the text field's.
+// where Escape keeps it and PageDown is the text field's. The same strip also
+// exercises pointer access to both scrollbars beside the pane dividers.
 
 import { randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -141,4 +142,40 @@ test('type-to-focus after a click on the timeline puts the caret in the composer
   await page.keyboard.press('PageDown');
   await expect(composer).toBeFocused();
   expect(await scrollTop(timeline)).toBe(before);
+});
+
+test('pane dividers and the entire adjacent scrollbar track are reachable', async ({ harness, page }) => {
+  await page.setViewportSize({ width: 2200, height: 850 });
+  const title = 'Scrollbar beside a divider';
+  await seedThreadWithDiff(harness, title);
+  await harness.open(page);
+  await page.getByTestId('thread-row').filter({ hasText: title }).click();
+  await expect(page.getByText('Answer 39.')).toBeVisible();
+  await page.getByTestId('review-toggle').click();
+  await expect(page.getByText('diff line 0002')).toBeVisible({ timeout: 30_000 });
+
+  for (const viewport of ['message-timeline-viewport', 'review-diff-body']) {
+    const track = page.getByTestId(viewport).getByTestId('overlay-scrollbar');
+    await expect(track).toHaveAttribute('data-visible', 'true');
+    // A faded track becomes interactive on pointer approach.
+    const { x, y } = await track.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    await page.mouse.move(x, y);
+    await expect(track).toHaveAttribute('data-shown', 'true');
+    expect(await track.evaluate((el) => {
+      const { left, right, top, height } = el.getBoundingClientRect();
+      return [left + 1, (left + right) / 2, right - 1].every((x) =>
+        el.contains(document.elementFromPoint(x, top + height / 2)));
+    }), viewport).toBe(true);
+  }
+  for (const id of ['pane-divider', 'pane-end-handle']) {
+    const divider = page.getByTestId(id);
+    expect(await divider.evaluate((el) => {
+      const { left, top, height } = el.getBoundingClientRect();
+      const sides = el.dataset.testid === 'pane-divider' ? [-3, 3] : [-3];
+      return sides.every((dx) => el.contains(document.elementFromPoint(left + dx, top + height / 2)));
+    }), id).toBe(true);
+  }
 });

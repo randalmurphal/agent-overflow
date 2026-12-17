@@ -48,6 +48,18 @@ afterEach(async () => {
   setMainPaneLayoutForTest();
 });
 
+it('keeps the end handle inside an exactly fitting strip', async () => {
+  const strip = await mountStrip(['a', 'b'], 1280);
+  const handle = strip.querySelector<HTMLElement>('[data-testid="pane-end-handle"]')!;
+  const end = handle.getBoundingClientRect().right;
+  expect(end).toBe(strip.getBoundingClientRect().right);
+  expect(handle.childElementCount).toBeGreaterThan(0);
+  for (const child of handle.children) {
+    expect(child.getBoundingClientRect().right).toBeLessThanOrEqual(end);
+  }
+  expect(strip.scrollWidth).toBe(strip.clientWidth);
+});
+
 it('a reveal glide yields to a scroll it did not make', async () => {
   for (const id of ['a', 'b', 'c']) registerPaneForTest(id, createThreadPane({ paneId: id }));
   setPaneLayoutItemsForTest(['a', 'b', 'c'].map((id) => ({ id, paneId: id, kind: 'thread' as const, widthPx: 480 })));

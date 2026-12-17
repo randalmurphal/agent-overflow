@@ -18,6 +18,7 @@ import ReviewCILogView from './ReviewCILogView.svelte';
 import type { CIJob } from '../../types/models';
 import { FakeCILog, numberedLines, section } from '../../../test/helpers/ciLog';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { isMacPlatform } from '../../utils/platform';
 
@@ -374,6 +375,7 @@ describe('ReviewCILogView tail follow', () => {
     // the list at its end, and the reader expands a row on screen there.
     const { scroll } = mountLog(sectionedLog(Array.from({ length: 30 }, (_, index) => `s${index}`)));
     await settledAtBottom(scroll, 'the list at its end');
+    await expectClearOfScrollbar(scroll, 'review-ci-section-send');
 
     const rowOf = () => scroll.querySelector<HTMLElement>('[data-key="section:s27:1700000270"]');
     const rowTop = rowOf()!.getBoundingClientRect().top;

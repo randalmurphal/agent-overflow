@@ -65,7 +65,7 @@
   }
 </script>
 
-<div class="relative h-full min-h-0 min-w-0 flex-1">
+<div class="list-viewport relative h-full min-h-0 min-w-0 flex-1">
   {@render overlay?.()}
   <div
     {id}
@@ -82,7 +82,7 @@
   <OverlayScrollbar
     target={scroller}
     ariaLabel={scrollbarLabel}
-    placement="inset-y-0 right-0.5 z-20 w-1.5"
+    placement="pane-edge-scrollbar inset-y-0 z-20"
     {control}
   />
 </div>

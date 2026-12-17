@@ -14,6 +14,7 @@ import PipelinesList from './PipelinesList.svelte';
 import type { PullRowView } from '../../stores/pullRowView';
 import type { PipelineRowView } from '../../stores/pipelineRowView';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 
 const VIEWPORT_PX = 600;
@@ -159,6 +160,12 @@ function stuckHeading(host: HTMLElement): string | null {
 }
 
 describe('PullsList', () => {
+  it('leaves the full row menu clear of the overlay scrollbar', async () => {
+    const { scrollEl } = mountPulls();
+    await settle(scrollEl);
+    await expectClearOfScrollbar(scrollEl, 'pull-row-menu');
+  });
+
   it('mounts the rows near the viewport of thousands, from the top', async () => {
     const { scrollEl } = mountPulls();
     await settle(scrollEl);

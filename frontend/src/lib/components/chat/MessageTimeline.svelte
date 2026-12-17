@@ -1090,7 +1090,7 @@
   <OverlayScrollbar
     target={scrollEl}
     ariaLabel="Scroll message history"
-    placement="inset-y-0 right-0.5 w-1.5"
+    placement="pane-edge-scrollbar inset-y-0"
     control={stick.overlayScrollbarControl}
   />
 

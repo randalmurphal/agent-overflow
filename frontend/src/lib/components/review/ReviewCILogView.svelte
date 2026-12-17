@@ -448,7 +448,7 @@
             {@const lines = hasLines(section)}
             {@const duration = formatCIDuration(section.durationSeconds)}
             <div
-              class="group flex items-center gap-1 border-b border-border-subtle/60 bg-surface-0 px-2 py-0.5 text-xs"
+              class="group flex items-center gap-1 border-b border-border-subtle/60 bg-surface-0 py-0.5 pl-2 pr-[var(--pane-scrollbar-space)] text-xs"
               data-testid="review-ci-section"
               data-key={section.key}
               data-status={section.status}

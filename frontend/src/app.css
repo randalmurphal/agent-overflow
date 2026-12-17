@@ -667,6 +667,24 @@ pre, code, kbd, samp, .ansi-body {
   height: 0;
 }
 
+/* Keep the full track clear of the divider's pointer target. Compact
+   layouts and lists outside the pane strip have no divider. */
+.pane-with-dividers {
+  --pane-divider-inset: 0.375rem;
+}
+
+.timeline-viewport,
+.list-viewport {
+  --pane-scrollbar-inset: var(--pane-divider-inset, 0.125rem);
+  --pane-scrollbar-width: 0.375rem;
+  --pane-scrollbar-space: calc(var(--pane-scrollbar-inset) + var(--pane-scrollbar-width));
+}
+
+.pane-edge-scrollbar {
+  right: var(--pane-scrollbar-inset);
+  width: var(--pane-scrollbar-width);
+}
+
 /*
  * Horizontal pan for blocks that can be wider than their column: markdown
  * tables, unwrapped fenced code and inline diff bodies. `overflow-x: auto`

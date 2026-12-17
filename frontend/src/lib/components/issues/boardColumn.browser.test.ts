@@ -12,6 +12,7 @@ import type { RowView } from '../../../../bindings/agent-overflow/internal/track
 import type { ScreenColumn } from '../../stores/trackerBoardModel';
 import type { CardField } from '../../stores/issuesPane.svelte';
 import { waitFor } from '../../../test/helpers/browserFrames';
+import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
 
@@ -123,6 +124,7 @@ describe('BoardColumn', () => {
     await waitFor(() => mountedCards(scrollEl).length > 0, 'cards mounted');
     expect(mountedCards(scrollEl).length).toBeLessThan(MOUNTED_BOUND);
     expect(mountedCards(scrollEl)[0]).toBe('0');
+    await expectClearOfScrollbar(scrollEl, 'issues-card-assignee-edit');
 
     scrollEl.scrollTop = scrollEl.scrollHeight;
     await settle(scrollEl);

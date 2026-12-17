@@ -119,7 +119,7 @@
     <button
       bind:this={menuEl}
       type="button"
-      class="mr-1 mt-1.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center self-start rounded text-fg-subtle opacity-0 transition-opacity
+      class="mr-[var(--pane-scrollbar-space)] mt-1.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center self-start rounded text-fg-subtle opacity-0 transition-opacity
         hover:bg-surface-2/40 hover:text-fg focus-visible:opacity-100 group-hover/pull:opacity-100 compact:h-9 compact:w-9 compact:opacity-100
         focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
       aria-label="More actions for {pullNumberLabel(row.forge, row.number)}"

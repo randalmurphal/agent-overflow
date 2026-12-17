@@ -608,6 +608,7 @@
       ? 'overflow-x-auto overflow-y-hidden compact:overflow-x-hidden'
       : 'overflow-clip',
     shownPromotedId !== null ? 'pane-host-promoted' : '',
+    compact ? '' : 'pane-with-dividers',
   ].join(' ')}
   inert={threadInert}
   data-popover-clip-boundary

@@ -84,7 +84,7 @@
   // When the track is faded out (`visibility: hidden`), pointer events pass
   // through it so neither Blink nor WebKit allocates an Overlap composited
   // layer over the scroller while idle or streaming. To preserve hover
-  // discoverability for BOTH inside-host (`right-0.5`) and outside-host
+  // discoverability for BOTH inside-host and outside-host
   // (`-right-3`, e.g. ActivityRun / SubagentBodyClip) placements, attach a
   // passive pointermove listener to the nearest ancestor whose box actually
   // contains the track's right edge (falling back to the parent or document
@@ -484,9 +484,8 @@
 
 <!-- Inert whenever there is nothing to scroll: an invisible 6px strip that
      still swallowed clicks would be a worse bug than the one this fixes.
-     While it IS scrollable the strip sits in column padding that holds no
-     content, so being interactive costs nothing — and hovering it brings
-     the faded thumb back, which is what makes a drag discoverable. -->
+     Keep the track clear of buttons and dividers. Pointer approach
+     reveals a faded thumb so the reader can grab it. -->
 <!-- `touch-none`: a touch drag on the strip must be this control's gesture, not
      a native pan of whatever scroller is behind it. `preventDefault` on
      pointerdown cannot suppress that — only `touch-action` can. -->
@@ -495,7 +494,7 @@
      Overlap composited layer over the scroller while idle or streaming. Neither
      track nor thumb ever writes `visibility: visible`, preserving inherited
      `visibility: hidden` during compact screen swaps. Hover discoverability for
-     both inside-host (`right-0.5`) and outside-host (`-right-3`) placements is
+     both inside-host and outside-host (`-right-3`) placements is
      maintained by `watchHoverReveal` above while faded out. -->
 <div
   bind:this={trackEl}

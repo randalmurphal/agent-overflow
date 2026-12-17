@@ -42,7 +42,7 @@ import {
 } from './forge-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 
-// Running logs use a native scrollbar. Chromium hides it in headless runs.
+// Let Chromium allocate a gutter if the overlay stops suppressing it.
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 const TITLE = 'CI thread';
@@ -152,11 +152,13 @@ test('a running GitLab job shows its sections, follows its trace into an open se
 
   // Expanding the running section shows it from its header: the row
   // holds its place rather than following to the end.
+  const logWidth = await scroll.evaluate((el) => el.clientWidth);
   await script.getByTestId('review-ci-section-toggle').click();
   await expect(script).toHaveAttribute('data-open', 'true');
   await expect(scroll).toContainText('line 1\n');
   await expect.poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(200);
   expect(await scroll.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await scroll.evaluate((el) => el.clientWidth)).toBe(logWidth);
   await screenshot(page, { path: testInfo.outputPath('ci-log-sections-gitlab-running.png') });
 
   async function expectFollowThroughStep(step: number) {
@@ -174,15 +176,18 @@ test('a running GitLab job shows its sections, follows its trace into an open se
   await page.mouse.wheel(0, -100_000);
   await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(0);
 
-  // Release immediately. Chromium can deliver the landing after pointerup.
-  // The outside of the gutter belongs to the pane resize handle.
-  const thumb = await scroll.evaluate((el) => {
+  // Reveal the overlay at the edge, then drag the actual thumb. Release
+  // immediately so a delayed landing still has to resume follow.
+  const bar = log.getByTestId('overlay-scrollbar');
+  await expect(bar).toHaveAttribute('data-visible', 'true');
+  const end = await bar.evaluate((el) => {
     const box = el.getBoundingClientRect();
-    return { x: box.left + el.clientWidth + 2, y: box.top + 12, end: box.bottom - 2 };
+    return { x: box.left + box.width / 2, y: box.bottom - 2 };
   });
-  await page.mouse.move(thumb.x, thumb.y);
+  await page.mouse.move(end.x, end.y);
+  await bar.getByTestId('overlay-scrollbar-thumb').hover();
   await page.mouse.down();
-  await page.mouse.move(thumb.x, thumb.end);
+  await page.mouse.move(end.x, end.y);
   await page.mouse.up();
   await expectFollowThroughStep(3);
   await screenshot(page, { path: testInfo.outputPath('ci-log-store-gitlab-following.png') });
