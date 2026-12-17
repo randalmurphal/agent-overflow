@@ -721,6 +721,33 @@ describe('exact leading header', () => {
     expect(scrollEl.scrollTop).toBe(1370);
   });
 
+  it('counts wheel travel across a correction whose scroll event is still pending', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize(60, 260, 420);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([200]);
+    expect(scrollEl.scrollTop).toBe(620);
+
+    // Input reaches the new range before WebKit reports the +200 write.
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
+    scrollEl.dispatchEvent(new Event('scroll'));
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
+
+    // Measurement sees the first 20 px before the next scroll event.
+    scrollEl.scrollTop = 600;
+    harness.setHeaderSize(360);
+    await tick();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    scrollEl.scrollTop = 595;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(shifts).toEqual([200]);
+
+    scrollEl.scrollTop = 590;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(shifts).toEqual([200, 100]);
+    expect(scrollEl.scrollTop).toBe(690);
+  });
+
   it('restores the full range before computing an index placement', async () => {
     const { scrollEl, list, shifts } = await readingThroughHeaderResize();
     expect(shifts).toEqual([]);

@@ -153,7 +153,7 @@
     const scroller = scrollerOf();
     if (!scroller || !rootEl || placedTop === null) return;
     const travel = travelSinceLayout(scroller, placedTop, scroller.scrollTop);
-    if (travel !== 0) layout.confirmTravel();
+    layout.noteTravel(travel);
     const anchor = review.conversationAnchor;
     const held = !atTop(scroller) || rootEl.contains(document.activeElement);
     const point = held && anchor ? locatePlace(anchor) : null;
@@ -217,10 +217,10 @@
     life.add(layout.attach(scroller));
     life.listen(scroller, 'scroll', () => {
       if (placedTop === null) return;
-      const traveled = scroller.scrollTop !== placedTop;
-      if (traveled) recordPlace(scroller);
+      const travel = scroller.scrollTop - placedTop;
+      if (travel) recordPlace(scroller);
       else noteArrivalSeen(scroller);
-      layout.noteScroll(scroller.scrollTop, traveled);
+      layout.noteScroll(scroller.scrollTop, travel);
     }, { passive: true });
     life.add(() => { placedTop = null; });
     return life.dispose;

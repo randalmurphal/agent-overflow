@@ -186,6 +186,29 @@ describe('a reader scrolled into the Conversation feed', () => {
     expect(Math.abs(offsetOf(top) - before - 40)).toBeLessThanOrEqual(1);
   });
 
+  it('counts travel seen by a feed update once as the wheel finishes near the top', async () => {
+    await openConversation();
+    await scrollIntoFeed();
+    const feed = testid('review-conversation')!;
+    const scroll = scroller();
+    const start = scroll.scrollTop;
+    expect(start).toBeGreaterThan(100);
+    scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 - start }));
+    scroll.scrollTop -= 50;
+    push([...threads, note('n13', 13)]);
+    const growth = -parseFloat(feed.style.marginTop);
+    expect(growth).toBeGreaterThan(0);
+
+    scroll.dispatchEvent(new Event('scroll'));
+    scroll.scrollTop = 60;
+    scroll.dispatchEvent(new Event('scroll'));
+    expect(scroll.scrollTop).toBe(60);
+    scroll.scrollTop = 40;
+    scroll.dispatchEvent(new Event('scroll'));
+    expect(Math.abs(scroll.scrollTop - 40 - growth)).toBeLessThanOrEqual(1);
+    expect(feed.style.marginTop).toBe('');
+  });
+
   it.each(['arrival', 'resize'])('handles %s without undoing a scroll still awaiting its event', async (change) => {
     await openConversation();
     const top = await scrollIntoFeed();

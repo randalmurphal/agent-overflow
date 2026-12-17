@@ -793,8 +793,10 @@ navigation or detach. The range and scrollbar reflect that layout.
 
 Near the start, a prepend can put rows above physical zero and a shrink
 can leave space before the first row. Restore the range within one
-viewport when a complete upward pixel-wheel step has landed. The next
-step can arrive before its wheel event. Line-mode wheels and relative
+viewport once the requested upward pixel-wheel travel has landed. Each
+wheel adds to the distance still outstanding. Only native movement counts
+toward it. A correction can change every absolute offset before the browser
+reports the write. Line-mode wheels and relative
 keys such as Page Up restore at the edge or at native `scrollend`.
 
 Explicit navigation restores the range before measuring a destination.

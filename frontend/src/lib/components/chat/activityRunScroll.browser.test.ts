@@ -100,6 +100,33 @@ describe('activity run — prepend compensation', () => {
     return built;
   }
 
+  it('counts each part of a wheel step once while an earlier chunk mounts', async () => {
+    const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
+    const clip = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run-clip"]')!;
+    const content = clip.firstElementChild as HTMLElement;
+    const start = clip.scrollTop;
+    expect(start).toBeGreaterThan(96);
+    const move = (top: number) => {
+      clip.scrollTop = top;
+      clip.dispatchEvent(new Event('scroll'));
+    };
+
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 - start, bubbles: true }));
+    move(70);
+    await tick();
+    expect(clip.querySelector('[data-item-id="a0"]')).not.toBeNull();
+    // Let mountEarlier measure the newly mounted rows before the next step.
+    await tick();
+    const growth = -parseFloat(content.style.marginTop);
+    expect(growth).toBeGreaterThan(0);
+    move(40);
+    expect(clip.scrollTop).toBe(40);
+    move(10);
+    expect(clip.scrollTop).toBe(10 + growth);
+    expect(content.style.marginTop).toBe('');
+  });
+
   // Driven by the scroll trigger rather than the boundary button, because in
   // real geometry that is the only way a scrollable run gets here: the
   // boundary sits at the very top of the content, so it becomes visible only

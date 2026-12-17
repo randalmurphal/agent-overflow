@@ -104,7 +104,7 @@ export function createListPosition(source: ListPositionSource) {
     const live = liveTop();
     if (Math.abs(live - top) <= 0.01) return;
     if (checkClamp && live < top && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return;
-    layout.confirmTravel();
+    layout.noteTravel(live - top);
     staleTop = ledger()?.knownScrollTop() ?? null;
     top = live;
     engine.noteScrollOffset(engineOffset(top));
@@ -123,13 +123,13 @@ export function createListPosition(source: ListPositionSource) {
   }
 
   function observe(next: number, notify?: (offset: number) => void): void {
-    const traveled = Math.abs(next - top) > 0.01;
-    if (traveled && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
+    const travel = next - top;
+    if (Math.abs(travel) > 0.01 && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
     staleTop = null;
     top = next;
     update(engine.applyScroll(engineOffset(top)));
     notify?.(next);
-    layout.noteScroll(next, traveled);
+    layout.noteScroll(next, travel);
   }
 
   // A placement replaces the view. A spring frame can land between a

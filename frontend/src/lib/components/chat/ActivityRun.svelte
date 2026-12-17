@@ -335,12 +335,12 @@
   // needed to follow late payloads or hold a reading position.
   let settledFollowing = false;
   let pendingRestoreTop: number | null = null;
-  // A gesture can start inside a child. Keep the last placement until
-  // the clip itself has moved, including across a change of driver.
-  let placedTop: number | null = null;
+  // Each placement and each native step advances the same position,
+  // including across a change of driver on the same clip.
+  let observedTop: number | null = null;
   let pagingArmed = false;
   function notePlacement(top: number | null): void {
-    placedTop = top;
+    observedTop = top;
     pagingArmed = false;
   }
 
@@ -409,28 +409,28 @@
     if (pagingArmed) return;
     pagingArmed = true;
     const clip = clipEl;
-    if (clip && placedTop !== null) {
+    if (clip && observedTop !== null) {
       const top = clip.scrollTop;
-      if (Math.abs(placedTop - top) > 1) recordReaderPosition(clip, top);
+      if (Math.abs(observedTop - top) > 1) recordReaderPosition(clip, top);
     }
   }
 
   function attachSettledClip(clip: HTMLElement, life: Lifetime): void {
     // The controller can retire after native travel but before its input.
-    // Compare to the last placement on this element, including across handoff.
+    // Compare to the last position on this element, including across handoff.
     let travel: UnclaimedTravel | undefined;
     function pendingTravel(top: number, max: number): boolean {
-      if (placedTop === null || top >= Math.min(placedTop, max) - 1) return false;
+      if (observedTop === null || top >= Math.min(observedTop, max) - 1) return false;
       if (!travel) {
         travel = new UnclaimedTravel(() => life, measure);
-        travel.observe({ delta: top - placedTop, distFromBottom: max - top }, nowMs());
+        travel.observe({ delta: top - observedTop, distFromBottom: max - top }, nowMs());
       }
       return travel.deferFollow();
     }
     function measure(): void {
       let metrics = readScrollMetrics(clip);
       const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
-      if (settledFollowing && placedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
+      if (settledFollowing && observedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
         travel?.clear();
         travel = undefined;
         if (max !== metrics.scrollTop) {
@@ -496,16 +496,14 @@
       scrollHeight: clip.scrollHeight,
       clientHeight: clip.clientHeight,
     };
-    const traveled = dragOwner === null && scrollTop !== placedTop;
+    const travel = dragOwner === null && observedTop !== null ? scrollTop - observedTop : 0;
+    observedTop = scrollTop;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
-    if (!stick && dragOwner === null) {
-      settledFollowing = activityRunAtBottom(metrics);
-      if (settledFollowing) placedTop = scrollTop;
-    }
+    if (!stick && dragOwner === null) settledFollowing = activityRunAtBottom(metrics);
     saveInnerScroll(metrics);
     const logical = atScrollTop(metrics, scrollTop - layout.origin);
     if (activityRunShouldMountEarlier(logical, hiddenEarlier)) void mountEarlier();
-    layout.noteScroll(scrollTop, traveled);
+    layout.noteScroll(scrollTop, travel);
   }
 
   // Keep one writer for the whole gesture. Closing prose can displace a

@@ -30,8 +30,9 @@ export function createScrollLayout(
   let motion: 'relative' | 'home' | undefined;
   let awaitingTravel = false;
   let touching = false;
-  let lastTop = 0;
-  let wheelTarget: number | undefined;
+  // Outstanding upward pixel input is a distance. An app write can
+  // change every absolute offset before its scroll event arrives.
+  let upwardRemaining: number | undefined;
   let origin = 0;
   let content: HTMLElement | undefined;
 
@@ -42,14 +43,14 @@ export function createScrollLayout(
     if (content) content.style.marginTop = '';
     content = undefined;
     origin = 0;
-    wheelTarget = undefined;
+    upwardRemaining = undefined;
     return delta;
   }
 
   function settle(): void {
     motion = undefined;
     awaitingTravel = false;
-    wheelTarget = undefined;
+    upwardRemaining = undefined;
     if (viewport && origin) {
       const before = viewport.scrollTop;
       applyShift(reset(), viewport, before);
@@ -62,7 +63,7 @@ export function createScrollLayout(
   function needsRange(top: number, nextOrigin: number): boolean {
     const room = top - Math.max(0, nextOrigin);
     return room <= 0 || (
-      wheelTarget !== undefined && top <= wheelTarget && viewport !== undefined && room < viewport.clientHeight
+      upwardRemaining === 0 && viewport !== undefined && room < viewport.clientHeight
     );
   }
 
@@ -86,14 +87,15 @@ export function createScrollLayout(
       // the edge that produces no scrollend can safely stay in this frame.
       motion = 'relative';
       awaitingTravel = true;
-      // Overlapping notches add to the distance still in flight.
-      const start = Math.min(lastTop, wheelTarget ?? lastTop);
-      wheelTarget = event.deltaMode === 0 && event.deltaY < 0 ? start + event.deltaY : undefined;
+      // A second notch can arrive before the first finishes.
+      upwardRemaining = event.deltaMode === 0 && event.deltaY < 0
+        ? (upwardRemaining ?? 0) - event.deltaY
+        : undefined;
     }, passive);
     life.listen(scroller, 'keydown', (event) => {
       if (!navigationKeyScrollDelta(event, scroller)) return;
       if (event.key === 'Home' || event.key === 'End') settle();
-      wheelTarget = undefined;
+      upwardRemaining = undefined;
       if (event.key === 'Home') {
         if (scroller.scrollTop > 0) motion = 'home';
       } else {
@@ -114,27 +116,26 @@ export function createScrollLayout(
     return () => {
       life.dispose();
       touching = false;
-      lastTop = 0;
       settle();
       if (layouts.get(scroller) === settle) layouts.delete(scroller);
       viewport = undefined;
     };
   }
 
-  // A layout read can consume native travel before its scroll event.
-  // The event will then match the caller's position mirror.
-  function confirmTravel(): void {
+  // Count each native change of the owner's position once. A layout
+  // read can see it first, leaving zero travel for the scroll event.
+  // App writes also produce trusted events but never pay down a step.
+  function noteTravel(delta: number): void {
+    if (!delta) return;
     awaitingTravel = false;
+    if (upwardRemaining !== undefined) upwardRemaining = Math.max(0, upwardRemaining + delta);
   }
 
-  // Programmatic scroll events can be trusted events too. The caller
-  // compares against its write mirror, when it has one.
-  function noteScroll(top: number, traveled: boolean): void {
-    lastTop = top;
-    if (traveled) {
-      motion ??= 'relative';
-      confirmTravel();
-    }
+  function noteScroll(top: number, travel: number): void {
+    // A measurement alone can also see a clamp. Only input and
+    // delivered scroll events start motion.
+    if (travel) motion ??= 'relative';
+    noteTravel(travel);
     if (motion === 'home' && top <= 0) motion = undefined;
     if (origin && needsRange(top, origin)) settle();
   }
@@ -156,7 +157,7 @@ export function createScrollLayout(
   }
 
   return {
-    attach, confirmTravel, noteScroll, shift, settle,
+    attach, noteTravel, noteScroll, shift, settle,
     get origin() { return origin; },
     get touching() { return touching; },
   };

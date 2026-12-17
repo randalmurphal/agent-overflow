@@ -20,8 +20,9 @@ function fixture() {
   const detach = layout.attach(el);
   onTestFinished(detach);
   function travel(top: number) {
+    const delta = top - el.scrollTop;
     el.scrollTop = top;
-    layout.noteScroll(top, true);
+    layout.noteScroll(top, delta);
   }
   return { el, box, moved, layout, travel, detach };
 }
@@ -154,7 +155,7 @@ describe('content shifts during native scrolling', () => {
     travel(1800);
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -160 }));
     expect(layout.shift(box, 1800, 120)).toBeNull();
-    layout.noteScroll(1800, false);
+    layout.noteScroll(1800, 0);
     el.dispatchEvent(new Event('scrollend'));
     expect(moved).not.toHaveBeenCalled();
     travel(1640);
