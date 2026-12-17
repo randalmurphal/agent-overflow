@@ -1303,3 +1303,47 @@ func TestABootAfterAStagedSendDiedInItsStartRestoresWhatWaitedAheadOfItsText(t *
 		t.Fatalf("the staged send's replay after the boot = %v; want the staged session refused", err)
 	}
 }
+
+// A person's message with review comments, sent ahead of the queue, whose
+// start finds the assistant's session gone, goes back with the queue as the
+// person wrote it: the successor's composer holds the waiting message, then
+// the opener, once each and without the rendered comments, and the comments
+// are drafts again.
+func TestAnOpenerWithReviewCommentsThatFindsTheSessionGoneIsCarriedWithoutThem(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	testAssistant(t, f.app, f.caller.ID)
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	if _, err := f.app.store.UpdateSessionRef(f.caller.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	f.queueWaiting(t)
+	comment, err := f.app.CreateDiffReviewComment(t.Context(), f.caller.ID, diffReviewPRInput("Rename the counter."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := holdSessionLossHandOff(t, f.app, nil)
+	if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	opts := pageSendOptions(uuid.NewString())
+	opts.RevisionSourceDiffReview = &SourceDiffReview{ThreadID: f.caller.ID, Scope: comment.Scope, SourceKey: comment.SourceKey}
+	opts.RevisionSourceDiffCommentIDs = []string{comment.ID}
+	opts.ConsumeDraft = &DraftSnapshot{Content: "the opener", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}
+	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, "the opener", opts); !isSessionGone(err) {
+		t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
+	}
+	if f.hasUserRow(t, "the opener") {
+		t.Fatal("the opener's row landed")
+	}
+	release()
+	successor := awaitCurrentThread(t, f.app, f.caller.ID)
+	waitUntil(t, 20*time.Second, func() bool { return strings.Contains(draftContent(t, f.app, successor), "the opener") })
+	if moved := draftContent(t, f.app, successor); moved != "my earlier words\n\nthe opener" {
+		t.Fatalf("the successor's composer = %q; want the waiting message, then the opener without its comments", moved)
+	}
+	if got, err := f.app.store.GetDiffReviewComment(store.ThreadReviewOwner(f.caller.ID), comment.ID); err != nil || got.Status != "draft" {
+		t.Fatalf("the opener's comment = %+v (%v); want it a draft again", got, err)
+	}
+}
