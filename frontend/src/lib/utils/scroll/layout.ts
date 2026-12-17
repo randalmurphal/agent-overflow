@@ -129,7 +129,7 @@ export function createScrollLayout(
     return delta;
   }
 
-  function scroll(top: number, publish?: (top: number, moved: boolean) => void): void {
+  function handleScroll(top: number, publish?: (top: number, moved: boolean) => void): void {
     // A measurement alone can also see a clamp. Only input and
     // delivered scroll events start motion.
     const travel = observe(top);
@@ -157,7 +157,7 @@ export function createScrollLayout(
   }
 
   return {
-    attach, place, observe, scroll, shift, settle,
+    attach, place, observe, handleScroll, shift, settle,
     get top() { return observedTop; },
     get origin() { return origin; },
     get touching() { return touching; },

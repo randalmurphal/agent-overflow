@@ -136,7 +136,7 @@ export function createListPosition(source: ListPositionSource) {
   }
 
   function observe(next: number): void {
-    layout.scroll(next, publishScroll);
+    layout.handleScroll(next, publishScroll);
   }
 
   // A placement replaces the view. A spring frame can land between a

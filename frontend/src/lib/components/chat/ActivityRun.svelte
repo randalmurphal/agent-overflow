@@ -495,7 +495,7 @@
     if (!clip) return;
     const top = observedScrollTopFromEvent(event) ?? clip.scrollTop;
     if (!pagingArmed || dragOwner !== null) layout.place(top);
-    if (pagingArmed) layout.scroll(top, publishClipScroll);
+    if (pagingArmed) layout.handleScroll(top, publishClipScroll);
   }
 
   function publishClipScroll(top: number): void {

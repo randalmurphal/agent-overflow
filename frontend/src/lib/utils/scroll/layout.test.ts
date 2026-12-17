@@ -24,7 +24,7 @@ function fixture() {
   onTestFinished(detach);
   function travel(top: number) {
     el.scrollTop = top;
-    layout.scroll(top);
+    layout.handleScroll(top);
   }
   return { el, box, moved, layout, travel, detach };
 }
@@ -184,7 +184,7 @@ describe('content shifts during native scrolling', () => {
     travel(1800);
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -160 }));
     expect(layout.shift(box, 1800, 120)).toBeNull();
-    layout.scroll(1800);
+    layout.handleScroll(1800);
     el.dispatchEvent(new Event('scrollend'));
     expect(moved).not.toHaveBeenCalled();
     travel(1640);

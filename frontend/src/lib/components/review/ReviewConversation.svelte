@@ -212,7 +212,7 @@
       else noteArrivalSeen(scroller);
     };
     life.listen(scroller, 'scroll', () => {
-      if (layout.top !== null) layout.scroll(scroller.scrollTop, publish);
+      if (layout.top !== null) layout.handleScroll(scroller.scrollTop, publish);
     }, { passive: true });
     life.add(() => layout.place(null));
     return life.dispose;
