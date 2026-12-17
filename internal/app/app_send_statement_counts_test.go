@@ -16,7 +16,8 @@ import (
 // TestWhatAPersonsSendReadsOnAThreadThatNeverStaged counts the statements
 // a person's send runs on a thread whose draft stages nothing, on each path
 // the staged send reads on: a queued message, a send while a queued message
-// waits, a send while a turn runs, and a direct send. Before staging the
+// waits, a send while a turn runs, and a direct send whose session start
+// fails, since the fixture runs no provider. Before staging the
 // counts were 15, 31, 31, and 75. Each admission of a draft snapshot adds
 // one read of the draft's next_session column
 // (requireSnapshotStagesTheDraftsSession); a send that resolves to queue is
@@ -30,7 +31,8 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 	a := newTestAppWithStore(t)
 	a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 	holdFlushQueue(a)
-	a.setStartSessionFn(func(string) error { return errors.New("no provider in this test") })
+	noProvider := errors.New("no provider in this test")
+	a.setStartSessionFn(func(string) error { return noProvider })
 	statements := func() uint64 {
 		stats := a.store.PoolStats()
 		return stats.Reader.StatementHits + stats.Reader.StatementMisses + stats.Writer.StatementHits + stats.Writer.StatementMisses
@@ -54,7 +56,7 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 		insertUserItem(t, a.store, id, id+":user:0", 0, "hi")
 		return id
 	}
-	count := func(threadID, text string, send func(threadID string, opts SendMessageOptions) error) uint64 {
+	count := func(threadID, text string, send func(threadID string, opts SendMessageOptions) error, wantErr error) uint64 {
 		t.Helper()
 		if err := a.SaveDraft(context.Background(), threadID, text, nil, nil, nil); err != nil {
 			t.Fatal(err)
@@ -64,7 +66,9 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 		before := statements()
 		err := send(threadID, opts)
 		n := statements() - before
-		t.Logf("%s: %d statements, %v", text, n, err)
+		if wantErr == nil && err != nil || wantErr != nil && !errors.Is(err, wantErr) {
+			t.Fatalf("%s: %v, want %v", text, err, wantErr)
+		}
 		return n
 	}
 	queue := func(threadID string, opts SendMessageOptions) error {
@@ -76,10 +80,10 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 		return err
 	}
 	idle := newThread("idle", true)
-	queued := count(idle, "queued", queue)
-	waiting := count(idle, "while a message waits", send)
-	working := count(newThread("working", false), "while a turn runs", send)
-	direct := count(newThread("direct", true), "direct", send)
+	queued := count(idle, "queued", queue, nil)
+	waiting := count(idle, "while a message waits", send, nil)
+	working := count(newThread("working", false), "while a turn runs", send, nil)
+	direct := count(newThread("direct", true), "direct, its start failing", send, noProvider)
 	if queued != 16 || waiting != 34 || working != 33 || (direct != 76 && direct != 77) {
 		t.Fatalf("queued %d, while a message waits %d, while a turn runs %d, direct %d; want 16, 34, 33, and 76 or 77", queued, waiting, working, direct)
 	}

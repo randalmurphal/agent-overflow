@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
@@ -785,9 +786,9 @@ func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
 	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words", "from the other screen")
 }
 
-// A staged send with nothing waiting writes its row before its start, as
-// any send does: a start that fails leaves the row with a failed turn,
-// which took nothing, and the retry carries the block.
+// A staged send with nothing waiting starts its session before its row is
+// written: a start that fails writes nothing of the message, and the retry
+// is still the session's first message and carries the block.
 func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -798,6 +799,9 @@ func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 		t.Fatal("the send whose start failed was accepted")
 	}
 	f.app.setStartSessionFn(nil)
+	if f.hasUserRow(t, "on sonnet") {
+		t.Fatal("the send whose start failed wrote its row")
+	}
 	f.send(t, "the retry")
 	sent := f.claudeSent(t)
 	if last := sent[len(sent)-1]; !strings.HasPrefix(last, appMessageOpening+switchBlockOpening) || !strings.HasSuffix(last, "the retry") {
@@ -1067,6 +1071,9 @@ func TestAStagedOpenerWritesNothingUntilItsSessionStarts(t *testing.T) {
 	<-entered
 
 	after := &switchFixture{requestFixture: f.restart(t)}
+	if err := after.app.restoreComposersAtBoot(); err != nil {
+		t.Fatal(err)
+	}
 	if after.hasUserRow(t, "on sonnet") {
 		t.Fatal("the message's row landed while its session's start was blocked")
 	}
@@ -1170,5 +1177,81 @@ func TestAStagedSendSwitchesOnceForItsIdAndForItsSnapshot(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Fatalf("the message has %d rows, want 1", rows)
+	}
+}
+
+// An assistant's message that opens the session a switch started, sent from
+// the draft when that session's saved transcript is gone, fails as any send
+// that finds the session gone: the client is told the handoff carries the
+// text, and the text is in the successor's composer once, not in the past
+// thread's as well.
+func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	testAssistant(t, f.app, f.caller.ID)
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	if _, err := f.app.store.UpdateSessionRef(f.caller.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	release := holdSessionLossHandOff(t, f.app, nil)
+	if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sendDraft(DraftSnapshot{Content: "the opener", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false); !isSessionGone(err) {
+		t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
+	}
+	release()
+	successor := awaitCurrentThread(t, f.app, f.caller.ID)
+	waitUntil(t, 20*time.Second, func() bool { return draftContent(t, f.app, successor) == "the opener" })
+	if old := draftContent(t, f.app, f.caller.ID); old != "" {
+		t.Fatalf("the past thread's composer = %q, want it empty", old)
+	}
+	if f.hasUserRow(t, "the opener") {
+		t.Fatal("the opener's row landed in the past thread")
+	}
+}
+
+// An app that dies while a staged send's session start is blocked, with
+// messages waiting, leaves them to the boot's restore as any death does:
+// the person's queued message goes back to the composer ahead of the
+// staged send's text, which the draft kept with nothing staged; the app's
+// message leaves the composer alone; and the queue holds nothing.
+func TestABootAfterAStagedSendDiedInItsStartRestoresWhatWaitedAheadOfItsText(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	f.queueWaiting(t)
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	f.app.setStartSessionFn(func(string) error {
+		close(entered)
+		<-release
+		return errors.New("the app died")
+	})
+	sent := make(chan error, 1)
+	go func() {
+		_, err := f.sendDraft(snapshot, false)
+		sent <- err
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-sent
+	})
+	<-entered
+
+	after := &switchFixture{requestFixture: f.restart(t)}
+	if err := after.app.restoreComposersAtBoot(); err != nil {
+		t.Fatal(err)
+	}
+	if draft, found := after.storedDraft(t); !found || draft.Content != "my earlier words\n\non sonnet" || !draft.NextSession.IsZero() {
+		t.Fatalf("after the boot the draft = %+v, found %v; want the person's queued message, then the staged send's text, with nothing staged", draft, found)
+	}
+	if rows := durableQueueRows(t, after.app, f.caller.ID); len(rows) != 0 {
+		t.Fatalf("after the boot the queue holds %+v, want nothing", rows)
+	}
+	if after.hasUserRow(t, "on sonnet") {
+		t.Fatal("the staged send's row landed")
 	}
 }
