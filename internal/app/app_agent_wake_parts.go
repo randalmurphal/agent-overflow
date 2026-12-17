@@ -82,10 +82,11 @@ func partsNameIDs(parts []agentmeta.JoinedPart, ids []string) bool {
 }
 
 // agentAppPartRoot is the send id root of a message the app wrote for a
-// thread (a loop or watch wake, an outside send, a worker's prompt), or
-// empty for any other message, which is a person's.
+// thread (a loop or watch wake, an outside send, a worker's prompt, an
+// assistant's opening, the notice that the user stopped a worker it
+// spawned), or empty for any other message, which is a person's.
 func agentAppPartRoot(sendID string) string {
-	for _, root := range []string{agentWakeSendIDRoot, agentSendIDRoot, workerPromptSendIDRoot, assistantSendIDRoot} {
+	for _, root := range []string{agentWakeSendIDRoot, agentSendIDRoot, workerPromptSendIDRoot, assistantSendIDRoot, workerStoppedSendIDRoot} {
 		if strings.HasPrefix(sendID, root) {
 			return root
 		}

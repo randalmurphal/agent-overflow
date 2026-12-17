@@ -20,6 +20,7 @@ import type {
 import { ingestPanes } from './panes.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { applySendsPendingFrame } from './threadStatuses.svelte';
+import { applyItemStreamEvent } from './eventsItemStream';
 import type { BackendKey } from '../transport/backendKey';
 
 export interface QueueStateChangedPayload {
@@ -129,13 +130,14 @@ export function applyQueueRestored(evt: QueueRestoredPayload | undefined): void 
     queueItemIds: evt.queueItemIds ?? [],
     userItemIds: evt.userItemIds ?? [],
   });
-  const userItemIds = evt.userItemIds ?? [];
+  // The backend deleted these rows when it restored their content to the
+  // draft. Their removal joins the item stream, behind an upsert of the
+  // same row that is still waiting for the render flush.
+  for (const itemId of evt.userItemIds ?? []) {
+    applyItemStreamEvent({ action: 'remove', threadId: evt.threadId, itemId });
+  }
   for (const pane of ingestPanes()) {
     if (pane.threadId !== evt.threadId) continue;
-    // The backend deleted these rows when it restored their content to
-    // the draft (failed Codex resend, session death); drop any mounted
-    // timeline rows so the UI matches the store.
-    for (const id of userItemIds) pane.removeItemById(id, evt.threadId);
     const draft = getComposerDraftForPane(pane.paneId);
     if (draft) {
       void draft.reloadFromBackend(evt.threadId);

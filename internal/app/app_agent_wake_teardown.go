@@ -343,6 +343,11 @@ func (a *App) settleNotTakenInWithLock(threadID string, owed []notTakenIn, mutat
 				a.outsideSendNotTakenIn(threadID, m.message, m.sendWhy)
 			case strings.HasPrefix(m.sendID, assistantSendIDRoot):
 				a.requeueAssistantMessageWithLock(threadID, m.sendID, m.message.Text(), mutationsHeld)
+			case strings.HasPrefix(m.sendID, workerStoppedSendIDRoot):
+				// A message that did not split is in the composer whole.
+				if m.message.Text() != "" {
+					a.requeueWorkerStoppedNotice(threadID, m.sendID, m.message, mutationsHeld)
+				}
 			default:
 				if wakeID, _, ok := agentWakeFromSendID(m.sendID); ok {
 					a.noteAgentWakeUndelivered(threadID, wakeID, m.wakeOutcome, m.message.Text())

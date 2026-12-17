@@ -272,11 +272,13 @@ export type ItemStreamEvent =
 	  | ({ action: 'meta' } & ItemMetaEvent)
 	  | ({ action: 'patch' } & ItemPatchEvent)
 	  /**
-	   * A row the backend deleted. The one producer is the Claude
+	   * A row the backend deleted. The wire producer is the Claude
 	   * queue-boundary merge fold: the provider merged several dispatched
 	   * messages into one transcript entry, so the surviving row is upserted
 	   * as their join and the others are removed. Both arrive on this channel
-	   * in one batch, so the fold never renders half-applied.
+	   * in one batch, so the fold never renders half-applied. The client
+	   * also queues one for each row a `provider:queue_restored` names, whose
+	   * text went back to the draft.
 	   */
 	  | {
 	      action: 'remove';
