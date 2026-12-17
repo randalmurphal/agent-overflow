@@ -17,7 +17,6 @@
   import { UNMEASURED } from '../../utils/virtual/sizes';
   import {
     measureReadingAnchorShift,
-    readingAnchorContainsOffset,
     sampleReadingAnchor,
     type ReadingAnchor,
   } from '../../utils/virtual/readingAnchor';
@@ -209,16 +208,6 @@
   let deliveredFooterSize = untrack(() => renderFooterSize);
   let appliedIntrinsicViewportLimitCss: string | undefined;
 
-  function syncLiveScrollBeforeMutation(checkBottomClamp: boolean): void {
-    if (
-      position.syncBeforeMutation(checkBottomClamp) &&
-      readingAnchor &&
-      !readingAnchorContainsOffset(readingAnchor, position.top)
-    ) {
-      readingAnchor = null;
-    }
-  }
-
   // A header-only resize can leave the header itself anchored. When
   // rows move in the same flush, keep the retained row instead. Reconcile
   // before pricing the header so both offsets share one pre-layout mark.
@@ -230,7 +219,7 @@
     priorHeaderSize = next;
     geometryVersion++;
     reconcile();
-    syncLiveScrollBeforeMutation(false);
+    position.syncBeforeMutation(false);
     position.headerChanged(prior);
   });
 
@@ -541,14 +530,14 @@
       case 'unchanged':
         break;
       case 'head':
-        syncLiveScrollBeforeMutation(false);
+        position.syncBeforeMutation(false);
         position.queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
         break;
       case 'tail':
         position.queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
         break;
       case 'keyed':
-        syncLiveScrollBeforeMutation(false);
+        position.syncBeforeMutation(false);
         position.queueUpdate(engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys)));
     }
     return { items, keys: nextKeys, mutation };
@@ -620,36 +609,38 @@
   // against the state the previous batch left behind.
   let readingAnchor: ReadingAnchor | null = null;
 
-  function readingAnchorWanted(offset?: number): boolean {
-    if (scrollHost.kind === 'controlled') return !scrollHost.followsBottom();
-    return scrollHost.trackReadingAnchor?.(offset) ?? true;
+  function beginReading(): void {
+    untrack(() => refreshReadingAnchor(position.top, true));
   }
 
   // The measured layout identifies the row even when its content has moved.
   // Exact rows never resize and unmeasured rows are hidden.
-  function straddlingRow(offset: number): HTMLElement | undefined {
+  function straddlingRow(offset: number) {
     if (engine.getItemCount() === 0) return;
     const engineOffset = position.engineOffset(offset);
     const idx = engine.findItemIndex(engineOffset);
     if (idx < 0 || estimate?.isExact?.(idx) || !engine.isMeasuredAt(idx)) return;
-    const top = engine.getItemOffset(idx);
-    if (top < engineOffset && top + engine.sizeAt(idx) > engineOffset) {
-      return rowElementByIndex.get(idx);
-    }
+    const rowDepth = engineOffset - engine.getItemOffset(idx);
+    if (rowDepth <= 0 || rowDepth >= engine.sizeAt(idx)) return;
+    const row = rowElementByIndex.get(idx);
+    if (row) return { row, rowDepth };
   }
 
   function refreshReadingAnchor(offset: number, layoutChanged: boolean): void {
     const scroller = observedScroller;
-    const row = scroller && readingAnchorWanted(offset) && straddlingRow(offset);
-    if (!scroller || !row) {
+    // When taking a new baseline the hit test sees any travel that has
+    // reached the DOM ahead of its scroll event. Use that same depth.
+    const target = scroller && position.readingAnchorWanted(offset)
+      && straddlingRow(layoutChanged ? position.liveTop() : offset);
+    if (!scroller || !target) {
       readingAnchor = null;
     } else if (
       layoutChanged ||
-      readingAnchor?.rowEl !== row ||
-      readingAnchor.scrollTop !== offset ||
-      !readingAnchor.anchorEl.isConnected
+      readingAnchor?.rowEl !== target.row ||
+      readingAnchor.rowDepth !== target.rowDepth ||
+      !readingAnchor.block.el.isConnected
     ) {
-      readingAnchor = sampleReadingAnchor({ scroller, row, scrollTop: offset, previous: readingAnchor });
+      readingAnchor = sampleReadingAnchor({ scroller, ...target, previous: readingAnchor });
     }
   }
 
@@ -661,13 +652,13 @@
   //
   // Recheck ownership at use. A jump to the end can resume follow
   // between a sample and its measurement without firing a scroll event.
-  function measureStraddleShift(index: number): number {
+  function measureStraddleShift(index: number, rowDepth: number): number {
     const anchor = readingAnchor;
-    if (!anchor || !readingAnchorWanted()) return 0;
+    if (!anchor || !position.readingAnchorWanted()) return 0;
     if (rowIndexes.get(anchor.rowEl) !== index) return 0;
     // The post-layout pass needs a fresh baseline even when the shifts cancel.
     readingAnchor = null;
-    return measureReadingAnchorShift(anchor) ?? 0;
+    return measureReadingAnchorShift(anchor, rowDepth) ?? 0;
   }
 
   function deferNewRowObservationUntilNextFrame(): void {
@@ -794,7 +785,7 @@
     }
     if (viewportHeight !== undefined) position.update(engine.applyViewportResize(viewportHeight));
     if (resizes.length) {
-      syncLiveScrollBeforeMutation(true);
+      position.syncBeforeMutation(true);
       position.update(engine.applyMeasurements(resizes, measureStraddleShift));
     }
     if (intrinsicViewportLimitCss !== undefined) applyIntrinsicViewportSize();
@@ -905,7 +896,7 @@
     if (!scroller) return;
     if (event.target !== scroller) {
       const anchor = readingAnchor;
-      if (anchor && event.target instanceof Node && anchor.anchorEl && event.target.contains(anchor.anchorEl)) {
+      if (anchor && event.target instanceof Node && event.target.contains(anchor.block.el)) {
         readingAnchor = null;
       }
     }
@@ -917,7 +908,7 @@
     const scroller = observedScroller;
     if (!scroller || event.target !== scroller) return;
     const offset = position.eventTop(event, scroller);
-    if (offset !== readingAnchor?.scrollTop) refreshReadingAnchor(offset, false);
+    refreshReadingAnchor(offset, false);
     position.observe(offset, onscroll);
   }
 
@@ -954,7 +945,7 @@
     const passive = { passive: true } as const;
     life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
     life.listen(scroller, 'scroll', handleScroll, passive);
-    life.add(position.attach(scroller));
+    life.add(position.attach(scroller, beginReading));
     return life.dispose;
   });
 
@@ -979,6 +970,7 @@
   $effect(() => {
     const host = scrollHost;
     return untrack(() => host.connect({
+      beginReading,
       noteScrollTopWritten: position.noteScrollTopWritten,
       subscribeContentGeometry,
     }));

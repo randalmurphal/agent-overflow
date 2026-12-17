@@ -8,14 +8,23 @@ import { openScrollableConversation } from './review-conversation-live-flow.js';
 // Use desktop geometry and native mouse and keyboard input on both engines.
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
-async function travelDuringResize(list: Locator, selector: string, input: () => Promise<void>): Promise<void> {
+async function travelDuringResize(
+  list: Locator, selector: string, input: () => Promise<void>,
+  resizeOn: 'scroll' | 'wheel' | 'keydown' = 'scroll',
+): Promise<void> {
   // Compare to the engine's own distance. Page Up in particular depends on
-  // the platform. Change a block above the reader on the first scroll event.
+  // the platform. A resize can land on the first input leaving follow or
+  // partway through the gesture while already reading.
   let control = 0;
   for (const delta of [0, 160, -160]) {
-    await list.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 300; });
+    if (resizeOn === 'scroll') {
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 300; });
+    } else {
+      await list.press('End');
+      await waitForBottomArrival(list);
+    }
     await waitForScrollSettle(list);
-    const marker = await list.evaluateHandle((el, { selector, delta }) => {
+    const marker = await list.evaluateHandle((el, { selector, delta, resizeOn }) => {
       const blocks = [...el.querySelectorAll<HTMLElement>(selector)];
       const top = el.getBoundingClientRect().top;
       const line = blocks.find((node) => node.getBoundingClientRect().bottom > top);
@@ -23,11 +32,11 @@ async function travelDuringResize(list: Locator, selector: string, input: () => 
       if (!line || line === first || first.getBoundingClientRect().bottom >= top) {
         throw new Error('Expected a mounted block above the reading point');
       }
-      el.addEventListener('scroll', () => {
+      el.addEventListener(resizeOn, () => {
         if (delta) first.style.paddingTop = delta > 0 ? '160px' : '';
-      }, { once: true });
+      }, { once: true, passive: true });
       return { line, y: line.getBoundingClientRect().top, top: el.scrollTop, height: el.scrollHeight };
-    }, { selector, delta });
+    }, { selector, delta, resizeOn });
     try {
       await input();
       await expect.poll(() => list.evaluate((el, m) => el.scrollTop !== m.top, marker)).toBe(true);
@@ -65,7 +74,9 @@ for (const key of ['wheel', 'PageUp']) {
     await waitForBottomArrival(list);
     if (key === 'wheel') await page.getByTestId('message-timeline-viewport').hover();
     else await list.focus();
-    await travelDuringResize(list, 'p', () => key === 'wheel' ? page.mouse.wheel(0, -330) : page.keyboard.press(key));
+    const input = () => key === 'wheel' ? page.mouse.wheel(0, -330) : page.keyboard.press(key);
+    await travelDuringResize(list, 'p', input, key === 'wheel' ? 'wheel' : 'keydown');
+    await travelDuringResize(list, 'p', input);
   });
 }
 

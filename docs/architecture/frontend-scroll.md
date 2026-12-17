@@ -772,8 +772,11 @@ This order gives the writer the new scroll range.
 ### Native travel during layout
 
 An instant `scrollBy` can stop an in-flight wheel or keyboard animation
-in WebKit. During native travel, `utils/scroll/layout.ts` offsets the
-content box by the opposite of the correction. For example, if 200 px
+in WebKit. `utils/scroll/layout.ts` protects the gesture from the wheel
+or navigation key event, even when a resize precedes the first scroll
+event. A change in position outside the writer's own moves also starts
+protection. The content box receives the opposite of the correction
+until the gesture ends. For example, if 200 px
 of history arrive above the reader, a margin of −200 px keeps the same
 line in place while the browser finishes the gesture.
 
@@ -786,11 +789,13 @@ surface writer in the same call. The writer accounts for travel already
 visible in the DOM and any clamp caused by the new range.
 
 A continuing upward trackpad gesture can reach the old start of the
-list. Within one viewport of that edge, the next wheel event restores
-the range if the previous step has landed. Restoring on every wheel
-would cancel a still-moving notch. Explicit navigation restores the
-range before measuring a destination. A wheel that rejoins bottom
-follow within the arrival tolerance can finish its last pixels.
+list. Within one viewport of that edge, the next pixel-mode wheel event
+restores the range if the previous step has landed. Restoring on every
+wheel would cancel a still-moving notch. Line-mode wheels and relative
+keys such as Page Up restore the range at the edge or at rest. Explicit
+navigation restores the range before measuring a destination. A wheel
+that rejoins bottom follow within the arrival tolerance can finish its
+last pixels.
 
 Activity clips and review conversations use the same layout owner.
 Their measured shifts already account for any clamp at measurement.
@@ -805,12 +810,27 @@ spans the top, only changes above the reading point should move the
 scroller. `utils/virtual/readingAnchor.ts` measures the anchor relative to
 the top of its own row, so earlier rows are counted only once.
 
-Sample the center of the visible row one pixel inside the top of the
-scroller. A WebKit timeline can have a wider scroll box than its content.
-A margin between blocks hits their parent, which can stay still while
-the paragraphs move. Use the caret at that point to locate the adjacent
-blocks and anchor the next one when the point falls in the gap. Keep
-that sample across input that stays within the gap or the block.
+When control passes to the reader, sample the center of the visible row
+one pixel inside the top of the scroller. On touch, take the sample at
+contact so an earlier block can resize before the first drag without
+moving the text under the finger. A tap leaves follow active. Use the live
+position for the initial sample because the DOM can already reflect
+travel that has yet to produce a scroll event.
+
+A WebKit timeline can have a wider scroll box than its content. Sample
+within the visible part. A margin between blocks hits their
+parent, which can stay still while the paragraphs move. The caret at
+that point identifies the adjacent blocks. Anchor the following block
+in the gap and keep the preceding block's bounds for upward travel.
+
+A scroll event can arrive after layout changed but before measurement.
+Keep the old sample until the engine measures that row. Use the change
+in depth inside the row to locate the reader in the old layout. A
+correction for earlier rows or a released margin can change `scrollTop`
+without moving the reader inside the message.
+The measurement needs a sample from before the change in the same row.
+It cannot reconstruct that layout if reflow preceded the first sample
+or the reader crossed a row boundary during the resize.
 
 When the row width changes, keep the same fraction of the way through
 a rewrapped paragraph. At a fixed width, new text can grow below the
@@ -1230,7 +1250,9 @@ whose rows rewrap when a native scrollbar appears. Both use a sibling
 geometry after measurement. Only trailing content outside the list
 needs a separate content observer. Hidden bars sample on reveal.
 A pointer press uses the displayed thumb for hit testing and the
-restored range for the resulting drag or page.
+restored range for the resulting drag or page. The pane divider and the
+adjacent track share `--pane-divider-inset` so their pointer targets
+meet without overlapping. Compact panes have no divider.
 
 Activity rows share a column with the surrounding prose. An inset for a
 native gutter would break that alignment. See

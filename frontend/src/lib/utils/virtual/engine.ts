@@ -70,14 +70,15 @@ export interface VirtualEngine {
    *
    * `measureStraddleShift` supplies sub-row attribution for the at-most-one
    * row spanning the viewport top: how much of that row's delta landed
-   * ABOVE the reading position. The engine calls it only for that row and
+   * ABOVE the reading position. `rowDepth` is the distance from the old
+   * row top to the viewport top. The engine calls it only for that row and
    * only when its size actually changed, so there is no call sequence in
    * which a caller can attribute a shift to the wrong row. Omit it (or
    * return 0) to compensate nothing for the straddling row. See
    * `readingAnchor.ts` for the DOM-side measurement. */
   applyMeasurements(
     entries: readonly (readonly [index: number, size: number])[],
-    measureStraddleShift?: (index: number) => number,
+    measureStraddleShift?: (index: number, rowDepth: number) => number,
   ): EngineUpdate | null;
   /** Data length changed to `count`; `headSplice` rows of that change were
    * inserted (+) / removed (-) at the head, and the rest is tail
@@ -266,7 +267,7 @@ export function createEngine(options: EngineOptions): VirtualEngine {
           // its estimate (UNMEASURED → same px still counts as changed).
           // Its bounded shift is necessarily 0, so asking would only cost
           // the measurer a DOM read.
-          delta += boundStraddleShift(measureStraddleShift(index), rowDelta);
+          delta += boundStraddleShift(measureStraddleShift(index, scrollOffset - top), rowDelta);
         }
       }
 

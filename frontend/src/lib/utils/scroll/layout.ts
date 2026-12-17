@@ -28,6 +28,7 @@ export function createScrollLayout(
 ) {
   let viewport: HTMLElement | undefined;
   let moving = false;
+  let sawScroll = false;
   let lastTop = 0;
   let wheelTarget: number | undefined;
   let origin = 0;
@@ -55,35 +56,45 @@ export function createScrollLayout(
 
   const idle = createScrollEndSynthesis(() => {
     settle();
-    onIdle?.();
+    if (sawScroll) onIdle?.();
+    sawScroll = false;
   });
 
-  function attach(scroller: HTMLElement): () => void {
+  // WebKit can deliver resize before the first step of a wheel or key
+  // animation. Protect that step too. A gesture at an edge may produce
+  // no scroll event. Arm the fallback without restarting the interval
+  // measured from the last real scroll.
+  function startMotion(): void {
+    if (moving) return;
+    moving = true;
+    idle.arm();
+  }
+
+  function attach(scroller: HTMLElement, onTouchStart?: () => void): () => void {
     viewport = scroller;
     layouts.set(scroller, settle);
     const life = createLifetime();
     const passive = { passive: true } as const;
     life.listen(scroller, 'scrollend', settle, passive);
     life.listen(scroller, 'wheel', (event) => {
-      idle.noteWheel(event);
+      if (event.defaultPrevented || event.ctrlKey || !event.deltaY) return;
+      const towardHeldStart = origin < 0 && event.deltaY < 0 && event.deltaMode === 0;
+      if ((!moving || towardHeldStart) && wheelConsumedBelow(event, scroller)) return;
+      if (sawScroll) idle.noteWheel(event);
       // Continuous input can reach physical zero after a prepend. Restore
       // the range before the next step, only when the last one has landed.
       // A second wheel notch may arrive halfway through the first animation.
-      if (origin >= 0 || event.ctrlKey || event.deltaY >= 0 || event.deltaMode !== 0) {
-        wheelTarget = undefined;
-        return;
-      }
-      if (wheelTarget !== undefined && lastTop <= wheelTarget && lastTop < scroller.clientHeight
-        && !wheelConsumedBelow(event, scroller)) {
+      if (towardHeldStart && wheelTarget !== undefined && lastTop <= wheelTarget && lastTop < scroller.clientHeight) {
         settle();
       } else {
-        wheelTarget = lastTop + event.deltaY;
+        wheelTarget = towardHeldStart ? lastTop + event.deltaY : undefined;
       }
+      startMotion();
     }, passive);
     life.listen(scroller, 'keydown', (event) => {
-      if (origin && (event.key === 'Home' || event.key === 'End') && navigationKeyScrollDelta(event, scroller)) {
-        settle();
-      }
+      if (!navigationKeyScrollDelta(event, scroller)) return;
+      if (event.key === 'Home' || event.key === 'End') settle();
+      else startMotion();
     });
     life.listen(scroller, 'pointerdown', (event) => {
       if (origin && inScrollbarGutter(scroller, event)) settle();
@@ -91,12 +102,14 @@ export function createScrollLayout(
     life.listen(scroller, 'touchstart', () => {
       settle();
       idle.noteTouchStart();
+      onTouchStart?.();
     }, passive);
     life.listen(scroller, 'touchend', idle.noteTouchEnd, passive);
     life.listen(scroller, 'touchcancel', idle.noteTouchEnd, passive);
     return () => {
       life.dispose();
       idle.cancel();
+      sawScroll = false;
       settle();
       if (layouts.get(scroller) === settle) layouts.delete(scroller);
       viewport = undefined;
@@ -107,6 +120,7 @@ export function createScrollLayout(
   // compares against its write mirror, when it has one.
   function noteScroll(top: number, traveled: boolean): void {
     lastTop = top;
+    sawScroll = true;
     idle.noteScroll();
     idle.arm();
     if (traveled) moving = true;
@@ -126,7 +140,11 @@ export function createScrollLayout(
     return null;
   }
 
-  return { attach, noteScroll, shift, settle, get origin() { return origin; } };
+  return {
+    attach, noteScroll, shift, settle,
+    get origin() { return origin; },
+    get touching() { return idle.touching; },
+  };
 }
 
 // A virtual list passes the pre-layout mark to its scroll ledger. These

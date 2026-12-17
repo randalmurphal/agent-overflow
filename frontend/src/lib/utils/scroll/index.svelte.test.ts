@@ -404,7 +404,9 @@ describe('createUseStickToBottomController', () => {
 
       controller.jumpToBottom();
       const placed: number[] = [];
+      const beginReading = vi.fn();
       const unsubscribe = host.connect({
+        beginReading,
         noteScrollTopWritten(top) {
           expect(controller.owner).toBe('reading');
           placed.push(top);
@@ -414,6 +416,7 @@ describe('createUseStickToBottomController', () => {
       controller.readAt(90);
       unsubscribe();
       controller.jumpToBottom();
+      expect(beginReading).toHaveBeenCalledOnce();
       expect(placed).toEqual([90]);
     });
 

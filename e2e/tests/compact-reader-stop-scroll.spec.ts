@@ -38,6 +38,44 @@ test('a slow touch drag in sub-pixel steps escapes follow while output streams',
   await reader.streamRestAndExpectHeld();
 });
 
+test('text stays under the finger when an earlier paragraph grows before the first drag step', async ({ harness, page }) => {
+  const summary = Array.from({ length: 90 }, (_, i) => `Paragraph ${i}.`).join('\n\n');
+  await harness.rpc('HarnessSeed', { projects: [{ name: 'reader', repo: {}, threads: [{
+    title: 'Reading', turns: [{ userText: 'Explain.', items: [{ kind: 'assistant_text', summary }] }],
+  }] }] });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const scroll = page.getByTestId('message-timeline-scroll');
+  await expect(scroll.getByText('Paragraph 89.', { exact: true })).toBeAttached();
+  await waitForWebFonts(page);
+  await waitForBottomArrival(scroll);
+  await waitForScrollSettle(scroll);
+  const travel = await scroll.evaluate(async (el) => {
+    const box = el.getBoundingClientRect();
+    const line = [...el.querySelectorAll('p')].find(p => p.getBoundingClientRect().top > box.top + 60)!;
+    const first = el.querySelector('p')!;
+    const start = line.getBoundingClientRect().top;
+    const touch = (type: string, dy: number) => {
+      const event = new Event(type, { bubbles: true });
+      const point = { clientX: box.left + box.width / 2, clientY: start + dy };
+      Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [point] });
+      el.dispatchEvent(event);
+    };
+    touch('touchstart', 0);
+    first.style.paddingTop = '160px';
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const atContact = line.getBoundingClientRect().top - start;
+    touch('touchmove', 72);
+    el.scrollTop -= 72;
+    touch('touchend', 72);
+    await new Promise(requestAnimationFrame);
+    return { atContact, afterDrag: line.getBoundingClientRect().top - start };
+  });
+  expect(Math.abs(travel.atContact)).toBeLessThanOrEqual(1);
+  expect(Math.abs(travel.afterDrag - 72)).toBeLessThanOrEqual(1);
+});
+
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(`the compact activity row preserves follow and a detached reader across turns (motion: ${reducedMotion})`, async ({ harness, page }) => {
     await page.emulateMedia({ reducedMotion });

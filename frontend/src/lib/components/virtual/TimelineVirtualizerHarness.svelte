@@ -31,7 +31,8 @@
     type RowEstimate,
     type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
-  import type { ScrollWriteKind } from '../../utils/scroll/types';
+  import { resolveScrollDestination } from '../../utils/scroll/layout';
+  import type { ScrollDestination, ScrollWriteKind } from '../../utils/scroll/types';
 
   interface Props {
     initialRows: HarnessRow[];
@@ -157,9 +158,11 @@
   const scrollHost = $derived<VirtualizerScrollHost>(
     controlledHost ?? {
       kind: 'standalone',
-      applyScrollTarget(top: number) {
-        (applyScrollTargetProp ?? list.applyScrollTarget)(top);
-        if (scrollEl) publishWrite?.(scrollEl.scrollTop, 'place');
+      applyScrollTarget(to: ScrollDestination) {
+        if (!scrollEl) return;
+        if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
+        else list.applyScrollTarget(to);
+        publishWrite?.(scrollEl.scrollTop, 'place');
       },
       connect(list) {
         publishWrite = list.noteScrollTopWritten;

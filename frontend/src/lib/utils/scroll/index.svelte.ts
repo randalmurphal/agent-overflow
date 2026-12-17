@@ -298,6 +298,7 @@ export function createUseStickToBottomController(
     getScrollEl: () => scrollEl,
     ownershipChanged: () => {
       ownershipRevision += 1;
+      if (intent.owner === 'reading') list?.beginReading();
       publishOwner?.();
     },
     pauseDepth: () => pauseDepth,

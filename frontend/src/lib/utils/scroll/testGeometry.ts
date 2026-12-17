@@ -14,6 +14,7 @@ import type { UseStickToBottomController } from './types';
 export function connectTestList(controller: UseStickToBottomController) {
   let receive: ((sample: ContentGeometrySample) => void) | undefined;
   controller.virtualizerHost.connect({
+    beginReading() {},
     noteScrollTopWritten() {},
     subscribeContentGeometry(listener) {
       receive = listener;

@@ -1398,6 +1398,130 @@ describe('straddling-row attribution (reading anchor)', () => {
     expect(compensations[0].target).toBe(top - 5 - 190);
   });
 
+  async function followTallRow() {
+    const stick = createUseStickToBottomController();
+    const { harness, scrollEl } = mountHarness({
+      initialRows: straddleRows().slice(0, TALL_INDEX + 1),
+      renderAll: true,
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    onTestFinished(stick.detach);
+    await waitForStableGeometry(scrollEl, 'last message measured');
+    stick.jumpToBottom();
+    await waitForStableGeometry(scrollEl, 'following at the bottom');
+    expect(stick.isSticky).toBe(true);
+    const body = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-body]')!;
+    return { stick, harness, scrollEl, body };
+  }
+
+  it('holds the line under a finger before the first drag without making a tap leave follow', async () => {
+    const { stick, harness, scrollEl, body } = await followTallRow();
+    await waitFor(() => stick.isWarm, 'the bottom follow glide is ready');
+    stick.markStructuralContentPending();
+    const start = body.getBoundingClientRect().top;
+    scrollEl.dispatchEvent(new TouchEvent('touchstart'));
+    harness.growRowHead('tall', 160);
+    await raf();
+    await raf();
+    expect(body.getBoundingClientRect().top).toBe(start);
+    expect(stick.isSticky).toBe(true);
+    scrollEl.dispatchEvent(new TouchEvent('touchend'));
+    expect(stick.isSticky).toBe(true);
+  });
+
+  it.each([
+    { delta: 160, lead: 0 },
+    { delta: -160, lead: 0 },
+    { delta: 55, lead: 120 },
+  ])('holds the line through a $delta px resize on the first wheel off the bottom ($lead px ahead)', async ({ delta, lead }) => {
+    const { stick, harness, scrollEl, body } = await followTallRow();
+    const start = body.getBoundingClientRect().top;
+    expect(start).toBeLessThan(scrollEl.getBoundingClientRect().top);
+    const top = scrollEl.scrollTop;
+    // Native scrolling may already have moved the text when the wheel
+    // hands it to the reader. Resize before the first scroll event.
+    await raf();
+    scrollEl.scrollTop -= lead;
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -90 }));
+    expect(stick.isSticky).toBe(false);
+    harness.growRowHead('tall', delta);
+    await raf();
+    await raf();
+    expect(body.getBoundingClientRect().top).toBe(start + lead);
+    if (!lead) expect(scrollEl.scrollTop).toBe(top);
+    scrollEl.scrollTop -= 90;
+    await waitForStableGeometry(scrollEl, 'first wheel through resize');
+    expect(body.getBoundingClientRect().top).toBe(start + lead + 90);
+  });
+
+  it('separates a held header correction from travel within a resizing row', async () => {
+    const shifts: number[] = [];
+    const { scrollEl, harness } = mountHarness({
+      initialRows: straddleRows(), headerSize: 400, renderAll: true,
+      onCompensation: ({ delta, target }) => {
+        shifts.push(delta);
+        scrollEl.scrollTop = target;
+      },
+    });
+    await waitForStableGeometry(scrollEl, 'tall row below the header');
+    const list = harness.handle()!;
+    const body = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-body]')!;
+    await raf();
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP + 400;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    shifts.length = 0;
+    const start = body.getBoundingClientRect().top;
+    harness.setHeaderSize(60);
+    await tick();
+    expect(list.getItemOffset(TALL_INDEX) - scrollEl.scrollTop).toBe(-500);
+    expect(shifts).toEqual([]);
+    harness.growRowHead('tall', 55);
+    await tick();
+    // Release after the row grew, before the measurement. The viewport
+    // remains 500 px into the row, despite a 340 px change in scrollTop.
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([-340]);
+    await waitForStableGeometry(scrollEl, 'row growth after header release');
+    expect(shifts).toEqual([-340, 55]);
+    expect(body.getBoundingClientRect().top).toBe(start);
+  });
+
+  it.each([
+    { resize: -160, travel: -9, report: true },
+    { resize: 160, travel: -9, report: false },
+    { resize: -160, travel: 9, report: true },
+    { resize: 160, travel: 9, report: false },
+    { resize: -160, travel: -108, report: false },
+    { resize: 160, travel: 108, report: true },
+  ])('holds the text across a paragraph edge during a $resize px resize and $travel px scroll (reported $report)', async ({
+    resize, travel, report,
+  }) => {
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    const body = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-body]')!;
+    body.style.display = 'flow-root';
+    const line = document.createElement('p');
+    line.style.cssText = 'height:24px;margin:0 0 12px';
+    line.textContent = 'Read here';
+    body.append(line, ...Array.from({ length: 4 }, () => line.cloneNode(true)));
+    const start = travel === -108 ? 128 : travel < 0 ? 27 : 20;
+    const top = TALL_INDEX * SHORT_PX + HEAD_PX + start;
+    scrollEl.scrollTop = top;
+    await waitForStableGeometry(scrollEl, 'reading point at the paragraph edge');
+    const rect = scrollEl.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + 1);
+    expect(hit).toBe(travel === -108 ? body.children[3] : travel < 0 ? body : line);
+
+    await raf();
+    harness.growRowHead('tall', resize);
+    await tick();
+    scrollEl.scrollTop += travel;
+    if (report) scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'paragraph edge crossed during resize');
+    expect(compensations.map((c) => c.delta)).toEqual([resize]);
+    expect(compensations[0].target).toBe(top + travel + resize);
+  });
+
   it('preserves reading-anchor compensation across a same-frame undelivered 1px scroll inside the same element', async () => {
     // Same-element 1px undelivered scroll + head growth in one rAF callback:
     // reading point stays inside the 800px body element, so head growth (+55px)

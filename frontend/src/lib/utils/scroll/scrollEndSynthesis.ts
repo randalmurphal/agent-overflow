@@ -1,4 +1,4 @@
-// Synthetic `scrollend` for TimelineVirtualizer's scroller. The callback
+// Synthetic `scrollend` for lists, clips and review threads. The callback
 // fires once scroll events have been idle for SCROLL_END_IDLE_MS and no
 // wheel gesture or touch is still holding the scroll open.
 
@@ -15,6 +15,7 @@ export const WHEEL_CONTINUATION_MIN_MS = 50;
 export const WHEEL_CONTINUATION_MAX_MS = 150;
 
 export interface ScrollEndSynthesis {
+  readonly touching: boolean;
   /** A scroll event landed on the scroller. Call first in the handler:
    * the wheel continuation window measures from this time. */
   noteScroll(): void;
@@ -64,6 +65,7 @@ export function createScrollEndSynthesis(onScrollEnd: () => void): ScrollEndSynt
   }
 
   return {
+    get touching() { return touching; },
     noteScroll() {
       lastScrollTime = nowMs();
     },

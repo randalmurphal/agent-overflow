@@ -84,18 +84,25 @@ export function createListPosition(source: ListPositionSource) {
     return host?.liveScrollTopForMutation() ?? host?.knownScrollTop() ?? Math.max(0, el.scrollTop);
   }
 
+  // Keep content under a finger stable from contact. Only a drag takes
+  // ownership from bottom follow, so a tap can still follow new output.
+  function readingAnchorWanted(offset?: number): boolean {
+    const host = source.host;
+    if (host.kind === 'controlled') return layout.touching || !host.followsBottom();
+    return host.trackReadingAnchor?.(offset) ?? true;
+  }
+
   // Before changing the rows, classify them against the live viewport.
   // Keep the pre-clamp position for a shrinking row's measurement.
-  function syncBeforeMutation(checkClamp: boolean): boolean {
+  function syncBeforeMutation(checkClamp: boolean): void {
     const el = source.scroller;
-    if (!el) return false;
+    if (!el) return;
     const live = liveTop();
-    if (Math.abs(live - top) <= 0.01) return false;
-    if (checkClamp && live < top && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return false;
+    if (Math.abs(live - top) <= 0.01) return;
+    if (checkClamp && live < top && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return;
     staleTop = ledger()?.knownScrollTop() ?? null;
     top = live;
     engine.noteScrollOffset(engineOffset(top));
-    return true;
   }
 
   function revalidate(el: HTMLElement): void {
@@ -244,7 +251,7 @@ export function createListPosition(source: ListPositionSource) {
     attach: layout.attach,
     clearNavigation: navigation.clear,
     get top() { return top; },
-    rowStart, engineOffset, boxHeight, contentHeight, offset,
+    rowStart, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
     syncBeforeMutation, revalidate, eventTop, observe, noteScrollTopWritten,
     headerChanged, queueUpdate, update, commit, scrollToIndex,
   };
