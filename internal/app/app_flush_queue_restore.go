@@ -71,13 +71,24 @@ func (a *App) restoreUnconfirmedQueueOnSessionDeathIf(
 // back to the composer the same way a death does. Returns both requeued items
 // and any doubly-failed untransferred items so callers running CleanupThread
 // afterwards can preserve both.
-// A send whose start found the session gone passes its own message as
-// unsent: it goes back with the queue, after what waited.
-func (a *App) restoreUnconfirmedQueueLocked(threadID string, unsent ...triage.UnconfirmedFlushItem) (requeued, untransferred []triage.UnconfirmedFlushItem) {
-	return a.restoreUnconfirmedQueueLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID, unsent...)
+func (a *App) restoreUnconfirmedQueueLocked(threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
+	return a.restoreUnconfirmedQueueLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID)
 }
 
-func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string, unsent ...triage.UnconfirmedFlushItem) (requeued, untransferred []triage.UnconfirmedFlushItem) {
+// restoreQueueWithSentLocked is restoreUnconfirmedQueueLocked for a send
+// whose start found the session gone before its row landed: its message,
+// sent, goes back to the composer with the queue, after what waited.
+func (a *App) restoreQueueWithSentLocked(threadID string, sent triage.UnconfirmedFlushItem) {
+	a.restoreQueueLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID, &sent)
+}
+
+func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
+	return a.restoreQueueLockedCtx(ctx, threadID, nil)
+}
+
+// restoreQueueLockedCtx is the restore under the thread's mutation lock.
+// sent, when set, is a send's own message, restored after what waited.
+func (a *App) restoreQueueLockedCtx(ctx context.Context, threadID string, sent *triage.UnconfirmedFlushItem) (requeued, untransferred []triage.UnconfirmedFlushItem) {
 	unlock, err := a.threadApplication().LockMutationsCtx(ctx, threadID)
 	if err != nil {
 		return nil, nil
@@ -88,7 +99,7 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 		return nil, nil
 	}
 	defer doneStore()
-	restore := a.restoreUnconfirmedQueueOwing(threadID, unsent...)
+	restore := a.restoreQueueOwing(threadID, sent)
 	unlock()
 	a.finishFlushRestore(threadID, restore)
 	return restore.requeued, restore.requeueFailed.untransferred
@@ -99,7 +110,13 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 // (finishFlushRestore), for a caller that holds the thread's mutation lock
 // (restoreFlushItemsToDraftOwing) and releases it before it settles: settling
 // requeues other threads' requests, a queue write that takes that lock.
-func (a *App) restoreUnconfirmedQueueOwing(threadID string, unsent ...triage.UnconfirmedFlushItem) flushRestore {
+func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
+	return a.restoreQueueOwing(threadID, nil)
+}
+
+// restoreQueueOwing is restoreUnconfirmedQueueOwing with a send's own
+// message, sent, when set, restored after what waited.
+func (a *App) restoreQueueOwing(threadID string, sent *triage.UnconfirmedFlushItem) flushRestore {
 	a.forgetAgentWakeTurns(threadID)
 	if a.triageRouter() == nil {
 		return flushRestore{}
@@ -113,7 +130,9 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string, unsent ...triage.Unc
 	for _, item := range dispatchItems {
 		drained = append(drained, unconfirmedFromQueued(item))
 	}
-	drained = append(drained, unsent...)
+	if sent != nil {
+		drained = append(drained, *sent)
+	}
 	drained = dedupeUnconfirmedFlushItems(drained)
 	sortByEnqueuedAt(drained)
 	if len(drained) == 0 {

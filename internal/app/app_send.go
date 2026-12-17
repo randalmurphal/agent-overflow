@@ -1953,7 +1953,7 @@ func (a *App) sendStartFailed(ctx context.Context, threadID string, opts sendMes
 			log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
 		}
 	}
-	a.restoreUnconfirmedQueueLocked(threadID, triage.UnconfirmedFlushItem{
+	a.restoreQueueWithSentLocked(threadID, triage.UnconfirmedFlushItem{
 		Message: message.Summary, Payload: payload, EnqueuedAt: time.Now().UnixMilli(),
 	})
 	return errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
