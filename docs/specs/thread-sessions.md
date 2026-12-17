@@ -105,19 +105,22 @@ session is up (`runSessionStart`), behind the person's, which holds the
 thread action lock through its provider write. A message queued meanwhile
 from another screen follows them.
 
-A message that opens the session a switch started, the staged send
-included, starts that session before its row is written. A start that
-fails writes nothing of the message: the queue waits as it was, the draft
-keeps the text with nothing staged, and the retry carries the block. A
-start that finds a standing assistant's session gone fails as a send whose
-row landed does: the handoff carries the message, which leaves the draft,
-and the client is told so (`sendStartFailed`). An app that dies during the
-start writes nothing of the message either, and the next boot restores
-the composers as after any death (`restoreComposersAtBoot`): the person's
-queued messages go back to the composer ahead of the draft's text, the
-app's go back to their owners or are dropped, and the queue is emptied.
-After the restart, a replay of the staged send's id is refused, since the
-draft no longer stages the session its snapshot names.
+Which failure keeps the draft's text depends on whether messages wait. With
+messages waiting, a start that fails writes nothing of the message: the
+queue waits as it was, the draft keeps the text with nothing staged, and
+the retry goes first and carries the block. With nothing waiting, the send
+writes its row and consumes the draft before the start, as any send does:
+a start that fails leaves the row with a failed turn, and the retry carries
+the block. A start that finds a standing assistant's session gone fails as
+a send whose row landed does: the handoff carries the message, which
+leaves the draft, and the client is told so (`sendStartFailed`). An app
+that dies during a start that went ahead of the queue has written nothing
+of the message, and the next boot restores the composers as after any
+death (`restoreComposersAtBoot`): the person's queued messages go back to
+the composer ahead of the draft's text, the app's go back to their owners
+or are dropped, and the queue is emptied. After the restart, a replay of
+the staged send's id is refused, since the draft no longer stages the
+session its snapshot names.
 
 A message the app sends, a shell command's output included, is not the
 person's: one that arrives before the person's retry queues behind what
@@ -337,6 +340,14 @@ edge comes with it.
   as every failed dispatch's restore does (restored messages go ahead of
   the composer's current text): the other screen's message then sits
   before the text the person sent first. Nothing is lost or sent twice.
+- If the app dies while the first message to a switched session is
+  starting that session, and nothing waited ahead of it, the message
+  stays as a row that looks sent. Main does the same for any message to a
+  thread with no live session.
+- On the ahead-of-queue path nothing of the message is written until the
+  start returns. If the app dies during that start, the draft is the only
+  copy of the message's text, and text the person types meanwhile, once
+  autosaved, replaces it.
 - When a standing assistant's session is lost and the automatic handoff
   moves the draft's text to the successor thread, the staged session is
   deleted with the source draft and does not move with the text.
