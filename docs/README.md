@@ -76,6 +76,7 @@ How the app works today. Under [`architecture/`](architecture/).
 | File | 1-line summary |
 |---|---|
 | [`frontend-scroll.md`](architecture/frontend-scroll.md) | The durable scroll contract for chat panes. Read before touching `ThreadPane`, `MessageTimeline`, or the virtualizer. |
+| [Viewport plan](architecture/viewport-plan.md) and [investigation](architecture/viewport-investigation.md) | Proposed ownership, migration, cost and proof strategy for changes spanning scrolling, virtualization and row rendering. |
 | [`scroll-contracts.md`](architecture/scroll-contracts.md) | C1–C27: the user-observable scroll behaviors, each with regression provenance and the test that pins it. |
 | [`activity-runs.md`](architecture/activity-runs.md) | One maximal stretch of activity rows as a single timeline row: the nested scroller, its expansion lease, and collapse. |
 | [`timeline-window-pages.md`](architecture/timeline-window-pages.md) | History pages as prose rows plus per-run stubs and the loaded member span; on-demand members, the composable held-window digest, and screen-height fill. |
