@@ -23,10 +23,9 @@
     limits?: HeldLimits;
     viewportPx?: number;
     anchor?: ListAnchor;
-    readerInputRevision?: () => number;
   }
 
-  let { initialRows, limits, viewportPx = 600, anchor = 'row', readerInputRevision }: Props = $props();
+  let { initialRows, limits, viewportPx = 600, anchor = 'row' }: Props = $props();
 
   // svelte-ignore state_referenced_locally -- seed copy by design; the
   // fixture owns the rows after mount (setRows).
@@ -52,7 +51,7 @@
   }
 
   const scrollHost = $derived(
-    standaloneScrollHost(() => scrollEl, anchor, { readerInputRevision }),
+    standaloneScrollHost(() => scrollEl, anchor),
   );
 </script>
 

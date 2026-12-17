@@ -23,7 +23,7 @@ function setup() {
   const state = {
     keys: Array.from({ length: ROWS }, (_, index): unknown => `row-${index}`),
     top: 0,
-    revision: 0 as number | undefined,
+    revision: 0,
     writes: [] as number[],
   };
   const maxTop = () => Math.max(0, engine.getTotalSize() - VIEWPORT_PX);
@@ -102,16 +102,6 @@ describe('createIndexScrollConvergence', () => {
     convergence.converge();
     expect(state.writes).toEqual([30 * ROW_PX]);
     expect(convergence.isActive()).toBe(false);
-  });
-
-  it('ignores reader-input revisions when the host has none', () => {
-    const { state, convergence, resizeAbove } = setup();
-    state.revision = undefined;
-    convergence.start('row-30', 30);
-    resizeAbove(10, ROW_PX + 50);
-    convergence.converge();
-    expect(state.writes).toEqual([30 * ROW_PX, 30 * ROW_PX + 50]);
-    convergence.clear();
   });
 
   it('follows its destination row by key across a head splice and dies when it is removed', () => {

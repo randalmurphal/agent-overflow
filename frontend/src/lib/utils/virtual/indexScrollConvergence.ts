@@ -42,8 +42,7 @@ export interface IndexScrollConvergenceDeps {
   scroller(): Pick<HTMLElement, 'scrollHeight' | 'clientHeight'> | undefined;
   /** Bounded, ledger-aware viewport top. */
   viewportTop(): number;
-  /** The host's reader-input revision; undefined when the host has none. */
-  readerInputRevision(): number | undefined;
+  readerInputRevision(): number;
   /** Perform one placement and return its browser-rounded position. */
   applyScrollTarget(top: number): number;
 }
@@ -168,8 +167,7 @@ export function createIndexScrollConvergence(
   function converge(): void {
     const navigation = pending;
     if (!navigation) return;
-    const revision = deps.readerInputRevision();
-    if (revision !== undefined && revision !== navigation.inputRevision) {
+    if (deps.readerInputRevision() !== navigation.inputRevision) {
       clear();
       return;
     }
@@ -296,7 +294,7 @@ export function createIndexScrollConvergence(
         destinationSizeBaseline: Number.NaN,
         tailExtentBaseline: Number.NaN,
         passesLeft: INDEX_SCROLL_MAX_PASSES,
-        inputRevision: deps.readerInputRevision() ?? 0,
+        inputRevision: deps.readerInputRevision(),
         settleTimer: undefined,
         settleFrame: undefined,
       };

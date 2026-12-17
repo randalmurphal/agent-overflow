@@ -29,7 +29,7 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
 async function mountHarness(
   rows: LongListRow[],
   limits: HeldLimits | undefined = LIMITS,
-  opts: { anchor?: ListAnchor; readerInputRevision?: () => number } = {},
+  opts: { anchor?: ListAnchor } = {},
 ) {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -294,21 +294,24 @@ describe('LongListVirtualizer', () => {
     await raf();
   });
 
-  it('cancels a deferred off-range scrollToIndex when readerInputRevision changes before tick', async () => {
-    let inputRev = 0;
-    const { harness, scrollEl } = await mountHarness(makeRows(1000), LIMITS, {
-      readerInputRevision: () => inputRev,
-    });
+  it('cancels a deferred off-range scrollToIndex on a wheel before the list renders', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(1000));
     const before = topRow(scrollEl);
     expect(harness.handle()!.holds(900)).toBe(false);
 
-    // Issue a jump outside the held range (schedules the inner scrollToIndex after await tick()),
-    // then simulate a reader gesture landing before that tick resolves.
+    // Only input after the request can revoke it.
+    const wheel = () => scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+    wheel();
     harness.handle()!.scrollToIndex(900);
-    inputRev += 1;
+    wheel();
     await settle(scrollEl);
 
+    expect(harness.handle()!.holds(900)).toBe(false);
     expect(topRow(scrollEl)).toEqual(before);
     expect(scrollEl.scrollTop).toBe(0);
+
+    harness.handle()!.scrollToIndex(900);
+    await settle(scrollEl);
+    expect(topRow(scrollEl).index).toBe(900);
   });
 });

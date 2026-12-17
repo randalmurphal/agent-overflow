@@ -896,6 +896,7 @@
     life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
     life.listen(scroller, 'scroll', handleScroll, passive);
     life.add(position.attach(scroller, beginReading));
+    if (scrollHost.kind === 'standalone') life.add(scrollHost.watchReaderInput(scroller));
     return life.dispose;
   });
 

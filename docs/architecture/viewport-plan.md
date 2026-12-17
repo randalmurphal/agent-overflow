@@ -322,26 +322,6 @@ Each numbered change can ship with current behavior intact. Carry the
 specific proof and delete the displaced code in the same change. Keep
 one writer throughout. Do not run two controllers against a live element.
 
-### 2. Give navigation one cancellation owner
-
-Use the same standalone boundary across all six lists. Supply a real input
-revision internally. Reuse the existing controller evidence for following
-lists. Reconcile the input rules in `readerInput.ts`, `layout.ts` and
-`intent.ts` before sharing listeners. Include a gutter press with no prior
-motion, a middle-button press, an overlay grab, horizontal input, keyboard
-input outside editable fields, touch drag and nested consumption. A layout listener alone misses some of these.
-
-Run `longListVirtualizer.browser.test.ts` through the production host without
-a supplied revision. Deliver input after queuing an off-range reveal and
-before the next read of `held`, after planning but before placement, and
-during convergence. Use a controlled ordering in the browser test. Verify
-which intervals are reachable with real input, including an outstanding
-find being withdrawn. Require no stale range, write or focus transfer.
-Repeat with a newer command to the same key, reordering and teardown.
-Exercise `review-find`, `pulls-page-find`, board dragging and CI log Home/End.
-If two stages are indivisible in the real path, remove the redundant check
-at that boundary instead of simulating a race there.
-
 ### 3. Separate displacement from placement
 
 Change `EngineCompensation` to export only kind and delta. Keep the private

@@ -238,7 +238,7 @@ export function createListPosition(source: ListPositionSource) {
     headerSize: rowStart,
     scroller: () => source.scroller,
     viewportTop: liveTop,
-    readerInputRevision: () => source.host.readerInputRevision?.(),
+    readerInputRevision: () => source.host.readerInputRevision(),
     applyScrollTarget(target) {
       source.host.applyScrollTarget(target);
       return top;

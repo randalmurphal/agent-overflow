@@ -142,7 +142,6 @@
     const cancelledJump =
       move !== null
       && move.jumpInputRevision !== undefined
-      && scrollHost.readerInputRevision !== undefined
       && scrollHost.readerInputRevision() !== move.jumpInputRevision;
     const fresh = move !== null && move !== planned && !cancelledJump;
     planned = move;
@@ -238,12 +237,11 @@
       return;
     }
     const key = getKey(data[target], target);
-    const startInputRevision = scrollHost.readerInputRevision?.() ?? 0;
+    const startInputRevision = scrollHost.readerInputRevision();
     request = { key, jumpInputRevision: startInputRevision };
     void tick().then(() => {
       if (seq !== jumpSeq) return;
-      const readerInputRevision = scrollHost.readerInputRevision;
-      if (readerInputRevision && readerInputRevision() !== startInputRevision) return;
+      if (scrollHost.readerInputRevision() !== startInputRevision) return;
       const local = heldKeys.indexOf(key);
       if (local >= 0) list?.scrollToIndex(local, opts);
     });

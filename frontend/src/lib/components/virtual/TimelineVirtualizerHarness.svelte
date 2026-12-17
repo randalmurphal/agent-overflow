@@ -51,7 +51,6 @@
     onCompensation?: (compensation: EngineCompensation) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
-    readerInputRevision?: () => number;
     /** Wired through the handle's `subscribeContentGeometry` (the
      * production component no longer has a geometry prop); the fixture
      * keeps the prop shape so suites stay declarative. */
@@ -78,7 +77,6 @@
     onscroll,
     onCompensation,
     applyScrollTarget: applyScrollTargetProp,
-    readerInputRevision,
     onContentGeometry,
     trackReadingAnchor,
     onRowRender,
@@ -155,7 +153,7 @@
   const list = standaloneScrollHost(() => scrollEl, 'offset');
   const scrollHost = $derived<VirtualizerScrollHost>(
     controlledHost ?? {
-      kind: 'standalone',
+      ...list,
       applyScrollTarget(to: ScrollDestination) {
         if (!scrollEl) return;
         if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
@@ -170,7 +168,6 @@
         onCompensation?.(change);
         return 'shift';
       }),
-      readerInputRevision,
       trackReadingAnchor,
     },
   );

@@ -1,4 +1,5 @@
 import { resolveScrollDestination } from './layout';
+import { watchReaderScrollInput } from './readerInput';
 import { shiftWithContent } from './ledger';
 import type { ScrollDestination } from './types';
 import type { StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
@@ -9,8 +10,9 @@ export type ListAnchor = 'offset' | 'row' | 'row-or-start';
 export function standaloneScrollHost(
   scroller: () => HTMLElement | undefined,
   anchor: ListAnchor,
-  options: Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor' | 'readerInputRevision'> = {},
+  options: Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'> = {},
 ) {
+  let revision = 0;
   let list: VirtualizerConnection | undefined;
   return {
     kind: 'standalone',
@@ -27,7 +29,10 @@ export function standaloneScrollHost(
       shiftWithContent(el, target - el.scrollTop);
       list?.noteScrollTopWritten(el.scrollTop, 'place');
     },
-    readerInputRevision: options.readerInputRevision,
+    readerInputRevision: () => revision,
+    watchReaderInput(el) {
+      return watchReaderScrollInput(el, () => el, () => { revision++; });
+    },
     trackReadingAnchor: anchor === 'offset' ? () => false : options.trackReadingAnchor,
     onCompensation: anchor === 'offset' ? undefined : (change, liveTop) => {
       if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return 'place';

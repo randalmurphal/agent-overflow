@@ -63,7 +63,6 @@ function mountHarness(
     onscroll: (offset: number) => void;
     onCompensation: (compensation: EngineCompensation) => void;
     applyScrollTarget: (top: number) => void;
-    readerInputRevision: () => number;
     onContentGeometry: (sample: ContentGeometrySample) => void;
     trackReadingAnchor: () => boolean;
     controlledHost: ControlledVirtualizerScrollHost;
@@ -2709,13 +2708,11 @@ describe('controller-backed virtualizer contracts', () => {
     expect(compensations).toEqual([]);
   });
 
-  it('cancels an in-flight scrollToIndex convergence immediately when readerInputRevision bumps without scroll movement', async () => {
-    let inputRev = 0;
+  it('cancels an in-flight scrollToIndex on PageUp before the browser moves', async () => {
     const writes: number[] = [];
     const { harness, scrollEl } = mountHarness({
       initialRows: makeRows(60),
       estimate: { at: () => ROW_PX },
-      readerInputRevision: () => inputRev,
       applyScrollTarget: (top) => {
         writes.push(top);
         scrollEl.scrollTop = top;
@@ -2730,9 +2727,7 @@ describe('controller-backed virtualizer contracts', () => {
     const writesBeforeInput = writes.length;
     expect(writesBeforeInput).toBeGreaterThan(0);
 
-    // Reader emits an attributed input (e.g. wheel/key at an edge or before DOM moves):
-    // scrollTop has NOT changed at all, only readerInputRevision bumped.
-    inputRev += 1;
+    scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
 
     // A row above row 30 grows by 300px while the settle window is still open.
     // Without the readerInputRevision guard, index-scroll convergence would re-write scrollTop

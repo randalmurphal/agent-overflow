@@ -132,7 +132,8 @@ export interface StandaloneVirtualizerScrollHost {
   readonly applyScrollTarget: ControlledVirtualizerScrollHost['applyScrollTarget'];
   readonly connect: ControlledVirtualizerScrollHost['connect'];
   readonly trackReadingAnchor?: (offset?: number) => boolean;
-  readonly readerInputRevision?: () => number;
+  readonly readerInputRevision: ControlledVirtualizerScrollHost['readerInputRevision'];
+  readonly watchReaderInput: (scroller: HTMLElement) => () => void;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
   readonly onCompensation?: (change: EngineCompensation, liveTop: number) => 'place' | 'shift';
 }
