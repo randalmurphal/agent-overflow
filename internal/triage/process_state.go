@@ -100,6 +100,9 @@ type processBound struct {
 	// postCallerWarned is true once this session was warned that its
 	// output calls do not say who made them (WarnPostCaller).
 	postCallerWarned bool
+	// acceptedStops are the Stops of this session the app accepted
+	// whose interrupt it has not sent or given up yet (AcceptStop).
+	acceptedStops []*AcceptedStop
 
 	// effectiveModel is the session-scoped model actually serving the
 	// thread after a provider fallback. The durable threads.model remains

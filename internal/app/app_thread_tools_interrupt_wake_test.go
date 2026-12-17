@@ -187,7 +187,8 @@ func (f *requestFixture) awaitWake(t *testing.T, token string) string {
 }
 
 // A stop is kept only while the thread has an open request, matched to the
-// turn it stopped, and withdrawn when its interrupt was not delivered.
+// turn it stopped, and withdrawn when its interrupt was not delivered: an
+// undelivered retry gives the turn back the stop it replaced.
 func TestTurnStopRecordLifecycle(t *testing.T) {
 	t.Parallel()
 	app := &App{}
@@ -204,7 +205,7 @@ func TestTurnStopRecordLifecycle(t *testing.T) {
 	if app.holdsTurnStop("thread") {
 		t.Fatal("a stop with no open turn was kept")
 	}
-	app.recordTurnStop("thread", stoppedTurn{index: 3}, stop)
+	first := app.recordTurnStop("thread", stoppedTurn{index: 3}, stop)
 	want := threadtools.Cause{Code: threadtools.CauseThreadCancel, Arg: `"Lead" (lead-id, on "Studio")`}
 	if got := app.turnStopCause("thread", 3); got != want {
 		t.Fatalf("cause = %+v, want %+v", got, want)
@@ -217,11 +218,20 @@ func TestTurnStopRecordLifecycle(t *testing.T) {
 	}
 
 	// An undelivered interrupt of some other turn leaves this one's stop.
-	app.dropTurnStop("thread", 4)
+	app.dropTurnStop(app.recordTurnStop("thread", stoppedTurn{index: 4}, stopByUser(nil)))
 	if got := app.turnStopCause("thread", 3); got != want {
 		t.Fatalf("dropping another turn's stop removed this one: %+v", got)
 	}
-	app.dropTurnStop("thread", 3)
+	// An undelivered retry of this turn gives back the stop it replaced.
+	retry := app.recordTurnStop("thread", stoppedTurn{index: 3}, stopByUser(nil))
+	if got := app.turnStopCause("thread", 3); got.Code != threadtools.CauseUserStop {
+		t.Fatalf("the retry's cause = %+v", got)
+	}
+	app.dropTurnStop(retry)
+	if got := app.turnStopCause("thread", 3); got != want {
+		t.Fatalf("an undelivered retry took the earlier stop: %+v", got)
+	}
+	app.dropTurnStop(first)
 	if got := app.turnStopCause("thread", 3); got != turnStoppedUnknown {
 		t.Fatalf("an undelivered stop was kept: %+v", got)
 	}

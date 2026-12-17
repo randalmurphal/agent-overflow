@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,7 +116,7 @@ type postsTurn struct {
 	// (DecideTurnEnd): one at most.
 	reminders int
 	// stopped is the person's Stop of the turn, which ends it without a
-	// reminder (SetPostsTurnStopped).
+	// reminder (MarkPostsTurnStopped).
 	stopped bool
 	// providerTurn is the provider's id of the turn as the frame that
 	// opened it named it (Codex); empty when the provider names none
@@ -174,11 +175,11 @@ func (pt *postsTurn) outputResolved() bool {
 // turn ending now must go on with one reminder, which it counts. The turn
 // ending is the open one, or the one a soft round close settled, whose
 // result the check runs before (Claude). It lets the turn end when the
-// session is retired or not a posts session, no posts turn is ending, the
-// person stopped the turn, the turn resolved its output, or it was already
-// reminded once. It lets the turn end when the main agent pauses to wait
-// on background agents (pause), whose ends wake it again, and leaves the
-// reminder for the end that follows them.
+// session is retired or not a posts session, no posts turn is ending, a
+// Stop covers the turn (postsTurnStoppedLocked), the turn resolved its
+// output, or it was already reminded once. It lets the turn end when the
+// main agent pauses to wait on background agents (pause), whose ends wake
+// it again, and leaves the reminder for the end that follows them.
 //
 // caller is who ran the check, as its input says (codex.TurnEndCaller,
 // agy.TurnEndCaller); nil for a main agent's check whose input names
@@ -222,25 +223,103 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.T
 	}
 	st.turnEndChecked = true
 	pt.waiting = pause == PauseEndsTurn
-	if pt.waiting || pt.stopped || pt.outputResolved() || pt.reminders > 0 {
+	if pt.waiting || st.postsTurnStoppedLocked(turn, pt) || pt.outputResolved() || pt.reminders > 0 {
 		return false
 	}
 	pt.reminders++
 	return true
 }
 
-// SetPostsTurnStopped records whether the person's Stop of turnIndex
-// stands, for DecideTurnEnd: set when the Stop is about to be sent, cleared
-// when its interrupt was not delivered and the turn runs on. A turn that is
-// not a posts turn of the thread's current process keeps nothing.
-func (r *Router) SetPostsTurnStopped(threadID string, turnIndex int, stopped bool) {
+// MarkPostsTurnStopped records that the person's Stop of turnIndex was
+// delivered, for DecideTurnEnd. A Stop is not marked before its interrupt
+// is delivered, so a failed Stop, a retry included, leaves the mark of an
+// earlier delivered Stop as it was. A turn that is not a posts turn of the
+// thread's current process keeps nothing: a Stop covers a turn that has
+// not opened through its AcceptedStop until its interrupt is delivered,
+// and through the stop held for it after (holdWaitingStop).
+func (r *Router) MarkPostsTurnStopped(threadID string, turnIndex int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if st := r.threadStateIfPresent(threadID); st != nil {
 		if pt := st.postsTurns[turnIndex]; pt != nil {
-			pt.stopped = stopped
+			pt.stopped = true
 		}
 	}
+}
+
+// AcceptedStop is a Stop the app accepted for a posts session, from its
+// acceptance until its interrupt is sent or given up (Release). While it
+// stands, the session's turn it stops ends without a reminder or a flag:
+// any turn until the Stop knows which one it cuts (Narrow), then that
+// turn, opened yet or not. A Stop the app refuses or fails to send is
+// released, so it leaves nothing behind. Its methods accept nil.
+type AcceptedStop struct {
+	r        *Router
+	threadID string
+	// turn is the turn the Stop cuts; anyStoppedTurn until it knows.
+	turn int
+}
+
+// anyStoppedTurn is an AcceptedStop's turn before the Stop knows which
+// turn it cuts.
+const anyStoppedTurn = -1
+
+// AcceptStop records that the app accepted a Stop of sessionToken's
+// session of threadID, which cuts turnIndex, or whatever turn the session
+// runs when turnIndex is negative. It returns nil for a retired session.
+func (r *Router) AcceptStop(threadID, sessionToken string, turnIndex int) *AcceptedStop {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return nil
+	}
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return nil
+	}
+	stop := &AcceptedStop{r: r, threadID: threadID, turn: max(turnIndex, anyStoppedTurn)}
+	st.acceptedStops = append(st.acceptedStops, stop)
+	return stop
+}
+
+// Narrow records the turn the Stop cuts, once it knows: the open turn, or
+// the turn of a send the provider holds. A negative turnIndex cuts none,
+// which releases the Stop.
+func (s *AcceptedStop) Narrow(turnIndex int) {
+	if s == nil {
+		return
+	}
+	if turnIndex < 0 {
+		s.Release()
+		return
+	}
+	s.r.mu.Lock()
+	defer s.r.mu.Unlock()
+	s.turn = turnIndex
+}
+
+// Release ends the Stop's hold: its interrupt was sent, and what it cut
+// keeps the Stop (MarkPostsTurnStopped, holdWaitingStop), or it was refused
+// or failed. A Stop the session's replacement no longer holds releases
+// nothing.
+func (s *AcceptedStop) Release() {
+	if s == nil {
+		return
+	}
+	s.r.mu.Lock()
+	defer s.r.mu.Unlock()
+	if st := s.r.threadStateIfPresent(s.threadID); st != nil {
+		st.acceptedStops = slices.DeleteFunc(st.acceptedStops, func(held *AcceptedStop) bool { return held == s })
+	}
+}
+
+// postsTurnStoppedLocked reports whether a Stop covers pt, the posts turn
+// turnIndex: the person's Stop of it, or an accepted Stop not yet sent
+// that cuts it or has not yet said which turn it cuts. Caller holds r.mu.
+func (st *threadState) postsTurnStoppedLocked(turnIndex int, pt *postsTurn) bool {
+	return pt.stopped || slices.ContainsFunc(st.acceptedStops, func(stop *AcceptedStop) bool {
+		return stop.turn == anyStoppedTurn || stop.turn == turnIndex
+	})
 }
 
 // A posts session that runs without its turn-end check gets one warning
@@ -480,7 +559,7 @@ func (r *Router) markPredecessorsReported(threadID string, preds []roundPredeces
 
 // flagUnpostedTurn raises the thread's flag when evt, the first settlement
 // of turnIndex, ends a posts turn ordinarily (OrdinaryModelEnd) with
-// neither a post nor a quiet end, unless the person stopped it or the main
+// neither a post nor a quiet end, unless a Stop covers it or the main
 // agent paused to wait on background agents (postsTurn.waiting); a flag
 // already pending stands. It reports whether the flag changed.
 func (r *Router) flagUnpostedTurn(evt provider.ProviderEvent, turnIndex int, at int64) (bool, error) {
@@ -494,7 +573,7 @@ func (r *Router) flagUnpostedTurn(evt provider.ProviderEvent, turnIndex int, at 
 	if st != nil && !r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
 		pt = st.postsTurns[turnIndex]
 	}
-	due := pt != nil && !pt.stopped && !pt.waiting && !pt.outputResolved()
+	due := pt != nil && !pt.waiting && !st.postsTurnStoppedLocked(turnIndex, pt) && !pt.outputResolved()
 	r.mu.Unlock()
 	if !due {
 		return false, nil
