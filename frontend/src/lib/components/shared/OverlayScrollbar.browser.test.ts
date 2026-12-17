@@ -82,7 +82,7 @@ describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
     const rect = thumb.getBoundingClientRect();
     // More content has loaded above. The visible range is still the old
     // one until the press returns the held distance to the scroller.
-    layout.scroll(scroller.scrollTop);
+    layout.handleScroll(scroller.scrollTop);
     box.style.height = '1600px';
     layout.shift(box, scroller.scrollTop, 800);
     expect(scroller.scrollHeight).toBe(800);
