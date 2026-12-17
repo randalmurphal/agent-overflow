@@ -153,7 +153,9 @@
   const list = standaloneScrollHost(() => scrollEl, 'offset');
   const scrollHost = $derived<VirtualizerScrollHost>(
     controlledHost ?? {
-      ...list,
+      kind: 'standalone',
+      readerInputRevision: list.readerInputRevision,
+      watchReaderInput: list.watchReaderInput,
       applyScrollTarget(to: ScrollDestination) {
         if (!scrollEl) return;
         if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
