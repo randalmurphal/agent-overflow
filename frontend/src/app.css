@@ -539,6 +539,9 @@ body::selection {
 
 .ao-virtual-header {
   position: absolute;
+  /* Paint the spinner after the rows. Otherwise WebKit reparents the
+     row plane when the animation starts and again when it stops. */
+  z-index: 1;
   left: 0;
   top: 0;
   width: 100%;

@@ -215,7 +215,16 @@ async function runCollision(
     await waitForScrollSettle(page.getByTestId('message-timeline-scroll'));
     const spinner = button.locator('.animate-spin');
     await expect(spinner).toBeVisible();
-    const animationName = await spinner.evaluate((element) => getComputedStyle(element).animationName);
+    // An animated sibling behind the rows makes WebKit reparent the
+    // entire transcript while it is moving. The header must paint last.
+    const { animationName, aboveRows } = await spinner.evaluate((element) => {
+      const header = element.closest('[data-virtual-header]');
+      const rows = header?.parentElement?.querySelector('[data-virtual-row-plane]');
+      if (!header || !rows) throw new Error('Missing header or timeline rows');
+      const order = (el: Element) => Number.parseInt(getComputedStyle(el).zIndex, 10) || 0;
+      return { animationName: getComputedStyle(element).animationName, aboveRows: order(header) > order(rows) };
+    });
+    expect(aboveRows).toBe(true);
     expect(animationName === 'none').toBe(disableSpinner);
 
     const anchor = await visibleAnchor(page);
