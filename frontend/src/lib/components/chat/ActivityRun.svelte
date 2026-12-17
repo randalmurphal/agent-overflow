@@ -399,8 +399,13 @@
     }
   }
 
-  function readAt(clip: HTMLElement, top: number): void {
-    if (stick) stick.readAt(top);
+  // The clip owns the range across both drivers. Resolve a jump in the
+  // same full range as a saved position, even if paging is still in flight.
+  function readAt(clip: HTMLElement, target: number | (() => number | null)): void {
+    layout.settle();
+    const top = typeof target === 'number' ? target : target();
+    if (top === null) stopFollowing();
+    else if (stick) stick.readAt(top);
     else {
       settledFollowing = false;
       clip.scrollTop = top;
@@ -631,12 +636,9 @@
     if (row < run.mountedFrom || row >= run.mountedFrom + run.mountedRows) return;
     const el = activityRunChildElement(clip, row);
     if (!el) return;
-    layout.settle();
-    if (request.relocated || !activityRunRowFullyVisible(clip, el)) {
-      readAt(clip, activityRunCenteredScrollTop(clip, el));
-    } else {
-      stopFollowing();
-    }
+    readAt(clip, () => request.relocated || !activityRunRowFullyVisible(clip, el)
+      ? activityRunCenteredScrollTop(clip, el)
+      : null);
     savePlacement(readScrollMetrics(clip));
   }
 

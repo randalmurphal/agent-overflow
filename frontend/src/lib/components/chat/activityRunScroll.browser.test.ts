@@ -138,6 +138,25 @@ describe('activity run — prepend compensation', () => {
     },
   );
 
+  it('can jump to a prepended row before the wheel has finished', async () => {
+    const { scrollEl, pane } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
+    const clip = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run-clip"]')!;
+    const content = clip.firstElementChild as HTMLElement;
+    expect(clip.querySelector('[data-item-id="a0"]')).toBeNull();
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -clip.scrollTop, bubbles: true }));
+    clip.scrollTop = 70;
+    clip.dispatchEvent(new Event('scroll'));
+    await tick();
+    await tick();
+    expect(parseFloat(content.style.marginTop)).toBeLessThan(0);
+    expect(isFullyVisible(clip, 'a0')).toBe(false);
+
+    pane.requestScrollToItem('a0');
+    await waitFor(() => isFullyVisible(clip, 'a0'), 'jump into the restored range');
+    expect(content.style.marginTop).toBe('');
+  });
+
   // Driven by the scroll trigger rather than the boundary button, because in
   // real geometry that is the only way a scrollable run gets here: the
   // boundary sits at the very top of the content, so it becomes visible only
