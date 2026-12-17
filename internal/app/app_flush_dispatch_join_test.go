@@ -720,6 +720,8 @@ type reviewDispatch struct {
 	// excerpts their comments render with; the message carries each once.
 	texts []string
 	hunks []string
+	// wakes are the loops whose fires were joined in.
+	wakes []string
 }
 
 const reviewDispatchText = "Please address these."
@@ -732,6 +734,9 @@ type reviewMessage struct {
 	sourceKey string
 	bodies    []string
 	pr        bool
+	// wake, when set, makes the message a fire of a loop of the thread the
+	// app wrote, carrying no review comments; text is ignored.
+	wake bool
 }
 
 func startReviewDispatch(t *testing.T, name string) reviewDispatch {
@@ -756,6 +761,27 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 	}
 	var items []triage.QueuedFlushItem
 	for i, message := range messages {
+		id := "queue:review"
+		if i > 0 {
+			id = fmt.Sprintf("queue:review-%d", i)
+		}
+		if message.wake {
+			wake, err := app.store.RegisterAgentWake(store.AgentWake{
+				ID: fmt.Sprintf("wake-%s-%d", name, i), ThreadID: d.thread.ID, Kind: store.AgentWakeLoop, Label: fmt.Sprintf("board %d", i),
+				IntervalSeconds: 60, NextAt: time.Now().Add(time.Hour).UnixMilli(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fire := builtMessage(t)(renderAgentLoopWake(wake, agentWakeFire{}))
+			d.texts = append(d.texts, fire.Text())
+			d.wakes = append(d.wakes, wake.ID)
+			items = append(items, triage.QueuedFlushItem{
+				ID: id, Message: fire.Text(), EnqueuedAt: int64(i + 1),
+				Payload: flushQueuePayloadJSON(t, flushQueuePayload{SendID: agentWakeSendID(wake.ID, 1000), Origin: fire.Origin(), OriginWake: fire.Attribution().Wake}),
+			})
+			continue
+		}
 		d.texts = append(d.texts, message.text)
 		var ids []string
 		var pr *store.DiffReviewPRContext
@@ -780,10 +806,6 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 				pr.Comments = append(pr.Comments, store.DiffReviewPRContextEntry{CommentID: draft.ID, HunkExcerpt: hunk})
 				d.hunks = append(d.hunks, hunk)
 			}
-		}
-		id := "queue:review"
-		if i > 0 {
-			id = fmt.Sprintf("queue:review-%d", i)
 		}
 		items = append(items, triage.QueuedFlushItem{
 			ID: id, Message: message.text, EnqueuedAt: int64(i + 1),
@@ -1248,6 +1270,63 @@ func TestUndeliveredDirectSendRestoresTheTextWithoutItsReviewComments(t *testing
 	}
 	for i, id := range ids {
 		wantReviewDraft(t, app, store.ThreadReviewOwner(thread.ID), id, "after the restore of "+bodies[i])
+	}
+}
+
+// A loop's fire joined with a person's message that sends review comments,
+// taken back unconfirmed, gives the person their own text alone and their
+// comments back as drafts, and the fire to its loop: by a session death, by
+// a later death of the message requeued after a restore that failed, and by
+// a boot that finds it unconfirmed.
+func TestATakenBackJoinOfAWakeGivesThePersonTheirTextWithoutTheirReviewComments(t *testing.T) {
+	t.Parallel()
+	person := reviewMessage{text: reviewDispatchText, bodies: []string{"Rename the counter.", "Check the nil map."}}
+	orders := map[string][]reviewMessage{
+		"wake after":       {person, {wake: true}},
+		"wake before":      {{wake: true}, person},
+		"two wakes after":  {person, {wake: true}, {wake: true}},
+		"two wakes before": {{wake: true}, {wake: true}, person},
+		"wakes around":     {{wake: true}, person, {wake: true}},
+	}
+	wantTakenBack := func(t *testing.T, d reviewDispatch, app *App, when string) {
+		t.Helper()
+		requireDraft(t, app, d.thread.ID, reviewDispatchText)
+		d.wantStatus(t, app, "draft", when)
+	}
+	for order, messages := range orders {
+		t.Run(order+"/session death", func(t *testing.T) {
+			t.Parallel()
+			d := startReviewDispatchOf(t, "joined-wake-review-death", messages...)
+			d.app.restoreUnconfirmedQueueOnSessionDeath(d.thread.ID)
+			wantTakenBack(t, d, d.app, "after the session death")
+			for _, id := range d.wakes {
+				waitForCondition(t, "the loop to record that its fire was not taken in", func() bool {
+					wake, found, err := d.app.store.GetAgentWake(id)
+					return err == nil && found && wake.Undelivered == agentWakeOutcomeSessionEnded
+				})
+			}
+		})
+		for _, failure := range reviewRequeueFailures {
+			t.Run(order+"/requeued then session death/"+failure.name, func(t *testing.T) {
+				t.Parallel()
+				d := startReviewDispatchOf(t, "joined-wake-review-requeued", messages...)
+				d.requeue(t, failure)
+				d.app.restoreUnconfirmedQueueOnSessionDeath(d.thread.ID)
+				wantTakenBack(t, d, d.app, "after the second session death")
+			})
+		}
+		t.Run(order+"/boot", func(t *testing.T) {
+			t.Parallel()
+			d := startReviewDispatchOf(t, "joined-wake-review-boot", messages...)
+			if err := d.app.store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			rebooted := newTestAppAtStorePath(t, d.dbPath)
+			rebooted.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: rebooted.store, Emit: func(eventchan.Event) {}}))
+			rebooted.settlePriorInstance()
+			rebooted.restoreDurableFlushQueueAtBoot()
+			wantTakenBack(t, d, rebooted, "after a boot")
+		})
 	}
 }
 

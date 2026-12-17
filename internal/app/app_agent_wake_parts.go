@@ -35,29 +35,34 @@ func threadRequestSendIDToken(sendID string) string {
 // splitSessionEndParts splits an unconfirmed item's text into the
 // app-written messages it names, by send id, each with the attribution it
 // was written with, and the rest, which is the person's (person nil when
-// nothing is left). A message of one member is all that member's. A joined
-// one splits by the parts its dispatch recorded, exactly, whatever number
-// of its members have send ids; one whose parts are unknown or no longer
-// describe its text does not split.
-func splitSessionEndParts(members unconfirmedMembers, content string) (app map[string]usermessage.AgentMessage, person *string, ok bool) {
+// nothing is left), without the review comments it rendered. A message of
+// one member is all that member's. A joined one splits by the parts its
+// dispatch recorded, exactly, whatever number of its members have send ids;
+// one whose parts are unknown or no longer describe its text does not split.
+func splitSessionEndParts(members unconfirmedMembers) (app map[string]usermessage.AgentMessage, person *string, ok bool) {
 	if !members.joined {
 		if len(members.ids) != 1 {
 			return nil, nil, false
 		}
 		own := members.own
 		return map[string]usermessage.AgentMessage{
-			members.ids[0]: storedAgentMessage(members.ids[0], content, own.Origin, own.OriginThread, own.OriginWake),
+			members.ids[0]: storedAgentMessage(members.ids[0], members.withoutReviewComments(), own.Origin, own.OriginThread, own.OriginWake),
 		}, nil, true
 	}
-	texts, fits := agentmeta.SplitJoinedParts(content, members.parts)
+	// The parts measure the text the provider was given, which renders the
+	// person's review comments.
+	texts, fits := agentmeta.SplitJoinedParts(members.text, members.parts)
 	if !fits || !partsNameIDs(members.parts, members.ids) {
 		return nil, nil, false
 	}
 	app = make(map[string]usermessage.AgentMessage)
 	var kept []string
+	var cut []cutText
 	for i, part := range members.parts {
 		if appWrittenSendID(part.SendID) {
 			app[part.SendID] = storedAgentMessage(part.SendID, texts[i], part.Origin, part.OriginThread, part.OriginWake)
+			last := !slices.ContainsFunc(members.parts[i+1:], func(p agentmeta.JoinedPart) bool { return !appWrittenSendID(p.SendID) })
+			cut = append(cut, cutText{text: texts[i], first: len(kept) == 0, last: last})
 			continue
 		}
 		kept = append(kept, texts[i])
@@ -65,8 +70,17 @@ func splitSessionEndParts(members unconfirmedMembers, content string) (app map[s
 	if len(kept) == 0 {
 		return app, nil, true
 	}
-	joined := strings.Join(kept, agentmeta.JoinSeparator)
-	return app, &joined, true
+	if members.textBefore == nil {
+		joined := strings.Join(kept, agentmeta.JoinSeparator)
+		return app, &joined, true
+	}
+	// What the app wrote renders no review comments, so it stands in the
+	// text before them as it was sent.
+	own, fits := withoutJoinedTexts(*members.textBefore, cut)
+	if !fits {
+		return nil, nil, false
+	}
+	return app, &own, true
 }
 
 // partsNameIDs reports whether parts name the send ids of a joined message
@@ -104,6 +118,21 @@ type unconfirmedMembers struct {
 	// own is the attribution of an item of one message, its facts
 	// included: its row's, or its payload's when it has no row.
 	own agentmeta.JoinedPart
+	// text is the item's text as the provider was given it, which parts
+	// measure: its row's summary, or its message when it has no row. When
+	// that text renders review comments, textBefore is the text before
+	// them (usermessage.Meta.TextBeforeReviewComments).
+	text       string
+	textBefore *string
+}
+
+// withoutReviewComments is the item's text without the review comments it
+// renders.
+func (m unconfirmedMembers) withoutReviewComments() string {
+	if m.textBefore != nil {
+		return *m.textBefore
+	}
+	return m.text
 }
 
 // unconfirmedMembersOf reads an unconfirmed item's members: from the row it
@@ -117,6 +146,18 @@ func unconfirmedMembersOf(item triage.UnconfirmedFlushItem) unconfirmedMembers {
 	var payload flushQueuePayload
 	decoded := len(item.Payload) > 0 && json.Unmarshal(item.Payload, &payload) == nil
 	members.own = agentmeta.JoinedPart{Origin: payload.Origin, OriginThread: payload.OriginThread, OriginWake: payload.OriginWake}
+	members.text, members.textBefore = item.Message, payload.TextBeforeReviewComments
+	// The row the composer is restored from (restoredFlushDraftPart).
+	for _, row := range []*store.Item{item.DeferredItem, item.QuietItem} {
+		if row == nil {
+			continue
+		}
+		members.text, members.textBefore = row.Summary, nil
+		if meta, err := usermessage.FromItem(*row); err == nil {
+			members.textBefore = meta.TextBeforeReviewComments
+		}
+		break
+	}
 	for _, row := range []*store.Item{item.QuietItem, item.DeferredItem} {
 		if row == nil {
 			continue

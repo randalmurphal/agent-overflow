@@ -58,7 +58,7 @@ func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlush
 		}
 		owed.owned = append(owed.owned, ownedMessage{sendID: id, rowID: rowID, unconfirmed: true, ended: true})
 	}
-	messages, person, split := splitSessionEndParts(members, part.Content)
+	messages, person, split := splitSessionEndParts(members)
 	if !split {
 		// The text does not hold a part for every app message the item
 		// names, so none of it can be told apart from the person's: all of
@@ -188,7 +188,7 @@ func (a *App) returnRequestsAtTeardown(threadID string) teardownRequests {
 		if len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return threadRequestSendIDToken(id) == "" && !movedWake(id) }) {
 			continue
 		}
-		messages, person, split := splitSessionEndParts(members, a.restoredFlushDraftPart(threadID, item).Content)
+		messages, person, split := splitSessionEndParts(members)
 		if !split || person != nil {
 			continue
 		}
