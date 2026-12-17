@@ -369,6 +369,8 @@
     pendingRestoreTop = null;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
     saveInnerScroll(metrics);
+    // Clearing a held margin changes the range without resizing either box.
+    scrollbarGeometry.update(metrics);
   }
 
   const layout = createMeasuredScrollLayout((clip, delta) => {

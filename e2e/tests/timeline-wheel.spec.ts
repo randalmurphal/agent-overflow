@@ -231,6 +231,8 @@ test('scrolling into earlier activity keeps the rest of the wheel gesture inside
   // The step ended. All earlier rows are reachable in the clip's own range.
   expect(await clip.evaluate((el) => el.firstElementChild!.getBoundingClientRect().top
     - el.getBoundingClientRect().top + el.scrollTop)).toBeCloseTo(0, 0);
+  const percent = await clip.evaluate((el) => Math.round(100 * el.scrollTop / (el.scrollHeight - el.clientHeight)));
+  await expect(run.getByTestId('overlay-scrollbar')).toHaveAttribute('aria-valuenow', String(percent));
   expect(await outer.evaluate((el) => el.scrollTop)).toBe(outerTop);
 });
 

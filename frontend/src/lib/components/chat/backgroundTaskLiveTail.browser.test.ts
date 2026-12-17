@@ -32,6 +32,8 @@ describe('background task live tail', () => {
       });
       expect(painted.scrollable).toBe(true);
       expect(Math.abs(painted.distance)).toBeLessThanOrEqual(2);
+      // Resize after the first-paint observer has finished delivering.
+      await raf();
       const contentHeight = scroll.scrollHeight;
       const viewport = scroll.clientHeight;
       scroll.style.maxHeight = `${viewport - 38}px`;
