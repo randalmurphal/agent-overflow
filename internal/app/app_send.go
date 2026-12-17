@@ -636,6 +636,17 @@ func (a *App) sendMessageLocked(
 	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
 		return store.Item{}, err
 	}
+	// The admissions that read only the input and the provider the message
+	// goes to run before the staged switch below, so a refused message
+	// ends no session. The staged session's provider is the one it goes to.
+	target := thread.Provider
+	if opts.ConsumeDraft != nil && !opts.ConsumeDraft.NextSession.IsZero() {
+		target = opts.ConsumeDraft.NextSession.Provider
+	}
+	reviewTarget, isCodexReview, err := codexReviewAdmission(target, content, opts)
+	if err != nil {
+		return store.Item{}, fmt.Errorf("send message: %w", err)
+	}
 	// A person's send whose draft staged the next session starts it before
 	// anything of the message happens, so the message is the next session's
 	// first and carries its opening block. The switch refuses a turn that
@@ -723,23 +734,6 @@ func (a *App) sendMessageLocked(
 		}
 		if err := a.workflowApplication().RegisterTakeoverLocked(ctx, prepared.takeoverItemID, threadID); err != nil {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: %w", err)
-		}
-	}
-
-	var (
-		reviewTarget  codex.ReviewTarget
-		isCodexReview bool
-	)
-	if opts.ExpandComposerCommands && thread.Provider == string(provider.Codex) {
-		reviewTarget, isCodexReview, err = codexReviewCommandTarget(content)
-		if err != nil {
-			return store.Item{}, fmt.Errorf("send message: /review: %w", err)
-		}
-		if isCodexReview && (len(opts.AttachmentIDs) > 0 || opts.SourceProposedPlan != nil ||
-			opts.RevisionSourceProposedPlan != nil || len(opts.RevisionSourceCommentIDs) > 0 ||
-			opts.RevisionSourceDiffReview != nil || len(opts.RevisionSourceDiffCommentIDs) > 0 ||
-			len(opts.OutputSchema) > 0) {
-			return store.Item{}, fmt.Errorf("send message: /review cannot include attachments or review-context inputs")
 		}
 	}
 
@@ -838,10 +832,13 @@ func (a *App) sendMessageLocked(
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: check prior items: %w", err)
 	}
-	// A message that goes ahead of the queue starts its session before its
-	// row lands: a start that fails leaves no turn whose end would hand
-	// the queue to a start of its own, so the queue waits for the retry.
-	if opts.onUserMessageReady != nil || placement.aheadOfQueue {
+	// A message that opens the session a switch started, the one that goes
+	// ahead of the queue included, starts that session before its row
+	// lands. Until the start returns nothing of it is written: a start that
+	// fails leaves no turn whose end would hand the queue to a start of its
+	// own, so the queue waits for the retry, and an app that dies meanwhile
+	// leaves the draft's text and no row.
+	if opts.onUserMessageReady != nil || !a.openingTaken(threadID, placement.liveStart) {
 		if _, live := a.sessionManager().get(threadID); !live {
 			if err := a.startSession(ctx, threadID); err != nil {
 				return store.Item{}, fmt.Errorf("send message: start session: %w", err)

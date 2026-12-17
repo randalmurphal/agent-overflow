@@ -329,8 +329,8 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 }
 
 // checkTransferredStageTx refuses a draft that stages a next session on
-// a conversation that shows no turn a provider ran (threadRanTurnQ), a
-// state no source keeps. It runs after every record, since the
+// a conversation that shows no turn (threadShowsTurnQ), a state no
+// source keeps. It runs after every record, since the
 // archive may carry the draft before the turns.
 func checkTransferredStageTx(tx *sql.Tx, threadID string) error {
 	var staged bool
@@ -340,11 +340,11 @@ func checkTransferredStageTx(tx *sql.Tx, threadID string) error {
 	if !staged {
 		return nil
 	}
-	ran, err := threadRanTurnQ(tx, threadID)
+	shows, err := threadShowsTurnQ(tx, threadID)
 	if err != nil {
 		return err
 	}
-	if !ran {
+	if !shows {
 		return fmt.Errorf("transfer: the draft stages a next session: %w: %s ran no turn", ErrInvalidThreadSession, threadID)
 	}
 	return nil

@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
 )
 
@@ -63,6 +65,27 @@ func (a *App) codexSessionForThread(action, threadID string) (*codex.Session, er
 		return nil, fmt.Errorf("app: %s: thread %s is not a Codex thread", action, threadID)
 	}
 	return sess.Codex, nil
+}
+
+// codexReviewAdmission reads a Codex /review command from a send's input
+// and refuses one that carries other input. It reads only the input and
+// the provider the message goes to (providerName), so a send runs it
+// before any effect, a staged switch included.
+func codexReviewAdmission(providerName, content string, opts sendMessageOptions) (codex.ReviewTarget, bool, error) {
+	if !opts.ExpandComposerCommands || providerName != string(provider.Codex) {
+		return codex.ReviewTarget{}, false, nil
+	}
+	target, isReview, err := codexReviewCommandTarget(content)
+	if err != nil {
+		return codex.ReviewTarget{}, false, fmt.Errorf("/review: %w", err)
+	}
+	if isReview && (len(opts.AttachmentIDs) > 0 || opts.SourceProposedPlan != nil ||
+		opts.RevisionSourceProposedPlan != nil || len(opts.RevisionSourceCommentIDs) > 0 ||
+		opts.RevisionSourceDiffReview != nil || len(opts.RevisionSourceDiffCommentIDs) > 0 ||
+		len(opts.OutputSchema) > 0) {
+		return codex.ReviewTarget{}, false, errors.New("/review cannot include attachments or review-context inputs")
+	}
+	return target, isReview, nil
 }
 
 // codexReviewCommandTarget recognises the built-in turn command from the exact

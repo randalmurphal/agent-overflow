@@ -69,11 +69,11 @@ func (a *App) requireSnapshotStagesTheDraftsSession(threadID string, snapshot *D
 	if snapshot == nil {
 		return nil
 	}
-	stored, _, err := a.store.GetThreadDraft(threadID)
+	stored, err := a.store.StagedNextSession(threadID)
 	if err != nil {
 		return err
 	}
-	if snapshot.NextSession != stored.NextSession {
+	if snapshot.NextSession != stored {
 		return fmt.Errorf("%w: %w", errSwitchRefused, store.ErrStagedSessionChanged)
 	}
 	return nil
@@ -87,7 +87,6 @@ func (a *App) startStagedSession(ctx context.Context, threadID string, staged se
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
 	return a.startNextThreadSessionLocked(ctx, threadID, nextThreadSession{
-		Provider: staged.Provider, Model: staged.Model,
 		KillRunningBackgroundTasks: killRunningBackgroundTasks,
 	}, &sendSwitch{staged: staged})
 }

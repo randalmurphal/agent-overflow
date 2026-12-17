@@ -40,10 +40,6 @@ type userMessagePlacement struct {
 	// joinsActiveTurn is a flush delivered while a turn runs: Codex steers it
 	// into that turn and Claude takes it in at its next model call.
 	joinsActiveTurn bool
-	// aheadOfQueue is a person's message that opens the session a switch
-	// started while queued messages wait: it goes first, and they follow
-	// once its session is up (runSessionStart's flush).
-	aheadOfQueue bool
 	// liveStart is the start of the live session, read with the next
 	// turn's index; the zero value for a thread that never switched, and
 	// for a placement that joins the active turn, which opens no turn of
@@ -86,7 +82,7 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 				return userMessagePlacement{}, err
 			}
 			if opens {
-				return userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart, aheadOfQueue: true}, nil
+				return userMessagePlacement{displayTurn: next, responseTurn: next, liveStart: liveStart}, nil
 			}
 		}
 		found = true

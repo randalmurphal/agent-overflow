@@ -39,7 +39,9 @@ type nextThreadSession struct {
 }
 
 // sendSwitch is what the send that runs a switch brings to it
-// (startStagedSession); a switch no send runs has none.
+// (startStagedSession); a switch no send runs has none. The session the
+// switch starts is the staged one; nextThreadSession's provider and model
+// are not read.
 type sendSwitch struct {
 	// staged is the next session the thread's draft staged
 	// (store.ThreadDraft.NextSession). The switch refuses before any effect
@@ -141,7 +143,10 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string, next nextThreadSession, send *sendSwitch) (store.Thread, error) {
 	var staged sessionswitch.Choice
 	if send != nil {
+		// The session a send's switch starts is the one its draft staged:
+		// the settings resolve from the choice the store checks and takes.
 		staged = send.staged
+		next.Provider, next.Model = staged.Provider, staged.Model
 	}
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
@@ -236,12 +241,13 @@ func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string,
 	}
 	// A message the thread had queued goes on whichever way the switch
 	// ends: to the next session, or to the old one, which a failed commit
-	// left the thread on. A send's switch keeps it for the send: the
-	// person's message goes first, and the queue follows once its session
-	// is up (runSessionStart), or waits for the person's retry if none
-	// came up.
+	// left the thread on. A send's committed switch keeps it for the send:
+	// the person's message goes first, and the queue follows once its
+	// session is up (runSessionStart), or waits for the person's retry if
+	// none came up.
+	committed := false
 	defer func() {
-		if send == nil && a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
+		if (send == nil || !committed) && a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
 			a.triageRouter().FlushQueuedItems(threadID)
 		}
 	}()
@@ -279,6 +285,7 @@ func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string,
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
 	}
+	committed = true
 	// A death of the closed session restores nothing now: its restore
 	// waits for the thread action lock, and the queue is the next
 	// session's. A failed commit leaves that restore valid.

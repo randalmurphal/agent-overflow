@@ -557,13 +557,9 @@ func checkStartNextSessionTx(tx *sql.Tx, live LiveSession, next ThreadModelSetti
 		return 0, fmt.Errorf("%w: %s", ErrTurnRunning, id)
 	}
 	if !staged.IsZero() {
-		var stored sql.NullString
-		if err := tx.QueryRow(`SELECT next_session FROM thread_drafts WHERE thread_id = ?`, id).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("store: read the next session the draft of %s staged: %w", id, err)
-		}
-		choice, err := sessionswitch.ParseChoice(stored.String)
+		choice, err := stagedNextSessionQ(tx, id)
 		if err != nil {
-			return 0, fmt.Errorf("store: the next session the draft of %s staged: %w", id, err)
+			return 0, err
 		}
 		if choice != staged {
 			return 0, ErrStagedSessionChanged
