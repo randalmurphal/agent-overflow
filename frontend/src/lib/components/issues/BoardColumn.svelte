@@ -169,11 +169,6 @@
   }
 
   $effect(check);
-  $effect(() => {
-    const ref = listRef;
-    if (!ref) return;
-    return ref.subscribeContentGeometry(() => untrack(check));
-  });
 
 </script>
 
@@ -195,7 +190,7 @@
   <ListViewport
     bind:scroller={scrollEl}
     owner={scrollHost}
-    list={listRef}
+    onGeometry={check}
     scrollbarLabel={`Scroll ${column.name} cards`}
     class="px-1"
     tabindex={-1}

@@ -145,29 +145,11 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
     }]);
   });
 
-  it('replays the already-published sample to a subscriber that arrives after it', async () => {
-    const source = mountSource();
-    await source.reportScrollerBox();
-    // Published once, to the consumer that was wired at mount. The
-    // dedupe now holds this tuple: nothing will offer it again.
-    expect(source.propSamples).toHaveLength(1);
-
-    const received: ContentGeometrySample[] = [];
-    source.app.handle()?.subscribeContentGeometry((sample) => received.push(sample));
-
-    expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({
-      height: CONTENT_PX,
-      width: CONTENT_WIDTH_PX,
-      viewportHeight: VIEWPORT_PX,
-    });
-    // Replay is for the new subscriber only — the earlier consumer must
-    // not see the same tuple twice.
-    expect(source.propSamples).toHaveLength(1);
-  });
-
   it.each(['sample', 'attachment'])('lands at the bottom with %s first', async (first) => {
-    controller = createUseStickToBottomController();
+    const samples: ContentGeometrySample[] = [];
+    controller = createUseStickToBottomController({
+      onVirtualGeometry: (sample) => { if (sample) samples.push(sample); },
+    });
     const source = mountSource();
     await tick();
     const { scrollEl, geom } = stubScroller(source);
@@ -175,6 +157,9 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
     expect(geom.scrollTop).toBe(0);
     controller.attach(scrollEl, 'virtualizer');
     if (first === 'attachment') await source.reportScrollerBox();
+    expect(samples).toMatchObject([{
+      height: CONTENT_PX, width: CONTENT_WIDTH_PX, viewportHeight: VIEWPORT_PX,
+    }]);
     expect(geom.scrollTop).toBe(BOTTOM_TARGET_PX);
     expect(controller.owner).toBe('following');
     expect(source.app.handle()?.getScrollOffset()).toBe(BOTTOM_TARGET_PX);
@@ -233,27 +218,5 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
     // Detach clears the controller's cached offset, exposing the list's own copy.
     controller.detach();
     expect(source.app.handle()?.getScrollOffset()).toBe(BOTTOM_TARGET_PX + ROW_PX);
-  });
-
-  it('stops delivering to an unsubscribed consumer', async () => {
-    const source = mountSource();
-    await source.reportScrollerBox();
-    const received: ContentGeometrySample[] = [];
-    const unsubscribe = source.app.handle()?.subscribeContentGeometry((sample) =>
-      received.push(sample),
-    );
-    expect(received).toHaveLength(1);
-
-    unsubscribe?.();
-    // A real geometry change: one more row of content.
-    source.app.setRows(makeRows(ROW_COUNT + 1));
-    await tick();
-    await source.reportScrollerBox();
-
-    expect(received).toHaveLength(1);
-    // The mount-time subscriber is still wired, so the change did
-    // publish — the unsubscribed one simply did not hear it.
-    expect(source.propSamples.length).toBeGreaterThan(1);
-    expect(source.propSamples.at(-1)?.height).toBe(CONTENT_PX + ROW_PX);
   });
 });

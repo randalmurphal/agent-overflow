@@ -51,9 +51,6 @@
     onCompensation?: (compensation: ScrollCorrection) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
-    /** Wired through the handle's `subscribeContentGeometry` (the
-     * production component no longer has a geometry prop); the fixture
-     * keeps the prop shape so suites stay declarative. */
     onContentGeometry?: (sample: ContentGeometrySample) => void;
     trackReadingAnchor?: () => boolean;
     /** Called from a template expression inside the row snippet, so it
@@ -159,12 +156,16 @@
       applyScrollTarget(to: ScrollDestination) {
         if (!scrollEl) return;
         if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
-        else list.applyScrollTarget(to);
+        else return list.applyScrollTarget(to);
         publishWrite?.(scrollEl.scrollTop, 'place');
       },
-      connect(list) {
-        publishWrite = list.noteScrollTopWritten;
-        return () => { publishWrite = undefined; };
+      connect(connection) {
+        publishWrite = connection.noteScrollTopWritten;
+        const disconnect = list.connect(connection);
+        return () => {
+          disconnect();
+          publishWrite = undefined;
+        };
       },
       onCompensation: onCompensation && ((change) => {
         onCompensation?.(change);
@@ -183,9 +184,7 @@
 
   $effect(() => {
     const cb = onContentGeometry;
-    const list = listRef;
-    if (!cb || !list) return;
-    return list.subscribeContentGeometry(cb);
+    if (cb) return list.observeList(source => source?.subscribeContentGeometry(cb));
   });
 </script>
 

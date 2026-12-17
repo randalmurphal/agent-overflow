@@ -378,6 +378,31 @@ describe('createUseStickToBottomController', () => {
   });
 
   describe('virtualizerHost', () => {
+    it('moves both geometry and write receipts to the replacement before the old list cleans up', () => {
+      controller.attach(scrollEl, 'virtualizer');
+      const host = controller.virtualizerHost;
+      const stopFirst = vi.fn();
+      const stopSecond = vi.fn();
+      const write = vi.fn();
+      const first = host.connect({
+        beginReading() {},
+        noteScrollTopWritten() {},
+        subscribeContentGeometry: () => stopFirst,
+      });
+      const second = host.connect({
+        beginReading() {},
+        noteScrollTopWritten: write,
+        subscribeContentGeometry: () => stopSecond,
+      });
+      expect(stopFirst).toHaveBeenCalledOnce();
+      first();
+      controller.readAt(90);
+      expect(write).toHaveBeenCalledWith(90, 'place');
+      expect(stopSecond).not.toHaveBeenCalled();
+      second();
+      expect(stopSecond).toHaveBeenCalledOnce();
+    });
+
     it('is one stable controlled host over the controller ports', () => {
       const host = controller.virtualizerHost;
       expect(controller.virtualizerHost).toBe(host);

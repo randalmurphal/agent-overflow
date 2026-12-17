@@ -85,7 +85,7 @@ describe('LongListVirtualizer', () => {
     harness.place(2000);
     await settle(scrollEl);
     const heights: number[] = [];
-    const off = harness.handle()!.subscribeContentGeometry(({ height }) => heights.push(height));
+    const off = harness.observeHeight(height => heights.push(height));
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
     harness.preserveScrollAnchor(5000);
     await raf();

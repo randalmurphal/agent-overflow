@@ -8,6 +8,7 @@ import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
 import { settleScrollLayout } from './layout';
+import { createListBinding } from './list';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
@@ -102,13 +103,16 @@ export function createUseStickToBottomController(
   }
 
   // ===== Write chokepoint =====
-  let list: VirtualizerConnection | undefined;
+  const list = createListBinding<VirtualizerConnection>(() => {
+    resetContentGeometry();
+    options.onVirtualGeometry?.(undefined);
+  });
   const chokepoint = createWriteChokepoint({
     getScrollEl: () => scrollEl,
     ledger,
     noteProgrammaticWrite: ({ after, actualDelta }, kind) => {
       intent.noteProgrammaticWrite(kind);
-      list?.noteScrollTopWritten(after, kind);
+      list.current?.noteScrollTopWritten(after, kind);
       options.onScrollTopWritten?.(after, kind);
       if (kind === 'reader' && actualDelta !== 0) options.onViewportTravel?.(after, actualDelta);
     },
@@ -297,7 +301,7 @@ export function createUseStickToBottomController(
     getScrollEl: () => scrollEl,
     ownershipChanged: () => {
       ownershipRevision += 1;
-      if (intent.owner === 'reading') list?.beginReading();
+      if (intent.owner === 'reading') list.current?.beginReading();
       publishOwner?.();
     },
     pauseDepth: () => pauseDepth,
@@ -695,7 +699,9 @@ export function createUseStickToBottomController(
     observers.attach();
     intent.attach(nextScrollEl);
     stickStateDevHook.install();
-    subscribeToList();
+    if (content === 'virtualizer') {
+      unsubscribeGeometry = list.observeList(source => source?.subscribeContentGeometry(receiveGeometry));
+    }
   }
 
   const stickStateDevHook = createStickStateDevHook({
@@ -710,7 +716,8 @@ export function createUseStickToBottomController(
   });
 
   function detach(): void {
-    unsubscribeFromList();
+    unsubscribeGeometry?.();
+    unsubscribeGeometry = undefined;
     stickStateDevHook.uninstall();
     observers.detach();
     intent.detach();
@@ -731,24 +738,12 @@ export function createUseStickToBottomController(
   }
 
   const liveScrollTopForMutation = () => scrollEl ? ledger.liveTopForMutation(scrollEl) : null;
-  // The scroller can outlive a keyed list. Either may mount first. Only
-  // subscribe while both are present, so even a synchronous replay can
-  // position the scroller and report the write to this list.
   let unsubscribeGeometry: (() => void) | undefined;
 
   function receiveGeometry(sample: ContentGeometrySample): void {
     observers.deliverSample(sample);
     scrollbar.update(ledger.cachedMetrics());
     options.onVirtualGeometry?.(sample);
-  }
-
-  function subscribeToList(): void {
-    if (content === 'virtualizer') unsubscribeGeometry = list?.subscribeContentGeometry(receiveGeometry);
-  }
-
-  function unsubscribeFromList(): void {
-    unsubscribeGeometry?.();
-    unsubscribeGeometry = undefined;
   }
 
   function resetContentGeometry(): void {
@@ -759,16 +754,7 @@ export function createUseStickToBottomController(
 
   const virtualizerHost: ControlledVirtualizerScrollHost = {
     kind: 'controlled',
-    connect(connection) {
-      list = connection;
-      subscribeToList();
-      return () => {
-        unsubscribeFromList();
-        list = undefined;
-        resetContentGeometry();
-        options.onVirtualGeometry?.(undefined);
-      };
-    },
+    connect: list.connect,
     applyScrollTarget: writeVirtualTarget,
     onCompensation: applyEngineCompensation,
     knownScrollTop: ledger.knownTop,

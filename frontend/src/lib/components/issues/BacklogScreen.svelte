@@ -224,11 +224,6 @@
   // failed is not read again from here (the board's store reads it on its
   // next event or Refresh).
   $effect(onScroll);
-  $effect(() => {
-    const ref = listRef;
-    if (!ref) return;
-    return ref.subscribeContentGeometry(() => untrack(onScroll));
-  });
 
   // The row whose field editor is open, and the field.
   let editing = $state.raw<{ readonly issue: string; readonly field: CardEditField } | null>(null);
@@ -365,7 +360,7 @@
 <ListViewport
   bind:scroller={scrollEl}
   owner={scrollHost}
-  list={listRef}
+  onGeometry={onScroll}
   scrollbarLabel="Scroll backlog"
   class="pb-6"
   tabindex={-1}
