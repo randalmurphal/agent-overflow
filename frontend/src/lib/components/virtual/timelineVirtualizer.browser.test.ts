@@ -715,6 +715,41 @@ describe('exact leading header', () => {
     expect(rowEl(scrollEl, 'next-row-2')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
   });
 
+  it('lets a native wheel finish the last pixels after follow resumes inside the landing tolerance', async () => {
+    const stick = createUseStickToBottomController();
+    onTestFinished(() => stick.detach());
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      renderAll: true,
+      headerSize: 60,
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    await waitForStableGeometry(scrollEl, 'wheel landing');
+    const end = scrollEl.scrollHeight - scrollEl.clientHeight;
+    const step = (top: number) => {
+      scrollEl.scrollTop = top;
+      scrollEl.dispatchEvent(new Event('scroll'));
+    };
+    stick.readAt(end - 120);
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 330 }));
+    step(end - 100);
+    harness.setHeaderSize(220);
+    await tick();
+    expect(stick.owner).toBe('reading');
+    expect(scrollEl.scrollTop).toBe(end - 100);
+
+    // A scroll write here would terminate the browser's animation.
+    step(end - 3);
+    expect(stick.owner).toBe('following');
+    expect(scrollEl.scrollTop).toBe(end - 3);
+    step(end);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(scrollEl.scrollTop).toBe(end + 160);
+    expect(scrollEl.scrollHeight - scrollEl.clientHeight).toBe(scrollEl.scrollTop);
+  });
+
   for (const action of ['placement', 'follow', 'shrink'] as const) {
     it(`reconciles a pending layout shift with the controller on ${action}`, async () => {
       const stick = createUseStickToBottomController();

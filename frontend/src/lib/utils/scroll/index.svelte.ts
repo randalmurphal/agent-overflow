@@ -297,7 +297,6 @@ export function createUseStickToBottomController(
   const intent = createScrollIntent({
     getScrollEl: () => scrollEl,
     ownershipChanged: () => {
-      if (scrollEl && intent.owner === 'following') settleScrollLayout(scrollEl);
       ownershipRevision += 1;
       publishOwner?.();
     },
@@ -481,9 +480,17 @@ export function createUseStickToBottomController(
     }
   }
 
+  // Explicit navigation takes over the whole range. A native gesture
+  // can rejoin follow a few pixels before its last frame. Leave that
+  // correction to scrollend so a write cannot cut the gesture short.
+  function resumeFollowing(): void {
+    if (scrollEl) settleScrollLayout(scrollEl);
+    intent.resumeFollowing();
+  }
+
   function jumpToBottom(end?: VirtualEnd): void {
     spring.cancel();
-    intent.resumeFollowing();
+    resumeFollowing();
     if (end) {
       end.list.scrollToIndex(end.lastIndex, { align: 'end' });
     } else {
@@ -493,7 +500,7 @@ export function createUseStickToBottomController(
 
   function finishRestore(destination: 'empty' | 'bottom'): void {
     if (intent.owner !== 'restoring') return;
-    intent.resumeFollowing();
+    resumeFollowing();
     if (destination === 'empty') return;
     observers.beginWarmup();
     claimBottom('restoreBottom');
@@ -815,7 +822,7 @@ export function createUseStickToBottomController(
     finishRestore,
     beginReconnectRecovery,
     beginContentReconciliation: observers.beginContentReconciliation,
-    followReplacement: intent.resumeFollowing,
+    followReplacement: resumeFollowing,
     resetContentGeometry,
     readAt,
     stopFollowing: intent.escape,
