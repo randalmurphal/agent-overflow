@@ -86,30 +86,15 @@
       const item = items[owner];
       if (item && item.kind !== 'row' && (owner !== first || ref.getItemOffset(first) < offset)) heading = item.heading;
     }
-    if (stuck !== heading) stuck = heading;
+    stuck = heading;
     if (!onVisible) return;
     const joined = keys.join('\u0000');
     if (joined === reported) return;
     reported = joined;
-    onVisible(keys);
+    untrack(() => onVisible?.(keys));
   }
 
-  // The engine places its window at the tail until its first scroll
-  // input; this list opens at its top. A list shown again after the
-  // compact detail hid it re-reads its viewport and position.
-  $effect(() => {
-    const ref = listRef;
-    const on = shown;
-    if (!ref) return;
-    untrack(() => {
-      if (on) ref.revalidate();
-      update();
-    });
-  });
-  $effect(() => {
-    void items;
-    untrack(update);
-  });
+  $effect(update);
   // The reader picked another order: the list opens it from the top.
   let shownOrder = untrack(() => orderKey);
   $effect(() => {
@@ -182,6 +167,7 @@
   {/if}
   <LongListVirtualizer
     bind:this={listRef}
+    {shown}
     data={items}
     {getKey}
     scrollRef={scrollEl}

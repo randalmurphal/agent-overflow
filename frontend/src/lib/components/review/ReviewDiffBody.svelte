@@ -260,14 +260,6 @@
       const target = saved === undefined ? readingAnchor : saved;
       if (target) restoreAnchor(target, 'open');
       else if (saved === null) restoreTop();
-      // The engine tail-seeds its window until its first scroll input
-      // (chat's bottom-anchored mount seeding). This surface is
-      // TOP-anchored, and neither a restore that lands on the current
-      // scrollTop (reopen at offset 0) nor a fresh geometry key with no
-      // saved position fires a scroll event: the window would sit at the
-      // diff's tail while the viewport shows the top (blank until the
-      // user scrolls). Feed the engine its real offset explicitly.
-      listRef?.revalidate();
     });
   });
 

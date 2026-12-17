@@ -85,6 +85,13 @@ function mountHarness(
   return { harness, host, scrollEl };
 }
 
+// Observe the controlled list's initial window before its controller places it.
+function mountTailHarness() {
+  const controller = createUseStickToBottomController();
+  onTestFinished(() => controller.detach());
+  return mountHarness({ controlledHost: controller.virtualizerHost });
+}
+
 function mountedRowIndexes(scrollEl: HTMLElement): number[] {
   return [...scrollEl.querySelectorAll('[data-row-index]')].map((el) =>
     Number(el.getAttribute('data-row-index')),
@@ -174,6 +181,29 @@ async function pinToBottomAndSettle(scrollEl: HTMLElement, label: string): Promi
 }
 
 describe('mount + tail seeding', () => {
+  it('opens after a hidden, empty mount and reuses the live offset on replacement', async () => {
+    const { harness, host, scrollEl } = mountHarness({
+      initialRows: [],
+      estimate: { at: () => ROW_PX, isExact: () => true },
+    });
+    host.style.display = 'none';
+    await tick();
+    harness.setRows(makeRows(ROW_COUNT));
+    await tick();
+    await raf();
+    expect(harness.handle()!.getViewportSize()).toBe(0);
+
+    host.style.display = '';
+    await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'first visible rows');
+    scrollEl.scrollTop = 2650;
+    await waitFor(() => rowEl(scrollEl, 'row-26') !== null, 'reader in the middle');
+    harness.setListKey('replacement');
+    await tick();
+    await waitFor(() => harness.handle()!.getViewportSize() > 0, 'replacement viewport');
+    expect(scrollEl.scrollTop).toBe(2650);
+    expect(rowEl(scrollEl, 'row-26')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top).toBe(-50);
+  });
+
   for (const exact of [false, true]) it(`renders the actual viewport after an unchanged-bottom redirect (exact=${exact})`, async () => {
     const controller = createUseStickToBottomController();
     onTestFinished(() => controller.detach());
@@ -284,7 +314,7 @@ describe('mount + tail seeding', () => {
   });
 
   it('mounts a tail-anchored subset and keeps totalSize === scrollHeight', async () => {
-    const { harness, scrollEl } = mountHarness();
+    const { harness, scrollEl } = mountTailHarness();
     await waitFor(() => mountedRowIndexes(scrollEl).length > 0, 'rows to mount');
 
     const indexes = mountedRowIndexes(scrollEl);
@@ -485,12 +515,6 @@ describe('ownership: the adapter never writes scrollTop', () => {
     });
     await waitForStableGeometry(scrollEl, 'mount');
 
-    // Kick a real scroll input first (see the eviction test note), then
-    // return to the top where the head splice is observable.
-    await pinToBottomAndSettle(scrollEl, 'bottom settle');
-    scrollEl.scrollTop = 0;
-    await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'top rows to mount');
-    await waitForStableGeometry(scrollEl, 'top settle');
     const row0Before = rowEl(scrollEl, 'row-0');
     compensations.length = 0;
 
@@ -1259,14 +1283,6 @@ describe('straddling-row attribution (reading anchor)', () => {
       trackReadingAnchor,
     });
     await waitForStableGeometry(scrollEl, 'mount');
-    // The engine tail-seeds until a real scroll input lands, and mount
-    // leaves the DOM at scrollTop 0 — so assigning 0 fires no scroll event
-    // and the window would stay at the tail. Pin to the bottom first (same
-    // note as the head-splice test), then walk back up.
-    await pinToBottomAndSettle(scrollEl, 'bottom settle');
-    scrollEl.scrollTop = 0;
-    await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'top rows');
-    await waitForStableGeometry(scrollEl, 'top settle');
     scrollEl.scrollTop = STRADDLE_SCROLL_TOP;
     await waitFor(() => rowEl(scrollEl, 'tall') !== null, 'tall row to mount');
     await waitForStableGeometry(scrollEl, 'straddle settle');
@@ -1954,7 +1970,7 @@ describe('content geometry samples (engine-sourced contentRO replacement)', () =
 
 describe('row registration across head splices', () => {
   it('re-indexes mounted rows without re-observing them', async () => {
-    const { harness, scrollEl } = mountHarness();
+    const { harness, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
 
@@ -2372,23 +2388,13 @@ describe('scrollToIndex against the browser scroll range', () => {
 });
 
 describe('revalidate', () => {
-  it('counts as scroll input: a top-anchored surface un-blanks without a scroll event', async () => {
-    // The engine tail-seeds its window until its first scroll input
-    // (chat's bottom-anchored mount seeding). A top-anchored surface
-    // (review pane) that mounts at scrollTop 0 fires no scroll event —
-    // a 0 → 0 restore write doesn't either — so the window sits at the
-    // tail while the viewport shows the top: blank until the user
-    // scrolls. ReviewDiffBody calls revalidate() after position restore;
-    // this pins that revalidate's applyScroll counts as that first input.
-    const { harness, scrollEl } = mountHarness();
+  it('ends tail seeding when a controlled list stops following before its first scroll', async () => {
+    const { harness, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
-    // The bug shape: viewport at the top, window at the tail.
     expect(scrollEl.scrollTop).toBe(0);
     expect(rowEl(scrollEl, 'row-0')).toBeNull();
-
     harness.handle()!.revalidate();
     await waitFor(() => rowEl(scrollEl, 'row-0') !== null, 'top rows after revalidate');
-    // The window moved to the true offset — the tail seed evicted.
     expect(rowEl(scrollEl, `row-${ROW_COUNT - 1}`)).toBeNull();
   });
 
@@ -2418,7 +2424,7 @@ describe('revalidate', () => {
 
 describe('hidden pane guard (display:none RO deliveries)', () => {
   it('classifies visibility from the delivered box without reading offsetParent', async () => {
-    const { harness, host, scrollEl } = mountHarness();
+    const { harness, host, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
     const index = ROW_COUNT - 1;

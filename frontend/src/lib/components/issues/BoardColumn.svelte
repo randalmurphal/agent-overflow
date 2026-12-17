@@ -159,33 +159,16 @@
     if (!more || filtered || paging || !shown) return;
     const ref = listRef;
     if (!ref || rows.length === 0) {
-      onNearEnd();
+      untrack(onNearEnd);
       return;
     }
     const viewport = ref.getViewportSize();
     if (viewport <= 0) return;
     const last = ref.findItemIndex(ref.getScrollOffset() + viewport - 1);
-    if (last >= rows.length - NEAR_END_ROWS) onNearEnd();
+    if (last >= rows.length - NEAR_END_ROWS) untrack(onNearEnd);
   }
 
-  // The engine places its window at the tail until its first scroll
-  // input; a column opens at its top. A column shown again (a compact
-  // screen back) re-reads its viewport.
-  $effect(() => {
-    const ref = listRef;
-    const on = shown;
-    if (!ref) return;
-    untrack(() => {
-      if (on) ref.revalidate();
-      check();
-    });
-  });
-  $effect(() => {
-    void rows;
-    void more;
-    void paging;
-    untrack(check);
-  });
+  $effect(check);
   $effect(() => {
     const ref = listRef;
     if (!ref) return;
@@ -223,6 +206,7 @@
     {#if rows.length > 0}
       <LongListVirtualizer
         bind:this={listRef}
+        {shown}
         data={items}
         {getKey}
         scrollRef={scrollEl}

@@ -196,18 +196,9 @@
     sections.forEach((sec, i) => {
       if (!sec.more || paging.has(sectionKey(sec.section))) return;
       const end = items.findIndex((it) => it.section === i && (it.kind === 'unread' || it.kind === 'foot'));
-      if (end >= 0 && end - NEAR_END_ROWS <= last) loadMoreOfSection(boardKey, sec.section);
+      if (end >= 0 && end - NEAR_END_ROWS <= last) untrack(() => loadMoreOfSection(boardKey, sec.section));
     });
   }
-  $effect(() => {
-    const ref = listRef;
-    const on = shown;
-    if (!ref) return;
-    untrack(() => {
-      if (on) ref.revalidate();
-      check();
-    });
-  });
   // The section whose header is scrolled past: the one the item at the
   // top is of, unless that item is its header. -1 for none.
   let pinned = $state(-1);
@@ -229,11 +220,7 @@
   // handle answers for as soon as the items change. A section whose read
   // failed is not read again from here (the board's store reads it on its
   // next event or Refresh).
-  $effect(() => {
-    void items;
-    void paging;
-    untrack(onScroll);
-  });
+  $effect(onScroll);
   $effect(() => {
     const ref = listRef;
     if (!ref) return;
@@ -410,6 +397,7 @@
     {/if}
     <LongListVirtualizer
       bind:this={listRef}
+      {shown}
       data={items}
       {getKey}
       scrollRef={scrollEl}

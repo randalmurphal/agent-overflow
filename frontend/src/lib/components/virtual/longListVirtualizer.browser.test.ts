@@ -44,10 +44,6 @@ async function mountHarness(
   });
   mounted.push({ app: harness, host });
   const scrollEl = host.querySelector('[data-testid="long-scroll"]') as HTMLElement;
-  // The engine tail-seeds until its first scroll input; a top-anchored
-  // consumer feeds it the real offset (ReviewDiffBody's restore).
-  await settle(scrollEl);
-  harness.handle()!.revalidate();
   await settle(scrollEl);
   return { harness, scrollEl };
 }
@@ -84,6 +80,16 @@ function contentPosition(scrollEl: HTMLElement, rowPx: number): number {
 }
 
 describe('LongListVirtualizer', () => {
+  it.each([
+    ['exact', 100, 100],
+    ['estimated', 1000, 60],
+  ] as const)('opens %s rows at the start without a scroll event', async (_, count, estimate) => {
+    const { scrollEl } = await mountHarness(makeRows(count, 100, estimate));
+    expect(topRow(scrollEl)).toEqual({ id: 'r0', index: 0, into: 0 });
+    expect(scrollEl.querySelector('[data-row-id="r5"]')).not.toBeNull();
+    expect(scrollEl.scrollTop).toBe(0);
+  });
+
   it.each([
     ['row', 'r0', 'r1'],
     ['row-or-start', 'first0', 'r1'],

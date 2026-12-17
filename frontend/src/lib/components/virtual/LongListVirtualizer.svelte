@@ -62,6 +62,8 @@
     estimate: RowEstimate;
     scrollRef?: HTMLElement;
     renderAll?: boolean;
+    /** Compact screens may cover a mounted list without resizing it. */
+    shown?: boolean;
     /** The virtualizer's mounted-row plane: a scroll controller's content element. */
     renderPlane?: HTMLDivElement;
     /** Forwarded to the virtualizer; see `VirtualizerScrollHost`. */
@@ -78,6 +80,7 @@
     estimate,
     scrollRef,
     renderAll = false,
+    shown = true,
     renderPlane = $bindable(),
     scrollHost,
     onscroll,
@@ -86,6 +89,12 @@
   }: Props = $props();
 
   let list: TimelineVirtualizerHandle | undefined = $state();
+
+  // The first visible flush needs mounted rows for focus and hit testing.
+  // A compact screen can also uncover this element without a box resize.
+  $effect(() => {
+    if (shown && scrollRef && scrollHost.kind === 'standalone' && list) untrack(() => list?.revalidate());
+  });
 
   // The range of the last plan. The virtualizer's engine can still hold
   // the previous range until it reads `held`, so a plan reads the

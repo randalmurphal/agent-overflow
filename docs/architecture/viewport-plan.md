@@ -6,7 +6,7 @@ maps the producers, consumers and outstanding questions. This proposal
 preserves [C1–C27](scroll-contracts.md) and existing visible behavior.
 Paths under `components`, `stores` and `utils` start in `frontend/src/lib`.
 
-Start with [the first window](#1-make-the-first-window-correct-by-construction).
+Start with the next step in [migration order](#migration-order).
 For a surface change, read [the proposed calls](#the-calls-future-contributors-should-make)
 and [capture and resume](#capture-and-resume-are-a-pair). For shared changes,
 check [movement](#how-movement-is-accounted-for), [rendering](#rendering-and-completion),
@@ -322,31 +322,6 @@ Each numbered change can ship with current behavior intact. Carry the
 specific proof and delete the displaced code in the same change. Keep
 one writer throughout. Do not run two controllers against a live element.
 
-### 1. Make the first window correct by construction
-
-Start with `utils/virtual/engine.ts#currentWindow` and the existing host
-construction in `utils/scroll/list.ts`. Separate the opening policy from
-the steady-state anchor. A fresh standalone list starts at zero. A resumed
-element supplies its actual position. A following view retains its current
-tail seed until placement. Keep an explicit restore in charge of its first
-visible landing. Select the outer held range and inner window consistently.
-Verify the CI log's own tail positioning when the complete log exceeds the
-held limit. A change to the inner seed alone cannot address that case.
-
-Use the long-list browser harness **without** its setup revalidation.
-Check first mounted keys and viewport coverage before any scroll or
-repair. Cross an oversized list with small test limits. Include a zero
-height first box, first resize, an empty list receiving data, exact and
-estimated rows, a reused element at nonzero offset, a saved diff and a
-keyed replacement. Check hidden-to-visible and split resize separately.
-Revert the seed to demonstrate the wrong first range. Remove the redundant
-initial corrections in patch and commit lists. Split initial work from
-show, size and restore work in the other four. Let the binding handle a
-zero-to-positive box transition. Compare a compact route switch that keeps
-a positive box, a hidden tab and a same-size remount. Where visibility
-changes without resize, use the existing activation signal. Retain necessary
-box reads.
-
 ### 2. Give navigation one cancellation owner
 
 Use the same standalone boundary across all six lists. Supply a real input
@@ -537,10 +512,6 @@ Do not use elapsed silence to improve a test result.
    proofs. Avoid a second permanent suite mirroring the previous design.
 
 ## Handoff
-
-Begin with the first standalone window. The decisive check is a correct
-first range with no setup repair, plus unchanged resume and follow
-landings. Preserve those landings before removing any caller repair. Navigation cancellation can proceed independently.
 
 For subsequent backend work, use the same method on a single observable
 operation. For example, follow an older-page request from its database
