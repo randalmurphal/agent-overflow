@@ -1432,7 +1432,7 @@ function initializeReview(
   });
   // The conflict view's files and, per file with content, the hidden lines
   // of each fold it renders: find reads the folds this one build made.
-  const conflictProjection = $derived.by(() => {
+  let conflictProjection = $derived.by(() => {
     const folds = new Map<string, Map<number, readonly string[]>>();
     const conflicts = conflictsState.state;
     if (!conflicts) return { files: [] as ReviewFile[], folds };
@@ -1457,7 +1457,6 @@ function initializeReview(
     });
     return { files, folds };
   });
-  const conflictFiles = $derived(conflictProjection.files);
   function conflictFoldLines(path: string): ReadonlyMap<number, readonly string[]> | null {
     return conflictProjection.folds.get(path) ?? null;
   }
@@ -1811,9 +1810,10 @@ function initializeReview(
     resolveErrors.clear();
     resolvingThreadIds.clear();
     surfacePanes.clear();
-    // Disposed deriveds retain their last value. Clear the materialized
-    // projections with their inputs before stopping the review.
+    // A stopped derived keeps its last value. Release the projections
+    // that own diff rows and editors along with the source buffers.
     files = loadedFiles;
+    conflictProjection = { files: [], folds: new Map() };
     shownEditors = [];
     stopEffects();
     // Release review-only primed diff spans unless another open review pane
@@ -3829,7 +3829,7 @@ function initializeReview(
     get conflictsError() { return conflictsState.error; },
     get conflictContentByPath() { return conflictsState.contentByPath; },
     get conflictCollapsedPaths() { return conflictCollapsedPaths; },
-    get conflictFiles() { return conflictFiles; },
+    get conflictFiles() { return conflictProjection.files; },
     conflictFoldLines,
     paintedSpans,
     conflictPaintedSpans,
