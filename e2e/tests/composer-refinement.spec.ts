@@ -10,7 +10,7 @@
 //   4. Split panes keep the project and open individual pickers directly.
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
-import { composerTransmission } from './composer-contrast.js';
+import { composerTransmission, expectClearToolbar } from './composer-contrast.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { advance, claudeScenario, claudeUsageResult, emit, RESULT_LINE, startMock, waitForGate } from './agent-visibility-helpers.js';
@@ -126,6 +126,25 @@ test('Combined Model & Effort chords, real focus, Fast Zap toggle-close, and non
   await expect(page.getByTestId('composer-context-chip')).toHaveCount(0);
 });
 
+test('desktop toolbar leaves the timeline clear between controls', async ({ harness, page }) => {
+  await seedRefinementThread(harness);
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  await expect(page.getByTestId('composer-attach')).toBeVisible();
+  const gapWidth = await expectClearToolbar(page);
+  expect(gapWidth).toBeGreaterThan(64);
+
+  const icons = page.getByTestId('composer-icon-cluster');
+  await expect(icons).toBeHidden();
+  expect(await icons.evaluate(el => getComputedStyle(el, '::before').boxShadow)).toBe('none');
+
+  // Disabled buttons still sit over the timeline.
+  await page.getByTestId('composer-toolbar').evaluate(el => {
+    for (const button of el.querySelectorAll<HTMLButtonElement>(':scope > button')) button.disabled = true;
+  });
+  await expectClearToolbar(page);
+});
+
 test('desktop activity highlights the draft border without changing composer height', async ({ harness, page }) => {
   const threadId = await seedRefinementThread(harness);
   await harness.rpc('HarnessSetScenario', {
@@ -158,13 +177,18 @@ test('desktop activity highlights the draft border without changing composer hei
   const rail = page.locator('[data-activity-rail-row]');
   const row = (await rail.boundingBox())!;
   const chip = (await working.boundingBox())!;
-  const [underChip, nearEdge] = await composerTransmission(page, rail, [chip.x + 2, row.x + row.width - 12]);
-  expect(underChip).toBeLessThan(0.3);
-  expect(nearEdge).toBeGreaterThan(0.65);
+  const [underChip, pastChip, nearEdge] = await composerTransmission(page, rail, [
+    chip.x + 2, chip.x + chip.width + 16, row.x + row.width - 12,
+  ]);
+  expect(underChip).toBeLessThan(0.02);
+  expect(pastChip).toBeGreaterThan(0.98);
+  expect(nearEdge).toBeGreaterThan(0.98);
 
   await advance(harness, mock, 'working');
   await expect(reserve).toBeVisible();
   await expect(working).toHaveCount(0);
+  const [idle] = await composerTransmission(page, reserve, [chip.x + 2]);
+  expect(idle).toBeGreaterThan(0.98);
   expect((await overlay.boundingBox())!.height).toBeCloseTo(idleHeight, 1);
 });
 

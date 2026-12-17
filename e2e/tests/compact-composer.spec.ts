@@ -1,6 +1,6 @@
 // Compact composer and workspace picker geometry as a soft keyboard shrinks
 // the viewport. The draft remains editable and the caret stays in view.
-import { composerTransmission } from './composer-contrast.js';
+import { composerTransmission, expectClearToolbar } from './composer-contrast.js';
 import { swipe } from './background-tray-digest-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect } from './fixtures.js';
@@ -54,39 +54,20 @@ test('a short viewport preserves room for chat and the full draft', async ({ har
   await expect(input).toHaveValue(draft);
 });
 
-test('compact controls dim the timeline more than the gap between them', async ({ harness, page }) => {
+test('compact controls leave the timeline clear between them', async ({ harness, page }) => {
   await seedAgentThread(harness, 'transparent', 'Read behind the toolbar');
   await page.setViewportSize({ width: 390, height: 440 });
   await harness.open(page);
   await page.getByTestId('thread-row').click();
   const input = page.getByLabel('Message Input');
   await expect(input).toBeVisible();
-  const toolbar = page.getByTestId('composer-toolbar');
-  async function transmission() {
-    const model = (await page.getByTestId('composer-model-menu-trigger').boundingBox())!;
-    const clip = (await page.getByTestId('composer-attach').boundingBox())!;
-    const meters = (await page.getByTestId('composer-telemetry').boundingBox())!;
-    const points = [
-      model.x + model.width / 2,
-      (clip.x + clip.width + meters.x) / 2,
-      meters.x + meters.width / 2,
-    ];
-    const [underModel, gap, underMeters] = await composerTransmission(page, toolbar, points);
-    return { underModel, gap, underMeters, gapWidth: meters.x - clip.x - clip.width };
-  }
-  const { underModel, gap, underMeters, gapWidth } = await transmission();
-  for (const control of [underModel, underMeters]) {
-    expect(control).toBeGreaterThan(0.1);
-    expect(control).toBeLessThan(0.3);
-  }
+  const gapWidth = await expectClearToolbar(page);
   expect(gapWidth).toBeGreaterThan(64);
-  expect(gap).toBeGreaterThan(0.65);
-  expect(gap).toBeLessThan(0.9);
 
-  // When the groups almost touch, the fade must not leave a bright stripe.
-  await page.setViewportSize({ width: 390 - Math.round(gapWidth) + 16, height: 440 });
-  const narrow = await transmission();
-  expect(narrow.gap).toBeLessThan(0.3);
+  // Narrowing the gap must leave the controls legible and the middle clear
+  // once there is room for both edges to fade out.
+  await page.setViewportSize({ width: 390 - Math.round(gapWidth) + 32, height: 440 });
+  expect(await expectClearToolbar(page)).toBeLessThan(48);
 });
 
 test('a tap near the draft edge sends once and releases the keyboard', async ({ harness, page }) => {
@@ -171,11 +152,21 @@ test('approval and attachment rows share the draft outline with pinned activity'
   const mock = await startMock(harness, id);
   await harness.send(id, 'Check retry limits');
   await waitForGate(harness, 'approve');
+  const todos = page.getByTestId('activity-rail-todos-toggle');
+  await expect(todos).toBeVisible();
+  const working = (await page.getByTestId('activity-rail-working').boundingBox())!;
+  const toggle = (await todos.boundingBox())!;
+  const [underChip, gap, underTodos] = await composerTransmission(page, page.locator('[data-activity-rail-row]'), [
+    working.x + 3, (working.x + working.width + toggle.x) / 2, toggle.x + 3,
+  ]);
+  expect(underChip).toBeLessThan(0.02);
+  expect(gap).toBeGreaterThan(0.98);
+  expect(underTodos).toBeLessThan(0.02);
+
   const chooser = page.waitForEvent('filechooser');
   await page.getByTestId('composer-attach').click();
   await (await chooser).setFiles({ name: 'retry.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') });
-  const todos = page.getByTestId('activity-rail-todos-toggle');
   for (const kind of ['attachment-row', 'pending-approval']) {
     if (kind === 'pending-approval') await advance(harness, mock, 'approve');
     const row = page.getByTestId('composer-' + kind);

@@ -146,6 +146,11 @@ it('keeps its rung while its container has no width, and reads again when it has
 
 it('steps down and back up while scrolled wholly left of the window', async () => {
   const { target, toolbar } = mountToolbar(NARROW_PX);
+  // Supply the hidden file input that the attachment snippet renders.
+  const file = document.createElement('input');
+  file.type = 'file';
+  file.hidden = true;
+  toolbar.append(file);
   target.style.position = 'fixed';
   target.style.left = '0px';
   target.style.top = '0px';
@@ -156,10 +161,8 @@ it('steps down and back up while scrolled wholly left of the window', async () =
     await frames(4);
     expect(toolbar).toHaveAttribute('data-density', 'full');
     expect(narrow, 'the two widths fit different rungs').not.toBe('full');
-    // The toolbar holds children that lay out no box. Each one reports its
-    // rect at the window's origin, which lies right of a toolbar scrolled
-    // past the left edge.
-    expect([...toolbar.children].some(child => child.getClientRects().length === 0)).toBe(true);
+    // Its rect is at the window origin, right of an offscreen toolbar.
+    expect(file.getClientRects()).toHaveLength(0);
 
     // A pane scrolled off the left of the pane strip, resized there.
     target.style.left = `${-2 * WIDE_PX}px`;

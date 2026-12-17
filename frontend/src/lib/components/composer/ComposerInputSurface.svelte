@@ -531,7 +531,7 @@
   {@render extras()}
 {/if}
 <div class={['@container/input', trailing
-  ? 'composer-grid bg-surface-0 compact:bg-transparent grid grid-cols-[minmax(0,1fr)_auto] items-end'
+  ? 'composer-grid grid grid-cols-[minmax(0,1fr)_auto] items-end'
   : 'flex items-end gap-1 pl-4 pr-2.5 py-1.5 compact:pl-2 compact:pr-1 compact:py-1']}>
   {#if trailing}
     <div class="draft-extras relative col-start-1 col-end-3 row-start-1 min-w-0 overflow-hidden rounded-t-[var(--radius-composer)]">
