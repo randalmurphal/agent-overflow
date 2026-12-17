@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"time"
 
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/provider"
@@ -35,6 +36,18 @@ type nextThreadSession struct {
 	Provider                   string
 	Model                      string
 	KillRunningBackgroundTasks bool
+}
+
+// sendSwitch is what the send that runs a switch brings to it
+// (startStagedSession); a switch no send runs has none. The session the
+// switch starts is the staged one; nextThreadSession's provider and model
+// are not read.
+type sendSwitch struct {
+	// staged is the next session the thread's draft staged
+	// (store.ThreadDraft.NextSession). The switch refuses before any effect
+	// when the draft no longer stages it, and its commit takes it from the
+	// draft (store.SessionBoundary.TakeStagedDraft).
+	staged sessionswitch.Choice
 }
 
 // errSwitchRefused wraps every refusal of a switch that changed nothing.
@@ -67,7 +80,9 @@ var errSwitchRefused = errors.New("start a new session")
 //  7. The thread mutation lock, held through the commit, and autonomy again
 //     against the runtime mode read under it, before step 8: a Claude or
 //     Antigravity permission report changes the mode under that lock
-//     alone. The final cost read of step 6 comes before it.
+//     alone. The final cost read of step 6 comes before it. A switch a
+//     draft staged checks the staged session again under it, since
+//     staging takes that lock.
 //
 // Effects:
 //  8. A Codex session's background terminals are cleaned while it is
@@ -77,8 +92,9 @@ var errSwitchRefused = errors.New("start a new session")
 //     tracked. Codex terminals have no persisted rows to mark.
 //  9. The session ends, keeping the thread's queue (keepQueue); its
 //     process close ends Claude's background work. From here every exit
-//     sends the queue on: to the next session, or after a failed commit to
-//     the old one, which its next start resumes. The background rows
+//     of a switch no send runs sends the queue on: to the next session, or
+//     after a failed commit to the old one, which its next start resumes.
+//     A send's switch leaves it for the send's session start. The background rows
 //     still marked running are marked ended; a failure is reported in the
 //     thread.
 //  10. Under the settle locks of the requests of step 4, one transaction
@@ -118,7 +134,26 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		return store.Thread{}, err
 	}
 	defer unlock()
-	if thread, err = a.store.GetThread(threadID); err != nil {
+	return a.startNextThreadSessionLocked(ctx, threadID, next, nil)
+}
+
+// startNextThreadSessionLocked is startNextThreadSession from the thread
+// action lock on: a send runs it inside its own critical section
+// (startStagedSession). The caller holds that lock and work admission.
+func (a *App) startNextThreadSessionLocked(ctx context.Context, threadID string, next nextThreadSession, send *sendSwitch) (store.Thread, error) {
+	var staged sessionswitch.Choice
+	if send != nil {
+		// The session a send's switch starts is the one its draft staged:
+		// the settings resolve from the choice the store checks and takes.
+		staged = send.staged
+		next.Provider, next.Model = staged.Provider, staged.Model
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return store.Thread{}, err
+	}
+	settings, err := a.threadApplication().ModelSettingsForSwitch(next.Provider, next.Model)
+	if err != nil {
 		return store.Thread{}, err
 	}
 	if err := a.admitSessionSwitch(thread, settings); err != nil {
@@ -138,7 +173,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if running > 0 && !next.KillRunningBackgroundTasks {
 		return store.Thread{}, fmt.Errorf("%w: running background tasks must be killed first", errSwitchRefused)
 	}
-	if err := a.store.CheckStartNextSession(live, settings); err != nil {
+	if err := a.store.CheckStartNextSession(live, settings, staged); err != nil {
 		return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
 	}
 	toSettle, err := a.readRequestsToSettle(threadID)
@@ -190,6 +225,14 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
 		return store.Thread{}, err
 	}
+	// The staged session as the draft holds it now: staging takes the
+	// mutation lock, so another screen's change or clear lands before this
+	// read or after the commit, and refuses here before the first effect.
+	if !staged.IsZero() {
+		if err := a.store.CheckStartNextSession(live, settings, staged); err != nil {
+			return store.Thread{}, fmt.Errorf("%w: %w", errSwitchRefused, err)
+		}
+	}
 
 	if running > 0 {
 		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(thread, "start a new session"); err != nil {
@@ -198,9 +241,13 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	}
 	// A message the thread had queued goes on whichever way the switch
 	// ends: to the next session, or to the old one, which a failed commit
-	// left the thread on.
+	// left the thread on. A send's committed switch keeps it for the send:
+	// the person's message goes first, and the queue follows once its
+	// session is up (runSessionStart), or waits for the person's retry if
+	// none came up.
+	committed := false
 	defer func() {
-		if a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
+		if (send == nil || !committed) && a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
 			a.triageRouter().FlushQueuedItems(threadID)
 		}
 	}()
@@ -226,7 +273,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 		unlocks = append(unlocks, a.threadRequestSettleLock(token))
 	}
 	_, boundary, settled, err := a.store.StartNextSession(live, settings, store.SessionBoundary{
-		ItemID: "session-" + uuid.NewString(), Settle: settles, Facts: factsFor,
+		ItemID: "session-" + uuid.NewString(), Settle: settles, Facts: factsFor, TakeStagedDraft: staged,
 	})
 	works := make([]threadSettlementWork, 0, len(settled))
 	for _, result := range settled {
@@ -238,6 +285,7 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("start a new session: %w", err)
 	}
+	committed = true
 	// A death of the closed session restores nothing now: its restore
 	// waits for the thread action lock, and the queue is the next
 	// session's. A failed commit leaves that restore valid.
@@ -250,6 +298,9 @@ func (a *App) startNextThreadSession(ctx context.Context, threadID string, next 
 	a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(boundary)))
 	a.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "reset", ThreadID: threadID}))
 	a.announceThread(triage.ThreadActionFull, threadID)
+	if !staged.IsZero() {
+		a.announceDraftWrite(clientOf(ctx), threadID, time.Now().UnixMilli(), store.DraftWrite{Changed: true})
+	}
 	return a.store.GetThread(threadID)
 }
 
@@ -473,6 +524,20 @@ func (a *App) openSessionTurn(thread store.Thread, placement userMessagePlacemen
 	joined.meta = meta
 	joined.providerContent = agentmeta.WithAppNote(opening.Block, joined.providerContent)
 	return nil
+}
+
+// opensSwitchedSession reports whether the next turn of threadID opens the
+// session a switch started and its opening is not taken (openingTaken),
+// with the turn and the session's start it read. A thread that never
+// switched, or whose opening is taken, costs one statement.
+func (a *App) opensSwitchedSession(threadID string) (opens bool, next int, start store.SessionStart, err error) {
+	if start, err = a.store.LiveSessionStart(threadID); err != nil || a.openingTaken(threadID, start) {
+		return false, 0, store.SessionStart{}, err
+	}
+	if next, start, err = a.nextSendTurnIndex(threadID); err != nil {
+		return false, 0, store.SessionStart{}, err
+	}
+	return !a.openingTaken(threadID, start), next, start, nil
 }
 
 // untakenOpening returns the facts of the switch that started live, when

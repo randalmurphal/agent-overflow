@@ -1,7 +1,9 @@
 # Sessions in sequence
 
 Status: the switch is built (`internal/app/app_thread_session_switch.go`,
-`startNextThreadSession`); no client can start one yet. The store side is in
+`startNextThreadSession`), and a person's send starts the session its draft
+staged (`internal/app/app_thread_session_staging.go`); no client stages one
+yet. The store side is in
 [schema.md](../architecture/schema.md) (`thread_sessions`).
 
 A thread runs one provider session at a time. A switch ends the live session
@@ -26,6 +28,136 @@ It refuses, with the reason and before it stops anything:
 - a thread under an assistant while assistants are off;
 - a thread bound to a dedicated account changing provider. A switch on the
   same provider keeps the binding.
+
+## Staged in the draft
+
+A person stages the next session in the thread's draft: its kind and the
+provider and model it runs on (`sessionswitch.Choice`, the draft's
+`next_session`). The kind `different` starts it on other work, with the
+opening block below. Every way a choice comes in, a client's snapshot,
+staging and a transfer's import, decodes it into that type, which refuses
+anything but an object of its three string fields with a known kind and
+provider and a model; the column holds its one encoding
+(`sessionswitch.Encode`). The choice is a comparable value whose zero
+stages nothing, so a draft compares as a whole with `==` and two choices
+compare by what they stage, never by the bytes that carried them. An import
+whose draft stages a choice that does not validate is refused. Staging
+also refuses a session the thread could not switch to and a thread that
+never ran a turn (`store.SetThreadDraftNextSession`, in its write), and
+the draft announces the write as any draft write. A draft stages a session
+only while its thread shows a turn: a turn row of its own or one its fork
+lineage shows (`timeline_turns`). A turn row lands when the provider
+starts the turn, or when the app records a send whose provider failed to
+start as a failed turn, so a thread whose first message failed to start
+can stage a different session. A send's row lands before its provider
+starts the turn, so staging is refused until the first turn starts or
+fails to, and the composer restore that deletes the row of a send the
+provider retires unrun removes no turn row. Only a cut removes a turn row
+a thread shows: a cut that
+removes the last one (an edit of the first prompt, whether its
+replacement runs or not) clears the staged session in its transaction
+and announces the draft write to every screen. An import whose draft
+stages a session on a conversation that shows no such turn is refused.
+The switch's own check accepts any timeline row, so staging is the
+stricter of the two. Choosing again replaces
+the staged session; a clear removes it. A save of the draft's text keeps
+it (`store.UpsertThreadDraft` does not write the column), and a transfer
+carries it with the draft.
+
+The send that consumes the draft, and only it, starts the staged session.
+The snapshot it consumes names the session (`DraftSnapshot.NextSession`),
+and the switch runs inside the send's critical section, after admission
+and before the message's placement, so the message is the next session's
+first. A send or a queueing that consumes the draft acts only on a
+snapshot that names what the draft stages: one that leaves out a staged
+session, or names one the draft does not stage, is refused
+(`store.ErrStagedSessionChanged`). A send with no snapshot never takes a
+draft that stages a session (`store.DeleteThreadDraft`). The switch checks
+the staged session again under the thread mutation lock, which staging
+takes, before its first effect, and refuses, and the send with it, for
+every reason above: a running turn refuses the send rather than queueing it, and running
+background work needs the consent the send carries
+(`SendMessageOptions.KillRunningBackgroundTasks`). A refused send changes
+neither the thread nor the draft. A message cannot be queued with a staged
+session. A repeated frame of a message already accepted is answered as
+accepted before every refusal that reads the draft or what a switch
+changes (a draft another screen moved, the staged session, and Codex's
+`/review` admission, which reads the provider), so a screen that lost the
+first answer does not restore text the thread has. Two refusals that read
+only the input and the provider the message goes to run before the
+switch's first effect: an empty message (`validateUserMessageInput`) and
+Codex's `/review` admission, for which a staged send's provider is the
+staged one. The switch's commit clears the staged session from the draft and
+keeps its text, so a message that fails after the commit and before its
+row lands leaves the text with nothing staged; one whose row landed
+consumed the draft, as any send does. A message the app sends (a thread tool, a notice, a
+workflow, a wake) keeps the draft, carries no snapshot of it, and neither
+switches nor takes the staged session. A switch keeps the thread's runtime
+mode.
+
+The person's message goes ahead of the messages waiting in the queue. The
+switch a send runs keeps the queue for the send, and the composer's send
+(`admitPerson`, placed as `messagePerson`) does not queue behind it: a
+person's message that opens the session a switch started, while no turn
+runs, goes first, and so does the person's next message after one whose
+session did not come up. Such a message starts its session before its row
+is written, and the waiting messages follow in their own order once the
+session is up (`startSessionNowHolding`), behind the person's, which holds the
+thread action lock through its provider write. A message queued meanwhile
+from another screen follows them.
+
+Which failure keeps the draft's text depends on whether messages wait. With
+messages waiting, a start that fails writes nothing of the message: the
+queue waits as it was, the draft keeps the text with nothing staged, and
+the retry goes first and carries the block. With nothing waiting, the send
+writes its row and consumes the draft before the start, as any send does:
+a start that fails leaves the row and its failure in the thread, and the
+retry carries the block. A start that finds a standing assistant's session
+gone leaves the message to the session-loss handoff, and the client is told
+so (`sendStartFailed`). A message whose row landed goes with the handoff.
+One that went ahead of the queue leaves the draft and goes back to the
+composer with the queue, after what waited, as a failed start of the
+queue's own puts it back: the person's messages move to the successor in
+the order sent, and what the app queued goes back as a session death gives
+it back, another thread's request to the successor's queue. An app
+that dies during a start that went ahead of the queue has written nothing
+of the message, and the next boot restores the composers as after any
+death (`restoreComposersAtBoot`): the person's queued messages go back to
+the composer ahead of the draft's text, the app's go back to their owners
+or are dropped, and the queue is emptied. After the restart, a replay of
+the staged send's id is refused, since the draft no longer stages the
+session its snapshot names.
+
+A message the app sends, a shell command's output included, is not the
+person's: one that arrives before the person's retry queues behind what
+waits, and the queue goes with it, the block with its first message.
+
+What a send with nothing staged reads for this, beyond main:
+
+- A send or a queueing that consumes the draft with a snapshot reads the
+  draft's `next_session` column once (one statement), to refuse a snapshot
+  that leaves out a session another screen staged before anything happens.
+  A composer send that resolves to Queue reads it twice (two statements). Both reads are
+  needed: the send's read (`sendMessageLocked`) refuses before the nudge,
+  the switch and the runtime-mode write, and the queue's read
+  (`registerQueueItem`) is the one made under the thread mutation lock that
+  staging takes, so a session staged between the two is still refused.
+- A person's composer send that finds messages waiting while no turn runs
+  and none awaits its start reads the live session's start (one
+  statement); a thread that never switched, or whose opening is taken,
+  reads nothing more. Otherwise it reads the next turn (three statements:
+  the fork lineage depth, the last turn index, and the live session's
+  start), and a message that goes ahead reuses these reads for its
+  placement.
+- `TestWhatAPersonsSendReadsOnAThreadThatNeverStaged` counts the reads
+  each path runs on its own goroutine: a queued message 10 (9 on main), a
+  send while a message waits 26 (23), a send while a turn runs 25 (23),
+  and a direct send to a live session 25 (24).
+- Queue admission holds the global handoff mutex across its replay lookup
+  and its refusals. The hold runs 13 statements on a queued message where
+  main ran 11: the `next_session` read and the moved-draft read, which runs
+  after the replay lookup so a repeated frame is answered first. Both read
+  one row by its primary key.
 
 ## Order
 
@@ -114,7 +246,10 @@ that ended with no confirmation of it, a failed start, and a restart all
 leave nothing recorded, so the next message carries the same block. A
 message that joins a running turn carries none; a queued message that was
 to join one and opens a turn because that turn ended first carries it
-unless the opening was taken. A command the provider routes goes as typed.
+unless the opening was taken. A command the provider routes (a Codex
+`/review`, a native Claude command) goes as typed, the message whose send a
+draft's staged session started included: the switch commits, and the block
+waits for the next message that opens a turn.
 
 Claude can merge the message that carried the opening with messages
 queued behind it into one transcript entry, under the last message's
@@ -197,3 +332,67 @@ edge comes with it.
   that only places the row of a message nothing confirmed, a cut inside the
   opening turn after the message that took it, and a write of the fact that
   fails, which the app logs.
+- If the session of a person's message that went ahead of the queue came
+  up and the message then failed, the waiting messages may go before the
+  person's retry, and the block goes with the first of them.
+- When messages wait, the person's staged message appears in the thread
+  only after its session has started: its row is written after the start.
+- A message another screen queues during a person's staged send whose
+  start then fails goes to the dispatcher with the messages that waited,
+  and the dispatcher starts the session itself. If that start succeeds,
+  they go as the stated limit above says, the block with the first of
+  them, and the person's retry follows them. If it fails too, the
+  restore puts them back in the composer ahead of the person's kept text,
+  as every failed dispatch's restore does (restored messages go ahead of
+  the composer's current text): the other screen's message then sits
+  before the text the person sent first. The restore leaves each message
+  in the composer once and sends none of them twice. A screen that then
+  saves its own copy of the person's text over the draft replaces what the
+  restore put there (see Open items).
+- If the app dies while the first message to a switched session is
+  starting that session, and nothing waited ahead of it, the message
+  stays as a row that looks sent. Main does the same for any message to a
+  thread with no live session.
+- On the ahead-of-queue path nothing of the message is written until the
+  start returns. If the app dies during that start, the draft is the only
+  copy of the message's text, and text the person types meanwhile, once
+  autosaved, replaces it.
+- When a message sent ahead of waiting messages finds that an assistant's
+  saved session is gone, the waiting text and the message go back to the
+  composer and move with the handoff. In that case, text the composer
+  saves at the same moment can replace them. A message another screen
+  queues during the start is ordered ahead of the sent one. The
+  successor's handoff note counts no carried message. If the return to
+  the composer fails, the messages stay queued on the old thread.
+- When a standing assistant's session is lost and the automatic handoff
+  moves the draft's text to the successor thread, the staged session is
+  deleted with the source draft and does not move with the text.
+
+## Open items
+
+- The composer's control for staging a session. When a staged send is
+  refused because the draft no longer stages the session its snapshot
+  names (`store.ErrStagedSessionChanged`), as a replay after a restart of a
+  send whose row did not land is,
+  the composer re-reads the draft instead of restoring its own copy of
+  the text: the draft already holds the text, and a boot may have put
+  queued messages ahead of it. It also re-reads the staged choice after a
+  staged send fails, since the switch's draft broadcast names the sending
+  screen.
+- Changing only the staged choice while a send that goes ahead of the
+  queue waits on its start leaves the sent text in the draft: the
+  consume compares the staged choice too. If that start then finds the
+  assistant's session gone, the composer holds the sent text twice, once
+  from the draft and once put back with the queue, and the handoff moves
+  both.
+- A composer that sends a staged choice must tell an early start failure
+  that kept the draft from one whose send consumed it before it writes a
+  recovered draft. Otherwise it can overwrite text that the queue's own
+  failed start put back: the person's text waits, the staged message goes
+  ahead of it and its start fails, another thread's request arrives during
+  that start and its dispatch's start fails too, and that restore returns
+  the waiting text and the staged message to the draft and deletes the
+  waiting text's queue row. A client that then saves the staged message
+  alone over the draft loses the waiting text. Its test gates the client's
+  recovery write until after the second failed start and requires the
+  waiting text to survive.

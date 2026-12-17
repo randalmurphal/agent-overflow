@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/itemmeta"
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/transferfiles"
 )
 
@@ -286,7 +287,15 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 				return nil, errors.New("transfer: invalid terminal snippets")
 			}
 			hasContent := strings.TrimSpace(draft.Content) != "" || (draft.Attachments != "[]" && draft.Attachments != "null") || draft.PendingPlanImplementation != "" || (draft.TerminalChips != "[]" && draft.TerminalChips != "null")
-			_, err := tx.Exec(`INSERT INTO thread_drafts (thread_id,content,attachments,terminal_chips,pending_plan_implementation,updated_at,has_content) VALUES (?,?,?,?,?,?,?)`, target.ID, draft.Content, draft.Attachments, draft.TerminalChips, nilIfEmpty(draft.PendingPlanImplementation), draft.UpdatedAt, boolToInt(hasContent))
+			// The staged next session travels with the draft, decoded and
+			// validated with it (sessionswitch.Choice), and is stored in its
+			// one encoding; the switch checks it again on this computer when
+			// the send runs it.
+			staged, err := sessionswitch.Encode(draft.NextSession)
+			if err != nil {
+				return nil, err
+			}
+			_, err = tx.Exec(`INSERT INTO thread_drafts (thread_id,content,attachments,terminal_chips,pending_plan_implementation,next_session,updated_at,has_content) VALUES (?,?,?,?,?,?,?,?)`, target.ID, draft.Content, draft.Attachments, draft.TerminalChips, nilIfEmpty(draft.PendingPlanImplementation), nilIfEmpty(staged), draft.UpdatedAt, boolToInt(hasContent))
 			if err != nil {
 				return nil, err
 			}
@@ -310,10 +319,35 @@ func readTransferHistoryTx(ctx context.Context, tx *sql.Tx, target Thread, input
 	if err := checkTransferredSessionsTx(tx, target.ID); err != nil {
 		return nil, err
 	}
+	if err := checkTransferredStageTx(tx, target.ID); err != nil {
+		return nil, err
+	}
 	if err := bumpHistoryRevTx(tx, target.ID, "transfer history"); err != nil {
 		return nil, fmt.Errorf("transfer: initialize history: %w", err)
 	}
 	return tallies, nil
+}
+
+// checkTransferredStageTx refuses a draft that stages a next session on
+// a conversation that shows no turn (threadShowsTurnQ), a state no
+// source keeps. It runs after every record, since the
+// archive may carry the draft before the turns.
+func checkTransferredStageTx(tx *sql.Tx, threadID string) error {
+	var staged bool
+	if err := tx.QueryRow(`SELECT next_session IS NOT NULL FROM thread_drafts WHERE thread_id = ?`, threadID).Scan(&staged); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("transfer: read the next session the draft of %s stages: %w", threadID, err)
+	}
+	if !staged {
+		return nil
+	}
+	shows, err := threadShowsTurnQ(tx, threadID)
+	if err != nil {
+		return err
+	}
+	if !shows {
+		return fmt.Errorf("transfer: the draft stages a next session: %w: %s ran no turn", ErrInvalidThreadSession, threadID)
+	}
+	return nil
 }
 
 // checkTransferredSessionsTx refuses closed sessions the installed history

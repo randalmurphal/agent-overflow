@@ -13,6 +13,18 @@ import (
 	"agent-overflow/internal/usermessage"
 )
 
+// restoreComposersAtBoot puts back into the composers what the previous
+// process held for them and never delivered: the edits whose replacement
+// never landed (restoreReplacementDraftsAtBoot), then every queued message,
+// ahead of them (restoreDurableFlushQueueAtBoot).
+func (a *App) restoreComposersAtBoot() error {
+	if err := a.restoreReplacementDraftsAtBoot(); err != nil {
+		return fmt.Errorf("restore replacement drafts: %w", err)
+	}
+	a.restoreDurableFlushQueueAtBoot()
+	return nil
+}
+
 // restoreDurableFlushQueueAtBoot puts every queued message the previous
 // process did not deliver back into its thread's composer draft, and deletes
 // the rows: the durable queue rows, and the rows reserved for messages the

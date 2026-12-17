@@ -83,11 +83,11 @@ func TestSourceRevertGivesShownRowsToAHolder(t *testing.T) {
 	}{
 		{"delete row", func(s *Store) error { return s.DeleteThreadItem("S", "a0") }, []string{"a0"}, "1:6"},
 		{"revert turns", func(s *Store) error {
-			_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
+			_, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
 			return err
 		}, []string{"u1", "a1", "tool"}, "1:-2147483648"},
 		{"revert from item", func(s *Store) error {
-			_, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "S"), "a0")
+			_, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "S"), "a0")
 			return err
 		}, []string{"a0", "u1", "a1", "tool"}, "0:1"},
 	} {
@@ -148,7 +148,7 @@ func TestSourceRevertGivesShownRowsToAHolder(t *testing.T) {
 func TestSourceRevertReachesADeeperReader(t *testing.T) {
 	s := forkChainFixture(t)
 	grandchild := timelineShape(t, s, "G")
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "F"), 1); err != nil {
 		t.Fatal(err)
 	}
 	requireIDs(t, "F rows", itemIDs(forkRows(t, s, "F")), []string{"u0", "a0"})
@@ -225,12 +225,12 @@ func TestSourceRevertMovesTurnRowsWithItems(t *testing.T) {
 		next int
 	}{
 		{"revert turns", func(s *Store) error {
-			_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
+			_, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
 			return err
 		},
 			[]string{"0:10:100"}, []string{"H:1", "H:2"}, 1},
 		{"revert from item", func(s *Store) error {
-			_, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "S"), "a1")
+			_, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "S"), "a1")
 			return err
 		},
 			nil, []string{"H:1", "H:2"}, 2},
@@ -293,7 +293,7 @@ func TestChainOfHolders(t *testing.T) {
 	mustPointerFork(t, s, "S", "F2", throughTurn(1))
 	shapes := map[string][]string{"F1": timelineShape(t, s, "F1"), "F2": timelineShape(t, s, "F2")}
 	for _, turn := range []int{3, 1} {
-		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err != nil {
+		if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), turn); err != nil {
 			t.Fatal(err)
 		}
 		for id, shape := range shapes {
@@ -355,7 +355,7 @@ func TestChainOfHolders(t *testing.T) {
 // failure is gone.
 func TestSplitIsAtomic(t *testing.T) {
 	revert := func(s *Store) error {
-		_, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
+		_, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 1)
 		return err
 	}
 	for name, tc := range map[string]struct {
@@ -419,7 +419,7 @@ func TestSourceRowUnderAHeldIDStaysOutOfItsForks(t *testing.T) {
 	seedLinearSource(t, s, "S", 4)
 	mustPointerFork(t, s, "S", "F", ForkCut{})
 	view := timelineShape(t, s, "F")
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 2); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 2); err != nil {
 		t.Fatal(err)
 	}
 	requireShape(t, s, "F", view)

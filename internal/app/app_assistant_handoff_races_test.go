@@ -871,3 +871,42 @@ func TestTheMovedTextRetypedAfterAnotherClientsSaveIsRefused(t *testing.T) {
 		t.Fatalf("successor's composer = %q", got)
 	}
 }
+
+// A repeated frame of a queued message the past thread accepted is
+// answered as accepted, even though the message consumed text that reads
+// as the draft the handoff moved: the refusal of a moved draft is for a
+// fresh message, after the replay lookup.
+func TestARepeatedQueueFrameOfAMovedDraftsTextIsAnsweredAsAccepted(t *testing.T) {
+	t.Parallel()
+	f := newAssistantFixture(t)
+	f.mockClaude(t, "ok", "ok")
+	f.assistantCaller(t)
+	if err := f.app.SaveDraft(t.Context(), f.caller.ID, "typed note", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.handOffNowForTest(t.Context(), f.caller.ID); err != nil {
+		t.Fatalf("handoff: %v", err)
+	}
+	f.app.waitAgentNoticeWork()
+	// The person types the same text again in the past thread's composer
+	// and queues it from there: the draft it consumes is the one stored.
+	if err := f.app.SaveDraft(t.Context(), f.caller.ID, "typed note", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	opts := SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "typed note"}}
+	first, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "typed note", opts)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	again, err := f.app.RegisterQueueItem(t.Context(), f.caller.ID, "typed note", opts)
+	if err != nil {
+		t.Fatalf("the repeated frame = %v; want the accepted message", err)
+	}
+	if again.SendID != first.SendID {
+		t.Fatalf("the repeated frame answered %+v, want the message the first frame queued", again)
+	}
+	_, err = f.app.RegisterQueueItem(t.Context(), f.caller.ID, "typed note", SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "typed note"}})
+	if code, _, _ := errorsx.PublicDetails(err); code != transport.ErrCodeAssistantDraftMoved {
+		t.Fatalf("a fresh send of the moved text = %v, want %s", err, transport.ErrCodeAssistantDraftMoved)
+	}
+}

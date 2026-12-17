@@ -933,7 +933,7 @@ func TestSubagentAggregateStampsMatchTheReadTimeAggregator(t *testing.T) {
 		if pending := pendingCardsForTest(s, thread); len(pending) == 0 {
 			t.Fatal("the live writes left nothing for the flush")
 		}
-		if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), 30); err != nil {
+		if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), 30); err != nil {
 			t.Fatalf("revert cut: %v", err)
 		}
 		return "B"

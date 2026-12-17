@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/planrevision"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
@@ -56,6 +57,10 @@ type sendMessageOptions struct {
 	SendID string
 	// Admission is what the send does when the thread is working.
 	Admission sendAdmission
+	// KillRunningBackgroundTasks is the person's consent to kill running
+	// background work when the send starts the next session its draft
+	// staged (DraftSnapshot.NextSession).
+	KillRunningBackgroundTasks bool
 	// PreserveDraft keeps the thread's durable composer draft. Set by callers
 	// (workflow wakes, plan/diff/PR review-comment sends) whose text did not
 	// come from the composer: a user composer send consumes the draft, while a
@@ -114,9 +119,13 @@ const (
 	// admitDirect opens a turn of its own. Every app-internal send that
 	// does not come from a person or an agent uses it.
 	admitDirect sendAdmission = iota
-	// admitQueueing queues behind the work: a composer, an agent's request
-	// and a shell command's output.
+	// admitQueueing queues behind the work: an agent's request, a shell
+	// command's output and the harness's send.
 	admitQueueing
+	// admitPerson is the person's composer send: it queues behind the work
+	// as admitQueueing does, except that the message that opens the session
+	// a switch started goes ahead of the queue (messagePerson).
+	admitPerson
 	// admitAtRest refuses, recording nothing, so an accepted message's row
 	// is placed in a turn of its own: the harness's awaited send.
 	admitAtRest
@@ -605,6 +614,9 @@ func (a *App) sendMessageLocked(
 		if err := a.refuseSendOfMovedDraft(threadID, opts.ConsumeDraft); err != nil {
 			return store.Item{}, err
 		}
+		if err := a.requireSnapshotStagesTheDraftsSession(threadID, opts.ConsumeDraft); err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
 	}
 	// A nudge's run is recorded once its message is accepted, queued or
 	// written to the provider, and never for a repeated frame (above).
@@ -624,6 +636,35 @@ func (a *App) sendMessageLocked(
 	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
 		return store.Item{}, err
 	}
+	// The admissions that read only the input and the provider the message
+	// goes to run before the staged switch below, so a refused message
+	// ends no session. The staged session's provider is the one it goes to.
+	target := thread.Provider
+	if opts.ConsumeDraft != nil && !opts.ConsumeDraft.NextSession.IsZero() {
+		target = opts.ConsumeDraft.NextSession.Provider
+	}
+	reviewTarget, isCodexReview, err := codexReviewAdmission(target, content, opts)
+	if err != nil {
+		return store.Item{}, fmt.Errorf("send message: %w", err)
+	}
+	// A person's send whose draft staged the next session starts it before
+	// anything of the message happens, so the message is the next session's
+	// first and carries its opening block. The switch refuses a turn that
+	// has not ended, so this message never queues behind one, and it goes
+	// ahead of the messages the queue holds (messagePerson). Its commit
+	// takes the staged session from the draft, and the consume below
+	// compares what is left.
+	if opts.ConsumeDraft != nil && !opts.ConsumeDraft.NextSession.IsZero() {
+		if thread, err = a.startStagedSession(ctx, threadID, opts.ConsumeDraft.NextSession, opts.KillRunningBackgroundTasks); err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
+		consumed := *opts.ConsumeDraft
+		consumed.NextSession = sessionswitch.Choice{}
+		opts.ConsumeDraft = &consumed
+		if a.sendStageFn != nil {
+			a.sendStageFn(threadID, "switched")
+		}
+	}
 	// Before placement, so a queued message runs in the mode its caller was
 	// authorized for (requireAutonomyForThread judges the override): the
 	// queue dispatches under the thread's mode. A change into read-only that
@@ -641,6 +682,8 @@ func (a *App) sendMessageLocked(
 	switch opts.Admission {
 	case admitQueueing:
 		intent = messageComposer
+	case admitPerson:
+		intent = messagePerson
 	case admitAtRest:
 		intent = messageAtRest
 	case admitDirect:
@@ -691,23 +734,6 @@ func (a *App) sendMessageLocked(
 		}
 		if err := a.workflowApplication().RegisterTakeoverLocked(ctx, prepared.takeoverItemID, threadID); err != nil {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: %w", err)
-		}
-	}
-
-	var (
-		reviewTarget  codex.ReviewTarget
-		isCodexReview bool
-	)
-	if opts.ExpandComposerCommands && thread.Provider == string(provider.Codex) {
-		reviewTarget, isCodexReview, err = codexReviewCommandTarget(content)
-		if err != nil {
-			return store.Item{}, fmt.Errorf("send message: /review: %w", err)
-		}
-		if isCodexReview && (len(opts.AttachmentIDs) > 0 || opts.SourceProposedPlan != nil ||
-			opts.RevisionSourceProposedPlan != nil || len(opts.RevisionSourceCommentIDs) > 0 ||
-			opts.RevisionSourceDiffReview != nil || len(opts.RevisionSourceDiffCommentIDs) > 0 ||
-			len(opts.OutputSchema) > 0) {
-			return store.Item{}, fmt.Errorf("send message: /review cannot include attachments or review-context inputs")
 		}
 	}
 
@@ -806,10 +832,15 @@ func (a *App) sendMessageLocked(
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: check prior items: %w", err)
 	}
-	if opts.onUserMessageReady != nil {
+	// A message that goes ahead of the queue starts its session before its
+	// row lands: a start that fails leaves no turn whose end would hand
+	// the queue to a start of its own, so the queue waits for the retry.
+	if opts.onUserMessageReady != nil || placement.aheadOfQueue {
 		if _, live := a.sessionManager().get(threadID); !live {
-			if err := a.startSession(ctx, threadID); err != nil {
-				return store.Item{}, fmt.Errorf("send message: start session: %w", err)
+			if startErr := a.startSession(ctx, threadID); startErr != nil {
+				message := store.Item{ThreadID: threadID, Kind: "user_text", Role: "user", Status: "completed", Summary: content, Meta: userMeta}
+				err = a.sendStartFailed(ctx, threadID, opts, message, false, startErr)
+				return store.Item{}, err
 			}
 		}
 	}
@@ -972,16 +1003,9 @@ func (a *App) sendMessageLocked(
 	sess, ok := a.sessionManager().get(threadID)
 	if !ok {
 		if startErr := a.startSession(ctx, threadID); startErr != nil {
-			err = fmt.Errorf("start session: %w", startErr)
-			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
-			// The handoff that start set off puts the person's text in the
-			// new thread's composer, so the client keeps it out of this
-			// one's. With no handoff running to take it, the send fails as
-			// any start failure does and the client keeps the text.
-			if errors.Is(startErr, errAssistantSessionGone) && opts.Origin == "" && a.assistantHandOffs.add(threadID, userItem) {
-				return store.Item{}, errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
-			}
-			return store.Item{}, fmt.Errorf("send message: %w", err)
+			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, fmt.Errorf("start session: %w", startErr))
+			err = a.sendStartFailed(ctx, threadID, opts, userItem, true, startErr)
+			return store.Item{}, err
 		}
 		sess, ok = a.sessionManager().get(threadID)
 		if !ok {
@@ -1887,4 +1911,50 @@ func (a *App) sendWorkflowMessage(
 		OutputSchema: outputSchema, onProviderDispatch: onDispatch,
 	})
 	return err
+}
+
+// sendStartFailed is what a send whose session start failed returns, from
+// either start site: before the message's row lands (a message that goes
+// ahead of the queue, or an edit and resend) or after it (written). A start
+// that found an assistant's session gone set off a handoff, which moves
+// this thread's composer to the successor once the send lets go of the
+// thread, and the client, told the handoff carries the message, keeps it
+// out of this composer. A written message goes with the handoff, carried.
+// One with no row leaves the draft it was sent from and goes back to the
+// composer with the queue, after what waited, as a failed start of the
+// queue's own puts it back, so the handoff moves it all in the order sent.
+// With no handoff running to take it, or for a message with no row whose
+// text its caller keeps (PreserveDraft), the send fails as any start
+// failure does: the queue stays for the retry and the caller keeps the text.
+func (a *App) sendStartFailed(ctx context.Context, threadID string, opts sendMessageOptions, message store.Item, written bool, startErr error) error {
+	err := fmt.Errorf("start session: %w", startErr)
+	if !errors.Is(startErr, errAssistantSessionGone) || opts.Origin != "" || (!written && opts.PreserveDraft) {
+		return fmt.Errorf("send message: %w", err)
+	}
+	if written {
+		if !a.assistantHandOffs.add(threadID, message) {
+			return fmt.Errorf("send message: %w", err)
+		}
+		return errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
+	}
+	if !a.assistantHandOffs.keeps(threadID) {
+		return fmt.Errorf("send message: %w", err)
+	}
+	meta, metaErr := usermessage.FromItem(message)
+	if metaErr != nil {
+		return fmt.Errorf("send message: %w", errors.Join(err, metaErr))
+	}
+	payload, metaErr := json.Marshal(requeuePayloadFromMeta(meta))
+	if metaErr != nil {
+		return fmt.Errorf("send message: %w", errors.Join(err, metaErr))
+	}
+	if opts.ConsumeDraft != nil {
+		if draftErr := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); draftErr != nil {
+			log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
+		}
+	}
+	a.restoreQueueWithSentLocked(threadID, triage.UnconfirmedFlushItem{
+		Message: message.Summary, Payload: payload, EnqueuedAt: time.Now().UnixMilli(),
+	})
+	return errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
 }

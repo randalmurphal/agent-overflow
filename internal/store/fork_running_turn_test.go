@@ -111,7 +111,7 @@ func TestForkTurnCopiesAreSettled(t *testing.T) {
 	}
 	wantForkSettled("forked")
 
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "src"), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "src"), 1); err != nil {
 		t.Fatalf("revert the source: %v", err)
 	}
 	open, held := openRows(`threads.mode = 'holder'`)
@@ -123,7 +123,7 @@ func TestForkTurnCopiesAreSettled(t *testing.T) {
 	}
 
 	// A revert inside inherited turn 1 gives the fork its own row of it.
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "fork"), "a1"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "fork"), "a1"); err != nil {
 		t.Fatalf("revert the fork: %v", err)
 	}
 	if turn, found, err := s.GetTurnByThreadIndex("fork", 1); err != nil || !found || turn.TurnID != "fork:1" {

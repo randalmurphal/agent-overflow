@@ -572,7 +572,7 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 	}
 	endTurn(start + 10_000)
 
-	if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
+	if _, _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
 		t.Fatal(err)
 	}
 	r.ForgetCutHistory("t1", 1)
@@ -608,7 +608,7 @@ func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
 	}
 	before := readAt(mustThread(t, st))
 
-	if _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
+	if _, _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
 		t.Fatal(err)
 	}
 	r.ForgetCutHistory("t1", 1)

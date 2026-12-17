@@ -372,6 +372,11 @@ func (s *Store) LiveTurnIndex(threadID string) (int, error) {
 	return max(last, start.FirstTurn), nil
 }
 
+// LiveSessionStart is the start of threadID's live session: one statement.
+func (s *Store) LiveSessionStart(threadID string) (SessionStart, error) {
+	return liveSessionStartQ(s.reader(), threadID)
+}
+
 // lastTurnIndex reads the newest row through the timeline arms, each an
 // index walk that stops at its first row, and the thread's own turn rows.
 // A fork owns the row of its cut turn and every later one, so no turn row

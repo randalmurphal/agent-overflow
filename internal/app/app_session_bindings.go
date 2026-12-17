@@ -131,7 +131,7 @@ func (a *App) StopSession(threadID string) error {
 //
 //ao:scope threads:operate
 func (a *App) SendMessageWithOptions(ctx context.Context, threadID string, content string, opts SendMessageOptions) (store.Thread, error) {
-	if _, err := a.sendClientMessage(ctx, threadID, content, opts, admitQueueing, nil); err != nil {
+	if _, err := a.sendClientMessage(ctx, threadID, content, opts, admitPerson, nil); err != nil {
 		return store.Thread{}, err
 	}
 	return a.store.GetThread(threadID)
@@ -173,6 +173,7 @@ func (a *App) sendClientMessage(ctx context.Context, threadID string, content st
 		RevisionSourceDiffCommentIDs: opts.RevisionSourceDiffCommentIDs,
 		SendID:                       opts.SendID,
 		ConsumeDraft:                 opts.ConsumeDraft,
+		KillRunningBackgroundTasks:   opts.KillRunningBackgroundTasks,
 		Admission:                    admission,
 		onPlaced:                     onPlaced,
 		// Wire entry: this text was typed into a composer (D31).

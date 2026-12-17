@@ -114,10 +114,13 @@ func deleteItemRowsTx(tx *sql.Tx, w *cardWrite, predicate string, args []any, ac
 // cached turn_index, which can drift from the item's (R8-3).
 // Everything runs in ONE transaction so a failure rolls back the whole
 // truncation. A cut is a cut of the live session, so it refuses a
-// fromTurnIndex in a closed session (checkLiveCutTx).
-func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) (int, HistoryStamp, error) {
+// fromTurnIndex in a closed session (checkLiveCutTx). A cut that leaves
+// the thread no turn clears the next session its draft staged, and draft
+// reports that write for the caller to announce.
+func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) (int, HistoryStamp, DraftWrite, error) {
 	var deleted int
 	var stamp HistoryStamp
+	var draft DraftWrite
 	threadID := live.threadID
 	err := s.writeItems(threadID, nil, "delete conversation from turn", func(tx *sql.Tx, w *cardWrite) error {
 		if err := checkLiveCutTx(tx, live, fromTurnIndex); err != nil {
@@ -157,6 +160,9 @@ func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) 
 		); err != nil {
 			return fmt.Errorf("store: delete turns from turn for thread %s: %w", threadID, err)
 		}
+		if draft, err = clearStageOfTurnlessThreadTx(tx, threadID); err != nil {
+			return err
+		}
 		// The cut can take an anchor's preview or newest row, or a resume
 		// prompt; the surviving anchors above what it deleted are
 		// recomputed here, so the cut commits with every stamp exact.
@@ -174,9 +180,9 @@ func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) 
 	// interaction. The next user_text persist (or a turn settle that
 	// follows the resume) bumps activity through MarkThreadActivity.
 	if err != nil {
-		return 0, HistoryStamp{}, err
+		return 0, HistoryStamp{}, DraftWrite{}, err
 	}
-	return deleted, stamp, nil
+	return deleted, stamp, draft, nil
 }
 
 // DeleteConversationFromItem removes the anchor item and everything after it
@@ -218,19 +224,21 @@ func (s *Store) DeleteConversationFromTurn(live LiveSession, fromTurnIndex int) 
 // when the anchor opened its turn (the common case: whole turn gone).
 //
 // Like DeleteConversationFromTurn, it cuts only live's session: an anchor
-// in a closed session is refused (checkLiveCutTx).
-func (s *Store) DeleteConversationFromItem(live LiveSession, itemID string) ([]string, HistoryStamp, error) {
+// in a closed session is refused (checkLiveCutTx), and a cut that leaves
+// the thread no turn clears the next session its draft staged.
+func (s *Store) DeleteConversationFromItem(live LiveSession, itemID string) ([]string, HistoryStamp, DraftWrite, error) {
 	var kept []string
 	var stamp HistoryStamp
+	var draft DraftWrite
 	err := s.writeItems(live.threadID, nil, "delete conversation from item", func(tx *sql.Tx, w *cardWrite) error {
 		var err error
-		kept, stamp, err = deleteConversationFromItemTx(tx, w, live, itemID)
+		kept, stamp, draft, err = deleteConversationFromItemTx(tx, w, live, itemID)
 		return err
 	})
 	if err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
-	return kept, stamp, nil
+	return kept, stamp, draft, nil
 }
 
 // DeleteConversationFromItemStartingFresh is DeleteConversationFromItem
@@ -239,10 +247,10 @@ func (s *Store) DeleteConversationFromItem(live LiveSession, itemID string) ([]s
 // pin, so the next send starts a fresh provider session. A cut that does
 // not commit leaves both, and a retry finds the session it cuts. changed
 // reports whether the session reference changed.
-func (s *Store) DeleteConversationFromItemStartingFresh(live LiveSession, itemID string) (kept []string, stamp HistoryStamp, changed bool, err error) {
+func (s *Store) DeleteConversationFromItemStartingFresh(live LiveSession, itemID string) (kept []string, stamp HistoryStamp, changed bool, draft DraftWrite, err error) {
 	err = s.writeItems(live.threadID, nil, "delete conversation from item, starting fresh", func(tx *sql.Tx, w *cardWrite) error {
 		var err error
-		if kept, stamp, err = deleteConversationFromItemTx(tx, w, live, itemID); err != nil {
+		if kept, stamp, draft, err = deleteConversationFromItemTx(tx, w, live, itemID); err != nil {
 			return err
 		}
 		var prev sql.NullString
@@ -256,12 +264,12 @@ func (s *Store) DeleteConversationFromItemStartingFresh(live LiveSession, itemID
 		return nil
 	})
 	if err != nil {
-		return nil, HistoryStamp{}, false, err
+		return nil, HistoryStamp{}, false, DraftWrite{}, err
 	}
-	return kept, stamp, changed, nil
+	return kept, stamp, changed, draft, nil
 }
 
-func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, itemID string) ([]string, HistoryStamp, error) {
+func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, itemID string) ([]string, HistoryStamp, DraftWrite, error) {
 	threadID := live.threadID
 	var turnIndex, itemIndex int
 	var meta string
@@ -271,23 +279,23 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 		Where:    "items.id = ?", WhereArgs: []any{itemID},
 	})
 	if err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	if err := tx.QueryRow(anchorQuery, anchorArgs...).Scan(&turnIndex, &itemIndex, &meta); err != nil {
-		return nil, HistoryStamp{}, fmt.Errorf("store: delete conversation from item lookup %s/%s: %w", threadID, itemID, err)
+		return nil, HistoryStamp{}, DraftWrite{}, fmt.Errorf("store: delete conversation from item lookup %s/%s: %w", threadID, itemID, err)
 	}
 	if err := checkLiveCutTx(tx, live, turnIndex); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	if err := clearCutOpeningTx(tx, live, turnIndex); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	promotion, err := itemmeta.DecodePromotionState(meta)
 	if err != nil {
 		// Corrupt anchor meta means the provider-order cut is undecidable;
 		// failing beats silently degrading to a display-order cut that the
 		// session slice would disagree with.
-		return nil, HistoryStamp{}, fmt.Errorf("store: delete conversation from item %s/%s: %w", threadID, itemID, err)
+		return nil, HistoryStamp{}, DraftWrite{}, fmt.Errorf("store: delete conversation from item %s/%s: %w", threadID, itemID, err)
 	}
 
 	// deletedTurnContent: does this cut remove same-turn NON-USER rows?
@@ -329,21 +337,21 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 			WhereArgs: contentArgs,
 		})
 		if err != nil {
-			return nil, HistoryStamp{}, err
+			return nil, HistoryStamp{}, DraftWrite{}, err
 		}
 		if err := tx.QueryRow(`SELECT EXISTS(`+contentQuery+`)`, args...).Scan(&deletedTurnContent); err != nil {
-			return nil, HistoryStamp{}, fmt.Errorf("store: probe deleted turn content for thread %s: %w", threadID, err)
+			return nil, HistoryStamp{}, DraftWrite{}, fmt.Errorf("store: probe deleted turn content for thread %s: %w", threadID, err)
 		}
 	}
 	if err := cutAsyncQuestionsTx(tx, threadID, turnIndex, itemPredicate, itemArgs[1:]); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	// The forks of this thread read it up to its last surviving row; the
 	// rows they show past it move to a holder first. The anchor turn keeps
 	// its turn row while rows survive in it.
 	survivor, survives, err := lastRowThroughTurnTx(tx, threadID, turnIndex, "NOT ("+itemPredicate+")", itemArgs[1:]...)
 	if err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	keep, keptThrough := nothingKept, turnIndex-1
 	if survives {
@@ -355,26 +363,26 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 	if _, err := splitShownRowsTx(tx, w, threadID, forkSplit{
 		fromTurn: turnIndex, where: itemPredicate, args: itemArgs[1:], keep: &keep, turnsKeptThrough: keptThrough,
 	}); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	if _, err := deleteSharedHistoryFromTurnTx(tx, w, threadID, turnIndex, itemPredicate, itemArgs[1:]); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	// Every reverted row sits at or after the anchor turn; the bound keeps
 	// the delete on the turn range of the thread's index.
 	if _, err := deleteItemRowsTx(tx, w, `turn_index >= `+boundInt+` AND (`+itemPredicate+`)`, append([]any{turnIndex}, itemArgs[1:]...),
 		fmt.Sprintf("store: delete items from item for thread %s", threadID)); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	if err := retractInheritedTx(tx, w, threadID, turnIndex, itemPredicate, itemArgs[1:], keep); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 
 	// The anchor turn's kept-set, read AFTER the delete so it reflects
 	// exactly what the predicate left standing.
 	keptAnchorTurnItemIDs, err := listTurnTimelineItemIDs(tx, threadID, turnIndex)
 	if err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 
 	// The anchor turn keeps its turn row while any items survive in it:
@@ -384,7 +392,7 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 		Turn:    "turns.turn_index",
 	})
 	if err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	if _, err := tx.Exec(
 		`DELETE FROM turns WHERE thread_id = ?
@@ -392,7 +400,11 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 		 AND NOT EXISTS (`+survivors+`)`,
 		append([]any{threadID, turnIndex}, survivorArgs...)...,
 	); err != nil {
-		return nil, HistoryStamp{}, fmt.Errorf("store: delete turns from item for thread %s: %w", threadID, err)
+		return nil, HistoryStamp{}, DraftWrite{}, fmt.Errorf("store: delete turns from item for thread %s: %w", threadID, err)
+	}
+	draft, err := clearStageOfTurnlessThreadTx(tx, threadID)
+	if err != nil {
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 
 	// A surviving anchor turn that just lost streamed content ends at its
@@ -407,24 +419,24 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, live LiveSession, it
 	// settlement.
 	if deletedTurnContent {
 		if err := trimTurnSettleToSurvivorsTx(tx, threadID, turnIndex); err != nil {
-			return nil, HistoryStamp{}, err
+			return nil, HistoryStamp{}, DraftWrite{}, err
 		}
 	}
 
 	// The surviving anchors above what the cut deleted, recomputed in the
 	// cut: see DeleteConversationFromTurn.
 	if err := w.finish(); err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	// Post-cut stamps, read inside the deleting transaction; see
 	// DeleteConversationFromTurn.
 	stamp, _, err := readHistoryStampTx(tx, threadID)
 	if err != nil {
-		return nil, HistoryStamp{}, err
+		return nil, HistoryStamp{}, DraftWrite{}, err
 	}
 	// Like DeleteConversationFromTurn: truncation is a structural change,
 	// not a fresh interaction, so no MarkThreadActivity bump.
-	return keptAnchorTurnItemIDs, stamp, nil
+	return keptAnchorTurnItemIDs, stamp, draft, nil
 }
 
 // listTurnTimelineItemIDs returns the ids of one turn's timeline rows,

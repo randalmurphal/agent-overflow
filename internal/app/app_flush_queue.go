@@ -2426,11 +2426,6 @@ func (a *App) registerQueueItem(
 	if err != nil {
 		return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
 	}
-	if !injected.preserveDraft {
-		if err := a.refuseSendOfMovedDraft(threadID, opts.ConsumeDraft); err != nil {
-			return QueuedItem{}, err
-		}
-	}
 	// Both archive doors flip the row under this lock, so a held message
 	// lands wholly before the flip, where the archive takes it back, or is
 	// refused here.
@@ -2440,15 +2435,6 @@ func (a *App) registerQueueItem(
 	// A Stop's rest fences the thread under this lock the same way.
 	if injected.heldWhileArchived && a.resting.holds(threadID) {
 		return QueuedItem{}, errThreadResting
-	}
-	if injected.expandComposerCommands && thread.Provider == string(provider.Codex) {
-		_, isReview, parseErr := codexReviewCommandTarget(message)
-		if parseErr != nil {
-			return QueuedItem{}, fmt.Errorf("register queue item: /review: %w", parseErr)
-		}
-		if isReview {
-			return QueuedItem{}, fmt.Errorf("register queue item: /review needs an idle thread; wait for the current turn to finish")
-		}
 	}
 
 	// Defensive: production wires triage in initSubsystems. Mirrors
@@ -2495,6 +2481,35 @@ func (a *App) registerQueueItem(
 			Message:    record.item.Summary,
 			EnqueuedAt: record.item.CreatedAt,
 		}, nil
+	}
+
+	// The refusals that read the draft or what a session switch changes,
+	// the draft's staged session and the thread's provider, come after the
+	// lookup, so a repeated frame of an accepted message is answered as
+	// accepted even when another screen moved the draft, staged a session,
+	// or switched the thread since.
+	// Under the mutation lock that staging takes. The next session a draft
+	// staged starts with a send made once the turn has ended
+	// (sendMessageLocked); a queued message starts none.
+	if opts.ConsumeDraft != nil && !opts.ConsumeDraft.NextSession.IsZero() {
+		return QueuedItem{}, fmt.Errorf("register queue item: %w: a message that starts a new session is sent once the turn has ended, not queued", errSwitchRefused)
+	}
+	if !injected.preserveDraft {
+		if err := a.refuseSendOfMovedDraft(threadID, opts.ConsumeDraft); err != nil {
+			return QueuedItem{}, err
+		}
+		if err := a.requireSnapshotStagesTheDraftsSession(threadID, opts.ConsumeDraft); err != nil {
+			return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
+		}
+	}
+	if injected.expandComposerCommands && thread.Provider == string(provider.Codex) {
+		_, isReview, parseErr := codexReviewCommandTarget(message)
+		if parseErr != nil {
+			return QueuedItem{}, fmt.Errorf("register queue item: /review: %w", parseErr)
+		}
+		if isReview {
+			return QueuedItem{}, fmt.Errorf("register queue item: /review needs an idle thread; wait for the current turn to finish")
+		}
 	}
 
 	if err := validateUserMessageInput(message, opts.AttachmentIDs, opts.RevisionSourceCommentIDs, opts.RevisionSourceDiffCommentIDs); err != nil {

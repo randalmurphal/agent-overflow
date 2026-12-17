@@ -108,7 +108,7 @@ func runTurnErrorScenario(t *testing.T, s *Store, check func(step string)) {
 	check("the newest turn renumbered past the errors")
 	exec(`UPDATE turns SET turn_index = 2 WHERE thread_id = ? AND turn_index = 7`, local)
 	check("the newest turn renumbered back")
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, local), 2); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, local), 2); err != nil {
 		t.Fatal(err)
 	}
 	check("a rollback exposes the previous turn's error")
@@ -157,7 +157,7 @@ func runTurnErrorScenario(t *testing.T, s *Store, check func(step string)) {
 	check("the chunk detached and collected")
 	batch(2, row("imp-c-err", 2, 0, "error", 950))
 	check("a third imported turn")
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, imported), 1); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, imported), 1); err != nil {
 		t.Fatal(err)
 	}
 	check("a rollback into imported history")

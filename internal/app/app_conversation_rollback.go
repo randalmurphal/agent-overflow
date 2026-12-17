@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 )
@@ -197,9 +199,10 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	// the already-cut transcript (the already-cut detector clones it whole).
 
 	// Truncation granularity must match the provider rollback above.
+	var draft store.DraftWrite
 	switch caps.RollbackGranularity {
 	case provider.RollbackTurn:
-		_, stamp, err := a.store.DeleteConversationFromTurn(args.live, args.userItem.TurnIndex)
+		_, stamp, written, err := a.store.DeleteConversationFromTurn(args.live, args.userItem.TurnIndex)
 		if err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
 		}
@@ -207,13 +210,13 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 			// thread/revert keeps the session live across the cut.
 			a.triageRouter().ForgetCutHistory(args.thread.ID, args.userItem.TurnIndex)
 		}
-		return revertedConversationCut{Stamp: stamp}, nil
+		cut, draft = revertedConversationCut{Stamp: stamp}, written
 	case provider.RollbackItem:
 		// A background launch the cut keeps stays settled when the cut deletes
 		// its ending sibling: it has no result card and nothing writes it one
 		// (internal/store/background_settle_triggers.go).
 		if startFresh {
-			keptAnchorTurnItemIDs, stamp, changed, err := a.store.DeleteConversationFromItemStartingFresh(args.live, args.userItem.ID)
+			keptAnchorTurnItemIDs, stamp, changed, written, err := a.store.DeleteConversationFromItemStartingFresh(args.live, args.userItem.ID)
 			if err != nil {
 				return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
 			}
@@ -221,18 +224,24 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				cleared := ""
 				a.announceThreadPatch(args.thread.ID, triage.ThreadUpdateEvent{SessionRef: &cleared})
 			}
-			return revertedConversationCut{KeptAnchorTurnItemIDs: keptAnchorTurnItemIDs, Stamp: stamp}, nil
+			cut, draft = revertedConversationCut{KeptAnchorTurnItemIDs: keptAnchorTurnItemIDs, Stamp: stamp}, written
+			break
 		}
-		keptAnchorTurnItemIDs, stamp, err := a.store.DeleteConversationFromItem(args.live, args.userItem.ID)
+		keptAnchorTurnItemIDs, stamp, written, err := a.store.DeleteConversationFromItem(args.live, args.userItem.ID)
 		if err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
 		}
-		return revertedConversationCut{KeptAnchorTurnItemIDs: keptAnchorTurnItemIDs, Stamp: stamp}, nil
+		cut, draft = revertedConversationCut{KeptAnchorTurnItemIDs: keptAnchorTurnItemIDs, Stamp: stamp}, written
 	case provider.RollbackNone:
 		return cut, fmt.Errorf("%s: provider %q has no rollback granularity", args.errorPrefix, args.thread.Provider)
 	default:
 		return cut, fmt.Errorf("%s: provider %q has no rollback granularity", args.errorPrefix, args.thread.Provider)
 	}
+	// A cut that left the thread no turn cleared the session its draft
+	// staged. The frame names no screen, so the screen that asked for the
+	// cut re-reads too.
+	a.announceDraftWrite(transport.ClientIdentity{}, args.thread.ID, time.Now().UnixMilli(), draft)
+	return cut, nil
 }
 
 // rollbackCodexThreadToMessage cuts Codex history at the last provider-backed

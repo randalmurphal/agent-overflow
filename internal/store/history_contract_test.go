@@ -236,7 +236,7 @@ func TestHistoryContractTransitions(t *testing.T) {
 				{
 					name: "DeleteConversationFromTurn",
 					run: func(t *testing.T, s *Store) {
-						deleted, stamp, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t"), 1)
+						deleted, stamp, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t"), 1)
 						if err != nil {
 							t.Fatalf("delete conversation from turn: %v", err)
 						}
@@ -253,7 +253,7 @@ func TestHistoryContractTransitions(t *testing.T) {
 				{
 					name: "DeleteConversationFromItem",
 					run: func(t *testing.T, s *Store) {
-						_, stamp, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "t"), "i0")
+						_, stamp, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "t"), "i0")
 						if err != nil {
 							t.Fatalf("delete conversation from item: %v", err)
 						}

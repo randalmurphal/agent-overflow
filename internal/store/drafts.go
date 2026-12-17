@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"agent-overflow/internal/sessionswitch"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -20,13 +23,24 @@ import (
 // nullable; "" round-trips as SQL NULL so the partial index in migration
 // v31 stays selective and the sidebar visibility carve-out remains
 // scoped to actual plan-implementation drafts.
+//
+// NextSession is the next session the draft's send starts, the zero
+// Choice when nothing is staged. The column holds its one encoding
+// (sessionswitch.Encode), and every read decodes and validates it. A draft
+// stages one only while its thread shows a turn (threadShowsTurnQ):
+// staging (SetThreadDraftNextSession) refuses a thread that shows none,
+// and a cut that removes the last one clears it
+// (clearStageOfTurnlessThreadTx).
+// UpsertThreadDraft leaves the stored value as it is, so a save that does
+// not know of it cannot clear it.
 type ThreadDraft struct {
-	ThreadID                  string `json:"threadId"`
-	Content                   string `json:"content"`
-	Attachments               string `json:"attachments"`
-	TerminalChips             string `json:"terminalChips"`
-	PendingPlanImplementation string `json:"pendingPlanImplementation,omitempty"`
-	UpdatedAt                 int64  `json:"updatedAt"`
+	ThreadID                  string               `json:"threadId"`
+	Content                   string               `json:"content"`
+	Attachments               string               `json:"attachments"`
+	TerminalChips             string               `json:"terminalChips"`
+	PendingPlanImplementation string               `json:"pendingPlanImplementation,omitempty"`
+	NextSession               sessionswitch.Choice `json:"nextSession,omitzero"`
+	UpdatedAt                 int64                `json:"updatedAt"`
 }
 
 // stored is the draft as UpsertThreadDraft writes it: an empty attachment or
@@ -42,12 +56,13 @@ func (d ThreadDraft) stored() ThreadDraft {
 }
 
 // SameDraft reports whether two drafts hold the same text, attachments,
-// terminal snippets and plan link, the comparison a consuming delete makes
+// terminal snippets, plan link and staged session, the comparison a consuming delete makes
 // (DeleteThreadDraft). A draft no row holds is the zero ThreadDraft.
 func SameDraft(a, b ThreadDraft) bool {
 	a, b = a.stored(), b.stored()
 	return a.Content == b.Content && a.Attachments == b.Attachments &&
-		a.TerminalChips == b.TerminalChips && a.PendingPlanImplementation == b.PendingPlanImplementation
+		a.TerminalChips == b.TerminalChips && a.PendingPlanImplementation == b.PendingPlanImplementation &&
+		a.NextSession == b.NextSession
 }
 
 // ErrDraftThreadMissing is a draft write for a thread row that no longer
@@ -63,13 +78,13 @@ func (s *Store) GetThreadDraft(threadID string) (ThreadDraft, bool, error) {
 
 func getThreadDraft(q sqlQueryer, threadID string) (ThreadDraft, bool, error) {
 	row := q.QueryRow(
-		`SELECT thread_id, content, attachments, terminal_chips, pending_plan_implementation, updated_at
+		`SELECT thread_id, content, attachments, terminal_chips, pending_plan_implementation, next_session, updated_at
 		 FROM thread_drafts WHERE thread_id = ?`,
 		threadID,
 	)
 	var d ThreadDraft
-	var pendingPlan sql.NullString
-	err := row.Scan(&d.ThreadID, &d.Content, &d.Attachments, &d.TerminalChips, &pendingPlan, &d.UpdatedAt)
+	var pendingPlan, nextSession sql.NullString
+	err := row.Scan(&d.ThreadID, &d.Content, &d.Attachments, &d.TerminalChips, &pendingPlan, &nextSession, &d.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return ThreadDraft{ThreadID: threadID, Attachments: "[]", TerminalChips: "[]"}, false, nil
 	}
@@ -78,6 +93,9 @@ func getThreadDraft(q sqlQueryer, threadID string) (ThreadDraft, bool, error) {
 	}
 	if pendingPlan.Valid {
 		d.PendingPlanImplementation = pendingPlan.String
+	}
+	if d.NextSession, err = sessionswitch.ParseChoice(nextSession.String); err != nil {
+		return ThreadDraft{}, false, fmt.Errorf("store: get thread draft %s: the next session: %w", threadID, err)
 	}
 	return d, true, nil
 }
@@ -96,7 +114,8 @@ type DraftWrite struct {
 // UpsertThreadDraft writes the draft for a thread, replacing any existing row,
 // and reports whether the write actually moved it and whether it listed the
 // thread. Callers should pre-encode Attachments and TerminalChips as JSON
-// arrays.
+// arrays. It does not write NextSession: a new row stages nothing, and an
+// existing row keeps what it staged.
 //
 // The changed flag exists because every persisted draft write is broadcast on
 // `draft:updated`, and the composer AUTOSAVES: a save fired on a buffer nobody
@@ -192,18 +211,28 @@ func upsertThreadDraft(q sqlQueryer, d ThreadDraft) (DraftWrite, error) {
 // was there to remove (Changed) and whether that unlisted the thread. Missing rows are not an error — clearing something that
 // was never there is a no-op, and it is one nothing needs to hear about.
 // A non-nil expected snapshot is compared atomically with deletion, so another
-// client saving while a send is in flight cannot lose its newer draft.
+// client saving while a send is in flight cannot lose its newer draft. Its
+// staged session is compared by its one encoding, which is the column's
+// (sessionswitch.Encode): equal choices encode alike. A nil
+// one never deletes a draft that stages a next session: only a send that
+// read the staged session may take it.
 func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (DraftWrite, error) {
 	query := `DELETE FROM thread_drafts WHERE thread_id = ?`
 	args := []any{threadID}
-	if expected != nil {
+	if expected == nil {
+		query += ` AND next_session IS NULL`
+	} else {
 		e := expected.stored()
+		staged, err := sessionswitch.Encode(e.NextSession)
+		if err != nil {
+			return DraftWrite{}, fmt.Errorf("store: delete thread draft %s: %w", threadID, err)
+		}
 		var plan any
 		if e.PendingPlanImplementation != "" {
 			plan = e.PendingPlanImplementation
 		}
-		query += ` AND content = ? AND attachments = ? AND terminal_chips = ? AND pending_plan_implementation IS ?`
-		args = append(args, e.Content, e.Attachments, e.TerminalChips, plan)
+		query += ` AND content = ? AND attachments = ? AND terminal_chips = ? AND pending_plan_implementation IS ? AND next_session IS ?`
+		args = append(args, e.Content, e.Attachments, e.TerminalChips, plan, nilIfEmpty(staged))
 	}
 
 	tx, err := s.db.Begin()
@@ -234,4 +263,126 @@ func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (Draft
 		return DraftWrite{}, fmt.Errorf("store: commit delete thread draft %s: %w", threadID, err)
 	}
 	return write, nil
+}
+
+// SetThreadDraftNextSession stages choice as the next session a thread's
+// send starts, in its one encoding (sessionswitch.Encode, which refuses a
+// choice that does not validate), and the zero Choice clears it. A stage
+// is refused (ErrInvalidThreadSession) on a thread that shows no turn
+// (threadShowsTurnQ), in the transaction that writes it. It writes
+// no other column, so it never lists or unlists the thread, and a clear of
+// a draft that staged nothing writes nothing.
+func (s *Store) SetThreadDraftNextSession(threadID string, choice sessionswitch.Choice, updatedAt int64) (_ DraftWrite, err error) {
+	if threadID == "" {
+		return DraftWrite{}, errors.New("store: stage the next session: thread id is required")
+	}
+	nextSession, err := sessionswitch.Encode(choice)
+	if err != nil {
+		return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return DraftWrite{}, fmt.Errorf("store: begin staging the next session of %s: %w", threadID, err)
+	}
+	defer rollbackTx(tx, "store: stage the next session", &err)
+	query := `UPDATE thread_drafts SET next_session = NULL, updated_at = ?2
+		 WHERE thread_id = ?1 AND next_session IS NOT NULL RETURNING thread_id`
+	args := []any{threadID, updatedAt}
+	if nextSession != "" {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?)`, threadID).Scan(&exists); err != nil {
+			return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, err)
+		}
+		if !exists {
+			return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, ErrDraftThreadMissing)
+		}
+		shows, err := threadShowsTurnQ(tx, threadID)
+		if err != nil {
+			return DraftWrite{}, err
+		}
+		if !shows {
+			return DraftWrite{}, fmt.Errorf("%w: %s ran no turn", ErrInvalidThreadSession, threadID)
+		}
+		query = `INSERT INTO thread_drafts (thread_id, updated_at, next_session) VALUES (?1, ?2, ?3)
+		 ON CONFLICT(thread_id) DO UPDATE SET next_session = excluded.next_session, updated_at = excluded.updated_at
+		 WHERE thread_drafts.next_session IS NOT excluded.next_session
+		 RETURNING thread_id`
+		args = append(args, nextSession)
+	}
+	var written string
+	err = tx.QueryRow(query, args...).Scan(&written)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DraftWrite{}, nil
+	}
+	if err != nil {
+		return DraftWrite{}, fmt.Errorf("store: stage the next session of %s: %w", threadID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return DraftWrite{}, fmt.Errorf("store: commit staging the next session of %s: %w", threadID, err)
+	}
+	return DraftWrite{Changed: true}, nil
+}
+
+// StagedNextSession reads the next session threadID's draft stages, the
+// zero Choice when it stages none or has no draft, reading that column
+// alone: a send compares it with its snapshot before any effect.
+func (s *Store) StagedNextSession(threadID string) (sessionswitch.Choice, error) {
+	return stagedNextSessionQ(s.reader(), threadID)
+}
+
+func stagedNextSessionQ(q sqlQueryer, threadID string) (sessionswitch.Choice, error) {
+	var stored sql.NullString
+	if err := q.QueryRow(`SELECT next_session FROM thread_drafts WHERE thread_id = ?`, threadID).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return sessionswitch.Choice{}, fmt.Errorf("store: read the next session the draft of %s stages: %w", threadID, err)
+	}
+	choice, err := sessionswitch.ParseChoice(stored.String)
+	if err != nil {
+		return sessionswitch.Choice{}, fmt.Errorf("store: the next session the draft of %s stages: %w", threadID, err)
+	}
+	return choice, nil
+}
+
+// threadShowsTurnQ reports whether threadID shows a turn: a turns row of
+// its own, or one its fork lineage shows (timeline_turns). It is what a
+// draft may stage a next session on. A turn row lands when the provider
+// starts the turn, or when the app records a send whose provider failed
+// to start as a failed turn, and an import or a transfer writes one for
+// every turn it carries. A timeline row alone is not one: a send's row
+// lands before its provider starts the turn, and the composer restore
+// deletes it when the provider retires the send unrun. Only a cut removes
+// a turn row a thread shows (clearStageOfTurnlessThreadTx). The switch's
+// own check (lastRanTurnQ) accepts any timeline row as well, so staging is
+// the stricter of the two: a turn holds the row of the prompt that
+// started it.
+func threadShowsTurnQ(q sqlQueryer, threadID string) (bool, error) {
+	var shows bool
+	if err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM timeline_turns WHERE thread_id = ?)`, threadID).Scan(&shows); err != nil {
+		return false, fmt.Errorf("store: read whether %s shows a turn: %w", threadID, err)
+	}
+	return shows, nil
+}
+
+// clearStageOfTurnlessThreadTx clears the next session threadID's draft
+// stages when the thread shows no turn (threadShowsTurnQ), the state a cut of its first prompt leaves. Every write that removes
+// turns of a live thread calls it in its transaction, and its caller
+// announces the draft write it returns.
+func clearStageOfTurnlessThreadTx(tx *sql.Tx, threadID string) (DraftWrite, error) {
+	var staged bool
+	if err := tx.QueryRow(`SELECT next_session IS NOT NULL FROM thread_drafts WHERE thread_id = ?`, threadID).Scan(&staged); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return DraftWrite{}, fmt.Errorf("store: read the next session the draft of %s stages: %w", threadID, err)
+	}
+	if !staged {
+		return DraftWrite{}, nil
+	}
+	shows, err := threadShowsTurnQ(tx, threadID)
+	if err != nil {
+		return DraftWrite{}, err
+	}
+	if shows {
+		return DraftWrite{}, nil
+	}
+	if _, err := tx.Exec(`UPDATE thread_drafts SET next_session = NULL, updated_at = ? WHERE thread_id = ?`, time.Now().UnixMilli(), threadID); err != nil {
+		return DraftWrite{}, fmt.Errorf("store: clear the next session the draft of %s stages: %w", threadID, err)
+	}
+	return DraftWrite{Changed: true}, nil
 }

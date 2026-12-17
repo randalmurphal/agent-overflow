@@ -53,7 +53,7 @@ func TestAppendCodexAgentRowFollowsItsParent(t *testing.T) {
 		t.Fatalf("interaction: %+v written=%v err=%v, want a terminal_interaction on turn 0", interaction, written, err)
 	}
 
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t"), 0); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "t"), 0); err != nil {
 		t.Fatal(err)
 	}
 	command.ID = "cmd-late"

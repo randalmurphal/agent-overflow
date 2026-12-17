@@ -5,6 +5,7 @@ import (
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 )
@@ -169,6 +171,51 @@ func TestRevertAndResendRollbackFailureAfterStagingKeepsCrashCopy(t *testing.T) 
 	}
 	if draft.TerminalChips != `[{"id":"chip-1","label":"npm test"}]` {
 		t.Fatalf("draft terminal chips = %q, want the WIP's chips carried through the merge", draft.TerminalChips)
+	}
+}
+
+// A failed edit-and-resend on a draft that stages a next session restores
+// the edit and keeps the staged session: the recovery compares the draft
+// it read with the draft its transaction reads, both staging the same
+// session, and commits on the first try, so no recovery is left for the
+// boot to retry.
+func TestAFailedEditAndResendKeepsTheStagedSessionAndRecoversTheEdit(t *testing.T) {
+	t.Parallel()
+	app, _ := newResendTestApp(t)
+	thread, workspace := seedResendThread(t, app, "t-resend-staged")
+	seedResendTurnRows(t, app, thread.ID)
+	if _, err := app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: thread.ID, Content: "half-typed follow-up", UpdatedAt: time.Now().UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	staged := sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Codex), Model: "gpt-5.4"}
+	if _, err := app.store.SetThreadDraftNextSession(thread.ID, staged, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	sessionPath, err := sessionfork.LocateSessionFile(testProviderProjectsDir(t, app), resendSourceSessionID, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(sessionPath); err != nil {
+		t.Fatal(err)
+	}
+
+	const edited = "rewritten prompt"
+	err = revertAndResendForTest(app, context.Background(), thread.ID, "user:1", RevertAndResendOptions{Content: edited})
+	if err == nil {
+		t.Fatal("revert and resend succeeded with no session file, want the provider rollback to fail")
+	}
+	if strings.Contains(err.Error(), "restore edited draft") {
+		t.Fatalf("the recovery of the edit failed: %v", err)
+	}
+	draft, ok, err := app.store.GetThreadDraft(thread.ID)
+	if err != nil || !ok {
+		t.Fatalf("get draft: %+v ok=%v err=%v", draft, ok, err)
+	}
+	if draft.Content != edited+"\n\nhalf-typed follow-up" || draft.NextSession != staged {
+		t.Fatalf("draft = %+v, want the edit merged ahead of the text and the staged session kept", draft)
+	}
+	if left, err := app.store.ListThreadDraftRecoveries(); err != nil || len(left) != 0 {
+		t.Fatalf("recoveries left for the boot: %+v, %v", left, err)
 	}
 }
 
@@ -850,4 +897,105 @@ done
 	path := filepath.Join(t.TempDir(), "codex-resend.sh")
 	mockexec.Write(t, path, script)
 	return path
+}
+
+// editFirstPromptForTest edits and resends the first prompt of a resend
+// thread whose draft holds text, staging choice first when it is not
+// zero, and returns the draft after the saga, the names of the events it
+// emitted, draft frames by the screen they name, and the saga's error.
+func editFirstPromptForTest(t *testing.T, choice sessionswitch.Choice, failStart bool) (store.ThreadDraft, []string, error) {
+	t.Helper()
+	app, bus := newResendTestApp(t)
+	thread, _ := seedResendThread(t, app, "t-resend-first")
+	seedMessageAnchor(t, app.store, thread.ID, "user:0", 0, "u0", "")
+	seedResendTurnRows(t, app, thread.ID)
+	if _, err := app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: thread.ID, Content: "half-typed follow-up", UpdatedAt: time.Now().UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	if !choice.IsZero() {
+		if _, err := app.store.SetThreadDraftNextSession(thread.ID, choice, time.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if failStart {
+		app.setStartSessionFn(func(string) error { return errors.New("provider boot exploded") })
+	}
+	err := revertAndResendForTest(app, context.Background(), thread.ID, "user:0", RevertAndResendOptions{Content: "rewritten prompt"})
+	draft, _, readErr := app.store.GetThreadDraft(thread.ID)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	var names []string
+	for _, evt := range bus.allEvents() {
+		if draftEvt, ok := evt.Data.(DraftUpdatedEvent); ok {
+			names = append(names, fmt.Sprintf("%s(%q)", evt.Name, draftEvt.ConnectionID))
+			continue
+		}
+		names = append(names, evt.Name)
+	}
+	return draft, names, err
+}
+
+// An edit of the first prompt cuts the thread's only turn, and the cut
+// clears the session the draft staged and announces it to every screen
+// before the replacement runs. A replacement whose start fails then lands
+// no turn, and the recovered draft holds the edit with nothing staged, so
+// the next send is not refused for a switch the thread cannot run.
+func TestAFailedEditOfTheFirstPromptLeavesNoStagedSession(t *testing.T) {
+	t.Parallel()
+	staged := sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Codex), Model: "gpt-5.4"}
+	draft, events, err := editFirstPromptForTest(t, staged, true)
+	if err == nil || !strings.Contains(err.Error(), "provider boot exploded") {
+		t.Fatalf("revert and resend = %v, want the replacement's start to fail", err)
+	}
+	if draft.Content != "rewritten prompt\n\nhalf-typed follow-up" || !draft.NextSession.IsZero() {
+		t.Fatalf("draft = %+v, want the edit recovered ahead of the text and nothing staged", draft)
+	}
+	assertCutDraftFrame(t, events)
+}
+
+// A replacement that runs still follows a cut that left no turn, so the
+// session the draft staged is gone after it too.
+func TestAnEditOfTheFirstPromptClearsTheStagedSession(t *testing.T) {
+	t.Parallel()
+	staged := sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Codex), Model: "gpt-5.4"}
+	draft, events, err := editFirstPromptForTest(t, staged, false)
+	if err != nil {
+		t.Fatalf("revert and resend: %v", err)
+	}
+	if draft.Content != "half-typed follow-up" || !draft.NextSession.IsZero() {
+		t.Fatalf("draft = %+v, want the text kept and nothing staged", draft)
+	}
+	assertCutDraftFrame(t, events)
+}
+
+// assertCutDraftFrame requires a draft frame naming no screen ahead of the
+// cut's user_message:reverted.
+func assertCutDraftFrame(t *testing.T, events []string) {
+	t.Helper()
+	for _, name := range events {
+		switch name {
+		case `draft:updated("")`:
+			return
+		case "user_message:reverted":
+			t.Fatalf("events = %v, want the cut's draft frame, naming no screen, ahead of user_message:reverted", events)
+		}
+	}
+	t.Fatalf("events = %v, want a draft frame naming no screen", events)
+}
+
+// seedResendTurnRows writes the turn rows the provider wrote when it ran
+// the two turns of a resend thread, which a draft needs to stage a next
+// session.
+func seedResendTurnRows(t *testing.T, app *App, threadID string) {
+	t.Helper()
+	for turn := range 2 {
+		id := fmt.Sprintf("%s:%d", threadID, turn)
+		if err := app.store.InsertTurn(store.Turn{TurnID: id, ThreadID: threadID, TurnIndex: turn, StartedAt: int64(turn + 1)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.store.UpdateTurnCompleted(id, int64(turn+2), "end_turn", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

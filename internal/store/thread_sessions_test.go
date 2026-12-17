@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/sessionswitch"
 )
 
 // codexSession is the settings of a next session on Codex, each unlike a
@@ -380,13 +382,13 @@ func TestCheckStartNextSessionRefusesWhatTheCommitRefuses(t *testing.T) {
 	mustCreateThread(t, s, "T")
 	appendTurns(t, s, "T", 0, 1)
 	live := mustLiveSession(t, s, "T")
-	if err := s.CheckStartNextSession(live, codexSession); err != nil {
+	if err := s.CheckStartNextSession(live, codexSession, sessionswitch.Choice{}); err != nil {
 		t.Fatalf("check of a thread that can switch = %v", err)
 	}
 	if err := s.InsertTurn(Turn{ThreadID: "T", TurnID: "T:0", TurnIndex: 0, StartedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CheckStartNextSession(live, codexSession); !errors.Is(err, ErrTurnRunning) {
+	if err := s.CheckStartNextSession(live, codexSession, sessionswitch.Choice{}); !errors.Is(err, ErrTurnRunning) {
 		t.Fatalf("check with a turn running = %v, want ErrTurnRunning", err)
 	}
 	if got := closedSessions(t, s, "T"); len(got) != 0 {
@@ -708,26 +710,26 @@ func TestCutsStayInTheLiveSession(t *testing.T) {
 	live := mustLiveSession(t, s, "T")
 	before := itemIDs(forkRows(t, s, "T"))
 	for _, turn := range []int{0, 5, 6} {
-		if _, _, err := s.DeleteConversationFromTurn(live, turn); !errors.Is(err, ErrCutInClosedSession) {
+		if _, _, _, err := s.DeleteConversationFromTurn(live, turn); !errors.Is(err, ErrCutInClosedSession) {
 			t.Errorf("cut from closed turn %d: %v", turn, err)
 		}
 	}
 	for _, item := range []string{"T-4-0", "T-boundary-6"} {
-		if _, _, err := s.DeleteConversationFromItem(live, item); !errors.Is(err, ErrCutInClosedSession) {
+		if _, _, _, err := s.DeleteConversationFromItem(live, item); !errors.Is(err, ErrCutInClosedSession) {
 			t.Errorf("cut from closed row %s: %v", item, err)
 		}
 	}
 	stale := live
 	stale.seq = 1
-	if _, _, err := s.DeleteConversationFromTurn(stale, 7); !errors.Is(err, ErrLiveSessionChanged) {
+	if _, _, _, err := s.DeleteConversationFromTurn(stale, 7); !errors.Is(err, ErrLiveSessionChanged) {
 		t.Errorf("a cut of a session the thread no longer runs: %v", err)
 	}
-	if _, _, err := s.DeleteConversationFromItem(stale, "T-7-0"); !errors.Is(err, ErrLiveSessionChanged) {
+	if _, _, _, err := s.DeleteConversationFromItem(stale, "T-7-0"); !errors.Is(err, ErrLiveSessionChanged) {
 		t.Errorf("an item cut of a session the thread no longer runs: %v", err)
 	}
 	requireIDs(t, "rows after refused cuts", itemIDs(forkRows(t, s, "T")), before)
 
-	if _, _, err := s.DeleteConversationFromTurn(live, 7); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(live, 7); err != nil {
 		t.Fatalf("cut the live session's opening prompt: %v", err)
 	}
 	requireIDs(t, "rows after the opening prompt's cut", itemIDs(forkRows(t, s, "T")), before[:len(before)-2])

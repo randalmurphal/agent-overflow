@@ -1,7 +1,8 @@
 // Package sessionswitch holds what a session switch tells the thread's next
 // provider session: the facts Agent Overflow read at the switch, which the
 // boundary row stores, and the opening block built from them. The block's
-// words live in this file alone.
+// words live in this file alone. It also holds the next session a draft
+// stages for its send (Choice).
 package sessionswitch
 
 import (

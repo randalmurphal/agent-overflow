@@ -13,13 +13,13 @@ func TestAFreshCutClearsTheSessionWithItsTruncation(t *testing.T) {
 	if err := s.SetThreadForkResume("T", "", "source-session", "leaf-uuid"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.DeleteConversationFromItemStartingFresh(mustLiveSession(t, s, "T"), "no-such-row"); err == nil {
+	if _, _, _, _, err := s.DeleteConversationFromItemStartingFresh(mustLiveSession(t, s, "T"), "no-such-row"); err == nil {
 		t.Fatal("a cut at a row the thread does not hold was accepted")
 	}
 	if got := mustGetThread(t, s, "T"); got.PendingForkRef != "source-session" || got.PendingForkResumeAt != "leaf-uuid" {
 		t.Fatalf("a refused cut left pin (%q, %q); want it kept", got.PendingForkRef, got.PendingForkResumeAt)
 	}
-	_, _, changed, err := s.DeleteConversationFromItemStartingFresh(mustLiveSession(t, s, "T"), "T-1-0")
+	_, _, changed, _, err := s.DeleteConversationFromItemStartingFresh(mustLiveSession(t, s, "T"), "T-1-0")
 	if err != nil || changed {
 		t.Fatalf("a fresh cut of a thread with no session ref = (changed %v, %v); want no ref change", changed, err)
 	}
@@ -29,7 +29,7 @@ func TestAFreshCutClearsTheSessionWithItsTruncation(t *testing.T) {
 	if _, err := s.UpdateSessionRef("T", "live-session"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, changed, err := s.DeleteConversationFromItemStartingFresh(mustLiveSession(t, s, "T"), "T-0-1"); err != nil || !changed {
+	if _, _, changed, _, err := s.DeleteConversationFromItemStartingFresh(mustLiveSession(t, s, "T"), "T-0-1"); err != nil || !changed {
 		t.Fatalf("a fresh cut of a thread with a session ref = (changed %v, %v); want the ref changed", changed, err)
 	}
 	if got := mustGetThread(t, s, "T"); got.SessionRef != "" {

@@ -66,7 +66,7 @@ func TestClosedSessionSpendIsPlacedByTheTurnThatSpentIt(t *testing.T) {
 	// A turn whose spend a revert keeps after deleting the turn.
 	handle(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "gone", TurnIndex: 1})
 	handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnID: "gone", TurnComplete: codexSpend("m-gone", 16)})
-	if _, _, err := app.store.DeleteConversationFromTurn(mustLiveSession(t, app.store, thread.ID), 1); err != nil {
+	if _, _, _, err := app.store.DeleteConversationFromTurn(mustLiveSession(t, app.store, thread.ID), 1); err != nil {
 		t.Fatal(err)
 	}
 

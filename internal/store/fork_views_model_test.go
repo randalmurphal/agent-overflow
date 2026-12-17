@@ -80,7 +80,7 @@ func TestForkWritesKeepEveryOtherThreadsView(t *testing.T) {
 					}
 					turn := 1 + rng.IntN(last)
 					op = fmt.Sprintf("revert from turn %d", turn)
-					if _, _, err = s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), turn); err == nil {
+					if _, _, _, err = s.DeleteConversationFromTurn(mustLiveSession(t, s, thread), turn); err == nil {
 						newTurn(thread, turn)
 					}
 				case 1:
@@ -89,7 +89,7 @@ func TestForkWritesKeepEveryOtherThreadsView(t *testing.T) {
 						continue
 					}
 					op = "revert from item " + id
-					if _, _, err = s.DeleteConversationFromItem(mustLiveSession(t, s, thread), id); err == nil {
+					if _, _, _, err = s.DeleteConversationFromItem(mustLiveSession(t, s, thread), id); err == nil {
 						newTurn(thread, lastTurn(thread)+1)
 					}
 				case 2:

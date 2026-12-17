@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/composerdraft"
+	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/slicesx"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/usermessage"
@@ -37,7 +38,10 @@ type Draft struct {
 	AttachmentIDs      []string            `json:"attachmentIds"`
 	TerminalChips      []TerminalChip      `json:"terminalChips"`
 	SourceProposedPlan *SourceProposedPlan `json:"sourceProposedPlan,omitempty"`
-	UpdatedAt          int64               `json:"updatedAt"`
+	// NextSession is the next session the draft's send starts, zero when
+	// none is staged (stageNextSession).
+	NextSession sessionswitch.Choice `json:"nextSession,omitzero"`
+	UpdatedAt   int64                `json:"updatedAt"`
 }
 
 // DraftSnapshot names the exact persisted composer state a send may consume.
@@ -48,6 +52,10 @@ type DraftSnapshot struct {
 	AttachmentIDs      []string            `json:"attachmentIds"`
 	TerminalChips      []TerminalChip      `json:"terminalChips"`
 	SourceProposedPlan *SourceProposedPlan `json:"sourceProposedPlan,omitempty"`
+	// NextSession is the next session the draft staged as the client read
+	// it. A send whose snapshot carries one starts it first; one that
+	// differs from what the draft stages refuses the send.
+	NextSession sessionswitch.Choice `json:"nextSession,omitzero"`
 }
 
 // SaveDraft replaces the draft row for a thread.
@@ -95,6 +103,7 @@ func encodeThreadDraft(threadID string, snapshot DraftSnapshot) (store.ThreadDra
 		Attachments:               string(attachmentsJSON),
 		TerminalChips:             string(chipsJSON),
 		PendingPlanImplementation: sourcePlanJSON,
+		NextSession:               snapshot.NextSession,
 		UpdatedAt:                 time.Now().UnixMilli(),
 	}, nil
 }
@@ -142,6 +151,7 @@ func (a *App) GetDraft(threadID string) (Draft, error) {
 		}
 		draft.SourceProposedPlan = &src
 	}
+	draft.NextSession = row.NextSession
 	return draft, nil
 }
 

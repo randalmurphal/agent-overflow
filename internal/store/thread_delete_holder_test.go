@@ -268,7 +268,7 @@ func TestPointerForkSourceEmptiedThenCleanedUp(t *testing.T) {
 	s := newTestStore(t)
 	seedLinearSource(t, s, "S", 1)
 	mustPointerFork(t, s, "S", "F", ForkCut{})
-	if _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 0); err != nil {
+	if _, _, _, err := s.DeleteConversationFromTurn(mustLiveSession(t, s, "S"), 0); err != nil {
 		t.Fatal(err)
 	}
 	requireIDs(t, "F rows", itemIDs(forkRows(t, s, "F")), []string{"u0", "a0"})

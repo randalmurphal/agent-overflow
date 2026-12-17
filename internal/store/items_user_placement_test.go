@@ -101,7 +101,7 @@ func TestUserPlacementRetryFreezesBoundaryAndRebasesForkAndRevert(t *testing.T) 
 	if got := placementIDs(t, s, "fork"); !reflect.DeepEqual(got, want[:5]) {
 		t.Fatalf("fork order=%v", got)
 	}
-	if _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "t"), "later-anchor"); err != nil {
+	if _, _, _, err := s.DeleteConversationFromItem(mustLiveSession(t, s, "t"), "later-anchor"); err != nil {
 		t.Fatal(err)
 	}
 	if got := placementIDs(t, s, "t"); !reflect.DeepEqual(got, want[:5]) {
