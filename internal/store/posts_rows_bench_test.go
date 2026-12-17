@@ -199,7 +199,7 @@ func BenchmarkMarkThreadReadThroughOnALongOrdinaryThread(b *testing.B) {
 					b.Fatal(err)
 				}
 				b.StartTimer()
-				if _, changed, err := s.MarkThreadReadThrough(ctx, threadID, turns-1, at); err != nil || !changed {
+				if _, changed, err := s.MarkThreadReadThrough(ctx, threadID, at); err != nil || !changed {
 					b.Fatalf("MarkThreadReadThrough = %v, %v; want the mark", changed, err)
 				}
 			}

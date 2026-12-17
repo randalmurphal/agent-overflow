@@ -237,7 +237,9 @@ Rulings of 2026-10-16 (sidebar hierarchy):
     it, so the child is marked read. A child whose session never started
     has no turn that answered: it keeps its Failed pill. A pinned child is exempt: the pin says the user
     wants to look at it, so its dot stays. A later turn the user caused
-    still shows as unread.
+    still shows as unread, and so does a post the person has not read,
+    the answering turn's own included: the answer reached the spawner,
+    not the person.
 31. **Mark All Read.** The context menu of a group marks every member
     read in one call.
 32. **Containers are bounded.** A group cuts its members by the
@@ -1546,7 +1548,8 @@ Mechanics, as built:
   the settlement's own transaction, `LocalSettlement.AnsweredBySpawned`)
   and whose target is not pinned, stamps the target's `last_read_at` up to the
   answering turn's `completed_at` (`Store.MarkThreadReadThrough`, never
-  backward) and announces the row. A `thread_reply` settles while its
+  backward) and announces the row. A post in any turn completed past the
+  mark, the answering turn's included, leaves the mark where it is. A `thread_reply` settles while its
   turn runs, so the mark is held in memory for that turn and stamped
   when the turn ends; a restart in between loses it, and that turn then
   ends Interrupted. An error or interrupted answer marks read the same

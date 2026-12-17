@@ -3189,7 +3189,7 @@ func TestMarkThreadReadThroughStopsAtTheAnsweringTurn(t *testing.T) {
 	base := time.Now().UnixMilli() + 60_000
 	insertCompletedTurn(t, s, thr.ID, "turn-answer", base, base+1000)
 
-	row, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, 0, base+1000)
+	row, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, base+1000)
 	if err != nil || !changed {
 		t.Fatalf("MarkThreadReadThrough = changed %v, %v; want a change", changed, err)
 	}
@@ -3215,7 +3215,7 @@ func TestMarkThreadReadThroughStopsAtTheAnsweringTurn(t *testing.T) {
 
 	// Never backward, and a repeat is a no-op.
 	for _, at := range []int64{base, base + 1000} {
-		if _, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, 0, at); err != nil || changed {
+		if _, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, at); err != nil || changed {
 			t.Fatalf("MarkThreadReadThrough(%d) = changed %v, %v; want no change", at, changed, err)
 		}
 	}
@@ -3225,7 +3225,7 @@ func TestMarkThreadReadThroughStopsAtTheAnsweringTurn(t *testing.T) {
 	}
 
 	// A missing row is no error and no change.
-	if _, changed, err := s.MarkThreadReadThrough(ctx, "thread-gone", 0, base); err != nil || changed {
+	if _, changed, err := s.MarkThreadReadThrough(ctx, "thread-gone", base); err != nil || changed {
 		t.Fatalf("missing row = changed %v, %v; want no change, no error", changed, err)
 	}
 
@@ -3233,7 +3233,7 @@ func TestMarkThreadReadThroughStopsAtTheAnsweringTurn(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE threads SET last_read_at = NULL WHERE id = ?`, thr.ID); err != nil {
 		t.Fatalf("clear last_read_at: %v", err)
 	}
-	if _, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, 0, base+5000); err != nil || changed {
+	if _, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, base+5000); err != nil || changed {
 		t.Fatalf("NULL marker = changed %v, %v; want no change", changed, err)
 	}
 }
@@ -3385,7 +3385,7 @@ func TestMarkThreadReadThroughSkipsAThreadPinnedSinceTheCallerRead(t *testing.T)
 	if _, _, err := s.PinThread(thr.ID); err != nil {
 		t.Fatalf("PinThread: %v", err)
 	}
-	if _, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, 0, base+1000); err != nil || changed {
+	if _, changed, err := s.MarkThreadReadThrough(ctx, thr.ID, base+1000); err != nil || changed {
 		t.Fatalf("MarkThreadReadThrough on a pinned thread = changed %v, %v; want no change", changed, err)
 	}
 	got, err := s.GetThread(thr.ID)

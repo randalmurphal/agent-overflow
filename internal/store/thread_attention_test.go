@@ -363,7 +363,7 @@ func TestMarkThreadReadThroughLeavesAPendingFlag(t *testing.T) {
 	if _, _, err := s.setThreadAttention(thr.ID, AttentionDecision, "Pick the API shape", 250); err != nil {
 		t.Fatal(err)
 	}
-	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 2, 300); err != nil || changed {
+	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 300); err != nil || changed {
 		t.Fatalf("MarkThreadReadThrough = %v, %v; want no change while the flag is pending", changed, err)
 	}
 	row, err := s.GetThread(thr.ID)
@@ -382,17 +382,16 @@ func TestMarkThreadReadThroughLeavesAPendingFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 3, *third.LatestTurnCompletedAt); err != nil || !changed {
+	if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, *third.LatestTurnCompletedAt); err != nil || !changed {
 		t.Fatalf("MarkThreadReadThrough after the flag was read = %v, %v; want changed", changed, err)
 	}
 }
 
-// TestMarkThreadReadThroughLeavesAnotherTurnsUnreadPost: an answer's read
-// mark does not pass a post of another turn that completed after the
-// marker, which only the person reading settles; the answering turn's own
-// post, a post already read and a turn's text that is not a post do not
-// hold it.
-func TestMarkThreadReadThroughLeavesAnotherTurnsUnreadPost(t *testing.T) {
+// TestMarkThreadReadThroughLeavesAnUnreadPost: an answer's read mark does
+// not pass a post of any turn that completed after the marker, the
+// answering turn's own included, which only the person reading settles; a
+// post already read and a turn's text that is not a post do not hold it.
+func TestMarkThreadReadThroughLeavesAnUnreadPost(t *testing.T) {
 	cases := []struct {
 		name     string
 		postTurn int
@@ -404,7 +403,7 @@ func TestMarkThreadReadThroughLeavesAnotherTurnsUnreadPost(t *testing.T) {
 	}{
 		{name: "an earlier turn's unread post", postTurn: 1, posts: PostsPost, marker: 100, want: false},
 		{name: "an earlier turn's post completed in the answer's millisecond", postTurn: 1, posts: PostsPost, marker: 100, completed: 300, want: false},
-		{name: "the answering turn's own post", postTurn: 2, posts: PostsPost, marker: 100, want: true},
+		{name: "the answering turn's own post", postTurn: 2, posts: PostsPost, marker: 100, want: false},
 		{name: "an earlier turn's post already read", postTurn: 1, posts: PostsPost, marker: 200, want: true},
 		{name: "an earlier turn's text that is not a post", postTurn: 1, posts: PostsTurn, marker: 100, want: true},
 		{name: "an ordinary turn's answer", postTurn: 1, posts: PostsNone, marker: 100, want: true},
@@ -427,7 +426,7 @@ func TestMarkThreadReadThroughLeavesAnotherTurnsUnreadPost(t *testing.T) {
 				t.Fatal(err)
 			}
 			setReadMarker(t, s, thr.ID, int64Ptr(tc.marker))
-			if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 2, 300); err != nil || changed != tc.want {
+			if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 300); err != nil || changed != tc.want {
 				t.Fatalf("MarkThreadReadThrough = changed %v, %v; want %v", changed, err, tc.want)
 			}
 		})
@@ -448,7 +447,7 @@ func TestMarkThreadReadThroughReadsThePostsFirst(t *testing.T) {
 	setReadMarker(t, s, thr.ID, int64Ptr(0))
 	rec := recordStatements(t, s)
 	var markErr error
-	stmts := rec.capture(func() { _, _, markErr = s.MarkThreadReadThrough(context.Background(), thr.ID, 1, 300) })
+	stmts := rec.capture(func() { _, _, markErr = s.MarkThreadReadThrough(context.Background(), thr.ID, 300) })
 	if markErr != nil {
 		t.Fatal(markErr)
 	}
