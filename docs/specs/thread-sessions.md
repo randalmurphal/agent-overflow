@@ -345,7 +345,10 @@ edge comes with it.
   restore puts them back in the composer ahead of the person's kept text,
   as every failed dispatch's restore does (restored messages go ahead of
   the composer's current text): the other screen's message then sits
-  before the text the person sent first. Nothing is lost or sent twice.
+  before the text the person sent first. The restore leaves each message
+  in the composer once and sends none of them twice. A screen that then
+  saves its own copy of the person's text over the draft replaces what the
+  restore put there (see Open items).
 - If the app dies while the first message to a switched session is
   starting that session, and nothing waited ahead of it, the message
   stays as a row that looks sent. Main does the same for any message to a
@@ -382,3 +385,14 @@ edge comes with it.
   assistant's session gone, the composer holds the sent text twice, once
   from the draft and once put back with the queue, and the handoff moves
   both.
+- A composer that sends a staged choice must tell an early start failure
+  that kept the draft from one whose send consumed it before it writes a
+  recovered draft. Otherwise it can overwrite text that the queue's own
+  failed start put back: the person's text waits, the staged message goes
+  ahead of it and its start fails, another thread's request arrives during
+  that start and its dispatch's start fails too, and that restore returns
+  the waiting text and the staged message to the draft and deletes the
+  waiting text's queue row. A client that then saves the staged message
+  alone over the draft loses the waiting text. Its test gates the client's
+  recovery write until after the second failed start and requires the
+  waiting text to survive.
