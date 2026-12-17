@@ -822,14 +822,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     applyDraftPlaceholderWorkspace: draftState.applyDraftPlaceholderWorkspace,
     dematerializeEmptyDraftThread: draftState.dematerializeEmptyDraftThread,
     dropDraftPlaceholderTerminals: draftState.dropPlaceholderTerminals,
-    /**
-     * "Locked in" — the user has sent at least one message, so the
-     * provider/model selection is committed for this thread. UI
-     * affordances that should hide while the thread is still in its
-     * pre-send configuration phase (rate-limit rings, model picker
-     * disable) read this getter rather than re-deriving from
-     * `items.length`.
-     */
+    /** The model picker allows provider changes until the first timeline item. */
     get isLocked() {
       return getItems().length > 0;
     },

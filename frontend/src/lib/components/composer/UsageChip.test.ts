@@ -72,9 +72,9 @@ describe('<UsageChip>', () => {
   it('keeps cost available on tap and when tokens are hidden', async () => {
     const pane = await buildPane(makeThread());
     setBindingMock('GetUsageStats', async () => [lifetimeBucket({ costUsd: 1.2, unpricedRows: 2 })]);
-    const { findByTestId, getByTestId } = render(UsageChip, { props: { pane, includeLimits: true } });
-    const trigger = await findByTestId('usage-chip-trigger');
-    expect(trigger.textContent?.trim()).toContain('500');
+    const { getByTestId } = render(UsageChip, { props: { pane, includeLimits: true } });
+    const trigger = getByTestId('usage-chip-trigger');
+    await waitFor(() => expect(trigger).toHaveTextContent('500'));
     await fireEvent.click(trigger);
     expect(getByTestId('usage-chip-cost')).toHaveTextContent('≥$1.20');
     await fireEvent.click(trigger);

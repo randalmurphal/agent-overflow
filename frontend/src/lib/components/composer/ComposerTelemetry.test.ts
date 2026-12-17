@@ -55,27 +55,55 @@ function makeStats(outputTokens = 156_100, costUsd = 8.85): UsageStats {
 }
 
 describe('<ComposerTelemetry>', () => {
-  it('shows no rate-limit meters before thread is locked, and defaults to 5h/7d rings once locked', async () => {
+  it('follows the selected account and provider before the first message', async () => {
+    setProviderAccount('claude', { email: 'a@example.com', subscriptionType: 'Max' }, 'a');
     setProviderRateLimits({
       provider: 'claude',
+      accountId: 'a',
       updatedAt: 1,
       limits: [
         { limitId: 'five_hour', limitName: '', windowMins: 300, usedPercent: 24, resetsAt: 0 },
         { limitId: 'seven_day', limitName: '', windowMins: 10080, usedPercent: 68, resetsAt: 0 },
       ],
     });
-    const unlockedPane = createThreadPane();
-    unlockedPane.replaceThread(makeThread({ id: 'thread-1', provider: 'claude' }));
+    setProviderRateLimits({
+      provider: 'codex',
+      updatedAt: 1,
+      limits: [{ limitId: 'codex', limitName: '', windowMins: 10080, usedPercent: 32, resetsAt: 0 }],
+    });
+    const pane = createThreadPane();
+    pane.startDraftPlaceholder(
+      { id: 'p-1', name: 'p', path: '/tmp', sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false },
+    );
+    const view = render(ComposerTelemetry, { props: { pane, embedded: true } });
+    // The placeholder's temporary provider isn't a selection.
+    expect(view.queryByTestId('composer-rate-limit-7d')).toBeNull();
 
-    const unlocked = render(ComposerTelemetry, { props: { pane: unlockedPane } });
-    expect(unlocked.queryByTestId('composer-rate-limit-5h')).toBeNull();
-    expect(unlocked.queryByTestId('composer-rate-limit-7d')).toBeNull();
-    unlocked.unmount();
+    pane.applyDraftPlaceholderDefaults({ provider: 'claude', model: 'claude-opus-4-7' });
+    expect(await view.findByLabelText('5-hour limit: 24% used')).toBeInTheDocument();
+    expect(view.getByLabelText('7-day limit: 68% used')).toBeInTheDocument();
+    await fireEvent.click(view.getByLabelText('Usage and limits'));
+    expect(await view.findByTestId('usage-chip-limit-5h')).toHaveTextContent('24%');
 
-    const lockedPane = await makeLockedPane('claude');
-    const locked = render(ComposerTelemetry, { props: { pane: lockedPane } });
-    expect(locked.getByTestId('composer-rate-limit-5h').textContent).toContain('5h');
-    expect(locked.getByTestId('composer-rate-limit-7d').textContent).toContain('7d');
+    pane.applyDraftPlaceholderDefaults({ provider: 'codex', model: 'gpt-5.4' });
+    expect(await view.findByLabelText('7-day limit: 32% used')).toBeInTheDocument();
+    expect(view.queryByTestId('composer-rate-limit-5h')).toBeNull();
+    expect(view.queryByTestId('usage-chip-limit-5h')).toBeNull();
+    expect(view.getByTestId('usage-chip-limit-7d')).toHaveTextContent('32%');
+
+    pane.applyDraftPlaceholderDefaults({ provider: 'claude-tui', model: 'claude-opus-4-7' });
+    expect(await view.findByLabelText('7-day limit: 68% used')).toBeInTheDocument();
+    setProviderAccount('claude', { email: 'b@example.com', subscriptionType: 'Pro' }, 'b');
+    expect(await view.findByLabelText('7-day limit: awaiting first update')).toBeInTheDocument();
+    expect(view.getByTestId('usage-chip-limit-7d')).toHaveTextContent('Awaiting update');
+    expect(pane.threadId).toBeNull();
+  });
+
+  it('keeps account limits on a materialized draft without messages', () => {
+    const pane = createThreadPane();
+    pane.replaceThread(makeThread({ isDraft: true, provider: 'claude' }));
+    const view = render(ComposerTelemetry, { props: { pane } });
+    expect(view.getByLabelText('7-day limit: awaiting first update')).toBeInTheDocument();
   });
 
   it('switches between rings (% + icons) and mini bars with stacked dual bars for scoped limits', async () => {

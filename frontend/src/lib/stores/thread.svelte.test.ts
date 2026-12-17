@@ -162,12 +162,6 @@ describe('createThreadPane', () => {
     expect(getActiveTurn(pane.threadId) !== null).toBe(false);
   });
 
-  // `isLocked` tracks whether the user has committed the
-  // provider/model selection by sending at least one message. It's
-  // the gate for both the model-picker disable and the rate-limit
-  // ring visibility — both paths read the same getter, so a behavior
-  // drift here would mean those two affordances disagree on whether
-  // the thread is configurable.
   it('flips isLocked once the timeline carries any item', async () => {
     const pane = await buildPane(makeThread({ id: 'thread-lock' }));
     expect(pane.isLocked).toBe(false);
