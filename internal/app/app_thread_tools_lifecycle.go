@@ -86,7 +86,7 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 	stop := stopOf(receipt)
 	switch {
 	case slices.Contains(store.ThreadReceiptOpenStates(), state):
-		settled, err := a.cancelOpenReceipt(token, answer, stop, &receipt)
+		settled, err := a.cancelOpenReceipt(token, answer, &stop, &receipt)
 		if err != nil {
 			return "", err
 		}
@@ -167,13 +167,43 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 	return a.cancelUndeliveredRequest(ctx, token, receipt.TargetThreadID, state, stop)
 }
 
+// cancelRequestBeforeSessionEnd settles an open request cancelled with
+// answer and takes back its message if it is still queued, and stops no
+// turn: its caller ends the thread's session next and cuts the turn running
+// then, once, as that end (endRestingThreadSession,
+// endPausedAssistantSession). So no request's cancel interrupts the turn
+// before every request on the thread has settled, and none arms a cancel
+// for a delivery the session's end makes moot.
+func (a *App) cancelRequestBeforeSessionEnd(ctx context.Context, token, answer string) (string, error) {
+	receipt, found, err := a.store.GetThreadRequestReceipt(token)
+	if err != nil || !found || !slices.Contains(store.ThreadReceiptOpenStates(), receipt.State) {
+		return threadtools.EffectNothing, err
+	}
+	if hook := a.cancelReadForTest; hook != nil {
+		hook(token)
+	}
+	settled, err := a.cancelOpenReceipt(token, answer, nil, &receipt)
+	if err != nil || !settled || receipt.TargetThreadID == "" || receipt.State != store.ThreadReceiptAccepted {
+		return threadtools.EffectNothing, err
+	}
+	removal, err := a.removeQueuedItem(context.WithoutCancel(ctx), receipt.TargetThreadID, threadRequestSendID(token))
+	if err != nil {
+		return "", err
+	}
+	if removal == queueRemovalRemoved {
+		return threadtools.EffectQueuedRemoved, nil
+	}
+	return threadtools.EffectNothing, nil
+}
+
 // cancelOpenReceipt settles an open receipt cancelled and, when no delivery
-// has bound it, arms the cancel for the delivery still to come
-// (armRequestCancel). The receipt it settled from replaces *receipt: read
-// under the token's settle lock, under which every delivery binds, it names
-// the turn a delivery bound, written or kept, and none binds after it. A
-// cancel that does not settle the receipt arms and disarms nothing.
-func (a *App) cancelOpenReceipt(token, answer string, stop turnStop, receipt *store.ThreadRequestReceipt) (bool, error) {
+// has bound it and onDelivery names a stop, arms that stop for the delivery
+// still to come (armRequestCancel). The receipt it settled from replaces
+// *receipt: read under the token's settle lock, under which every delivery
+// binds, it names the turn a delivery bound, written or kept, and none binds
+// after it. A cancel that does not settle the receipt arms and disarms
+// nothing.
+func (a *App) cancelOpenReceipt(token, answer string, onDelivery *turnStop, receipt *store.ThreadRequestReceipt) (bool, error) {
 	var work threadSettlementWork
 	settled, err := func() (bool, error) {
 		unlock := a.threadRequestSettleLock(token)
@@ -199,8 +229,8 @@ func (a *App) cancelOpenReceipt(token, answer string, stop turnStop, receipt *st
 		if err != nil || !settled {
 			return false, err
 		}
-		if current.TurnID == "" && current.TargetThreadID != "" {
-			a.armRequestCancel(token, current.TargetThreadID, stop)
+		if onDelivery != nil && current.TurnID == "" && current.TargetThreadID != "" {
+			a.armRequestCancel(token, current.TargetThreadID, *onDelivery)
 		}
 		*receipt = current
 		return true, nil

@@ -1468,7 +1468,7 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 			}
 			a.triageRouter().ClearCancelledACPDirectSends(threadID, stampToken)
 		}
-		a.eagerPersistFlushSendsOnInterrupt(threadID, sess, interruptedTurn, stampToken)
+		a.eagerPersistFlushSendsOnInterrupt(threadID, sess, interruptedTurn, stampToken, stop.endsSession)
 	}
 	if discardsMessage {
 		a.noticeClaudeTUIDiscardedMessage(threadID)
@@ -1496,8 +1496,10 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 // when no turn was open) — see EagerPersistDeferredFlushSends for why
 // it cannot be sampled here (round-5, R5-4). stampToken is the pre-ack
 // mark's token, fencing the eager stamp against newer concurrent
-// interrupts and session replacement (round-9, R9-5/R9-6).
-func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, interruptedTurn int, stampToken triage.FlushStampToken) {
+// interrupts and session replacement (round-9, R9-5/R9-6). endsSession
+// is the stop's (turnStop.endingSession): its teardown follows and settles
+// the steered sends, so they are not re-sent.
+func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, interruptedTurn int, stampToken triage.FlushStampToken, endsSession bool) {
 	// Message-anchor recording for both paths happens INSIDE the router
 	// calls, under the thread's flush anchor lock, via the confirmed
 	// hook. This is the rows' baseline anchor (rollback stays offered if
@@ -1528,6 +1530,14 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 		a.triageRouter().ClearPendingSendsByItemIDs(threadID, clearTurnInputIDs)
 	}
 	if len(persisted) == 0 {
+		return
+	}
+	// A stop that ends the whole session (a Stop of a worker, turning
+	// assistants off) tears it down next, under the same hold of the thread
+	// action lock, so a resend would start a turn whose work is thrown away.
+	// The sends stay pending for the teardown, which settles them with the
+	// rest of the queue.
+	if endsSession {
 		return
 	}
 
@@ -1823,15 +1833,27 @@ func (a *App) teardownAndCloseSessionHoldingMutations(threadID string, sess sess
 }
 
 // teardownAndCloseSessionRestoringQueue is the teardown of a stop nobody
-// asked for: a removed worktree, a reconnect. The thread's queued and
-// unconfirmed messages go back to the composer, as they do when a session
-// dies. The caller holds the thread action lock and not its mutation lock.
+// asked for in the thread itself: a removed worktree, a reconnect, turning
+// assistants off. The thread's queued and unconfirmed messages go back to
+// the composer, as they do when a session dies. A Stop of a spawned thread
+// from its spawner's Agents tray or thread_cancel uses
+// teardownAndCloseStoppedSession. The caller holds the thread action lock
+// and not its mutation lock.
 func (a *App) teardownAndCloseSessionRestoringQueue(threadID string, sess session) error {
 	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, false, restoreQueue)
 }
 
 func (a *App) teardownAndCloseSessionRestoringQueueCtx(ctx context.Context, threadID string, sess session) error {
 	return a.teardownSessionCtx(ctx, threadID, sess, false, restoreQueue)
+}
+
+// teardownAndCloseStoppedSession is the teardown of a Stop of a spawned
+// thread from outside it: its spawner's Agents tray or thread_cancel. The
+// person's queued and unconfirmed text goes back to the composer, and none
+// of what the app wrote (restorePersonsQueue). The caller holds the thread
+// action lock and not its mutation lock.
+func (a *App) teardownAndCloseStoppedSession(threadID string, sess session) error {
+	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, false, restorePersonsQueue)
 }
 
 // teardownQueue is what a session teardown does with the messages queued
@@ -1844,6 +1866,10 @@ const (
 	dropQueue teardownQueue = iota
 	// restoreQueue hands them back to the composer.
 	restoreQueue
+	// restorePersonsQueue hands the person's text back to the composer;
+	// what the app wrote goes back to its owner or is dropped
+	// (queueRestoredReasonStopped).
+	restorePersonsQueue
 	// keepQueue leaves the queued messages queued, durable rows and memory,
 	// for the thread's next session: a session switch, which requires that
 	// no message is sent and unconfirmed (startNextThreadSession).
@@ -2071,7 +2097,9 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		// The restore settles what the app wrote as a session end does
 		// (agentPartsNotTakenIn): answers and completions back to their
 		// owners, other threads' requests back to their queue.
-		restore = a.restoreUnconfirmedQueueOwing(threadID)
+		restore = a.restoreQueueOwing(threadID, queueRestoredReasonSessionDied, nil)
+	case restorePersonsQueue:
+		restore = a.restoreQueueOwing(threadID, queueRestoredReasonStopped, nil)
 	case dropQueue:
 		fallthrough
 	default:
@@ -2103,7 +2131,7 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		}
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
-	if queue == restoreQueue && !mutationsHeld && ctx.Done() != nil {
+	if (queue == restoreQueue || queue == restorePersonsQueue) && !mutationsHeld && ctx.Done() != nil {
 		// Move owner-bound messages (answers, reminders, remote completions)
 		// into held so giveBackToOwners still waits until closeProviderSession
 		// finishes, and settle every remaining committed restore obligation

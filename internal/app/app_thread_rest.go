@@ -13,10 +13,11 @@ import (
 // Bringing a thread to rest (docs/specs/standing-agents.md, "At rest"): it
 // ends with no turn, no queued message, no open prompt, no background work,
 // no armed loop, watch or reminder, and no open work below it. An archive
-// and a Stop of a spawned thread share the capture (captureRestingThreadWork),
-// the session teardown (teardownAndCloseSession) and the release of what the
-// app queued for the thread and what it started elsewhere
-// (stopRestingThreadWork). An archive then hides the thread and archives
+// and a Stop of a spawned thread share the capture (captureRestingThreadWork)
+// and the release of what the app queued for the thread and what it started
+// elsewhere (stopRestingThreadWork). An archive's teardown drops the queue;
+// a Stop's gives the person's messages back to the thread's composer
+// (endRestingThreadSession). An archive then hides the thread and archives
 // the workers it owns; a Stop leaves the thread where it is and goes on to
 // every request on it and every request it made (restThreadHere).
 
@@ -242,8 +243,12 @@ func (a *App) restThreadHere(ctx context.Context, threadID string, by restStop, 
 	// does not start it again (pauseRunsOfRestingThread).
 	a.pauseRunsOfRestingThread(threadID, result)
 	// Every request on it settles before its session ends, so the teardown
-	// gives none of their messages back to the queue.
-	a.stopRequestsOnRestingThread(ctx, threadID, by, result)
+	// gives none of their messages back to the queue. None of them stops its
+	// turn: the session's end cuts the turn once, after all have settled.
+	a.cancelRequestsBeforeSessionEnd(ctx, threadID, by, result)
+	if hook := a.restSettledForTest; hook != nil {
+		hook(threadID)
+	}
 	background, err := a.endRestingThreadSession(threadID, by, result)
 	result.Background += background
 	fail("end its session", err)
@@ -295,6 +300,24 @@ func (a *App) captureThreadRest(threadID string, cause restCause) (work restingT
 // taken back and a turn it started is cut, and its sender is woken or not as
 // it asked to be.
 func (a *App) stopRequestsOnRestingThread(ctx context.Context, threadID string, by restStop, result *ThreadAgentStop) {
+	a.cancelRequestsOnThread(threadID, result, func(token string) (string, error) {
+		return a.stopThreadRequestWorkBy(ctx, token, by.answer, func(store.ThreadRequestReceipt) turnStop { return by.turn })
+	})
+}
+
+// cancelRequestsBeforeSessionEnd is stopRequestsOnRestingThread for a stop
+// that ends the thread's session next: each request settles and none stops
+// its turn (cancelRequestBeforeSessionEnd), so the turn-end settlement finds
+// none of them still open when the session's end cuts the turn.
+func (a *App) cancelRequestsBeforeSessionEnd(ctx context.Context, threadID string, by restStop, result *ThreadAgentStop) {
+	a.cancelRequestsOnThread(threadID, result, func(token string) (string, error) {
+		return a.cancelRequestBeforeSessionEnd(ctx, token, by.answer)
+	})
+}
+
+// cancelRequestsOnThread cancels every open request on the thread with
+// cancel, naming each failure in result.
+func (a *App) cancelRequestsOnThread(threadID string, result *ThreadAgentStop, cancel func(token string) (string, error)) {
 	receipts, err := a.store.ListThreadRequestReceiptsForThread(threadID)
 	if err != nil {
 		result.Failures = append(result.Failures, "list the requests on it: "+err.Error())
@@ -304,7 +327,7 @@ func (a *App) stopRequestsOnRestingThread(ctx context.Context, threadID string, 
 		if !slices.Contains(store.ThreadReceiptOpenStates(), receipt.State) {
 			continue
 		}
-		effect, err := a.stopThreadRequestWorkBy(ctx, receipt.Token, by.answer, func(store.ThreadRequestReceipt) turnStop { return by.turn })
+		effect, err := cancel(receipt.Token)
 		if err != nil {
 			result.Failures = append(result.Failures, "stop a request on it: "+err.Error())
 			continue
@@ -315,11 +338,17 @@ func (a *App) stopRequestsOnRestingThread(ctx context.Context, threadID string, 
 
 // endRestingThreadSession cuts the thread's turn with the stop's row and
 // ends its session, the provider process and everything it runs with it,
-// under the action lock every send and session start takes, so no turn
-// opens between the two. A thread with no session still has its queue
-// dropped, as End Session drops it. Its browser pages stay open, as End
-// Session leaves them. It reports the background tasks the session end
-// stopped.
+// under one hold of the action lock every send, stop and session start
+// takes, so nothing runs between the two. It is the rest's one interrupt,
+// and the only one that knows the session ends (turnStop.endingSession).
+// The messages a person queued or sent unconfirmed go back to the thread's
+// composer; a thread with no session has its queue given back the same way.
+// The Stop came from outside the thread, so unlike End Session it does not
+// throw away what the person typed there. What the app wrote never reaches
+// the composer: it goes back to its owner, or, with none, is dropped
+// (teardownAndCloseStoppedSession).
+// Its browser pages stay open, as End Session leaves them. It reports the
+// background tasks the session end stopped.
 func (a *App) endRestingThreadSession(threadID string, by restStop, result *ThreadAgentStop) (int, error) {
 	unlock := a.threadLocks().Lock(threadID)
 	defer unlock()
@@ -332,7 +361,7 @@ func (a *App) endRestingThreadSession(threadID string, by restStop, result *Thre
 		}
 		background = running
 		if a.triageRouter() != nil && a.triageRouter().SampleInterrupt(threadID).CutTurn() >= 0 {
-			interrupted, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, by.turn, a.observeInterruptTarget(threadID))
+			interrupted, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, by.turn.endingSession(), a.observeInterruptTarget(threadID))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("interrupt its turn: %w", err))
 			}
@@ -340,7 +369,7 @@ func (a *App) endRestingThreadSession(threadID string, by restStop, result *Thre
 		}
 	}
 	sess, _ := a.sessionManager().take(threadID)
-	if err := a.teardownAndCloseSession(threadID, sess); err != nil {
+	if err := a.teardownAndCloseStoppedSession(threadID, sess); err != nil {
 		errs = append(errs, err)
 	}
 	return background, errors.Join(errs...)

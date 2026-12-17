@@ -45,9 +45,8 @@ func TestThreadCancelOfASpawnedThreadBringsItToRest(t *testing.T) {
 	if spawn := f.request(t, child.Token); spawn.State != store.ThreadRequestCancelled || spawn.Notify {
 		t.Fatalf("the spawn = %s notify %v; want it cancelled with its wake disarmed", spawn.State, spawn.Notify)
 	}
-	// The rest cuts the turn twice, once for the spawn's request and once as
-	// the session ends, and the provider has acknowledged both before the
-	// turn reports its end: the turn still carries one stop row.
+	// The rest settles the spawn's request without stopping its turn, and
+	// cuts the turn once as the session ends: the turn carries one stop row.
 	want := stopByThread(f.caller.Title, f.caller.ID, "")
 	if labels := stopRowLabels(t, f.app, child.ThreadID); !slices.Equal(labels, []string{want.label}) {
 		t.Fatalf("the cut turn's rows = %q, want [%q]", labels, want.label)
@@ -163,9 +162,10 @@ func TestAStopDismissesTheWorkersPromptWhereverItShows(t *testing.T) {
 	}
 }
 
-// A message the person queued in the stopped thread's composer gets what End
-// Session gives it: the Stop and StopSession leave the same queue and draft.
-func TestAStopTreatsThePersonsQueueAsEndSessionDoes(t *testing.T) {
+// A message the person queued in the stopped thread's composer goes back to
+// that composer: the Stop came from outside the thread. End Session, the
+// person's own stop in the thread, drops it.
+func TestAStopGivesThePersonsQueueBackWhereEndSessionDropsIt(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaudeHoldingTheTurn(t, "working")
@@ -196,8 +196,11 @@ func TestAStopTreatsThePersonsQueueAsEndSessionDoes(t *testing.T) {
 		return left{durable: durable, memory: memory, draft: draft.Content}
 	}
 	byStop, byEnd := leftIn(stopped.ThreadID), leftIn(ended.ThreadID)
-	if len(byStop.durable) != len(byEnd.durable) || len(byStop.memory) != len(byEnd.memory) || byStop.draft != byEnd.draft {
-		t.Fatalf("after the Stop %+v, after End Session %+v; want the same", byStop, byEnd)
+	if len(byStop.durable)+len(byStop.memory) != 0 || byStop.draft != "my next step" {
+		t.Errorf("after the Stop %+v; want nothing queued and the message in the composer", byStop)
+	}
+	if len(byEnd.durable)+len(byEnd.memory) != 0 || byEnd.draft != "" {
+		t.Errorf("after End Session %+v; want the queue dropped", byEnd)
 	}
 }
 

@@ -1335,17 +1335,22 @@ thread:
 4. Settles every open request on it, from any thread on any computer,
    cancelled as the user's Stop (`The user stopped it from the Agents
    tray; you did not cancel it.`) or the agent's: its message is taken
-   back, a turn it started is cut, and its sender is woken as it asked.
-   None is queued again.
-5. Under the action lock every send and start takes, cuts its turn with
-   the stop row (`Stopped by user`, or `Stopped by thread "<title>"`)
-   and ends its session as `StopSession` does, a thread with no session
+   back and its sender is woken as it asked. None stops its turn, which
+   the next step cuts once, after every request has settled. None is
+   queued again.
+5. Under one hold of the action lock every send, stop and start takes,
+   cuts its turn with the stop row (`Stopped by user`, or `Stopped by
+   thread "<title>"`) and ends its session, a thread with no session
    included: the session and everything it runs (background shells,
    subagents, terminals and provider timers) end, its background
    items read as ended, its open prompts close and its unanswered async
-   questions are dismissed, their wakes routed to its spawner withdrawn,
-   and the messages the person queued in its composer are dropped with
-   the queue.
+   questions are dismissed, their wakes routed to its spawner withdrawn.
+   A message steered into the cut turn is not sent again. The messages
+   the person queued or sent unconfirmed go back to its composer, as
+   when its session dies; `StopSession` in the thread itself drops them.
+   What the app wrote never goes to the composer: it goes back to its
+   owner, or, with none (a workflow run's wake, the usage limit's
+   continue), is dropped.
 6. Withdraws what the app queued for it and cancels its asks and the
    commands it started on paired computers, as an archive does. A cancel
    the computer does not take is named in the failures and sent again

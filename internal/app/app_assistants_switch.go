@@ -264,23 +264,15 @@ func (a *App) pauseAssistantThread(threadID string) []string {
 	if err := a.pauseAgentWakeRuns(threadID); err != nil {
 		result.Failures = append(result.Failures, "stop its loops and watches: "+err.Error())
 	}
-	a.stopPausedAssistantRequests(threadID, result)
+	// Its session ends next and cuts the turn once, after every request on
+	// it has settled (cancelRequestsBeforeSessionEnd).
+	a.cancelRequestsBeforeSessionEnd(a.lifeCtx(), threadID, assistantsOffStop(), result)
 	if err := a.endPausedAssistantSession(threadID); err != nil {
 		result.Failures = append(result.Failures, "end its session: "+err.Error())
 	}
 	// A prompt its workers routed to it goes to the user now.
 	a.reroutePromptsFrom(threadID)
 	return result.Failures
-}
-
-// stopPausedAssistantRequests settles every request open on threadID, a
-// thread under a paused assistant, as turning assistants off settles it: as
-// a Stop of the thread does, with the pause's answer. Only the convergence
-// runs it, under assistantsSwitch.mu: the pause for each thread it stops,
-// and settlePausedAssistantRequests for what is still open under a pause
-// already applied.
-func (a *App) stopPausedAssistantRequests(threadID string, result *ThreadAgentStop) {
-	a.stopRequestsOnRestingThread(a.lifeCtx(), threadID, assistantsOffStop(), result)
 }
 
 // settlePausedAssistantRequests is the pause's step for requests, run again
@@ -307,7 +299,7 @@ func (a *App) settlePausedAssistantRequests() {
 	for _, threadID := range threads {
 		reopen := a.resting.close(threadID)
 		result := &ThreadAgentStop{}
-		a.stopPausedAssistantRequests(threadID, result)
+		a.stopRequestsOnRestingThread(a.lifeCtx(), threadID, assistantsOffStop(), result)
 		reopen()
 		if len(result.Failures) > 0 {
 			log.Printf("assistants: settle the requests on %s: %v", threadID, result.Failures)
@@ -387,9 +379,13 @@ func (a *App) endPausedAssistantSession(threadID string) error {
 	if _, live := a.sessionManager().get(threadID); !live {
 		return nil
 	}
+	// The calls its turn parked on requests and remote commands end with
+	// the turn, as an interrupt of whatever is running ends them
+	// (interruptTurnAtIndex); the requests keep running.
+	a.cancelParkedTurnCalls(threadID)
 	var errs []error
 	if a.triageRouter() != nil && a.triageRouter().SampleInterrupt(threadID).CutTurn() >= 0 {
-		if _, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, assistantsOffStop().turn, a.observeInterruptTarget(threadID)); err != nil {
+		if _, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, assistantsOffStop().turn.endingSession(), a.observeInterruptTarget(threadID)); err != nil {
 			errs = append(errs, fmt.Errorf("interrupt its turn: %w", err))
 		}
 	}

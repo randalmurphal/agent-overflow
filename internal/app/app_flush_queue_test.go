@@ -2411,7 +2411,7 @@ func TestCodexResendAfterInterrupt_FailedSendRestoresDraft(t *testing.T) {
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
+	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
 
 	// The eager row is deleted — the timeline must not show a message
 	// the provider never received...
@@ -2503,7 +2503,7 @@ func TestCodexResendAfterInterrupt_DraftMergeFailureRequeues(t *testing.T) {
 	app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:q1")
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
+	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
 
 	// The failed write removed nothing...
 	if _, found, err := app.store.GetThreadItem(thread.ID, "user:1:flush:1"); err != nil {
@@ -3150,7 +3150,7 @@ func TestCodexResendAfterInterrupt_AmbiguousTimeoutKeepsPendingConfirmation(t *t
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
+	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
 
 	if _, found, err := app.store.GetThreadItem(thread.ID, "user:1:flush:1"); err != nil || !found {
 		t.Fatalf("eager row user:1:flush:1: found=%v err=%v", found, err)
@@ -3207,7 +3207,7 @@ func TestCodexResendAfterInterrupt_MissingAttachmentRestoresDraft(t *testing.T) 
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
+	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
 
 	// The unresolvable attachment must abort into the draft restore,
 	// not produce a successful text-only send.
