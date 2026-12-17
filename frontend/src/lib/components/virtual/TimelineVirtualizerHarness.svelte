@@ -27,7 +27,7 @@
     type ContentGeometrySample,
     type ControlledVirtualizerScrollHost,
     type ScrollWriteListener,
-    type EngineCompensation,
+    type ScrollCorrection,
     type RowEstimate,
     type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
@@ -48,7 +48,7 @@
      * engine's range (chat's "Load newer messages" footer). */
     footerPx?: number;
     onscroll?: (offset: number) => void;
-    onCompensation?: (compensation: EngineCompensation) => void;
+    onCompensation?: (compensation: ScrollCorrection) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
     /** Wired through the handle's `subscribeContentGeometry` (the

@@ -390,9 +390,10 @@ classifies the combined change as head, tail, unchanged, or a general keyed
 mutation. Callers cannot label a mutation or leave a mode bit armed.
 
 On a pure **head** change `applyLength` splices the size store at the head
-(`spliceHead`) and reports a `head-splice` compensation whose target keeps
-the viewport stationary. The header and the splice contribute to the same
-displacement when a page removes the Load older button. A header-only
+(`spliceHead`) and reports a `head-splice` displacement. The engine uses
+the distance to preview the next window. `listPosition` combines it with
+any header change and resolves the destination at commit, including reader
+travel and any browser clamp. A header-only
 resize leaves a reader inside the header in place. A pure **tail** change
 does not shift the reading row.
 
@@ -1254,7 +1255,7 @@ the final layout when no reveal remains.
 
 `overflow-anchor: none` belongs on the outer scroll container (and is
 also set on the virtualizer's spacer). Browser scroll anchoring otherwise
-fights the engine's compensation targets and the controller's sync-pin.
+fights the virtualizer's corrections and the controller's sync-pin.
 
 `.pane-scroll-surface` suppresses the native gutter and uses
 `will-change: scroll-position` to keep the scroll layer composited.

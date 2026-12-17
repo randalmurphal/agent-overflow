@@ -149,7 +149,7 @@ export function createListPosition(source: ListPositionSource) {
   // A change in the leading space translates every row like a head splice.
   // The host must apply this distance even when it has just resumed follow.
   function leadingShift(delta: number): EngineCompensation {
-    return { kind: 'head-splice', delta, target: Math.max(0, top + delta) };
+    return { kind: 'head-splice', delta };
   }
 
   function capture(change: EngineCompensation): PendingShift {
@@ -161,7 +161,7 @@ export function createListPosition(source: ListPositionSource) {
 
   // Share the first pre-layout position and clamp mark across the flush.
   function queue(change: EngineCompensation): void {
-    if (pending) pending.change = mergeCompensations(pending.change, change, top);
+    if (pending) pending.change = mergeCompensations(pending.change, change);
     else pending = capture(change);
   }
 
@@ -206,9 +206,7 @@ export function createListPosition(source: ListPositionSource) {
     if (el && Math.abs(live - top) > 0.01) {
       base = change.delta < 0 ? top + travelSinceLayout(el, top, live) : live;
     }
-    // Engine targets exclude the header and travel between queue and write.
-    const target = Math.max(0, base + change.delta);
-    const effective = change.target === target ? change : { ...change, target };
+    const effective = { ...change, target: Math.max(0, base + change.delta) };
     let landed: number | undefined;
     if (mark !== null) {
       const result = host.onCompensation(effective, mark);

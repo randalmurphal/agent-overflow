@@ -10,7 +10,7 @@ import TimelineVirtualizerHarness, { type HarnessRow } from './TimelineVirtualiz
 import type {
   ContentGeometrySample,
   ControlledVirtualizerScrollHost,
-  EngineCompensation,
+  ScrollCorrection,
   RowEstimate,
   TimelineVirtualizerHandle,
 } from '../../utils/virtual/types';
@@ -61,7 +61,7 @@ function mountHarness(
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
-    onCompensation: (compensation: EngineCompensation) => void;
+    onCompensation: (compensation: ScrollCorrection) => void;
     applyScrollTarget: (top: number) => void;
     onContentGeometry: (sample: ContentGeometrySample) => void;
     trackReadingAnchor: () => boolean;
@@ -206,7 +206,7 @@ describe('mount + tail seeding', () => {
   for (const exact of [false, true]) it(`renders the actual viewport after an unchanged-bottom redirect (exact=${exact})`, async () => {
     const controller = createUseStickToBottomController();
     onTestFinished(() => controller.detach());
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const ctx = mountHarness({
       estimate: { at: () => ROW_PX, isExact: () => exact },
       controlledHost: {
@@ -485,7 +485,7 @@ describe('windowing', () => {
 
 describe('ownership: the adapter never writes scrollTop', () => {
   it('reports an above-viewport remeasure as compensation and leaves scrollTop alone', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       onCompensation: (c) => compensations.push(c),
     });
@@ -508,7 +508,7 @@ describe('ownership: the adapter never writes scrollTop', () => {
   });
 
   it('reports a head splice as compensation and keeps row DOM identity', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       onCompensation: (c) => compensations.push(c),
     });
@@ -1001,10 +1001,10 @@ describe('head-splice hold and authored writes', () => {
   const TAKEOVER_PX = 150;
 
   async function mountReadingAtHead(
-    write: (compensation: EngineCompensation) => number = (c) => c.target,
-    afterWrite: (compensation: EngineCompensation) => void = () => {},
+    write: (compensation: ScrollCorrection) => number = (c) => c.target,
+    afterWrite: (compensation: ScrollCorrection) => void = () => {},
   ) {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const ctx = mountHarness({
       // The header offsets the splice so a still-unmeasured inserted row
       // spans the viewport top: the case only the hold corrects.
@@ -1275,7 +1275,7 @@ describe('straddling-row attribution (reading anchor)', () => {
   }
 
   async function mountStraddled(trackReadingAnchor?: () => boolean, clipContentPx?: number) {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       initialRows: straddleRows(clipContentPx),
       onCompensation: (c) => compensations.push(c),
@@ -2626,7 +2626,7 @@ describe('handle reads across a data change the virtualizer has not rendered', (
 
 describe('controller-backed virtualizer contracts', () => {
   it('classifies a row resize against liveScrollTopForMutation when native scroll outruns cached knownTop', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     let staleKnownTop = 0;
     let liveScrollTop: number | null = null;
     const controller = createUseStickToBottomController();
@@ -2667,7 +2667,7 @@ describe('controller-backed virtualizer contracts', () => {
   });
 
   it('preserves a queued head-splice compensation across follow writes, while place writes drop it', async () => {
-    const compensations: EngineCompensation[] = [];
+    const compensations: ScrollCorrection[] = [];
     const { harness, scrollEl } = mountHarness({
       initialRows: makeRows(20),
       estimate: { at: () => ROW_PX },

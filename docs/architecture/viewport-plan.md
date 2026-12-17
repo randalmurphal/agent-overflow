@@ -322,20 +322,6 @@ Each numbered change can ship with current behavior intact. Carry the
 specific proof and delete the displaced code in the same change. Keep
 one writer throughout. Do not run two controllers against a live element.
 
-### 3. Separate displacement from placement
-
-Change `EngineCompensation` to export only kind and delta. Keep the private
-preview in `engine.ts`. Move conversion to a current destination into the
-binding and adapt both host kinds, resolver inputs and navigation readback
-together. Preserve relative platform writes. Cover header plus prepend,
-a measured shrink clamped before the write, travel between plan and commit,
-multiple corrections of opposite signs, a spring step between them, a
-refusal, a redirect and an explicit placement. Compare visible line,
-mounted keys, intended motion and actual readback. A unit case expecting
-an absolute engine target can retire once its window and delivery behavior
-are covered. Remove the unused controller method `canConsumeWheelDelta`
-after rechecking all consumers. Keep the nested consumption predicates.
-
 ### 4. Own all effects on each managed element
 
 First use the current ledger and layout implementation behind the

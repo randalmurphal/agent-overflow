@@ -234,11 +234,6 @@ export interface UseStickToBottomController {
    * shift, for pre-mutation virtualizer anchoring (ResizeObserver / keyed splice).
    */
   liveScrollTopForMutation(): number | null;
-  /**
-   * Can this controller's scroller still consume `delta`? Read-free when
-   * cached metrics are valid; falls back to DOM geometry before first sample.
-   */
-  canConsumeWheelDelta(delta: number): boolean;
   /** Reevaluate the warm-up gate after a renderer starts or finishes layout. */
   notifyQuietContextSignalChanged(): void;
   /**

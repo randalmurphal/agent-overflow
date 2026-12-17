@@ -4,7 +4,7 @@ import {
   type UseStickToBottomController,
   type UseStickToBottomOptions,
 } from './index.svelte';
-import type { EngineCompensation } from '../virtual/types';
+import type { ScrollCorrection } from '../virtual/types';
 import { registerNestedScroller } from './wheelAttribution';
 import { GESTURE_SESSION_GAP_MS } from './readerInput';
 import { RETAIN_ANIMATION_DURATION_MS } from './spring';
@@ -124,7 +124,7 @@ function fireScrollEnd(el: HTMLElement): void {
 // mark at the time the virtualizer would queue the change.
 function compensate(
   controller: UseStickToBottomController,
-  change: EngineCompensation,
+  change: ScrollCorrection,
   preTop = change.target - change.delta,
 ) {
   const host = controller.virtualizerHost;
