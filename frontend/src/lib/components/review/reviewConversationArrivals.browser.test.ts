@@ -326,7 +326,7 @@ describe('the reading place across a remount and the jumps', () => {
     return rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1;
   };
 
-  it('comes back with the top card where it was once the feed mounts again', async () => {
+  it('restores the top card and keeps it in place through the next live arrival', async () => {
     await openConversation();
     const id = await scrollIntoFeed();
     const before = offsetOf(id);
@@ -336,6 +336,12 @@ describe('the reading place across a remount and the jumps', () => {
     await frames(3);
     expect(scroller().scrollTop).toBeGreaterThan(0);
     expect(Math.abs(offsetOf(id) - before)).toBeLessThan(1);
+
+    push([...threads, note('n13', 13)]);
+    await frames(3);
+    expect(entry('n13').getBoundingClientRect().bottom).toBeLessThanOrEqual(scroller().getBoundingClientRect().top);
+    expect(Math.abs(offsetOf(id) - before)).toBeLessThan(1);
+    expect(testid('review-conversation-new')?.textContent).toContain('1 new');
   });
 
   async function toggleConversation(): Promise<void> {
