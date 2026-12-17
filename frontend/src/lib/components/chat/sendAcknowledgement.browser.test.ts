@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
-import { raf } from '../../../test/helpers/browserFrames';
+import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
   distanceToBottom, mountTimeline, seedTimelineItems, setupTimelineHarness, waitForQuietBottom,
 } from '../../../test/helpers/timelineBrowserHarness';
@@ -19,6 +19,38 @@ const PROSE = {
   replyLead: (i: number) => `Reply ${i}: enough ordinary prose to create a scrollable transcript and exercise real windowing.`,
   replyList: '- one\n- two\n- three',
 };
+
+it('measures an empty reply at the bottom without moving the timeline before its first text', async () => {
+  const threadId = 'empty-reply';
+  const items = seedTimelineItems(threadId, PROSE);
+  const { pane, scrollEl } = await mountTimeline(threadId, items, QUIET);
+  const top = scrollEl.scrollTop;
+  const reply = makeItem({
+    id: 'first-reply', threadId, turnIndex: items.at(-1)!.turnIndex + 1,
+    kind: 'assistant_text', status: 'streaming', summary: '',
+  });
+  const row = () => scrollEl.querySelector<HTMLElement>(`[data-item-id="${reply.id}"]`);
+  setUiRenderTraceEnabled(true);
+  clearUiRenderTrace();
+  pane.applyProviderItemUpserts([reply]);
+  await waitFor(() => {
+    const el = row();
+    return el !== null && getComputedStyle(el).visibility === 'visible';
+  }, 'empty reply measured and revealed');
+  const empty = row()!;
+  expect(empty.offsetHeight).toBe(0);
+  expect(scrollEl.scrollTop).toBe(top);
+  // A browser can combine the scroll to an estimate and the clamp back
+  // to zero into one scroll event. Check the geometry deliveries too.
+  expect(getUiRenderTraceRecords().filter(r => r.label === 'scroll.contentRO'
+    && (r.data as { delta: number }).delta !== 0)).toEqual([]);
+
+  pane.applyItemDelta({ threadId, itemId: reply.id, kind: reply.kind, delta: 'Ready.', updatedAt: 100 });
+  await waitFor(() => empty.textContent?.includes('Ready.') === true, 'first reply text');
+  await waitForQuietBottom(scrollEl, 'first reply settled', QUIET);
+  expect(row()).toBe(empty);
+  expect(scrollEl.scrollTop).toBeGreaterThan(top);
+});
 
 for (const provider of ['codex', 'claude'] as const) {
   describe(`${provider} send confirmation`, () => {
