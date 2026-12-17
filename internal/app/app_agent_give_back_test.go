@@ -243,8 +243,8 @@ func TestSplitSessionEndPartsSplitsByTheRecordedParts(t *testing.T) {
 		{Meta: usermessage.Meta{SendID: "p2"}, Text: "and mine"},
 		{Meta: usermessage.Meta{SendID: request, Origin: agentmeta.OriginAgentThread, OriginThread: requestWritten.Thread}, Text: "the request"},
 	})
-	joined := unconfirmedMembers{ids: meta.JoinedSendIDs, joined: true, parts: meta.JoinedParts}
-	app, person, ok := splitSessionEndParts(joined, text)
+	joined := unconfirmedMembers{ids: meta.JoinedSendIDs, joined: true, parts: meta.JoinedParts, text: text}
+	app, person, ok := splitSessionEndParts(joined)
 	if want := "mine, no send id" + agentmeta.JoinSeparator + "and mine"; !ok || person == nil || *person != want {
 		t.Fatalf("ok %v person %v; want %q", ok, person, want)
 	}
@@ -269,18 +269,18 @@ func TestSplitSessionEndPartsSplitsByTheRecordedParts(t *testing.T) {
 
 	oneID := usermessage.Meta{SendID: wake, Origin: agentmeta.OriginAgentWake}
 	text, meta = usermessage.Join([]usermessage.JoinMember{{Text: "mine"}, {Meta: oneID, Text: "the wake"}})
-	app, person, ok = splitSessionEndParts(unconfirmedMembers{ids: meta.JoinedSendIDs, joined: true, parts: meta.JoinedParts}, text)
+	app, person, ok = splitSessionEndParts(unconfirmedMembers{ids: meta.JoinedSendIDs, joined: true, parts: meta.JoinedParts, text: text})
 	if !ok || person == nil || *person != "mine" || app[wake].Text() != "the wake" {
 		t.Fatalf("one send id, two members: ok %v person %v app %q", ok, person, texts(app))
 	}
-	if _, _, ok := splitSessionEndParts(unconfirmedMembers{ids: []string{wake}, joined: true}, text); ok {
+	if _, _, ok := splitSessionEndParts(unconfirmedMembers{ids: []string{wake}, joined: true, text: text}); ok {
 		t.Fatal("split a joined message whose parts are unknown")
 	}
-	if _, _, ok := splitSessionEndParts(unconfirmedMembers{ids: meta.JoinedSendIDs, joined: true, parts: meta.JoinedParts}, text+" "); ok {
+	if _, _, ok := splitSessionEndParts(unconfirmedMembers{ids: meta.JoinedSendIDs, joined: true, parts: meta.JoinedParts, text: text + " "}); ok {
 		t.Fatal("split a joined message whose parts no longer describe it")
 	}
 	own := agentmeta.JoinedPart{SendID: wake, Origin: agentmeta.OriginAgentWake, OriginWake: wakeWritten.Wake}
-	app, person, ok = splitSessionEndParts(unconfirmedMembers{ids: []string{wake}, own: own}, "the wake")
+	app, person, ok = splitSessionEndParts(unconfirmedMembers{ids: []string{wake}, own: own, text: "the wake"})
 	if !ok || person != nil || app[wake].Text() != "the wake" || app[wake].Attribution().Wake == nil || !reflect.DeepEqual(app[wake].Attribution().Wake.Facts, wakeFacts) {
 		t.Fatalf("a lone wake: ok %v person %v app %+v", ok, person, app)
 	}

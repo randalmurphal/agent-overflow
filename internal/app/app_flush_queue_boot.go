@@ -205,7 +205,7 @@ func (a *App) unconfirmedRowAtBoot(threadID string, item store.Item) (composerdr
 	if !slices.ContainsFunc(members.ids, appWrittenSendID) {
 		return part, true
 	}
-	messages, person, split := splitSessionEndParts(members, part.Content)
+	messages, person, split := splitSessionEndParts(members)
 	if !split {
 		log.Printf("flush queue: an unconfirmed message of %s does not split into the app messages it names; restoring all of it", threadID)
 		return part, true

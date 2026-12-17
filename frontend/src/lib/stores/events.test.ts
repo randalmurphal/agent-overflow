@@ -19,6 +19,8 @@ import { hasUnread } from '../utils/threadStatusPill';
 import { sidebarListsThread } from '../components/sidebar/sidebarBuckets';
 import { claimLocalReadMarker } from './threadReadWrites';
 import { withEmptyDraftCleanup } from './emptyDraftCleanup';
+import { createComposerDraftStore, type ComposerDraftStore } from './composerDraft.svelte';
+import { registerComposerDraft } from './composerDraftRegistry.svelte';
 import { getToasts } from './toast.svelte';
 import { getProjectLiveActivityAt, getProjects } from './projects.svelte';
 import {
@@ -4280,6 +4282,7 @@ describe('setupEventListeners', () => {
       reason: 'resend_failed',
       userItemIds: ['user:1:flush:1', 'user:1:flush:2'],
     });
+    await nextFrame();
 
     expect(pane.items.map((it) => it.id)).toEqual(['u:keep']);
 
@@ -4290,8 +4293,60 @@ describe('setupEventListeners', () => {
       reason: 'session_died',
       userItemIds: ['user:9:flush:9'],
     });
+    await nextFrame();
     expect(pane.items.map((it) => it.id)).toEqual(['u:keep']);
   });
+
+  // The backend's draft row for one thread, read by GetDraft and written by
+  // SaveDraft, behind a real composer draft store registered for the pane.
+  async function paneWithComposer(threadId: string, stored: string, options: { debounceMs?: number } = {}) {
+    const row = { content: stored };
+    setBindingMock('GetDraft', async (id: string) => ({
+      threadId: id, content: row.content, attachmentIds: [], terminalChips: [], updatedAt: 1,
+    }));
+    const saves = setBindingMock('SaveDraft', async (_id: string, content: string) => { row.content = content; });
+    const pane = await buildPane(makeThread({ id: threadId }));
+    const draft = createComposerDraftStore(options);
+    registerComposerDraft(pane.paneId, draft);
+    await draft.setThread(threadId);
+    return { pane, draft, row, saves };
+  }
+
+  // What the backend sends when it restores messages to the composer: the
+  // row write's `draft:updated` frame (unattributed), then the restore.
+  function emitRestore(threadId: string, ids: { queueItemIds?: string[]; userItemIds?: string[] }) {
+    emitWailsEvent('draft:updated', { threadId, updatedAt: 2 });
+    emitWailsEvent('provider:queue_restored', { threadId, reason: 'session_died', ...ids });
+  }
+
+  async function settledDraft(draft: ComposerDraftStore, content: string) {
+    await vi.waitFor(() => {
+      expect(draft.hydrating).toBe(false);
+      expect(draft.content).toBe(content);
+    });
+  }
+
+  // The steer's eager upsert and the teardown's restore can both arrive
+  // before the next render flush. The restore must not leave the row the
+  // backend deleted to be inserted by that flush beside the draft that
+  // holds its text.
+  it('leaves no sent row when a steered message is upserted and restored before one flush', async () => {
+    const { pane, draft, row } = await paneWithComposer('thread-q', '');
+    const steered = makeItem({
+      id: 'user:1:flush:1', threadId: 'thread-q', turnIndex: 1, itemIndex: 0,
+      kind: 'user_text', role: 'user', summary: 'steer this way',
+    });
+
+    emitWailsEvent('provider:item_event', { action: 'upsert', threadId: 'thread-q', item: steered });
+    row.content = 'steer this way';
+    emitRestore('thread-q', { userItemIds: [steered.id] });
+    await nextFrame();
+
+    expect(pane.items.map((it) => it.id)).not.toContain(steered.id);
+    await settledDraft(draft, 'steer this way');
+    expect(pane.items.map((it) => it.id)).not.toContain(steered.id);
+  });
+
   // ===== flushItemEventQueue per-item batching =====
   // A tool burst arrives on the wire as upserts, patches, and deltas of
   // many DIFFERENT rows interleaved. The flush must not fragment on

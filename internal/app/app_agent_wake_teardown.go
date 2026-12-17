@@ -58,7 +58,7 @@ func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlush
 		}
 		owed.owned = append(owed.owned, ownedMessage{sendID: id, rowID: rowID, unconfirmed: true, ended: true})
 	}
-	messages, person, split := splitSessionEndParts(members, part.Content)
+	messages, person, split := splitSessionEndParts(members)
 	if !split {
 		// The text does not hold a part for every app message the item
 		// names, so none of it can be told apart from the person's: all of
@@ -188,7 +188,7 @@ func (a *App) returnRequestsAtTeardown(threadID string) teardownRequests {
 		if len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return threadRequestSendIDToken(id) == "" && !movedWake(id) }) {
 			continue
 		}
-		messages, person, split := splitSessionEndParts(members, a.restoredFlushDraftPart(threadID, item).Content)
+		messages, person, split := splitSessionEndParts(members)
 		if !split || person != nil {
 			continue
 		}
@@ -343,6 +343,13 @@ func (a *App) settleNotTakenInWithLock(threadID string, owed []notTakenIn, mutat
 				a.outsideSendNotTakenIn(threadID, m.message, m.sendWhy)
 			case strings.HasPrefix(m.sendID, assistantSendIDRoot):
 				a.requeueAssistantMessageWithLock(threadID, m.sendID, m.message.Text(), mutationsHeld)
+			case strings.HasPrefix(m.sendID, workerStoppedSendIDRoot):
+				// Dropped: queued again and held, it would keep the thread
+				// from resting with nothing to start it. A message that did
+				// not split is in the composer whole.
+				if m.message.Text() != "" {
+					log.Printf("agents: dropped %s, which tells %s the user stopped a worker it spawned: %s", m.sendID, threadID, m.sendWhy)
+				}
 			default:
 				if wakeID, _, ok := agentWakeFromSendID(m.sendID); ok {
 					a.noteAgentWakeUndelivered(threadID, wakeID, m.wakeOutcome, m.message.Text())

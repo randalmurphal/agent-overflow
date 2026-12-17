@@ -808,18 +808,32 @@ func (c joinedCut) apply(sendID *string, joinedSendIDs *[]string, parts *[]agent
 // withoutJoinedTexts cuts texts out of a joined message's text before review
 // comments, in which the parts' lengths do not hold: a cut message renders
 // none, so its text is there as it is, found by its place and separators.
+// Leading texts come off the front in order and trailing ones off the back
+// in reverse order, so each is at the end when its turn comes.
 func withoutJoinedTexts(text string, cut []cutText) (string, bool) {
 	sep := agentmeta.JoinSeparator
 	for _, c := range cut {
-		switch {
-		case c.first && strings.HasPrefix(text, c.text+sep):
+		if c.first {
+			if !strings.HasPrefix(text, c.text+sep) {
+				return "", false
+			}
 			text = text[len(c.text+sep):]
-		case c.last && strings.HasSuffix(text, sep+c.text):
+		}
+	}
+	for i := len(cut) - 1; i >= 0; i-- {
+		if c := cut[i]; c.last && !c.first {
+			if !strings.HasSuffix(text, sep+c.text) {
+				return "", false
+			}
 			text = text[:len(text)-len(sep+c.text)]
-		case !c.first && !c.last && strings.Count(text, sep+c.text+sep) == 1:
+		}
+	}
+	for _, c := range cut {
+		if !c.first && !c.last {
+			if strings.Count(text, sep+c.text+sep) != 1 {
+				return "", false
+			}
 			text = strings.Replace(text, sep+c.text+sep, sep, 1)
-		default:
-			return "", false
 		}
 	}
 	return text, true
@@ -998,7 +1012,7 @@ func (a *App) noteUnconfirmedAppMessagesDropped(threadID string, item triage.Unc
 	if !slices.ContainsFunc(members.ids, func(id string) bool { return agentAppPartRoot(id) != "" }) {
 		return
 	}
-	messages, _, _ := splitSessionEndParts(members, a.restoredFlushDraftPart(threadID, item).Content)
+	messages, _, _ := splitSessionEndParts(members)
 	for _, id := range members.ids {
 		switch {
 		case agentAppPartRoot(id) == "":
