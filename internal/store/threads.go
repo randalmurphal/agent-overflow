@@ -1410,21 +1410,22 @@ func (s *Store) markThreadsRead(ctx context.Context, ids []string, shownAt *int6
 	return changed, flagsRead, refused, nil
 }
 
-// MarkThreadReadThrough stamps last_read_at up to at, the completion of
-// turn turnIndex, and never backward: the read mark a spawned thread gets
-// when that turn answers its spawner (docs/specs/standing-agents.md ruling
-// 30). Unlike MarkThreadReadNow it reads nothing later than at, so a turn
-// the user caused after the one that answered still shows as unread. A
+// MarkThreadReadThrough stamps last_read_at up to at, the completion of the
+// turn that answered, and never backward: the read mark a spawned thread
+// gets when that turn answers its spawner (docs/specs/standing-agents.md
+// ruling 30). Unlike MarkThreadReadNow it reads nothing later than at, so a
+// turn the user caused after the one that answered still shows as unread. A
 // pinned thread keeps its dot, so a pin that lands after the caller decided
 // to mark still wins, and so does a pending attention flag: the thread's
 // agent asked for the user, which the answer reaching its spawner does not
-// settle. So does a post (PostsPost) of another turn that completed after
-// the marker: the answer reached the spawner, not the person. A row whose
+// settle. So does a post (PostsPost) of any turn that completed after the
+// marker, the answering turn's own included: the answer reached the
+// spawner, not the person, even when it was that post. A row whose
 // marker already covers at (NULL, "never tracked", included: that reads as
 // read), that is pinned, flagged, owes a post's read or is gone changes
 // nothing and hands back (zero row, false, nil). The context bounds the
 // wait for the writer connection, as MarkThreadReadNow's does.
-func (s *Store) MarkThreadReadThrough(ctx context.Context, id string, turnIndex int, at int64) (Thread, bool, error) {
+func (s *Store) MarkThreadReadThrough(ctx context.Context, id string, at int64) (Thread, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Thread{}, false, fmt.Errorf("store: begin mark thread read through %s: %w", id, err)
@@ -1441,8 +1442,7 @@ func (s *Store) MarkThreadReadThrough(ctx context.Context, id string, turnIndex 
 		   AND NOT EXISTS (SELECT 1 FROM items CROSS JOIN turns
 		         ON turns.thread_id = items.thread_id AND turns.turn_index = items.turn_index
 		       WHERE items.thread_id = threads.id AND items.posts = `+strconv.Itoa(PostsPost)+`
-		         AND items.turn_index <> `+intParam("?3")+`
-		         AND turns.completed_at > threads.last_read_at AND turns.completed_at <= ?1)`, at, id, turnIndex)
+		         AND turns.completed_at > threads.last_read_at AND turns.completed_at <= ?1)`, at, id)
 	if err != nil {
 		return Thread{}, false, fmt.Errorf("store: mark thread read through %s: %w", id, err)
 	}

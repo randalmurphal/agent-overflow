@@ -56,13 +56,13 @@ func (a *App) markAnsweredRead(receipt store.ThreadRequestReceipt) {
 		a.finishAnsweredReads(receipt.TargetThreadID, false)
 		return
 	}
-	a.stampAnsweredRead(receipt.TargetThreadID, index, *turn.CompletedAt)
+	a.stampAnsweredRead(receipt.TargetThreadID, *turn.CompletedAt)
 }
 
-// stampAnsweredRead writes the mark through at, the completion of turn
-// turnIndex, and announces the row when it moved. A thread pinned, or already read through at, takes no writer
+// stampAnsweredRead writes the mark through at, the completion of the turn
+// that answered, and announces the row when it moved. A thread pinned, or already read through at, takes no writer
 // transaction; the write itself skips a thread pinned since the read.
-func (a *App) stampAnsweredRead(threadID string, turnIndex int, at int64) {
+func (a *App) stampAnsweredRead(threadID string, at int64) {
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
 		log.Printf("thread tools: read %s for its answer's read mark: %v", threadID, err)
@@ -73,7 +73,7 @@ func (a *App) stampAnsweredRead(threadID string, turnIndex int, at int64) {
 	}
 	ctx, cancel := context.WithTimeout(a.lifeCtx(), markThreadReadTimeout)
 	defer cancel()
-	row, changed, err := a.store.MarkThreadReadThrough(ctx, threadID, turnIndex, at)
+	row, changed, err := a.store.MarkThreadReadThrough(ctx, threadID, at)
 	if err != nil {
 		log.Printf("thread tools: mark %s read through its answer: %v", threadID, err)
 		return
@@ -125,7 +125,7 @@ func (a *App) finishAnsweredReads(threadID string, sessionEnded bool) {
 		switch {
 		case found && turn.CompletedAt != nil:
 			a.forgetAnsweredRead(threadID, index)
-			a.stampAnsweredRead(threadID, index, *turn.CompletedAt)
+			a.stampAnsweredRead(threadID, *turn.CompletedAt)
 		case sessionEnded:
 			a.forgetAnsweredRead(threadID, index)
 		}

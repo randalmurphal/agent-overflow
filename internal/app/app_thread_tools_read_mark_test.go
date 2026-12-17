@@ -386,56 +386,199 @@ func TestAnAnswerMarksAPlacedSpawnRead(t *testing.T) {
 	}
 }
 
-// TestAnAnswersReadMarkLeavesAnotherTurnsUnreadPost: the read mark of an
-// answer reaches past the answering turn's own post but not past an unread
-// post of an earlier turn, which a queued message split off and the
-// person has not read; stamped at once or held for the turn's end.
-func TestAnAnswersReadMarkLeavesAnotherTurnsUnreadPost(t *testing.T) {
+// TestAnAnswersReadMarkLeavesAnUnreadPost: the read mark of an answer never
+// reaches past a post the person has not read, the answering turn's own
+// included: the answer reached the spawner, not the person. The worker's
+// turn 0 completes at 200 and its turn 1, which answers, at 300; the marker
+// stands at 100 unless a case says otherwise. Stamped at once, or held for
+// the turn's end as a thread_reply mid-turn is. A post the creator
+// receives as its final answer is TestACreatorsFinalPostLeavesTheDot.
+func TestAnAnswersReadMarkLeavesAnUnreadPost(t *testing.T) {
 	t.Parallel()
-	for name, earlier := range map[string]int{"an earlier turn's unread post": store.PostsPost, "an earlier turn's folded text": store.PostsTurn} {
-		for _, held := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/held %v", name, held), func(t *testing.T) {
-				t.Parallel()
-				a := newTestAppWithStore(t)
-				read := int64(100)
-				if err := a.store.CreateThread(store.Thread{ID: "worker", Provider: "claude", Title: "Worker", LastReadAt: &read, CreatedAt: 50, UpdatedAt: 50}); err != nil {
+	for _, tc := range []struct {
+		name string
+		// rows are the posts values of turn 0's and turn 1's rows.
+		rows [2][]int
+		// held settles before turn 1 ends; postAfter writes turn 1's last
+		// row after that settlement.
+		held, postAfter bool
+		marker          int64
+		// turn0At is turn 0's completion; 200 when zero.
+		turn0At int64
+		want    int64
+	}{
+		{name: "a post before the reply", rows: [2][]int{{store.PostsTurn}, {store.PostsTurn, store.PostsPost}}, held: true, want: 100},
+		{name: "a reply before the post", rows: [2][]int{{store.PostsTurn}, {store.PostsTurn, store.PostsPost}}, held: true, postAfter: true, want: 100},
+		{name: "several posts", rows: [2][]int{{store.PostsTurn}, {store.PostsPost, store.PostsTurn, store.PostsPost}}, want: 100},
+		{name: "a post in a turn split off before the answer", rows: [2][]int{{store.PostsPost}, {store.PostsTurn}}, want: 100},
+		{name: "a post completed in the answer's millisecond", rows: [2][]int{{store.PostsPost}, {store.PostsTurn}}, turn0At: 300, want: 100},
+		{name: "an already read thread", rows: [2][]int{{store.PostsTurn}, {store.PostsPost}}, marker: 300, want: 300},
+		{name: "a post already read", rows: [2][]int{{store.PostsPost}, {store.PostsTurn}}, marker: 200, want: 300},
+		{name: "a turn with no post", rows: [2][]int{{store.PostsTurn}, {store.PostsTurn}}, want: 300},
+		{name: "an ordinary turn", rows: [2][]int{{store.PostsNone}, {store.PostsNone}}, held: true, want: 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newTestAppWithStore(t)
+			read := tc.marker
+			if read == 0 {
+				read = 100
+			}
+			if err := a.store.CreateThread(store.Thread{ID: "worker", Provider: "claude", Title: "Worker", LastReadAt: &read, CreatedAt: 50, UpdatedAt: 50}); err != nil {
+				t.Fatal(err)
+			}
+			complete := func(index int, at int64) {
+				t.Helper()
+				if err := a.store.UpdateTurnCompleted(fmt.Sprintf("worker-turn-%d", index), at, "end_turn", "", "", ""); err != nil {
 					t.Fatal(err)
 				}
-				complete := func(index int) {
-					t.Helper()
-					if err := a.store.UpdateTurnCompleted(fmt.Sprintf("worker-turn-%d", index), int64(200+100*index), "end_turn", "", "", ""); err != nil {
-						t.Fatal(err)
-					}
-				}
-				for index, rowPosts := range []int{earlier, store.PostsPost} {
-					if err := a.store.InsertTurn(store.Turn{TurnID: fmt.Sprintf("worker-turn-%d", index), ThreadID: "worker", TurnIndex: index, StartedAt: int64(150 + 100*index)}); err != nil {
-						t.Fatal(err)
-					}
-					if err := a.store.InsertItem(store.Item{ID: fmt.Sprintf("row-%d", index), ThreadID: "worker", TurnIndex: index, Kind: "assistant_text",
-						Role: "assistant", Summary: "Done.", Status: "completed", Meta: "{}", Posts: rowPosts, CreatedAt: 160, UpdatedAt: 160}); err != nil {
-						t.Fatal(err)
-					}
-					if index == 0 || !held {
-						complete(index)
-					}
-				}
-				a.markAnsweredRead(store.ThreadRequestReceipt{State: store.ThreadReceiptFinished, TargetThreadID: "worker", SourceThreadID: "assistant", TurnID: "worker#1"})
-				if held {
-					complete(1)
-					a.finishAnsweredReads("worker", false)
-				}
-				row, err := a.store.GetThread("worker")
-				if err != nil {
+			}
+			row := func(index, item, posts int) {
+				t.Helper()
+				if err := a.store.InsertItem(store.Item{ID: fmt.Sprintf("row-%d-%d", index, item), ThreadID: "worker", TurnIndex: index, ItemIndex: item,
+					Kind: "assistant_text", Role: "assistant", Summary: "Done.", Status: "completed", Meta: "{}", Posts: posts, CreatedAt: 160, UpdatedAt: 160}); err != nil {
 					t.Fatal(err)
 				}
-				want := int64(300)
-				if earlier == store.PostsPost {
-					want = read
+			}
+			for index, rows := range tc.rows {
+				if err := a.store.InsertTurn(store.Turn{TurnID: fmt.Sprintf("worker-turn-%d", index), ThreadID: "worker", TurnIndex: index, StartedAt: int64(150 + 100*index)}); err != nil {
+					t.Fatal(err)
 				}
-				if *row.LastReadAt != want {
-					t.Fatalf("LastReadAt = %d, want %d", *row.LastReadAt, want)
+				for item, posts := range rows {
+					if index == 1 && tc.postAfter && item == len(rows)-1 {
+						continue
+					}
+					row(index, item, posts)
 				}
-			})
+			}
+			turn0At := tc.turn0At
+			if turn0At == 0 {
+				turn0At = 200
+			}
+			complete(0, turn0At)
+			if !tc.held {
+				complete(1, 300)
+			}
+			// A reply settles while its turn runs; a turn's end settles
+			// with its final message.
+			state := store.ThreadReceiptFinished
+			if tc.held {
+				state = store.ThreadReceiptReplied
+			}
+			a.markAnsweredRead(store.ThreadRequestReceipt{State: state, TargetThreadID: "worker", SourceThreadID: "assistant", TurnID: "worker#1"})
+			if tc.held {
+				if !a.hasAnsweredReads("worker") {
+					t.Fatal("a settlement mid-turn holds no read mark for the turn's end")
+				}
+				if tc.postAfter {
+					row(1, len(tc.rows[1])-1, tc.rows[1][len(tc.rows[1])-1])
+				}
+				complete(1, 300)
+				a.finishAnsweredReads("worker", false)
+			}
+			thread, err := a.store.GetThread("worker")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *thread.LastReadAt != tc.want {
+				t.Fatalf("LastReadAt = %d, want %d", *thread.LastReadAt, tc.want)
+			}
+		})
+	}
+}
+
+// A creator whose spawn settles with the worker's post as its final answer
+// leaves the worker's dot: the creator has the post, the person has not
+// read it. Once the person reads it, the creator's next answer, which
+// posts nothing, marks the worker read through its turn as any answer
+// does.
+func TestACreatorsFinalPostLeavesTheDot(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	const worker, marker = "post-worker", int64(100)
+	read := marker
+	if err := f.app.store.CreateThread(store.Thread{
+		ID: worker, ProjectID: f.caller.ProjectID, Title: "Worker", Provider: string(provider.Claude),
+		WorkspacePath: f.caller.WorkspacePath, LastReadAt: &read, CreatedAt: 50, UpdatedAt: 50,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// request is the creator's request of kind, answered by turn, whose
+	// rows are posts values after the request's message.
+	request := func(kind string, turn int, completed int64, rows ...int) string {
+		t.Helper()
+		token := newThreadRequestToken()
+		if err := f.app.store.InsertThreadRequest(store.ThreadRequest{
+			Token: token, CallerThreadID: f.caller.ID, Kind: kind, TargetThreadID: worker, State: store.ThreadRequestAccepted,
+		}); err != nil {
+			t.Fatal(err)
 		}
+		if _, _, err := f.app.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
+			Token: token, OwnerDeviceID: threadReceiptLocalOwner, SourceThreadID: f.caller.ID, Kind: kind, TargetThreadID: worker,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		turnID := threadRequestTurnKey(worker, turn)
+		if err := f.app.store.InsertTurn(store.Turn{TurnID: turnID, ThreadID: worker, TurnIndex: turn, StartedAt: completed - 50}); err != nil {
+			t.Fatal(err)
+		}
+		message := fmt.Sprintf("ask-%d", turn)
+		// The message stands in the turn's mode, as its first row does.
+		items := []store.Item{{ID: message, Kind: "user_text", Role: "user", Summary: "ask", Posts: rows[0]}}
+		for i, posts := range rows {
+			items = append(items, store.Item{ID: fmt.Sprintf("row-%d-%d", turn, i), Kind: "assistant_text", Role: "assistant",
+				Summary: fmt.Sprintf("answer %d", turn), Posts: posts})
+		}
+		for i, item := range items {
+			item.ThreadID, item.TurnIndex, item.ItemIndex, item.Status, item.Meta = worker, turn, i, "completed", "{}"
+			item.CreatedAt, item.UpdatedAt = completed-10, completed-10
+			if err := f.app.store.InsertItem(item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.app.store.UpdateTurnCompleted(turnID, completed, "end_turn", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := f.app.store.BindThreadReceiptTurn(token, message, turnID, true); err != nil || !ok {
+			t.Fatalf("bind %s: %v %v", token, ok, err)
+		}
+		f.app.noteReceiptRunning(worker, token, testSessionToken(f.app, worker))
+		work, _, err := f.app.settleReceiptOnTurnEnd(worker, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.app.runThreadSettlementWork(work)
+		return token
+	}
+	lastRead := func() int64 {
+		t.Helper()
+		thread, err := f.app.store.GetThread(worker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *thread.LastReadAt
+	}
+
+	spawn := request(store.ThreadRequestSpawn, 0, 200, store.PostsTurn, store.PostsPost)
+	if receipt := f.receipt(t, spawn); receipt.State != store.ThreadReceiptFinished || receipt.AnswerKind != store.ThreadAnswerFinal || string(receipt.Answer) != "answer 0" {
+		t.Fatalf("spawn settled %s %s %q; want finished with the post as its final answer", receipt.State, receipt.AnswerKind, receipt.Answer)
+	}
+	if got := lastRead(); got != marker {
+		t.Fatalf("LastReadAt = %d after the creator's final post, want it left at %d", got, marker)
+	}
+
+	if _, _, _, err := f.app.store.MarkThreadReadShown(t.Context(), worker, 200); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastRead(); got != 200 {
+		t.Fatalf("LastReadAt = %d after the person read the post, want 200", got)
+	}
+
+	send := request(store.ThreadRequestSend, 1, 300, store.PostsNone)
+	if receipt := f.receipt(t, send); receipt.State != store.ThreadReceiptFinished || string(receipt.Answer) != "answer 1" {
+		t.Fatalf("send settled %s %q; want finished with the turn's text", receipt.State, receipt.Answer)
+	}
+	if got := lastRead(); got != 300 {
+		t.Fatalf("LastReadAt = %d after an answer with no post, want 300", got)
 	}
 }
