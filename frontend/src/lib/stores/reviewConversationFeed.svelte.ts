@@ -33,11 +33,15 @@ export interface ConversationFeedEntry {
   readonly item: ConversationFeedItem;
 }
 
-/** The entry at the top of the section's viewport and how far its top
- * sits from the viewport's top (negative when scrolled partly past). */
-export interface ConversationFeedAnchor {
-  readonly id: string;
-  readonly offset: number;
+export interface ConversationViewport {
+  readonly atTop: boolean;
+  readonly cards: readonly { id: string; offset: number }[];
+}
+
+/** Share the immutable id order from capture time. Only visible cards
+ * need offsets, and a closed view retains no card bodies. */
+export interface ConversationFeedAnchor extends ConversationViewport {
+  readonly order: readonly string[];
 }
 
 export interface ConversationFeedHost {
@@ -45,8 +49,6 @@ export interface ConversationFeedHost {
   source(): readonly ConversationFeedEntry[];
   /** The PR the feed describes; a change starts a fresh view. */
   subjectKey(): string | null;
-  /** The section's reading offset is past its top. */
-  scrolled(): boolean;
   /** A thread the view hides (Hide resolved threads). */
   hidden(threadId: string): boolean;
 }
@@ -71,7 +73,7 @@ export interface ConversationFeedState {
    * the detach. Unmounted, focus is not inside. */
   attachFocusProbe(probe: () => boolean): () => void;
   readonly anchor: ConversationFeedAnchor | null;
-  setAnchor(anchor: ConversationFeedAnchor | null): void;
+  setAnchor(anchor: ConversationViewport | null): void;
   /** An explicit re-read of the PR's threads starts: what lands while it
    * runs joins without the chip. */
   beginExplicitRead(): void;
@@ -87,7 +89,7 @@ export interface ConversationFeedState {
   threadExpanded(threadId: string): boolean;
   toggleThread(threadId: string): void;
   expandThread(threadId: string): void;
-  /** Forget the view: the order, the reply folds and the chip. */
+  /** A different review also forgets the reading position. */
   reset(): void;
   dispose(): void;
 }
@@ -162,16 +164,20 @@ export function createConversationFeed(host: ConversationFeedHost): Conversation
   const unseen = $derived(explicitReads > 0 ? EMPTY_FEED : feed.filter((item) => !seen.has(item.id)));
 
   function held(): boolean {
-    return host.scrolled() || (focusProbe?.() ?? false);
+    return anchor?.atTop === false || (focusProbe?.() ?? false);
   }
 
-  function reset(): void {
+  function resetFeed(): void {
     order = [];
     seen = EMPTY_IDS;
     defaultExpanded = EMPTY_IDS;
     expandOverrides.clear();
-    anchor = null;
     pendingArrivalId = null;
+  }
+
+  function reset(): void {
+    resetFeed();
+    anchor = null;
   }
 
   function acknowledgeArrivals(): void {
@@ -234,7 +240,7 @@ export function createConversationFeed(host: ConversationFeedHost): Conversation
       if (next === open) return;
       open = next;
       if (next) sync();
-      else reset();
+      else resetFeed();
     },
     get feed() { return feed; },
     get newCount() { return unseen.length; },
@@ -253,7 +259,7 @@ export function createConversationFeed(host: ConversationFeedHost): Conversation
       };
     },
     get anchor() { return anchor; },
-    setAnchor(next: ConversationFeedAnchor | null): void { anchor = next; },
+    setAnchor(next: ConversationViewport | null): void { anchor = next && { ...next, order }; },
     beginExplicitRead(): void { explicitReads += 1; },
     endExplicitRead(answered: boolean): void {
       sync();

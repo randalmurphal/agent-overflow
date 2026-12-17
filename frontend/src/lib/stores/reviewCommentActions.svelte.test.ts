@@ -488,7 +488,7 @@ describe('a comment on the PR itself', () => {
   async function openHeld(): Promise<ReviewPaneState> {
     const state = await open();
     state.setConversationOpen(true);
-    state.setOverviewSectionScrollTop('conversation', 120);
+    state.setConversationAnchor({ atTop: false, cards: [{ id: 't:old', offset: -120 }] });
     expect(feedIds(state)).toEqual([`t:${THREAD.id}`]);
     return state;
   }

@@ -162,7 +162,6 @@
       <ReviewResizableBody
         section="conversation"
         fallbackClass="max-h-[min(38vh,22rem)]"
-        onScrollTop={(px) => review.setOverviewSectionScrollTop('conversation', px)}
       >
         <ReviewConversation {review} />
       </ReviewResizableBody>
