@@ -1,8 +1,4 @@
-// Shared rate-limit / context-meter visibility & account resolution for the
-// desktop bottom strip (ComposerTelemetry) and compact usage popover
-// (UsageChip on ActivityRail). Keeping the predicate in one module ensures
-// ActivityRail's host visibility (`railVisible`) and UsageChip/ComposerTelemetry
-// never drift.
+// Inline meters and the compact usage popover share the same account and windows.
 
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { UsageStats } from '../../stores/usageQuery.svelte';
@@ -10,7 +6,8 @@ import { threadMachine } from '../../stores/attachedBackends.svelte';
 import { getProviderAccount } from '../../stores/accountInfo.svelte';
 import { getComposerRateLimitWindows } from '../../stores/rateLimitsInfo.svelte';
 import { getSettings } from '../../stores/settings.svelte';
-import { asProviderID, type ProviderID } from '../../types/providers';
+import { getProviderDefinition } from '../../providers/catalog';
+import type { ProviderID } from '../../types/providers';
 import type { Settings } from '../../types/settings';
 import type { BackendKey } from '../../transport/backendKey';
 import { formatUsageCostOrNull } from '../../utils/usageDisplay';
@@ -42,7 +39,11 @@ export function resolveComposerMeterTarget(
   settings: Pick<Settings, 'composerShowMeter5h' | 'composerShowMeter7d' | 'composerShowMeterContext'> = getSettings(),
 ): ComposerMeterTarget {
   const backend = threadMachine(pane.threadId ?? '', pane.thread?.projectId);
-  const providerID = asProviderID(pane.thread?.provider);
+  // Until defaults arrive, the placeholder's provider is only a fallback.
+  const provider = pane.hasDraftPlaceholder && !pane.thread?.model
+    ? null
+    : getProviderDefinition(pane.thread?.provider);
+  const providerID = provider?.dependsOnProvider ?? provider?.id ?? null;
   const selectedAccount = providerID ? getProviderAccount(providerID, backend) : null;
   const sessionAccount = pane.providerSessionAccount;
   const sessionUsesSelectedAccount =
@@ -64,9 +65,8 @@ export function resolveComposerMeterTarget(
       : (sessionAccount.account.subscriptionType ?? '')
     : (selectedAccount?.subscriptionType ?? '');
 
-  const showLimitRings = pane.isLocked && !!pane.thread?.provider;
-  const rawWindows = showLimitRings
-    ? getComposerRateLimitWindows(providerID ?? undefined, accountId, backend)
+  const rawWindows = providerID
+    ? getComposerRateLimitWindows(providerID, accountId, backend)
     : [];
   const limitWindows = filterVisibleRateLimitWindows(rawWindows, settings);
   const showContext = settings.composerShowMeterContext && !!pane.contextWindow;

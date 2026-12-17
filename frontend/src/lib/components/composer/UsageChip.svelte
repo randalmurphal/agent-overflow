@@ -1,9 +1,6 @@
 <script lang="ts">
-  // The compact trigger keeps the full breakdown in its popover.
-  // Hidden until the lifetime usage bucket has data: a fresh thread with
-  // no settled turns has no cost to report. Click opens a popover with the full token/cost
-  // breakdown; the per-model split is fetched lazily on first open since
-  // the closed chip never needs it.
+  // The compact trigger shows a gauge for account limits until the thread
+  // has tokens or cost to display. Its popover loads the per-model split on demand.
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { UsageQuery } from '../../stores/bindings';
   import { createUsageStats, type UsageStats } from '../../stores/usageQuery.svelte';
