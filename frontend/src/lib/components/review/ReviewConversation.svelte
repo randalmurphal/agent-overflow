@@ -88,9 +88,11 @@
   // mount restoration. A reader can move again before the scroll event.
   let placedTop: number | null = null;
 
-  const layout = createMeasuredScrollLayout((scroller, delta) => {
+  const layout = createMeasuredScrollLayout((scroller, delta, before) => {
     shiftWithContent(scroller, delta);
-    placedTop = scroller.scrollTop;
+    // Translate only our correction. The reader's last step can reach
+    // the DOM before its event and still belongs to the next measurement.
+    if (placedTop !== null) placedTop += scroller.scrollTop - before;
   });
 
   function recordPlace(scroller: HTMLElement): void {

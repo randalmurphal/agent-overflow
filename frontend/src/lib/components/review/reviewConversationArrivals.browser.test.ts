@@ -164,6 +164,28 @@ describe('a reader scrolled into the Conversation feed', () => {
     expect(testid('review-conversation-new')).toBeNull();
   });
 
+  it('keeps the last step of a gesture when another arrival follows scrollend', async () => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    const scroll = scroller();
+    scroll.scrollTop -= 8;
+    scroll.dispatchEvent(new Event('scroll'));
+    const before = offsetOf(top);
+    const reactions = [{ name: 'thumbsup', count: 2, viewerReacted: false }];
+    push(threads.map((item) => item.id === 'n12'
+      ? { ...item, comments: [{ ...item.comments[0], reactions }] }
+      : item));
+    expect(Math.abs(offsetOf(top) - before)).toBeLessThanOrEqual(1);
+    // The DOM can already show the last step while the saved reading
+    // point still reflects the previous scroll event.
+    scroll.scrollTop -= 40;
+    scroll.dispatchEvent(new Event('scrollend'));
+    expect(Math.abs(offsetOf(top) - before - 40)).toBeLessThanOrEqual(1);
+    push([...threads, note('n14', 14)]);
+    await frames(3);
+    expect(Math.abs(offsetOf(top) - before - 40)).toBeLessThanOrEqual(1);
+  });
+
   it.each(['arrival', 'resize'])('handles %s without undoing a scroll still awaiting its event', async (change) => {
     await openConversation();
     const top = await scrollIntoFeed();

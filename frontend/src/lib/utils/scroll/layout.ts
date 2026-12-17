@@ -131,6 +131,6 @@ export function createScrollLayout(
 
 // A virtual list passes the pre-layout mark to its scroll ledger. These
 // surfaces measure displacement after any clamp, including at release.
-export function createMeasuredScrollLayout(write: (el: HTMLElement, delta: number) => void) {
-  return createScrollLayout((delta, el, before) => write(el, remainingShift(el, before, delta)));
+export function createMeasuredScrollLayout(write: (el: HTMLElement, delta: number, before: number) => void) {
+  return createScrollLayout((delta, el, before) => write(el, remainingShift(el, before, delta), before));
 }
