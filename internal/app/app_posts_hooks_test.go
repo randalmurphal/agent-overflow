@@ -32,6 +32,7 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmcp"
+	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
@@ -190,8 +191,8 @@ func readGrantFile(t *testing.T, path string) postshook.Grant {
 // A posts session's Claude runs the turn-end check, which reaches the app
 // through the hook this executable is: the open posts turn is reminded
 // once in Claude's block output, and every other check lets the turn end.
-// A Stop of the turn lets it end even with no request open on the thread,
-// and the Stop's undo takes that back. A check under a wrong secret, an
+// A Stop accepted for the turn lets it end even with no request open on
+// the thread, and the Stop's release takes that back. A check under a wrong secret, an
 // unknown grant, or an agy conversation the grant does not route is
 // refused. A thread that is not a posts session runs no check.
 func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
@@ -213,12 +214,12 @@ func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 	grantPath := grantOf(t, f.app, target.ID, command).path
 	const input = claudeStopInput
 
-	turn := f.app.triageRouter().SampleInterrupt(target.ID).Turn
-	f.app.recordTurnStop(target.ID, stoppedTurn{index: turn}, stopByUser(nil))
+	live, _ := f.app.sessionManager().get(target.ID)
+	accepted := f.app.acceptStop(target.ID, live.Token, f.app.triageRouter().SampleInterrupt(target.ID).Turn)
 	if out := runHook(t, command, input); out != "" {
 		t.Fatalf("a stopped turn was answered %q", out)
 	}
-	f.app.dropTurnStop(target.ID, turn)
+	accepted.Release()
 
 	grant := readGrantFile(t, grantPath)
 	if status, _ := postTurnEnd(t, grant.URL, grant.ID, grant.Secret+"x", input); status != http.StatusForbidden {
@@ -1045,5 +1046,440 @@ func TestAClaudeStopPausesForABackgroundSubagentOnly(t *testing.T) {
 		if out := runHook(t, command, fmt.Sprintf(stop, step.tasks)); out != step.want {
 			t.Fatalf("Stop %d was answered %q, want %q", i, out, step.want)
 		}
+	}
+}
+
+// ackInterrupts makes threadID's live Claude session send its interrupts to
+// a CLI started from binary, wired to no router, so the turns the router
+// holds open stay open for their checks. It returns the live session.
+func ackInterrupts(t *testing.T, a *App, threadID, binary string) session {
+	t.Helper()
+	live, ok := a.sessionManager().get(threadID)
+	if !ok {
+		t.Fatal("no live session")
+	}
+	acker, err := claude.NewSession(context.Background(), threadID,
+		claude.Config{Home: testHome(t, a), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: binary, WorkDir: t.TempDir()},
+		func(provider.ProviderEvent) {})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	t.Cleanup(func() { closeSessionChecked(t, acker) })
+	held := live.Claude
+	live.Claude = acker
+	a.sessionManager().put(threadID, live)
+	t.Cleanup(func() { closeSessionChecked(t, held) })
+	return live
+}
+
+// writeClaudeGatedInterruptBinary is writeClaudeInterruptRecorderBinary
+// whose ack of each interrupt waits for a line on the FIFO gate.
+func writeClaudeGatedInterruptBinary(t *testing.T, logPath, gate string) string {
+	t.Helper()
+	if out, err := exec.Command("mkfifo", gate).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v: %s", err, out)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+set -u
+while IFS= read -r line; do
+    case "$line" in
+        *'"subtype":"interrupt"'*)
+            printf '%%s\n' "$line" >> %s
+            read -r _ < %s
+            reqid=$(printf '%%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%%s","response":{}}}\n' "$reqid"
+            ;;
+    esac
+done
+`, stringsx.ShellQuote(logPath), stringsx.ShellQuote(gate))
+	return mockexec.Write(t, filepath.Join(t.TempDir(), "claude-gated-interrupt.sh"), script)
+}
+
+// interruptAnswer waits for an InterruptTurn run on its own goroutine.
+func interruptAnswer(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("InterruptTurn did not return")
+		return nil
+	}
+}
+
+// A Stop the app accepted while it waits for the thread's action lock lets
+// the session's turn end unreminded at once, a turn that opened after the
+// acceptance included. A Stop the check under the lock refuses leaves
+// nothing behind: the turn keeps its reminder.
+func TestAStopAcceptedBeforeTheLockLetsTheTurnEndUnreminded(t *testing.T) {
+	t.Parallel()
+	const input = claudeStopInput
+	for name, refused := range map[string]bool{"sent": false, "refused under the lock": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+			target, _ := f.assistantTarget(t, "Reviewer.")
+			command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+			live := ackInterrupts(t, f.app, target.ID, writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")))
+			router := f.app.triageRouter()
+			handle := func(evt provider.ProviderEvent, meta string) {
+				t.Helper()
+				evt.ThreadID, evt.SessionToken, evt.Timestamp = target.ID, live.Token, time.Now()
+				if meta != "" {
+					evt.Meta = json.RawMessage(meta)
+				}
+				if err := router.Handle(evt); err != nil {
+					t.Fatalf("handle %s: %v", evt.Kind, err)
+				}
+			}
+			// The Stop cancels this wait once it passed its first check,
+			// before it waits for the lock.
+			remoteWait, endRemote := f.app.beginRemoteWait(t.Context(), target.ID, "computer", "job")
+			defer endRemote()
+
+			var unlockOnce sync.Once
+			unlockLock := f.app.threadLocks().Lock(target.ID)
+			unlock := func() { unlockOnce.Do(unlockLock) }
+			defer unlock()
+			done := make(chan error, 1)
+			go func() { done <- f.app.InterruptTurn(target.ID, nil) }()
+			waitUntil(t, 5*time.Second, func() bool { return remoteWait.Err() != nil })
+
+			if refused {
+				handle(provider.ProviderEvent{Kind: provider.EventToolStart, ItemID: "late", ItemType: "Agent"},
+					`{"toolName":"Agent","input":{"description":"Agent late","prompt":"do the thing"}}`)
+				handle(provider.ProviderEvent{Kind: provider.EventToolStart, ItemID: "late"}, `{"task_id":"task-late","task_type":"local_agent"}`)
+				handle(provider.ProviderEvent{Kind: provider.EventToolComplete, ItemID: "late", Content: "Async agent launched successfully."}, `{"is_background":true}`)
+				unlock()
+				requireRefusal(t, interruptAnswer(t, done))
+				if out := runHook(t, command, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+					t.Fatalf("the turn a refused Stop left running was answered %q", out)
+				}
+				return
+			}
+			ended := router.SampleInterrupt(target.ID).Turn
+			handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}}, "")
+			handle(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnIndex: ended + 1}, "")
+			if out := runHook(t, command, input); out != "" {
+				t.Fatalf("a turn that opened after the Stop was accepted was answered %q", out)
+			}
+			unlock()
+			if err := interruptAnswer(t, done); err != nil {
+				t.Fatalf("InterruptTurn: %v", err)
+			}
+		})
+	}
+}
+
+// A Stop of a send the provider holds, whose turn has not opened, lets
+// that turn end unreminded when it opens while the interrupt waits for
+// its ack.
+func TestAStopOfAWaitingSendLetsItsTurnEndUnreminded(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	router := f.app.triageRouter()
+	live, _ := f.app.sessionManager().get(target.ID)
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: target.ID, SessionToken: live.Token, Timestamp: time.Now(),
+		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}}); err != nil {
+		t.Fatal(err)
+	}
+	// The mock answers only the first message: this send reaches
+	// the provider and its turn does not open.
+	if _, err := f.app.SendMessageWithOptions(context.Background(), target.ID, "again", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	sample := router.SampleInterrupt(target.ID)
+	if sample.Turn >= 0 || sample.CutTurn() < 0 {
+		t.Fatalf("sample %+v, want a waiting send", sample)
+	}
+	interrupts, gate := filepath.Join(t.TempDir(), "interrupts.log"), filepath.Join(t.TempDir(), "gate")
+	ackInterrupts(t, f.app, target.ID, writeClaudeGatedInterruptBinary(t, interrupts, gate))
+
+	done := make(chan error, 1)
+	go func() { done <- f.app.InterruptTurn(target.ID, nil) }()
+	waitForFileText(t, interrupts, func(text string) bool { return text != "" })
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: target.ID, SessionToken: live.Token,
+		TurnIndex: sample.CutTurn(), Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if out := runHook(t, command, claudeStopInput); out != "" {
+		t.Fatalf("the stopped send's turn was answered %q", out)
+	}
+	if err := os.WriteFile(gate, []byte("ack\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := interruptAnswer(t, done); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+}
+
+// Once a Stop knows the turn it cuts, it covers that turn alone: a turn
+// that opens after the cut turn ended, while the interrupt waits for its
+// ack, is reminded.
+func TestAStopCoversOnlyTheTurnItCuts(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	router := f.app.triageRouter()
+	live, _ := f.app.sessionManager().get(target.ID)
+	cut := router.SampleInterrupt(target.ID).Turn
+	interrupts, gate := filepath.Join(t.TempDir(), "interrupts.log"), filepath.Join(t.TempDir(), "gate")
+	ackInterrupts(t, f.app, target.ID, writeClaudeGatedInterruptBinary(t, interrupts, gate))
+
+	done := make(chan error, 1)
+	go func() { done <- f.app.InterruptTurn(target.ID, nil) }()
+	waitForFileText(t, interrupts, func(text string) bool { return text != "" })
+	for _, evt := range []provider.ProviderEvent{
+		{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}},
+		{Kind: provider.EventTurnStart, TurnIndex: cut + 1},
+	} {
+		evt.ThreadID, evt.SessionToken, evt.Timestamp = target.ID, live.Token, time.Now()
+		if err := router.Handle(evt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := runHook(t, command, claudeStopInput); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+		t.Fatalf("a turn after the one the Stop cut was answered %q", out)
+	}
+	if err := os.WriteFile(gate, []byte("ack\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := interruptAnswer(t, done); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+}
+
+// A stop that ends a posts session is accepted where it starts, before it
+// settles the requests on the thread and takes the thread's action lock:
+// a check that arrives in between lets the turn end unreminded. Both such
+// stops: a Stop of the thread's row in its spawner's Agents tray, and
+// turning assistants off. A stop that found the session still starting
+// accepts it once the start is done, before it settles the requests.
+func TestASessionEndingStopLetsTheTurnEndUnreminded(t *testing.T) {
+	t.Parallel()
+	const input = claudeStopInput
+	type stopCase struct{ assistantsOff, starting bool }
+	for name, tc := range map[string]stopCase{
+		"a Stop from the Agents tray":                        {},
+		"assistants turned off":                              {assistantsOff: true},
+		"a Stop from the Agents tray during a session start": {starting: true},
+		"assistants turned off during a session start":       {assistantsOff: true, starting: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+			target, _ := f.assistantTarget(t, "Reviewer.")
+			command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+			live := ackInterrupts(t, f.app, target.ID, writeClaudeInterruptRecorderBinary(t, filepath.Join(t.TempDir(), "interrupts.log")))
+			token := seedSpawn(t, f, target.ID, false)
+			answers := make(chan string, 1)
+			check := func(threadID string) {
+				if threadID != target.ID {
+					return
+				}
+				out, err := hookOutput(command, input)
+				if err != nil {
+					t.Error(err)
+				}
+				answers <- out
+			}
+			stop := func() error {
+				if tc.assistantsOff {
+					// The pause settles the open request before it ends the
+					// session.
+					f.app.cancelReadForTest = func(string) { check(target.ID) }
+					if failures := f.app.pauseAssistantThread(target.ID); len(failures) != 0 {
+						return fmt.Errorf("pause: %v", failures)
+					}
+					return nil
+				}
+				f.app.restSettledForTest = check
+				stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, token)
+				if err != nil || stop.Outcome != threadAgentStopped || len(stop.Failures) != 0 {
+					return fmt.Errorf("StopThreadAgentRow = %+v, %v", stop, err)
+				}
+				return nil
+			}
+			if !tc.starting {
+				if err := stop(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// The session is still starting when the stop begins: the
+				// start holds the thread's action lock and has not
+				// registered the session yet. It registers it once the
+				// stop closed the thread's admission.
+				f.app.sessionManager().take(target.ID)
+				unlock := f.app.threadLocks().Lock(target.ID)
+				done := make(chan error, 1)
+				go func() { done <- stop() }()
+				waitUntil(t, 5*time.Second, func() bool {
+					f.app.resting.mu.Lock()
+					defer f.app.resting.mu.Unlock()
+					return f.app.resting.closed[target.ID] > 0
+				})
+				f.app.sessionManager().put(target.ID, live)
+				unlock()
+				if err := interruptAnswer(t, done); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case out := <-answers:
+				if out != "" {
+					t.Fatalf("a check before the session ended was answered %q", out)
+				}
+			default:
+				t.Fatal("no check ran before the session ended")
+			}
+		})
+	}
+}
+
+// A Stop that entered while the thread had no session yet interrupts the
+// session a start in progress made, and covers that session's turn while
+// the interrupt waits for its ack.
+func TestAStopOfASessionStillStartingCoversItsTurnThroughTheAck(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	interrupts, gate := filepath.Join(t.TempDir(), "interrupts.log"), filepath.Join(t.TempDir(), "gate")
+	live := ackInterrupts(t, f.app, target.ID, writeClaudeGatedInterruptBinary(t, interrupts, gate))
+	// The start holds the thread's action lock and has not registered the
+	// session yet.
+	f.app.sessionManager().take(target.ID)
+	unlock := f.app.threadLocks().Lock(target.ID)
+	// The Stop cancels this wait once it found no session, before it
+	// waits for the lock.
+	remoteWait, endRemote := f.app.beginRemoteWait(t.Context(), target.ID, "computer", "job")
+	defer endRemote()
+	done := make(chan error, 1)
+	go func() { done <- f.app.InterruptTurn(target.ID, nil) }()
+	waitUntil(t, 5*time.Second, func() bool { return remoteWait.Err() != nil })
+	f.app.sessionManager().put(target.ID, live)
+	unlock()
+
+	waitForFileText(t, interrupts, func(text string) bool { return text != "" })
+	if out := runHook(t, command, claudeStopInput); out != "" {
+		t.Fatalf("the turn the Stop was cutting was answered %q", out)
+	}
+	if err := os.WriteFile(gate, []byte("ack\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := interruptAnswer(t, done); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+}
+
+// writeClaudeInterruptAckingBinary acks the first acks interrupts and
+// answers every later one with an error.
+func writeClaudeInterruptAckingBinary(t *testing.T, acks int) string {
+	t.Helper()
+	script := fmt.Sprintf(`#!/bin/sh
+set -u
+n=0
+while IFS= read -r line; do
+    case "$line" in
+        *'"subtype":"interrupt"'*)
+            n=$((n + 1))
+            reqid=$(printf '%%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            if [ "$n" -le %d ]; then
+                printf '{"type":"control_response","response":{"subtype":"success","request_id":"%%s","response":{}}}\n' "$reqid"
+            else
+                printf '{"type":"control_response","response":{"subtype":"error","request_id":"%%s","error":"refused"}}\n' "$reqid"
+            fi
+            ;;
+    esac
+done
+`, acks)
+	return mockexec.Write(t, filepath.Join(t.TempDir(), "claude-interrupt-acking.sh"), script)
+}
+
+// A retry of a delivered Stop whose interrupt fails leaves the delivered
+// Stop standing on the turn it cut, which still runs: the turn ends
+// without a reminder or the unposted flag, and a request the turn answers
+// still reads the person's Stop, not the retry's cause. A failed Stop
+// alone leaves the turn its reminder and its flag.
+func TestAFailedStopRetryKeepsTheDeliveredStop(t *testing.T) {
+	t.Parallel()
+	for name, delivered := range map[string]bool{"delivered, then a failed retry": true, "a failed stop alone": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+			target, _ := f.assistantTarget(t, "Reviewer.")
+			command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+			acks := 0
+			if delivered {
+				acks = 1
+			}
+			live := ackInterrupts(t, f.app, target.ID, writeClaudeInterruptAckingBinary(t, acks))
+			router := f.app.triageRouter()
+			turn := router.SampleInterrupt(target.ID).Turn
+			bindRunningReceipt(t, f.app, target.ID, "tok-stop", turn)
+
+			if delivered {
+				if sent, err := f.app.interruptTurnAtIndex(t.Context(), target.ID, turn, stopByUser(nil)); err != nil || !sent {
+					t.Fatalf("the first Stop = %v, %v, want delivered", sent, err)
+				}
+			}
+			if sent, err := f.app.interruptTurnAtIndex(t.Context(), target.ID, turn, stopByThread("Lead", "lead-id", "")); err == nil || sent {
+				t.Fatalf("the failing Stop = %v, %v, want an error", sent, err)
+			}
+			wantCause, wantHook := turnStoppedUnknown, `{"decision":"block","reason":"`+postsReminder+`"}`
+			if delivered {
+				wantCause, wantHook = threadtools.Cause{Code: threadtools.CauseUserStop}, ""
+			}
+			if got := f.app.turnStopCause(target.ID, turn); got.Code != wantCause.Code {
+				t.Fatalf("the turn's stop cause = %+v, want %+v", got, wantCause)
+			}
+			if out := runHook(t, command, claudeStopInput); out != wantHook {
+				t.Fatalf("the turn's check was answered %q, want %q", out, wantHook)
+			}
+			if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: target.ID, SessionToken: live.Token, Timestamp: time.Now(),
+				TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn", OrdinaryModelEnd: true}}); err != nil {
+				t.Fatal(err)
+			}
+			thread, err := f.app.store.GetThread(target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flagged := thread.Attention != nil && thread.Attention.Reason == triage.UnpostedTurnReason; flagged == delivered {
+				t.Fatalf("the turn's end flagged = %v, attention %+v", flagged, thread.Attention)
+			}
+		})
+	}
+}
+
+// A Stop interrupts the session its first check accepted the Stop for: a
+// session that replaced it before the Stop took the thread's action lock
+// is not interrupted.
+func TestAStopDoesNotInterruptASessionThatReplacedTheOneItChecked(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	startHeldTurn(t, f.app, target, argv)
+	interrupts := filepath.Join(t.TempDir(), "interrupts.log")
+	binary := writeClaudeInterruptRecorderBinary(t, interrupts)
+	f.app.stopAcceptedForTest = func(threadID string) {
+		live := ackInterrupts(t, f.app, threadID, binary)
+		live.Token = "replacement"
+		f.app.sessionManager().put(threadID, live)
+	}
+	if err := f.app.InterruptTurn(target.ID, nil); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+	if data, err := os.ReadFile(interrupts); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the replacement session was interrupted: %q, %v", data, err)
 	}
 }

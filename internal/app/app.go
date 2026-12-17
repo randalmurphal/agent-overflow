@@ -889,6 +889,10 @@ type App struct {
 	// the thread has settled and before its session ends (restThreadHere),
 	// so a test can stop the thread's turn at that moment.
 	restSettledForTest func(threadID string)
+	// stopAcceptedForTest, when set, runs in an interrupt once its first
+	// check accepted the stop and before it waits for the thread's action
+	// lock (interruptTurnAtIndex), so a test can replace the session then.
+	stopAcceptedForTest func(threadID string)
 	// restPausedReadForTest, when set, runs in a rest pass once it has read
 	// a held request's thread under a paused assistant (settleRestedReceipts),
 	// so a test can turn assistants off and on again at that moment.

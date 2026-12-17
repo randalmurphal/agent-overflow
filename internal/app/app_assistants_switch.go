@@ -258,8 +258,13 @@ func (a *App) pauseAssistants() {
 // closed while it runs, so the work already being admitted is recorded
 // before it is stopped and anything admitted later sees the pause.
 func (a *App) pauseAssistantThread(threadID string) []string {
+	// No turn of the session the pause ends is reminded at its end from
+	// here to its teardown.
+	sessionStop := a.acceptSessionStop(threadID)
+	defer func() { sessionStop.Release() }()
 	reopen := a.resting.close(threadID)
 	defer reopen()
+	sessionStop = a.acceptStartedSessionStop(threadID, sessionStop)
 	result := &ThreadAgentStop{}
 	if err := a.pauseAgentWakeRuns(threadID); err != nil {
 		result.Failures = append(result.Failures, "stop its loops and watches: "+err.Error())

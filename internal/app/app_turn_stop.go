@@ -163,38 +163,120 @@ type recordedTurnStop struct {
 // (forgetReceiptRunning), so the records are bounded by the stopped turns
 // whose end a request may still read.
 //
-// Every stop, with requests open or not, also tells a posts turn that it
-// was stopped, so its turn-end check lets it end (Router.DecideTurnEnd).
-func (a *App) recordTurnStop(threadID string, turn stoppedTurn, stop turnStop) {
+// It returns this attempt's record, which dropTurnStop takes back when the
+// interrupt is not delivered.
+func (a *App) recordTurnStop(threadID string, turn stoppedTurn, stop turnStop) turnStopAttempt {
 	if turn.index < 0 {
-		return
-	}
-	if router := a.triageRouter(); router != nil {
-		router.SetPostsTurnStopped(threadID, turn.index, true)
+		return turnStopAttempt{}
 	}
 	a.threadRequests.mu.Lock()
 	defer a.threadRequests.mu.Unlock()
 	if len(a.threadRequests.running[threadID]) == 0 {
-		return
+		return turnStopAttempt{}
 	}
 	if a.threadRequests.stops == nil {
 		a.threadRequests.stops = make(map[string][]recordedTurnStop)
 	}
 	a.threadRequests.stopSeq++
-	recorded := recordedTurnStop{seq: a.threadRequests.stopSeq, turn: turn, cause: stop.cause}
+	attempt := turnStopAttempt{threadID: threadID, seq: a.threadRequests.stopSeq}
+	recorded := recordedTurnStop{seq: attempt.seq, turn: turn, cause: stop.cause}
 	stops := slices.DeleteFunc(a.threadRequests.stops[threadID], func(kept recordedTurnStop) bool {
-		return kept.turn.index == turn.index
+		if kept.turn.index != turn.index {
+			return false
+		}
+		replaced := kept
+		attempt.replaced = &replaced
+		return true
 	})
 	a.threadRequests.stops[threadID] = append(stops, recorded)
+	return attempt
+}
+
+// turnStopAttempt is one stop's record of its turn (recordTurnStop): the
+// record's seq, and the earlier stop of the same turn it replaced, if any.
+// The zero value records nothing.
+type turnStopAttempt struct {
+	threadID string
+	seq      uint64
+	replaced *recordedTurnStop
+}
+
+// commitTurnStop records that a stop's interrupt of turnIndex was
+// delivered: a posts turn it names ends without a reminder or a flag
+// (Router.DecideTurnEnd). The stop's AcceptedStop covers the turn until
+// this runs.
+func (a *App) commitTurnStop(threadID string, turnIndex int) {
+	if router := a.triageRouter(); router != nil && turnIndex >= 0 {
+		router.MarkPostsTurnStopped(threadID, turnIndex)
+	}
+}
+
+// acceptStop records that a stop of session's session of threadID, which
+// cuts turnIndex or, with anyOpenTurn, whatever the session runs, was
+// accepted: until its interrupt is sent or given up (AcceptedStop.Release),
+// the posts turn it stops ends without a reminder, including one that
+// opens in the meantime. Nil without a router.
+func (a *App) acceptStop(threadID, session string, turnIndex int) *triage.AcceptedStop {
+	router := a.triageRouter()
+	if router == nil {
+		return nil
+	}
+	return router.AcceptStop(threadID, session, turnIndex)
+}
+
+// acceptSessionStop records that a stop which ends threadID's live session
+// was accepted: until the caller releases it, after the session's
+// teardown, no turn of that session is reminded at its end, including one
+// that opens in the meantime. Nil when the thread has no session.
+func (a *App) acceptSessionStop(threadID string) *triage.AcceptedStop {
+	sess, ok := a.sessionManager().get(threadID)
+	if !ok {
+		return nil
+	}
+	return a.acceptStop(threadID, sess.Token, anyOpenTurn)
+}
+
+// acceptStartedSessionStop is acceptSessionStop for a session-ending stop
+// whose first acceptance, held, found no live session. A session start
+// already in progress then was missed: it waits out that start under the
+// thread action lock, which every session start holds, and accepts the
+// session the start made before it releases the lock. It returns held
+// when held is not nil. The caller holds no thread lock and releases the
+// result after the session's teardown.
+func (a *App) acceptStartedSessionStop(threadID string, held *triage.AcceptedStop) *triage.AcceptedStop {
+	if held != nil {
+		return held
+	}
+	unlock := a.threadLocks().Lock(threadID)
+	defer unlock()
+	return a.acceptSessionStop(threadID)
 }
 
 // dropTurnStop withdraws a stop whose interrupt was not delivered: the turn
-// runs on, and a later end of it was not this stop's doing.
-func (a *App) dropTurnStop(threadID string, turnIndex int) {
-	if router := a.triageRouter(); router != nil {
-		router.SetPostsTurnStopped(threadID, turnIndex, false)
+// runs on, and a later end of it was not this stop's doing. It takes back
+// only this attempt's record, which gives the turn back the earlier stop's
+// record it replaced. A record a settlement already retired stays retired.
+func (a *App) dropTurnStop(attempt turnStopAttempt) {
+	if attempt.seq == 0 {
+		return
 	}
-	a.forgetTurnStops(threadID, func(recorded recordedTurnStop) bool { return recorded.turn.index == turnIndex })
+	a.threadRequests.mu.Lock()
+	defer a.threadRequests.mu.Unlock()
+	stops := a.threadRequests.stops[attempt.threadID]
+	i := slices.IndexFunc(stops, func(kept recordedTurnStop) bool { return kept.seq == attempt.seq })
+	switch {
+	case i < 0:
+		return
+	case attempt.replaced != nil:
+		stops[i] = *attempt.replaced
+		return
+	}
+	stops = slices.Delete(stops, i, i+1)
+	if len(stops) == 0 {
+		delete(a.threadRequests.stops, attempt.threadID)
+		return
+	}
+	a.threadRequests.stops[attempt.threadID] = stops
 }
 
 // forgetTurnStops drops the thread's stops gone reports true for.

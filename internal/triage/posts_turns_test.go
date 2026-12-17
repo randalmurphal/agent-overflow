@@ -246,7 +246,7 @@ func TestALiveCutForgetsThePostsTurnsItDeleted(t *testing.T) {
 	}
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 	startTurnOf(t, r, "t1", "posts", 2)
-	r.SetPostsTurnStopped("t1", 2, true)
+	r.MarkPostsTurnStopped("t1", 2)
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "interrupted", Aborted: true})
 
 	r.ForgetCutHistory("t1", 2)
@@ -306,13 +306,9 @@ func TestDecideTurnEndRemindsAPostsTurnOnce(t *testing.T) {
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 
 	startTurnOf(t, r, "t1", "posts", 4)
-	r.SetPostsTurnStopped("t1", 4, true)
+	r.MarkPostsTurnStopped("t1", 4)
 	if r.DecideTurnEnd("t1", "posts", nil, NoPause) {
 		t.Fatal("reminded a stopped turn")
-	}
-	r.SetPostsTurnStopped("t1", 4, false)
-	if !r.DecideTurnEnd("t1", "posts", nil, NoPause) {
-		t.Fatal("a turn whose stop was withdrawn was not reminded")
 	}
 
 	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
@@ -623,4 +619,60 @@ func TestASetupFailureIsTheSessionsOneWarning(t *testing.T) {
 	if len(warnings) != 1 || warnings[0].Summary != want {
 		t.Fatalf("warnings = %+v, want the setup failure's alone", warnings)
 	}
+}
+
+// A Stop the app accepted lets the session's turn end unreminded from its
+// acceptance: any turn, one that opens after it included, until it knows
+// the turn it cuts, then that turn alone. Released, refused or failed, it
+// leaves nothing: the turn is reminded. A retired session's Stop holds
+// nothing, and a replacement session's turn is not covered by its
+// predecessor's Stop.
+func TestAnAcceptedStopLetsTheTurnItStopsEnd(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	r.MarkThreadActive("t1", "plain")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	if r.AcceptStop("t1", "plain", -1) != nil {
+		t.Fatal("a retired session's stop was held")
+	}
+
+	stop := r.AcceptStop("t1", "posts", -1)
+	startTurnOf(t, r, "t1", "posts", 1)
+	if r.DecideTurnEnd("t1", "posts", nil, NoPause) {
+		t.Fatal("a turn that opened after the Stop was accepted was reminded")
+	}
+	stop.Narrow(2)
+	startTurnOf(t, r, "t1", "posts", 2)
+	if r.DecideTurnEnd("t1", "posts", nil, NoPause) {
+		t.Fatal("the turn the Stop cuts was reminded")
+	}
+	startTurnOf(t, r, "t1", "posts", 3)
+	if !r.DecideTurnEnd("t1", "posts", nil, NoPause) {
+		t.Fatal("a turn the Stop does not cut was not reminded")
+	}
+
+	startTurnOf(t, r, "t1", "posts", 4)
+	stop.Release()
+	stop.Release()
+	if !r.DecideTurnEnd("t1", "posts", nil, NoPause) {
+		t.Fatal("a released Stop kept the turn from its reminder")
+	}
+
+	startTurnOf(t, r, "t1", "posts", 5)
+	r.AcceptStop("t1", "posts", 5).Narrow(-1)
+	if !r.DecideTurnEnd("t1", "posts", nil, NoPause) {
+		t.Fatal("a Stop that cut no turn kept the turn from its reminder")
+	}
+
+	stale := r.AcceptStop("t1", "posts", -1)
+	r.MarkThreadActive("t1", "next")
+	r.AdmitPostsSession("t1", "next")
+	startTurnOf(t, r, "t1", "next", 6)
+	stale.Narrow(6)
+	if !r.DecideTurnEnd("t1", "next", nil, NoPause) {
+		t.Fatal("the replacement session's turn was covered by its predecessor's Stop")
+	}
+	stale.Release()
 }

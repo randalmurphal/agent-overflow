@@ -1280,6 +1280,10 @@ const anyOpenTurn = -1
 // check runs before the parked-call cancels below and again under the thread
 // action lock, where an agent launched after the first check is still seen
 // before the interrupt.
+//
+// A stop that passes the first check is accepted: from then until its
+// interrupt is sent or given up, the posts turn it stops ends without a
+// reminder (acceptStop).
 func (a *App) interruptTurnAtIndex(ctx context.Context, threadID string, expectTurnIndex int, stop turnStop) (bool, error) {
 	if !stop.valid() {
 		return false, fmt.Errorf("interrupt turn %s: no stop cause", threadID)
@@ -1288,9 +1292,19 @@ func (a *App) interruptTurnAtIndex(ctx context.Context, threadID string, expectT
 	if a.shuttingDown.Load() {
 		return false, ErrShuttingDown
 	}
+	// The session the stop checked and accepted is the one it interrupts:
+	// its target is fixed here, before anything below waits, so a
+	// replacement that runs meanwhile is not interrupted in its place.
+	var observed interruptTarget
 	if current, ok := a.sessionManager().get(threadID); ok {
 		if err := a.refuseBackgroundKill(threadID, current, consent); err != nil {
 			return false, err
+		}
+		observed = interruptTargetOf(current)
+		observed.accepted = a.acceptStop(threadID, current.Token, expectTurnIndex)
+		defer observed.accepted.Release()
+		if hook := a.stopAcceptedForTest; hook != nil {
+			hook(threadID)
 		}
 	}
 	// A tool call parked on a remote command returns at once as backgrounded;
@@ -1303,12 +1317,11 @@ func (a *App) interruptTurnAtIndex(ctx context.Context, threadID string, expectT
 	if expectTurnIndex == anyOpenTurn {
 		a.cancelParkedTurnCalls(threadID)
 	}
-	// Capture before waiting on the app-level thread lock. A Codex revert holds
-	// that lock across its provider and SQLite halves; an interrupt that entered
-	// before or during the cut must not wake afterward and hit the reloaded
-	// thread. The provider fence also covers direct Session callers that do not
-	// know about this lock.
-	observed := a.observeInterruptTarget(threadID)
+	// The target is captured before waiting on the app-level thread lock. A
+	// Codex revert holds that lock across its provider and SQLite halves; an
+	// interrupt that entered before or during the cut must not wake afterward
+	// and hit the reloaded thread. The provider fence also covers direct
+	// Session callers that do not know about this lock.
 	// The whole interrupt — session capture, pre-ack Mark, ack wait,
 	// and the post-ack bookkeeping/promote/eager block — runs under the
 	// thread action lock: the same lock the session-start funnel holds
@@ -1344,6 +1357,12 @@ type interruptTarget struct {
 	token string
 	codex *codex.Session
 	fence codex.InterruptFence
+	// accepted is the stop's acceptance of the target (acceptStop), which
+	// the interrupt narrows to the turn it cuts; nil when the target was
+	// not seen before the lock, and the interrupt accepts the session it
+	// finds under the lock. A stop that ends the session holds its own acceptance for every
+	// turn of the session until its teardown (acceptSessionStop).
+	accepted *triage.AcceptedStop
 }
 
 func (a *App) observeInterruptTarget(threadID string) interruptTarget {
@@ -1351,6 +1370,11 @@ func (a *App) observeInterruptTarget(threadID string) interruptTarget {
 	if !ok {
 		return interruptTarget{}
 	}
+	return interruptTargetOf(current)
+}
+
+// interruptTargetOf is current as an interrupt's target.
+func interruptTargetOf(current session) interruptTarget {
 	observed := interruptTarget{seen: true, token: current.Token}
 	if current.Codex != nil {
 		observed.codex = current.Codex
@@ -1377,6 +1401,13 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 		// session may already be processing a later send, so the stale intent
 		// must not be retargeted onto it.
 		return false, nil
+	}
+	if observed.accepted == nil {
+		// The thread had no session when the stop entered, or the caller
+		// observed it under this lock: the session found here is the
+		// target, and the stop covers its turn through the ack.
+		observed.accepted = a.acceptStop(threadID, sess.Token, expectTurnIndex)
+		defer observed.accepted.Release()
 	}
 	fencedCodex, interruptFence := observed.codex, observed.fence
 
@@ -1418,7 +1449,8 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 		stampToken = a.triageRouter().MarkFlushSendsInterrupted(threadID, interruptedTurn)
 	}
 	discardsMessage := a.claudeTUIStopDiscardsMessage(threadID, sess, interruptedTurn, pendingTUISendTurn)
-	a.recordTurnStop(threadID, a.stoppedTurnOf(threadID, sess.Token, cutTurn, interruptedTurn), stop)
+	observed.accepted.Narrow(cutTurn)
+	attempt := a.recordTurnStop(threadID, a.stoppedTurnOf(threadID, sess.Token, cutTurn, interruptedTurn), stop)
 	if expectTurnIndex != anyOpenTurn {
 		a.cancelParkedTurnCalls(threadID)
 	}
@@ -1432,14 +1464,14 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	}
 	endOp()
 	if interruptErr != nil {
-		a.dropTurnStop(threadID, cutTurn)
+		a.dropTurnStop(attempt)
 		if a.triageRouter() != nil {
 			a.triageRouter().RestoreFlushSendsInterrupted(threadID, stampToken)
 		}
 		return false, interruptErr
 	}
 	if !interruptSent {
-		a.dropTurnStop(threadID, cutTurn)
+		a.dropTurnStop(attempt)
 		// The intent entered before a same-session revert and therefore names
 		// the history that operation already discarded. Do not synthesize a
 		// second user interrupt in triage for the reloaded thread.
@@ -1447,6 +1479,11 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 			a.triageRouter().RestoreFlushSendsInterrupted(threadID, stampToken)
 		}
 		return false, nil
+	}
+	// Delivered: the open turn keeps the stop past its acceptance, and a
+	// waiting send's turn through the stop MarkInterrupt holds for it.
+	if interruptedTurn >= 0 && cutTurn == interruptedTurn {
+		a.commitTurnStop(threadID, cutTurn)
 	}
 	if a.triageRouter() != nil {
 		// The pre-ack sample, not a fresh resolution: a queued echo

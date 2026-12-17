@@ -222,6 +222,10 @@ func (a *App) restThreadHere(ctx context.Context, threadID string, by restStop, 
 			"it works in workflow run %s, which it did not start; pause that run from the workflows view", run))
 		return
 	}
+	// The Stop is accepted: no turn of the session it ends is reminded at
+	// its end from here to its teardown.
+	sessionStop := a.acceptSessionStop(threadID)
+	defer func() { sessionStop.Release() }()
 	// From here to the end of the rest the thread takes no app-written
 	// message and starts nothing, and what it had started is recorded where
 	// the steps below read it.
@@ -229,6 +233,7 @@ func (a *App) restThreadHere(ctx context.Context, threadID string, by restStop, 
 	defer release()
 	reopen := a.resting.close(threadID)
 	defer reopen()
+	sessionStop = a.acceptStartedSessionStop(threadID, sessionStop)
 	work, gone, err := a.captureThreadRest(threadID, by.cause)
 	if gone {
 		return

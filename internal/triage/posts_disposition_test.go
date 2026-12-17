@@ -28,8 +28,9 @@ func attentionOf(t *testing.T, st *store.Store) *store.ThreadAttention {
 
 // A posts turn its main agent ended ordinarily with neither a post nor a
 // quiet end raises the thread's flag, and the round's completion says so.
-// A turn that posted or ended quiet, one the person stopped, one whose main
-// agent's last check paused it to wait on background agents, one that was
+// A turn that posted or ended quiet, one the person stopped or a Stop not
+// yet sent covers, one whose main agent's last check paused it to wait on
+// background agents, one that was
 // cut or ended otherwise, and a plain session's turn raise nothing; a flag
 // already pending stands. A child's check does not end the pause; the main
 // agent's next check does.
@@ -49,7 +50,7 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 		"ended quiet": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
 			r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_main"})
 		}},
-		"stopped": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) { r.SetPostsTurnStopped("t1", 0, true) }},
+		"stopped": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) { r.MarkPostsTurnStopped("t1", 0) }},
 		"paused for background agents": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) {
 			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
 		}},
@@ -77,6 +78,11 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
 			r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_main"})
 			r.DecideTurnEnd("t1", "s", nil, NoPause)
+		}},
+		"a stop accepted, not yet sent": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
+			if r.AcceptStop("t1", "s", -1) == nil {
+				t.Fatal("the posts session's stop was not accepted")
+			}
 		}},
 		"cut":                 {posts: true, end: &provider.WireTurnCompleteMeta{StopReason: "interrupted", OrdinaryModelEnd: true}},
 		"not an ordinary end": {posts: true, end: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}},
