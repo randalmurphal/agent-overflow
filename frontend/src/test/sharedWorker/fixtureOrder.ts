@@ -22,6 +22,7 @@ export const RUN_FIXTURES = [
   'rejectsImport.fixture.ts',
   'leavesSvelteRoot.fixture.ts',
   'afterLeavesSvelteRoot.fixture.ts',
+  'unansweredCalls.fixture.ts',
   'releasesWorker.fixture.ts',
 ] as const;
 

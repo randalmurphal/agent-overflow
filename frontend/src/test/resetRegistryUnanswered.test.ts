@@ -1,12 +1,12 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { expect, it } from 'vitest';
 import { resetRegistry } from './resetRegistry';
 import { GitCommit, GitPush, setBindingMock } from './mocks/bindings-app';
 import { Call } from './mocks/wailsio-runtime';
 import { methodId } from '../lib/transport/methodId';
 
 // Whom the registry charges a binding call with no mock to. Each test here
-// takes the calls it records, so the checks pass; resetRegistryEnforcement
-// shows the checks failing a run.
+// takes the calls it records, so the checks pass. sharedWorkerRunner.test.ts
+// exercises failures during a test, between tests and after the file.
 const FILE = 'src/test/resetRegistryUnanswered.test.ts';
 
 function swallow(call: () => unknown): void {
@@ -28,24 +28,6 @@ it('charges an unmocked call to the test that made it, though the caller caught 
     `ArchiveThread, ${during}`,
   ]);
   expect(resetRegistry.takeUnansweredBindings()).toEqual([]);
-});
-
-// Only a later test can see what the registry charged once a test ended,
-// so these two keep their order under a shuffled run.
-describe('late calls', { shuffle: false }, () => {
-  let afterEnd: string[] = [];
-
-  it('charges a call made after a test ended to that test', () => {
-    // Runs after the registry's after-test steps and checks.
-    onTestFinished(() => {
-      swallow(() => GitPush('/w'));
-      afterEnd = resetRegistry.takeUnansweredBindings();
-    });
-  });
-
-  it('names the ended test for the call made after it', () => {
-    expect(afterEnd).toEqual([`GitPush, after "late calls > charges a call made after a test ended to that test" (${FILE}) ended`]);
-  });
 });
 
 it('records nothing for a binding a test makes absent with a rejecting mock', async () => {
