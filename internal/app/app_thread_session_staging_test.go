@@ -1165,8 +1165,9 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			if _, err := f.app.store.UpdateSessionRef(f.caller.ID, uuid.NewString()); err != nil {
 				t.Fatal(err)
 			}
+			token := ""
 			if tc.waiting {
-				f.queueWaiting(t)
+				token = f.queueWaiting(t)
 			}
 			attStore, err := attachment.NewStore(attachment.Config{RootDir: filepath.Join(t.TempDir(), "attachments")}, f.app.store)
 			if err != nil {
@@ -1187,6 +1188,7 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			if landed := f.hasUserRow(t, "the opener"); landed == tc.waiting {
 				t.Fatalf("the opener's row landed = %v; want %v", landed, !tc.waiting)
 			}
+			requestSent := len(sentContaining(t, f.claudeLog, "Fix the nil check."))
 			release()
 			successor := awaitCurrentThread(t, f.app, f.caller.ID)
 			waitUntil(t, 20*time.Second, func() bool { return strings.Count(draftContent(t, f.app, successor), "the opener") == 1 })
@@ -1214,11 +1216,7 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			}
 			// The other thread's request waits on the successor's queue, where
 			// the handoff takes it.
-			waitUntil(t, 20*time.Second, func() bool {
-				return slices.ContainsFunc(durableQueueRows(t, f.app, successor), func(row store.FlushQueueItem) bool {
-					return strings.Contains(row.Message, "Fix the nil check.")
-				})
-			})
+			awaitQueuedOrSent(t, f.app, successor, threadRequestSendID(token), f.claudeLog, "Fix the nil check.", requestSent)
 			for _, row := range durableQueueRows(t, f.app, f.caller.ID) {
 				if row.Message == "my earlier words" {
 					t.Fatalf("the past thread's queue still holds the person's message %+v", row)
