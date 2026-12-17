@@ -31,7 +31,6 @@
     type RowEstimate,
     type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
-  import { resolveScrollDestination } from '../../utils/scroll/layout';
   import type { ScrollDestination, ScrollWriteKind } from '../../utils/scroll/types';
 
   interface Props {
@@ -155,8 +154,9 @@
       watchReaderInput: list.watchReaderInput,
       applyScrollTarget(to: ScrollDestination) {
         if (!scrollEl) return;
-        if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
-        else return list.applyScrollTarget(to);
+        if (!applyScrollTargetProp) return list.applyScrollTarget(to);
+        list.restoreRange();
+        applyScrollTargetProp(typeof to === 'number' ? to : to());
         publishWrite?.(scrollEl.scrollTop, 'place');
       },
       connect(connection) {

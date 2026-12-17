@@ -1,4 +1,3 @@
-import { resolveScrollDestination } from './layout';
 import { watchReaderScrollInput } from './readerInput';
 import { shiftWithContent } from './ledger';
 import type { ScrollDestination } from './types';
@@ -22,7 +21,16 @@ export function createListBinding<List extends VirtualizerConnection>(onDisconne
     stop = observer?.(current);
   }
 
+  function restoreRange() {
+    current?.restoreRange();
+  }
+
   return {
+    restoreRange,
+    resolve(to: ScrollDestination) {
+      restoreRange();
+      return typeof to === 'number' ? to : to();
+    },
     get current() { return current; },
     connect(list: List) {
       replace(list);
@@ -48,6 +56,7 @@ type Scroller = () => HTMLElement | undefined;
 type Options = Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'>;
 export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
   observeList(observe: ObserveList): Release;
+  restoreRange(): void;
 }
 type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
 
@@ -61,10 +70,11 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
     kind: 'standalone',
     connect: list.connect,
     observeList: list.observeList,
+    restoreRange: list.restoreRange,
     applyScrollTarget(to: ScrollDestination) {
       const el = scroller();
       if (!el) return;
-      const target = resolveScrollDestination(el, to);
+      const target = list.resolve(to);
       // A scrollbar drag and an index placement are both authored writes.
       // Publish the readback before the scroll event can look like travel.
       shiftWithContent(el, target - el.scrollTop);

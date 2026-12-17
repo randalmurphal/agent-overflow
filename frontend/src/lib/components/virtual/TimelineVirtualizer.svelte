@@ -919,6 +919,7 @@
     const host = scrollHost;
     return untrack(() => host.connect({
       beginReading,
+      restoreRange: position.restoreRange,
       preserveScrollAnchor(delta: number) {
         position.preserveScrollAnchor(delta, container);
         beginReading();

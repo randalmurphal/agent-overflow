@@ -386,11 +386,13 @@ describe('createUseStickToBottomController', () => {
       const write = vi.fn();
       const first = host.connect({
         beginReading() {},
+        restoreRange() {},
         noteScrollTopWritten() {},
         subscribeContentGeometry: () => stopFirst,
       });
       const second = host.connect({
         beginReading() {},
+        restoreRange() {},
         noteScrollTopWritten: write,
         subscribeContentGeometry: () => stopSecond,
       });
@@ -432,6 +434,7 @@ describe('createUseStickToBottomController', () => {
       const beginReading = vi.fn();
       const unsubscribe = host.connect({
         beginReading,
+        restoreRange() {},
         noteScrollTopWritten(top) {
           expect(controller.owner).toBe('reading');
           placed.push(top);

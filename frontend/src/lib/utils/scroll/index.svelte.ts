@@ -7,7 +7,6 @@ import { motionReduced } from '../reducedMotion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
-import { settleScrollLayout } from './layout';
 import { createListBinding } from './list';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
@@ -39,6 +38,7 @@ import type {
   VirtualEnd,
   ReadingPosition,
   ScrollContent,
+  ScrollDestination,
   ScrollObservationKind,
   ScrollShiftMark,
   ShiftWriteCaller,
@@ -411,6 +411,7 @@ export function createUseStickToBottomController(
 
   const overlayScrollbarControl: OverlayScrollbarControl = {
     geometry: scrollbar,
+    restoreRange: list.restoreRange,
     get following() { return intent.owner === 'following'; },
     begin(): void {
       intent.noteOverlayScrollbarStart();
@@ -427,10 +428,14 @@ export function createUseStickToBottomController(
     },
   };
 
+  function applyScrollTarget(to: ScrollDestination): void {
+    if (scrollEl) writeVirtualTarget(list.resolve(to));
+  }
+
   function readAt(position: ReadingPosition): void {
     intent.escape();
     if (typeof position !== 'object') {
-      writeVirtualTarget(position);
+      applyScrollTarget(position);
     } else {
       const { list, index, ...options } = position;
       list.scrollToIndex(index, options);
@@ -479,7 +484,7 @@ export function createUseStickToBottomController(
   // can rejoin follow a few pixels before its last frame. Leave that
   // correction to scrollend so a write cannot cut the gesture short.
   function resumeFollowing(): void {
-    if (scrollEl) settleScrollLayout(scrollEl);
+    if (scrollEl) list.restoreRange();
     intent.resumeFollowing();
   }
 
@@ -645,7 +650,7 @@ export function createUseStickToBottomController(
       // A pause can include a browser clamp followed by a layout shift.
       // Return the full scroll range before sampling a new bottom target.
       const resumed = following();
-      if (resumed && scrollEl) settleScrollLayout(scrollEl);
+      if (resumed && scrollEl) list.restoreRange();
       const willRepin = repin && resumed;
       if (trace) trace('scroll.pause.release', () => ({
         pauseDepth,
@@ -755,7 +760,7 @@ export function createUseStickToBottomController(
   const virtualizerHost: ControlledVirtualizerScrollHost = {
     kind: 'controlled',
     connect: list.connect,
-    applyScrollTarget: writeVirtualTarget,
+    applyScrollTarget,
     onCompensation: applyEngineCompensation,
     knownScrollTop: ledger.knownTop,
     liveScrollTopForMutation,

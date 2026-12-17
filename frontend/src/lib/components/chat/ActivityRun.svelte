@@ -517,6 +517,7 @@
   let dragOwner = $state<'controller' | 'settle' | null>(null);
   const scrollbarControl: OverlayScrollbarControl = {
     geometry: scrollbarGeometry,
+    restoreRange: layout.settle,
     get following() {
       return stick ? stick.overlayScrollbarControl.following : settledFollowing && !pagingArmed;
     },

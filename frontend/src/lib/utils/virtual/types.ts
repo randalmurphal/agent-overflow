@@ -93,6 +93,8 @@ export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 export interface VirtualizerConnection {
   /** Sample the reading line before a resize can precede the first scroll. */
   readonly beginReading: () => void;
+  /** Restore the full range before computing a navigation target. */
+  readonly restoreRange: () => void;
   readonly noteScrollTopWritten: ScrollWriteListener;
   /** Replay the current complete sample, then report changes after flush. */
   readonly subscribeContentGeometry: (onSample: (sample: ContentGeometrySample) => void) => () => void;

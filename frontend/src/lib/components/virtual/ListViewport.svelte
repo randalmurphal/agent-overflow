@@ -39,6 +39,7 @@
     return {
       geometry,
       following: false,
+      restoreRange: host.restoreRange,
       begin() { reportReaderNavigation(scroller); },
       scrollTo: host.applyScrollTarget,
       end() {},
