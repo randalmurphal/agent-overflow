@@ -168,7 +168,7 @@
   // says so and offers that move while the sprint's rows do not show it
   // (CreateDraft.unplaced); a refusal stays under it with what was filled.
   import Plus from '@lucide/svelte/icons/plus';
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { SvelteMap } from 'svelte/reactivity';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -273,19 +273,28 @@
   // tracker would fill.
   const offered = $derived((fields?.value ?? []).filter((f) => f.required).sort((a, c) => Number(!mustSupply(a)) - Number(!mustSupply(c))));
 
+  // A draft outlives its virtual row. A read can finish after the form
+  // leaves the window, but only a mounted form can ask for the next step.
+  const form = createLifetime();
+  onDestroy(form.dispose);
+
+  function canReadForm(): boolean {
+    return !form.disposed && visible && draft !== null;
+  }
+
   // Each read on a person's act: the form's open or its coming back into
   // view, a project or type picked, Retry, the screen's Refresh. Each asks
   // the store, which reads only what is old (its "A form read" rules).
   // Started outside any reactive read of them.
   function read(): void {
+    if (!canReadForm()) return;
     // The board's projects may name another project than the one read
     // now: its types are read once they are in.
     if (typed) void loadBoardProjects(b).then(readTypes);
     readTypes();
   }
-  // A read goes on only while its form is open: Cancel ends it.
   function readTypes(): void {
-    if (!draft || !projectID) return;
+    if (!canReadForm() || !projectID) return;
     if (typed) {
       void loadIssueTypes(b.backend, b.connection, projectID).then(readFields);
       return;
@@ -293,7 +302,7 @@
     readFields();
   }
   function readFields(): void {
-    if (draft && projectID && (!typed || typeID)) void loadCreateFields(b.backend, b.connection, projectID, typeID);
+    if (canReadForm() && projectID && (!typed || typeID)) void loadCreateFields(b.backend, b.connection, projectID, typeID);
   }
 
   function start(): void {
@@ -324,11 +333,9 @@
   // window, or the screen shown again) asks as its open did, and one on
   // screen follows the screen's Refresh.
   $effect(() => {
-    if (visible) untrack(() => { if (draft) read(); });
+    if (visible) untrack(read);
   });
-  readOnFormRefresh(() => b, () => {
-    if (draft && visible) read();
-  });
+  readOnFormRefresh(() => b, read);
 
   // The project and type the form's values are for (CreateDraft).
   const of = $derived(valuesOf(projectID, typeID));

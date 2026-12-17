@@ -23,7 +23,7 @@ import BacklogCreate, { type CreateDraft } from './BacklogCreate.svelte';
 import { ticketWriteSurfaceContext } from './ticketWriteSurface';
 import { PICK_LIMIT } from './ticketEditors';
 import type { BacklogSection } from '../../stores/trackerBacklogModel';
-import { boardProjects, boardWriteContext, refreshFormReads } from '../../stores/trackerTicketWrites.svelte';
+import { boardWriteContext, loadBoardProjects, loadIssueTypes, refreshFormReads } from '../../stores/trackerTicketWrites.svelte';
 import { FORM_READ_AGE_MS } from '../../pageTiming';
 import { setLastCreateChoice } from '../../stores/issuesPane.svelte';
 import { getToasts } from '../../stores/toast.svelte';
@@ -672,12 +672,6 @@ describe('a form offers what the tracker offers now', () => {
     vi.useRealTimers();
   });
 
-  /** The board's projects are held, read or failed. */
-  function boardProjectsHeld(): boolean {
-    const held = boardProjects(B);
-    return !!held && (!!held.value || !!held.error);
-  }
-
   const TEAM = (names: string[]) => ({ id: 'customfield_3', name: 'Team', kind: 'option', required: true, editable: true, allowed: names.map((n, i) => ({ id: String(i + 1), name: n })) }) as FieldView;
 
   /** The values the field's picker lists, read as a person opens it. */
@@ -737,8 +731,7 @@ describe('a form offers what the tracker offers now', () => {
     expect(await listed(view.container, 'customfield_3')).toEqual(['Red']);
     release();
     await waitFor(async () => expect(await listed(view.container, 'customfield_3')).toEqual(['Red', 'Blue']));
-    // Nothing read because a read settled.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The new choices are already displayed. The read triggered no further request.
     expect(r.count()).toBe(6);
     view.unmount();
   });
@@ -775,7 +768,7 @@ describe('a form offers what the tracker offers now', () => {
     await waitFor(async () => expect(await listed(view.container, 'customfield_3')).toEqual(['Red', 'Blue']));
     await fireEvent.click(view.getByTestId('issues-backlog-create-cancel'));
     refreshFormReads(B.backend, B.connection);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
     expect(r.count()).toBe(6);
     await fireEvent.click(view.getByTestId('issues-backlog-new'));
     await waitFor(() => expect(r.count()).toBe(9));
@@ -837,7 +830,7 @@ describe('a form offers what the tracker offers now', () => {
     vi.advanceTimersByTime(FORM_READ_AGE_MS);
     r.answer([TEAM(['Red', 'Blue'])]);
     refreshFormReads(B.backend, B.connection);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
     expect(r.count()).toBe(3);
     // The ticket closes: the form is shown again and reads.
     view.props.visible = true;
@@ -851,9 +844,38 @@ describe('a form offers what the tracker offers now', () => {
     vi.advanceTimersByTime(FORM_READ_AGE_MS - 1);
     view.props.visible = true;
     flushSync();
-    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(r.count()).toBe(6);
     view.unmount();
+  });
+
+  it.each(['removed', 'hidden'])('stops after a type refresh when the open form is %s', async (exit) => {
+    setBindingMock('TrackerBoardProjects', async () => PROJECTS);
+    const types = setBindingMock('TrackerIssueTypes', async () => TYPES);
+    const fields = setBindingMock('TrackerCreateFields', async () => [TEAM(['Red'])]);
+    const view = open('10000');
+    await fireEvent.click(view.getByTestId('issues-backlog-new'));
+    await waitFor(() => expect(field(view.container, 'customfield_3')).toBeTruthy());
+    expect(fields).toHaveBeenCalledTimes(1);
+
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    types.mockImplementationOnce(async () => { await response; return TYPES; });
+    refreshFormReads(B.backend, B.connection);
+    await waitFor(() => expect(types).toHaveBeenCalledTimes(2));
+    const refreshed = loadIssueTypes(B.backend, B.connection, '10000');
+    if (exit === 'removed') view.unmount();
+    else {
+      view.props.visible = false;
+      flushSync();
+    }
+    release();
+    await refreshed;
+    expect(fields).toHaveBeenCalledTimes(1);
+    if (exit === 'hidden') {
+      view.props.visible = true;
+      await waitFor(() => expect(fields).toHaveBeenCalledTimes(2));
+      view.unmount();
+    }
   });
 
   it('reads nothing more once the form is cancelled while its first read is out', async () => {
@@ -866,9 +888,9 @@ describe('a form offers what the tracker offers now', () => {
     await fireEvent.click(view.getByTestId('issues-backlog-new'));
     await waitFor(() => expect(projects).toHaveBeenCalledTimes(1));
     await fireEvent.click(view.getByTestId('issues-backlog-create-cancel'));
+    const loaded = loadBoardProjects(B);
     release();
-    await waitFor(() => expect(boardProjectsHeld()).toBe(true));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await loaded;
     expect(types).not.toHaveBeenCalled();
     expect(fields).not.toHaveBeenCalled();
     view.unmount();
