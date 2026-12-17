@@ -5,8 +5,8 @@
 //
 // Compact is a layout mode of the one app (frontend/AGENTS.md § Compact),
 // so it is a second PROJECT over the same harness, not a second suite: the
-// `compact-*` specs run under a phone descriptor, everything else under a
-// desktop one. Playwright matches these patterns against the absolute path,
+// `compact-*` specs are phone-only. The send spec covers both tap and
+// Enter. Playwright matches these patterns against the absolute path,
 // so they anchor on the file name: a checkout whose directory names contain
 // `compact-` must not move every spec into the compact project.
 
@@ -24,12 +24,14 @@ export interface ProjectFileRules {
   testIgnore?: RegExp | RegExp[];
 }
 
+const SEND_CONFIRMATION = /[\\/]send-confirmation\.spec\.ts$/;
+
 export const PROJECT_FILES = {
   desktop: { testIgnore: [MANUAL_SPEC, /[\\/]compact-[^\\/]*\.spec\.ts$/] },
-  compact: { testMatch: /[\\/]compact-[^\\/]*\.spec\.ts$/ },
+  compact: { testMatch: [/[\\/]compact-[^\\/]*\.spec\.ts$/, SEND_CONFIRMATION] },
   // The stalled-page capture spec runs its WebKit case here, the one
-  // project whose hosts provide WebKit. The chat-width and
-  // interface-scale specs run their phone cases here.
+  // project whose hosts provide WebKit. Shared specs exercise the phone
+  // layout and touch input here.
   'mobile-webkit': {
     testMatch: [
       /[\\/]compact-browser-lock\.spec\.ts$/,
@@ -41,9 +43,11 @@ export const PROJECT_FILES = {
       /[\\/]compact-pan-x-fade\.spec\.ts$/,
       /[\\/]compact-protocol-mismatch\.spec\.ts$/,
       /[\\/]compact-reader-stop-scroll\.spec\.ts$/,
+      /[\\/]compact-send-next-draft\.spec\.ts$/,
       /[\\/]chat-width\.spec\.ts$/,
       /[\\/]interface-scale\.spec\.ts$/,
       /[\\/]scroll-dpr\.spec\.ts$/,
+      SEND_CONFIRMATION,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],
   },

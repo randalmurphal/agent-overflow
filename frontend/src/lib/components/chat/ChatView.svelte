@@ -48,8 +48,7 @@
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
-  import { motionReduced } from '../../utils/reducedMotion';
-  import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
+  import { releaseAfterRowLayout } from '../composer/composerClearance';
   import { composerHeightClass } from '../../utils/composerHeightClass';
 
   interface Props {
@@ -82,23 +81,14 @@
   // clamp the scroller backwards before it measures the actual message.
   // Reserve on the bottom-aligned overlay so its ResizeObserver publishes
   // the release alongside the new row's layout, including instant pinning.
-  const layout = createAnimationFrameBatcher('ChatView: release sent draft');
   let submittedDraft = $state.raw<{ threadId: string; height: number } | null>(null);
   $effect(() => {
     if (pane.sendAwaitingConfirmation && pane.threadId) {
       // Capture once. The next draft can grow and shrink during the wait.
       submittedDraft = { threadId: pane.threadId, height: untrack(() => composerHeight) };
     } else if (submittedDraft) {
-      // Instant pinning already uses the measured bottom before paint.
-      // Holding the old padding through that pin would overshoot.
-      if (submittedDraft.threadId !== pane.threadId || motionReduced()) {
-        submittedDraft = null;
-        return;
-      }
-      let frame = layout.request(() => {
-        frame = layout.request(() => { submittedDraft = null; });
-      });
-      return () => layout.cancel(frame);
+      if (submittedDraft.threadId !== pane.threadId) submittedDraft = null;
+      else return releaseAfterRowLayout(() => { submittedDraft = null; });
     }
   });
   let forkingMessageItemId: string | null = $state(null);

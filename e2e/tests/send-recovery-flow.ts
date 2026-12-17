@@ -1,12 +1,11 @@
 // Drop accepted-send replies at the real WebSocket boundary. Reconnect retries
 // must preserve the send identity and create exactly one backend user message.
 import { expect, test } from './base-test.js';
+import { SEND_WITH_OPTIONS } from './send-wire.js';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import { RESULT_LINE, advance, claudeScenario, emit, seedAgentThread, startMock, textLines, waitForGate } from './agent-visibility-helpers.js';
 import { confirmOnHost, mintInvite, nonLoopbackIPv4, redeemOnScreen } from './offhost-helpers.js';
 import { DESKTOP_SURFACE } from './preview-gateway-helpers.js';
-
-const SEND_WITH_OPTIONS = 3632185196;
 
 // One host serves both cases: the LAN bind and paired devices outlive
 // HarnessReset, so the worker backend cannot. Each case pairs its own page

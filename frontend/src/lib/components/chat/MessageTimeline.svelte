@@ -59,7 +59,7 @@
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
   import type { UserMessageActions } from './userMessageActions';
-  import { resolveVisibleTimelineNode } from './timelineScroll';
+  import { createBottomClearance, resolveVisibleTimelineNode } from './timelineScroll';
   import { observeScrollSurfaceContentWidth } from './scrollSurfaceWidth';
   import { createTimelineRestore } from './timelineRestore.svelte';
   import { createTimelineSizePriors } from './timelineSizePriors.svelte';
@@ -246,12 +246,12 @@
   // notification undelivered and the engine reports a ResizeObserver loop.
   // Frame callbacks run before the next frame's observations are gathered.
   let forceShortStreamTiling = $state(false);
-  const tilingFrames = createAnimationFrameBatcher('message-timeline-tiling-width');
+  const layoutFrames = createAnimationFrameBatcher('message-timeline-layout');
   $effect(() => {
     const want = wantShortStreamTiling;
     if (want === untrack(() => forceShortStreamTiling)) return;
-    const frame = tilingFrames.request(() => { forceShortStreamTiling = want; });
-    return () => tilingFrames.cancel(frame);
+    const frame = layoutFrames.request(() => { forceShortStreamTiling = want; });
+    return () => layoutFrames.cancel(frame);
   });
   function scheduleShortStreamTileRelease(): void {
     if (shortStreamTilePending) return;
@@ -534,6 +534,8 @@
     stick,
   });
 
+  const clearance = createBottomClearance(() => listRef?.getScrollOffset(), layoutFrames);
+
   // Explicit adapter, not the raw controller: 'host-layout' observations
   // route through the revalidate + re-pin handler above instead of the
   // controller's plain content path, and the timeline-window anchor
@@ -556,6 +558,7 @@
     // a stale settle.
     armWarmup: stick.armWarmup,
     autoScrollInFlight: () => stick.autoScrollInFlight(),
+    whenBottomSpaceAvailable: clearance.whenAvailable,
     canPreserveTimelineWindow: windowAnchor.canPreserveTimelineWindow,
     visibleTimelineItemIds: windowAnchor.visibleTimelineItemIds,
     preserveViewportBottom: windowAnchor.preserveViewportBottom,
@@ -597,6 +600,7 @@
   }
 
   function handleVirtualGeometry(sample: ContentGeometrySample | undefined): void {
+    clearance.update(sample);
     const fillDue = paging.noteMeasurement(sample?.windowMeasured ?? false);
     if (!sample) return;
     const underCeiling = sample.height <= WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX;

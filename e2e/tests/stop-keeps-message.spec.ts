@@ -23,9 +23,9 @@
 // covers it.
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
+import { SEND_WITH_OPTIONS } from './send-wire.js';
 import { RESULT_LINE, seedAgentThread, startMock, textLines, waitForGate } from './agent-visibility-helpers.js';
 
-const SEND_WITH_OPTIONS = 3632185196;
 const INTERRUPT_TURN = 850013031;
 const SAVE_DRAFT = 3025273299;
 
