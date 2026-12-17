@@ -100,7 +100,7 @@
   // the previous range until it reads `held`, so a plan reads the
   // virtualizer's rows by key, never by these indices.
   let heldStart = 0;
-  let heldKeys: unknown[] = [];
+  let heldKeys: readonly unknown[] = [];
   let heldCount = 0;
 
   // A request to hold the rows around a key: a scroll near an end, rows
@@ -128,10 +128,11 @@
     return untrack(() => {
       const keys = items.map((item, index) => getKey(item, index));
       const range = plan(keys, move);
+      const whole = range.start === 0 && range.end === items.length;
       heldStart = range.start;
-      heldKeys = keys.slice(range.start, range.end);
+      heldKeys = whole ? keys : keys.slice(range.start, range.end);
       heldCount = items.length;
-      return range.start === 0 && range.end === items.length ? items : items.slice(range.start, range.end);
+      return whole ? items : items.slice(range.start, range.end);
     });
   });
 
