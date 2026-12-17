@@ -243,7 +243,9 @@ func (a *App) noteAgentWakeUndelivered(threadID, wakeID, outcome, body string) {
 // is the person's in this run (app_worker_prompts_async.go). So is an outside
 // `thread send`, for the reason a wake is: its text is a script's, and the
 // thread gets a notice that it was not delivered. So is another thread's
-// request, whose sender the boot sweep tells.
+// request, whose sender the boot sweep tells, and the notice that the user
+// stopped a worker the thread spawned: queued again, it would wait for a
+// start nothing makes and keep the thread from resting.
 func (a *App) discardAgentWakeAtBoot(row store.FlushQueueItem) bool {
 	switch {
 	case strings.HasPrefix(row.SendID, workerPromptSendIDRoot):
@@ -254,6 +256,10 @@ func (a *App) discardAgentWakeAtBoot(row store.FlushQueueItem) bool {
 		return true
 	case strings.HasPrefix(row.SendID, agentSendIDRoot):
 		a.noteAgentSendNotDelivered(row.ThreadID, "the app quit before the agent took it in")
+		return true
+	case strings.HasPrefix(row.SendID, workerStoppedSendIDRoot):
+		// Dropped, as a session end drops it (settleNotTakenIn).
+		log.Printf("agents: dropped %s, which tells %s the user stopped a worker it spawned: the app quit before the agent took it in", row.SendID, row.ThreadID)
 		return true
 	case strings.HasPrefix(row.SendID, assistantSendIDRoot):
 		// An assistant's opening is its orientation, not data that a later

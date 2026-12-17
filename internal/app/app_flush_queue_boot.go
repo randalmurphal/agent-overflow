@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"time"
 
 	"agent-overflow/internal/composerdraft"
@@ -128,11 +127,6 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 	}
 	parts := make([]composerdraft.Part, 0, len(unconfirmedIDs)+len(rows))
 	var retire []string
-	// The notices that tell the thread the user stopped a worker it spawned
-	// are queued again once the restore has retired their rows, held for the
-	// thread's next start: a requeue before that would find its send id
-	// still queued.
-	var notices []bootNotice
 	carried := make(map[string]bool)
 	for _, id := range unconfirmedIDs {
 		item, found, err := a.store.GetThreadItem(threadID, id)
@@ -146,9 +140,7 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 		for _, sendID := range userRowSendIDs(item) {
 			carried[sendID] = true
 		}
-		part, restore, held := a.unconfirmedRowAtBoot(threadID, item)
-		notices = append(notices, held...)
-		if restore && !emptyDraftPart(part) {
+		if part, restore := a.unconfirmedRowAtBoot(threadID, item); restore && !emptyDraftPart(part) {
 			parts = append(parts, part)
 		}
 	}
@@ -169,10 +161,6 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 		}
 		if delivered {
 			log.Printf("app: queued message %s of thread %s was delivered before the restart; dropping its queue row", row.ID, threadID)
-			continue
-		}
-		if strings.HasPrefix(row.SendID, workerStoppedSendIDRoot) {
-			notices = append(notices, bootNotice{sendID: row.SendID, message: queuedAgentMessage(row)})
 			continue
 		}
 		// Recorded on the row before the queue row goes, so a failed
@@ -197,9 +185,6 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 		// whole point of the message being durable.
 		return fmt.Errorf("restore into the draft: %w", err)
 	}
-	for _, notice := range notices {
-		a.requeueWorkerStoppedNotice(threadID, notice.sendID, notice.message, false)
-	}
 	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	if len(parts) > 0 {
 		log.Printf("app: restored %d queued message(s) into the composer for thread %s", len(parts), threadID)
@@ -207,47 +192,35 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 	return nil
 }
 
-// bootNotice is a notice the boot queues again once its restore committed.
-type bootNotice struct {
-	sendID  string
-	message usermessage.AgentMessage
-}
-
 // unconfirmedRowAtBoot is what of an unconfirmed row the boot restores to
-// the composer, false when nothing is, and the notices among its members
-// that the boot queues again (held). The app's messages it carries are
+// the composer, false when nothing is. The app's messages it carries are
 // handled as if each were still queued at quit (discardAgentWakeAtBoot),
 // with the text its part recorded; its answers, reminders and completions
 // are giveBackUnconfirmedAtBoot's. A row whose parts no longer describe its
 // text cannot be told apart from the person's and is restored whole, as a
 // session end restores one (agentPartsNotTakenIn).
-func (a *App) unconfirmedRowAtBoot(threadID string, item store.Item) (composerdraft.Part, bool, []bootNotice) {
+func (a *App) unconfirmedRowAtBoot(threadID string, item store.Item) (composerdraft.Part, bool) {
 	part := draftPartFromUserItem(item)
 	members := unconfirmedMembersOf(triage.UnconfirmedFlushItem{QuietItem: &item})
 	if !slices.ContainsFunc(members.ids, appWrittenSendID) {
-		return part, true, nil
+		return part, true
 	}
 	messages, person, split := splitSessionEndParts(members, part.Content)
 	if !split {
 		log.Printf("flush queue: an unconfirmed message of %s does not split into the app messages it names; restoring all of it", threadID)
-		return part, true, nil
+		return part, true
 	}
-	var notices []bootNotice
 	for _, id := range members.ids {
 		if ownedSendID(id) || (agentAppPartRoot(id) == "" && threadRequestSendIDToken(id) == "") {
-			continue
-		}
-		if strings.HasPrefix(id, workerStoppedSendIDRoot) {
-			notices = append(notices, bootNotice{sendID: id, message: messages[id]})
 			continue
 		}
 		a.discardAgentWakeAtBoot(store.FlushQueueItem{ThreadID: threadID, SendID: id, Message: messages[id].Text()})
 	}
 	if person == nil {
-		return composerdraft.Part{}, false, notices
+		return composerdraft.Part{}, false
 	}
 	part.Content = *person
-	return part, true, notices
+	return part, true
 }
 
 // queuedSendDelivered reports whether the provider confirmed the message a

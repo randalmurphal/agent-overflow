@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
@@ -194,30 +193,6 @@ func restStoppedWork(before, after ThreadAgentStop) bool {
 // `worker-stopped:<token>:<n>`, n counting the Stops of the worker that
 // stopped something (workerStoppedSendID).
 const workerStoppedSendIDRoot = "worker-stopped:"
-
-// requeueWorkerStoppedNotice queues message, the notice sendID that tells
-// threadID the user stopped a worker it spawned, again after a restore took
-// it back before the agent read it. It is the agent's to read and never the
-// person's text, so it waits, held, for the thread's next start, as an
-// assistant's opening does (requeueAssistantMessage). A thread archived or
-// brought to rest meanwhile refuses it: the rest withdraws what was queued
-// for the thread.
-func (a *App) requeueWorkerStoppedNotice(threadID, sendID string, message usermessage.AgentMessage, mutationsHeld bool) {
-	attribution := message.Attribution()
-	if _, err := a.registerQueueItem(threadID, message.Text(), SendMessageOptions{SendID: sendID}, injectedQueueOptions{
-		preserveDraft:       true,
-		held:                true,
-		appWritten:          true,
-		heldWhileArchived:   true,
-		allowDuringShutdown: true,
-		mutationsHeld:       mutationsHeld,
-		origin:              attribution.Origin,
-		originThread:        attribution.Thread,
-		originWake:          attribution.Wake,
-	}); err != nil && !errors.Is(err, errThreadArchived) && !errors.Is(err, errThreadResting) {
-		log.Printf("agents: requeue %s on %s: %v", sendID, threadID, err)
-	}
-}
 
 // workerStoppedSendID names a Stop's message to spawn's caller: the first n
 // no message the caller holds or took in carries. The message of a Stop is

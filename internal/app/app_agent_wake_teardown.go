@@ -344,9 +344,11 @@ func (a *App) settleNotTakenInWithLock(threadID string, owed []notTakenIn, mutat
 			case strings.HasPrefix(m.sendID, assistantSendIDRoot):
 				a.requeueAssistantMessageWithLock(threadID, m.sendID, m.message.Text(), mutationsHeld)
 			case strings.HasPrefix(m.sendID, workerStoppedSendIDRoot):
-				// A message that did not split is in the composer whole.
+				// Dropped: queued again and held, it would keep the thread
+				// from resting with nothing to start it. A message that did
+				// not split is in the composer whole.
 				if m.message.Text() != "" {
-					a.requeueWorkerStoppedNotice(threadID, m.sendID, m.message, mutationsHeld)
+					log.Printf("agents: dropped %s, which tells %s the user stopped a worker it spawned: %s", m.sendID, threadID, m.sendWhy)
 				}
 			default:
 				if wakeID, _, ok := agentWakeFromSendID(m.sendID); ok {
