@@ -786,9 +786,9 @@ func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
 	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words", "from the other screen")
 }
 
-// A staged send with nothing waiting starts its session before its row is
-// written: a start that fails writes nothing of the message, and the retry
-// is still the session's first message and carries the block.
+// A staged send with nothing waiting writes its row before its start, as
+// any send does: a start that fails leaves the row with a failed turn,
+// which took nothing, and the retry carries the block.
 func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -799,9 +799,6 @@ func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 		t.Fatal("the send whose start failed was accepted")
 	}
 	f.app.setStartSessionFn(nil)
-	if f.hasUserRow(t, "on sonnet") {
-		t.Fatal("the send whose start failed wrote its row")
-	}
 	f.send(t, "the retry")
 	sent := f.claudeSent(t)
 	if last := sent[len(sent)-1]; !strings.HasPrefix(last, appMessageOpening+switchBlockOpening) || !strings.HasSuffix(last, "the retry") {
@@ -1039,62 +1036,6 @@ func TestAStagedSendWhoseCommitFailsSendsTheQueueToTheOldSession(t *testing.T) {
 	}
 }
 
-// A staged send starts the session its switch committed before the
-// message's row lands. An app that dies while that start is blocked
-// leaves no row, and the draft keeps the text with nothing staged: after
-// the restart a replay of the message's id is refused as naming a session
-// the draft no longer stages, and the person's send opens the session with
-// its block.
-func TestAStagedOpenerWritesNothingUntilItsSessionStarts(t *testing.T) {
-	t.Parallel()
-	f := newSwitchFixture(t)
-	f.send(t, "first")
-	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	f.app.setStartSessionFn(func(string) error {
-		close(entered)
-		<-release
-		return errors.New("the app died")
-	})
-	opts := pageSendOptions(uuid.NewString())
-	opts.ConsumeDraft = &snapshot
-	sent := make(chan error, 1)
-	go func() {
-		_, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts)
-		sent <- err
-	}()
-	t.Cleanup(func() {
-		close(release)
-		<-sent
-	})
-	<-entered
-
-	after := &switchFixture{requestFixture: f.restart(t)}
-	if err := after.app.restoreComposersAtBoot(); err != nil {
-		t.Fatal(err)
-	}
-	if after.hasUserRow(t, "on sonnet") {
-		t.Fatal("the message's row landed while its session's start was blocked")
-	}
-	if draft, found := after.storedDraft(t); !found || draft.Content != "on sonnet" || !draft.NextSession.IsZero() {
-		t.Fatalf("after the restart the draft = %+v, found %v; want its text with nothing staged", draft, found)
-	}
-	if _, err := after.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); !errors.Is(err, store.ErrStagedSessionChanged) {
-		t.Fatalf("the replay of the message's id = %v; want the staged session refused", err)
-	}
-	if after.hasUserRow(t, "on sonnet") {
-		t.Fatal("the replay wrote the message's row")
-	}
-	log := after.mockClaudeRecordingEchoes(t, "done")
-	if _, err := after.sendDraft(DraftSnapshot{Content: "on sonnet", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false); err != nil {
-		t.Fatalf("the person's send: %v", err)
-	}
-	if text := awaitSent(t, log, func(text string) bool { return strings.HasSuffix(text, "on sonnet") }); !opens(text) {
-		t.Fatalf("the person's send after the restart %q; want it to open the session with the block", text)
-	}
-}
-
 // A staged send to Codex of a /review the provider would refuse is
 // refused before the switch, with consent to end background work given:
 // the refusal reads only the input and the staged provider, so the old
@@ -1182,33 +1123,48 @@ func TestAStagedSendSwitchesOnceForItsIdAndForItsSnapshot(t *testing.T) {
 
 // An assistant's message that opens the session a switch started, sent from
 // the draft when that session's saved transcript is gone, fails as any send
-// that finds the session gone: the client is told the handoff carries the
-// text, and the text is in the successor's composer once, not in the past
-// thread's as well.
+// that finds the session gone, from either start site: after its row lands
+// when nothing waits, and before, ahead of the queue, when messages wait.
+// The client is told the handoff carries the text, and the text is in the
+// successor's composer once, not in the past thread's as well.
 func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 	t.Parallel()
-	f := newSwitchFixture(t)
-	f.send(t, "first")
-	testAssistant(t, f.app, f.caller.ID)
-	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
-	if _, err := f.app.store.UpdateSessionRef(f.caller.ID, uuid.NewString()); err != nil {
-		t.Fatal(err)
-	}
-	release := holdSessionLossHandOff(t, f.app, nil)
-	if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.sendDraft(DraftSnapshot{Content: "the opener", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false); !isSessionGone(err) {
-		t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
-	}
-	release()
-	successor := awaitCurrentThread(t, f.app, f.caller.ID)
-	waitUntil(t, 20*time.Second, func() bool { return draftContent(t, f.app, successor) == "the opener" })
-	if old := draftContent(t, f.app, f.caller.ID); old != "" {
-		t.Fatalf("the past thread's composer = %q, want it empty", old)
-	}
-	if f.hasUserRow(t, "the opener") {
-		t.Fatal("the opener's row landed in the past thread")
+	for _, tc := range []struct {
+		name    string
+		waiting bool
+	}{
+		{"nothing waiting, its row first", false},
+		{"messages waiting, ahead of them", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t)
+			f.send(t, "first")
+			testAssistant(t, f.app, f.caller.ID)
+			f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+			if _, err := f.app.store.UpdateSessionRef(f.caller.ID, uuid.NewString()); err != nil {
+				t.Fatal(err)
+			}
+			if tc.waiting {
+				f.queueWaiting(t)
+			}
+			release := holdSessionLossHandOff(t, f.app, nil)
+			if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.sendDraft(DraftSnapshot{Content: "the opener", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false); !isSessionGone(err) {
+				t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
+			}
+			if landed := f.hasUserRow(t, "the opener"); landed == tc.waiting {
+				t.Fatalf("the opener's row landed = %v; want %v", landed, !tc.waiting)
+			}
+			release()
+			successor := awaitCurrentThread(t, f.app, f.caller.ID)
+			waitUntil(t, 20*time.Second, func() bool { return strings.Count(draftContent(t, f.app, successor), "the opener") == 1 })
+			if old := draftContent(t, f.app, f.caller.ID); strings.Contains(old, "the opener") {
+				t.Fatalf("the past thread's composer = %q, want the opener only in the successor's", old)
+			}
+		})
 	}
 }
 
@@ -1216,7 +1172,9 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 // messages waiting, leaves them to the boot's restore as any death does:
 // the person's queued message goes back to the composer ahead of the
 // staged send's text, which the draft kept with nothing staged; the app's
-// message leaves the composer alone; and the queue holds nothing.
+// message leaves the composer alone; and the queue holds nothing. A replay
+// of the staged send's id is refused: the draft no longer stages the
+// session its snapshot names.
 func TestABootAfterAStagedSendDiedInItsStartRestoresWhatWaitedAheadOfItsText(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -1230,9 +1188,11 @@ func TestABootAfterAStagedSendDiedInItsStartRestoresWhatWaitedAheadOfItsText(t *
 		<-release
 		return errors.New("the app died")
 	})
+	opts := pageSendOptions(uuid.NewString())
+	opts.ConsumeDraft = &snapshot
 	sent := make(chan error, 1)
 	go func() {
-		_, err := f.sendDraft(snapshot, false)
+		_, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts)
 		sent <- err
 	}()
 	t.Cleanup(func() {
@@ -1253,5 +1213,8 @@ func TestABootAfterAStagedSendDiedInItsStartRestoresWhatWaitedAheadOfItsText(t *
 	}
 	if after.hasUserRow(t, "on sonnet") {
 		t.Fatal("the staged send's row landed")
+	}
+	if _, err := after.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); !errors.Is(err, store.ErrStagedSessionChanged) {
+		t.Fatalf("the staged send's replay after the boot = %v; want the staged session refused", err)
 	}
 }

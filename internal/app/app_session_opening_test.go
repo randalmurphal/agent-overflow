@@ -196,9 +196,8 @@ func TestACrashLeavesTheOpeningToWhatTheProviderAccepted(t *testing.T) {
 	}
 }
 
-// A send that opens a switched session starts the session before its row
-// lands, so one whose session does not start writes nothing, and no
-// provider had it: the retry carries the opening.
+// A send whose session does not start writes its row and a failed turn,
+// and no provider had it: the retry carries the opening.
 func TestAFailedStartLeavesTheOpeningToTheRetry(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -209,8 +208,8 @@ func TestAFailedStartLeavesTheOpeningToTheRetry(t *testing.T) {
 		t.Fatal("the send whose start failed was accepted")
 	}
 	f.app.setStartSessionFn(nil)
-	if f.hasUserRow(t, "on sonnet") {
-		t.Fatal("the send whose start failed wrote its row")
+	if !f.hasUserRow(t, "on sonnet") {
+		t.Fatal("the failed send left no row")
 	}
 	f.send(t, "the retry")
 	sent := f.claudeSent(t)
