@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { BoardView, CardView, RowView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import { paceCreditWords, sectionLine } from '../components/issues/boardFormat';
 import {
-  backlogItems,
+  backlogList,
   backlogSections,
   dayAt,
   dayValue,
@@ -231,9 +231,10 @@ describe('the one list and a carry\'s place in it', () => {
   const held = board(ROWS);
   const sections = backlogSections(held);
   const shown = sections.map((s) => s.rows);
-  const items = backlogItems(sections, shown, (s) => s.kind !== 'active', () => true);
+  const view = backlogList(sections, shown, (s) => s.kind !== 'active', () => true);
 
   it('is each header, then an open section\'s rows and its foot; a folded section is its header', () => {
+    const { items } = view;
     expect(items.map((it) => it.key)).toEqual([
       'h:sprint:8',
       'h:sprint:9', 'r:4', 'r:5', 'r:6', 'r:7', 'f:sprint:9',
@@ -242,36 +243,45 @@ describe('the one list and a carry\'s place in it', () => {
     expect(items.every((it, i) => it.at === i)).toBe(true);
   });
 
+  it('keeps drop positions local to the filtered rows, including an empty section', () => {
+    const visible = shown.map((rows, i) => i === 1 ? rows.slice(0, 1) : []);
+    const filtered = backlogList(sections, visible, (s) => s.kind !== 'active', () => false);
+    expect(spotAt(filtered, 3, true)).toEqual({ list: 'sprint:9', slot: 1 });
+    expect(gapItem(filtered, 'sprint:9', 1)).toBe(3);
+    expect(spotAt(filtered, 5, false)).toEqual({ list: 'backlog', slot: 0 });
+    expect(gapItem(filtered, 'backlog', 0)).toBe(5);
+  });
+
   it('holds a place for each row of a section still to read, keyed by its position, unless the section takes none', () => {
     // The backlog holds 2 of its 5 rows.
     const paged = sections.map((s) => (s.kind === 'backlog' ? { ...s, more: true, total: { ...s.total, rows: 5 } } : s));
-    const keys = (places: boolean) => backlogItems(paged, shown, (s) => s.kind !== 'active', () => places).map((it) => it.key).slice(7);
+    const keys = (places: boolean) => backlogList(paged, shown, (s) => s.kind !== 'active', () => places).items.map((it) => it.key).slice(7);
     expect(keys(true)).toEqual(['h:backlog', 'r:10', 'r:11', 'u:backlog:2', 'u:backlog:3', 'u:backlog:4', 'f:backlog']);
     expect(keys(false)).toEqual(['h:backlog', 'r:10', 'r:11', 'f:backlog']);
     // A section read whole has none, whatever its total says.
     const whole = sections.map((s) => (s.kind === 'backlog' ? { ...s, total: { ...s.total, rows: 5 } } : s));
-    expect(backlogItems(whole, shown, (s) => s.kind !== 'active', () => true).map((it) => it.key).slice(7)).toEqual(['h:backlog', 'r:10', 'r:11', 'f:backlog']);
+    expect(backlogList(whole, shown, (s) => s.kind !== 'active', () => true).items.map((it) => it.key).slice(7)).toEqual(['h:backlog', 'r:10', 'r:11', 'f:backlog']);
     // A carry over a place goes to the end of the rows read, where its gap opens.
-    const withPlaces = backlogItems(paged, shown, (s) => s.kind !== 'active', () => true);
-    expect(spotAt(withPlaces, shown, paged, 11, true)).toEqual({ list: 'backlog', slot: 2 });
-    expect(gapItem(withPlaces, paged, 'backlog', 2)).toBe(10);
+    const withPlaces = backlogList(paged, shown, (s) => s.kind !== 'active', () => true);
+    expect(spotAt(withPlaces, 11, true)).toEqual({ list: 'backlog', slot: 2 });
+    expect(gapItem(withPlaces, 'backlog', 2)).toBe(10);
   });
 
   it('places a carried row at a header\'s top, a row\'s upper or lower half, or a foot\'s end', () => {
-    expect(spotAt(items, shown, sections, 1, false)).toEqual({ list: 'sprint:9', slot: 0 });
-    expect(spotAt(items, shown, sections, 3, false)).toEqual({ list: 'sprint:9', slot: 1 });
-    expect(spotAt(items, shown, sections, 3, true)).toEqual({ list: 'sprint:9', slot: 2 });
-    expect(spotAt(items, shown, sections, 6, false)).toEqual({ list: 'sprint:9', slot: 4 });
-    expect(spotAt(items, shown, sections, 0, true)).toEqual({ list: 'sprint:8', slot: 0 });
-    expect(spotAt(items, shown, sections, 99, false)).toBeNull();
+    expect(spotAt(view, 1, false)).toEqual({ list: 'sprint:9', slot: 0 });
+    expect(spotAt(view, 3, false)).toEqual({ list: 'sprint:9', slot: 1 });
+    expect(spotAt(view, 3, true)).toEqual({ list: 'sprint:9', slot: 2 });
+    expect(spotAt(view, 6, false)).toEqual({ list: 'sprint:9', slot: 4 });
+    expect(spotAt(view, 0, true)).toEqual({ list: 'sprint:8', slot: 0 });
+    expect(spotAt(view, 99, false)).toBeNull();
   });
 
   it('opens the gap at the row a slot goes before, else at the foot, and nowhere in a folded section', () => {
-    expect(gapItem(items, sections, 'sprint:9', 1)).toBe(3);
-    expect(gapItem(items, sections, 'sprint:9', 4)).toBe(6);
-    expect(gapItem(items, sections, 'backlog', 0)).toBe(8);
-    expect(gapItem(items, sections, 'sprint:8', 0)).toBe(-1);
-    expect(gapItem(items, sections, 'sprint:77', 0)).toBe(-1);
+    expect(gapItem(view, 'sprint:9', 1)).toBe(3);
+    expect(gapItem(view, 'sprint:9', 4)).toBe(6);
+    expect(gapItem(view, 'backlog', 0)).toBe(8);
+    expect(gapItem(view, 'sprint:8', 0)).toBe(-1);
+    expect(gapItem(view, 'sprint:77', 0)).toBe(-1);
   });
 });
 

@@ -223,15 +223,27 @@ function loadOf(held: HeldBoard, rows: readonly RowView[]): PersonLoad[] {
   return [...by.values()].sort((a, b) => (a.person === null ? 1 : b.person === null ? -1 : measureOf(b, unit) - measureOf(a, unit)));
 }
 
-/** One item of the screen's one list, at `at` in it: a section's header,
- * one of its rows (`index` among its shown rows), the place of a row no
- * page has read yet (`unread`), or its foot (where a ticket is made, or
- * the empty section's drop place). A folded section is its header alone. */
+/** Each open section has a header, its shown rows, optional unread
+ * placeholders and a foot for creation or drops. Folding leaves the header. */
 export type BacklogItem =
   | { readonly kind: 'head'; readonly key: string; readonly at: number; readonly section: number }
-  | { readonly kind: 'row'; readonly key: string; readonly at: number; readonly section: number; readonly index: number; readonly row: RowView }
+  | { readonly kind: 'row'; readonly key: string; readonly at: number; readonly section: number; readonly row: RowView }
   | { readonly kind: 'unread'; readonly key: string; readonly at: number; readonly section: number }
   | { readonly kind: 'foot'; readonly key: string; readonly at: number; readonly section: number };
+
+// Built with the items, so paging and dragging never scan placeholder rows.
+// A folded section has only its header. Otherwise end is the first unread
+// item or the foot, immediately after the rows a drop can target.
+interface SectionRange {
+  readonly list: string;
+  readonly head: number;
+  readonly end: number;
+}
+
+interface BacklogList {
+  readonly items: readonly BacklogItem[];
+  readonly ranges: readonly SectionRange[];
+}
 
 /** The list the screen shows: each section's header, then, when it is
  * open, its shown rows, a place for each row of it still to read, and its
@@ -241,42 +253,42 @@ export type BacklogItem =
  * `places` refuses has none: under a filter, which reads every section
  * to its end and whose count of passing rows is not known before, and
  * after a failed read, whose foot says so. */
-export function backlogItems(sections: readonly BacklogSection[], shown: readonly (readonly RowView[])[], open: (sec: BacklogSection) => boolean, places: (sec: BacklogSection) => boolean): BacklogItem[] {
+export function backlogList(sections: readonly BacklogSection[], shown: readonly (readonly RowView[])[], open: (sec: BacklogSection) => boolean, places: (sec: BacklogSection) => boolean): BacklogList {
   const items: BacklogItem[] = [];
-  sections.forEach((sec, i) => {
-    items.push({ kind: 'head', key: `h:${sec.list}`, at: items.length, section: i });
-    if (!open(sec)) return;
-    shown[i].forEach((row, index) => items.push({ kind: 'row', key: `r:${row.card.id}`, at: items.length, section: i, index, row }));
+  const ranges = sections.map((sec, i) => {
+    const head = items.length;
+    items.push({ kind: 'head', key: `h:${sec.list}`, at: head, section: i });
+    if (!open(sec)) return { list: sec.list, head, end: head };
+    for (const row of shown[i]) items.push({ kind: 'row', key: `r:${row.card.id}`, at: items.length, section: i, row });
+    const end = items.length;
     if (sec.more && places(sec)) {
       for (let n = sec.rows.length; n < sec.total.rows; n += 1) items.push({ kind: 'unread', key: `u:${sec.list}:${n}`, at: items.length, section: i });
     }
     items.push({ kind: 'foot', key: `f:${sec.list}`, at: items.length, section: i });
+    return { list: sec.list, head, end };
   });
-  return items;
+  return { items, ranges };
 }
 
 /** Where a carried row would go with the pointer over `items[at]`, in its
  * lower half when `below`: a place among the shown rows of that item's
  * section (an index into them, the carried row's own place included). A
  * header is the top of its section, a foot its end. */
-export function spotAt(items: readonly BacklogItem[], shown: readonly (readonly RowView[])[], sections: readonly BacklogSection[], at: number, below: boolean): { list: string; slot: number } | null {
-  const item = items[at];
+export function spotAt(view: BacklogList, at: number, below: boolean): { list: string; slot: number } | null {
+  const item = view.items[at];
   if (!item) return null;
-  const list = sections[item.section].list;
+  const { list, head, end } = view.ranges[item.section];
   if (item.kind === 'head') return { list, slot: 0 };
-  if (item.kind === 'foot' || item.kind === 'unread') return { list, slot: shown[item.section].length };
-  return { list, slot: item.index + (below ? 1 : 0) };
+  return { list, slot: Math.min(at + (below ? 1 : 0), end) - head - 1 };
 }
 
 /** The item index a slot of `list` opens its gap at: the row it goes
  * before, else what follows the section's rows (its first place still to
  * read, or its foot); -1 when the section shows no item for it (folded). */
-export function gapItem(items: readonly BacklogItem[], sections: readonly BacklogSection[], list: string, slot: number): number {
-  const section = sections.findIndex((s) => s.list === list);
-  if (section < 0) return -1;
-  const row = items.findIndex((it) => it.section === section && it.kind === 'row' && it.index === slot);
-  if (row >= 0) return row;
-  return items.findIndex((it) => it.section === section && (it.kind === 'unread' || it.kind === 'foot'));
+export function gapItem(view: BacklogList, list: string, slot: number): number {
+  const range = view.ranges.find((r) => r.list === list);
+  if (!range || range.end === range.head) return -1;
+  return Math.min(range.head + 1 + slot, range.end);
 }
 
 /** The name a new sprint is offered: the last sprint's with its trailing
