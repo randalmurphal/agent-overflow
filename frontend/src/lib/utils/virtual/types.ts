@@ -91,6 +91,8 @@ export type ScrollWriteListener = (top: number, kind: ScrollWriteKind) => void;
 export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 
 export interface VirtualizerConnection {
+  /** Current viewport in the frame the host accepted for this event. */
+  readonly handleScroll: (top: number) => void;
   /** Sample the reading line before a resize can precede the first scroll. */
   readonly beginReading: () => void;
   /** Restore the full range before computing a navigation target. */
@@ -140,6 +142,7 @@ export interface StandaloneVirtualizerScrollHost {
   readonly trackReadingAnchor?: (offset?: number) => boolean;
   readonly readerInputRevision: ControlledVirtualizerScrollHost['readerInputRevision'];
   readonly watchReaderInput: (scroller: HTMLElement) => () => void;
+  readonly publishScroll: (top: number) => void;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
   readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => 'place' | 'shift';
 }

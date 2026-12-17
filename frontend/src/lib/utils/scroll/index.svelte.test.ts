@@ -386,13 +386,17 @@ describe('createUseStickToBottomController', () => {
       const stopSecond = vi.fn();
       const oldWrite = vi.fn();
       const write = vi.fn();
+      const oldScroll = vi.fn();
+      const scroll = vi.fn();
       const first = host.connect({
+        handleScroll: oldScroll,
         beginReading() {},
         restoreRange() { controller.applyMeasuredShift(60); },
         noteScrollTopWritten: oldWrite,
         subscribeContentGeometry: () => stopFirst,
       });
       const second = host.connect({
+        handleScroll: scroll,
         beginReading() {},
         restoreRange() {},
         noteScrollTopWritten: write,
@@ -402,6 +406,9 @@ describe('createUseStickToBottomController', () => {
       expect(oldWrite).toHaveBeenCalledWith(180, 'shift');
       first();
       controller.readAt(90);
+      fireScroll(scrollEl);
+      expect(scroll).toHaveBeenCalledExactlyOnceWith(90);
+      expect(oldScroll).not.toHaveBeenCalled();
       expect(oldWrite).toHaveBeenCalledOnce();
       expect(write).toHaveBeenCalledOnce();
       expect(write).toHaveBeenCalledWith(90, 'place');
@@ -439,6 +446,7 @@ describe('createUseStickToBottomController', () => {
       const beginReading = vi.fn();
       const unsubscribe = host.connect({
         beginReading,
+        handleScroll() {},
         restoreRange() {},
         noteScrollTopWritten(top) {
           expect(controller.owner).toBe('reading');

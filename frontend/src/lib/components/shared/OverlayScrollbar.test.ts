@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
@@ -123,8 +123,12 @@ function controlFor(target: HTMLElement, handlers: {
   begin?: () => void;
   end?: (atBottom: boolean) => void;
 } = {}) {
+  const geometry = new ScrollbarGeometry();
+  const report = () => geometry.handleScroll(target.scrollTop);
+  target.addEventListener('scroll', report);
+  onTestFinished(() => target.removeEventListener('scroll', report));
   return {
-    geometry: new ScrollbarGeometry(),
+    geometry,
     get following() { return handlers.following?.() ?? false; },
     restoreRange() {},
     begin: () => handlers.begin?.(),

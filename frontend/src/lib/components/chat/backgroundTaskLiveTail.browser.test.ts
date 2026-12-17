@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { raf } from '../../../test/helpers/browserFrames';
+import { expectReaderThumb } from '../../../test/helpers/listScrollbar';
 import { render } from '@testing-library/svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import BackgroundTaskLiveTail from './BackgroundTaskLiveTail.svelte';
@@ -47,6 +48,13 @@ describe('background task live tail', () => {
       await raf();
       await raf();
       expect(scroll.scrollTop).toBe(parked);
+      await expectReaderThumb(scroll);
+
+      const fade = scroll.parentElement!.querySelector('.scroll-top-fade')!;
+      expect(fade.classList.contains('opacity-0')).toBe(false);
+      scroll.scrollTop = 0;
+      await raf();
+      expect(fade.classList.contains('opacity-0')).toBe(true);
     } finally {
       view.unmount();
     }

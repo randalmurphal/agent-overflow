@@ -1,6 +1,7 @@
-import { watchReaderScrollInput } from './readerInput';
+import { reportReaderNavigation, watchReaderScrollInput } from './readerInput';
+import { ScrollbarGeometry } from './overlayScrollbar';
 import { shiftWithContent } from './ledger';
-import type { ScrollDestination } from './types';
+import type { OverlayScrollbarControl, ScrollDestination } from './types';
 import type { ContentGeometrySample, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
 
 type Release = () => void;
@@ -58,6 +59,7 @@ export type ListAnchor = 'offset' | 'row' | 'row-or-start';
 type Scroller = () => HTMLElement | undefined;
 type Options = Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'>;
 export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
+  readonly scrollbar: OverlayScrollbarControl & { geometry: ScrollbarGeometry };
   /** One viewport owns the list until detached or replaced. */
   attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release): Release;
   restoreRange(): void;
@@ -70,19 +72,33 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
 export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options: Options = {}): StandaloneListHost | RowHost {
   let revision = 0;
   const list = createListBinding<StandaloneListConnection>();
+  const geometry = new ScrollbarGeometry();
+  function applyScrollTarget(to: ScrollDestination) {
+    const el = scroller();
+    if (!el) return;
+    const target = list.resolve(to);
+    // A scrollbar drag and an index placement are both authored writes.
+    // Publish the readback before the scroll event can look like travel.
+    shiftWithContent(el, target - el.scrollTop);
+    list.current?.noteScrollTopWritten(el.scrollTop, 'place');
+  }
   const host = {
     kind: 'standalone',
     connect: list.connect,
     attachViewport: list.attachViewport,
     restoreRange: list.restoreRange,
-    applyScrollTarget(to: ScrollDestination) {
-      const el = scroller();
-      if (!el) return;
-      const target = list.resolve(to);
-      // A scrollbar drag and an index placement are both authored writes.
-      // Publish the readback before the scroll event can look like travel.
-      shiftWithContent(el, target - el.scrollTop);
-      list.current?.noteScrollTopWritten(el.scrollTop, 'place');
+    applyScrollTarget,
+    scrollbar: {
+      geometry,
+      following: false,
+      restoreRange: list.restoreRange,
+      begin() { reportReaderNavigation(scroller()); },
+      scrollTo: applyScrollTarget,
+      end() {},
+    },
+    publishScroll(top) {
+      geometry.handleScroll(top);
+      list.current?.handleScroll(Math.max(0, top));
     },
     readerInputRevision: () => revision,
     watchReaderInput(el) {

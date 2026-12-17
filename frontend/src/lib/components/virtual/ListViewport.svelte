@@ -5,8 +5,7 @@
   import type { HTMLAttributes } from 'svelte/elements';
   import { createLifetime } from '../../utils/lifetime';
   import type { StandaloneListHost } from '../../utils/scroll/list';
-  import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
-  import { reportReaderNavigation } from '../../utils/scroll/readerInput';
+  import { readScrollMetrics } from '../../utils/scroll/overlayScrollbar';
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
 
@@ -34,18 +33,7 @@
   }: Props = $props();
 
   const id = $props.id();
-  const geometry = new ScrollbarGeometry();
-  function standalone(host: StandaloneListHost): OverlayScrollbarControl {
-    return {
-      geometry,
-      following: false,
-      restoreRange: host.restoreRange,
-      begin() { reportReaderNavigation(scroller); },
-      scrollTo: host.applyScrollTarget,
-      end() {},
-    };
-  }
-  const control = $derived('geometry' in owner ? owner : standalone(owner));
+  const control = $derived('scrollbar' in owner ? owner.scrollbar : owner);
 
   // The list publishes after its rows resize. Observing their common
   // parent instead would invalidate an ancestor in the same resize pass.
@@ -53,19 +41,23 @@
     const host = owner;
     if (!('attachViewport' in host)) return;
     const life = createLifetime();
-    const measure = () => geometry.update(readScrollMetrics(el));
+    const measure = () => host.scrollbar.geometry.update(readScrollMetrics(el));
     const observer = footer && typeof ResizeObserver !== 'undefined'
       ? life.observe(new ResizeObserver(measure), footer)
       : undefined;
     life.add(untrack(() => host.attachViewport(() => {
       measure();
       onGeometry?.();
-    }, () => {
+    }, observer ? () => {
       // When only the footer is present, its observer also measures the
       // viewport. Return that job to the list as soon as it mounts.
-      observer?.observe(el);
-      return () => observer?.unobserve(el);
-    })));
+      observer.observe(el);
+      const stop = life.listen(el, 'scroll', () => host.publishScroll(el.scrollTop), { passive: true });
+      return () => {
+        stop();
+        observer.unobserve(el);
+      };
+    } : undefined)));
     return life.dispose;
   }
 

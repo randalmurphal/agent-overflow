@@ -152,6 +152,7 @@
       kind: 'standalone',
       readerInputRevision: list.readerInputRevision,
       watchReaderInput: list.watchReaderInput,
+      publishScroll: list.publishScroll,
       applyScrollTarget(to: ScrollDestination) {
         if (!scrollEl) return;
         if (!applyScrollTargetProp) return list.applyScrollTarget(to);

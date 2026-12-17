@@ -13,7 +13,6 @@ import type { ScrollWriteKind, AttributedReaderInput, FollowBlock, ScrollOwner }
 import {
   GESTURE_SESSION_GAP_MS, inScrollbarGutter, navigationKeyScrollDelta, ScrollGesture, TouchDrag, UnclaimedTravel,
 } from './readerInput';
-import { observedScrollTopFromEvent, recordScrollEventObservation } from './eventObservation';
 import { wheelDeltaPx } from './overlayScrollbar';
 
 export const RECENT_DOWN_INTENT_WINDOW_MS = 250;
@@ -77,6 +76,8 @@ export interface ScrollIntentDeps {
   spring: Pick<SpringChase, 'cancel' | 'clearStructuralAppend'>;
   /** Classify a raw DOM scrollTop sample through the single position ledger and commit state (scroll event only). */
   observeScrollTop(rawTop: number): LedgerObservation;
+  /** Publish every target event after intent is resolved, including clamps and write echoes. */
+  onScroll(rawTop: number, boundedTop: number): void;
   /** Pure read-only classification against current ledger state without mutating `knownTop` or pending shifts. */
   peekScrollTop(rawTop: number): LedgerObservation;
   /** Lazily seed the ledger's knownTop when unset before a gesture moves the scroller. */
@@ -567,11 +568,16 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     if (!scrollEl) return;
     // Capture-phase registration also delivers descendant scroll events; ignore them.
     if (event.target !== scrollEl) return;
-    const observed = observedScrollTopFromEvent(event);
-    const rawTop = observed ?? scrollEl.scrollTop;
-    if (observed === undefined) recordScrollEventObservation(event, rawTop);
+    // A write readback can be overtaken by find, focus or a clamp before
+    // its scroll event. Read once here, then finish attribution before the
+    // list can move the viewport again.
+    const rawTop = scrollEl.scrollTop;
+    const observation = deps.observeScrollTop(rawTop);
+    classifyScroll(scrollEl, observation);
+    deps.onScroll(rawTop, observation.top);
+  }
 
-    const obs = deps.observeScrollTop(rawTop);
+  function classifyScroll(scrollEl: HTMLElement, obs: LedgerObservation): void {
     if (obs.kind === 'clamp') {
       uncommittedUpwardPx = 0;
       downLanding = null;
@@ -762,8 +768,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function attach(el: HTMLElement): void {
     life.listen(el, 'wheel', handleWheel, { passive: true });
-    // Capture on the target runs before the virtualizer's ordinary listener.
-    // That lets both owners share this machine's one scrollTop observation.
+    // Classify and deliver before an unrelated target listener can write.
     life.listen(el, 'scroll', handleScroll, { passive: true, capture: true });
     life.listen(el, 'pointerdown', handlePointerDown, { passive: true });
     life.listen(el, 'keydown', handleKeydown);

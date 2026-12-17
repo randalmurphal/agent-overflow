@@ -14,7 +14,6 @@
 
   import { onDestroy } from 'svelte';
   import { canConsumeDelta } from '../../utils/scroll/wheelAttribution';
-  import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import {
     readScrollMetrics,
     scrollTopForDrag,
@@ -191,11 +190,11 @@
     }, remaining);
   }
 
-  function markActive(): void {
+  function markActive(top?: number): void {
     // Reveal transition: geometry went stale while the bar was hidden
-    // (hidden bars skip every sample — see onScroll), so the thumb must
+    // (hidden bars skip every scroll sample), so the thumb must
     // be repositioned before this frame shows it.
-    if (!recentlyActive && !dragging) sample();
+    if (!recentlyActive && !dragging && target) sample(target, readScrollMetrics(target, top));
     recentlyActive = true;
     idleDeadline = Date.now() + IDLE_HIDE_MS;
     scheduleIdleHide();
@@ -212,10 +211,6 @@
   }
 
   function sample(sampleTarget = target, deliveredMetrics?: ScrollMetrics): void {
-    if (deliveredMetrics && trackPx > 0 && deliveredMetrics.clientHeight === metrics.clientHeight) {
-      applyMetrics(deliveredMetrics);
-      return;
-    }
     if (sampleTarget) {
       applyMetrics(deliveredMetrics ?? readScrollMetrics(sampleTarget));
     }
@@ -307,47 +302,27 @@
     trackPx = 0;
     scrollable = !!el && geometry.scrollable;
     if (!el) return;
-    function onScroll(event: Event): void {
-      // A streaming surface pins itself to new content on every chunk, and
-      // each pin is a scroll event. Fading on those would mean never fading.
-      if (!control.following) markActive();
-      // A hidden bar is inert: sampling here writes `style:top` on an
-      // opacity-0 thumb on EVERY glide frame (× every mounted bar), which
-      // alone kept style→paint→layerize→raster running for whole streaming
-      // turns (measured 2026-08-25: the dominant renderer garbage source).
-      // markActive() re-samples on the hidden→visible transition, so the
-      // thumb is fresh the frame it can first be seen.
-      if (recentlyActive || dragging) {
-        const observedTop = observedScrollTopFromEvent(event);
-        if (observedTop !== undefined && metrics.scrollHeight > 0 && trackPx > 0) {
-          if (observedTop !== metrics.scrollTop) {
-            metrics = {
-              scrollTop: observedTop,
-              scrollHeight: metrics.scrollHeight,
-              clientHeight: metrics.clientHeight,
-            };
-          }
-        } else {
-          sample();
+    const unsubscribe = geometry.subscribe({
+      onScroll(top) {
+        // A pin on every streaming chunk must neither reveal the bar nor
+        // update a hidden thumb's style. Reveal samples with this same top.
+        if (!control.following) markActive(top);
+        if (!recentlyActive && !dragging) return;
+        if (!metrics.scrollHeight || !trackPx) sample(el, readScrollMetrics(el, top));
+        else if (top !== metrics.scrollTop) metrics = { ...metrics, scrollTop: top };
+      },
+      onGeometry(delivered) {
+        scrollable = delivered !== null;
+        if (!delivered) {
+          metrics = EMPTY_METRICS;
+        } else if (recentlyActive || dragging || !thumb.visible) {
+          if (trackPx > 0 && delivered.clientHeight === metrics.clientHeight) applyMetrics(delivered);
+          else sample(el, delivered);
         }
-      }
-    }
-    const life = createLifetime();
-    life.listen(el, 'scroll', onScroll, { passive: true });
-    // Measurements come from the same owner as scroll writes. A late bar
-    // already knows whether it can reveal. Its first interaction samples
-    // the track after layout, just like any other hidden bar.
-    const unsubscribe = geometry.subscribe((delivered) => {
-      scrollable = delivered !== null;
-      if (!delivered) {
-        metrics = EMPTY_METRICS;
-      } else if (recentlyActive || dragging || !thumb.visible) {
-        sample(el, delivered);
-      }
+      },
     });
     return () => {
       unsubscribe();
-      life.dispose();
       const active = drag;
       if (active?.target === el) {
         try {

@@ -16,7 +16,6 @@ import type {
 } from '../../utils/virtual/types';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
-import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
@@ -276,40 +275,43 @@ describe('mount + tail seeding', () => {
     }
   });
 
-  it('reuses the intent owner scrollTop observation', async () => {
-    const { scrollEl } = mountHarness();
-    await waitFor(() => mountedRowIndexes(scrollEl).length > 0, 'rows to mount');
-    let prototype: object | null = scrollEl;
-    let descriptor: PropertyDescriptor | undefined;
-    while (prototype && !descriptor) {
-      prototype = Object.getPrototypeOf(prototype) as object | null;
-      if (prototype) descriptor = Object.getOwnPropertyDescriptor(prototype, 'scrollTop');
-    }
-    if (!descriptor?.get || !descriptor.set) {
-      throw new Error('browser scrollTop accessor was unavailable');
-    }
-    let reads = 0;
-    Object.defineProperty(scrollEl, 'scrollTop', {
-      configurable: true,
-      get() {
-        reads++;
-        return descriptor.get?.call(this);
-      },
-      set(value: number) {
-        descriptor.set?.call(this, value);
-      },
+  it('delivers one event-time position to the controller, list and thumb', async () => {
+    const stick = createUseStickToBottomController();
+    onTestFinished(() => stick.detach());
+    const positions: number[] = [];
+    const thumb: number[] = [];
+    const { scrollEl } = mountHarness({
+      controlledHost: stick.virtualizerHost,
+      onscroll: (top) => positions.push(top),
     });
-    onTestFinished(() => {
-      if (!Reflect.deleteProperty(scrollEl, 'scrollTop')) {
-        throw new Error('browser scrollTop test accessor could not be removed');
-      }
+    stick.attach(scrollEl, 'virtualizer');
+    await waitForStableGeometry(scrollEl, 'initial placement');
+    stick.stopFollowing();
+    const unbind = stick.overlayScrollbarControl.geometry.subscribe({
+      onGeometry() {},
+      onScroll(top) { thumb.push(top); },
     });
-    const event = new Event('scroll');
-    recordScrollEventObservation(event, 0);
+    onTestFinished(unbind);
+    positions.length = 0;
+    scrollEl.scrollTop = 430;
+    const read = vi.spyOn(scrollEl, 'scrollTop', 'get');
+    try {
+      scrollEl.dispatchEvent(new Event('scroll'));
+      expect(read).toHaveBeenCalledOnce();
+      expect(stick.virtualizerHost.knownScrollTop()).toBe(430);
+      expect(positions).toEqual([430]);
+      expect(thumb).toEqual([430]);
 
-    scrollEl.dispatchEvent(event);
-
-    expect(reads).toBe(0);
+      // The thumb sees the raw elastic sample. The rendered window
+      // still belongs to the last accepted position.
+      read.mockReturnValueOnce(-8);
+      scrollEl.dispatchEvent(new Event('scroll'));
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(positions).toEqual([430, 430]);
+      expect(thumb).toEqual([430, -8]);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('mounts a tail-anchored subset and keeps totalSize === scrollHeight', async () => {
@@ -753,9 +755,12 @@ describe('exact leading header', () => {
     // Input reaches the new range before WebKit reports the +200 write.
     // A subpixel readback difference on that write is not reader travel.
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
-    const echo = new Event('scroll');
-    recordScrollEventObservation(echo, 620.0001);
-    scrollEl.dispatchEvent(echo);
+    const echo = vi.spyOn(scrollEl, 'scrollTop', 'get').mockReturnValueOnce(620.0001);
+    try {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    } finally {
+      echo.mockRestore();
+    }
     scrollEl.dispatchEvent(new Event('scrollend'));
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
 

@@ -16,14 +16,19 @@ function metrics(scrollTop: number, clientHeight: number, scrollHeight: number):
 
 it('keeps the replacement thumb subscribed when its predecessor unmounts', () => {
   const source = new ScrollbarGeometry();
-  const first = source.subscribe(() => {});
+  const first = source.subscribe({ onGeometry() {}, onScroll() {} });
   const offsets: number[] = [];
-  const second = source.subscribe((sample) => { if (sample) offsets.push(sample.scrollTop); });
+  const second = source.subscribe({
+    onGeometry(sample) { if (sample) offsets.push(sample.scrollTop); },
+    onScroll(top) { offsets.push(top); },
+  });
   first();
   source.update(metrics(80, 100, 400));
+  source.handleScroll(85);
   second();
+  source.handleScroll(90);
   source.update(metrics(90, 100, 400));
-  expect(offsets).toEqual([80]);
+  expect(offsets).toEqual([80, 85]);
 });
 
 describe('thumbMetrics', () => {

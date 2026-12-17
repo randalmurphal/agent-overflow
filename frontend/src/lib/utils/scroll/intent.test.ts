@@ -11,7 +11,6 @@ import { bottomClampTolerancePx, type LedgerObservation } from './ledger';
 import { ScrollGrid } from './grid';
 import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
-import { observedScrollTopFromEvent } from './eventObservation';
 import type { ScrollWriteKind, AttributedReaderInput } from './types';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 import { setUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -91,6 +90,7 @@ function harness(
     },
     bottomClampTolerancePx: () => bottomClampTolerancePx(UNIT_GRID),
     spring,
+    onScroll: vi.fn(),
     observeScrollTop: (rawTop: number): LedgerObservation => {
       if (state.elasticNext || rawTop < 0) {
         state.elasticNext = false;
@@ -687,82 +687,22 @@ describe('pointer', () => {
 });
 
 describe('programmatic write tagging', () => {
-  it('reads the event position once and shares the tagged observation', () => {
-    const h = build();
-    let top = 600;
-    let reads = 0;
-    Object.defineProperty(h.scrollEl, 'scrollTop', {
-      configurable: true,
-      get: () => {
-        reads++;
-        return top;
-      },
-      set: (next: number) => {
-        top = next;
-      },
-    });
-    h.recordProgrammaticWrite(top);
-    const event = new Event('scroll');
-
-    h.scrollEl.dispatchEvent(event);
-
-    expect(reads).toBe(1);
-    expect(observedScrollTopFromEvent(event)).toBe(600);
-  });
-
-  it('invalidates programmatic attribution before reader input moves the surface', () => {
-    const h = build();
-    let top = 600;
-    let reads = 0;
-    Object.defineProperty(h.scrollEl, 'scrollTop', {
-      configurable: true,
-      get: () => {
-        reads++;
-        return top;
-      },
-      set: (next: number) => {
-        top = next;
-      },
-    });
-    h.recordProgrammaticWrite(top);
-    wheel(h.scrollEl, { deltaY: 10 });
-    top = 640;
-    const event = new Event('scroll');
-
-    h.scrollEl.dispatchEvent(event);
-
-    expect(reads).toBe(1);
-    expect(observedScrollTopFromEvent(event)).toBe(640);
-  });
-
-  it('does not substitute an authored offset for an external scroll that raced its event', () => {
-    const h = build();
-    let top = 600;
-    Object.defineProperty(h.scrollEl, 'scrollTop', {
-      configurable: true,
-      get: () => top,
-      set: (next: number) => {
-        top = next;
-      },
-    });
-    h.recordProgrammaticWrite(top);
-
-    top = 240;
-    const event = new Event('scroll');
-    h.scrollEl.dispatchEvent(event);
-
-    expect(observedScrollTopFromEvent(event)).toBe(240);
-    expect(h.onObservedScrollMove).toHaveBeenCalledOnce();
-  });
-
-  it('a scroll matching a recorded write is classified as authored, not reader movement', () => {
+  it.each([
+    { source: 'write echo', top: 600, wheelDelta: 0 },
+    { source: 'wheel after a write', top: 640, wheelDelta: 10 },
+    { source: 'external move racing a write', top: 240, wheelDelta: 0 },
+  ])('reads and delivers the event position once for a $source', ({ top, wheelDelta }) => {
     const h = build();
     h.recordProgrammaticWrite(600);
-    h.scrollEl.scrollTop = 600;
+    if (wheelDelta) wheel(h.scrollEl, { deltaY: wheelDelta });
+    const read = vi.fn(() => top);
+    Object.defineProperty(h.scrollEl, 'scrollTop', { configurable: true, get: read });
 
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
-    expect(h.onObservedScrollMove).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(h.deps.onScroll).toHaveBeenCalledExactlyOnceWith(top, top);
+    expect(h.onObservedScrollMove).toHaveBeenCalledTimes(top === 600 ? 0 : 1);
   });
 
   it('a scroll away from the known position is observed as movement', () => {

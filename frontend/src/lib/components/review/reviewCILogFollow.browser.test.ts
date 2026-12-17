@@ -18,7 +18,7 @@ import ReviewCILogView from './ReviewCILogView.svelte';
 import type { CIJob } from '../../types/models';
 import { FakeCILog, numberedLines, section } from '../../../test/helpers/ciLog';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
-import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
+import { expectClearOfScrollbar, expectReaderThumb } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { isMacPlatform } from '../../utils/platform';
 
@@ -131,6 +131,7 @@ describe('ReviewCILogView tail follow', () => {
     await raf();
     await raf();
     expect(scroll.scrollTop).toBe(readingAt);
+    await expectReaderThumb(scroll);
 
     fake.grow(numberedLines(GROWTH_LINES, FIRST_LINES + 1));
     p.log = fake.state;

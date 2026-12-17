@@ -44,6 +44,9 @@ function mountOutsidePlacementScrollbar(restoreRange = () => {}): {
   clipHost.appendChild(scroller);
 
   const geometry = new ScrollbarGeometry();
+  const report = () => geometry.handleScroll(scroller.scrollTop);
+  scroller.addEventListener('scroll', report);
+  cleanups.push(() => scroller.removeEventListener('scroll', report));
   const metrics = readScrollMetrics(scroller);
   geometry.update(metrics);
 

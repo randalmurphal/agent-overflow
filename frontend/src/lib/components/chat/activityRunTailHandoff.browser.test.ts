@@ -28,8 +28,8 @@ import { tick } from 'svelte';
 import { registerNestedScroller } from '../../utils/scroll/wheelAttribution';
 import { makeItem } from '../../../test/helpers/chat';
 import { holdGestureClock, raf, waitFor } from '../../../test/helpers/browserFrames';
+import { expectReaderThumb } from '../../../test/helpers/listScrollbar';
 import {
-  expandActivityRuns,
   mountTimeline,
   setupTimelineHarness,
   type QuietBottomOptions,
@@ -356,27 +356,15 @@ describe('tail handoff', () => {
     expect(clipGap(clip), 'the follow must still hold the bottom').toBeLessThanOrEqual(DRIFT_PX);
   });
 
-  it('a real reader scroll still shows the thumb', async () => {
-    // The suppression must not swallow the thumb's whole reason to exist:
-    // a wheel gesture inside a settled run is the reader scrolling, and the
-    // bar is how they see where they are.
-    const threadId = 'thread-handoff-c';
-    const seed: Item[] = [];
-    for (let i = 0; i < 18; i += 1) seed.push(tool(`t${i}`, i, threadId));
-    seed.push(prose('p0', 30, threadId));
-
-    const { scrollEl, host } = await mountTimeline(threadId, seed, QUIET_BOTTOM);
-    await expandActivityRuns(scrollEl);
-    const clip = clipOf(host);
-    expect(clip.scrollHeight).toBeGreaterThan(clip.clientHeight + 40);
-    const bar = barOf(clip);
-
-    for (let i = 0; i < 3; i += 1) {
-      clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
-      clip.scrollTop -= 40;
-      await raf();
-    }
-    await waitFor(() => barShowing(bar), 'bar to show on a reader scroll');
+  it.each(['live', 'settled'])('the thumb follows the reader in a %s run', async (phase) => {
+    const { clip } = await mountInputRun(phase);
+    const driver = phase === 'live' ? 'controller' : 'settle';
+    await waitFor(() => clip.dataset.scrollOwner === driver, driver);
+    expect(clip.scrollTop).toBeGreaterThan(120);
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    clip.scrollTop -= 120;
+    await raf();
+    await expectReaderThumb(clip);
   });
 
   async function mountInputRun(phase: string) {

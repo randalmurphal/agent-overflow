@@ -35,7 +35,6 @@
   import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
   import { shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
-  import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import {
@@ -121,6 +120,7 @@
           LIVE_CONTENT_ACTIVE_HOLD_MS,
         ),
       onElementGeometry: processClipGeometry,
+      onElementScroll: onClipScroll,
       onScrollTopWritten: (top, kind) => {
         if (kind !== 'reader') notePlacement(top);
         fadedTop = top > FADE_EPSILON_PX;
@@ -488,12 +488,11 @@
     }, opts);
     life.listen(clip, 'keydown', (e) => input(navigationKeyScrollDelta(e, clip)));
     life.listen(clip, 'pointerdown', () => { pagingArmed = true; }, opts);
+    life.listen(clip, 'scroll', () => onClipScroll(clip.scrollTop), opts);
   }
 
-  function onClipScroll(event: Event): void {
-    const clip = clipEl;
-    if (!clip) return;
-    const top = observedScrollTopFromEvent(event) ?? clip.scrollTop;
+  function onClipScroll(top: number): void {
+    scrollbarGeometry.handleScroll(top);
     if (!pagingArmed || dragOwner !== null) layout.place(top);
     if (pagingArmed) layout.handleScroll(top, publishClipScroll);
   }
@@ -771,7 +770,6 @@
           {@attach attachClip}
           {@attach holdHeadRow(mountedHeadKey)}
           {@attach focusRequestedRow(pane.activityRuns.revision)}
-          onscroll={onClipScroll}
           data-testid="activity-run-clip"
           data-scroll-owner={stick ? 'controller' : 'settle'}
         >
