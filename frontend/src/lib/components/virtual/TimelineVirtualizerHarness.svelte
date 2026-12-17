@@ -157,7 +157,10 @@
   const scrollHost = $derived<VirtualizerScrollHost>(
     controlledHost ?? {
       kind: 'standalone',
-      applyScrollTarget: applyScrollTargetProp ?? list.applyScrollTarget,
+      applyScrollTarget(top: number) {
+        (applyScrollTargetProp ?? list.applyScrollTarget)(top);
+        if (scrollEl) publishWrite?.(scrollEl.scrollTop, 'place');
+      },
       connect(list) {
         publishWrite = list.noteScrollTopWritten;
         return () => { publishWrite = undefined; };

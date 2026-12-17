@@ -347,9 +347,9 @@
     const position = resolveReadingAnchor(built, files, blockRows, target);
     if (!position) return;
     if (ref.holds(position.index)) {
-      const top = Math.max(0, ref.getItemOffset(position.index) + position.offset);
+      const top = () => Math.max(0, ref.getItemOffset(position.index) + position.offset);
       if (action === 'open') scrollHost.applyScrollTarget(top);
-      else shiftWithContent(el, top - el.scrollTop);
+      else shiftWithContent(el, top() - el.scrollTop);
     } else {
       ref.scrollToIndex(position.index, { offset: position.offset });
     }
@@ -578,7 +578,7 @@
   /** Find: moves the view by `delta` pixels through the scroll owner. */
   export function scrollFindBy(delta: number): void {
     const el = scrollEl;
-    if (el && delta !== 0) scrollHost.applyScrollTarget(Math.max(0, el.scrollTop + delta));
+    if (el && delta !== 0) scrollHost.applyScrollTarget(() => Math.max(0, el.scrollTop + delta));
   }
 
   // Intra-row straddle-shift tracking (`sampleReadingAnchor`) only matters when

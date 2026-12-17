@@ -6,6 +6,7 @@ import { createLifetime } from '../lifetime';
 import { remainingShift } from './ledger';
 import { inScrollbarGutter, navigationKeyScrollDelta } from './readerInput';
 import { createScrollEndSynthesis } from './scrollEndSynthesis';
+import type { ScrollDestination } from './types';
 import { wheelConsumedBelow } from './wheelAttribution';
 
 // An overlay scrollbar or a controller taking over a list must see the
@@ -14,6 +15,11 @@ const layouts = new WeakMap<HTMLElement, () => void>();
 
 export function settleScrollLayout(scroller: HTMLElement): void {
   layouts.get(scroller)?.();
+}
+
+export function resolveScrollDestination(scroller: HTMLElement, to: ScrollDestination): number {
+  settleScrollLayout(scroller);
+  return typeof to === 'number' ? to : to();
 }
 
 export function createScrollLayout(

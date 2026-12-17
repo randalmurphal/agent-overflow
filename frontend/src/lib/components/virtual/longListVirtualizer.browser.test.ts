@@ -103,6 +103,22 @@ describe('LongListVirtualizer', () => {
     expect(topRow(scrollEl)).toMatchObject({ id: middle, into: 35 });
   });
 
+  it('accounts for scrollbar placements through unmeasured rows before their scroll events', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(200, 100, 60));
+    const list = harness.handle()!;
+    for (const top of [4800, 8200]) {
+      harness.place(top);
+      expect(list.getScrollOffset()).toBe(top);
+      scrollEl.dispatchEvent(new Event('scroll'));
+      await settle(scrollEl);
+      const before = contentPosition(scrollEl, 100);
+      const placed = scrollEl.scrollTop;
+      scrollEl.dispatchEvent(new Event('scrollend'));
+      expect(scrollEl.scrollTop).toBe(placed);
+      expect(contentPosition(scrollEl, 100)).toBe(before);
+    }
+  });
+
   it('holds a list that fits whole', async () => {
     const { scrollEl } = await mountHarness(makeRows(100));
     expect(scrollEl.scrollHeight).toBe(10_000);

@@ -128,7 +128,7 @@ export interface ControlledVirtualizerScrollHost {
 export interface StandaloneVirtualizerScrollHost {
   readonly kind: 'standalone';
   readonly applyScrollTarget: (top: number) => void;
-  readonly connect?: ControlledVirtualizerScrollHost['connect'];
+  readonly connect: ControlledVirtualizerScrollHost['connect'];
   readonly trackReadingAnchor?: (offset?: number) => boolean;
   readonly readerInputRevision?: () => number;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */

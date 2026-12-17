@@ -93,7 +93,11 @@ export interface VirtualEnd {
   lastIndex: number;
 }
 
-export type ReadingPosition = number | {
+// Numbers name absolute offsets in the full range. A placement based
+// on the current viewport must measure after any held shift is applied.
+export type ScrollDestination = number | (() => number);
+
+export type ReadingPosition = ScrollDestination | {
   list: Pick<TimelineVirtualizerHandle, 'scrollToIndex'>;
   index: number;
   align?: ScrollToIndexAlign;

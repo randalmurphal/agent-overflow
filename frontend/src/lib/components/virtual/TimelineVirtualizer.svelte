@@ -978,7 +978,7 @@
   // Connect after commit so the old list has already released the host.
   $effect(() => {
     const host = scrollHost;
-    return untrack(() => host.connect?.({
+    return untrack(() => host.connect({
       noteScrollTopWritten: position.noteScrollTopWritten,
       subscribeContentGeometry,
     }));

@@ -434,7 +434,7 @@ export function createUseStickToBottomController(
 
   function readAt(position: ReadingPosition): void {
     intent.escape();
-    if (typeof position === 'number') {
+    if (typeof position !== 'object') {
       writeVirtualTarget(position);
     } else {
       const { list, index, ...options } = position;
@@ -647,7 +647,11 @@ export function createUseStickToBottomController(
       if (released) return;
       released = true;
       pauseDepth -= 1;
-      const willRepin = repin && following();
+      // A pause can include a browser clamp followed by a layout shift.
+      // Return the full scroll range before sampling a new bottom target.
+      const resumed = following();
+      if (resumed && scrollEl) settleScrollLayout(scrollEl);
+      const willRepin = repin && resumed;
       if (trace) trace('scroll.pause.release', () => ({
         pauseDepth,
         willRepin,

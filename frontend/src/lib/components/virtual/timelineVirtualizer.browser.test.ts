@@ -715,6 +715,33 @@ describe('exact leading header', () => {
     expect(rowEl(scrollEl, 'next-row-2')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
   });
 
+  it('restores the full range on pause release after a clamp during follow', async () => {
+    const stick = createUseStickToBottomController();
+    onTestFinished(() => stick.detach());
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      renderAll: true,
+      headerSize: 60,
+      footerSize: 200,
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    await waitForStableGeometry(scrollEl, 'before layout pause');
+    stick.jumpToBottom();
+    const release = stick.pauseAutoScroll();
+    harness.setFooterSize(40);
+    await tick();
+    expect(scrollEl.scrollTop).toBe(1500);
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(stick.owner).toBe('following');
+    harness.setHeaderSize(220);
+    await tick();
+    release();
+    expect(harness.handle()!.getTotalSize()).toBe(2260);
+    expect(scrollEl.scrollTop).toBe(1660);
+  });
+
   it('lets a native wheel finish the last pixels after follow resumes inside the landing tolerance', async () => {
     const stick = createUseStickToBottomController();
     onTestFinished(() => stick.detach());
@@ -750,7 +777,7 @@ describe('exact leading header', () => {
     expect(scrollEl.scrollHeight - scrollEl.clientHeight).toBe(scrollEl.scrollTop);
   });
 
-  for (const action of ['placement', 'follow', 'shrink'] as const) {
+  for (const action of ['placement', 'relative', 'follow', 'shrink'] as const) {
     it(`reconciles a pending layout shift with the controller on ${action}`, async () => {
       const stick = createUseStickToBottomController();
       onTestFinished(() => stick.detach());
@@ -775,13 +802,14 @@ describe('exact leading header', () => {
       expect(list.getScrollOffset()).toBe(start);
       expect(list.getTotalSize()).toBe(shrinking ? 2260 : 2100);
       if (action === 'placement') stick.readAt(200);
+      if (action === 'relative') stick.readAt(() => scrollEl.scrollTop + 40);
       if (action === 'follow') stick.followReplacement();
       if (shrinking) {
         scrollEl.scrollTop += 20;
         scrollEl.dispatchEvent(new Event('scrollend'));
       }
       expect(list.getTotalSize()).toBe(shrinking ? 2100 : 2260);
-      const expected = action === 'placement' ? 200 : shrinking ? 1450 : 576;
+      const expected = { placement: 200, relative: 616, shrink: 1450, follow: 576 }[action];
       expect(list.getScrollOffset()).toBe(expected);
       expect(scrollEl.scrollTop).toBe(expected);
       scrollEl.dispatchEvent(new Event('scrollend'));

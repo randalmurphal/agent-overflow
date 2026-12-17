@@ -1,5 +1,7 @@
+import { resolveScrollDestination } from './layout';
 import { shiftWithContent } from './ledger';
-import type { StandaloneVirtualizerScrollHost } from '../virtual/types';
+import type { ScrollDestination } from './types';
+import type { StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
 
 export type ListAnchor = 'offset' | 'row' | 'row-or-start';
 
@@ -8,23 +10,30 @@ export function standaloneScrollHost(
   scroller: () => HTMLElement | undefined,
   anchor: ListAnchor,
   options: Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor' | 'readerInputRevision'> = {},
-): StandaloneVirtualizerScrollHost {
-  // An index target can be corrected over several frames. Native scrolling
-  // may already be ahead of the DOM when any of those corrections lands.
-  function moveTo(top: number, liveTop?: number): void {
-    const el = scroller();
-    if (el) shiftWithContent(el, top - (liveTop ?? el.scrollTop));
-  }
-
+) {
+  let list: VirtualizerConnection | undefined;
   return {
     kind: 'standalone',
-    applyScrollTarget: moveTo,
+    connect(connection) {
+      list = connection;
+      return () => { if (list === connection) list = undefined; };
+    },
+    applyScrollTarget(to: ScrollDestination) {
+      const el = scroller();
+      if (!el) return;
+      const target = resolveScrollDestination(el, to);
+      // A scrollbar drag and an index placement are both authored writes.
+      // Publish the readback before the scroll event can look like travel.
+      shiftWithContent(el, target - el.scrollTop);
+      list?.noteScrollTopWritten(el.scrollTop, 'place');
+    },
     readerInputRevision: options.readerInputRevision,
     trackReadingAnchor: anchor === 'offset' ? () => false : options.trackReadingAnchor,
     onCompensation: anchor === 'offset' ? undefined : (change, liveTop) => {
       if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return 'place';
-      moveTo(change.target, liveTop);
+      const el = scroller();
+      if (el) shiftWithContent(el, change.target - liveTop);
       return 'shift';
     },
-  };
+  } satisfies StandaloneVirtualizerScrollHost;
 }

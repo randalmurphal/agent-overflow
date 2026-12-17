@@ -226,7 +226,6 @@ export function createListPosition(source: ListPositionSource) {
     readerInputRevision: () => source.host.readerInputRevision?.(),
     applyScrollTarget(target) {
       source.host.applyScrollTarget(target);
-      if (source.host.kind === 'standalone') noteScrollTopWritten(liveTop(), 'place');
       return top;
     },
   });

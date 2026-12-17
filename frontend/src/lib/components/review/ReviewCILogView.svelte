@@ -287,7 +287,7 @@
     const el = scrollEl;
     if (!el || delta === 0) return;
     listRef?.revalidate();
-    stick.readAt(Math.max(0, el.scrollTop + delta));
+    stick.readAt(() => Math.max(0, el.scrollTop + delta));
   }
 
   let copiedKey: string | null = $state(null);

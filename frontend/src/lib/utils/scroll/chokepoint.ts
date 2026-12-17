@@ -11,10 +11,10 @@ import type { SampledPosition } from './position';
 import { ARRIVAL_DISTANCE_PX } from './resolver';
 import type { ArrivalReadback, SpringChaseDeps } from './springTypes';
 import { trace } from './trace';
-import { settleScrollLayout } from './layout';
+import { resolveScrollDestination } from './layout';
 import type {
   ArrivalCaller, BottomClaimCaller, FollowBlock, FollowWriteCaller, FrameCaller, PinCaller, ScrollShiftMark,
-  ScrollOwner, ScrollWriteCaller, ScrollWriteKind, ScrollWriteOutcome, ShiftWriteCaller,
+  ScrollDestination, ScrollOwner, ScrollWriteCaller, ScrollWriteKind, ScrollWriteOutcome, ShiftWriteCaller,
 } from './types';
 
 // Spring-tick writes fire at display rate during a chase — sample 1 in 12
@@ -38,7 +38,7 @@ export interface WriteChokepoint {
   pinBottom(caller: PinCaller, target: number): ScrollWriteOutcome;
   claimBottom(caller: BottomClaimCaller): void;
   moveScrollbar(top: number): void;
-  writeVirtualTarget(top: number): void;
+  writeVirtualTarget(to: ScrollDestination): void;
   /** Relative coordinate-frame shift via `scrollBy({ top: remaining, behavior: 'instant' })`. */
   writeShift(
     caller: ShiftWriteCaller,
@@ -214,10 +214,10 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     publish('reader', ledger.claimPosition(el, top), top, before);
   }
 
-  function writeVirtualTarget(top: number): void {
+  function writeVirtualTarget(to: ScrollDestination): void {
     const el = deps.getScrollEl();
     if (!el) return;
-    settleScrollLayout(el);
+    const top = resolveScrollDestination(el, to);
     const before = traceBefore(el, 'virtualizer.scrollTarget');
     publish('place', ledger.writeVirtualTarget(el, top), top, before);
   }
