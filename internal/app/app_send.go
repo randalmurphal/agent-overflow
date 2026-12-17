@@ -832,13 +832,10 @@ func (a *App) sendMessageLocked(
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: check prior items: %w", err)
 	}
-	// A message that opens the session a switch started, the one that goes
-	// ahead of the queue included, starts that session before its row
-	// lands. Until the start returns nothing of it is written: a start that
-	// fails leaves no turn whose end would hand the queue to a start of its
-	// own, so the queue waits for the retry, and an app that dies meanwhile
-	// leaves the draft's text and no row.
-	if opts.onUserMessageReady != nil || !a.openingTaken(threadID, placement.liveStart) {
+	// A message that goes ahead of the queue starts its session before its
+	// row lands: a start that fails leaves no turn whose end would hand
+	// the queue to a start of its own, so the queue waits for the retry.
+	if opts.onUserMessageReady != nil || placement.aheadOfQueue {
 		if _, live := a.sessionManager().get(threadID); !live {
 			if startErr := a.startSession(ctx, threadID); startErr != nil {
 				message := store.Item{ThreadID: threadID, Kind: "user_text", Role: "user", Status: "completed", Summary: content, Meta: userMeta}
