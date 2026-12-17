@@ -52,23 +52,30 @@ func TurnEndConversation(input []byte) (string, error) {
 // turn, is provider.ErrTurnEndNotChecked. An input missing either id is
 // provider.ErrNoToolCaller. terminationReason is not read: which of its
 // values end a turn ordinarily is not documented, and only NO_TOOL_CALL
-// was captured.
-func TurnEndCaller(input []byte) (*provider.ToolCaller, error) {
+// was captured. fullyIdle false says background work still runs, a
+// command or a subagent (provider.PendingBackground); true, a null or a
+// missing value is provider.PendingNone.
+func TurnEndCaller(input []byte) (provider.TurnEnd, error) {
 	var stop struct {
 		ConversationID string `json:"conversationId"`
 		Root           string `json:"rootConversationId"`
 		Error          string `json:"error"`
+		FullyIdle      *bool  `json:"fullyIdle"`
 	}
 	if err := json.Unmarshal(input, &stop); err != nil {
-		return nil, fmt.Errorf("read the agy Stop hook input: %w", err)
+		return provider.TurnEnd{}, fmt.Errorf("read the agy Stop hook input: %w", err)
 	}
 	if stop.ConversationID == "" || stop.Root == "" {
-		return nil, provider.ErrNoToolCaller
+		return provider.TurnEnd{}, provider.ErrNoToolCaller
 	}
 	if stop.Root != stop.ConversationID || stop.Error != "" {
-		return nil, provider.ErrTurnEndNotChecked
+		return provider.TurnEnd{}, provider.ErrTurnEndNotChecked
 	}
-	return &provider.ToolCaller{Conversation: stop.ConversationID}, nil
+	end := provider.TurnEnd{Caller: &provider.ToolCaller{Conversation: stop.ConversationID}}
+	if stop.FullyIdle != nil && !*stop.FullyIdle {
+		end.Pending = provider.PendingBackground
+	}
+	return end, nil
 }
 
 // TurnEndReminder is the Stop hook output that keeps the prompt going with

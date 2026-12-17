@@ -702,6 +702,14 @@ timeout is in seconds. A Stop group with a matcher was not captured.
   `result` covers the invocation, continuation included. With a
   background agent running, the hook still runs and `result` follows
   the allow while the agent runs.
+- `background_tasks` lists the work in flight, running or pending, that
+  wakes the session when it ends, `[]` when none; each entry has `id`,
+  `type` (`shell`, `subagent`, `monitor`, `workflow` or another task
+  kind), `status` and `description` (the 2.1.335 bundle's Stop input
+  schema; not captured). `session_crons` lists the session's scheduled
+  wakes. The check reads a `subagent` entry as the main agent pausing for
+  a background agent and lets that end happen without a reminder; no
+  other entry or cron is a pause (`claude.TurnEndCaller`).
 - Exit 0 with `{"decision":"block","reason":"<text>"}` on stdout blocks;
   exit 0 with no output allows; exit 2 blocks with stderr as the
   feedback, `Stop hook feedback:\n[<command>]: <text>\n`. Exit 1 lets

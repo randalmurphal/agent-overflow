@@ -34,21 +34,32 @@ func MCPToolCaller(meta json.RawMessage) (provider.ToolCaller, error) {
 // otherwise is provider.ErrTurnEndNotChecked. An input with no
 // hook_event_name or session_id is provider.ErrNoToolCaller. The input
 // names nothing the session's stream places, so the main agent's check
-// has no caller to place (nil).
-func TurnEndCaller(input []byte) (*provider.ToolCaller, error) {
+// has no caller to place (nil). background_tasks lists the work in flight
+// that wakes the session when it ends; a "subagent" among it is
+// provider.PendingAgents. A shell, monitor or workflow task, or a session
+// cron, is not: the main agent does not wait on it to post.
+func TurnEndCaller(input []byte) (provider.TurnEnd, error) {
 	var stop struct {
-		Event     string `json:"hook_event_name"`
-		SessionID string `json:"session_id"`
-		AgentID   string `json:"agent_id"`
+		Event      string `json:"hook_event_name"`
+		SessionID  string `json:"session_id"`
+		AgentID    string `json:"agent_id"`
+		Background []struct {
+			Type string `json:"type"`
+		} `json:"background_tasks"`
 	}
 	if err := json.Unmarshal(input, &stop); err != nil {
-		return nil, fmt.Errorf("read the Claude Stop hook input: %w", err)
+		return provider.TurnEnd{}, fmt.Errorf("read the Claude Stop hook input: %w", err)
 	}
 	if stop.Event == "" || stop.SessionID == "" {
-		return nil, provider.ErrNoToolCaller
+		return provider.TurnEnd{}, provider.ErrNoToolCaller
 	}
 	if stop.Event != "Stop" || stop.AgentID != "" {
-		return nil, provider.ErrTurnEndNotChecked
+		return provider.TurnEnd{}, provider.ErrTurnEndNotChecked
 	}
-	return nil, nil
+	for _, task := range stop.Background {
+		if task.Type == "subagent" {
+			return provider.TurnEnd{Pending: provider.PendingAgents}, nil
+		}
+	}
+	return provider.TurnEnd{}, nil
 }

@@ -45,20 +45,23 @@ func TestTurnEndConversation(t *testing.T) {
 // conversation; a subagent's, whose root is another conversation, and one
 // a system error ended are not ends the check decides
 // (antigravity.google/docs/hooks). An input missing either conversation
-// id names no caller. terminationReason is not read.
+// id names no caller. terminationReason is not read. Only fullyIdle
+// false says background work runs; true, null or missing does not.
 func TestTurnEndCaller(t *testing.T) {
 	t.Parallel()
-	for _, input := range []string{
-		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":true}`,
-		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"MAX_INVOCATIONS"}`,
+	for input, pending := range map[string]provider.TurnEndPending{
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":true}`:  provider.PendingNone,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":false}`: provider.PendingBackground,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","fullyIdle":null}`:                                                                                            provider.PendingNone,
+		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"MAX_INVOCATIONS"}`:                                                                       provider.PendingNone,
 	} {
 		got, err := TurnEndCaller([]byte(input))
-		if err != nil || got == nil || *got != (provider.ToolCaller{Conversation: "conv-1"}) {
-			t.Fatalf("%s: caller %+v, %v", input, got, err)
+		if err != nil || got.Caller == nil || *got.Caller != (provider.ToolCaller{Conversation: "conv-1"}) || got.Pending != pending {
+			t.Fatalf("%s: %+v, %v; want pending %d", input, got, err, pending)
 		}
 	}
 	for name, input := range map[string]string{
-		"a subagent's end": `{"conversationId":"conv-sub","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":""}`,
+		"a subagent's end": `{"conversationId":"conv-sub","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","fullyIdle":false}`,
 		"a system error":   `{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"ERROR","error":"model unavailable"}`,
 	} {
 		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {

@@ -1983,8 +1983,11 @@ with the post's first line, cut to 120 characters, as the reason,
 replacing any flag the thread had, and moves the thread's activity time
 to the same moment, so the row moves up as it does for new activity;
 `needs` `none` clears them. A posts turn that ends with neither a post
-nor a quiet end, unless the person stopped it, raises a `problem` flag
-with the reason "Ended a turn without posting" when no flag is pending.
+nor a quiet end raises a `problem` flag with the reason "Ended a turn
+without posting" when no flag is pending, unless the person stopped it
+or its main agent ended it to wait on a background subagent (Claude's
+Stop input lists one in `background_tasks`), whose end wakes it again
+for a turn that is checked as usual.
 The flag is pending while `attention_at` is past the read marker, or
 while the thread has no read marker. Reading the thread clears it
 because `attention_at` is one of the read targets

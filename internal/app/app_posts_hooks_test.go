@@ -32,6 +32,7 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmcp"
+	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
 )
@@ -501,7 +502,7 @@ func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
 	if got := <-answered; got.err != nil || got.out != `{"decision":"block","reason":"`+postsReminder+`"}` {
 		t.Fatalf("the new turn was answered %q (%v)", got.out, got.err)
 	}
-	if router.DecideTurnEnd(target.ID, live.Token, nil) {
+	if router.DecideTurnEnd(target.ID, live.Token, nil, triage.NoPause) {
 		t.Fatal("the check spent its reminder on the turn that had ended")
 	}
 }
@@ -833,9 +834,9 @@ func TestAnAgySubagentsCheckIsNotRouted(t *testing.T) {
 	if _, _, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-sub","rootConversationId":"conv-main"}`)); err == nil {
 		t.Fatal("a subagent's check was routed")
 	}
-	got, caller, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-main","rootConversationId":"conv-main"}`))
-	if err != nil || got != session || caller == nil || *caller != (provider.ToolCaller{Conversation: "conv-main"}) {
-		t.Fatalf("the main conversation routes to %+v, caller %+v (%v)", got, caller, err)
+	got, end, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-main","rootConversationId":"conv-main"}`))
+	if err != nil || got != session || end.Caller == nil || *end.Caller != (provider.ToolCaller{Conversation: "conv-main"}) {
+		t.Fatalf("the main conversation routes to %+v, %+v (%v)", got, end, err)
 	}
 }
 
@@ -884,7 +885,7 @@ func TestACheckWhoseWorkerStallsLetsTheTurnEndUnreminded(t *testing.T) {
 	}
 	unblock()
 	waitProviderEvents(t, f.app, target.ID)
-	if !f.app.triageRouter().DecideTurnEnd(target.ID, grant.session.token, nil) {
+	if !f.app.triageRouter().DecideTurnEnd(target.ID, grant.session.token, nil, triage.NoPause) {
 		t.Fatal("the stalled check spent the turn's one reminder")
 	}
 }
@@ -926,7 +927,7 @@ func TestAStopThroughTheInterruptDecidesThePostsTurnsCheck(t *testing.T) {
 			if (err != nil) != fails {
 				t.Fatalf("InterruptTurn: %v", err)
 			}
-			if reminded := f.app.triageRouter().DecideTurnEnd(target.ID, live.Token, nil); reminded != fails {
+			if reminded := f.app.triageRouter().DecideTurnEnd(target.ID, live.Token, nil, triage.NoPause); reminded != fails {
 				t.Fatalf("the check reminded %v, want %v", reminded, fails)
 			}
 		})
@@ -1020,6 +1021,29 @@ func TestAnAgyCheckCountsOnlyTheMainConversationsEnd(t *testing.T) {
 	for i, want := range []string{"", "", `{"decision":"continue","reason":"` + postsReminder + `"}`} {
 		if len(stops[i].Outputs) != 1 || stops[i].Outputs[0] != want {
 			t.Fatalf("Stop run %d printed %q, want %q", i, stops[i].Outputs, want)
+		}
+	}
+}
+
+// A Claude main agent's Stop that names a background subagent in flight
+// lets the turn end and keeps its one reminder for the Stop after it; a
+// shell task alone is no pause.
+func TestAClaudeStopPausesForABackgroundSubagentOnly(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
+	target, _ := f.assistantTarget(t, "Reviewer.")
+	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
+	const stop = `{"session_id":"sess-request","hook_event_name":"Stop","stop_hook_active":false,"background_tasks":%s}`
+	block := `{"decision":"block","reason":"` + postsReminder + `"}`
+	for i, step := range []struct{ tasks, want string }{
+		{`[{"id":"a1","type":"subagent","status":"running","description":"d","agent_type":"general-purpose"}]`, ""},
+		{`[{"id":"b1","type":"shell","status":"running","description":"d","command":"sleep 9"}]`, block},
+		{`[{"id":"a1","type":"subagent","status":"running","description":"d"}]`, ""},
+		{`[]`, ""},
+	} {
+		if out := runHook(t, command, fmt.Sprintf(stop, step.tasks)); out != step.want {
+			t.Fatalf("Stop %d was answered %q, want %q", i, out, step.want)
 		}
 	}
 }

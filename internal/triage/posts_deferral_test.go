@@ -61,7 +61,7 @@ func TestASoftCloseOfAPostsTurnWithoutOutputIsDeferred(t *testing.T) {
 	if completedAt(turnZeroRow(t, st)) != 0 {
 		t.Fatal("the deferred turn's row was settled")
 	}
-	if !r.DecideTurnEnd("t1", "posts", nil) {
+	if !r.DecideTurnEnd("t1", "posts", nil, NoPause) {
 		t.Fatal("the deferred turn was not reminded")
 	}
 

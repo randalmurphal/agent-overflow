@@ -38,8 +38,8 @@ func TestMCPToolCallerReadsTheThreadAndParent(t *testing.T) {
 // an end the check decides (codex-rs/hooks/src/schema.rs at rust-v0.178.0).
 func TestTurnEndCallerReadsTheThreadAndTurn(t *testing.T) {
 	got, err := TurnEndCaller([]byte(`{"session_id":"thread-1","turn_id":"turn-1","hook_event_name":"Stop","stop_hook_active":false}`))
-	if err != nil || got == nil || *got != (provider.ToolCaller{Conversation: "thread-1", Turn: "turn-1"}) {
-		t.Fatalf("caller %+v, %v", got, err)
+	if err != nil || got.Caller == nil || *got.Caller != (provider.ToolCaller{Conversation: "thread-1", Turn: "turn-1"}) || got.Pending != provider.PendingNone {
+		t.Fatalf("turn end %+v, %v", got, err)
 	}
 	for name, input := range map[string]string{
 		"a subagent's end": `{"session_id":"thread-1","turn_id":"turn-c","hook_event_name":"SubagentStop","agent_id":"thread-c","agent_type":"worker"}`,

@@ -44,21 +44,22 @@ func MCPToolCaller(meta json.RawMessage) (provider.ToolCaller, error) {
 // ending. hook_event_name is "Stop"; a subagent's end is SubagentStop,
 // which names the parent's session_id and the child's own turn_id, and is
 // provider.ErrTurnEndNotChecked, as is any other event. An input missing
-// one of the three is provider.ErrNoToolCaller.
-func TurnEndCaller(input []byte) (*provider.ToolCaller, error) {
+// one of the three is provider.ErrNoToolCaller. The input does not say
+// whether background work runs.
+func TurnEndCaller(input []byte) (provider.TurnEnd, error) {
 	var stop struct {
 		Event     string `json:"hook_event_name"`
 		SessionID string `json:"session_id"`
 		TurnID    string `json:"turn_id"`
 	}
 	if err := json.Unmarshal(input, &stop); err != nil {
-		return nil, fmt.Errorf("read the Codex Stop hook input: %w", err)
+		return provider.TurnEnd{}, fmt.Errorf("read the Codex Stop hook input: %w", err)
 	}
 	if stop.Event == "" || stop.SessionID == "" || stop.TurnID == "" {
-		return nil, provider.ErrNoToolCaller
+		return provider.TurnEnd{}, provider.ErrNoToolCaller
 	}
 	if stop.Event != "Stop" {
-		return nil, provider.ErrTurnEndNotChecked
+		return provider.TurnEnd{}, provider.ErrTurnEndNotChecked
 	}
-	return &provider.ToolCaller{Conversation: stop.SessionID, Turn: stop.TurnID}, nil
+	return provider.TurnEnd{Caller: &provider.ToolCaller{Conversation: stop.SessionID, Turn: stop.TurnID}}, nil
 }

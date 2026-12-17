@@ -469,7 +469,7 @@ func TestAnAbandonedOutputCallIsNotAdmitted(t *testing.T) {
 	if posts := postsOf(t, app, thread.ID); len(posts) != 0 {
 		t.Fatalf("posts %+v, want none", posts)
 	}
-	if app.triageRouter().DecideTurnEnd(thread.ID, token, nil) != true {
+	if app.triageRouter().DecideTurnEnd(thread.ID, token, nil, triage.NoPause) != true {
 		t.Fatal("the turn resolved its output from an abandoned call")
 	}
 }

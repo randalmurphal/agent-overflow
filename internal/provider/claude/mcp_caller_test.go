@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"agent-overflow/internal/provider"
@@ -38,11 +39,11 @@ func TestMCPToolCallerReadsTheToolUse(t *testing.T) {
 func TestTurnEndCallerReadsTheMainAgentsStop(t *testing.T) {
 	t.Parallel()
 	const main = `{"session_id":"s-1","transcript_path":"/t.jsonl","cwd":"/w","prompt_id":"p-1","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"done"}`
-	if caller, err := TurnEndCaller([]byte(main)); err != nil || caller != nil {
-		t.Fatalf("the main agent's Stop read as %+v, %v", caller, err)
+	if end, err := TurnEndCaller([]byte(main)); err != nil || end != (provider.TurnEnd{}) {
+		t.Fatalf("the main agent's Stop read as %+v, %v", end, err)
 	}
 	for name, input := range map[string]string{
-		"a subagent's end":  `{"session_id":"s-1","hook_event_name":"SubagentStop","agent_id":"def456","agent_type":"Explore","stop_hook_active":false}`,
+		"a subagent's end":  `{"session_id":"s-1","hook_event_name":"SubagentStop","agent_id":"def456","agent_type":"Explore","stop_hook_active":false,"background_tasks":[{"id":"a1","type":"subagent","status":"running","description":"d"}]}`,
 		"another event":     `{"session_id":"s-1","hook_event_name":"StopFailure"}`,
 		"a teammate's Stop": `{"session_id":"s-1","hook_event_name":"Stop","agent_id":"teammate-1"}`,
 	} {
@@ -60,5 +61,31 @@ func TestTurnEndCallerReadsTheMainAgentsStop(t *testing.T) {
 	}
 	if _, err := TurnEndCaller([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
 		t.Fatalf("unreadable input: %v", err)
+	}
+}
+
+// The main agent's Stop pauses for background work only when a subagent
+// is among the tasks in flight (background_tasks, claude 2.1.335's Stop
+// hook input schema); a shell, monitor or workflow task, a session cron,
+// stop_hook_active or an empty list ends it.
+func TestTurnEndCallerReadsABackgroundSubagent(t *testing.T) {
+	t.Parallel()
+	const stop = `{"session_id":"s-1","hook_event_name":"Stop","stop_hook_active":%s,"background_tasks":%s,"session_crons":%s}`
+	for name, tc := range map[string]struct {
+		active, tasks, crons string
+		want                 provider.TurnEndPending
+	}{
+		"a subagent":           {"false", `[{"id":"b1","type":"shell","status":"running","description":"d","command":"sleep 9"},{"id":"a1","type":"subagent","status":"running","description":"d","agent_type":"general-purpose"}]`, `[]`, provider.PendingAgents},
+		"a subagent, reminded": {"true", `[{"id":"a1","type":"subagent","status":"pending","description":"d"}]`, `[]`, provider.PendingAgents},
+		"a shell only":         {"false", `[{"id":"b1","type":"shell","status":"running","description":"d","command":"sleep 9"}]`, `[]`, provider.PendingNone},
+		"a monitor and a flow": {"false", `[{"id":"m1","type":"monitor","status":"running","description":"d"},{"id":"w1","type":"workflow","status":"running","description":"d"}]`, `[]`, provider.PendingNone},
+		"a cron only":          {"false", `[]`, `[{"id":"c1","schedule":"0 9 * * *","recurring":true,"prompt":"p"}]`, provider.PendingNone},
+		"nothing, reminded":    {"true", `[]`, `[]`, provider.PendingNone},
+		"no background_tasks":  {"false", `null`, `null`, provider.PendingNone},
+	} {
+		end, err := TurnEndCaller([]byte(fmt.Sprintf(stop, tc.active, tc.tasks, tc.crons)))
+		if err != nil || end.Caller != nil || end.Pending != tc.want {
+			t.Errorf("%s: %+v, %v; want pending %d", name, end, err, tc.want)
+		}
 	}
 }

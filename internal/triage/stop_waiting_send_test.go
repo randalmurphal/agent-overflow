@@ -572,7 +572,7 @@ func TestAStopOfAWaitingSendStopsItsPostsTurn(t *testing.T) {
 		if !openedDuringTheAck {
 			handleStopEvent(t, router, start)
 		}
-		if router.DecideTurnEnd("t1", "posts", nil) {
+		if router.DecideTurnEnd("t1", "posts", nil, NoPause) {
 			t.Fatalf("opened during the ack %v: the stopped turn was reminded", openedDuringTheAck)
 		}
 		end := provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "posts",

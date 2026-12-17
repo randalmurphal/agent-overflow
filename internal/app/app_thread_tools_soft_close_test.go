@@ -143,7 +143,7 @@ func TestARemindedPostReachesItsRequester(t *testing.T) {
 	// Drained into the running turn, the message is that turn's: the
 	// request is bound to turn 0.
 	r.wantRunningIn(t, "after its message was delivered in the continuation", 0)
-	if !q.f.app.triageRouter().DecideTurnEnd(q.target.ID, q.session, nil) {
+	if !q.f.app.triageRouter().DecideTurnEnd(q.target.ID, q.session, nil, triage.NoPause) {
 		t.Fatal("the turn-end check did not remind the turn that has not posted")
 	}
 	w.feed(t, `{"type":"assistant","message":{"id":"msg-post","role":"assistant","content":[{"type":"tool_use","id":"toolu_post","name":"mcp__ao-thread-tools__thread_post","input":{"text":"Backfill done."}}]},"parent_tool_use_id":null,"session_id":"sess-request"}`)

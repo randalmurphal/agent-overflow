@@ -56,7 +56,7 @@ func TestTheTurnEndCheckCountsOnlyTheMainAgents(t *testing.T) {
 	r.AdmitPostsSession("t1", "posts")
 	startProviderTurn(t, r, "t1", "posts", 1, "turn-1")
 	main := provider.ToolCaller{Conversation: "root", Turn: "turn-1"}
-	if r.DecideTurnEnd("t1", "posts", &main) {
+	if r.DecideTurnEnd("t1", "posts", &main, NoPause) {
 		t.Fatal("reminded a check before the session's init named its conversation")
 	}
 	initWithRoot(t, r, "t1", "posts", "root")
@@ -68,14 +68,14 @@ func TestTheTurnEndCheckCountsOnlyTheMainAgents(t *testing.T) {
 		"another turn":            {Conversation: "root", Turn: "turn-0"},
 		"no caller":               {},
 	} {
-		if r.DecideTurnEnd("t1", "posts", &caller) {
+		if r.DecideTurnEnd("t1", "posts", &caller, NoPause) {
 			t.Fatalf("%s's check reminded the turn", name)
 		}
 		if turnEndChecked(r, "t1") {
 			t.Fatalf("%s's check counted as the session's", name)
 		}
 	}
-	if !r.DecideTurnEnd("t1", "posts", &main) || !turnEndChecked(r, "t1") {
+	if !r.DecideTurnEnd("t1", "posts", &main, NoPause) || !turnEndChecked(r, "t1") {
 		t.Fatal("the main agent's check did not remind the turn")
 	}
 
@@ -84,7 +84,7 @@ func TestTheTurnEndCheckCountsOnlyTheMainAgents(t *testing.T) {
 	r.AdmitPostsSession("t1", "agy")
 	initWithRoot(t, r, "t1", "agy", "conv")
 	startTurnOf(t, r, "t1", "agy", 2)
-	if !r.DecideTurnEnd("t1", "agy", &provider.ToolCaller{Conversation: "conv"}) {
+	if !r.DecideTurnEnd("t1", "agy", &provider.ToolCaller{Conversation: "conv"}, NoPause) {
 		t.Fatal("the main conversation's check did not remind the turn")
 	}
 
@@ -319,9 +319,9 @@ func TestARefusedCheckIsWhatTheWarningSays(t *testing.T) {
 
 	startProviderTurn(t, r, "t1", "posts", 1, "turn-1")
 	child := provider.ToolCaller{Conversation: "child", Parent: "root"}
-	r.DecideTurnEnd("t1", "posts", &child)
+	r.DecideTurnEnd("t1", "posts", &child, NoPause)
 	main := provider.ToolCaller{Conversation: "root", Turn: "turn-1"}
-	r.DecideTurnEnd("t1", "posts", &main)
+	r.DecideTurnEnd("t1", "posts", &main, NoPause)
 	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
 	if n := len(turnEndCheckWarnings(t, st, "t1")); n != 0 {
 		t.Fatalf("warnings = %d after the main agent's check counted", n)
@@ -329,7 +329,7 @@ func TestARefusedCheckIsWhatTheWarningSays(t *testing.T) {
 
 	startProviderTurn(t, r, "t1", "posts", 2, "turn-2")
 	stale := provider.ToolCaller{Conversation: "root", Turn: "turn-1"}
-	r.DecideTurnEnd("t1", "posts", &stale)
+	r.DecideTurnEnd("t1", "posts", &stale, NoPause)
 	endTurnOf(t, r, "t1", "posts", ordinaryEnd())
 	warnings := turnEndCheckWarnings(t, st, "t1")
 	want := "Agent Overflow could not confirm that the assistant ran the turn-end check in this session, so the assistant is not reminded to post. Turns that end without a post are flagged."
@@ -341,7 +341,7 @@ func TestARefusedCheckIsWhatTheWarningSays(t *testing.T) {
 	r.AdmitPostsSession("t1", "next")
 	initWithRoot(t, r, "t1", "next", "root")
 	startProviderTurn(t, r, "t1", "next", 3, "turn-3")
-	r.DecideTurnEnd("t1", "next", &stale)
+	r.DecideTurnEnd("t1", "next", &stale, NoPause)
 	startProviderTurn(t, r, "t1", "next", 4, "turn-4")
 	endTurnOf(t, r, "t1", "next", ordinaryEnd())
 	warnings = turnEndCheckWarnings(t, st, "t1")
@@ -403,7 +403,7 @@ func TestACodexTurnASteeredEchoOpenedTakesItsProviderTurn(t *testing.T) {
 				return r.EndTurnQuiet(ctx, "t1", "s", main) == PostTaken
 			},
 			"turn-end check": func(_ *testing.T, r *Router, _ context.Context) bool {
-				reminded := r.DecideTurnEnd("t1", "s", &main)
+				reminded := r.DecideTurnEnd("t1", "s", &main, NoPause)
 				r.mu.Lock()
 				refused := r.state("t1").turnEndRefused
 				r.mu.Unlock()
@@ -614,7 +614,7 @@ func TestAChildsCheckRecordsNothing(t *testing.T) {
 		"a child naming root":  {Conversation: "root", Parent: "root", Turn: "turn-1"},
 		"another conversation": {Conversation: "other", Turn: "turn-c"},
 	} {
-		if r.DecideTurnEnd("t1", "posts", &caller) || turnEndChecked(r, "t1") || refused() {
+		if r.DecideTurnEnd("t1", "posts", &caller, NoPause) || turnEndChecked(r, "t1") || refused() {
 			t.Fatalf("%s's check was recorded", name)
 		}
 	}
@@ -626,7 +626,7 @@ func TestAChildsCheckRecordsNothing(t *testing.T) {
 		r.AdmitPostsSession("t1", name)
 		initWithRoot(t, r, "t1", name, "root")
 		startProviderTurn(t, r, "t1", name, 2, "turn-2")
-		if r.DecideTurnEnd("t1", name, &caller) || !refused() {
+		if r.DecideTurnEnd("t1", name, &caller, NoPause) || !refused() {
 			t.Fatalf("%s's check did not mark the session refused", name)
 		}
 	}
