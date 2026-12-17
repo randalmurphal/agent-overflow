@@ -42,7 +42,7 @@ type userMessagePlacement struct {
 	joinsActiveTurn bool
 	// aheadOfQueue is a person's message that opens the session a switch
 	// started while queued messages wait: it goes first, and they follow
-	// once its session is up (runSessionStart's flush).
+	// once its session is up (startSessionNowHolding's flush).
 	aheadOfQueue bool
 	// liveStart is the start of the live session, read with the next
 	// turn's index; the zero value for a thread that never switched, and
