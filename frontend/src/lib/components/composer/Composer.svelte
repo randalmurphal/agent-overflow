@@ -1312,60 +1312,24 @@
 
 <style>
   :global(.layout-compact) .composer-frame {
-    --composer-bottom: max(0.375rem, env(safe-area-inset-bottom));
-    padding-bottom: var(--composer-bottom);
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
   }
-  .composer-root {
-    --control-shade: color-mix(in srgb, var(--color-surface-0) 82%, transparent);
-  }
-  /* The flex gap sizes the fade. Border-image outset shades the controls
-     on both sides in the same paint, without adding scroll width or
-     masking the scrolling timeline. */
-  .composer-root :global(.composer-gap) {
-    flex: 1;
-    align-self: stretch;
-    margin-block: calc(-1 * var(--rail-inset, 0.25rem));
-    pointer-events: none;
-    z-index: -1;
-    container-type: inline-size;
-  }
-  .composer-root :global(.composer-gap)::before {
-    content: '';
-    display: block;
-    height: 100%;
-    --gap-shade: color-mix(in srgb, var(--color-surface-0) 22%, transparent);
-    border-image: linear-gradient(to right,
-      var(--control-shade) 100vw,
-      var(--gap-shade) min(50%, 100vw + 2rem),
-      var(--gap-shade) max(50%, 100% - 100vw - 2rem),
-      var(--end-shade, var(--control-shade)) calc(100% - 100vw)) 0 fill / 0 / 0 100vw;
-  }
-  /* When only the working indicator is present, leave the message
-     visible right up to the edge of the column. */
-  .composer-root :global(.composer-gap:last-child)::before {
-    --end-shade: var(--gap-shade);
-  }
-  /* A full-strength highlight in a narrow gap would look like a stripe. */
-  @container (width < 4rem) {
-    .composer-root :global(.composer-gap)::before {
-      --gap-shade: color-mix(in srgb, var(--color-surface-0) 54%, transparent);
-    }
-  }
-  @container (width < 2rem) {
-    .composer-root :global(.composer-gap)::before {
-      --gap-shade: var(--control-shade);
-    }
-  }
-  :global(.layout-compact) .composer-root :global([data-composer-toolbar] .composer-gap) {
-    margin-bottom: calc(-1 * var(--composer-bottom));
-  }
-  /* At the last rung controls may wrap, leaving no shared gap. */
-  :global(.layout-compact) .composer-root :global([data-composer-toolbar][data-density='tight']) {
+  /* Give controls and populated clusters their own shade, even when
+     wrapped. An empty cluster would still cast a shadow with spread. */
+  .composer-root :global(.composer-controls > :is(
+    button, [role='status'], div:has(button, [role='status'], [data-composer-meter])
+  )) {
     position: relative;
-  }
-  :global(.layout-compact) .composer-root :global([data-composer-toolbar][data-density='tight'] .composer-gap) {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 0;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      border-radius: inherit;
+      background: var(--color-surface-0);
+      box-shadow: 0 0 0.5rem 0.125rem var(--color-surface-0);
+    }
   }
 </style>

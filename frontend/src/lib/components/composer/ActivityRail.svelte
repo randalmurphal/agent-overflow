@@ -220,7 +220,7 @@
       data-testid="activity-rail-hairline"
     ></span>
   {/if}
-  <div bind:this={rowEl} class="{activityRailRowClasses} px-1 isolate" data-density={density} data-compact={isCompactLayout() || undefined} data-activity-rail-row>
+  <div bind:this={rowEl} class="{activityRailRowClasses} px-1 composer-controls isolate" data-density={density} data-compact={isCompactLayout() || undefined} data-activity-rail-row>
     {#if inputRequest}
       <button
         type="button"
@@ -255,7 +255,7 @@
       />
     {/if}
 
-    <span class="composer-gap ml-auto" aria-hidden="true"></span>
+    <span class="ml-auto" aria-hidden="true"></span>
     {#if liveTodo && settings.composerShowTodos}
       <!-- Protect the icon and count so the density measurement sees
            insufficient width. Only the optional preview may truncate. -->

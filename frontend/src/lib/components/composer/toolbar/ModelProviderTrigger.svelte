@@ -57,7 +57,7 @@
   data-provider={provider}
   data-composer-toolbar-model
   data-testid="composer-model-menu-trigger"
-  class="{composerTriggerClasses} pl-1 compact:pl-1 compact:pr-1"
+  class="{composerTriggerClasses} pl-1 compact:pl-1 compact:pr-1 disabled:!opacity-100 disabled:*:opacity-60"
 >
   <ProviderIcon {provider} size={13} />
   <span data-model-detail class="truncate max-w-[200px] text-fg">{modelLabel}</span>

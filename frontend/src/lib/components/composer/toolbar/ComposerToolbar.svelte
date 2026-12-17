@@ -97,7 +97,7 @@
 
 <div
   bind:this={toolbarEl}
-  class="col-start-1 col-end-3 row-start-3 mt-1 flex min-w-0 items-center gap-1 compact:gap-0 text-[0.6875rem]"
+  class="composer-controls isolate col-start-1 col-end-3 row-start-3 mt-1 flex min-w-0 items-center gap-1 compact:gap-0 text-[0.6875rem]"
   data-density={toolbarDensity}
   data-composer-toolbar
   data-testid="composer-toolbar"
@@ -112,7 +112,6 @@
     />
   {/if}
   {@render attachment?.()}
-  <span class="composer-gap hidden compact:block" aria-hidden="true"></span>
   <ComposerTelemetry {pane} embedded />
 </div>
 <div class="relative col-start-2 row-start-2 flex items-center gap-1 p-2 pl-0 compact:p-0 compact:gap-0" data-testid="composer-actions" {@attach keepInputFocusOnTap}>
