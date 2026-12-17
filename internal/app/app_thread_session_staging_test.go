@@ -994,3 +994,181 @@ func TestStagingWaitsForTheFirstTurnTheProviderRuns(t *testing.T) {
 		t.Fatalf("staging after the first turn ran: %v", err)
 	}
 }
+
+// A staged send whose commit fails leaves the thread on its old session
+// with the session still staged, and the messages that waited go on to
+// that session, as after any switch whose commit failed.
+func TestAStagedSendWhoseCommitFailsSendsTheQueueToTheOldSession(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	before, err := f.app.store.GetThread(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.queueWaiting(t)
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	execOnStore(t, f.dbPath, `CREATE TRIGGER refuse_session_close BEFORE INSERT ON thread_sessions BEGIN SELECT RAISE(ABORT, 'injected close failure'); END`)
+
+	if _, err := f.sendDraft(snapshot, false); err == nil || !strings.Contains(err.Error(), "injected close failure") {
+		t.Fatalf("send of the staged draft = %v; want the commit's failure", err)
+	}
+	var sent []string
+	waitfor.Until(t, "the queue to reach the old session", func() bool {
+		sent = f.claudeSent(t)
+		rows, err := f.app.store.ListFlushQueueItems(f.caller.ID)
+		return err == nil && len(rows) == 0 && !f.app.hasUndispatchedFlushItems(f.caller.ID) &&
+			strings.Contains(strings.Join(sent, "\n"), "my earlier words")
+	})
+	requireInOrder(t, strings.Join(sent[1:], "\n"), "Fix the nil check.", "my earlier words")
+	if strings.Contains(strings.Join(sent, "\n"), switchBlockOpening) {
+		t.Fatalf("claude was written %q; want no opening, as no session started", sent)
+	}
+	if after, err := f.app.store.GetThread(f.caller.ID); err != nil || after.Provider != before.Provider || after.Model != before.Model {
+		t.Fatalf("after the failed commit the thread runs %s %s, %v; want %s %s", after.Provider, after.Model, err, before.Provider, before.Model)
+	}
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" || draft.NextSession != nextOnSonnet {
+		t.Fatalf("after the failed commit the draft = %+v, want the text with the session still staged", draft)
+	}
+	if f.hasUserRow(t, "on sonnet") {
+		t.Fatal("the failed send wrote its row")
+	}
+}
+
+// A staged send starts the session its switch committed before the
+// message's row lands. An app that dies while that start is blocked
+// leaves no row, and the draft keeps the text with nothing staged: after
+// the restart a replay of the message's id is refused as naming a session
+// the draft no longer stages, and the person's send opens the session with
+// its block.
+func TestAStagedOpenerWritesNothingUntilItsSessionStarts(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	f.app.setStartSessionFn(func(string) error {
+		close(entered)
+		<-release
+		return errors.New("the app died")
+	})
+	opts := pageSendOptions(uuid.NewString())
+	opts.ConsumeDraft = &snapshot
+	sent := make(chan error, 1)
+	go func() {
+		_, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts)
+		sent <- err
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-sent
+	})
+	<-entered
+
+	after := &switchFixture{requestFixture: f.restart(t)}
+	if after.hasUserRow(t, "on sonnet") {
+		t.Fatal("the message's row landed while its session's start was blocked")
+	}
+	if draft, found := after.storedDraft(t); !found || draft.Content != "on sonnet" || !draft.NextSession.IsZero() {
+		t.Fatalf("after the restart the draft = %+v, found %v; want its text with nothing staged", draft, found)
+	}
+	if _, err := after.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); !errors.Is(err, store.ErrStagedSessionChanged) {
+		t.Fatalf("the replay of the message's id = %v; want the staged session refused", err)
+	}
+	if after.hasUserRow(t, "on sonnet") {
+		t.Fatal("the replay wrote the message's row")
+	}
+	log := after.mockClaudeRecordingEchoes(t, "done")
+	if _, err := after.sendDraft(DraftSnapshot{Content: "on sonnet", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false); err != nil {
+		t.Fatalf("the person's send: %v", err)
+	}
+	if text := awaitSent(t, log, func(text string) bool { return strings.HasSuffix(text, "on sonnet") }); !opens(text) {
+		t.Fatalf("the person's send after the restart %q; want it to open the session with the block", text)
+	}
+}
+
+// A staged send to Codex of a /review the provider would refuse is
+// refused before the switch, with consent to end background work given:
+// the refusal reads only the input and the staged provider, so the old
+// session, the thread, and the staged session stay as they were.
+func TestAStagedReviewCodexWouldRefuseIsRefusedBeforeTheSwitch(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	snapshot := f.stageDraft(t, "/review typo", differentWork)
+	f.refusedSend(t, snapshot, true, "unknown review target")
+}
+
+// A thread whose first message failed to start shows that message's failed
+// turn, so the person can stage a different session on it, and the staged
+// send switches and sends: the message opens the session the switch
+// started.
+func TestAThreadWhoseFirstStartFailedSwitchesOnAStagedSend(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.app.setStartSessionFn(func(string) error { return errors.New("the provider would not start") })
+	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, "first", pageSendOptions(uuid.NewString())); err == nil {
+		t.Fatal("the send whose start failed was accepted")
+	}
+	f.app.setStartSessionFn(nil)
+	if turn, found, err := f.app.store.GetTurnByThreadIndex(f.caller.ID, 0); err != nil || !found || turn.CompletedAt == nil {
+		t.Fatalf("the failed send's turn = %+v, found %v, %v; want it recorded and settled", turn, found, err)
+	}
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	if _, err := f.sendDraft(snapshot, false); err != nil {
+		t.Fatalf("send of the staged draft: %v", err)
+	}
+	if live, err := f.app.store.LiveSession(f.caller.ID); err != nil || live.Seq() != 1 {
+		t.Fatalf("live session after the staged send %+v, %v; want the next", live, err)
+	}
+	waitfor.Until(t, "the message to open the session", func() bool {
+		sent := f.claudeSent(t)
+		return len(sent) == 1 && strings.HasPrefix(sent[0], appMessageOpening+switchBlockOpening) && strings.HasSuffix(sent[0], "on sonnet")
+	})
+}
+
+// A staged send's repeated frame is answered from the message the first
+// frame sent, and starts no second session. A second message with its own
+// id carrying the same snapshot is refused: the first send's switch took
+// the staged session, so the snapshot no longer names what the draft
+// stages, and nothing switches again.
+func TestAStagedSendSwitchesOnceForItsIdAndForItsSnapshot(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	snapshot := f.stageDraft(t, "on sonnet", nextOnSonnet)
+	opts := pageSendOptions(uuid.NewString())
+	opts.ConsumeDraft = &snapshot
+	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); err != nil {
+		t.Fatalf("send of the staged draft: %v", err)
+	}
+	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); err != nil {
+		t.Fatalf("the repeated frame = %v; want the message the first frame sent", err)
+	}
+	other := pageSendOptions(uuid.NewString())
+	other.ConsumeDraft = &snapshot
+	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, other); !errors.Is(err, store.ErrStagedSessionChanged) {
+		t.Fatalf("a second message with the staged snapshot = %v; want the staged session refused", err)
+	}
+	if live, err := f.app.store.LiveSession(f.caller.ID); err != nil || live.Seq() != 1 {
+		t.Fatalf("live session %+v, %v; want the one switch's", live, err)
+	}
+	waitfor.Until(t, "the message to be sent once", func() bool {
+		sent := f.claudeSent(t)
+		return len(sent) == 2 && strings.HasSuffix(sent[1], "on sonnet")
+	})
+	items, err := f.app.store.ListItems(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, item := range items {
+		if item.Kind == "user_text" && item.Summary == "on sonnet" {
+			rows++
+		}
+	}
+	if rows != 1 {
+		t.Fatalf("the message has %d rows, want 1", rows)
+	}
+}
