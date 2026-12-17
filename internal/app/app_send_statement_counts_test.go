@@ -2,45 +2,46 @@ package app
 
 import (
 	"context"
-	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
 )
 
-// TestWhatAPersonsSendReadsOnAThreadThatNeverStaged counts the statements
-// a person's send runs on a thread whose draft stages nothing, on each path
+// TestWhatAPersonsSendReadsOnAThreadThatNeverStaged counts the reads a
+// person's send runs on a thread whose draft stages nothing, on each path
 // the staged send reads on: a queued message, a send while a queued message
-// waits, a send while a turn runs, and a direct send whose session start
-// fails, since the fixture runs no provider. Before staging the
-// counts were 15, 31, 31, and 75. Each admission of a draft snapshot adds
-// one read of the draft's next_session column
-// (requireSnapshotStagesTheDraftsSession); a send that resolves to queue is
-// admitted twice, by the send and by the queue, as the moved-draft check
-// already was. A person's send that finds a message waiting also reads the
-// live session's start, to learn whether it opens a session a switch
-// started. The direct path writes the thread's turn time tally once more
-// when its failed start's synthetic turn spans a millisecond boundary.
+// waits, a send while a turn runs, and a direct send to a live session. The
+// live session is a Claude process that records what it is written and
+// answers nothing. Only the send's own reads count: the work it sets off on
+// the app's queues coalesces, so its reads vary from run to run.
+//
+// Before staging the counts were 9, 23, 23, and 24. Each admission of a
+// draft snapshot adds one read of the draft's next_session column
+// (StagedNextSession); a send that resolves to queue is admitted twice, by
+// the send and by the queue, as the moved-draft check already was. A
+// person's send that finds a message waiting also reads the live session's
+// start (LiveSessionStart), to learn whether it opens a session a switch
+// started.
 func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 	t.Parallel()
 	a := newTestAppWithStore(t)
 	a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 	holdFlushQueue(a)
-	noProvider := errors.New("no provider in this test")
-	a.setStartSessionFn(func(string) error { return noProvider })
-	statements := func() uint64 {
-		stats := a.store.PoolStats()
-		return stats.Reader.StatementHits + stats.Reader.StatementMisses + stats.Writer.StatementHits + stats.Writer.StatementMisses
-	}
-	newThread := func(id string, settled bool) string {
+	newThread := func(id string, settled bool) store.Thread {
 		t.Helper()
 		thread := testThread(id)
-		thread.WorkspacePath = ""
+		thread.Provider = string(provider.Claude)
+		thread.WorkspacePath = t.TempDir()
 		if err := a.store.CreateThread(thread); err != nil {
 			t.Fatal(err)
 		}
@@ -54,22 +55,24 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 			}
 		}
 		insertUserItem(t, a.store, id, id+":user:0", 0, "hi")
-		return id
+		return thread
 	}
-	count := func(threadID, text string, send func(threadID string, opts SendMessageOptions) error, wantErr error) uint64 {
+	// count is the reads the send runs on its own goroutine, under entry:
+	// work it sets off on the app's queues, which coalesce, is not counted.
+	count := func(threadID, text, entry string, send func(threadID string, opts SendMessageOptions) error) (int, map[string]int) {
 		t.Helper()
 		if err := a.SaveDraft(context.Background(), threadID, text, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		opts := pageSendOptions(uuid.NewString())
 		opts.ConsumeDraft = &DraftSnapshot{Content: text, AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}
-		before := statements()
+		stop := readsUnder(a.store, entry)
 		err := send(threadID, opts)
-		n := statements() - before
-		if wantErr == nil && err != nil || wantErr != nil && !errors.Is(err, wantErr) {
-			t.Fatalf("%s: %v, want %v", text, err, wantErr)
+		total, by := stop()
+		if err != nil {
+			t.Fatalf("%s: %v", text, err)
 		}
-		return n
+		return total, by
 	}
 	queue := func(threadID string, opts SendMessageOptions) error {
 		_, err := a.RegisterQueueItem(context.Background(), threadID, opts.ConsumeDraft.Content, opts)
@@ -79,12 +82,35 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 		_, err := a.SendMessageWithOptions(context.Background(), threadID, opts.ConsumeDraft.Content, opts)
 		return err
 	}
-	idle := newThread("idle", true)
-	queued := count(idle, "queued", queue, nil)
-	waiting := count(idle, "while a message waits", send, nil)
-	working := count(newThread("working", false), "while a turn runs", send, nil)
-	direct := count(newThread("direct", true), "direct, its start failing", send, noProvider)
-	if queued != 16 || waiting != 34 || working != 33 || (direct != 76 && direct != 77) {
-		t.Fatalf("queued %d, while a message waits %d, while a turn runs %d, direct %d; want 16, 34, 33, and 76 or 77", queued, waiting, working, direct)
+	const queueEntry, sendEntry = "app.(*App).RegisterQueueItem", "app.(*App).SendMessageWithOptions"
+	idle := newThread("idle", true).ID
+	queued, queuedBy := count(idle, "queued", queueEntry, queue)
+	waiting, waitingBy := count(idle, "while a message waits", sendEntry, send)
+	working, workingBy := count(newThread("working", false).ID, "while a turn runs", sendEntry, send)
+	direct := newThread("direct", true)
+	sess, err := claude.NewSession(context.Background(), direct.ID,
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0), Binary: writeClaudeStdinRecorderBinary(t, filepath.Join(t.TempDir(), "stdin.jsonl")), WorkDir: direct.WorkspacePath},
+		func(provider.ProviderEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeSessionChecked(t, sess) })
+	a.sessionManager().put(direct.ID, session{Provider: string(provider.Claude), Token: "direct-tok", Claude: sess, Liveness: newSessionLiveness(time.Now())})
+
+	directly, directBy := count(direct.ID, "direct", sendEntry, send)
+	for _, path := range []struct {
+		name          string
+		total, want   int
+		by            map[string]int
+		staged, start int
+	}{
+		{"queued", queued, 10, queuedBy, 1, 0},
+		{"while a message waits", waiting, 26, waitingBy, 2, 1},
+		{"while a turn runs", working, 25, workingBy, 2, 0},
+		{"direct", directly, 25, directBy, 1, 0},
+	} {
+		if path.total != path.want || path.by["store.(*Store).StagedNextSession"] != path.staged || path.by["store.(*Store).LiveSessionStart"] != path.start {
+			t.Errorf("%s: %d reads %v; want %d, %d of the staged session and %d of the live session's start", path.name, path.total, path.by, path.want, path.staged, path.start)
+		}
 	}
 }
