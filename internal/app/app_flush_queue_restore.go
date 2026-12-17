@@ -71,11 +71,13 @@ func (a *App) restoreUnconfirmedQueueOnSessionDeathIf(
 // back to the composer the same way a death does. Returns both requeued items
 // and any doubly-failed untransferred items so callers running CleanupThread
 // afterwards can preserve both.
-func (a *App) restoreUnconfirmedQueueLocked(threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
-	return a.restoreUnconfirmedQueueLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID)
+// A send whose start found the session gone passes its own message as
+// unsent: it goes back with the queue, after what waited.
+func (a *App) restoreUnconfirmedQueueLocked(threadID string, unsent ...triage.UnconfirmedFlushItem) (requeued, untransferred []triage.UnconfirmedFlushItem) {
+	return a.restoreUnconfirmedQueueLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID, unsent...)
 }
 
-func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
+func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string, unsent ...triage.UnconfirmedFlushItem) (requeued, untransferred []triage.UnconfirmedFlushItem) {
 	unlock, err := a.threadApplication().LockMutationsCtx(ctx, threadID)
 	if err != nil {
 		return nil, nil
@@ -86,7 +88,7 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 		return nil, nil
 	}
 	defer doneStore()
-	restore := a.restoreUnconfirmedQueueOwing(threadID)
+	restore := a.restoreUnconfirmedQueueOwing(threadID, unsent...)
 	unlock()
 	a.finishFlushRestore(threadID, restore)
 	return restore.requeued, restore.requeueFailed.untransferred
@@ -97,7 +99,7 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 // (finishFlushRestore), for a caller that holds the thread's mutation lock
 // (restoreFlushItemsToDraftOwing) and releases it before it settles: settling
 // requeues other threads' requests, a queue write that takes that lock.
-func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
+func (a *App) restoreUnconfirmedQueueOwing(threadID string, unsent ...triage.UnconfirmedFlushItem) flushRestore {
 	a.forgetAgentWakeTurns(threadID)
 	if a.triageRouter() == nil {
 		return flushRestore{}
@@ -111,6 +113,7 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 	for _, item := range dispatchItems {
 		drained = append(drained, unconfirmedFromQueued(item))
 	}
+	drained = append(drained, unsent...)
 	drained = dedupeUnconfirmedFlushItems(drained)
 	sortByEnqueuedAt(drained)
 	if len(drained) == 0 {

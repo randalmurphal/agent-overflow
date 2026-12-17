@@ -1914,24 +1914,47 @@ func (a *App) sendWorkflowMessage(
 }
 
 // sendStartFailed is what a send whose session start failed returns, from
-// either start site: before the message's row lands (a message that opens
-// the session a switch started) or after it (written). A start that found
-// an assistant's session gone set off a handoff, which moves this thread's
-// composer to the successor once the send lets go of the thread: the
-// message goes with it, carried, and leaves the draft it was sent from, so
-// its text is in one composer, and the client, told the handoff carries
-// it, keeps it out of this one. With no handoff running to take it, or for
-// a message with no row whose text its caller keeps (PreserveDraft), the
-// send fails as any start failure does and the caller keeps the text.
+// either start site: before the message's row lands (a message that goes
+// ahead of the queue, or an edit and resend) or after it (written). A start
+// that found an assistant's session gone set off a handoff, which moves
+// this thread's composer to the successor once the send lets go of the
+// thread, and the client, told the handoff carries the message, keeps it
+// out of this composer. A written message goes with the handoff, carried.
+// One with no row leaves the draft it was sent from and goes back to the
+// composer with the queue, after what waited, as a failed start of the
+// queue's own puts it back, so the handoff moves it all in the order sent.
+// With no handoff running to take it, or for a message with no row whose
+// text its caller keeps (PreserveDraft), the send fails as any start
+// failure does: the queue stays for the retry and the caller keeps the text.
 func (a *App) sendStartFailed(ctx context.Context, threadID string, opts sendMessageOptions, message store.Item, written bool, startErr error) error {
 	err := fmt.Errorf("start session: %w", startErr)
-	if !errors.Is(startErr, errAssistantSessionGone) || opts.Origin != "" || (!written && opts.PreserveDraft) || !a.assistantHandOffs.add(threadID, message) {
+	if !errors.Is(startErr, errAssistantSessionGone) || opts.Origin != "" || (!written && opts.PreserveDraft) {
 		return fmt.Errorf("send message: %w", err)
 	}
-	if !written && opts.ConsumeDraft != nil {
+	if written {
+		if !a.assistantHandOffs.add(threadID, message) {
+			return fmt.Errorf("send message: %w", err)
+		}
+		return errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
+	}
+	if !a.assistantHandOffs.keeps(threadID) {
+		return fmt.Errorf("send message: %w", err)
+	}
+	meta, metaErr := usermessage.FromItem(message)
+	if metaErr != nil {
+		return fmt.Errorf("send message: %w", errors.Join(err, metaErr))
+	}
+	payload, metaErr := json.Marshal(requeuePayloadFromMeta(meta))
+	if metaErr != nil {
+		return fmt.Errorf("send message: %w", errors.Join(err, metaErr))
+	}
+	if opts.ConsumeDraft != nil {
 		if draftErr := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); draftErr != nil {
 			log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
 		}
 	}
+	a.restoreUnconfirmedQueueLocked(threadID, triage.UnconfirmedFlushItem{
+		Message: message.Summary, Payload: payload, EnqueuedAt: time.Now().UnixMilli(),
+	})
 	return errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, err)
 }

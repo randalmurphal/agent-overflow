@@ -69,6 +69,15 @@ func (c *assistantHandOffState) add(threadID string, item store.Item) bool {
 	return true
 }
 
+// keeps reports whether a handoff leaving threadID keeps the sends that
+// find the session gone.
+func (c *assistantHandOffState) keeps(threadID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, keeping := c.keeping[threadID]
+	return keeping
+}
+
 // take returns the messages kept for the handoff leaving threadID, oldest
 // first, and keeps no more: a send that finds the session gone afterwards
 // is not this handoff's to place.
