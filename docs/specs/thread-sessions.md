@@ -140,10 +140,10 @@ What a send with nothing staged reads for this, beyond main:
   the fork lineage depth, the last turn index, and the live session's
   start), and a message that goes ahead reuses these reads for its
   placement.
-- `TestWhatAPersonsSendReadsOnAThreadThatNeverStaged` counts each path:
-  a queued message 16 statements (15 on main), a send while a message
-  waits 34 (31), a send while a turn runs 33 (31), and a direct send 76
-  (75).
+- `TestWhatAPersonsSendReadsOnAThreadThatNeverStaged` counts the reads
+  each path runs on its own goroutine: a queued message 10 (9 on main), a
+  send while a message waits 26 (23), a send while a turn runs 25 (23),
+  and a direct send to a live session 25 (24).
 - Queue admission holds the global handoff mutex across its replay lookup
   and its refusals. The hold runs 13 statements on a queued message where
   main ran 11: the `next_session` read and the moved-draft read, which runs
