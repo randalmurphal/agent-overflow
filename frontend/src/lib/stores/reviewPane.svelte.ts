@@ -1071,7 +1071,7 @@ function initializeReview(
   const surfacePanes = new SvelteMap<string, number>();
   let conflictCollapsedPaths: SvelteSet<string> = $state.raw(new SvelteSet<string>());
   // Expanded fold ids per path. Entries are replaced wholesale on expand
-  // so the SvelteMap write re-derives conflictFiles.
+  // so the SvelteMap write rebuilds the conflict files and folds.
   const conflictExpandedFolds = new SvelteMap<string, ReadonlySet<number>>();
   // The CI of the PR on screen, and the job log this pane opened on it
   // (ciSubject.svelte.ts). The log is the PR's, shared by every pane
@@ -1311,7 +1311,7 @@ function initializeReview(
     }
     return out;
   });
-  const conflictsState = $derived(peekPRConflicts(prEntityKey, workspace));
+  let conflictsState = $derived(peekPRConflicts(prEntityKey, workspace));
   // The loaded head, but only while it still describes the PR on screen.
   // Everything anchored to the diff — the stale banner, span context,
   // draft commitSha, sent-marks — reads this rather than the raw stamp, so
@@ -1810,9 +1810,10 @@ function initializeReview(
     resolveErrors.clear();
     resolvingThreadIds.clear();
     surfacePanes.clear();
-    // A stopped derived keeps its last value. Release the projections
-    // that own diff rows and editors along with the source buffers.
+    // A stopped derived keeps its last value. Release the shared conflict
+    // view and the projections that own diff rows and editors.
     files = loadedFiles;
+    conflictsState = peekPRConflicts(null, workspace);
     conflictProjection = { files: [], folds: new Map() };
     shownEditors = [];
     stopEffects();
