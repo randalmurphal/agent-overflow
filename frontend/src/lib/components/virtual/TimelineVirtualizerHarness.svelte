@@ -48,7 +48,6 @@
      * engine's range (chat's "Load newer messages" footer). */
     footerPx?: number;
     onscroll?: (offset: number) => void;
-    onscrollend?: () => void;
     onCompensation?: (compensation: EngineCompensation) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
@@ -77,7 +76,6 @@
     footerSize = 0,
     footerPx = 0,
     onscroll,
-    onscrollend,
     onCompensation,
     applyScrollTarget: applyScrollTargetProp,
     readerInputRevision,
@@ -216,7 +214,6 @@
       {estimate}
       {renderAll}
       {onscroll}
-      {onscrollend}
       {scrollHost}
       headerSize={currentHeaderSize}
       footerSize={currentFooterSize}

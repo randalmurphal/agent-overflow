@@ -100,7 +100,6 @@
     /** The stable mounted-row plane. */
     renderPlane?: HTMLDivElement;
     onscroll?: (offset: number) => void;
-    onscrollend?: () => void;
     /** The scroll owner: performs every write and, when controller-backed,
      * supplies ledger reads and the reading-anchor policy. See
      * `VirtualizerScrollHost`. */
@@ -123,7 +122,6 @@
     renderAll = false,
     renderPlane = $bindable(),
     onscroll,
-    onscrollend,
     scrollHost,
     children,
   }: Props = $props();
@@ -194,7 +192,6 @@
     reconcile,
     invalidate() { geometryVersion++; },
     onPlacement: () => reading.clear(),
-    onIdle: () => onscrollend?.(),
   });
 
   let deliveredGeometryVersion = -1;
@@ -830,7 +827,7 @@
   }
 
   // ------------------------------------------------------------------
-  // Scroll input + scrollend synthesis
+  // Scroll input
   // ------------------------------------------------------------------
   let container: HTMLElement | undefined;
   function holdContainer(el: HTMLElement): () => void {

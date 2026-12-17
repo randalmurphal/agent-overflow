@@ -530,6 +530,10 @@ describe('activity run — the tail window slides', () => {
     // run streams dozens of rows, so the second append matters as much as the
     // first: a handoff left set, or a head left stale, shows up here and not in
     // a single-append test.
+    const range = clip.scrollHeight;
+    // A wheel down at the bottom can move the parent without scrolling
+    // the clip. Follow still owns the clip and its full range.
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: 80, bubbles: true }));
     for (let n = 1; n < 4; n += 1) {
       const anchor = `a${RUN_ROWS + n - 1}`;
       const anchorBefore = offsetInClip(clip, anchor);
@@ -542,6 +546,7 @@ describe('activity run — the tail window slides', () => {
       expect(Math.abs(offsetInClip(clip, anchor) - anchorBefore)).toBeLessThanOrEqual(DRIFT_PX);
       expect(bottomGap()).toBeGreaterThan(8);
       await waitFor(() => bottomGap() <= DRIFT_PX, `append ${n} to finish gliding`);
+      expect(Math.abs(clip.scrollHeight - range)).toBeLessThanOrEqual(DRIFT_PX);
       // The window really is still sliding this deep in — otherwise the later
       // iterations are just the append case, which the prepend suite covers.
       expect(run.querySelector('[data-testid="activity-run-earlier"]')).not.toBeNull();

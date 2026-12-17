@@ -26,7 +26,6 @@ interface ListPositionSource {
   reconcile(): void;
   invalidate(): void;
   onPlacement(): void;
-  onIdle(): void;
 }
 
 type PendingShift = { change: EngineCompensation } & (
@@ -48,7 +47,7 @@ export function createListPosition(source: ListPositionSource) {
     top = before;
     write(capture(leadingShift(delta)));
     source.invalidate();
-  }, source.onIdle);
+  });
 
   function rowStart(): number {
     return source.header + layout.origin;
@@ -105,6 +104,7 @@ export function createListPosition(source: ListPositionSource) {
     const live = liveTop();
     if (Math.abs(live - top) <= 0.01) return;
     if (checkClamp && live < top && live >= Math.max(0, el.scrollHeight - el.clientHeight) - 1) return;
+    layout.confirmTravel();
     staleTop = ledger()?.knownScrollTop() ?? null;
     top = live;
     engine.noteScrollOffset(engineOffset(top));

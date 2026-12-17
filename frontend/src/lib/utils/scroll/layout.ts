@@ -1,11 +1,12 @@
 // A relative scrollBy composes with a trackpad's in-flight travel, but on
 // WebKit it also ends a native wheel or key animation. During that motion,
 // keep the reading point by moving the start of the content in layout.
-// At rest return the same distance to scrollTop through the surface owner.
+// Return it through the surface writer on native scrollend or when the
+// full range is needed. Time without events says nothing about travel
+// still in the browser's queue.
 import { createLifetime } from '../lifetime';
 import { remainingShift } from './ledger';
 import { inScrollbarGutter, navigationKeyScrollDelta } from './readerInput';
-import { createScrollEndSynthesis } from './scrollEndSynthesis';
 import type { ScrollDestination } from './types';
 import { wheelConsumedBelow } from './wheelAttribution';
 
@@ -24,11 +25,11 @@ export function resolveScrollDestination(scroller: HTMLElement, to: ScrollDestin
 
 export function createScrollLayout(
   applyShift: (delta: number, el: HTMLElement, before: number) => void,
-  onIdle?: () => void,
 ) {
   let viewport: HTMLElement | undefined;
   let motion: 'relative' | 'home' | undefined;
-  let sawScroll = false;
+  let awaitingTravel = false;
+  let touching = false;
   let lastTop = 0;
   let wheelTarget: number | undefined;
   let origin = 0;
@@ -47,6 +48,7 @@ export function createScrollLayout(
 
   function settle(): void {
     motion = undefined;
+    awaitingTravel = false;
     wheelTarget = undefined;
     if (viewport && origin) {
       const before = viewport.scrollTop;
@@ -54,19 +56,18 @@ export function createScrollLayout(
     }
   }
 
-  const idle = createScrollEndSynthesis(() => {
-    settle();
-    if (sawScroll) onIdle?.();
-    sawScroll = false;
-  });
+  // A prepend can put the real start above scrollTop 0. A shrink can
+  // leave space before it. Restore the range within one viewport, after
+  // a complete wheel step. The next step can land before its wheel event.
+  function needsRange(top: number, nextOrigin: number): boolean {
+    const room = top - Math.max(0, nextOrigin);
+    return room <= 0 || (
+      wheelTarget !== undefined && top <= wheelTarget && viewport !== undefined && room < viewport.clientHeight
+    );
+  }
 
-  // WebKit can deliver resize before the first step of a wheel or key
-  // animation. Protect that step too. A gesture at an edge may produce
-  // no scroll event. Arm the fallback without restarting the interval
-  // measured from the last real scroll.
-  function startMotion(kind: 'relative' | 'home' = 'relative'): void {
-    motion = kind;
-    idle.arm();
+  function endTouch(): void {
+    touching = false;
   }
 
   function attach(scroller: HTMLElement, onTouchStart?: () => void): () => void {
@@ -74,56 +75,68 @@ export function createScrollLayout(
     layouts.set(scroller, settle);
     const life = createLifetime();
     const passive = { passive: true } as const;
-    life.listen(scroller, 'scrollend', settle, passive);
+    life.listen(scroller, 'scrollend', () => {
+      // A previous write can finish after a new wheel or key arrived.
+      // That end belongs to the write until the reader has moved.
+      if (!awaitingTravel) settle();
+    }, passive);
     life.listen(scroller, 'wheel', (event) => {
-      if (event.defaultPrevented || event.ctrlKey || !event.deltaY) return;
-      const towardHeldStart = origin < 0 && event.deltaY < 0 && event.deltaMode === 0;
-      if ((motion !== 'relative' || towardHeldStart) && wheelConsumedBelow(event, scroller)) return;
-      if (sawScroll) idle.noteWheel(event);
-      // Continuous input can reach physical zero after a prepend. Restore
-      // the range before the next step, only when the last one has landed.
-      // A second wheel notch may arrive halfway through the first animation.
-      if (towardHeldStart && wheelTarget !== undefined && lastTop <= wheelTarget && lastTop < scroller.clientHeight) {
-        settle();
-      } else {
-        wheelTarget = towardHeldStart ? lastTop + event.deltaY : undefined;
-      }
-      startMotion();
+      if (event.defaultPrevented || event.ctrlKey || !event.deltaY || wheelConsumedBelow(event, scroller)) return;
+      // A resize can precede the first scroll event. Even a wheel at
+      // the edge that produces no scrollend can safely stay in this frame.
+      motion = 'relative';
+      awaitingTravel = true;
+      // Overlapping notches add to the distance still in flight.
+      const start = Math.min(lastTop, wheelTarget ?? lastTop);
+      wheelTarget = event.deltaMode === 0 && event.deltaY < 0 ? start + event.deltaY : undefined;
     }, passive);
     life.listen(scroller, 'keydown', (event) => {
       if (!navigationKeyScrollDelta(event, scroller)) return;
       if (event.key === 'Home' || event.key === 'End') settle();
-      startMotion(event.key === 'Home' ? 'home' : 'relative');
+      wheelTarget = undefined;
+      if (event.key === 'Home') {
+        if (scroller.scrollTop > 0) motion = 'home';
+      } else {
+        motion = 'relative';
+      }
+      awaitingTravel = motion !== undefined;
     });
     life.listen(scroller, 'pointerdown', (event) => {
-      if (origin && inScrollbarGutter(scroller, event)) settle();
+      if (motion && inScrollbarGutter(scroller, event)) settle();
     }, passive);
     life.listen(scroller, 'touchstart', () => {
       settle();
-      idle.noteTouchStart();
+      touching = true;
       onTouchStart?.();
     }, passive);
-    life.listen(scroller, 'touchend', idle.noteTouchEnd, passive);
-    life.listen(scroller, 'touchcancel', idle.noteTouchEnd, passive);
+    life.listen(scroller, 'touchend', endTouch, passive);
+    life.listen(scroller, 'touchcancel', endTouch, passive);
     return () => {
       life.dispose();
-      idle.cancel();
-      sawScroll = false;
+      touching = false;
+      lastTop = 0;
       settle();
       if (layouts.get(scroller) === settle) layouts.delete(scroller);
       viewport = undefined;
     };
   }
 
+  // A layout read can consume native travel before its scroll event.
+  // The event will then match the caller's position mirror.
+  function confirmTravel(): void {
+    awaitingTravel = false;
+  }
+
   // Programmatic scroll events can be trusted events too. The caller
   // compares against its write mirror, when it has one.
   function noteScroll(top: number, traveled: boolean): void {
     lastTop = top;
-    sawScroll = true;
-    idle.noteScroll();
-    idle.arm();
-    if (traveled) motion ??= 'relative';
-    if (origin && top <= Math.max(0, origin)) settle();
+    if (traveled) {
+      motion ??= 'relative';
+      confirmTravel();
+    }
+    if (motion === 'home' && top <= 0) motion = undefined;
+    if (origin && needsRange(top, origin)) settle();
   }
 
   // null means layout already applied the displacement. Otherwise the
@@ -133,7 +146,7 @@ export function createScrollLayout(
     // Home targets the start of the loaded content. A correction here
     // cancels the key animation or hides the destination above DOM zero.
     if (box && motion === 'home') return 0;
-    if (!box || !motion || !viewport || top <= Math.max(0, origin - delta)) {
+    if (!box || !motion || !viewport || needsRange(top, origin - delta)) {
       return delta + reset();
     }
     origin -= delta;
@@ -143,9 +156,9 @@ export function createScrollLayout(
   }
 
   return {
-    attach, noteScroll, shift, settle,
+    attach, confirmTravel, noteScroll, shift, settle,
     get origin() { return origin; },
-    get touching() { return idle.touching; },
+    get touching() { return touching; },
   };
 }
 

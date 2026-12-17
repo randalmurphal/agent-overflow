@@ -271,9 +271,8 @@ Copyright (c) 2022 inokawa, MIT License` and the license text lands at
   tagging already covers this; keep the constant as a cross-check in
   the compensation observation.
 - Style contracts (each line a shipped upstream bug fix) → adapter.
-- Scrollend debounce + wheel-continuation inference (150ms/50–150ms) →
-  the adapter's `onscrollend` synthesis, matching the timing the
-  harness and snapshot logic already assume.
+- Native `scrollend` belongs to the
+  [layout owner](frontend-scroll.md#native-travel-during-layout).
 - Read-only edge-case references: `shouldKeep` issue taxonomy,
   scroll-to-unmeasured convergence loop, elastic-bounds guard,
   cancellation of observers, timers and pending mount callbacks on teardown.
@@ -298,7 +297,7 @@ green. No DOM, no component.
 
 `TimelineVirtualizer.svelte` + `VirtualRow.svelte`: single RO,
 keyed-each rendering, absolute positioning, style contracts, handle
-export, `renderAll` mode, scrollend synthesis, teardown correctness
+export, `renderAll` mode, teardown correctness
 (destroyed-flag on the mount tick, dispose cancels everything, with
 upstream's bug list as the checklist). New
 `virtualizer.browser.test.ts` in the browser project via

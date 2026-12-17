@@ -218,13 +218,12 @@ scroll controller (`utils/scroll/`).
   - `timelineDiagnostics.ts` owns render/state tracing and the dev-only
     memory-stats, pane-geometry, row-resize, margin-divergence, and
     reasoning-tail-jump checks.
-  - `timelineQuietWork.ts` owns the quiet scheduler: one cadence
-    (structural changes + scroll end, debounced, with a recheck timer
-    bridging the sentinel outliving the last scrollend) for the
-    timeline's deferred structural work. Its passes: the recent-window
-    prune retry, the activity-run auto-collapse releases, and the
-    row-UI prune. Geometry-mutating passes run only while no glide is
-    running or armed, at most one per callback.
+  - `timelineQuietWork.ts` schedules pruning, viewport fill, activity-run
+    collapse and row-size cache updates on structural changes and native
+    `scrollend`. Each pass checks current state. If reader input or a
+    glide blocks work, the scheduler rechecks because a glide can stay
+    armed after its last scroll event. At most one pass per callback
+    changes geometry.
     Its activity-run pass additionally uses
     `timelineVisibilityGeometry.ts`: a hidden document makes cached
     virtualizer geometry ineligible to prove an off-screen fold until the
@@ -782,19 +781,21 @@ line in place while the browser finishes the gesture.
 
 The engine measures from row zero. Public list offsets include the header
 and the current margin. The scrollable extent includes the margin, while
-an intrinsic viewport sizes itself from the actual content box. On
-`scrollend`, or idle detected by `utils/scroll/scrollEndSynthesis.ts`,
-the layout owner removes the margin and passes the distance to the
-surface writer in the same call. The writer accounts for travel already
+an intrinsic viewport sizes itself from the actual content box. On native
+`scrollend`, the layout owner removes the margin and passes the distance
+to the writer in the same call. The writer accounts for travel already
 visible in the DOM and any clamp caused by the new range.
 
-A continuing upward trackpad gesture can reach the old start of the
-list. Within one viewport of that edge, the next pixel-mode wheel event
-restores the range if the previous step has landed. Restoring on every
-wheel would cancel a still-moving notch. Line-mode wheels and relative
-keys such as Page Up restore the range at the edge or at rest. A wheel
-that rejoins bottom follow within the arrival tolerance can finish its
-last pixels.
+A pause in event delivery cannot release a correction. The browser may
+still have travel queued. If input produces no `scrollend`, the margin
+can stay in place until the next gesture ends, a range boundary,
+navigation or detach. The range and scrollbar reflect that layout.
+
+Near the start, a prepend can put rows above physical zero and a shrink
+can leave space before the first row. Restore the range within one
+viewport when a complete upward pixel-wheel step has landed. The next
+step can arrive before its wheel event. Line-mode wheels and relative
+keys such as Page Up restore at the edge or at native `scrollend`.
 
 Explicit navigation restores the range before measuring a destination.
 Home targets the start of the loaded list. While that key animation is
@@ -1474,13 +1475,13 @@ A wholesale replace self-cleans that for free. The whole thread entry,
 every bucket, is what reaches the storage adapter, so one thread is
 still one persisted value.
 
-Captures must store the **settled** sizes or the replay restores a
-mid-cascade height. They ride two triggers, both routed through one
-size-gated persist (gated on `getScrollSize()` so a 60Hz spring does not
-re-slice the array): the scroll-position snapshot (`saveScrollSnapshot`),
-and the rising edge of `stick.isWarm`, the controller's
-"measurement-cascade-settled" signal, which guarantees a final-height
-capture for a thread the user views but never scrolls.
+The scroll handler saves the reading position without copying row sizes.
+Native `scrollend` can fire once per frame of an animated follow. The
+quiet-work pass refreshes the size cache after motion, and the rising
+edge of `stick.isWarm` captures settled measurements even without any
+scroll. Both skip a scan if the total size is unchanged. Thread switch
+and unmount capture unconditionally because content signatures can
+change without changing the total.
 
 The in-memory store is a bounded LRU (memory: ~one float per loaded row
 per geometry bucket per recent thread), a WORKING SET over a persistent

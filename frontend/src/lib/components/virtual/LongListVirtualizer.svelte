@@ -67,7 +67,6 @@
     /** Forwarded to the virtualizer; see `VirtualizerScrollHost`. */
     scrollHost: VirtualizerScrollHost;
     onscroll?: (offset: number) => void;
-    onscrollend?: () => void;
     /** Test seam: smaller limits so a test list can pass them. */
     limits?: HeldLimits;
     children: Snippet<[item: T]>;
@@ -82,7 +81,6 @@
     renderPlane = $bindable(),
     scrollHost,
     onscroll,
-    onscrollend,
     limits = HELD_LIMITS,
     children: renderRow,
   }: Props = $props();
@@ -293,7 +291,6 @@
   {renderAll}
   {scrollHost}
   onscroll={handleScroll}
-  {onscrollend}
 >
   {#snippet children(item: T)}
     {@render renderRow(item)}

@@ -104,6 +104,28 @@ test.describe('native navigation in a long reply', () => {
     });
   }
 
+  test('overlapping wheel steps keep their full distance near the start', async ({ page }) => {
+    const list = page.getByTestId('message-timeline-scroll');
+    await leaveFollow(page, list);
+    const input = async () => {
+      // On WebKit each wheel animates. Send the next one as soon as
+      // the first starts to move, before it reaches its destination.
+      const first = await list.evaluateHandle((el) => ({
+        moved: new Promise<void>((resolve) => el.addEventListener('scroll', () => resolve(), { once: true })),
+      }));
+      try {
+        await page.mouse.wheel(0, -230);
+        await first.evaluate(({ moved }) => moved);
+        await page.mouse.wheel(0, -230);
+      } finally {
+        await first.dispose();
+      }
+    };
+    await travelDuringResize(list, replyParagraph, input, 'wheel', async () => {
+      await list.evaluate((el) => { el.scrollTop = 800; });
+    });
+  });
+
   test('Home reaches the real top when a paragraph grows during navigation', async ({ page }) => {
     const list = page.getByTestId('message-timeline-scroll');
     await list.focus();
@@ -206,6 +228,9 @@ test('scrolling into earlier activity keeps the rest of the wheel gesture inside
   await waitForScrollSettle(clip);
   const travel = await row.evaluate((el) => el.getBoundingClientRect().top) - y;
   expect(Math.abs(travel - 120)).toBeLessThanOrEqual(1);
+  // The step ended. All earlier rows are reachable in the clip's own range.
+  expect(await clip.evaluate((el) => el.firstElementChild!.getBoundingClientRect().top
+    - el.getBoundingClientRect().top + el.scrollTop)).toBeCloseTo(0, 0);
   expect(await outer.evaluate((el) => el.scrollTop)).toBe(outerTop);
 });
 

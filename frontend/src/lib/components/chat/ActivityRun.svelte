@@ -349,13 +349,17 @@
     else settledFollowing = false;
   }
 
+  function followsBottom(): boolean {
+    return stick ? stick.owner === 'following' : settledFollowing;
+  }
+
   function saveInnerScroll(metrics: ScrollMetrics): void {
     // A thread switch can archive this run before teardown. Save each reader
     // position, ignoring the zero reported after its rows leave the DOM.
     if (metrics.scrollHeight <= metrics.clientHeight) return;
     pane.activityRuns.saveScrollSnapshot(runId, {
       scrollTop: metrics.scrollTop - layout.origin,
-      escaped: stick ? stick.owner !== 'following' : !settledFollowing,
+      escaped: !followsBottom(),
     });
   }
 
@@ -371,9 +375,10 @@
   });
 
   function shiftRows(clip: HTMLElement, metrics: ScrollMetrics, delta: number): void {
-    // Prepending while a wheel is still turning must leave the gesture
-    // armed. Save the offset in the run's restored coordinate system.
-    const shift = layout.shift(clipContent(clip), metrics.scrollTop, delta);
+    // A wheel can pass through a following clip to its parent without
+    // ever scrolling the clip. Only a reader holds a layout margin.
+    const box = followsBottom() ? undefined : clipContent(clip);
+    const shift = layout.shift(box, metrics.scrollTop, delta);
     if (shift === null) saveInnerScroll(metrics);
     else applyRowShift(clip, metrics, shift);
   }

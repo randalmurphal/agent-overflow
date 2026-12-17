@@ -246,9 +246,6 @@ describe('above-viewport compensation outcomes (real MessageTimeline × real win
     // unmistakable, far enough from the top that an above-viewport buffer
     // band exists.
     await userScrollTo(scrollEl, Math.floor(scrollEl.scrollHeight / 2));
-    // Let the virtualizer's scrollend debounce clear so the growth window starts from
-    // a neutral store.
-    await wait(400);
 
     const growId = findAboveViewportSeedId(scrollEl);
     // Anchor on the first row whose top edge is inside the viewport — what

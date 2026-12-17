@@ -604,6 +604,7 @@
 <div class="relative h-full min-h-0 min-w-0 flex-1" data-testid="review-diff-body">
   <ListViewport
     bind:scroller={scrollEl}
+    onscrollend={() => saveReadingPosition(scrollKey, readingAnchor)}
     owner={scrollHost}
     list={listRef}
     scrollbarLabel="Scroll review diff"
@@ -644,7 +645,6 @@
         renderAll={IS_TEST}
         {scrollHost}
         onscroll={(offset) => { updateSticky(offset); captureAnchor(offset); }}
-        onscrollend={() => saveReadingPosition(scrollKey, readingAnchor)}
       >
         {#snippet children(row: ReviewRow)}
           <ReviewDiffRow

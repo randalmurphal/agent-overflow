@@ -1,8 +1,7 @@
 // Per-thread row-size priors: persistence and thread-switch replay for
 // MessageTimeline's windowing engine. Resolves the incoming thread's
-// `RowEstimate` before the virtualizer remounts, and captures the
-// outgoing thread's measured sizes on the same triggers as the scroll
-// snapshot (see timelineRestore.svelte.ts's `saveScrollSnapshot`).
+// `RowEstimate` before the virtualizer remounts. Capture measured sizes
+// at warm-up, during quiet work and before leaving the thread.
 //
 // Priors are keyed per-row by content signature (nodeSignature), not by
 // position — see utils/virtual/priors.ts's header for why a whole-window
@@ -94,25 +93,9 @@ const ACTIVITY_RUN_HEADER_PX = 30;
  */
 const ACTIVITY_RUN_ROW_FLOOR_PX = 20;
 
-/**
- * Minimum gap between SCROLL-DRIVEN priors captures.
- *
- * A capture is O(window): the pane's expansion signature (walks every
- * expansion registry and sorts up to four arrays), the engine's measured-
- * size slice, and a content signature per revealed node. Its trigger is
- * `handleTimelineScroll` → `saveScrollSnapshot`, which fires on every
- * scroll frame — and while the tail is pinned during streaming the
- * re-pin fires one per frame with a DIFFERENT total size each time, so
- * the O(1) size gate in front of the walk does not bite. That put the
- * whole capture on the streaming path at ~60Hz.
- *
- * Bounding it is safe because nothing depends on an interim capture
- * being current: it is a best-effort refresh of a cache, and the capture
- * that has to be exact is the settle edge (`captureOnWarmRisingEdge`),
- * which is not bounded. The worst case is that a switch lands inside a
- * cooldown and the outgoing thread stores priors up to one interval old
- * — geometry that, by definition, was still cascading.
- */
+// A capture walks the whole window. Limit cache refreshes for repeated
+// changes while the list is quiet. Warm-up, switch and unmount captures
+// have their own triggers and never wait for this interval.
 const INTERIM_PRIORS_MIN_INTERVAL_MS = 250;
 
 /**
@@ -221,11 +204,7 @@ export interface TimelineSizePriors {
    * thread gets.
    */
   persistSizePriorsFinal(): void;
-  /**
-   * Capture from a scroll-driven trigger, rate-bounded. This is what
-   * `saveScrollSnapshot` calls; see `INTERIM_PRIORS_MIN_INTERVAL_MS` for
-   * why the same call cannot be the exact one.
-   */
+  /** Rate-limited refresh for the quiet-work pass. */
   maybePersistSizePriorsInterim(): void;
   resolveRowEstimateOnThreadEdge(threadId: string | null): void;
   captureOnWarmRisingEdge(warm: boolean): void;
@@ -255,17 +234,10 @@ export function createTimelineSizePriors(
   // engine's estimate path.
   let currentReplayStats: SizePriorsReplayStats = NO_REPLAY_STATS;
 
-  // Total size at the last capture. The estimate→measure cascade only
-  // moves this when rows actually measure, so it gates the capture: we
-  // re-snap exactly when (and only when) the engine's geometry changed,
-  // never per scroll frame. Reset on the threadId edge so the incoming
-  // thread's first measured size is never mistaken for "unchanged"
-  // against the outgoing thread's.
+  // A cheap reason to skip an interim scan. Equal totals cannot prove
+  // every signature is current, so the final capture always runs.
   let lastPersistedTotalSize = -1;
   let lastWarmForCapture = false;
-  // Completion time of the last scroll-driven capture, or null when none
-  // has run for this thread. Reset on the threadId edge so the incoming
-  // thread is never made to wait out the outgoing thread's cooldown.
   let lastInterimCaptureEndedAt: number | null = null;
 
   // Leaf resolver for `nodeSignature`. Untracked: item boxes are
@@ -289,37 +261,9 @@ export function createTimelineSizePriors(
     return timelineRowStructuralSizeFor(options.getRevealedNodes()[index], currentItem);
   }
 
-  // Capture the engine's current measured sizes for the active thread, but
-  // only when the total size changed since the last capture — so a 60Hz
-  // spring chase doesn't re-slice the size array every frame. The most recent
-  // capture before a switch is what the return replays; mirroring the
-  // scroll-snapshot strategy, we never capture in the switch effect.pre
-  // because `pane` has already mutated to the incoming thread by then.
-  //
-  // Mid-stream cost is known and tolerated: on an actively-streaming thread the
-  // size-gate passes once per geometry change (each append grows the total), so
-  // measuredSizes() + the O(N) rows-map rebuild below run ~5–20×/sec, bounded
-  // by the gate (never per-frame) and only while the visible thread streams.
-  // Only the settle capture (isWarm rising) matters for replay; the interim
-  // ones are overwritten by the next capture (setThreadSizePriors replaces
-  // that geometry's whole bucket). Deliberately NOT gated on spring-chase state:
-  // that would risk dropping the settle capture on an already-warm streaming
-  // thread (isWarm does not re-arm), regressing replay.
-  //
-  // A capture is a REPLACE of this geometry's bucket at the store level, so an
-  // early capture must not discard what a settled one stored: the restore
-  // flow saves a snapshot synchronously at restore time (timelineRestore's
-  // restoreToBottom / restoreAnchor), when the freshly remounted engine has
-  // measured NOTHING — persisting that as-is wholesale-replaced the bucket
-  // with an empty map, and the next visit replayed zero rows (the coldload
-  // trace's memory/replayed/rowsResolved:0 signature). Two guards close that
-  // class: rows the engine has not (re)measured CARRY FORWARD from the
-  // bucket for THIS capture's geometry when their signature is still live in
-  // the current window and that bucket's expansionSig matches (sizes
-  // measured under different geometry never mix), and a capture that still
-  // resolves nothing is skipped outright rather than stored. Self-cleaning
-  // is preserved: only signatures present in the current window survive a
-  // capture, so streaming signature churn still drops dead rows for free.
+  // The store replaces a whole bucket. Preserve prior measurements of
+  // offscreen rows only for the same layout and live content signatures.
+  // An empty measurement pass cannot replace a usable bucket.
   function capture(final: boolean): void {
     const pane = options.getPane();
     // Priors stay keyed per THREAD (row sizes are a property of the
@@ -329,9 +273,6 @@ export function createTimelineSizePriors(
     const threadId = pane.threadId || null;
     const listRef = options.getListRef();
     if (!threadId || !listRef || options.getRestoredThreadId() !== pane.scrollStateKey) return;
-    // O(1) read (the engine's prefix-sum total), the cheap change gate.
-    // Skip the measuredSizes() copy when geometry has not moved (60Hz
-    // spring), unless this is a final edge (see persistSizePriorsFinal).
     const totalSize = listRef.getTotalSize();
     if (!final && totalSize === lastPersistedTotalSize) return;
     lastPersistedTotalSize = totalSize;
@@ -364,11 +305,6 @@ export function createTimelineSizePriors(
     setThreadSizePriors(threadId, geometry, { expansionSig, rows });
   }
 
-  /**
-   * The gated capture: the settle edge and the interim scroll cadence.
-   * A total-size match means no row moved, so the snapshot slice is
-   * skipped.
-   */
   function maybePersistSizePriors(): void {
     capture(false);
   }
@@ -507,19 +443,8 @@ export function createTimelineSizePriors(
     };
   }
 
-  // Guarantee a post-settle capture. The scroll-driven captures
-  // (handleTimelineScroll/ScrollEnd → saveScrollSnapshot) only store settled
-  // sizes if the cascade's bottom-pin re-pins fire scroll events — which
-  // an idle, bottom-pinned thread the user never scrolls cannot rely on, so the
-  // only stored snapshot would be the pre-settle estimate and the NEXT visit
-  // would replay it and still cascade. `stick.isWarm` is the controller's
-  // existing "measurement cascade has settled" signal (QUIET_MS of geometry
-  // stillness); on its rising edge the sizes are final. Capture is `untrack`ed
-  // so this effect depends ONLY on isWarm — not on the geometry/content
-  // maybePersistSizePriors reads — keeping it a settle-edge trigger, not a
-  // content watcher. Size-gated downstream, so if a scroll capture already
-  // stored the settled total this is a no-op; cascade-interim warm flickers
-  // store interim sizes the final settle overwrites.
+  // Capture settled measurements even on a thread that never scrolls.
+  // Reading the rows must not subscribe this effect to content changes.
   function captureOnWarmRisingEdge(warm: boolean): void {
     const rising = warm && !lastWarmForCapture;
     lastWarmForCapture = warm;

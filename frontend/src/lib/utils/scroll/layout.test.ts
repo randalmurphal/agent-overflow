@@ -1,44 +1,55 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createScrollLayout, settleScrollLayout } from './layout';
-import { SCROLL_END_IDLE_MS } from './scrollEndSynthesis';
 import { registerNestedScroller } from './wheelAttribution';
 
 afterEach(() => vi.useRealTimers());
 
 function fixture() {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
+  });
   const el = document.createElement('div');
   const box = document.createElement('div');
   el.append(box);
   Object.defineProperty(el, 'clientHeight', { value: 600 });
-  const positions: number[] = [];
   const moved = vi.fn((delta: number) => {
     expect(box.style.marginTop).toBe('');
     el.scrollTop += delta;
   });
-  const layout = createScrollLayout(moved, () => positions.push(el.scrollTop));
+  const layout = createScrollLayout(moved);
   const detach = layout.attach(el);
   onTestFinished(detach);
   function travel(top: number) {
     el.scrollTop = top;
     layout.noteScroll(top, true);
   }
-  return { el, box, moved, layout, travel, detach, positions };
+  return { el, box, moved, layout, travel, detach };
 }
 
 describe('content shifts during native scrolling', () => {
-  it('returns the whole correction before reporting the idle position, even without scrollend', () => {
-    const { layout, travel, box, moved, positions } = fixture();
-    travel(350);
-    expect(layout.shift(box, 350, 160)).toBeNull();
-    travel(300);
-    expect(layout.shift(box, 300, -40)).toBeNull();
+  it('holds the entire change until native scrollend, however long the browser is busy', () => {
+    const { el, layout, travel, box, moved } = fixture();
+    travel(2000);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -490 }));
+    travel(1900);
+    expect(layout.shift(box, 1900, 160)).toBeNull();
+
+    // Timers can run before the rest of an animated wheel reaches JS.
+    // An intervening scrollBy would cancel the remaining 390 px.
+    vi.advanceTimersByTime(10_000);
+    expect(moved).not.toHaveBeenCalled();
+    travel(1510);
+    expect(layout.shift(box, 1510, -40)).toBeNull();
     expect(layout.origin).toBe(-120);
     expect(box.style.marginTop).toBe('-120px');
-    vi.advanceTimersByTime(SCROLL_END_IDLE_MS);
-    expect(positions).toEqual([420]);
+    vi.advanceTimersByTime(10_000);
+    expect(moved).not.toHaveBeenCalled();
+
+    el.dispatchEvent(new Event('scrollend'));
+    el.dispatchEvent(new Event('scrollend'));
+    expect(el.scrollTop).toBe(1630);
     expect(layout.origin).toBe(0);
-    expect(moved).toHaveBeenCalledTimes(1);
+    expect(moved).toHaveBeenCalledOnce();
   });
 
   it.each(['wheel', 'PageUp'])('protects the first %s step before the first scroll event', (input) => {
@@ -47,6 +58,7 @@ describe('content shifts during native scrolling', () => {
     el.dispatchEvent(input === 'wheel'
       ? new WheelEvent('wheel', { deltaY: 120 })
       : new KeyboardEvent('keydown', { key: input }));
+    vi.advanceTimersByTime(10_000);
     expect(layout.shift(box, 500, 160)).toBeNull();
     expect(moved).not.toHaveBeenCalled();
     travel(input === 'wheel' ? 620 : 80);
@@ -55,17 +67,25 @@ describe('content shifts during native scrolling', () => {
     expect(el.scrollTop).toBe(input === 'wheel' ? 780 : 240);
   });
 
-  it('releases a correction even when the input never produces a scroll event', () => {
-    const { el, box, layout, positions } = fixture();
-    // The first wheel on a new page cannot be continuing an earlier scroll.
-    vi.advanceTimersByTime(80);
+  it('needs no end event for an input without travel before a placement', () => {
+    const { el, box, layout, moved } = fixture();
     el.scrollTop = 300;
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
     expect(layout.shift(box, 300, 40)).toBeNull();
-    vi.advanceTimersByTime(SCROLL_END_IDLE_MS);
-    expect(layout.origin).toBe(0);
+    vi.advanceTimersByTime(10_000);
+    expect(moved).not.toHaveBeenCalled();
+    settleScrollLayout(el);
     expect(el.scrollTop).toBe(340);
-    expect(positions).toEqual([]);
+    expect(layout.origin).toBe(0);
+    expect(layout.shift(box, 340, 10)).toBe(10);
+  });
+
+  it.each([0, 140])('allows a prepend once Home reaches the start from %i px without scrollend', (top) => {
+    const { el, box, layout, travel } = fixture();
+    travel(top);
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    if (top) travel(0);
+    expect(layout.shift(box, 0, 220)).toBe(220);
   });
 
   it.each([160, -160, 3200])('keeps Home aimed at the real start through a %i px change', (delta) => {
@@ -115,20 +135,47 @@ describe('content shifts during native scrolling', () => {
     expect(layout.shift(box, 300, 40)).toBe(40);
   });
 
-  it('distinguishes a second notch from successive fully delivered trackpad steps near the start', () => {
+  it.each([3500, -200])('restores the range after a full step near the start with a %i px change', (delta) => {
     const { layout, travel, box, moved, el } = fixture();
-    const wheel = (deltaY: number) => el.dispatchEvent(new WheelEvent('wheel', { deltaY }));
-    travel(360);
-    layout.shift(box, 360, 1200);
-    wheel(-160);
-    travel(290);
-    wheel(-160);
+    travel(895);
+    expect(layout.shift(box, 895, delta)).toBeNull();
+    const step = delta > 0 ? 490 : 160;
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -step }));
+    travel(895 - step + 10);
     expect(moved).not.toHaveBeenCalled();
-    travel(280);
-    wheel(-6);
-    travel(274);
-    wheel(-6);
-    expect(el.scrollTop).toBe(1474);
+    travel(895 - step);
+    expect(el.scrollTop).toBe(895 - step + delta);
+    expect(layout.origin).toBe(0);
+    expect(moved).toHaveBeenCalledOnce();
+  });
+
+  it('ignores an authored scrollend between input and the first native movement', () => {
+    const { el, layout, travel, box, moved } = fixture();
+    travel(1800);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -160 }));
+    expect(layout.shift(box, 1800, 120)).toBeNull();
+    layout.noteScroll(1800, false);
+    el.dispatchEvent(new Event('scrollend'));
+    expect(moved).not.toHaveBeenCalled();
+    travel(1640);
+    el.dispatchEvent(new Event('scrollend'));
+    expect(el.scrollTop).toBe(1760);
+    expect(moved).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the untraveled part of the first wheel step when a second arrives', () => {
+    const { layout, travel, box, el, moved } = fixture();
+    travel(800);
+    layout.shift(box, 800, 1200);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -230 }));
+    travel(740);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -230 }));
+    travel(510);
+    expect(moved).not.toHaveBeenCalled();
+    travel(341);
+    expect(moved).not.toHaveBeenCalled();
+    travel(340);
+    expect(el.scrollTop).toBe(1540);
     expect(layout.origin).toBe(0);
     el.dispatchEvent(new Event('scrollend'));
     expect(moved).toHaveBeenCalledTimes(1);
@@ -142,7 +189,8 @@ describe('content shifts during native scrolling', () => {
     child.scrollTop = 50;
     travel(300);
     layout.shift(box, 300, 400);
-    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -6 }));
+    // The outer step is still in progress when input moves to the child.
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -16 }));
     travel(294);
     child.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -6 }));
     child.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' }));
@@ -165,8 +213,8 @@ describe('content shifts during native scrolling', () => {
     expect(el.scrollTop).toBe(0);
   });
 
-  it('settles before an overlay gesture and releases the listener and timer on detach', () => {
-    const { el, box, layout, travel, detach, moved, positions } = fixture();
+  it('settles before an overlay gesture and releases the listeners on detach', () => {
+    const { el, box, layout, travel, detach, moved } = fixture();
     travel(400);
     layout.shift(box, 400, 100);
     settleScrollLayout(el);
@@ -177,8 +225,7 @@ describe('content shifts during native scrolling', () => {
     expect(el.scrollTop).toBe(510);
     settleScrollLayout(el);
     el.dispatchEvent(new Event('scrollend'));
-    vi.advanceTimersByTime(SCROLL_END_IDLE_MS);
-    expect(positions).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
     expect(moved).toHaveBeenCalledTimes(2);
   });
 });

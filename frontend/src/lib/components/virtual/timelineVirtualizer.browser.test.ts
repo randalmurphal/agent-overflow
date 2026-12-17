@@ -17,7 +17,6 @@ import type {
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
-import { SCROLL_END_IDLE_MS, WHEEL_CONTINUATION_MIN_MS } from '../../utils/scroll/scrollEndSynthesis';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
@@ -62,7 +61,6 @@ function mountHarness(
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
-    onscrollend: () => void;
     onCompensation: (compensation: EngineCompensation) => void;
     applyScrollTarget: (top: number) => void;
     readerInputRevision: () => number;
@@ -679,6 +677,48 @@ describe('exact leading header', () => {
     expect(list.getItemOffset(3) - list.getScrollOffset()).toBe(-46);
     expect(scrollEl.scrollHeight).toBe(2230);
     expect(list.getTotalSize()).toBe(scrollEl.scrollHeight);
+  });
+
+  it('keeps the current line until the browser finishes the scroll, even across a long pause', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize();
+    const hold = (event: Event) => event.stopImmediatePropagation();
+    scrollEl.addEventListener('scrollend', hold, true);
+    onTestFinished(() => scrollEl.removeEventListener('scrollend', hold, true));
+    const line = () => list.getItemOffset(3) - list.getScrollOffset();
+    expect(line()).toBe(-56);
+
+    // Simulate the browser delivering timers before the remainder of a wheel.
+    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 10_000);
+    onTestFinished(() => now.mockRestore());
+    vi.advanceTimersByTime(10_000);
+    expect(shifts).toEqual([]);
+    expect(scrollEl.scrollTop).toBe(416);
+    expect(line()).toBe(-56);
+    scrollEl.scrollTop -= 40;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(line()).toBe(-16);
+    scrollEl.removeEventListener('scrollend', hold, true);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(536);
+    expect(line()).toBe(-16);
+  });
+
+  it('releases a change when measurement saw the travel before the scroll event', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize(60, 60, 1250);
+    await waitForStableGeometry(scrollEl, 'reader away from both edges');
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    scrollEl.scrollTop -= 40;
+    harness.setHeaderSize(220);
+    await tick();
+    expect(shifts).toEqual([]);
+    expect(scrollEl.scrollTop).toBe(1210);
+
+    await waitForStableGeometry(scrollEl, 'scrollend after measurement');
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(1370);
   });
 
   it('restores the full range before computing an index placement', async () => {
@@ -1458,6 +1498,9 @@ describe('straddling-row attribution (reading anchor)', () => {
     scrollEl.scrollTop -= lead;
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -90 }));
     expect(stick.isSticky).toBe(false);
+    // An end queued by the previous follow write can arrive before
+    // this gesture has moved the viewport.
+    if (!lead) scrollEl.dispatchEvent(new Event('scrollend'));
     harness.growRowHead('tall', delta);
     await raf();
     await raf();
@@ -2295,100 +2338,6 @@ describe('scrollToIndex against the browser scroll range', () => {
 
     const top = rowEl(scrollEl, 'new-0')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
     expect(Math.abs(top)).toBeLessThanOrEqual(1);
-  });
-});
-
-describe('scrollend synthesis', () => {
-  it('fires once ~150ms after the last scroll event', async () => {
-    const onscrollend = vi.fn();
-    const { scrollEl } = mountHarness({ onscrollend });
-    await waitForStableGeometry(scrollEl, 'mount');
-    onscrollend.mockClear();
-
-    scrollEl.scrollTop = 1000;
-    await raf();
-    expect(onscrollend).not.toHaveBeenCalled();
-    await waitFor(() => onscrollend.mock.calls.length > 0, 'synthetic scrollend');
-    expect(onscrollend).toHaveBeenCalledTimes(1);
-  });
-
-  it('a cancelled touch still releases the synthetic scrollend', async () => {
-    // A system gesture / context menu ends a touch with touchcancel and
-    // no touchend. A stuck `touching` flag would re-arm the debounce
-    // forever: scrollend (snapshot save, row-UI-state prune) never fires.
-    const onscrollend = vi.fn();
-    const { scrollEl } = mountHarness({ onscrollend });
-    await waitForStableGeometry(scrollEl, 'mount');
-    onscrollend.mockClear();
-
-    scrollEl.dispatchEvent(new TouchEvent('touchstart'));
-    scrollEl.scrollTop = 1000;
-    // Well past the 150ms debounce: the open touch holds scrollend.
-    await waitMs(250);
-    expect(onscrollend).not.toHaveBeenCalled();
-
-    scrollEl.dispatchEvent(new TouchEvent('touchcancel'));
-    await waitFor(() => onscrollend.mock.calls.length > 0, 'scrollend after touchcancel');
-    expect(onscrollend).toHaveBeenCalledTimes(1);
-  });
-
-  // The wheel tests step the debounce on a fake clock: the continuation
-  // window is 50-150ms after the last scroll event, which a real wait on a
-  // busy page can overshoot. The scroll event and the wheel stay real DOM
-  // events. Returns at the scroll event plus WHEEL_CONTINUATION_MIN_MS + 5.
-  async function scrollOnFakeClock() {
-    const onscrollend = vi.fn();
-    let scrolls = 0;
-    const { scrollEl } = mountHarness({
-      onscrollend,
-      onscroll: () => {
-        scrolls++;
-      },
-    });
-    await waitForStableGeometry(scrollEl, 'mount');
-    // A scroll while mounting armed a real timer; once it fired none stands.
-    await waitFor(() => scrolls === 0 || onscrollend.mock.calls.length > 0, 'mount scrollend');
-    onscrollend.mockClear();
-    // The synthesis reads performance.now(); it follows the fake Date.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const now = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
-    onTestFinished(() => {
-      now.mockRestore();
-      vi.useRealTimers();
-    });
-    scrolls = 0;
-    scrollEl.scrollTop = 1000;
-    // The scroll handler arms the idle timer in the task that calls onscroll.
-    await waitFor(() => scrolls > 0, 'scroll event');
-    vi.advanceTimersByTime(WHEEL_CONTINUATION_MIN_MS + 5);
-    return { onscrollend, scrollEl, sinceScroll: WHEEL_CONTINUATION_MIN_MS + 5 };
-  }
-
-  it('a wheel event inside the continuation window holds the synthetic scrollend', async () => {
-    // Wheel events landing 50-150ms after the last scroll event mean the
-    // gesture is still alive through dropped frames; the debounce must
-    // renew once instead of firing mid-gesture.
-    const { onscrollend, scrollEl, sinceScroll } = await scrollOnFakeClock();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 }));
-
-    // Not delivered on the original schedule, nor before the renewed
-    // window ends two idle windows after the scroll event...
-    vi.advanceTimersByTime(2 * SCROLL_END_IDLE_MS - sinceScroll - 1);
-    expect(onscrollend).not.toHaveBeenCalled();
-    // ...when it delivers exactly once.
-    vi.advanceTimersByTime(1);
-    expect(onscrollend).toHaveBeenCalledTimes(1);
-  });
-
-  it('ctrl-wheel (pinch zoom) does not hold the synthetic scrollend', async () => {
-    const { onscrollend, scrollEl, sinceScroll } = await scrollOnFakeClock();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, ctrlKey: true }));
-
-    // Delivered on the original schedule, one idle window after the scroll.
-    vi.advanceTimersByTime(SCROLL_END_IDLE_MS - sinceScroll - 1);
-    expect(onscrollend).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(onscrollend).toHaveBeenCalledTimes(1);
   });
 });
 
