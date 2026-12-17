@@ -346,7 +346,8 @@ part, or a part's delivery of changes, over 10,000 bytes
 `[This part is N bytes, …]` (`[This memory is …` for a delivery of one
 part), N its own size, telling the agent to read the saved file before
 it acts, so the preview carries it. An assistant's maintenance warnings
-name each such part and how to fix it, and the thread gets a warning row
+name each such part and how to fix it (`instructions.md` already by its
+smaller budget, [Maintenance warnings](#maintenance-warnings)), and the thread gets a warning row
 naming it and its size at a start and at a compaction. An
 `instructions.md` over 64 KiB, which no delivery carries, is replaced by
 a line naming its path and size that tells the agent to read it, and is
@@ -474,9 +475,9 @@ parts are separate hook outputs, so the rules name the folders without
 pointing above or below:
 
 - Most sessions save nothing.
-- A fact is written only after an event: the user gave a rule, a
-  correction, a preference, a condition that holds for now, or where
-  something lives; a check caught a problem, or a miss got through;
+- A fact is written only after an event: the user settled a standing
+  rule or preference, asked the session to remember something, or told
+  it a condition that holds for now or where something lives; a check caught a problem, or a miss got through;
   something failed or misled the session, and no file warns of it. What
   the session did, plans, noticed, concluded itself or learned by
   reading the repository is not a fact.
@@ -500,8 +501,10 @@ pointing above or below:
   its `instructions.md` that is the only record of how the user decides
   across projects or of a project fact, it moves the rule to that
   scope's folder if it meets the other save conditions; this exception
-  is the assistant's alone. A user's correction
-  is a project `ruling` or a user `preference`. A check that caught a
+  is the assistant's alone. A `ruling` or `preference` comes only from
+  the user establishing it for future work or asking to save it; a
+  correction alone is not enough. It keeps the user's exact scope and
+  conditions. A check that caught a
   problem, or a miss that got through, becomes a project `verification`.
 - A session names every fact it or its workers wrote, changed or
   deleted, with its file and why for a deleted one, when it reports its
@@ -521,13 +524,19 @@ An assistant's delivery ends with the warnings of the scopes it is
 responsible for: its home, each project assigned to it, and the user
 scope. A warning names the file and what to do:
 
-- a part over the size limit: `instructions.md`, told to keep its role
-  rules and dated grants, to move procedures into home files it points
-  to, and to move cross-project preferences and project facts into
-  memory where the write rules allow; an index, told to merge or
-  delete facts, or move detail from their descriptions into their
-  bodies; the project list, named alone;
-- an `instructions.md` over 64 KiB, named instead of shown;
+- an `instructions.md` over 5 KiB, told to keep its role rules and
+  dated grants, to prune and tighten the rest, deleting obsolete rules
+  instead of moving them to another file, and to move cross-project
+  preferences and project facts into memory where the write rules allow;
+  one over 64 KiB is named instead of shown;
+- a part over the size limit other than `instructions.md`: an index,
+  told to merge or delete facts, or move detail from their descriptions
+  into their bodies; the project list, named alone;
+- a home holding more than 30 files and folders or 500 KiB outside
+  `memory/`, told to delete files it no longer uses; the count reads no
+  file and stops at the first bound it passes;
+- a home it could not measure, with why; the hook also reports it on
+  the warnings run's stderr;
 - a malformed fact, with the reason;
 - an expired fact;
 - a `context` fact with neither `expires` nor `until`;

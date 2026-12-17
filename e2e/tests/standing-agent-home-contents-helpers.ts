@@ -473,8 +473,9 @@ export async function runHomeContents(harness: HarnessApp, provider: ProviderNam
   // memory grew, as what changed, and at the compaction. A section itself
   // over the limit opens with its size: Claude shows the model the start,
   // which carries the size, and Codex, with its spill off, all of it. The
-  // maintenance warning names that section and how to fix it, the thread
-  // gets one warning row for it, and the block does not change.
+  // maintenance warning names that section and how to fix it, another
+  // names instructions.md past its 5120-byte budget, the thread gets one
+  // warning row for the section, and the block does not change.
   const line = `${'x'.repeat(99)}\n`;
   const longInstructions = `${ROLE}\n${line.repeat(60)}INSTRUCTIONS TAIL\n`;
   const bulk = (from: number, to: number) => {
@@ -506,7 +507,10 @@ export async function runHomeContents(harness: HarnessApp, provider: ProviderNam
     expect(blockOf(delivered, instructionsHeading)).toBe(`${instructionsHeading}\n${longInstructions.trimEnd()}`);
     expect((blockOf(delivered, homeHeading).match(/^- (reference: )?Bulk fact /gm) ?? []).length).toBe(60);
   }
-  expect(blockOf(grownWhole, '### Memory maintenance')).toBe(`${fixThese}\n${fileWarnings}`);
+  const budgetWarning =
+    `- Your ${join(home, 'instructions.md')} is more than 5120 bytes. Keep its role rules and dated grants. Prune and tighten the rest; ` +
+    'delete obsolete rules instead of moving them to another file, and move cross-project preferences and project facts into memory where the write rules allow.';
+  expect(blockOf(grownWhole, '### Memory maintenance')).toBe(`${fixThese}\n${budgetWarning}\n${fileWarnings}`);
 
   bulk(60, 160);
   await harness.send(agent, 'It grew again.');
@@ -534,7 +538,7 @@ export async function runHomeContents(harness: HarnessApp, provider: ProviderNam
   for (const n of [1, 3, 4, 5]) {
     expect(part(overRuns[1], n).endsWith(`\n\n${MEMORY_ENDING}`), part(overRuns[1], n).slice(0, 200)).toBe(true);
   }
-  expect(blockOf(part(overRuns[1], 5), '### Memory maintenance')).toBe(`${fixThese}\n${overWarning}\n${fileWarnings}`);
+  expect(blockOf(part(overRuns[1], 5), '### Memory maintenance')).toBe(`${fixThese}\n${overWarning}\n${budgetWarning}\n${fileWarnings}`);
   expect(promptRunsOf(over.runs)[1].contexts.some((context) => context.includes(overWarning))).toBe(true);
   await harness.stopSession(agent);
 

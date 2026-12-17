@@ -2,6 +2,7 @@ package memory
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,7 +25,8 @@ func fill(t *testing.T, dir, prefix, kind string, n, width int, letter string) {
 // Memory over Limit is delivered whole: each section that can grow is a
 // hook output of its own, so only a section itself over Limit is over, and
 // its part opens with a notice of its stamped size. The assistant's warnings
-// name each such section and how to fix it; a thread gets none.
+// name each such index and how to fix it, and instructions.md by its own,
+// smaller bound; a thread gets none.
 func TestNothingIsCut(t *testing.T) {
 	t.Parallel()
 	s := newScopes(t)
@@ -43,8 +45,8 @@ func TestNothingIsCut(t *testing.T) {
 		warnings []string
 	}{
 		"assistant": {s.plan, 70, []Part{PartInstructions, PartProject}, []string{
-			over("Your "+filepath.Join(s.plan.Home, "instructions.md"), fixInstructions),
 			over("The index of "+folderShown(s.project), fixIndex),
+			fmt.Sprintf("- Your %s is more than %d bytes. %s", filepath.Join(s.plan.Home, "instructions.md"), instructionsBudget, fixInstructions),
 		}},
 		"thread": {Plan{User: s.plan.User, Projects: s.plan.Projects}, 60, []Part{PartProject}, nil},
 	} {
@@ -110,6 +112,70 @@ func TestLongInstructionsAreNamed(t *testing.T) {
 	if !strings.Contains(text, fmt.Sprintf("[instructions.md is %d bytes, more than a delivery carries. Read it from %s before you act.]", instructionsKeep+2, path)) ||
 		!strings.Contains(text, fmt.Sprintf("- %s (%d bytes) is more than the %d a delivery carries, so it is named instead of shown. %s", path, instructionsKeep+2, instructionsKeep, fixInstructions)) {
 		t.Fatalf("delivered:\n%s", text)
+	}
+}
+
+// An instructions.md past its budget is warned about without its size, so
+// the warning reads the same while it stays over; one at the budget is not.
+func TestInstructionsOverBudgetAreWarned(t *testing.T) {
+	t.Parallel()
+	s := newScopes(t)
+	path := filepath.Join(s.plan.Home, "instructions.md")
+	warning := fmt.Sprintf("- Your %s is more than %d bytes. %s", path, instructionsBudget, fixInstructions)
+	for size, want := range map[int]bool{instructionsBudget: false, instructionsBudget + 1: true, instructionsBudget + 100: true} {
+		write(t, s.plan.Home, "instructions.md", strings.Repeat("x", size-1)+"\n")
+		if got := strings.Contains(block(t, build(t, s.plan), warningsHeading)+"\n", warning+"\n"); got != want {
+			t.Errorf("instructions.md of %d bytes warned = %v, want %v", size, got, want)
+		}
+	}
+}
+
+// A home past either budget outside its memory folder is warned about; the
+// memory folder, however full, is not counted.
+func TestAFullHomeIsWarned(t *testing.T) {
+	t.Parallel()
+	warning := func(home string) string {
+		return fmt.Sprintf("- Your home %s holds more than %d files and folders or %d KiB outside memory/. Delete files you no longer use instead of keeping dumps.", folderShown(home), homeEntriesBudget, homeBytesBudget>>10)
+	}
+	for name, tc := range map[string]struct {
+		fill func(t *testing.T, home string)
+		want bool
+	}{
+		// newScopes leaves the home's memory folder alone in it.
+		"at the entry budget": {func(t *testing.T, home string) {
+			nested := filepath.Join(home, "notes")
+			if err := os.Mkdir(nested, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for i := range homeEntriesBudget - 1 {
+				write(t, nested, fmt.Sprintf("n-%02d.md", i), "x\n")
+			}
+		}, false},
+		"past the entry budget in a folder": {func(t *testing.T, home string) {
+			nested := filepath.Join(home, "notes")
+			if err := os.Mkdir(nested, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for i := range homeEntriesBudget {
+				write(t, nested, fmt.Sprintf("n-%02d.md", i), "x\n")
+			}
+		}, true},
+		"at the byte budget": {func(t *testing.T, home string) {
+			write(t, home, "dump.log", strings.Repeat("x", homeBytesBudget))
+		}, false},
+		"past the byte budget": {func(t *testing.T, home string) {
+			write(t, home, "dump.log", strings.Repeat("x", homeBytesBudget+1))
+		}, true},
+		"a full memory folder": {func(t *testing.T, home string) {
+			fill(t, HomeDir(home), "c", "convention", homeEntriesBudget+5, 20, "c")
+			write(t, HomeDir(home), "big.txt", strings.Repeat("x", homeBytesBudget+1))
+		}, false},
+	} {
+		s := newScopes(t)
+		tc.fill(t, s.plan.Home)
+		if got := strings.Contains(block(t, build(t, s.plan), warningsHeading)+"\n", warning(s.plan.Home)+"\n"); got != tc.want {
+			t.Errorf("%s: warned = %v, want %v", name, got, tc.want)
+		}
 	}
 }
 
