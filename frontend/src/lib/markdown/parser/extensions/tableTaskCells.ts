@@ -6,7 +6,7 @@
  */
 import type { Token } from '../engine';
 import type { Extension } from '../lexer';
-import { isTableCellRun } from './table';
+import { isTableCellRun } from '../engine/table';
 
 const TASK_CELL = /^\[([ xX~])\]$/;
 

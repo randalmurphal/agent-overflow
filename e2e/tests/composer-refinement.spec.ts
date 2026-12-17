@@ -10,6 +10,7 @@
 //   4. Split panes keep the project and open individual pickers directly.
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
+import { composerTransmission } from './composer-contrast.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { advance, claudeScenario, claudeUsageResult, emit, RESULT_LINE, startMock, waitForGate } from './agent-visibility-helpers.js';
@@ -151,6 +152,15 @@ test('desktop activity highlights the draft border without changing composer hei
   const line = (await page.getByTestId('activity-rail-hairline').boundingBox())!;
   expect(line.y).toBeCloseTo(draft.y, 1);
   await screenshot(overlay, { path: test.info().outputPath('working-composer.png'), scale: 'css' });
+
+  // A newly sent bubble starts at the right edge of the activity strip.
+  // Shade the working indicator but keep that first line readable.
+  const rail = page.locator('[data-activity-rail-row]');
+  const row = (await rail.boundingBox())!;
+  const chip = (await working.boundingBox())!;
+  const [underChip, nearEdge] = await composerTransmission(page, rail, [chip.x + 2, row.x + row.width - 12]);
+  expect(underChip).toBeLessThan(0.3);
+  expect(nearEdge).toBeGreaterThan(0.65);
 
   await advance(harness, mock, 'working');
   await expect(reserve).toBeVisible();

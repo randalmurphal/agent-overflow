@@ -3,6 +3,8 @@ import {
   createIncrementalLexCache,
   createParseBlocksCache,
   createProvenAppend,
+  markdownAppend,
+  markdownText,
   incrementalLex,
   parseBlocks,
   parseIncompleteMarkdown,
@@ -81,15 +83,15 @@ class StreamingMarkdownPipelineModel {
   private volatile: IncrementalStreamdownModel | undefined;
 
   render(source: string, append?: ProvenAppend): string[] {
-    const split = this.splitter.split(source, append);
+    const split = this.splitter.split(append ?? source);
     const result: string[] = [];
     if (split.prefix) {
       this.committed ??= new IncrementalStreamdownModel();
-      result.push(...this.committed.render(split.prefix, true));
+      result.push(...this.committed.render(markdownText(split.prefix), true, markdownAppend(split.prefix)));
     }
     if (split.tail || !split.prefix) {
       this.volatile ??= new IncrementalStreamdownModel();
-      result.push(...this.volatile.render(split.tail, false, this.splitter.tailAppend));
+      result.push(...this.volatile.render(markdownText(split.tail), false, markdownAppend(split.tail)));
     } else {
       this.volatile = undefined;
     }

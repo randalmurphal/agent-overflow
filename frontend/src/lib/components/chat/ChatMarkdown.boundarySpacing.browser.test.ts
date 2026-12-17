@@ -5,7 +5,8 @@ const mounted: HTMLElement[] = [];
 
 function paragraph(text: string, first = false): HTMLParagraphElement {
   const element = document.createElement('p');
-  element.className = first ? 'md-blk sd-first-block' : 'md-blk';
+  element.className = 'md-blk';
+  element.toggleAttribute('data-sd-first-block', first);
   element.textContent = text;
   return element;
 }
@@ -19,7 +20,7 @@ function mountBody(split: boolean): {
   body.style.width = '500px';
   const committed = document.createElement('div');
   committed.className = 'md-committed';
-  committed.dataset.streamdownLastBlock = 'paragraph';
+  committed.setAttribute('data-sd-ends-paragraph', '');
   const first = paragraph('First paragraph', true);
   const second = paragraph('Second paragraph');
   committed.append(first);
@@ -27,7 +28,7 @@ function mountBody(split: boolean): {
   if (split) {
     const volatile = document.createElement('div');
     volatile.className = 'md-volatile';
-    second.classList.add('sd-first-block');
+    second.setAttribute('data-sd-first-block', '');
     volatile.append(second);
     body.append(volatile);
   } else {
@@ -64,7 +65,7 @@ describe('streaming Markdown paragraph seam geometry', () => {
     const { first, second } = mountBody(true);
     const committed = first.parentElement;
     if (!committed) throw new Error('committed seam root did not mount');
-    committed.dataset.streamdownLastBlock = 'math';
+    committed.removeAttribute('data-sd-ends-paragraph');
 
     expect(gap(first, second)).toBe(0);
   });

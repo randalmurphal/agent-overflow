@@ -7,6 +7,8 @@
  * still change?". Keeping them in one leaf module is what stops the two
  * layers from drifting into two different answers for the same shape.
  */
+import type { TableToken, THead, TBody } from './engine/table';
+
 // A one-line paragraph whose first word cannot still become this package's
 // alphabetic/Roman list marker is block-stable until a newline arrives. Inline
 // punctuation may still change its token tree, but that belongs to
@@ -70,7 +72,9 @@ export const scanFenceBody = (
             continue;
         }
         if (state.phase === 'run') {
-            if (ch === fenceChar) {
+            // Once the opener's run matches, the lexer accepts any
+            // additional fence characters (engine/rules.ts, fences).
+            if (ch === fenceChar || (state.run >= fenceLength && (ch === '`' || ch === '~'))) {
                 state.run++;
                 continue;
             }
@@ -170,18 +174,23 @@ export const tablePrefixLength = (table: BlockToken, source: string): number | n
     }
     return prefixLen;
 };
+// Only a plain header and body let both the lexer and the renderer
+// treat the final body row as the open end of the table.
+export type BodyTable = TableToken & { tokens: [THead, TBody] };
+export function isBodyTable(table: BlockToken): table is BodyTable {
+    const parts = table.tokens;
+    return table.type === 'table' && parts?.length === 2 &&
+        parts[0].type === 'thead' && Array.isArray(parts[0].tokens) &&
+        parts[1].type === 'tbody' && Array.isArray(parts[1].tokens) &&
+        'align' in table && Array.isArray(table.align);
+}
 export const tableAppendInfo = (table: BlockToken, source: string): TableAppendInfo | null => {
-    if (table.hasFooter === true ||
-        (table.hasFooter === undefined &&
-            Array.isArray(table.tokens) &&
-            table.tokens.some((section) => section.type === 'tfoot')))
+    if (table.hasFooter)
         return null;
-    const tbody = Array.isArray(table.tokens) ? table.tokens[1] : undefined;
+    // The boundary lexer publishes counts without building section tokens.
     const bodyRowCount = typeof table.bodyRowCount === 'number' && Number.isInteger(table.bodyRowCount)
         ? table.bodyRowCount
-        : tbody?.type === 'tbody' && Array.isArray(tbody.tokens)
-            ? tbody.tokens.length
-            : 0;
+        : isBodyTable(table) ? table.tokens[1].tokens.length : 0;
     if (bodyRowCount < 2)
         return null;
     const prefixLen = tablePrefixLength(table, source);
@@ -192,46 +201,8 @@ export const tableAppendInfo = (table: BlockToken, source: string): TableAppendI
     const lastRowStart = lastLineStartOf(source);
     if (lastRowStart <= prefixLen)
         return null;
-    return {
-        prefixLen,
-        lastRowStart,
-        prefix: source.slice(0, prefixLen),
-        lastRow: source.slice(lastRowStart)
-    };
+    return { prefixLen, lastRowStart };
 };
-// Footer-marker rows (an alignment-shaped line in the body) re-home the
-// last body row into a tfoot; a `^` closing a cell can be a rowspan
-// indicator, which MUTATES the previous row's cells during the parse.
-// Both break the "sealed rows are settled" premise, so any volatile slice
-// containing either takes the full re-lex. The caret test matches the
-// cell-final shape (caret, optional spaces, then a pipe/newline/end) —
-// mid-cell carets like a footnote ref's `[^t]` stay on the fast path,
-// while superscript closers and code-span carets in that position only
-// cost a needless fallback, never correctness.
-const FOOTER_MARKER_LINE = /^ *\| *:?-+:? *(\| *:?-+:? *)* *\| *$/m;
-const ROWSPAN_CARET = /\^[ \t]*(\||\n|$)/;
-export const tableTailUnsafe = (slice: string): boolean => ROWSPAN_CARET.test(slice) || FOOTER_MARKER_LINE.test(slice);
-// A rowspan mutation is retroactive AND revocable while its row streams:
-// a cell that momentarily ends with `^` (e.g. a half-arrived footnote ref
-// `[^t]`) rowspan-mutates the PREVIOUS row during that tick's full lex,
-// and the next characters un-happen it in a fresh parse — but the
-// mutation is already baked into the cached sealed rows. Sealed rows are
-// therefore only trustworthy when the cached document's tail carries no
-// such trigger; a complete `^` row (newline landed) is permanent and
-// safe. Matches the trailing cell shape: caret, optional spaces, an
-// optional closing pipe, end of document.
-export const hasTrailingRowspanCaret = (source: string): boolean => {
-    let index = source.length - 1;
-    while (index >= 0 && (source.charCodeAt(index) === 32 || source.charCodeAt(index) === 9))
-        index--;
-    if (source.charCodeAt(index) === 124) {
-        index--;
-        while (index >= 0 && (source.charCodeAt(index) === 32 || source.charCodeAt(index) === 9))
-            index--;
-    }
-    return source.charCodeAt(index) === 94;
-};
-
 /**
  * A block token read structurally. marked's `Token` union and this package's
  * extension tokens share no supertype, and this layer only probes for shape —
@@ -278,6 +249,4 @@ export type OpenFence = {
 export type TableAppendInfo = {
 	prefixLen: number;
 	lastRowStart: number;
-	prefix: string;
-	lastRow: string;
 };

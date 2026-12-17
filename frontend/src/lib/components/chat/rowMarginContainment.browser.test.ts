@@ -59,7 +59,7 @@ describe('timeline row margin containment (settle-flicker fix)', () => {
   it('keeps a markdown row flush at the top (BFC x edge-reset coupling)', () => {
     // .markdown-body > .md-committed > h1.md-blk: h1 has an intrinsic 0.75rem
     // top margin (app.css `.markdown-body h1`), zeroed by the
-    // explicit `.sd-trim-first-block` marker. Streamdown moves that marker
+    // explicit `[data-sd-trim-first-block]` marker. Streamdown moves that marker
     // only when the outer block changes, so nested syntax-span insertions do
     // not invalidate every prior md-blk. The BFC is flush
     // -safe ONLY because of that reset -- a BFC traps a child's top margin as
@@ -69,7 +69,8 @@ describe('timeline row margin containment (settle-flicker fix)', () => {
     const committed = document.createElement('div');
     committed.className = 'md-committed';
     const h1 = document.createElement('h1');
-    h1.className = 'md-blk sd-trim-first-block';
+    h1.className = 'md-blk';
+    h1.setAttribute('data-sd-trim-first-block', '');
     h1.textContent = 'Heading';
     committed.appendChild(h1);
     body.appendChild(committed);

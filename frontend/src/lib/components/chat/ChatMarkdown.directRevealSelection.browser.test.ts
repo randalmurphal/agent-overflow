@@ -1,11 +1,8 @@
 import { render } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import ChatMarkdown from './ChatMarkdown.svelte';
 import DirectMarkdownDifferentialHarness from './DirectMarkdownDifferentialHarness.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-
-type Harness = {
-  append(delta: string): Promise<boolean>;
-};
 
 /**
  * Absolute character offset of a selection endpoint within `root`.
@@ -51,13 +48,12 @@ beforeEach(() => {
 
 describe('direct markdown reveal selection', () => {
   it('keeps a range in a compact committed block while the live tail changes', async () => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
 
     await harness.append('Committed prefix words stay selected.\n\n');
     await harness.append('Live tail ');
 
-    const paragraph = view.container.querySelector<HTMLElement>(
+    const paragraph = container.querySelector<HTMLElement>(
       '[data-differential-direct] .md-committed p',
     );
     const selectedNode = paragraph?.firstChild;
@@ -72,24 +68,172 @@ describe('direct markdown reveal selection', () => {
     selection?.setBaseAndExtent(selectedNode, start, selectedNode, start + 6);
     expect(selection?.toString()).toBe('prefix');
 
-    await harness.append('continues ');
-    await harness.append('with **structure**.');
+    // The committed range needs no full-message snapshot as the tail grows.
+    const root = paragraph.closest('.markdown-body')!;
+    const readText = vi.spyOn(root, 'textContent', 'get');
+    try {
+      await harness.append('continues ');
+      await harness.append('with **structure**.');
+      expect(readText).not.toHaveBeenCalled();
+    } finally {
+      readText.mockRestore();
+    }
 
     expect(paragraph.isConnected).toBe(true);
     expect(
-      view.container.querySelector('[data-differential-direct] .md-committed p'),
+      container.querySelector('[data-differential-direct] .md-committed p'),
     ).toBe(paragraph);
     expect(paragraph.firstChild).toBe(selectedNode);
     expect(selection?.toString()).toBe('prefix');
     expect(selection?.anchorNode).toBe(selectedNode);
   });
 
+  it('keeps a backward selection while a list grows and commits', async () => {
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
+    const root = container.querySelector('[data-differential-direct]')!;
+    await harness.append('- **selected** words');
+    const strong = root.querySelector('.md-volatile strong')!;
+    const text = document.createTreeWalker(strong, NodeFilter.SHOW_TEXT).nextNode()!;
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(text, text.textContent!.length, text, 0);
+    await harness.append('\n- next item');
+    expect(selection.toString()).toBe('selected');
+    expect(selection.anchorNode).toBe(text);
+
+    // Sealed rows stay mounted even while the containing list is live.
+    const readText = vi.spyOn(strong.closest('.markdown-body')!, 'textContent', 'get');
+    try {
+      await harness.append(' with **markup**');
+      expect(readText).not.toHaveBeenCalled();
+    } finally {
+      readText.mockRestore();
+    }
+    await harness.append('\n\nDone.');
+    expect(selection.toString()).toBe('selected');
+    expect(selection.anchorOffset).toBeGreaterThan(selection.focusOffset);
+    selection.removeAllRanges();
+  });
+
+  it.each([
+    ['table row', '| Name | Value |\n| --- | --- |\n| Last | selected |', 'td:last-child', ['\n|', ' New | next |']],
+    ['list boundary', '- first\n- last selected', 'li:last-child', ['\n\nE', 'n', 'd.']],
+  ] as const)('keeps the last word selected across a partial %s', async (_, source, selector, chunks) => {
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
+    const root = container.querySelector('[data-differential-direct]')!;
+    await harness.append(source);
+    const cell = root.querySelector(selector)!;
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes('selected')) node = walker.nextNode();
+    if (!node) throw new Error('selected text did not mount');
+    const start = node.textContent!.indexOf('selected');
+    const selection = window.getSelection()!;
+    try {
+      selection.setBaseAndExtent(node, start + 'selected'.length, node, start);
+      for (const chunk of chunks) {
+        await harness.append(chunk);
+        expect(selection.toString()).toBe('selected');
+        expect(selection.anchorOffset).toBeGreaterThan(selection.focusOffset);
+      }
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it('keeps the heading link and the live container across a gap after a table', async () => {
+    const table = '## [Routes](https://example.test)\n\n| Route |\n| --- |\n| ready |';
+    const { container, rerender } = render(ChatMarkdown, { props: { source: table, streaming: true } });
+    const link = container.querySelector<HTMLAnchorElement>('h2 a')!;
+    const tail = container.querySelector('.markdown-body > .md-volatile')!;
+    link.focus();
+    await rerender({ source: table + '\n\n' });
+    expect(container.querySelector('h2 a')).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(tail.isConnected).toBe(true);
+    expect(tail.textContent).toBe('');
+    expect(container.querySelector('.md-committed td')).toHaveTextContent('ready');
+    await rerender({ source: table + '\n\nDone.' });
+    expect(tail).toHaveTextContent('Done.');
+    await rerender({ streaming: false });
+    expect(tail.isConnected).toBe(false);
+  });
+
+  it('keeps a link focused while a table grows and commits', async () => {
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
+    const root = container.querySelector('[data-differential-direct]')!;
+    await harness.append('| Name | Status |\n| --- | --- |\n| [docs](https://example.test) | ok |');
+    const link = root.querySelector<HTMLAnchorElement>('.md-volatile td a')!;
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    await harness.append('\n| second | loading');
+    expect(document.activeElement).toBe(link);
+    const cell = root.querySelector('tbody tr:last-child td')!;
+    const status = cell.nextElementSibling!;
+    expect(cell.textContent).toBe('second');
+    expect(status.textContent).toBe('loading');
+    await harness.append(' more |');
+    expect(root.querySelector('tbody tr:last-child td')).toBe(cell);
+    expect(cell.nextElementSibling).toBe(status);
+    await harness.append('\n\nDone.');
+    expect(root.querySelector('tbody tr:last-child td')).toBe(cell);
+    expect(cell.nextElementSibling).toBe(status);
+    expect(status.textContent).toBe('loading more');
+    expect(document.activeElement).toBe(root.querySelector('td a'));
+    expect(document.activeElement?.textContent).toBe('docs');
+  });
+
+  it('keeps a backward range across cells when a footer changes the table structure', async () => {
+    const source = '| A | B |\n| --- | --- |\n| docs | ok |\n| test | ok |';
+    const { container, rerender } = render(ChatMarkdown, { props: { source, streaming: true } });
+    const [first, second] = container.querySelectorAll('td');
+    const text = (cell: Element) => document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode()!;
+    const selection = window.getSelection()!;
+    try {
+      selection.setBaseAndExtent(text(second), 2, text(first), 0);
+      expect(selection.toString()).toBe('docs\tok');
+      await rerender({ source: source + '\n| --- | --- |\n| total | 2 |' });
+      expect(container.querySelector('tfoot td')).toHaveTextContent('total');
+      expect(selection.toString()).toBe('docs\tok');
+      expect(selection.focusNode?.textContent).toBe('docs');
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it('retires later rows without disturbing focus or rebinding list listeners', async () => {
+    const source = '- [docs](https://example.test)\n- next';
+    const { container, rerender } = render(ChatMarkdown, { props: { source, streaming: true } });
+    const link = container.querySelector('a')!;
+    link.focus();
+    // Rebinding the delegation root on each new row stalls WebKit.
+    const listen = vi.spyOn(container.querySelector('ul')!, 'addEventListener');
+    const longer = source + '\n- **third**\n- last';
+    await rerender({ source: longer });
+    expect(listen).not.toHaveBeenCalled();
+    const third = container.querySelector('strong')!;
+    expect(third.textContent).toBe('third');
+    await rerender({ source: longer + '\n\nDone.' });
+    expect(document.activeElement).toBe(link);
+    expect(container.querySelector('strong')).toBe(third);
+  });
+
+  it('preserves the focused link when a list turns loose, without following a changed URL', async () => {
+    const source = '- [docs](https://example.test)\n- two';
+    const { container, rerender } = render(ChatMarkdown, { props: { source, streaming: true } });
+    container.querySelector('a')!.focus();
+    const loose = source + '\n\n- three';
+    await rerender({ source: loose });
+    expect(document.activeElement).toBe(container.querySelector('li p a'));
+    await rerender({ source: loose.replace('example.test', 'other.test') + '\n\nDone.' });
+    expect(document.activeElement).not.toBe(container.querySelector('a'));
+    expect(container.querySelector('a')?.hostname).toBe('other.test');
+  });
+
   it('keeps a range when a closed list moves from the volatile tail to the prefix', async () => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
 
     await harness.append('- first item\n- second item');
-    const item = view.container.querySelector<HTMLElement>(
+    const item = container.querySelector<HTMLElement>(
       '[data-differential-direct] .md-volatile li',
     );
     const selectedNode = item
@@ -109,20 +253,19 @@ describe('direct markdown reveal selection', () => {
     await harness.append('\n\nPartial table row still growing');
 
     expect(
-      view.container.querySelector('[data-differential-direct] .md-committed li'),
+      container.querySelector('[data-differential-direct] .md-committed li'),
     ).not.toBeNull();
     expect(selection?.toString()).toBe('first');
   });
 
   it('keeps an existing range while literal appends cross Text-node chunks', async () => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
 
     await harness.append('Alpha ');
     await harness.append('beta ');
     await harness.append('gamma ');
 
-    const host = view.container.querySelector<HTMLElement>(
+    const host = container.querySelector<HTMLElement>(
       '[data-differential-direct] [data-streamdown-direct-append-safe]',
     );
     const selectedNode = host?.firstChild;
@@ -148,13 +291,12 @@ describe('direct markdown reveal selection', () => {
   });
 
   it('keeps a range in direct text when punctuation falls back to the parser', async () => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
 
     await harness.append('Alpha ');
     expect(await harness.append('beta ')).toBe(true);
 
-    const host = view.container.querySelector<HTMLElement>(
+    const host = container.querySelector<HTMLElement>(
       '[data-differential-direct] [data-streamdown-direct-append-safe]',
     );
     const selectedNode = host?.childNodes.item(1);
@@ -184,12 +326,11 @@ describe('direct markdown reveal selection', () => {
   ] as const)(
     'keeps a cross-message selection whose %s endpoint is in direct text',
     async (insideEndpoint, directOffset, authoritativeOffset) => {
-      const view = render(DirectMarkdownDifferentialHarness);
-      const harness = view.component as unknown as Harness;
+      const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
       await harness.append('Alpha ');
       expect(await harness.append('beta ')).toBe(true);
 
-      const directRoot = view.container.querySelector<HTMLElement>(
+      const directRoot = container.querySelector<HTMLElement>(
         '[data-differential-direct]',
       );
       const host = directRoot?.querySelector<HTMLElement>(
@@ -202,7 +343,7 @@ describe('direct markdown reveal selection', () => {
       const outside = document.createElement('div');
       const outsideText = document.createTextNode('Earlier message');
       outside.append(outsideText);
-      view.container.insertBefore(outside, directRoot);
+      container.insertBefore(outside, directRoot);
 
       const selection = window.getSelection();
       selection?.removeAllRanges();
@@ -244,14 +385,13 @@ describe('direct markdown reveal selection', () => {
   );
 
   it('restores a direct-text range when a closing marker rebuilds the leaf', async () => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
 
     expect(await harness.append('*Alpha ')).toBe(false);
     expect(await harness.append('beta ')).toBe(true);
     expect(await harness.append('gamma')).toBe(true);
 
-    const oldHost = view.container.querySelector<HTMLElement>(
+    const oldHost = container.querySelector<HTMLElement>(
       '[data-differential-direct] [data-streamdown-direct-append-safe]',
     );
     const selectedNode = oldHost?.childNodes.item(1);
@@ -268,10 +408,10 @@ describe('direct markdown reveal selection', () => {
 
     expect(await harness.append('*')).toBe(false);
 
-    const direct = view.container.querySelector(
+    const direct = container.querySelector(
       '[data-differential-direct] .markdown-body',
     );
-    const baseline = view.container.querySelector(
+    const baseline = container.querySelector(
       '[data-differential-baseline] .markdown-body',
     );
     expect(direct?.textContent).toBe(baseline?.textContent);
@@ -285,14 +425,13 @@ describe('direct markdown reveal selection', () => {
     ['combining-mark boundary', ['cafe', '\u0301 ']],
     ['Arabic joining boundary', ['الس', 'لام ']],
   ])('preserves glyph shaping across a %s', async (_name, chunks) => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
     for (const chunk of chunks) await harness.append(chunk);
 
-    const baseline = view.container.querySelector(
+    const baseline = container.querySelector(
       '[data-differential-baseline] .markdown-body',
     );
-    const direct = view.container.querySelector(
+    const direct = container.querySelector(
       '[data-differential-direct] .markdown-body',
     );
     if (!baseline || !direct) throw new Error('markdown comparison roots did not mount');
@@ -302,15 +441,14 @@ describe('direct markdown reveal selection', () => {
   });
 
   it('keeps supplementary code points intact at the direct Text-node limit', async () => {
-    const view = render(DirectMarkdownDifferentialHarness);
-    const harness = view.component as unknown as Harness;
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
     await harness.append('seed ');
     expect(await harness.append(`${'a'.repeat(254)}𐐀b `)).toBe(true);
 
-    const baseline = view.container.querySelector(
+    const baseline = container.querySelector(
       '[data-differential-baseline] .markdown-body',
     );
-    const direct = view.container.querySelector(
+    const direct = container.querySelector(
       '[data-differential-direct] .markdown-body',
     );
     const host = direct?.querySelector('[data-streamdown-direct-append-safe]');

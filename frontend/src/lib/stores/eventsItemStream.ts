@@ -482,6 +482,16 @@ export function applyItemStreamEvent(evt: ItemStreamEvent, sequence?: number): v
   itemEventQueue.current.push(entry);
   itemEventQueued();
   itemEventQueueChars.current += entry.chars;
+  // A local send is waiting on this row. Let the next frame start its
+  // glide, keeping the same bounded, in-order flush as streaming output.
+  if (evt.action === 'upsert' && evt.item.kind === 'user_text') {
+    for (const pane of ingestPanes()) {
+      if (pane.isAwaitedSendRow(evt.item)) {
+        flushItemEventQueue();
+        return;
+      }
+    }
+  }
   scheduleItemEventFlush();
 }
 

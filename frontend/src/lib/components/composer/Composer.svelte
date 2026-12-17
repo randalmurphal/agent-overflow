@@ -1140,9 +1140,10 @@
 </script>
 
 <div class="composer-frame relative px-6 pb-2 compact:px-2 pointer-events-none">
-  {#if !railVisible}
-    <!-- The desktop spacer and working row share the same chip metrics. -->
-    <div aria-hidden="true" data-testid="composer-activity-reserve" class="pb-px compact:hidden">
+  {#if !railVisible && (!compactLayout || activityRail.reserveOnCompact)}
+    <!-- The spacer and working row share the same chip metrics. -->
+    <div aria-hidden="true" data-testid="composer-activity-reserve" class="pb-px"
+      {@attach compactLayout ? activityRail.watchReserve : undefined}>
       <div class="{activityRailRowClasses} px-1">
         <span class="{activityRailChipClasses} shrink-0">{'\u200B'}</span>
       </div>
@@ -1159,7 +1160,7 @@
     bind:this={composerRoot}
     inert={draft.moving}
     aria-busy={draft.moving}
-    class="composer-root pointer-events-auto w-full bg-surface-0 compact:bg-transparent"
+    class="composer-root pointer-events-auto w-full"
     role="region"
     aria-label="Message Composer"
     data-testid="composer-root"
@@ -1313,20 +1314,22 @@
   :global(.layout-compact) .composer-frame {
     --composer-bottom: max(0.375rem, env(safe-area-inset-bottom));
     padding-bottom: var(--composer-bottom);
+  }
+  .composer-root {
     --control-shade: color-mix(in srgb, var(--color-surface-0) 82%, transparent);
   }
   /* The flex gap sizes the fade. Border-image outset shades the controls
      on both sides in the same paint, without adding scroll width or
      masking the scrolling timeline. */
-  :global(.layout-compact) .composer-root :global(.composer-gap) {
+  .composer-root :global(.composer-gap) {
     flex: 1;
     align-self: stretch;
-    margin-block: -0.25rem;
+    margin-block: calc(-1 * var(--rail-inset, 0.25rem));
     pointer-events: none;
     z-index: -1;
     container-type: inline-size;
   }
-  :global(.layout-compact) .composer-root :global(.composer-gap)::before {
+  .composer-root :global(.composer-gap)::before {
     content: '';
     display: block;
     height: 100%;
@@ -1335,16 +1338,21 @@
       var(--control-shade) 100vw,
       var(--gap-shade) min(50%, 100vw + 2rem),
       var(--gap-shade) max(50%, 100% - 100vw - 2rem),
-      var(--control-shade) calc(100% - 100vw)) 0 fill / 0 / 0 100vw;
+      var(--end-shade, var(--control-shade)) calc(100% - 100vw)) 0 fill / 0 / 0 100vw;
+  }
+  /* When only the working indicator is present, leave the message
+     visible right up to the edge of the column. */
+  .composer-root :global(.composer-gap:last-child)::before {
+    --end-shade: var(--gap-shade);
   }
   /* A full-strength highlight in a narrow gap would look like a stripe. */
   @container (width < 4rem) {
-    :global(.layout-compact) .composer-root :global(.composer-gap)::before {
+    .composer-root :global(.composer-gap)::before {
       --gap-shade: color-mix(in srgb, var(--color-surface-0) 54%, transparent);
     }
   }
   @container (width < 2rem) {
-    :global(.layout-compact) .composer-root :global(.composer-gap)::before {
+    .composer-root :global(.composer-gap)::before {
       --gap-shade: var(--control-shade);
     }
   }

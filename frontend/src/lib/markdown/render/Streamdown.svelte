@@ -1,18 +1,22 @@
 <script lang="ts">
 	import Block from './Block.svelte';
+	import type { CommittedBlocks } from './committedDocument';
 	import CompactBlocks from './CompactBlocks.svelte';
 	import { StreamdownContext, type StreamdownProps } from './context.svelte';
 	import {
 		lex,
-		lexCapture,
-		sameScopeReads,
 		parseBlocks,
 		blockAlignment,
+		type BlockRevision,
 		createParseBlocksCache,
+		canExtendIsolatedBlock,
+		joinProvenAppends,
+		markdownAppend,
+		markdownText,
 		matchesProvenAppend,
+		type MarkdownSource,
+		type ProvenAppend,
 		type Alignment,
-		type DocumentScope,
-		type Extension,
 		type IncrementalLexObserver,
 		type IncrementalLexPath,
 		updateParseBlockStringMaterialization
@@ -21,11 +25,12 @@
 	import { renderStaticTokenHtml } from './staticHtml';
 	import { observePanXIn, unobservePanXIn } from '../../utils/panXFade';
 	import { reconcileParagraphGapsInRoot } from './paragraphSpacing';
+	import { retainDocumentPointers } from './documentInteraction';
 	import { onMount, untrack } from 'svelte';
 
 	let {
-		content = '',
-		contentAppend,
+		content: input = '',
+		parsed,
 		alignStart = null,
 		class: className,
 		parseIncompleteMarkdown,
@@ -36,10 +41,8 @@
 		mermaidConfig = {},
 		katexConfig,
 		translations,
-		streamdown = $bindable(),
 		renderHtml,
 		diagnostics = false,
-		element = $bindable(),
 		icons,
 		children,
 		extensions,
@@ -49,13 +52,19 @@
 		static: isStatic,
 		isolatedVolatileTail = false,
 		compactStaticHtml = false,
+		streamingRows,
 		trimFirstBlockMargin = false,
 		trimLastBlockMargin = false,
 		staticRenderers,
 		staticWorkScheduler,
 		onsettled,
 		...snippets
-	}: StreamdownProps = $props();
+	}: Omit<StreamdownProps, 'content'> & {
+		content: MarkdownSource;
+		parsed?: CommittedBlocks;
+	} = $props();
+
+	const content = $derived(markdownText(input));
 
 	// Divergence entry 20 (mermaidConfig half): the context getter must serve
 	// a memoized object. Upstream rebuilt its value on EVERY read, from every
@@ -99,12 +108,16 @@
 		}
 		: undefined;
 
-	streamdown = new StreamdownContext({
+	let rootEl = $state.raw<HTMLDivElement>();
+	const streamdown = new StreamdownContext({
 		get element() {
-			return element;
+			return rootEl;
 		},
 		get content() {
 			return content;
+		},
+		get compactStaticHtml() {
+			return compactStaticHtml;
 		},
 		get parseIncompleteMarkdown() {
 			return parseIncompleteMarkdown;
@@ -174,105 +187,88 @@
 
 	// Per-instance incremental state: append-only content updates re-lex only
 	// the last couple of blocks instead of the whole document.
-	const blocksCache = createParseBlocksCache();
+	// Only a committed root can share the document's block parse. Keep
+	// live content out of this dependency graph on every other root.
+	const compact = $derived(!isStatic && compactStaticHtml && parseIncompleteMarkdown === false);
+	const shared = $derived(parsed && compact &&
+		alignStart === null && parsed.cache.source.content === content && parsed.extensions === extensions
+		? parsed : undefined);
+	const blocksCache = $derived(shared?.cache ?? createParseBlocksCache());
 	const isolatedBlockValues = [''];
-	let isolatedBlockSource: string | null = null;
-	let isolatedBlockEndsWithNewline = false;
-	let isolatedBlockAppendSafe = false;
+	let skippedAppend: ProvenAppend | undefined;
 	let documentParseCalls = 0;
 	let documentPublications = 0;
 	let lastEvaluationPath = 'none';
 	type DocumentBlocksState = {
-		values: string[];
-		lastBlockAppend: typeof blocksCache.lastBlockAppend;
-		path: string;
-	};
+		readonly values: readonly string[];
+		readonly lastBlockAppend?: ProvenAppend;
+	} & (
+		| { readonly path: 'static' | 'single-block' }
+		| (BlockRevision & { readonly path: CommittedBlocks['path'] })
+	);
 	let lastDocumentBlocksState: DocumentBlocksState | undefined;
-	const parseRecordAllowsSameLineBypass = () => {
-		if (streamdown.extensions?.some(({ level, applyInBlockParsing }) =>
-			level === 'block' && applyInBlockParsing
-		)) return false;
-		const trailing = blocksCache.trailingBlock;
-		if (!trailing) return false;
-		if (trailing.kind === 'paragraph' ||
-			trailing.kind === 'line-block' ||
-			trailing.kind === 'list' ||
-			trailing.kind === 'list-line'
-		) return true;
-		// Once a fence line contains a non-closer byte, more bytes on that
-		// physical line cannot close it. Partial closer runs must keep passing
-		// through parseBlocks so the byte which completes the fence is seen.
-		return trailing.kind === 'fence' && trailing.state.phase === 'invalid';
-	};
 	// parseBlocks mutates one cache-owned array so a long document does not
 	// allocate and diff a copy of every sealed block on each tail update. The
 	// fresh state wrapper is the reactive publication; its `values` array stays
-	// stable while parseBlocks updates only the last blocks in place.
-	// The static branch renders `content` whole and nothing reads `values` on
-	// that path; it publishes this shared empty array rather than give the same
-	// field two shapes.
-	const NO_BLOCKS: string[] = [];
-	const NO_ALIGNMENTS: (Alignment | 'marker')[] = [];
-	const blocksState = $derived.by(() => {
+	// stable while parseBlocks updates only the last blocks in place. Only
+	// a parsed publication can identify the cache revision it represents.
+	const blocksState = $derived.by((): DocumentBlocksState => {
 		if (isStatic) {
-			isolatedBlockSource = null;
-			isolatedBlockEndsWithNewline = false;
-			isolatedBlockAppendSafe = false;
+			isolatedBlockValues[0] = '';
+			skippedAppend = undefined;
 			lastDocumentBlocksState = undefined;
 			lastEvaluationPath = 'static';
-			return { values: NO_BLOCKS, lastBlockAppend: undefined, path: 'static' };
+			return { values: [content], path: 'static' };
 		}
-		const appendMatchesIsolatedBlock = isolatedBlockSource !== null &&
-			matchesProvenAppend(contentAppend, isolatedBlockSource, content);
-		// Document splitting may be skipped only after parseBlocks established an
-		// outer block shape whose own append record proves same-line stability.
-		// One physical line is not enough: the simple-table grammar can split a
-		// partial row at a pipe and expose the remaining cells as another block.
-		const useIsolatedBlock = parseIncompleteMarkdown === true &&
-			isolatedVolatileTail &&
-			isolatedBlockAppendSafe &&
-			appendMatchesIsolatedBlock &&
-			!isolatedBlockEndsWithNewline &&
-			!/[\r\n]/.test(contentAppend?.delta ?? '');
-		if (useIsolatedBlock) {
-			isolatedBlockValues[0] = content;
-			isolatedBlockSource = content;
+		if (shared) {
+			lastEvaluationPath = shared.path;
+			documentPublications++;
+			return shared;
+		}
+		const text = markdownText(input);
+		const contentAppend = markdownAppend(input);
+		const isolated = parseIncompleteMarkdown === true && isolatedVolatileTail;
+		const previous = skippedAppend?.next ?? blocksCache.source.content;
+		const append = (isolated || skippedAppend) && matchesProvenAppend(contentAppend, previous, text)
+			? contentAppend : undefined;
+		// Block has seen every word. The document parser needs everything
+		// since its last visit, including any same-line renders it skipped.
+		const documentAppend = skippedAppend && append ? joinProvenAppends(skippedAppend, append) : contentAppend;
+		if (isolated && append && blocksCache.alignStart === alignStart &&
+			!/[\r\n]/.test(append.delta) && canExtendIsolatedBlock(blocksCache, streamdown.extensions)) {
+			isolatedBlockValues[0] = text;
+			skippedAppend = documentAppend;
 			lastEvaluationPath = 'single-block';
 			documentPublications++;
-			return lastDocumentBlocksState = {
+			// A correction can return to the last parsed source. It must
+			// replace the skipped words even if parseBlocks says unchanged.
+			lastDocumentBlocksState = undefined;
+			return {
 				values: isolatedBlockValues,
-				lastBlockAppend: appendMatchesIsolatedBlock ? contentAppend : undefined,
+				lastBlockAppend: append,
 				path: 'single-block'
 			};
 		}
 		documentParseCalls++;
-		const values = parseBlocks(
-			content,
-			streamdown.extensions,
-			blocksCache,
-			contentAppend,
-			alignStart
-		);
+		const values = parseBlocks(text, streamdown.extensions, blocksCache, documentAppend, alignStart);
+		skippedAppend = undefined;
 		updateParseBlockStringMaterialization(
 			blocksCache,
 			compactStaticHtml && parseIncompleteMarkdown === false
 		);
-		isolatedBlockAppendSafe = values.length === 1 && parseRecordAllowsSameLineBypass();
-		isolatedBlockSource = isolatedBlockAppendSafe ? content : null;
-		if (isolatedBlockAppendSafe && content.length > 0) {
-			const lastCode = content.charCodeAt(content.length - 1);
-			isolatedBlockEndsWithNewline = lastCode === 10 || lastCode === 13;
-		} else {
-			isolatedBlockEndsWithNewline = false;
-		}
 		lastEvaluationPath = blocksCache.lastPath;
-		if (blocksCache.lastPath === 'unchanged' && lastDocumentBlocksState?.values === values) {
+		const single = isolated && canExtendIsolatedBlock(blocksCache);
+		isolatedBlockValues[0] = single ? text : '';
+		const rendered = single ? isolatedBlockValues : values;
+		if (blocksCache.lastPath === 'unchanged' && lastDocumentBlocksState?.values === rendered) {
 			return lastDocumentBlocksState;
 		}
 		documentPublications++;
 		return lastDocumentBlocksState = {
-			values,
-			lastBlockAppend: blocksCache.lastBlockAppend,
+			cache: blocksCache,
+			generation: blocksCache.generation,
+			values: rendered,
+			lastBlockAppend: single ? contentAppend : blocksCache.lastBlockAppend,
 			path: blocksCache.lastPath
 		};
 	});
@@ -281,82 +277,27 @@
 	// block (a closer would lex as text) is not rendered at all.
 	const alignmentOf = (index: number): Alignment | 'marker' =>
 		blocksState.path === 'single-block' ? alignStart : blockAlignment(blocksCache, index);
-	const compactAlignments = $derived.by(() => {
-		if (isStatic || !compactStaticHtml || parseIncompleteMarkdown !== false) return NO_ALIGNMENTS;
-		return blocksState.values.map((_, index) => alignmentOf(index));
-	});
-
-	// The committed/volatile seam needs to know whether the committed root's
-	// final rendered block is a paragraph. Publish the actual render lexer type,
-	// not parseBlocks' boundary token: inline extensions can turn a boundary
-	// paragraph into math/MDX/etc. An aligned block publishes `align`, and
-	// trailing markers, which render nothing, are passed over. This runs only
-	// for completed content and is memoized by the final block, so the
-	// volatile per-word path pays nothing.
-	let lastTypedBlock: string | undefined;
-	let lastTypedExtensions: typeof streamdown.extensions | undefined;
-	let lastTypedScope: DocumentScope | null = null;
-	let lastTypedReads: ReadonlySet<string> | null = null;
-	let lastTypedLexed: ReturnType<typeof lexCapture> | null = null;
-	let cachedLastBlockType: string | undefined;
-	const lastRenderedBlockType = $derived.by(() => {
-		if (isStatic || parseIncompleteMarkdown !== false) return undefined;
-		const values = blocksState.values;
-		let index = values.length - 1;
-		while (index >= 0 && blockAlignment(blocksCache, index) === 'marker') index--;
-		const block = values[index];
-		if (block === undefined) return undefined;
-		if (blockAlignment(blocksCache, index) !== null) return 'align';
-		const currentExtensions = streamdown.extensions;
-		const scope = documentContext?.scope(index) ?? null;
-		// A new scope keeps the type when every key the lex read resolves
-		// as before: a host fact or definition the block does not read
-		// lexes nothing.
-		if (block === lastTypedBlock && currentExtensions === lastTypedExtensions && sameScopeReads(lastTypedScope, scope, lastTypedReads)) {
-			lastTypedScope = scope;
-			return cachedLastBlockType;
-		}
-		lastTypedBlock = block;
-		lastTypedExtensions = currentExtensions;
-		lastTypedScope = scope;
-		const lexed = lexCapture(block, currentExtensions ?? [], null, null, scope);
-		lastTypedLexed = lexed;
-		lastTypedReads = lexed.reads;
-		cachedLastBlockType = lexed.tokens[0]?.type;
-		return cachedLastBlockType;
-	});
-
-	function getPrelexedBlock(
-		block: string,
-		extensions: Extension[],
-		scope: DocumentScope | null
-	): ReturnType<typeof lexCapture> | null {
-		if (
-			lastTypedLexed !== null &&
-			block === lastTypedBlock &&
-			((lastTypedExtensions === undefined && extensions.length === 0) || extensions === lastTypedExtensions) &&
-			scope === lastTypedScope
-		) {
-			return lastTypedLexed;
-		}
-		return null;
-	}
-
-	// The root element, for the trim effect below and the static HTML
-	// placement. Not reactive: the attachment sets it before the trim effect
-	// first runs and places the initial static HTML itself, so neither effect
-	// re-runs because the root mounted.
-	let rootEl: HTMLDivElement | undefined;
+	const compactRevision = $derived(
+		compact && 'cache' in blocksState ? blocksState : undefined
+	);
 
 	// Structural :first-child/:last-child selectors schedule invalidation for
 	// every sibling mutation below the root, including syntax-span churn inside
-	// a code block. Publish the two actual edge blocks as classes instead. The
-	// host states whether this Streamdown owns the message edge, and this
-	// component knows when its direct rendered blocks change.
+	// a code block. Keep the edge markers separate from the class names
+	// that the element renderer replaces when its theme changes.
 	let markedFirstBlock: Element | null = null;
 	let trimmedFirstBlock: Element | null = null;
 	let trimmedLastBlock: Element | null = null;
-	let trimGeneration = 0;
+	let trimScheduled = false;
+
+	function moveMarker(name: string, previous: Element | null, next: Element | null) {
+		if (previous !== next) {
+			previous?.removeAttribute(name);
+			next?.setAttribute(name, '');
+		}
+		return next;
+	}
+
 	function directBlock(root: HTMLElement, fromEnd: boolean): Element | null {
 		let candidate = fromEnd ? root.lastElementChild : root.firstElementChild;
 		while (candidate && !candidate.classList.contains('md-blk')) {
@@ -368,37 +309,25 @@
 		if (parseIncompleteMarkdown !== true && (!compactStaticHtml || isStatic)) {
 			reconcileParagraphGapsInRoot(root);
 		}
+		// Match paragraphSpacing's previousElementSibling across the split,
+		// including any live rows already painted in the committed root.
+		root.toggleAttribute('data-sd-ends-paragraph',
+			!isStatic && parseIncompleteMarkdown === false && root.lastElementChild?.tagName === 'P');
 		const firstBlock = directBlock(root, false);
-		if (markedFirstBlock !== firstBlock) {
-			markedFirstBlock?.classList.remove('sd-first-block');
-			firstBlock?.classList.add('sd-first-block');
-			markedFirstBlock = firstBlock;
-		}
-		const first = trimFirstBlockMargin ? firstBlock : null;
-		const last = trimLastBlockMargin ? directBlock(root, true) : null;
-		if (trimmedFirstBlock !== first) {
-			trimmedFirstBlock?.classList.remove('sd-trim-first-block');
-			first?.classList.add('sd-trim-first-block');
-			trimmedFirstBlock = first;
-		}
-		if (trimmedLastBlock !== last) {
-			trimmedLastBlock?.classList.remove('sd-trim-last-block');
-			last?.classList.add('sd-trim-last-block');
-			trimmedLastBlock = last;
-		}
+		markedFirstBlock = moveMarker('data-sd-first-block', markedFirstBlock, firstBlock);
+		trimmedFirstBlock = moveMarker('data-sd-trim-first-block', trimmedFirstBlock, trimFirstBlockMargin ? firstBlock : null);
+		trimmedLastBlock = moveMarker('data-sd-trim-last-block', trimmedLastBlock, trimLastBlockMargin ? directBlock(root, true) : null);
 	}
 	$effect(() => {
-		void content;
-		const state = blocksState;
+		// CompactBlocks schedules its own DOM replacements, including
+		// configuration-only changes that leave the source untouched.
+		const single = !compact && blocksState.path === 'single-block';
 		const trimFirst = trimFirstBlockMargin;
 		const trimLast = trimLastBlockMargin;
 		const root = rootEl;
-		if (!root) {
-			++trimGeneration;
-			return;
-		}
+		if (!root) return;
 		if (
-			state.path === 'single-block'
+			single
 			&& markedFirstBlock !== null
 			&& markedFirstBlock.parentNode === root
 			&& markedFirstBlock.previousElementSibling === null
@@ -408,15 +337,18 @@
 		) {
 			return;
 		}
-		const generation = ++trimGeneration;
-		// CompactBlocks and component renderers update in descendant effects.
-		// A microtask stays in this paint while running after that flush.
-		queueMicrotask(() => {
-			if (generation === trimGeneration && rootEl === root) {
-				reconcileTrimmedBlocks(root);
-			}
-		});
+		scheduleTrim();
 	});
+
+	function scheduleTrim() {
+		if (trimScheduled) return;
+		trimScheduled = true;
+		// Descendant effects can replace both edges in the same flush.
+		queueMicrotask(() => {
+			trimScheduled = false;
+			if (rootEl) reconcileTrimmedBlocks(rootEl);
+		});
+	}
 
 	// onsettled fires whenever this Streamdown's async resources have all
 	// resolved. Two firing rules, gated by `armed` (true after one
@@ -445,8 +377,8 @@
 		});
 	});
 	onMount(() => {
-		if (!diagnostics || !element) return;
-		const root = element as HTMLElement & {
+		if (!diagnostics || !rootEl) return;
+		const root = rootEl as HTMLElement & {
 			__aoStreamdownDiagnostics?: unknown;
 		};
 		const snapshot = {
@@ -488,14 +420,14 @@
 	});
 	const staticCompactHtml = $derived(
 		isStatic && compactStaticHtml
-			? renderStaticTokenHtml(lex(content, streamdown.extensions), streamdown, '', alignStart)
+			? renderStaticTokenHtml(lex(blocksState.values[0], streamdown.extensions), streamdown, '', alignStart)
 			: null
 	);
 	let removeStaticHtml: (() => void) | undefined;
 	function placeStaticHtml(html: string | null): void {
 		removeStaticHtml?.();
 		removeStaticHtml = undefined;
-		const root = rootEl;
+		const root = untrack(() => rootEl);
 		if (!root || html === null) return;
 		const fragment = acquireCachedHtmlFragment(root.ownerDocument, html);
 		const inserted = Array.from(fragment.childNodes);
@@ -508,14 +440,19 @@
 	}
 	// A changed html replaces the placed nodes before the DOM update.
 	$effect.pre(() => {
-		placeStaticHtml(staticCompactHtml);
+		if (staticCompactHtml !== null || removeStaticHtml) {
+			placeStaticHtml(staticCompactHtml);
+			scheduleTrim();
+		}
 	});
 	// The pre effect's first run precedes the root, so the root places the
 	// initial html itself. Untracked: later changes belong to the pre effect.
 	function holdRoot(node: HTMLDivElement): () => void {
 		rootEl = node;
 		untrack(() => placeStaticHtml(staticCompactHtml));
+		const releasePointers = retainDocumentPointers(node.ownerDocument);
 		return () => {
+			releasePointers();
 			placeStaticHtml(null);
 			rootEl = undefined;
 		};
@@ -523,23 +460,21 @@
 </script>
 
 <div
-	bind:this={element}
 	{@attach holdRoot}
 	class={className}
-	data-streamdown-last-block={lastRenderedBlockType}
 	data-reading-anchor-unstable={parseIncompleteMarkdown ? '' : undefined}
 >
 	{#if isStatic}
 		{#if staticCompactHtml === null}
-			<Block static={isStatic} block={content} align={alignStart} />
+			<Block static={isStatic} block={blocksState.values[0]} align={alignStart} />
 		{/if}
 	{:else}
-		{#if compactStaticHtml && parseIncompleteMarkdown === false}
+		{#if compactRevision}
 			<CompactBlocks
-				root={element}
-				blocks={blocksState}
-				alignments={compactAlignments}
-				{getPrelexedBlock}
+				root={rootEl}
+				revision={compactRevision}
+				{scheduleTrim}
+				{streamingRows}
 			/>
 		{:else}
 			{#each blocksState.values as block, index (`${id}-block-${index}`)}
@@ -547,14 +482,10 @@
 				{#if align !== 'marker'}
 				<Block
 					static={isStatic}
-					{block}
+					block={index === blocksState.values.length - 1 ? blocksState.lastBlockAppend ?? block : block}
+					streamingRows={isolatedVolatileTail && index === 0 ? streamingRows : undefined}
 					{index}
 					{align}
-					append={
-						index === blocksState.values.length - 1
-							? blocksState.lastBlockAppend
-							: undefined
-					}
 					directAppendTail={
 						parseIncompleteMarkdown === true && index === blocksState.values.length - 1
 					}

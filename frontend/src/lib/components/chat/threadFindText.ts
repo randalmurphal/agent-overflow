@@ -53,6 +53,7 @@ import { commandHeaderText } from './commandDisplay';
 import { createMarkdownFindTextCache } from './markdown/markdownFindText';
 import { registerIdleCacheTrimmer } from '../../stores/idleCacheTrim';
 import { createStore } from '../../utils/store.svelte';
+import { markdownText } from '../../markdown';
 import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
 import { reasoningBodyText } from './reasoningTailSource';
 import { presentToolCardInputPreview } from './toolCardPreview';
@@ -96,7 +97,7 @@ wireThreadFindText();
 
 /** The text AssistantMessage gives ChatMarkdown for a settled row. */
 export function assistantMarkdownSource(summary: string): string {
-  return new RawJsonFenceFormatter().render(summary, false);
+  return markdownText(new RawJsonFenceFormatter().render(summary, false).source);
 }
 
 function assistantFindRuns(item: Item): readonly string[] {

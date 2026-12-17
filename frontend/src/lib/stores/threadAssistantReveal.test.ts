@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { makeItem } from '../../test/helpers/chat';
 import type { Item } from '../types/models';
-import { matchesProvenAppend } from '../markdown';
+import { markdownAppend, markdownText, matchesProvenAppend } from '../markdown';
 import { createThreadAssistantReveal } from './threadAssistantReveal.svelte';
 import type {
   StreamingAssistantCommitMode,
@@ -27,7 +27,7 @@ function literalSink(): StreamingAssistantRevealSink {
 }
 
 describe('thread assistant parser source', () => {
-  it('batches direct suffixes without copying the full parser checkpoint', () => {
+  it('batches direct suffixes without copying the full parser checkpoint', async () => {
     let item: Item = makeItem({
       id: 'assistant',
       kind: 'assistant_text',
@@ -66,8 +66,9 @@ describe('thread assistant parser source', () => {
     };
 
     expect(publish('alpha')).toBe('authoritative');
-    const checkpoint = reveal.parserSource(item.id, item.summary, RENDER_CONTEXT);
+    const checkpoint = markdownText(reveal.parserSource(item.id, item.summary, RENDER_CONTEXT));
     expect(checkpoint).toBe('alpha');
+    await Promise.resolve();
     expect(publish(' beta')).toBe('direct');
     expect(publish(' gamma')).toBe('direct');
 
@@ -80,8 +81,13 @@ describe('thread assistant parser source', () => {
     join.mockRestore();
 
     const parserSource = reveal.parserSource(item.id, item.summary, RENDER_CONTEXT);
-    const append = reveal.sourceAppend(item.id, parserSource);
-    expect(parserSource).toBe('alpha beta gamma.');
-    expect(matchesProvenAppend(append, checkpoint, parserSource)).toBe(true);
+    expect(markdownText(parserSource)).toBe('alpha beta gamma.');
+    expect(matchesProvenAppend(markdownAppend(parserSource), checkpoint, markdownText(parserSource))).toBe(true);
+    // A late reader in the same flush still sees the second append
+    // after the first publication's cleanup has run.
+    await Promise.resolve();
+    expect(reveal.parserSource(item.id, item.summary, RENDER_CONTEXT)).toBe(parserSource);
+    await Promise.resolve();
+    expect(reveal.parserSource(item.id, item.summary, RENDER_CONTEXT)).toBe(item.summary);
   });
 });

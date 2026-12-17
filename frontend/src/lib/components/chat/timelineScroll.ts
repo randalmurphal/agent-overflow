@@ -1,13 +1,56 @@
 import type { TimelineCursorLike } from '../../stores/threadItems';
 import type { Item } from '../../types/models';
-import { notificationCoverIds } from '../../utils/notificationFilter';
+import type { AnimationFrameBatcher } from '../../utils/animationFrameBatcher';
 import { nowMs } from '../../utils/clock';
+import { notificationCoverIds } from '../../utils/notificationFilter';
+import type { ContentGeometrySample } from '../../utils/virtual/types';
 import {
   findTimelineNodeIndex,
   timelineNodeItemId,
   visibleTimelineItemIdForItem,
   type TimelineNode,
 } from '../../utils/subagentGrouping';
+
+// A row can be in the estimated total before the spacer mounts. Test the
+// measured space below the reader, even when the estimate was exact.
+export function createBottomClearance(offset: () => number | undefined, frames: AnimationFrameBatcher) {
+  let sample: ContentGeometrySample | undefined;
+  let check: (() => void) | undefined;
+
+  function update(next: ContentGeometrySample | undefined) {
+    sample = next;
+    check?.();
+  }
+
+  // One composer per timeline. Resizing its reserved row replaces the wait.
+  function whenAvailable(px: number, notify: () => void) {
+    let frame: number | undefined;
+    function fits() {
+      if (check !== measure || !sample?.windowMeasured) return false;
+      const top = offset();
+      return top !== undefined && Math.round(sample.height) - Math.round(sample.viewportHeight) - top >= px;
+    }
+    function measure() {
+      if (frame !== undefined || !fits()) return;
+      // Leave the row's ResizeObserver delivery before resizing the
+      // composer. The glide may have moved in the meantime.
+      frame = frames.request(() => {
+        frame = undefined;
+        if (!fits()) return;
+        check = undefined;
+        notify();
+      });
+    }
+    check = measure;
+    measure();
+    return () => {
+      if (check === measure) check = undefined;
+      if (frame !== undefined) frames.cancel(frame);
+    };
+  }
+
+  return { update, whenAvailable };
+}
 
 export interface TimelineAnchor {
   itemId: string;

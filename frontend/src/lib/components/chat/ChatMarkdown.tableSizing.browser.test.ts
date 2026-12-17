@@ -6,9 +6,7 @@ import ChatMarkdown from './ChatMarkdown.svelte';
 
 // Real-Chromium geometry for how a markdown table divides its width. The auto
 // table layout sizes each column between its cells' min-content and
-// max-content, which happy-dom's zero geometry cannot compute. Both render
-// paths are covered: a settled table is static HTML, a streaming one is the
-// component tree.
+// max-content, which happy-dom's zero geometry cannot compute.
 
 const COLUMN_PX = 640;
 
@@ -66,6 +64,26 @@ beforeEach(() => {
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
   setBindingMock('HighlightClassNames', async () => ['none', 'keyword']);
   document.body.innerHTML = '';
+});
+
+// The live block can trim the indent. At commit the GFM rule sees the
+// original bytes and must produce the same cells as the extended table rule.
+it.each([
+  ['indented header', '  | Key | Time |\n| :-- | --: |\n| `ip|address` | **12** |'],
+  ['single column', 'Time\n--:\n**12**'],
+])('keeps a right-aligned GFM column through commit (%s)', async (_, source) => {
+  const view = render(ChatMarkdown, { props: { source, streaming: true } });
+  const check = () => {
+    const table = view.container.querySelector('table')!;
+    expect(table.tHead!.rows[0].lastElementChild!.textContent).toBe('Time');
+    const cell = table.tBodies[0].rows[0].lastElementChild!;
+    expect(cell.querySelector('strong')?.textContent).toBe('12');
+    expect(cell.getAttribute('align')).toBe('right');
+    return table.getBoundingClientRect().width;
+  };
+  const width = check();
+  await view.rerender({ streaming: false });
+  expect(check()).toBe(width);
 });
 
 describe.each(PATHS)('markdown table sizing, %s', (_name, streaming) => {

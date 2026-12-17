@@ -6,6 +6,9 @@
  * One cache per Block component instance. `incrementalLex.ts` is its only
  * writer; `lastPath` is the test breadcrumb that proves a fast path engaged.
  */
+import type { Tokens } from './engine';
+import type { ListToken } from './extensions/list';
+import type { BodyTable, OpenFence } from './geometry';
 import type { ProvenAppend } from './provenAppend';
 import type { Extension, LinkTable, StreamdownToken } from './lexer';
 import type { FootnoteMaps } from './extensions/footnotes';
@@ -98,14 +101,12 @@ export const createIncrementalLexCache = (observeLex?: IncrementalLexObserver): 
     extKey: null,
     completeKey: null,
     tokens: null,
+    generation: 0,
     links: null,
     footnotes: null,
     scope: null,
     reads: null,
-    codeFence: null,
-    tableTailUnstable: false,
-    tableAppend: null,
-    listAppend: null,
+    tail: null,
     leadingTrim: 0,
     trailingTrim: '',
     lastCodeTextAppend: undefined,
@@ -121,6 +122,24 @@ export type TrimmedBlock = {
 	append: string | null;
 };
 
+// Only one construct can own an append. Keep offsets in the original
+// source, independent of any provisional inline completion.
+export type ListTail = {
+    kind: 'list';
+    token: ListToken;
+    sealedPrefix: string;
+    tailSrc: string;
+};
+export type TableTail = {
+    kind: 'table';
+    token: BodyTable;
+    header: string;
+    sealedPrefix: string;
+    lastRow: string;
+};
+export type CodeTail = { kind: 'code'; token: Tokens.Code; fence: OpenFence };
+export type AppendTail = ListTail | TableTail | CodeTail;
+
 /**
  * Opaque incremental state for `incrementalLex`. Create one per streamed
  * block (a Block component instance) and pass it on every call. `lastPath`
@@ -135,38 +154,16 @@ export type IncrementalLexCache = {
     extKey: Extension[] | null;
     completeKey: ((markdown: string) => string) | null;
     tokens: StreamdownToken[] | null;
+    /** Within a generation only the final list item or table row can
+     * change. Any full lex, including a correction, starts a new one. */
+    generation: number;
     links: LinkTable | null;
     footnotes: FootnoteMaps | null;
     /** The document scope `tokens` were lexed under, and the keys of it
      * they read (documentScope.ts). */
     scope: DocumentScope | null;
     reads: Set<string> | null;
-    codeFence: {
-        char: '`' | '~';
-        length: number;
-        bodyStart: number;
-        state: {
-            phase: 'leading' | 'run' | 'trailing' | 'invalid';
-            indent: number;
-            run: number;
-            lineStart: number;
-        };
-    } | null;
-    /** prior table tail can still revoke a provisional rowspan mutation */
-    tableTailUnstable: boolean;
-    /** cached table header and volatile-row source offsets */
-    tableAppend: {
-        prefixLen: number;
-        lastRowStart: number;
-        prefix: string;
-        lastRow: string;
-    } | null;
-    /** cached list sealed prefix and volatile-tail source to avoid flattening ConsStrings */
-    listAppend: {
-        sealedLen: number;
-        sealedPrefix: string;
-        tailSrc: string;
-    } | null;
+    tail: AppendTail | null;
     /** leading source units and trailing source text removed in completion mode */
     leadingTrim: number;
     trailingTrim: string;

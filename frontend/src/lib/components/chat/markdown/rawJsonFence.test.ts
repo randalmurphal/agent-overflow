@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { seededRandom } from '../../../../test/helpers/seededRandom';
-import { createProvenAppend } from '../../../markdown';
+import { createProvenAppend, markdownAppend, markdownText } from '../../../markdown';
 import { RawJsonFenceFormatter } from './rawJsonFence';
 
 // A workflow-envelope-shaped document on ONE line: nested objects and
@@ -96,13 +96,11 @@ function randomJsonRoots(seed: number, count: number): unknown[] {
 }
 
 function settled(source: string): string {
-  return new RawJsonFenceFormatter().render(source, false);
+  return markdownText(new RawJsonFenceFormatter().render(source, false).source);
 }
 
 function classifies(source: string): boolean {
-  const f = new RawJsonFenceFormatter();
-  f.render(source, true);
-  return f.sourceIsRawJson;
+  return new RawJsonFenceFormatter().render(source, true).rawJson;
 }
 
 describe('raw JSON detection', () => {
@@ -123,8 +121,8 @@ describe('RawJsonFenceFormatter', () => {
   it('returns a non-JSON source unchanged, same identity', () => {
     const f = new RawJsonFenceFormatter();
     const prose = 'Just **prose** with `code`.';
-    expect(f.render(prose, true)).toBe(prose);
-    expect(f.render(prose, false)).toBe(prose);
+    expect(markdownText(f.render(prose, true).source)).toBe(prose);
+    expect(markdownText(f.render(prose, false).source)).toBe(prose);
   });
 
   it('pretty-prints a single-line document into a closed json fence', () => {
@@ -149,24 +147,24 @@ describe('RawJsonFenceFormatter', () => {
 
   it('leaves an open fence while streaming and closes it once settled', () => {
     const f = new RawJsonFenceFormatter();
-    expect(f.render('{"a":', true)).toBe('```json\n{\n  "a": ');
-    expect(f.render('{"a":1', true)).toBe('```json\n{\n  "a": 1');
-    expect(f.render('{"a":1', false)).toBe('```json\n{\n  "a": 1\n```');
+    expect(markdownText(f.render('{"a":', true).source)).toBe('```json\n{\n  "a": ');
+    expect(markdownText(f.render('{"a":1', true).source)).toBe('```json\n{\n  "a": 1');
+    expect(markdownText(f.render('{"a":1', false).source)).toBe('```json\n{\n  "a": 1\n```');
   });
 
   it('closes the fence when the root closes and passes trailing text through as markdown', () => {
     const f = new RawJsonFenceFormatter();
-    expect(f.render('{"a":1}', true)).toBe('```json\n{\n  "a": 1\n}\n```');
-    expect(f.render('{"a":1}\n\nAll **done**.', true)).toBe(
+    expect(markdownText(f.render('{"a":1}', true).source)).toBe('```json\n{\n  "a": 1\n}\n```');
+    expect(markdownText(f.render('{"a":1}\n\nAll **done**.', true).source)).toBe(
       '```json\n{\n  "a": 1\n}\n```\n\nAll **done**.',
     );
     // Settling adds nothing: the fence is already closed.
-    expect(f.render('{"a":1}\n\nAll **done**.', false)).toBe(
+    expect(markdownText(f.render('{"a":1}\n\nAll **done**.', false).source)).toBe(
       '```json\n{\n  "a": 1\n}\n```\n\nAll **done**.',
     );
 
     const inlineTail = new RawJsonFenceFormatter();
-    expect(inlineTail.render('{"a":1} All **done**.', true)).toBe(
+    expect(markdownText(inlineTail.render('{"a":1} All **done**.', true).source)).toBe(
       '```json\n{\n  "a": 1\n}\n```\n All **done**.',
     );
   });
@@ -176,11 +174,11 @@ describe('RawJsonFenceFormatter', () => {
     const incremental = new RawJsonFenceFormatter();
     for (let n = 1; n <= ENVELOPE.length; n += 1) {
       const prefix = ENVELOPE.slice(0, n);
-      const fresh = new RawJsonFenceFormatter().render(prefix, true);
+      const fresh = markdownText(new RawJsonFenceFormatter().render(prefix, true).source);
       expect(full.startsWith(fresh), `fresh prefix ${n}`).toBe(true);
-      expect(incremental.render(prefix, true), `incremental prefix ${n}`).toBe(fresh);
+      expect(markdownText(incremental.render(prefix, true).source), `incremental prefix ${n}`).toBe(fresh);
     }
-    expect(incremental.render(ENVELOPE, false)).toBe(full);
+    expect(markdownText(incremental.render(ENVELOPE, false).source)).toBe(full);
   });
 
   it('consumes proven append deltas without scanning the growing source', () => {
@@ -195,10 +193,11 @@ describe('RawJsonFenceFormatter', () => {
       for (const delta of ENVELOPE) {
         const append = createProvenAppend(source, delta);
         source = append.next;
-        incremental.render(source, true, append);
+        incremental.render(append, true);
       }
-      expect(incremental.sourceIsRawJson).toBe(true);
-      expect(incremental.render(source, false)).toBe(expected);
+      const final = incremental.render(source, false);
+      expect(final.rawJson).toBe(true);
+      expect(markdownText(final.source)).toBe(expected);
     } finally {
       startsWith.mockRestore();
     }
@@ -207,15 +206,15 @@ describe('RawJsonFenceFormatter', () => {
   it('rejects stale and fabricated append proofs and rebuilds from the source', () => {
     const formatter = new RawJsonFenceFormatter();
     const initial = createProvenAppend('', '{"a"');
-    expect(formatter.render(initial.next, true, initial)).toBe(
+    expect(markdownText(formatter.render(initial, true).source)).toBe(
       '```json\n{\n  "a"',
     );
 
     const startsWith = vi.spyOn(String.prototype, 'startsWith');
     try {
-      const stale = createProvenAppend('{"other"', ':1}');
-      const next = '{"a":1';
-      expect(formatter.render(next, true, stale)).toBe(
+      const stale = createProvenAppend('{"a', '":1');
+      const next = stale.next;
+      expect(markdownText(formatter.render(stale, true).source)).toBe(
         '```json\n{\n  "a": 1',
       );
       expect(startsWith).toHaveBeenCalled();
@@ -226,7 +225,7 @@ describe('RawJsonFenceFormatter', () => {
         delta: '}',
         next: `${next}}`,
       } as unknown as ReturnType<typeof createProvenAppend>;
-      expect(formatter.render(fabricated.next, true, fabricated)).toBe(
+      expect(markdownText(formatter.render(fabricated, true).source)).toBe(
         '```json\n{\n  "a": 1\n}\n```',
       );
       expect(startsWith).toHaveBeenCalled();
@@ -238,40 +237,40 @@ describe('RawJsonFenceFormatter', () => {
   it('does not carry append output lineage across an authoritative rewrite', () => {
     const formatter = new RawJsonFenceFormatter();
     const first = createProvenAppend('', '{"a":1}');
-    formatter.render(first.next, true, first);
-    expect(formatter.outputAppend?.next).toBe('```json\n{\n  "a": 1\n}\n```');
+    const initial = formatter.render(first, true);
+    expect(markdownAppend(initial.source)?.next).toBe('```json\n{\n  "a": 1\n}\n```');
 
     const rewritten = '{"replacement":[true,false]}';
-    expect(formatter.render(rewritten, true)).toBe(
+    const reset = formatter.render(rewritten, true);
+    expect(reset.source).toBe(
       '```json\n{\n  "replacement": [\n    true,\n    false\n  ]\n}\n```',
     );
-    expect(formatter.outputAppend).toBeUndefined();
+    expect(markdownAppend(reset.source)).toBeUndefined();
 
     const append = createProvenAppend(rewritten, '\n\nDone.');
-    expect(formatter.render(append.next, true, append)).toBe(
+    const resumed = formatter.render(append, true);
+    expect(markdownText(resumed.source)).toBe(
       '```json\n{\n  "replacement": [\n    true,\n    false\n  ]\n}\n```\n\nDone.',
     );
-    expect(formatter.outputAppend?.delta).toBe('\n\nDone.');
+    expect(markdownAppend(resumed.source)?.delta).toBe('\n\nDone.');
   });
 
   it('classifies prose once and can reject a tentative JSON opener by delta', () => {
     const prose = new RawJsonFenceFormatter();
-    const firstProse = createProvenAppend('', 'J');
-    expect(prose.render(firstProse.next, true, firstProse)).toBe('J');
-    expect(prose.outputAppend?.delta).toBe('J');
-    const restOfProse = createProvenAppend('J', 'ust prose');
-    expect(prose.render(restOfProse.next, true, restOfProse)).toBe('Just prose');
-    expect(prose.outputAppend?.delta).toBe('ust prose');
-    expect(prose.sourceIsRawJson).toBe(false);
+    const first = createProvenAppend('', 'J');
+    expect(prose.render(first, true).source).toBe(first);
+    const rest = createProvenAppend('J', 'ust prose');
+    const result = prose.render(rest, true);
+    expect(result.source).toBe(rest);
+    expect(result.rawJson).toBe(false);
 
     const tentative = new RawJsonFenceFormatter();
-    const tentativeOpen = createProvenAppend('', '{');
-    expect(tentative.render(tentativeOpen.next, true, tentativeOpen)).toBe('```json\n{');
-    expect(tentative.sourceIsRawJson).toBe(true);
-    const tentativeReject = createProvenAppend('{', 'a');
-    expect(tentative.render(tentativeReject.next, true, tentativeReject)).toBe('{a');
-    expect(tentative.sourceIsRawJson).toBe(false);
-    expect(tentative.outputAppend).toBeUndefined();
+    const opened = tentative.render(createProvenAppend('', '{'), true);
+    expect(markdownText(opened.source)).toBe('```json\n{');
+    expect(opened.rawJson).toBe(true);
+    expect(tentative.render(createProvenAppend('{', 'a'), true)).toEqual({
+      source: '{a', rawJson: false,
+    });
   });
 
   it('emits the exact formatted suffix for every proven JSON append', () => {
@@ -282,43 +281,38 @@ describe('RawJsonFenceFormatter', () => {
     for (const delta of source) {
       const sourceAppend = createProvenAppend(input, delta);
       input = sourceAppend.next;
-      const rendered = formatter.render(input, true, sourceAppend);
-      const append = formatter.outputAppend;
+      const { source: rendered } = formatter.render(sourceAppend, true);
+      const append = markdownAppend(rendered);
       expect(append?.previous).toBe(output);
-      expect(append?.next).toBe(rendered);
+      expect(append?.next).toBe(markdownText(rendered));
       output += append?.delta ?? '';
-      expect(output).toBe(rendered);
+      expect(output).toBe(markdownText(rendered));
     }
   });
 
   it('withholds append proof when an open JSON fence changes streaming mode', () => {
     const formatter = new RawJsonFenceFormatter();
-    let sourceAppend = createProvenAppend('', '{');
-    let source = sourceAppend.next;
-    let rendered = formatter.render(source, false, sourceAppend);
-    expect(formatter.outputAppend?.next).toBe(rendered);
-    expect(rendered.endsWith('\n```')).toBe(true);
+    const start = createProvenAppend('', '{');
+    const closed = formatter.render(start, false).source;
+    expect(markdownAppend(closed)?.next.endsWith('\n```')).toBe(true);
 
-    sourceAppend = createProvenAppend(source, '"a"');
-    source = sourceAppend.next;
-    rendered = formatter.render(source, false, sourceAppend);
-    expect(formatter.outputAppend).toBeUndefined();
-    expect(rendered.endsWith('\n```')).toBe(true);
+    const next = createProvenAppend(start.next, '"a"');
+    const extended = formatter.render(next, false).source;
+    expect(markdownAppend(extended)).toBeUndefined();
+    expect(markdownText(extended).endsWith('\n```')).toBe(true);
 
-    rendered = formatter.render(source, true);
-    expect(formatter.outputAppend).toBeUndefined();
-    expect(rendered.endsWith('\n```')).toBe(false);
+    const opened = formatter.render(next.next, true).source;
+    expect(markdownAppend(opened)).toBeUndefined();
+    expect(markdownText(opened).endsWith('\n```')).toBe(false);
 
-    const previous = rendered;
-    sourceAppend = createProvenAppend(source, ':1');
-    source = sourceAppend.next;
-    rendered = formatter.render(source, true, sourceAppend);
-    expect(formatter.outputAppend?.previous).toBe(previous);
-    expect(formatter.outputAppend?.next).toBe(rendered);
+    const more = createProvenAppend(next.next, ':1');
+    const resumed = formatter.render(more, true).source;
+    expect(markdownAppend(resumed)?.previous).toBe(opened);
+    expect(markdownAppend(resumed)?.delta).toBe(': 1');
 
-    rendered = formatter.render(source, false);
-    expect(formatter.outputAppend).toBeUndefined();
-    expect(rendered.endsWith('\n```')).toBe(true);
+    const settled = formatter.render(more.next, false).source;
+    expect(markdownAppend(settled)).toBeUndefined();
+    expect(markdownText(settled).endsWith('\n```')).toBe(true);
   });
 
   it('round-trips randomized nested JSON across irregular proven appends', () => {
@@ -334,12 +328,12 @@ describe('RawJsonFenceFormatter', () => {
         const delta = source.slice(offset, end);
         const append = createProvenAppend(input, delta);
         input = append.next;
-        const streaming = formatter.render(input, true, append);
-        expect(formatter.outputAppend?.next).toBe(streaming);
-        expect(final.startsWith(streaming), `root ${rootIndex}, byte ${end}`).toBe(true);
+        const streaming = formatter.render(append, true).source;
+        expect(markdownAppend(streaming)?.next).toBe(markdownText(streaming));
+        expect(final.startsWith(markdownText(streaming)), `root ${rootIndex}, byte ${end}`).toBe(true);
         offset = end;
       }
-      const rendered = formatter.render(input, false);
+      const rendered = markdownText(formatter.render(input, false).source);
       expect(rendered).toBe(final);
       const body = rendered.slice('```json\n'.length, -'\n```'.length);
       expect(JSON.parse(body)).toEqual(root);
@@ -348,10 +342,10 @@ describe('RawJsonFenceFormatter', () => {
 
   it('is prefix-stable across trailing prose too', () => {
     const source = ENVELOPE + '\n\nNote: `x_y` _and_ more.';
-    const full = new RawJsonFenceFormatter().render(source, false);
+    const full = markdownText(new RawJsonFenceFormatter().render(source, false).source);
     const incremental = new RawJsonFenceFormatter();
     for (let n = ENVELOPE.length - 5; n <= source.length; n += 1) {
-      const out = incremental.render(source.slice(0, n), true);
+      const out = markdownText(incremental.render(source.slice(0, n), true).source);
       expect(full.startsWith(out), `prefix ${n}`).toBe(true);
     }
   });
@@ -359,15 +353,15 @@ describe('RawJsonFenceFormatter', () => {
   it('restarts from scratch when the source is not an extension of the previous one', () => {
     const f = new RawJsonFenceFormatter();
     f.render('{"a":1', true);
-    expect(f.render('{"b":2}', false)).toBe(settled('{"b":2}'));
-    expect(f.render('{"b"', true)).toBe('```json\n{\n  "b"');
+    expect(markdownText(f.render('{"b":2}', false).source)).toBe(settled('{"b":2}'));
+    expect(markdownText(f.render('{"b"', true).source)).toBe('```json\n{\n  "b"');
   });
 
   it('recovers after a row flips between JSON and prose', () => {
     const f = new RawJsonFenceFormatter();
     f.render('{"a":1}', false);
-    expect(f.render('plain', false)).toBe('plain');
-    expect(f.render('{"a":1}', false)).toBe(settled('{"a":1}'));
+    expect(markdownText(f.render('plain', false).source)).toBe('plain');
+    expect(markdownText(f.render('{"a":1}', false).source)).toBe(settled('{"a":1}'));
   });
 
   it('never throws on malformed input and always closes the fence', () => {

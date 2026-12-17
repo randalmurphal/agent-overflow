@@ -1,44 +1,114 @@
-type SelectionEndpoint =
-  | { kind: 'inside'; offset: number }
-  | { kind: 'outside'; node: Node; offset: number };
+interface SelectionEndpoint {
+  node: Node;
+  offset: number;
+  /** Offset in the message's text, or null for an endpoint outside it. */
+  textOffset: number | null;
+}
 
-export interface StreamingAssistantSelectionSnapshot {
+interface StreamingAssistantSelectionSnapshot {
   root: HTMLElement;
   anchor: SelectionEndpoint;
   focus: SelectionEndpoint;
   textContent: string;
-  /** Defined only when both endpoints are inside this message body. */
-  selectedText?: string;
+}
+
+/** A link can be rebuilt when its block changes shape or commits.
+ * Keep keyboard focus only if the same link still occupies the same slot. */
+function captureStreamingLinkFocus(root: HTMLElement): (() => void) | null {
+  const doc = root.ownerDocument;
+  const active = doc.activeElement;
+  if (!(active instanceof HTMLAnchorElement) || !root.contains(active)) {
+    return null;
+  }
+  const index = Array.from(root.querySelectorAll('a')).indexOf(active);
+  const { href, textContent } = active;
+  return () => {
+    if (active.isConnected || doc.activeElement !== doc.body) return;
+    const replacement = root.querySelectorAll('a')[index];
+    if (replacement?.href === href && replacement.textContent === textContent) {
+      replacement.focus({ preventScroll: true });
+    }
+  };
+}
+
+const TABLE = '[data-streamdown-table]';
+
+/** A single live list or quote can contain several panned tables. Only
+ * resolve their positions in the full message if a reader moved one. */
+function captureStreamingTablePan(root: HTMLElement): (() => void) | null {
+  let tables: HTMLElement[] | undefined;
+  let panned: { table: HTMLElement; index: number; left: number }[] | undefined;
+  for (let part = root.firstElementChild; part; part = part.nextElementSibling) {
+    const live = part.classList.contains('md-committed') ? part.lastElementChild : part;
+    if (!live?.classList.contains('md-volatile')) continue;
+    for (const table of live.querySelectorAll<HTMLElement>(TABLE)) {
+      const left = table.scrollLeft;
+      if (!left) continue;
+      tables ??= Array.from(root.querySelectorAll<HTMLElement>(TABLE));
+      panned ??= [];
+      panned.push({ table, index: tables.indexOf(table), left });
+    }
+  }
+  if (!panned) return null;
+  return () => {
+    let replacements: NodeListOf<HTMLElement> | undefined;
+    for (const { table, index, left } of panned) {
+      if (table.isConnected) continue;
+      replacements ??= root.querySelectorAll<HTMLElement>(TABLE);
+      const replacement = replacements[index];
+      if (replacement) replacement.scrollLeft = left;
+    }
+  };
+}
+
+export function captureStreamingFrame(root: HTMLElement): (() => void) | null {
+  const focus = captureStreamingLinkFocus(root);
+  const pan = captureStreamingTablePan(root);
+  if (!focus) return pan;
+  if (!pan) return focus;
+  return () => {
+    focus();
+    pan();
+  };
 }
 
 function textOffsetAt(root: HTMLElement, node: Node, offset: number): number {
-  const prefix = document.createRange();
+  const prefix = root.ownerDocument.createRange();
   prefix.selectNodeContents(root);
   prefix.setEnd(node, offset);
   return prefix.toString().length;
 }
 
+function inVolatileTail(root: HTMLElement, node: Node): boolean {
+  // Open lists and tables inside the committed prefix protect their
+  // own changing rows. Only the separate tail can remount on every tick.
+  const element = node instanceof Element ? node : node.parentElement;
+  return element?.closest('.md-volatile')?.parentElement === root;
+}
+
+function captureEndpoint(root: HTMLElement, node: Node, offset: number): SelectionEndpoint {
+  return { node, offset, textOffset: root.contains(node) ? textOffsetAt(root, node, offset) : null };
+}
+
 export function captureStreamingAssistantSelection(
   root: HTMLElement,
-): StreamingAssistantSelectionSnapshot | null {
-  const selection = window.getSelection();
-  const anchorNode = selection?.anchorNode;
-  const focusNode = selection?.focusNode;
-  if (!selection || !anchorNode || !focusNode) return null;
-  const anchorInside = root.contains(anchorNode);
-  const focusInside = root.contains(focusNode);
-  if (!anchorInside && !focusInside) return null;
-  return {
+  change: 'tail' | 'frame' = 'frame',
+): (() => void) | null {
+  const selection = root.ownerDocument.getSelection();
+  const anchor = selection?.anchorNode;
+  const focus = selection?.focusNode;
+  if (!selection || !anchor || !focus) return null;
+  if (change === 'tail'
+    ? !inVolatileTail(root, anchor) && !inVolatileTail(root, focus)
+    : !root.contains(anchor) && !root.contains(focus)
+  ) return null;
+  const snapshot = {
     root,
-    anchor: anchorInside
-      ? { kind: 'inside', offset: textOffsetAt(root, anchorNode, selection.anchorOffset) }
-      : { kind: 'outside', node: anchorNode, offset: selection.anchorOffset },
-    focus: focusInside
-      ? { kind: 'inside', offset: textOffsetAt(root, focusNode, selection.focusOffset) }
-      : { kind: 'outside', node: focusNode, offset: selection.focusOffset },
+    anchor: captureEndpoint(root, anchor, selection.anchorOffset),
+    focus: captureEndpoint(root, focus, selection.focusOffset),
     textContent: root.textContent ?? '',
-    selectedText: anchorInside && focusInside ? selection.toString() : undefined,
   };
+  return () => restoreStreamingAssistantSelection(snapshot);
 }
 
 function commonPrefixLength(left: string, right: string): number {
@@ -79,25 +149,23 @@ function mapCollapsedOffset(
 }
 
 function locateSelectedText(
-  snapshot: StreamingAssistantSelectionSnapshot,
+  previousText: string,
   currentText: string,
+  selectionStart: number,
+  selectionEnd: number,
 ): number | null {
-  if (snapshot.anchor.kind !== 'inside' || snapshot.focus.kind !== 'inside') {
-    return null;
-  }
-  const selectionStart = Math.min(snapshot.anchor.offset, snapshot.focus.offset);
-  const selectionEnd = Math.max(snapshot.anchor.offset, snapshot.focus.offset);
-  const selectedText = snapshot.selectedText;
-  if (selectedText === undefined) return null;
+  // Selection.toString() can insert tabs between cells and line breaks
+  // between rows. Locate the selection in the same DOM text as the offsets.
+  const selectedText = previousText.slice(selectionStart, selectionEnd);
   if (selectedText === '') {
-    return mapCollapsedOffset(snapshot.textContent, currentText, selectionStart);
+    return mapCollapsedOffset(previousText, currentText, selectionStart);
   }
 
-  const contextBefore = snapshot.textContent.slice(
+  const contextBefore = previousText.slice(
     Math.max(0, selectionStart - 64),
     selectionStart,
   );
-  const contextAfter = snapshot.textContent.slice(selectionEnd, selectionEnd + 64);
+  const contextAfter = previousText.slice(selectionEnd, selectionEnd + 64);
   let bestOffset = -1;
   let bestContext = -1;
   let bestDistance = Number.POSITIVE_INFINITY;
@@ -129,69 +197,58 @@ function locateSelectedText(
 function boundaryAtTextOffset(
   root: HTMLElement,
   requestedOffset: number,
+  atStart: boolean,
 ): { node: Node; offset: number } {
   let remaining = Math.max(0, requestedOffset);
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let lastText: Text | null = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!(node instanceof Text)) continue;
     lastText = node;
-    if (remaining <= node.length) return { node, offset: remaining };
+    // A cell's first character shares an offset with the preceding cell's
+    // end. Crossing that boundary would add a separator to the selection.
+    if (remaining < node.length || (remaining === node.length && !atStart)) {
+      return { node, offset: remaining };
+    }
     remaining -= node.length;
   }
   if (lastText) return { node: lastText, offset: lastText.length };
   return { node: root, offset: 0 };
 }
 
-export function restoreStreamingAssistantSelection(
+function restoreStreamingAssistantSelection(
   snapshot: StreamingAssistantSelectionSnapshot,
 ): void {
-  const selection = window.getSelection();
-  const anchorNode = selection?.anchorNode;
-  const focusNode = selection?.focusNode;
-  if (!selection) return;
-
-  const endpointMatches = (
-    endpoint: SelectionEndpoint,
-    node: Node | null | undefined,
-    offset: number,
-  ): boolean => {
-    if (!node) return false;
-    if (endpoint.kind === 'outside') {
-      return node === endpoint.node && offset === endpoint.offset;
-    }
-    return snapshot.root.contains(node) &&
-      textOffsetAt(snapshot.root, node, offset) === endpoint.offset;
-  };
-  if (
-    endpointMatches(snapshot.anchor, anchorNode, selection.anchorOffset) &&
-    endpointMatches(snapshot.focus, focusNode, selection.focusOffset) &&
-    (snapshot.selectedText === undefined || selection.toString() === snapshot.selectedText)
-  ) return;
+  const selection = snapshot.root.ownerDocument.getSelection();
+  // Keep the native range when its endpoints survived. Reading selected
+  // text here would force layout even for an unchanged range.
+  if (!selection || (
+    selection.anchorNode === snapshot.anchor.node && selection.anchorOffset === snapshot.anchor.offset &&
+    selection.focusNode === snapshot.focus.node && selection.focusOffset === snapshot.focus.offset
+  )) return;
   const currentText = snapshot.root.textContent ?? '';
-  let mappedSelectionStart: number | null = null;
-  if (snapshot.anchor.kind === 'inside' && snapshot.focus.kind === 'inside') {
-    mappedSelectionStart = locateSelectedText(snapshot, currentText);
-    if (mappedSelectionStart === null) return;
+  let shift: number | undefined;
+  if (snapshot.anchor.textOffset !== null && snapshot.focus.textOffset !== null) {
+    const start = Math.min(snapshot.anchor.textOffset, snapshot.focus.textOffset);
+    const end = Math.max(snapshot.anchor.textOffset, snapshot.focus.textOffset);
+    const mapped = locateSelectedText(snapshot.textContent, currentText, start, end);
+    if (mapped === null) return;
+    shift = mapped - start;
   }
-  const originalSelectionStart = snapshot.anchor.kind === 'inside' &&
-    snapshot.focus.kind === 'inside'
-    ? Math.min(snapshot.anchor.offset, snapshot.focus.offset)
-    : 0;
   const restoreEndpoint = (
     endpoint: SelectionEndpoint,
   ): { node: Node; offset: number } | null => {
-    if (endpoint.kind === 'outside') {
+    if (endpoint.textOffset === null) {
       if (!endpoint.node.isConnected) return null;
       const maxOffset = endpoint.node instanceof CharacterData
         ? endpoint.node.length
         : endpoint.node.childNodes.length;
       return endpoint.offset <= maxOffset ? endpoint : null;
     }
-    const offset = mappedSelectionStart === null
-      ? mapCollapsedOffset(snapshot.textContent, currentText, endpoint.offset)
-      : mappedSelectionStart + endpoint.offset - originalSelectionStart;
-    return boundaryAtTextOffset(snapshot.root, offset);
+    const offset = shift === undefined
+      ? mapCollapsedOffset(snapshot.textContent, currentText, endpoint.textOffset)
+      : endpoint.textOffset + shift;
+    return boundaryAtTextOffset(snapshot.root, offset, endpoint.offset === 0);
   };
   const anchor = restoreEndpoint(snapshot.anchor);
   const focus = restoreEndpoint(snapshot.focus);

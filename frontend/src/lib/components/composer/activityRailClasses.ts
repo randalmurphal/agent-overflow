@@ -1,10 +1,5 @@
-// Class strings shared between ActivityRail's status row and the
-// height-reservation spacer in Composer.svelte
-// (`composer-activity-reserve`). The spacer holds the rail's exact row +
-// chip box while the rail is hidden, so the composer's measured height —
-// and the timeline padding-bottom it drives — stays constant across turn
-// start/complete. Sharing the classes makes the two match by
-// construction.
+// The activity row and its spacer need identical metrics. Desktop keeps
+// the spacer when idle. Compact uses it only as the final rows arrive.
 //
 // The row is single-line by contract: no flex-wrap, ever — a second row
 // would break the spacer's height twin. Every segment in the row is
@@ -16,7 +11,7 @@
 // box metric, and keeping it in the shared string keeps the spacer and
 // the live row identical by construction.
 export const activityRailRowClasses =
-  'flex items-center gap-1 py-1.5 compact:py-1 text-[0.6875rem] leading-tight compact:[--working-sprite-max-width:2rem]';
+  'flex items-center gap-1 [--rail-inset:0.375rem] compact:[--rail-inset:0.25rem] py-[var(--rail-inset)] text-[0.6875rem] leading-tight compact:[--working-sprite-max-width:2rem]';
 
 // Common chip box (padding + line box). Height-determining: every rail
 // segment and the spacer's placeholder chip share these metrics.

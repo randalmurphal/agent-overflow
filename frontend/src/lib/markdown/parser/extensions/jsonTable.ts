@@ -17,7 +17,7 @@
  */
 import type { Token, Tokens } from '../engine';
 import type { Extension } from '../lexer';
-import type { TableSection, TableToken, TD, TH } from './table';
+import type { TableSection, TableToken, TD, TH } from '../engine/table';
 import { fenceLanguage } from '../fenceLanguage';
 
 type Field = { key: string; label: string };

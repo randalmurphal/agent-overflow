@@ -28,6 +28,8 @@ import {
   incrementalLex,
   createIncrementalLexCache,
   createProvenAppend,
+  markdownText,
+  markdownAppend,
   parseIncompleteMarkdown,
   type ProvenAppend,
 } from './index';
@@ -97,11 +99,10 @@ export class ChatMarkdownPipeline {
       : undefined;
     // Replay drivers supply exact append deltas. Use the proof's constructed
     // value so the harness exercises production's no-prefix-scan path.
-    const canonicalSource = append?.next ?? source;
-    this.previousSource = canonicalSource;
-    const { prefix, tail } = this.splitter.split(canonicalSource, append);
-    if (prefix) this.prefix.render(prefix);
-    if (tail || !prefix) this.tail.render(tail, this.splitter.tailAppend);
+    this.previousSource = append?.next ?? source;
+    const { prefix, tail } = this.splitter.split(append ?? source);
+    if (prefix) this.prefix.render(markdownText(prefix), markdownAppend(prefix));
+    if (tail || !prefix) this.tail.render(markdownText(tail), markdownAppend(tail));
   }
 }
 

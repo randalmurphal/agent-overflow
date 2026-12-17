@@ -27,6 +27,36 @@ export type DocumentInteraction = {
 
 const trackers = new WeakMap<Document, TrackerState>();
 
+// Adding and removing a pointer listener per code block stalls WebKit.
+// Share it while Markdown is mounted, including the gaps between blocks.
+// The selection snapshot only lives while a block needs it.
+const pointers = new WeakMap<Document, { users: number; release(): void }>();
+
+export function retainDocumentPointers(document: Document): () => void {
+	const current = pointers.get(document);
+	if (current) {
+		current.users++;
+		return current.release;
+	}
+	const life = createLifetime();
+	life.listen(document, 'pointerdown', event => {
+		const state = trackers.get(document);
+		if (!state) return;
+		state.focusedAncestors = nodeAncestors(eventNode(event.target));
+		notify(state);
+	});
+	const subscription = {
+		users: 1,
+		release() {
+			if (--subscription.users) return;
+			life.dispose();
+			pointers.delete(document);
+		}
+	};
+	pointers.set(document, subscription);
+	return subscription.release;
+}
+
 function notify(state: TrackerState): void {
 	for (const listener of state.listeners) listener();
 }
@@ -41,6 +71,13 @@ function nodeAncestors(...nodes: Array<Node | null>): WeakSet<Node> {
 		}
 	}
 	return ancestors;
+}
+
+// Row retirement can run before the next selectionchange. Take one
+// synchronous snapshot without retaining detached rows or their parents.
+export function interactionAncestors(doc: Document): WeakSet<Node> {
+	const selection = doc.getSelection();
+	return nodeAncestors(doc.activeElement, selection?.anchorNode ?? null, selection?.focusNode ?? null);
 }
 
 function eventNode(target: EventTarget | null): Node | null {
@@ -93,10 +130,7 @@ function createTracker(document: Document): TrackerState {
 		state.focusedAncestors = nodeAncestors(next);
 		notify(state);
 	});
-	state.life.listen(document, 'pointerdown', (event) => {
-		state.focusedAncestors = nodeAncestors(eventNode(event.target));
-		notify(state);
-	});
+	state.life.add(retainDocumentPointers(document));
 	trackers.set(document, state);
 	return state;
 }

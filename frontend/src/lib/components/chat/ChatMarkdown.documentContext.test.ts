@@ -36,6 +36,22 @@ const anchors = (root: Element) => [...root.querySelectorAll('[data-md-anchor]')
 const REFERENCES = 'Use [first] and [Second  Label][] here.\n\n> Quoted [first]\n\n[first]: https://example.invalid/first\n\n[second label]: https://example.invalid/second "Second"\n\nlast line\n';
 
 describe('reference definitions', () => {
+  it('resolves a reference in an earlier row when the definition arrives at commit', async () => {
+    const source = '| Link |\n| --- |\n| [later] |\n| more |';
+    const view = render(ChatMarkdown, { props: { source, streaming: true } });
+    expect(view.container.querySelector('td')).toHaveTextContent('[later]');
+    await view.rerender({ source: source + '\n\n[later]: https://example.invalid/new', streaming: false });
+    expect(hrefs(view.container, 'td a')).toEqual(['https://example.invalid/new']);
+  });
+
+  it('uses the first duplicate definition across blocks in both history and a live reply', async () => {
+    const source = '[x]: https://example.invalid/first\n\nSee [it][x].\n\n[x]: https://example.invalid/second\n\nDone.';
+    const view = render(ChatMarkdown, { props: { source, streaming: false } });
+    expect(hrefs(view.container)).toEqual(['https://example.invalid/first']);
+    await view.rerender({ streaming: true });
+    expect(hrefs(view.container)).toEqual(['https://example.invalid/first']);
+  });
+
   it.each([
     ['agent chat', null, false],
     ['agent chat while streaming', null, true],
@@ -50,7 +66,7 @@ describe('reference definitions', () => {
   });
 
   it('resolve a use once its definition commits, rebuilding only the blocks that use it', async () => {
-    // A static block, a citation island and a block that uses nothing.
+    // A full reference, a shortcut reference and a paragraph that reads neither.
     const start = 'Use [late][] here.\n\nCite [late] here.\n\nUnrelated paragraph.\n\nFourth paragraph.\n\n';
     const view = render(ChatMarkdown, { props: { source: start, streaming: true } });
     await waitFor(() => expect(view.container.querySelector('.md-committed')?.textContent).toContain('Unrelated paragraph.'));
@@ -60,9 +76,9 @@ describe('reference definitions', () => {
 
     let source = start;
     for (const delta of ['[late]: https://example.invalid/late\n\n', 'After the definition.\n\n', 'Tail.']) {
-      const next = source + delta;
-      await view.rerender({ source: next, sourceAppend: createProvenAppend(source, delta) });
-      source = next;
+      const append = createProvenAppend(source, delta);
+      await view.rerender({ source: append });
+      source = append.next;
     }
     await waitFor(() => expect(view.container.querySelectorAll('a[href="https://example.invalid/late"]')).toHaveLength(2));
     const paragraphs = view.container.querySelectorAll('.md-committed p');
@@ -70,6 +86,21 @@ describe('reference definitions', () => {
     expect(paragraphs[0].textContent).toBe('Use late here.');
     expect(paragraphs[1].textContent).toBe('Cite late here.');
     expect(paragraphs[2]).toBe(unrelated);
+  });
+
+  it('resolves a reference at table handoff without remounting the surrounding cells', async () => {
+    const source = '| Route | Status |\n| --- | --- |\n| [late] | ready |\n| [9] | done |';
+    const view = render(ChatMarkdown, { props: { source, streaming: true } });
+    const cells = view.container.querySelectorAll('td');
+    expect(cells[0].textContent).toBe('[late]');
+    expect(cells[2].textContent).toBe('[9]');
+
+    await view.rerender({ source: source + '\n\n[late]: https://example.invalid/late', streaming: false });
+    const settled = view.container.querySelectorAll('td');
+    expect(settled[0].querySelector('a')?.href).toBe('https://example.invalid/late');
+    expect(settled[1]).toBe(cells[1]);
+    expect(settled[2]).toBe(cells[2]);
+    expect(settled[2].textContent).toBe('[9]');
   });
 
   it('resolve in the volatile tail from a definition the committed blocks hold', async () => {

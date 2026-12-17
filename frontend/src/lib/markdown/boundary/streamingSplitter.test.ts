@@ -2,9 +2,17 @@ import { describe, it, expect, vi } from 'vitest';
 import { splitAtBoundary, type BoundarySplit } from './split';
 import { StreamingBoundarySplitter } from './streamingSplitter';
 import { BoundaryDetector } from './BoundaryDetector';
-import { createProvenAppend, matchesProvenAppend } from '../index';
+import {
+  createProvenAppend, markdownAppend, markdownText, matchesProvenAppend,
+  type MarkdownSource,
+} from '../parser/provenAppend';
 import { expectedStreamingFenceTexts } from '../../../test/helpers/streamingFenceOracle';
 import { seededRandom } from '../../../test/helpers/seededRandom';
+
+function splitText(splitter: StreamingBoundarySplitter, source: MarkdownSource): BoundarySplit {
+  const { prefix, tail } = splitter.split(source);
+  return { prefix: markdownText(prefix), tail: markdownText(tail) };
+}
 
 function expectFenceCompletePrefix(split: BoundarySplit): void {
   expect(
@@ -17,25 +25,70 @@ it('publishes committed lineage only for the current append and clears it across
   const splitter = new StreamingBoundarySplitter();
   let source = 'First paragraph.\n\nSecond paragraph.\n\nTail';
   let split = splitter.split(source);
-  expect(matchesProvenAppend(splitter.prefixAppend, '', split.prefix)).toBe(true);
-  splitter.split(source);
-  expect(splitter.prefixAppend).toBeUndefined();
+  expect(matchesProvenAppend(markdownAppend(split.prefix), '', markdownText(split.prefix))).toBe(true);
+  expect(markdownAppend(splitter.split(source).prefix)).toBeUndefined();
 
   const tailOnly = createProvenAppend(source, ' grows');
-  split = splitter.split(tailOnly.next, tailOnly);
-  expect(splitter.prefixAppend).toBeUndefined();
-  const previousPrefix = split.prefix;
+  split = splitter.split(tailOnly);
+  expect(markdownAppend(split.prefix)).toBeUndefined();
+  const previousPrefix = markdownText(split.prefix);
   const commit = createProvenAppend(tailOnly.next, '.\n\nNext paragraph.\n\nNew tail');
-  split = splitter.split(commit.next, commit);
-  expect(matchesProvenAppend(splitter.prefixAppend, previousPrefix, split.prefix)).toBe(true);
+  split = splitter.split(commit);
+  expect(matchesProvenAppend(markdownAppend(split.prefix), previousPrefix, markdownText(split.prefix))).toBe(true);
 
   source = commit.next.replace('First', 'Other');
-  splitter.split(source);
-  expect(splitter.prefixAppend).toBeUndefined();
-  splitter.split('');
-  expect(splitter.prefixAppend).toBeUndefined();
+  expect(markdownAppend(splitter.split(source).prefix)).toBeUndefined();
+  expect(markdownAppend(splitter.split('').prefix)).toBeUndefined();
   split = splitter.split('Restarted paragraph.\n\nAnother paragraph.\n\nTail');
-  expect(matchesProvenAppend(splitter.prefixAppend, '', split.prefix)).toBe(true);
+  expect(matchesProvenAppend(markdownAppend(split.prefix), '', markdownText(split.prefix))).toBe(true);
+});
+
+it.each(['# Heading', ' > Quote', '1. first\n1. second'])(
+  'keeps a multiline table header together when %j looks like a separate block',
+  (continuation) => {
+    const splitter = new StreamingBoundarySplitter();
+    const intro = 'Intro.\n\n';
+    const table = `Group | Value\n${continuation}\n| --- | --- |\n| time | ms |`;
+    let source = intro;
+    for (const char of table) {
+      source += char;
+      expect(splitText(splitter, source).prefix.length).toBeLessThanOrEqual(intro.length);
+    }
+    expect(splitText(splitter, source + '\n\nDone.')).toEqual({ prefix: source + '\n\n', tail: 'Done.' });
+  },
+);
+
+it.each(['Read a | b', '| A | B |\n| - | - |\n| one | two |'])(
+  'holds %j through an adjacent fence until the blank line is complete',
+  (start) => {
+    const splitter = new StreamingBoundarySplitter();
+    const body = start + '\n```js\nrun()\n```\n';
+    expect(splitText(splitter, body)).toEqual({ prefix: '', tail: body });
+    expect(splitText(splitter, body + '\nMore')).toEqual({ prefix: body + '\n', tail: 'More' });
+  },
+);
+
+it.each(['-', '+', '*', '12.', '3)', 'b.', 'XIV)'])(
+  'keeps a loose list together across each incomplete %s marker',
+  (marker) => {
+    const splitter = new StreamingBoundarySplitter();
+    const intro = 'Intro.\n\n';
+    let source = intro + marker + ' first\n\n';
+    splitText(splitter, source);
+    for (const char of marker + ' next') {
+      const append = createProvenAppend(source, char);
+      source = append.next;
+      expect(splitText(splitter, append)).toEqual({ prefix: intro, tail: source.slice(intro.length) });
+    }
+    expect(splitText(splitter, source + '\n\nProse').tail).toBe('Prose');
+  },
+);
+
+it('commits a loose list as soon as the following line disqualifies a marker', () => {
+  const splitter = new StreamingBoundarySplitter();
+  const list = '- one\n\n- two\n\n';
+  expect(splitText(splitter, list + '1.').prefix).toBe('');
+  expect(splitText(splitter, list + '1.5x')).toEqual({ prefix: list, tail: '1.5x' });
 });
 
 // Reference = the OLD ChatMarkdown behaviour: pure `splitAtBoundary`
@@ -70,7 +123,7 @@ function assertEquivalentCharByChar(doc: string) {
   const reference = makeReference();
   for (let i = 1; i <= doc.length; i++) {
     const text = doc.slice(0, i);
-    const got = splitter.split(text);
+    const got = splitText(splitter, text);
     const want = reference(text);
     // prefix+tail must always reconstruct the source.
     expect(got.prefix + got.tail).toBe(text);
@@ -111,41 +164,37 @@ describe('StreamingBoundarySplitter — equivalence to splitAtBoundary', () => {
   it('handles a wholesale shrink by resetting (sliding-window safety)', () => {
     const splitter = new StreamingBoundarySplitter();
     // Grow past a commit point.
-    splitter.split('Para one.\n\nPara two.\n\nPara three start');
-    const big = splitter.split('Para one.\n\nPara two.\n\nPara three is longer now.');
+    splitText(splitter, 'Para one.\n\nPara two.\n\nPara three start');
+    const big = splitText(splitter, 'Para one.\n\nPara two.\n\nPara three is longer now.');
     expect(big.prefix.length).toBeGreaterThan(0);
     // Source trimmed far below the committed prefix → reset, whole tail.
-    const shrunk = splitter.split('short');
+    const shrunk = splitText(splitter, 'short');
     expect(shrunk).toEqual({ prefix: '', tail: 'short' });
     // After reset, growth re-commits from scratch and still matches a
     // fresh from-zero split.
-    const regrown = splitter.split('short now grows.\n\nA second block starts here');
+    const regrown = splitText(splitter, 'short now grows.\n\nA second block starts here');
     expect(regrown.prefix + regrown.tail).toBe(
       'short now grows.\n\nA second block starts here',
     );
     expect(regrown).toEqual(splitAtBoundary('short now grows.\n\nA second block starts here', 0));
   });
 
-  it('resets detector checkpoints on a longer in-place rewrite', () => {
-    // Append-only growth is the fast path, but replacements are valid inputs.
-    // A rewrite that changes committed bytes must discard the old detector
-    // context and match a fresh split of the new source.
+  it.each([
+    ['longer', 'Z'.repeat(40) + '\n\na wholly different paragraph follows here'],
+    ['shorter', '[ref]: /x\n\n[link][ref]'],
+  ])('uses the new boundaries immediately after a %s rewrite', (_, swapped) => {
     const splitter = new StreamingBoundarySplitter();
-    // Commit a boundary, leaving an OPEN fence in a non-initial context.
-    splitter.split('Para one.\n\nPara two.\n\n```ts\nconst x = 1;');
-    // Swap to entirely different, longer content (not a prefix extension,
-    // not shorter — so neither the prefix-resume nor the shrink guard is
-    // the "happy" path).
-    const swapped = 'Z'.repeat(40) + '\n\na wholly different paragraph follows here';
-    const got = splitter.split(swapped);
+    // A shorter replacement can itself define a link needed by its tail.
+    splitText(splitter, 'Paragraph one.\n\nParagraph two.\n\n```ts\nconst x = 1;');
+    const got = splitText(splitter, swapped);
     expect(got.prefix + got.tail).toBe(swapped);
     expect(got).toEqual(splitAtBoundary(swapped, 0));
   });
 
   it('returns empty for empty source and recovers afterwards', () => {
     const splitter = new StreamingBoundarySplitter();
-    expect(splitter.split('')).toEqual({ prefix: '', tail: '' });
-    const next = splitter.split('A new paragraph.\n\nSecond.');
+    expect(splitText(splitter, '')).toEqual({ prefix: '', tail: '' });
+    const next = splitText(splitter, 'A new paragraph.\n\nSecond.');
     expect(next).toEqual(splitAtBoundary('A new paragraph.\n\nSecond.', 0));
   });
 });
@@ -166,7 +215,7 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
       at = Math.min(doc.length, at + chunkSizes[i % chunkSizes.length]);
       i++;
       const text = doc.slice(0, at);
-      const got = splitter.split(text);
+      const got = splitText(splitter, text);
       const want = reference(text);
       expect(got.prefix + got.tail).toBe(text);
       expectFenceCompletePrefix(got);
@@ -224,7 +273,7 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
     const splitter = new StreamingBoundarySplitter();
     const reference = makeReference();
     let source = 'First paragraph';
-    expect(splitter.split(source)).toEqual(reference(source));
+    expect(splitText(splitter, source)).toEqual(reference(source));
 
     const startsWith = vi.spyOn(String.prototype, 'startsWith')
       .mockImplementation(() => {
@@ -234,7 +283,7 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
       for (const delta of [' grows.', '\n\n', 'Second paragraph', ' continues.']) {
         const append = createProvenAppend(source, delta);
         source = append.next;
-        expect(splitter.split(source, append)).toEqual(reference(source));
+        expect(splitText(splitter, append)).toEqual(reference(source));
       }
     } finally {
       startsWith.mockRestore();
@@ -245,14 +294,14 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
     const splitter = new StreamingBoundarySplitter();
     let source = '```ts\nconst first = 1;';
     let previous = splitter.split(source);
-    expect(splitter.tailAppend).toBeUndefined();
+    expect(markdownAppend(previous.tail)).toBeUndefined();
 
     for (const delta of ['\n', 'const second', ' = 2;']) {
       const append = createProvenAppend(source, delta);
       source = append.next;
-      const next = splitter.split(source, append);
-      expect(splitter.tailAppend?.delta).toBe(delta);
-      expect(previous.tail + delta).toBe(next.tail);
+      const next = splitter.split(append);
+      expect(markdownAppend(next.tail)?.delta).toBe(delta);
+      expect(markdownText(previous.tail) + delta).toBe(markdownText(next.tail));
       previous = next;
     }
 
@@ -262,13 +311,12 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
     const closeAndFollow = '\n```\n\nfollowing paragraph';
     const closeAppend = createProvenAppend(source, closeAndFollow);
     source = closeAppend.next;
-    const closed = splitter.split(source, closeAppend);
-    expect(closed.prefix.length).toBeGreaterThan(previous.prefix.length);
-    expect(splitter.tailAppend).toBeUndefined();
+    const closed = splitter.split(closeAppend);
+    expect(markdownText(closed.prefix).length).toBeGreaterThan(markdownText(previous.prefix).length);
+    expect(markdownAppend(closed.tail)).toBeUndefined();
 
     const replacement = source.replace('following', 'different');
-    splitter.split(replacement);
-    expect(splitter.tailAppend).toBeUndefined();
+    expect(markdownAppend(splitter.split(replacement).tail)).toBeUndefined();
   });
 
   it('never strands a completed fence closer at the volatile-tail boundary', () => {
@@ -290,7 +338,7 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
       for (const delta of deltas) {
         const append = createProvenAppend(source, delta);
         source = append.next;
-        const split = splitter.split(source, append);
+        const split = splitText(splitter, append);
         expect(
           split.tail.startsWith('```\n'),
           `iteration ${iteration}, tail ${JSON.stringify(split.tail.slice(0, 120))}`,
@@ -311,12 +359,12 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
     try {
       const splitter = new StreamingBoundarySplitter();
       let source = '```ts\n';
-      splitter.split(source);
+      splitText(splitter, source);
       for (let line = 0; line < 100; line++) {
         const delta = `const value${line} = ${line};\n`;
         const append = createProvenAppend(source, delta);
         source = append.next;
-        splitter.split(source, append);
+        splitText(splitter, append);
       }
 
       expect(starts.at(-1)).toBeGreaterThan(95);
@@ -331,32 +379,37 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
     }
   });
 
+  it('reopens a list when its following paragraph becomes a nested item', () => {
+    const splitter = new StreamingBoundarySplitter();
+    const prefix = '- one\n\n';
+    expect(splitText(splitter, prefix + 'Following.').prefix).toBe(prefix);
+    const revised = prefix + '  - nested';
+    expect(splitText(splitter, revised)).toEqual({ prefix: '', tail: revised });
+  });
+
   it('falls back to a full re-split on a tail shrink above the committed offset', () => {
-    // A shrink that stays ABOVE committedOffset does not trip the reset
-    // guard; before the line cache it simply re-split the whole source.
-    // The cache must detect the non-append and do the same.
     const splitter = new StreamingBoundarySplitter();
     const grown = 'Para one.\n\nPara two.\n\nPara three grows quite long here';
-    const committed = splitter.split(grown);
+    const committed = splitText(splitter, grown);
     expect(committed.prefix.length).toBeGreaterThan(0);
     // Trim within the tail (still longer than the committed prefix).
     const trimmed = 'Para one.\n\nPara two.\n\nPara';
     expect(trimmed.length).toBeGreaterThan(committed.prefix.length);
-    const got = splitter.split(trimmed);
+    const got = splitText(splitter, trimmed);
     expect(got.prefix + got.tail).toBe(trimmed);
     // The committed region is untouched by the trim, so the fallback's
     // resumed detection must agree with a from-scratch monotonic split.
     expect(got).toEqual(splitAtBoundary(trimmed, committed.prefix.length));
     // Regrowth after the fallback keeps matching the reference exactly.
     const regrown = trimmed + ' four continues.\n\nPara five.\n\nTail';
-    const after = splitter.split(regrown);
+    const after = splitText(splitter, regrown);
     expect(after).toEqual(splitAtBoundary(regrown, got.prefix.length));
   });
 
   it('falls back to a full re-split on a same-length rewrite of the tail', () => {
     const splitter = new StreamingBoundarySplitter();
     const first = 'Para one.\n\nPara two.\n\nAAAA BBBB';
-    const committed = splitter.split(first);
+    const committed = splitText(splitter, first);
     expect(committed.prefix.length).toBeGreaterThan(0);
     expect(first.startsWith(committed.prefix)).toBe(true);
     // Same length, different content past the committed region —
@@ -364,13 +417,13 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
     // detection must see the real current lines (not 'AAAA BBBB').
     const swapped = 'Para one.\n\nPara two.\n\nCCCC\n\nDDD';
     expect(swapped.length).toBe(first.length);
-    const got = splitter.split(swapped);
+    const got = splitText(splitter, swapped);
     expect(got.prefix + got.tail).toBe(swapped);
     expect(got).toEqual(splitAtBoundary(swapped, committed.prefix.length));
     // The rewritten tail's own boundary commits on a later call exactly
     // as the monotonic from-scratch split would find it.
     const grown = swapped + ' more prose.\n\nNext block';
-    expect(splitter.split(grown)).toEqual(
+    expect(splitText(splitter, grown)).toEqual(
       splitAtBoundary(grown, got.prefix.length),
     );
   });
@@ -386,11 +439,11 @@ describe('StreamingBoundarySplitter — incremental line cache', () => {
       '',
       'Trailing paragraph.',
     ].join('\n');
-    const committed = splitter.split(first);
+    const committed = splitText(splitter, first);
     expect(committed.prefix.length).toBeGreaterThan(0);
 
     const rewritten = 'x'.repeat(first.length);
-    const got = splitter.split(rewritten);
+    const got = splitText(splitter, rewritten);
     expect(got.prefix + got.tail).toBe(rewritten);
     expect(got).toEqual(splitAtBoundary(rewritten, 0));
   });

@@ -133,6 +133,29 @@ describe('createTimelineSizePriors', () => {
     }
   });
 
+  it('reserves no space for an assistant row before its first visible text', () => {
+    const threadId = 'empty-assistant';
+    const nodes = [leaf('a', { status: 'streaming', summary: '' })];
+    const current = new Map<string, Item>();
+    const pane = fakePane(threadId, '', current);
+    const priors = createTimelineSizePriors({
+      getPane: () => pane,
+      getListRef: () => undefined,
+      getRevealedNodes: () => nodes,
+      getScrollSurfaceContentWidth: () => 800,
+      getTypographySignature: () => typography,
+      getRestoredThreadId: () => threadId,
+    });
+    priors.resolveRowEstimateOnThreadEdge(threadId);
+    const estimate = priors.rowEstimate!;
+    expect(estimate.at(0)).toBe(0);
+    // Text can advance without replacing the structural node.
+    current.set('a', makeItem({ id: 'a', summary: '  \n' }));
+    expect(estimate.at(0)).toBe(0);
+    current.set('a', makeItem({ id: 'a', summary: 'Working.' }));
+    expect(estimate.at(0)).toBe(44);
+  });
+
   it('captures each measured size under its own row when the rows moved since measurement', () => {
     // The handle still holds the rows it measured while the revealed rows
     // gained one at the head. Sizes pair with rows by key, not position.

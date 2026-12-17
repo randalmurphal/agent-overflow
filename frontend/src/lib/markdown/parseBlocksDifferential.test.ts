@@ -84,6 +84,13 @@ function expectFullLexEquivalent(text: string): void {
 }
 
 const TRANSITION_CORPUS = [
+  'Hello.\r\n\r\n- [x] done',
+  '1. \n\n3. another',
+  '1. first\n2. second\n\n12. loose',
+  'a. first\n\nb. next',
+  'XI. first\n\nXII. second',
+  '- [ ] 12\u00a0ms',
+  '1. a\u00a0\n  - b\n  1. second\n  - last',
   'The renderer keeps **streamed Markdown**, `code`, and [links](https://example.test) readable.',
   'Visible progress remains on one ordinary source line.',
   '東京 remains intact while more text arrives.',
@@ -110,6 +117,16 @@ const TRANSITION_CORPUS = [
 ];
 
 describe('parseBlocks append differential', () => {
+  it('keeps duplicate definition boundaries consistent across appends and resets', () => {
+    const source = '[ref]: /first\n\nBody.\n\n[ref]: /ignored\n\nLast.';
+    expectAppendEquivalent(source, [1]);
+    const cache = createParseBlocksCache();
+    parseBlocks(source, [], cache);
+    const append = createProvenAppend(source, ' More.');
+    expect(parseBlocks(append.next, [], cache, append)).toEqual(parseBlocks(append.next));
+    expect(parseBlocks('', [], cache)).toEqual([]);
+  });
+
   it('keeps block-only list and table tokens free of render child arrays', () => {
     const list = '- first\n- second\n- third';
     const listToken = markedListBlock.tokenizer!.call(
@@ -291,6 +308,44 @@ describe('parseBlocks append differential', () => {
     }
   });
 
+  it('rejoins an unfinished row to a headerless table when its closing pipe arrives', () => {
+    const table = '| alpha | one |\n| beta | two |\n| gamma | three |';
+    expectAppendEquivalent(table, [1]);
+    expect(parseBlocks(table)).toEqual([table]);
+    expectFullLexEquivalent(table);
+  });
+
+  it.each([
+    'Intro\na|b\n| --- | :--- |',
+    'Intro\nA | B\n--- | :---:',
+    '| Key | Value |\n| --- | --- |\n- next',
+    '| Key | Value |\n| --- | --- |\n  # Heading',
+    'Details here.\n2. See below\n- next',
+    'Intro\n  - detail\n --',
+  ])('preserves block boundaries as a possible delimiter turns into a new block in %j', (source) => {
+    expectAppendEquivalent(source, [1]);
+    expectAppendEquivalent(source, [source.lastIndexOf('\n') + 1, source.length]);
+  });
+
+  it.each([
+    '| Group | Value |\n  | Label | Unit |',
+    'Group | Value\n1. first\n1. second\n1. third',
+  ])('reopens the whole header when a delimiter arrives after %j', (header) => {
+    const table = `${header}\n| --- | --- |\n| time | ms |`;
+    expect(parseBlocks(table)).toEqual([table]);
+    expectFullLexEquivalent(table);
+    expectAppendEquivalent(table, [1]);
+    expectAppendEquivalent(table, [header.length, table.length]);
+  });
+
+  it('keeps a pipe in a list item when the next bullet resembles a table delimiter', () => {
+    const source = '1. ls | sort\n1. next\n  - ';
+    const blocks = parseBlocks(source);
+    expect(blocks).toEqual(['1. ls | sort\n1. next\n', '  -\n']);
+    expect(parseBlocks(source, [], createParseBlocksCache())).toEqual(blocks);
+    expectAppendEquivalent(source, [1]);
+  });
+
   it('keeps a CRLF aligned table in one rendered block', () => {
     const table = '| Header | Value |\r\n| --- | ---: |\r\n| row | 1 |\r\n\r\n';
     const result = expectAppendEquivalent(table, [1, 2, 5]);
@@ -326,6 +381,16 @@ describe('parseBlocks append differential', () => {
     parseBlocks(marker, [], cache, createProvenAppend('', marker));
     const next = `${marker}m `;
     expect(parseBlocks(next, [], cache, createProvenAppend(marker, 'm '))).toEqual(parseBlocks(next, []));
+  });
+
+  it('keeps a bare period inside a Roman list as text instead of numbering it zero', () => {
+    const source = 'II. first\n. continued\nIII. last';
+    expect(lex(source, [])).toMatchObject([{
+      type: 'list',
+      tokens: [{ value: 2, text: 'first\n. continued' }, { value: 3, text: 'last' }],
+    }]);
+    expectAppendEquivalent(source, [1]);
+    expectFullLexEquivalent(source);
   });
 
   it.each([

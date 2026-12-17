@@ -7,6 +7,8 @@
  * `TableRow` helper shapes are gone with the rest of marked's output half.
  */
 
+import type { TableToken } from './table';
+
 export type MarkedToken = (
   Tokens.Blockquote
   | Tokens.Br
@@ -26,7 +28,7 @@ export type MarkedToken = (
   | Tokens.Paragraph
   | Tokens.Space
   | Tokens.Strong
-  | Tokens.Table
+  | TableToken
   | Tokens.Tag
   | Tokens.Text
 );
@@ -186,21 +188,6 @@ export namespace Tokens {
     raw: string;
     text: string;
     tokens: Token[];
-  }
-
-  export interface Table {
-    type: 'table';
-    raw: string;
-    align: Array<'center' | 'left' | 'right' | null>;
-    header: TableCell[];
-    rows: TableCell[][];
-  }
-
-  export interface TableCell {
-    text: string;
-    tokens: Token[];
-    header: boolean;
-    align: 'center' | 'left' | 'right' | null;
   }
 
   export interface Tag {

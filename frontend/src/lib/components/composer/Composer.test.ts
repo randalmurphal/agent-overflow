@@ -7,9 +7,11 @@ import {
 } from '../../stores/composerDraft.svelte';
 import { __setSmoothingClockForTest, createThreadPane } from '../../stores/thread.svelte';
 import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
+import { MockResizeObserver } from '../../utils/scroll/testGeometry';
+import { applyItemStreamEvent, flushItemEventQueue, resetItemEventQueue } from '../../stores/eventsItemStream';
 import { applyThreadUpdated } from '../../stores/eventsThreadRows';
-import { buildPane, makeItem, makeThread as makeTestThread } from '../../../test/helpers/chat';
-import { flushMicrotasks } from '../../../test/helpers/threadPane';
+import { buildPane, makeItem, makeThread as makeTestThread, stubScrollController } from '../../../test/helpers/chat';
+import { flushMicrotasks, nextFrame } from '../../../test/helpers/threadPane';
 import { setAttachmentThumbnailMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { mockAttachmentUpload, mockAttachmentDownload } from '../../../test/mocks/attachmentTransfer';
@@ -3111,6 +3113,136 @@ describe('<Composer>', () => {
     expect(queryByTestId('composer-activity-reserve')).toBeNull();
   });
 
+  describe('compact rail clearance', () => {
+    afterEach(() => {
+      resetItemEventQueue();
+      MockResizeObserver.instances = [];
+      setCompactLayoutForTest(false);
+      vi.unstubAllGlobals();
+      __setSmoothingClockForTest(undefined);
+    });
+
+    async function working(reducedMotion: boolean) {
+      const clock = new FakeSmoothingClock();
+      __setSmoothingClockForTest(clock);
+      vi.stubGlobal('ResizeObserver', MockResizeObserver);
+      const media = window.matchMedia;
+      vi.stubGlobal('matchMedia', (query: string) => {
+        const list = media.call(window, query);
+        if (query === '(prefers-reduced-motion: reduce)') {
+          Object.defineProperty(list, 'matches', { value: reducedMotion });
+        }
+        return list;
+      });
+      setCompactLayoutForTest(true);
+      const pane = await buildPane();
+      const watches = new Set<() => void>();
+      pane.attachScrollController(stubScrollController({
+        whenBottomSpaceAvailable: (px, notify) => {
+          expect(px).toBe(35);
+          watches.add(notify);
+          return () => watches.delete(notify);
+        },
+      }));
+      const draft = await buildDraft();
+      pane.setActiveTurn({ turnId: 't1', turnIndex: 0, startedAt: 0 });
+      const { queryByTestId } = render(Composer, { props: { pane, draft } });
+      const rail = () => queryByTestId('activity-rail');
+      const spacer = () => queryByTestId('composer-activity-reserve');
+      expect(rail()).toBeInTheDocument();
+      return { pane, clock, watches, rail, spacer };
+    }
+
+    // Completion and the last row arrive in one batch. Only the row
+    // waits for the next frame, then its text has to reveal.
+    async function queuedReply(reducedMotion: boolean) {
+      const ui = await working(reducedMotion);
+      const item = makeItem({ status: 'streaming', summary: '', payloadId: 'p' });
+      const base = { threadId: item.threadId, itemId: item.id, kind: item.kind };
+      applyItemStreamEvent({ action: 'upsert', threadId: item.threadId, item });
+      applyItemStreamEvent({ action: 'delta', ...base, delta: 'last answer '.repeat(20), updatedAt: 2 });
+      applyItemStreamEvent({ action: 'patch', ...base, patch: { rev: 0, status: 'completed', updatedAt: 3 } });
+      ui.pane.clearActiveTurn();
+      await tick();
+      expect(ui.rail()).toBeNull();
+      expect(ui.pane.revealBoundary).toBeNull();
+      expect(ui.spacer()).toBeInTheDocument();
+      return ui;
+    }
+
+    it('drops a pending reservation on thread switch', async () => {
+      const { pane, spacer } = await queuedReply(true);
+      const next = makeTestThread({ id: 'thread-2' });
+      setBindingMock('SwitchThread', async () => next);
+      await pane.switchThread(next);
+      await tick();
+      expect(spacer()).toBeNull();
+      flushItemEventQueue();
+      await tick();
+      expect(spacer()).toBeNull();
+    });
+
+    it.each(['drain', 'hide'])('holds through a reduced-motion reveal until %s', async end => {
+      const { pane, clock, spacer, watches } = await queuedReply(true);
+      flushItemEventQueue();
+      await tick();
+      expect(pane.revealBoundary).not.toBeNull();
+      expect(spacer()).toBeInTheDocument();
+      expect(watches.size).toBe(0);
+      if (end === 'drain') {
+        for (let i = 0; i < 200 && pane.revealBoundary !== null; i++) clock.tickFrame(16);
+      } else {
+        pane.snapSmoothersToReceived();
+      }
+      await tick();
+      expect(pane.revealBoundary).toBeNull();
+      expect(spacer()).toBeNull();
+    });
+
+    it.each(['growth', 'restart', 'desktop'])('releases a gliding reservation on %s', async end => {
+      const { pane, rail, spacer, watches } = await queuedReply(false);
+      flushItemEventQueue();
+      await tick();
+      const target = spacer()!;
+      const size = MockResizeObserver.instances.find(observer => observer.observed.includes(target))!;
+      size.callback([{
+        target, borderBoxSize: [{ blockSize: 34.75, inlineSize: 370 }],
+      } as unknown as ResizeObserverEntry], size);
+      expect(watches.size).toBe(1);
+      if (end === 'growth') {
+        for (const notify of watches) notify();
+      } else if (end === 'desktop') {
+        setCompactLayoutForTest(false);
+        await tick();
+        expect(spacer()).toBeInTheDocument();
+        expect(watches.size).toBe(0);
+        setCompactLayoutForTest(true);
+      } else {
+        pane.setActiveTurn({ turnId: 't2', turnIndex: 1, startedAt: 5 });
+      }
+      await tick();
+      expect(pane.revealBoundary).not.toBeNull();
+      expect(spacer()).toBeNull();
+      expect(!!rail()).toBe(end === 'restart');
+      expect(watches.size).toBe(0);
+      expect(size.observed).toHaveLength(0);
+      pane.snapSmoothersToReceived();
+    });
+
+    it.each([false, true])('returns the row after an empty turn (reduced motion %s)', async reduced => {
+      const { pane, spacer } = await working(reduced);
+      pane.clearActiveTurn();
+      await tick();
+      if (!reduced) {
+        expect(spacer()).toBeInTheDocument();
+        await nextFrame();
+        expect(spacer()).toBeInTheDocument();
+        await nextFrame();
+      }
+      expect(spacer()).toBeNull();
+    });
+  });
+
   it('keeps compact usage in the toolbar without opening the activity rail', async () => {
     setCompactLayoutForTest(true);
     try {
@@ -3133,11 +3265,11 @@ describe('<Composer>', () => {
 
       const fresh = await buildPane(makeTestThread({ id: 'fresh-1' }));
       setBindingMock('GetUsageStats', async () => []);
-      const { getByTestId, queryByTestId } = render(Composer, { props: { pane: fresh, draft } });
+      const { queryByTestId } = render(Composer, { props: { pane: fresh, draft } });
       await tick();
       await tick();
       expect(queryByTestId('activity-rail')).toBeNull();
-      expect(getByTestId('composer-activity-reserve')).toBeInTheDocument();
+      expect(queryByTestId('composer-activity-reserve')).toBeNull();
     } finally {
       setCompactLayoutForTest(false);
     }

@@ -66,8 +66,14 @@ describe('document interaction snapshots', () => {
     expect(firstChanged).toHaveBeenCalledTimes(1);
     expect(secondChanged).toHaveBeenCalledTimes(2);
 
+    // The press has to protect a control before the browser moves focus.
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(second.focusedAncestors.has(button)).toBe(true);
+    expect(firstChanged).toHaveBeenCalledTimes(1);
+    expect(secondChanged).toHaveBeenCalledTimes(3);
+
     second.release();
     button.focus();
-    expect(secondChanged).toHaveBeenCalledTimes(2);
+    expect(secondChanged).toHaveBeenCalledTimes(3);
   });
 });

@@ -75,10 +75,13 @@ describe('ordered list numbers', () => {
     expect(container.querySelectorAll('ul')).toHaveLength(1);
   });
 
-  it('render the same start on the component and compact static paths', async () => {
+  it.each([
+    { style: 'chat', extensions: undefined, values: ['5', '0'] },
+    { style: 'CommonMark', extensions: [markedCommonmarkList], values: [null, null] },
+  ])('preserves $style numbering on both render paths', async ({ extensions, values }) => {
     const { container } = render(CompactStaticMarkdownHarness, {
-      source: '5. five\n9. six\n\ntail',
-      extensions: [markedCommonmarkList],
+      source: '5. five\n0. zero\n\ntail',
+      extensions,
     });
     const componentPath = container.querySelector('[data-full-token-tree]')!;
     const staticPath = container.querySelector('[data-compact-static]')!;
@@ -89,7 +92,7 @@ describe('ordered list numbers', () => {
     for (const root of [componentPath, staticPath]) {
       const list = root.querySelector('ol')!;
       expect(list.getAttribute('start')).toBe('5');
-      expect(Array.from(list.children, (item) => item.getAttribute('value'))).toEqual([null, null]);
+      expect(Array.from(list.children, (item) => item.getAttribute('value'))).toEqual(values);
     }
   });
 });

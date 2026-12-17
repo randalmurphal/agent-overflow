@@ -205,9 +205,9 @@ describe('global stylesheets avoid universal invalidation sets', () => {
     expect(selectors).not.toContain('li:has(> input[type="checkbox"])');
     expect(selectors).not.toContain('.markdown-body p + p');
     expect(selectors).not.toContain('.run-map-spine > li + li');
-    expect(css).toContain('.sd-trim-first-block');
-    expect(css).toContain('.sd-trim-last-block');
-    expect(css).toContain('> p.sd-first-block');
+    expect(css).toContain('[data-sd-trim-first-block]');
+    expect(css).toContain('[data-sd-trim-last-block]');
+    expect(css).toContain('> p[data-sd-first-block]');
     expect(css).toContain('li.md-task-list-item');
     expect(css).toContain('.sd-paragraph-gap');
     expect(css).toContain('.run-map-node + .run-map-node');

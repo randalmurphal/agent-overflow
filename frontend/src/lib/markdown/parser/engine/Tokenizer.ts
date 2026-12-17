@@ -3,18 +3,18 @@
  * consumed or `undefined`.
  *
  * Absorbed from marked 16.4.2 (`src/Tokenizer.ts`, MIT — see `../../LICENSE`).
- * One deliberate divergence, at `blockquote`; it is commented at the site.
  */
 import { defaultOptions } from './options';
 import {
   rtrim,
-  splitCells,
   findClosingBracket,
 } from './helpers';
 import type { Rules } from './rules';
 import type { Lexer } from './Lexer';
 import type { Links, Tokens, Token } from './tokens';
 import type { LexerOptions } from './options';
+import { tableToken, tableAlignment, type TableToken } from './table';
+import { splitCells, tableWidth } from './tableCells';
 import { backpedalUrl, decideDestination } from './destination';
 import { readFact } from '../documentScope';
 
@@ -545,7 +545,7 @@ export class Tokenizer {
     }
   }
 
-  table(src: string): Tokens.Table | undefined {
+  table(src: string): TableToken | undefined {
     const cap = this.rules.block.table.exec(src);
     if (!cap) {
       return;
@@ -556,56 +556,13 @@ export class Tokenizer {
       return;
     }
 
-    const headers = splitCells(cap[1]);
+    const header = splitCells(cap[1], null);
     const aligns = cap[2].replace(this.rules.other.tableAlignChars, '').split('|');
-    const rows = cap[3]?.trim() ? cap[3].replace(this.rules.other.tableRowBlankLine, '').split('\n') : [];
-
-    const item: Tokens.Table = {
-      type: 'table',
-      raw: cap[0],
-      header: [],
-      align: [],
-      rows: [],
-    };
-
-    if (headers.length !== aligns.length) {
-      // header and align columns must be equal, rows can be different.
+    if (tableWidth(header) !== aligns.length) {
       return;
     }
-
-    for (const align of aligns) {
-      if (this.rules.other.tableAlignRight.test(align)) {
-        item.align.push('right');
-      } else if (this.rules.other.tableAlignCenter.test(align)) {
-        item.align.push('center');
-      } else if (this.rules.other.tableAlignLeft.test(align)) {
-        item.align.push('left');
-      } else {
-        item.align.push(null);
-      }
-    }
-
-    for (let i = 0; i < headers.length; i++) {
-      item.header.push({
-        text: headers[i],
-        tokens: this.lexer.inline(headers[i]),
-        header: true,
-        align: item.align[i],
-      });
-    }
-
-    for (const row of rows) {
-      item.rows.push(splitCells(row, item.header.length).map((cell, i) => {
-        return {
-          text: cell,
-          tokens: this.lexer.inline(cell),
-          header: false,
-          align: item.align[i],
-        };
-      }));
-    }
-
-    return item;
+    const rows = cap[3]?.trim() ? cap[3].replace(this.rules.other.tableRowBlankLine, '').split('\n') : [];
+    return tableToken(this.lexer, cap[0], tableAlignment(aligns), [header], rows);
   }
 
   lheading(src: string): Tokens.Heading | undefined {

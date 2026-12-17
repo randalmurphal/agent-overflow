@@ -64,7 +64,6 @@ import { createThreadRowUiState, type RowUiStateRetention } from './threadRowUiS
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import { flushedUserItemIdsInTimeline } from './threadFlushRowReveal';
 import { confirmFlushedByUserItemId, getFlushedForThread, releaseFlushedLeftByPane } from './sendQueue.svelte';
-import type { StreamingAssistantRenderContext } from './streamingAssistantReveal';
 import type { TextWindow } from '../utils/liveText';
 import { createThreadTimelineWindow } from './threadTimelineWindow.svelte';
 import { createThreadLiveStateHydration } from './threadLiveStateHydration';
@@ -169,17 +168,12 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
   function confirmSend(threadId: string, sendId: string | undefined): void {
     if (sendId && sendId === awaitedSendId && thread?.id === threadId) awaitedSendId = null;
   }
-  // The awaited send's row reached the window. A row from a history read
-  // counts like a pushed one: the message is on screen either way. Nothing
-  // is scanned unless a send is awaited.
+  function isAwaitedSendRow(row: Item): boolean {
+    return awaitedSendId !== null && row.threadId === thread?.id && row.kind === 'user_text' &&
+      parseUserMessageMeta(row.meta).sendId === awaitedSendId;
+  }
   function confirmSendFromRows(rows: readonly Item[]): void {
-    const awaited = untrack(() => awaitedSendId);
-    if (awaited === null) return;
-    for (const row of rows) {
-      if (row.kind !== 'user_text' || parseUserMessageMeta(row.meta).sendId !== awaited) continue;
-      confirmSend(row.threadId, awaited);
-      return;
-    }
+    if (untrack(() => awaitedSendId !== null && rows.some(isAwaitedSendRow))) awaitedSendId = null;
   }
   /**
    * Generation counter for switchThread. Incremented on every switchThread
@@ -662,8 +656,6 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     writeItemAt,
     commitUpsertResult,
     armLiveContentAppendSpring,
-    confirmSend,
-    awaitedSendId: () => awaitedSendId,
     timelineWindow,
     noteSearchableEvent: itemWindow.noteSearchableEvent,
     streamingReveal,
@@ -1199,7 +1191,11 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     applyProviderItemUpserts(
       incoming: Item[],
     ): ApplyItemUpsertsToWindowResult | null {
-      return itemStream.applyProviderItemUpserts(incoming);
+      const applied = itemStream.applyProviderItemUpserts(incoming);
+      // Even a row outside the loaded window confirms this send. The
+      // window itself checks the rows it admits, including history reads.
+      confirmSendFromRows(incoming);
+      return applied;
     },
 
     /**
@@ -1354,16 +1350,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       return streamingReveal.assistantRevealRegistrationGeneration;
     },
     registerAssistantRevealSink: streamingReveal.registerAssistantRevealSink,
-    assistantMarkdownParserSource(
-      itemId: string,
-      canonicalSource: string,
-      renderContext: StreamingAssistantRenderContext,
-    ): string {
-      return streamingReveal.assistantParserSource(itemId, canonicalSource, renderContext);
-    },
-    assistantMarkdownSourceAppend(itemId: string, parserSource: string) {
-      return streamingReveal.assistantSourceAppend(itemId, parserSource);
-    },
+    assistantMarkdownParserSource: streamingReveal.assistantParserSource,
 
     /**
      * Held rows a mounted timeline is presenting: a reasoning row the
@@ -1477,6 +1464,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     },
 
     confirmSend,
+    isAwaitedSendRow,
 
     /**
      * Re-evaluate which of this thread's flushed messages this pane

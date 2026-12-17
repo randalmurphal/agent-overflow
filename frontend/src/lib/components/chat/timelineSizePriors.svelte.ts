@@ -130,8 +130,7 @@ function activityRunCapFloorPx(): number {
  * Estimate for a node the kind table cannot price, or undefined to fall back
  * to it.
  *
- * An activity run, and an agent's message (a `user_text` whose kind price is
- * the user bubble's). A run has no single typical height: the
+ * A run has no single typical height: the
  * same `runId` is a chip one moment and a capped clip the next, and one kind
  * entry would be wrong by ~20× in one of the two states, which lands
  * fast-scroll placement badly through unmeasured runs. Pure and exported so
@@ -139,10 +138,20 @@ function activityRunCapFloorPx(): number {
  */
 export function timelineRowStructuralSizeFor(
   node: TimelineNode | undefined,
+  currentItem?: (id: string) => Item | undefined,
 ): number | undefined {
-  // An agent's message is a user_text row in the register of a tool row,
-  // not the bubble the kind table prices.
-  if (node?.kind === 'leaf' && isAgentMessageItem(node.item)) return ROW_KIND_ESTIMATE_PX.tool_call;
+  if (node?.kind === 'leaf') {
+    // An agent's user_text has the height of a tool row.
+    if (isAgentMessageItem(node.item)) return ROW_KIND_ESTIMATE_PX.tool_call;
+    // AssistantMessage shows neither body nor timestamp before the first
+    // text. Pinning to a full line would clamp back on measurement. The
+    // leaf can outlive its original empty summary.
+    if (node.item.kind === 'assistant_text') {
+      const item = currentItem?.(node.item.id) ?? node.item;
+      if (!/\S/.test(item.summary)) return 0;
+    }
+    return undefined;
+  }
   if (node?.kind !== 'activity_run') return undefined;
   // The header is unconditional, so a run is its header plus a clip when it has
   // one — and `collapsed` is exactly whether it has one, liveness already folded
@@ -277,7 +286,7 @@ export function createTimelineSizePriors(
   }
 
   function timelineRowStructuralSize(index: number): number | undefined {
-    return timelineRowStructuralSizeFor(options.getRevealedNodes()[index]);
+    return timelineRowStructuralSizeFor(options.getRevealedNodes()[index], currentItem);
   }
 
   // Capture the engine's current measured sizes for the active thread, but

@@ -1,7 +1,9 @@
 import type { Item } from '../types/models';
 import {
   createProvenAppend,
+  markdownText,
   matchesProvenAppend,
+  type MarkdownSource,
   type ProvenAppend,
 } from '../markdown';
 import {
@@ -14,12 +16,10 @@ import {
 interface AssistantAppendRecord {
   /** Canonical reveal rope. Never hand this string to the Markdown parser. */
   currentSource: string;
-  /** Last independent string handed to the parser. */
-  parserSource: string;
+  /** The parser checkpoint carries the append until all projections have read it. */
+  parserSource: MarkdownSource;
   /** Raw reveal units since parserSource, retained once and joined on demand. */
   pendingParserDeltas: string[];
-  publishedAppend: ProvenAppend | undefined;
-  publishedGeneration: number;
 }
 
 export interface ThreadAssistantRevealOptions {
@@ -36,8 +36,7 @@ export interface ThreadAssistantReveal {
     itemId: string,
     canonicalSource: string,
     renderContext: StreamingAssistantRenderContext,
-  ): string;
-  sourceAppend(itemId: string, source: string): ProvenAppend | undefined;
+  ): MarkdownSource;
   publish(
     itemId: string,
     previousCodeUnit: number,
@@ -94,21 +93,14 @@ export function createThreadAssistantReveal(
     // splitter consumes this proof and hands marked only its bounded committed
     // and volatile pieces. The full parser rope is parsed once after settle,
     // when it can no longer retain a chain of later checkpoints.
-    record.publishedAppend = createProvenAppend(
-      record.parserSource,
-      delta,
-    );
-    record.parserSource = record.publishedAppend.next;
+    const published = createProvenAppend(markdownText(record.parserSource), delta);
+    record.parserSource = published;
     record.pendingParserDeltas = [];
-    const publishedGeneration = ++record.publishedGeneration;
     // The first microtask yields to Svelte's row flush. The second releases
     // the suffix after every mounted projection has consumed it.
     queueMicrotask(() => queueMicrotask(() => {
-      if (
-        appendByItem.get(itemId) !== record ||
-        record.publishedGeneration !== publishedGeneration
-      ) return;
-      record.publishedAppend = undefined;
+      if (record.parserSource !== published || appendByItem.get(itemId) !== record) return;
+      record.parserSource = published.next;
       if (!options.hasSmoother(itemId) && record.pendingParserDeltas.length === 0) {
         appendByItem.delete(itemId);
       }
@@ -127,8 +119,6 @@ export function createThreadAssistantReveal(
         currentSource: previousSource,
         parserSource: previousSource,
         pendingParserDeltas: [],
-        publishedAppend: undefined,
-        publishedGeneration: 0,
       };
       appendByItem.set(itemId, record);
     }
@@ -166,7 +156,7 @@ export function createThreadAssistantReveal(
     itemId: string,
     canonicalSource: string,
     renderContext: StreamingAssistantRenderContext,
-  ): string {
+  ): MarkdownSource {
     const source = router.parserSourceFor(itemId, canonicalSource, renderContext);
     const record = appendByItem.get(itemId);
     if (record?.currentSource === canonicalSource) {
@@ -181,12 +171,6 @@ export function createThreadAssistantReveal(
       return record.parserSource;
     }
     return source;
-  }
-
-  function sourceAppend(itemId: string, source: string): ProvenAppend | undefined {
-    const record = appendByItem.get(itemId);
-    const append = record?.publishedAppend;
-    return append?.next === source ? append : undefined;
   }
 
   function publish(
@@ -292,7 +276,6 @@ export function createThreadAssistantReveal(
     },
     register,
     parserSource,
-    sourceAppend,
     publish,
     commitAuthoritativeAppend,
     reconcileItemWrite,

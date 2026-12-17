@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseIncompleteMarkdown } from './parser/incompleteMarkdown';
-import { createParseBlocksCache, createProvenAppend, lex, parseBlocks } from './index';
+import { createParseBlocksCache, createProvenAppend, markdownText, lex, parseBlocks } from './index';
 import { splitAtBoundary } from './boundary/split';
 import { StreamingBoundarySplitter } from './boundary';
 import {
@@ -40,15 +40,15 @@ const pipeline = (prefixes: string[]) => {
   return prefixes.map((prefix) => {
     const append = createProvenAppend(previous, prefix.slice(previous.length));
     previous = prefix;
-    const split = splitter.split(prefix, append);
+    const split = splitter.split(append);
     return {
       prefix,
       cached: [...parseBlocks(prefix, [], cache, append)],
       fresh: parseBlocks(prefix),
       tokens: withoutRaw(lex(prefix)),
       completed: parseIncompleteMarkdown(prefix),
-      committed: split.prefix,
-      tail: split.tail,
+      committed: markdownText(split.prefix),
+      tail: markdownText(split.tail),
     };
   });
 };

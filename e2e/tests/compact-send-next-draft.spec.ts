@@ -1,6 +1,7 @@
 // Hold an outbound send while its cleared composer saves the next draft.
 // The real wire/host must consume the captured draft, never this newer one.
 import { expect, test } from './base-test.js';
+import { holdNextSend } from './send-wire.js';
 import { launchHarness } from '../src/harness.js';
 import { RESULT_LINE, advance, claudeScenario, emit, seedAgentThread, startMock, textLines, waitForGate } from './agent-visibility-helpers.js';
 import { confirmOnHost, mintInvite, nonLoopbackIPv4, redeemOnScreen } from './offhost-helpers.js';
@@ -9,18 +10,8 @@ import { COMPACT_SURFACE } from './preview-gateway-helpers.js';
 test('the next draft survives earlier send acceptance and reopening the paired phone', async ({ page }) => {
   test.skip(nonLoopbackIPv4() === null, 'requires a LAN interface for a paired browser');
   const harness = await launchHarness();
-  let releaseSend: (() => void) | undefined;
-  await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
-    const server = socket.connectToServer();
-    socket.onMessage(message => {
-      const frame = JSON.parse(String(message));
-      if (frame.type === 'rpc' && frame.methodId === 3632185196) {
-        releaseSend = () => server.send(message);
-      } else server.send(message);
-    });
-    server.onMessage(message => socket.send(message));
-  });
   try {
+    const send = await holdNextSend(page);
     await harness.rpc('SetNetworkSettings', { bindAll: true });
     const thread = await seedAgentThread(harness, 'next-draft', 'Next draft');
     await harness.rpc('SaveDraft', thread, 'Old saved draft.', [], [], null);
@@ -36,12 +27,18 @@ test('the next draft survives earlier send acceptance and reopening the paired p
     const input = page.getByLabel('Message Input');
     await input.fill('First message.');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect.poll(() => releaseSend !== undefined).toBe(true);
+    await send.wait();
     const saved = () => harness.rpc<{ content: string }>('GetDraft', thread);
     expect((await saved()).content).toBe('First message.');
+    // Reserving the first draft's space must still let the next draft shrink.
+    const overlayHeight = () => page.getByTestId('composer-overlay').evaluate(el => el.clientHeight);
+    const initial = await overlayHeight();
+    await input.fill('Keep\nthis\nnext\ndraft.');
+    await expect.poll(overlayHeight).toBeGreaterThan(initial);
     await input.fill('Keep this next draft.');
     await expect.poll(async () => (await saved()).content).toBe('Keep this next draft.');
-    releaseSend!();
+    await expect.poll(overlayHeight).toBe(initial);
+    send.release();
     await waitForGate(harness, 'finish');
     expect((await saved()).content).toBe('Keep this next draft.');
     await advance(harness, mock, 'finish');

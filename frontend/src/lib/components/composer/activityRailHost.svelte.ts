@@ -3,7 +3,7 @@
 // predicate. Desktop reserves one row when idle to keep timeline padding
 // stable across turns. Compact reclaims that space.
 //
-//// The Background tray's totals are summed once here (`tray`): the rail's
+// The Background tray's totals are summed once here (`tray`): the rail's
 // toggle and body and the visibility predicate all read that sum, so a
 // tray contributor counts in all three or none.
 //
@@ -11,6 +11,10 @@
 // `mount()` subscribes the controller's event listeners; call it from the
 // host's `onMount` and dispose the return value in `onDestroy`.
 
+import { pendingItemEventsSettled } from '../../stores/itemEventSettlement';
+import { isCompactLayout } from '../../stores/layoutMode.svelte';
+import { createLifetime } from '../../utils/lifetime';
+import { motionReduced } from '../../utils/reducedMotion';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { getActiveTurn, isThreadWorking } from '../../stores/threadStatuses.svelte';
 import {
@@ -21,6 +25,7 @@ import {
   createBackgroundController,
   type BackgroundController,
 } from './activityRailBackground.svelte';
+import { releaseAfterRowLayout } from './composerClearance';
 import { createWakeController, type WakeController } from './activityRailWakes.svelte';
 import { createAgentController, type AgentController } from './activityRailAgents.svelte';
 import { createWorkflowController, type WorkflowController } from './activityRailWorkflows.svelte';
@@ -52,6 +57,8 @@ export interface ActivityRailHost {
   readonly tray: ActivityRailTraySummary;
   readonly clock: SharedNowClock;
   readonly railVisible: boolean;
+  readonly reserveOnCompact: boolean;
+  watchReserve(el: HTMLElement): (() => void) | void;
   /** Subscribe the background and agents controllers; returns a
    *  disposer. */
   mount(): () => void;
@@ -103,7 +110,48 @@ export function createActivityRailHost(
       agents.shown > 0,
   );
 
+  // The strip can close before the last queued row reaches the timeline.
+  // Keep its space for one layout on any compact close, including a tray
+  // with nothing queued. Instant pinning reclaims it once at rest.
+  let reservedThread = $state<string | null>(null);
+  const revealing = $derived(getPane().revealBoundary !== null);
+  function release() { reservedThread = null; }
+
+  $effect(() => {
+    const threadId = isCompactLayout() ? getPane().threadId : null;
+    if (!threadId || railVisible) {
+      reservedThread = threadId;
+      return;
+    }
+    if (reservedThread !== threadId) {
+      release();
+      return;
+    }
+    if (revealing) return;
+    return releaseAfterRowLayout(() => {
+      if (!revealing) release();
+    }, pendingItemEventsSettled());
+  });
+
+  // During a glide the timeline can absorb the strip before the reveal
+  // finishes. Without measured room, wait for the normal release above.
+  function watchReserve(el: HTMLElement) {
+    if (!revealing || motionReduced()) return;
+    const wait = getPane().scrollController?.whenBottomSpaceAvailable;
+    if (!wait) return;
+    const life = createLifetime();
+    let cancel: (() => void) | undefined;
+    life.observe(new ResizeObserver(([entry]) => {
+      cancel?.();
+      const height = entry.borderBoxSize[0]?.blockSize;
+      if (height) cancel = life.add(wait(Math.ceil(height), release));
+    }), el, { box: 'border-box' });
+    return life.dispose;
+  }
+
   return {
+    watchReserve,
+    get reserveOnCompact() { return reservedThread !== null && reservedThread === getPane().threadId; },
     get bg() { return bg; },
     get wakes() { return wakes; },
     get workflows() { return workflows; },

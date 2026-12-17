@@ -1198,11 +1198,26 @@ reader's scroll position.
 The composer ResizeObserver writes `--composer-height` directly before
 observing `'composer-geometry'` on the scroll controller. Waiting for
 Svelte's microtask flush would pin against stale layout. Idle composer
-geometry resolves to the same same-paint pin as a `'content'`
-observation; when live content is inside the spring hold window, or a
-chase is already in flight however stale the hold
-(`absorbedByActiveSpring`), the live-capable path keeps following the
-moving bottom instead of sync-pinning mid-chase.
+geometry pins before paint like a `'content'` observation. While the live
+content hold is active or a chase is still in flight, the spring keeps
+following the moving bottom.
+
+On a direct send, `ChatView` reserves the submitted composer's height until
+the send settles. The next draft can grow and shrink above this minimum.
+With animation enabled, the reservation lasts through the first layout of
+the incoming row. Releasing it against the virtualizer's estimate can
+clamp the scroller backwards. Instant pinning releases it on confirmation
+so the pin uses the final padding.
+
+Desktop keeps one row of clearance above the draft when the activity
+strip closes. Compact returns that space to the conversation. Turn
+completion can arrive before the last queued row reaches the timeline.
+The controls close immediately, but the empty row stays through delivery.
+During a paced reveal, the compact spacer can leave when the measured
+distance to the bottom still covers its height on the next glide frame.
+With less room or instant pinning, it leaves once the reveal drains.
+Both the strip and the submitted draft use `releaseAfterRowLayout` for
+the final layout when no reveal remains.
 
 `overflow-anchor: none` belongs on the outer scroll container (and is
 also set on the virtualizer's spacer). Browser scroll anchoring otherwise

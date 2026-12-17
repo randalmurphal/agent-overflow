@@ -48,6 +48,7 @@
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
+  import { releaseAfterRowLayout } from '../composer/composerClearance';
   import { composerHeightClass } from '../../utils/composerHeightClass';
 
   interface Props {
@@ -74,6 +75,22 @@
   // the last timeline row beneath an unmeasured composer. The
   // ResizeObserver below refines this within one frame.
   let composerHeight = $state(120);
+
+  // Keep the space a submitted draft occupied through the first layout of
+  // the row replacing it. Releasing against the virtualizer's estimate can
+  // clamp the scroller backwards before it measures the actual message.
+  // Reserve on the bottom-aligned overlay so its ResizeObserver publishes
+  // the release alongside the new row's layout, including instant pinning.
+  let submittedDraft = $state.raw<{ threadId: string; height: number } | null>(null);
+  $effect(() => {
+    if (pane.sendAwaitingConfirmation && pane.threadId) {
+      // Capture once. The next draft can grow and shrink during the wait.
+      submittedDraft = { threadId: pane.threadId, height: untrack(() => composerHeight) };
+    } else if (submittedDraft) {
+      if (submittedDraft.threadId !== pane.threadId) submittedDraft = null;
+      else return releaseAfterRowLayout(() => { submittedDraft = null; });
+    }
+  });
   let forkingMessageItemId: string | null = $state(null);
   // Edit-and-resend. The whole flow — stages, the confirm gate, the
   // destructive RPC and every failure branch — lives in
@@ -158,26 +175,8 @@
             delta: next - composerHeight,
           });
         }
-        // Publish the layout-affecting `--composer-height` class synchronously,
-        // in the same RO phase as the composer growth, so the user never sees
-        // a frame where padding has grown but scrollTop still targets the old
-        // bottom.
-        //
-        // The naive synchronous path (writing only `composerHeight = next`,
-        // then notifying the controller) reads stale `scrollEl.scrollHeight`
-        // because Svelte's reactive flush happens in a microtask AFTER this RO
-        // callback. Swapping the shared `ao-ch-N` class directly on chatColumn
-        // (via composerHeightClass, keeping `--composer-height` off inline
-        // styles) bypasses Svelte's microtask boundary for the layout-relevant
-        // change: when the controller reads scrollHeight, the browser forces
-        // layout, applies the new `--composer-height`, recomputes scrollEl's
-        // padding-bottom, and returns the post-grow scrollHeight before the
-        // next paint.
-        //
-        // composerHeight is still written as Svelte state for the template's
-        // class binding; Svelte's microtask flush resolves the same class name
-        // again (idempotent). Reading composerHeight before the assignment
-        // captures the previous class to remove.
+        // The controller reads scrollHeight immediately. Install the shared
+        // class now so it sees the new padding before Svelte's next flush.
         const prevClass = composerHeightClass(composerHeight);
         const nextClass = composerHeightClass(next);
         composerHeight = next;
@@ -452,7 +451,10 @@
         pendingCutAfter={editResend.pendingCutAfter}
       />
       <div
-        class="absolute inset-x-0 bottom-0 z-20 pointer-events-none"
+        class="absolute inset-x-0 bottom-0 z-20 pointer-events-none flex flex-col justify-end"
+        style={submittedDraft && submittedDraft.threadId === pane.threadId
+          ? `min-height:${submittedDraft.height}px`
+          : undefined}
         data-composer-overlay
         data-testid="composer-overlay"
         {@attach publishComposerHeight}

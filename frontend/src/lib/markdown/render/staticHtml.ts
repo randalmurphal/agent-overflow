@@ -1,8 +1,10 @@
+import { DIRECT_TEXT_CONTAINERS } from './literalHost';
 import { escapeHtml } from '../../utils/html';
 import type { StreamdownContext } from './context.svelte';
 import type { Alignment, StreamdownToken } from '../parser/index';
 import { alignedTokens } from '../parser/extensions/align';
 import type { Tokens } from '../parser/engine';
+import { paragraphClass } from './paragraphSpacing';
 import { codespanClass } from './codespan';
 import { headingAnchor, htmlAnchorName } from '../parser/documentScope';
 import { fenceLanguage } from '../parser/fenceLanguage';
@@ -44,6 +46,17 @@ function extensionToken(_token: never): false {
 	return false;
 }
 
+// The compact row and Block.svelte share the same literal controller.
+// Never put a host in an earlier cell or inside a link.
+function trailingLiteral(token: StreamdownToken): Tokens.Text | undefined {
+	while (DIRECT_TEXT_CONTAINERS.has(token.type)) {
+		if ((token.type === 'td' || token.type === 'th') && !tableCellRenders(token)) return;
+		const child = childrenOf(token).at(-1);
+		if (!child) return token.type === 'text' ? token : undefined;
+		token = child;
+	}
+}
+
 export interface StaticTokenHtmlOutcome {
 	retryable: boolean;
 }
@@ -64,6 +77,25 @@ export function renderStaticTokenHtml(
 	id: string,
 	align: Alignment = null,
 	outcome?: StaticTokenHtmlOutcome,
+): string | null {
+	return serialize(tokens, streamdown, id, align, outcome);
+}
+
+/** Keep changing text out of the HTML. Its literal host can then extend
+ * the same text node while the rest of the row's markup stays identical. */
+export function renderOpenRow(row: StreamdownToken, streamdown: StreamdownContext) {
+	const literal = trailingLiteral(row);
+	const html = serialize([row], streamdown, '', null, undefined, literal);
+	return { html, literal };
+}
+
+function serialize(
+	tokens: readonly StreamdownToken[],
+	streamdown: StreamdownContext,
+	id: string,
+	align: Alignment,
+	outcome?: StaticTokenHtmlOutcome,
+	literal?: Tokens.Text,
 ): string | null {
 	if (outcome) outcome.retryable = false;
 	if (streamdown.children) return null;
@@ -101,6 +133,8 @@ export function renderStaticTokenHtml(
 				case 'text':
 					if (children.length > 0) {
 						if (!render(children)) return false;
+					} else if (literal === token) {
+						output.push('<span data-streamdown-direct-append-safe style="display: contents"></span>');
 					} else {
 						output.push(escapeHtml('text' in token ? token.text : ''));
 					}
@@ -122,7 +156,7 @@ export function renderStaticTokenHtml(
 
 				case 'paragraph':
 					if (streamdown.snippets.paragraph) return false;
-					output.push(`<p data-streamdown-paragraph="${dataId}"${attribute('class', streamdown.theme.paragraph.base)}>`);
+					output.push(`<p data-streamdown-paragraph="${dataId}"${attribute('class', paragraphClass(streamdown))}>`);
 					if (!render(children)) return false;
 					output.push('</p>');
 					break;
@@ -173,7 +207,7 @@ export function renderStaticTokenHtml(
 					output.push(
 						`<li data-streamdown-li="${dataId}"` +
 						(token.task ? attribute('style', 'list-style-type: none;') : '') +
-						(token.value && !token.task ? attribute('value', token.value) : '') +
+						attribute('value', token.task ? null : token.value) +
 						attribute(
 							'class',
 							`${streamdown.theme.li.base}${token.task ? ' md-task-list-item' : ''}`,
@@ -458,6 +492,7 @@ export function renderStaticTokenHtml(
 					if (!render(children)) return false;
 					break;
 
+				case 'inline-citations':
 				case 'escape':
 					output.push(escapeHtml(token.text));
 					break;
@@ -472,7 +507,6 @@ export function renderStaticTokenHtml(
 				case 'math':
 				case 'alert':
 				case 'footnoteRef':
-				case 'inline-citations':
 				case 'details':
 				case 'detailsSummary':
 				case 'mdx':

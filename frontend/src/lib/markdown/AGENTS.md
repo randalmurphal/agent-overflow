@@ -10,8 +10,16 @@ An assistant message is split at the last stable block boundary:
 
 - The committed prefix uses `CompactBlocks.svelte` and `staticHtml.ts` to retain
   fixed-tag DOM for sealed blocks.
-- The one volatile tail uses reactive `Block.svelte` components, with its final
-  text leaf owned by `LiteralHost.svelte`.
+- The volatile tail uses `Block.svelte`. For an open list or table,
+  `StreamingRows` lets the compact prefix keep the block, rows and cells
+  mounted through completion. `RowTail.svelte` mounts any suffix that needs
+  components in that same block. Both renderers use `literalHost.ts` for the
+  final text leaf. Standalone and nested blocks can compact finished row
+  contents in place.
+- Within one incremental lex generation, every row before the open one is
+  immutable. A replacement or a change of grammar starts a new generation.
+  At commit, `lexCommittedBlock` can reuse rows from the last paint. It
+  always parses the open row without provisional Markdown completion.
 
 Append work must scale with new bytes. Reuse happens in `parseBlocks.ts` at the
 block level, `incrementalLex.ts` within an open block, and the compact renderer
@@ -108,9 +116,9 @@ backed tokens such as Mermaid, including when highlight caches are warm.
   rewritten suffix. It explicitly mounts and retires component islands. A
   changed extension list rebuilds every block unless each changed extension
   implements `tokenizesAlike`; then only the blocks it does not claim rebuild.
-- `data-streamdown-last-block` publishes the stable prefix's final token type.
-- `sd-trim-first-block`, `sd-trim-last-block`, `sd-first-block`, task-item
-  classes, and paragraph-adjacency markers replace broad structural selectors.
+- `data-sd-ends-paragraph` marks the rendered paragraph edge across the two streaming roots.
+- `data-sd-trim-first-block`, `data-sd-trim-last-block`, `data-sd-first-block`,
+  task-item classes and paragraph-adjacency markers replace broad structural selectors.
 - `sd-codespan-short` marks inline code short enough to stay on one line.
   Every emitter of an inline `<code>` calls `render/codespan.ts#codespanClass`.
 - `data-footnote-label` publishes labels only. Chat owns the definition registry

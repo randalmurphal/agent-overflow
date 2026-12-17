@@ -1,44 +1,28 @@
 <script module lang="ts">
-	// Shared by every mounted block. Keeping this at module scope avoids one
-	// Set allocation for each committed and volatile markdown block.
-	const DIRECT_TEXT_CONTAINERS = new Set([
-		'paragraph',
-		'heading',
-		'blockquote',
-		'text',
-		'escape',
-		'strong',
-		'em',
-		'del',
-		'codespan',
-		'list',
-		'list_item',
-		'table',
-		'thead',
-		'tbody',
-		'tfoot',
-		'tr',
-		'td',
-		'th',
-		'sub',
-		'sup',
-		'alert',
-		'descriptionList',
-		'description',
-		'descriptionTerm',
-		'descriptionDetail'
-	]);
+	import type { RowGroup } from './streamingRows.svelte';
+
+	const NO_ROWS: RowGroup = { rows: [], generation: 0 };
 </script>
 
 <script lang="ts">
 	import { parseIncompleteMarkdown } from '../parser/incompleteMarkdown';
+	import { untrack } from 'svelte';
+	import { canSeal, rowGroup, renderRowFrame, type StreamingRows } from './streamingRows.svelte';
+	import { interactionAncestors } from './documentInteraction';
+	import RowTail from './RowTail.svelte';
+	import { renderStaticTokenHtml } from './staticHtml';
+	import { paragraphClass } from './paragraphSpacing';
 	import { codespanClass } from './codespan';
 	import Element from './elements/Element.svelte';
 	import { panXFade } from '../../utils/panXFade';
 	import {
 		createIncrementalLexCache,
 		incrementalLex,
+		snapshotRows,
+		markdownAppend,
+		markdownText,
 		matchesProvenAppend,
+		type MarkdownSource,
 		type Alignment,
 		type DocumentScope,
 		type IncrementalLexObserver,
@@ -53,25 +37,26 @@
 		withoutPartialAlignmentCloser
 	} from '../parser/extensions/align';
 	import LiteralHost from './LiteralHost.svelte';
+	import { DIRECT_TEXT_CONTAINERS } from './literalHost';
 	import { setBlockScope, useStreamdown } from './context.svelte';
 	import { tableCellRenders } from './elements/url';
 	import { headingAnchor } from '../parser/documentScope';
 
 	let {
-		block,
-		append,
+		block: input,
 		static: isStatic = false,
 		directAppendTail = false,
+		streamingRows,
 		align = null,
 		index
 	}: {
-		block: string;
+		block: MarkdownSource;
 		/** Its parseBlocks block index, for its document scope; absent for a
 		 * static Block, which renders a whole document. */
 		index?: number;
-		append?: ProvenAppend;
 		static?: boolean;
 		directAppendTail?: boolean;
+		streamingRows?: StreamingRows;
 		/** The alignment in force before this block (extensions/align.ts). */
 		align?: Alignment;
 	} = $props();
@@ -82,7 +67,7 @@
 	setBlockScope(scopeOf);
 	// Per-instance incremental state: a streaming list block re-lexes only
 	// from its last item per update, and sealed items keep their token
-	// references so their subtrees below never re-evaluate. Non-reactive by
+	// references so the renderer can keep their DOM. Non-reactive by
 	// design — incrementalLex is idempotent for a given (block, extensions),
 	// so mutation inside the $derived is safe under re-evaluation.
 	const diagnosticContext = streamdown as typeof streamdown & {
@@ -103,7 +88,6 @@
 		const run = () => incrementalLex(source, streamdown.extensions, cache, completer, sourceAppend, scope);
 		return isStatic ? run() : withoutAlignmentMarkers(run);
 	};
-	const blockTokens = $derived(lexBlock(block, lexCache, append));
 	// While streaming inside an alignment, a trailing partial closer line of
 	// a paragraph or list is held back: shown, it would vanish once the
 	// closer completes. Only the few appends spelling the closer lex twice.
@@ -112,7 +96,7 @@
 	const heldLexCache = createIncrementalLexCache();
 	let lastLineOf: string | undefined;
 	let lastLine: string | null = null;
-	const blockLastLine = (): string | null => {
+	const blockLastLine = (block: string, append?: ProvenAppend): string | null => {
 		if (lastLineOf === block) return lastLine;
 		lastLine = lastLineOf !== undefined && matchesProvenAppend(append, lastLineOf, block)
 			? nextShortLastLine(lastLine, append.delta)
@@ -121,11 +105,14 @@
 		return lastLine;
 	};
 	const tokens = $derived.by(() => {
+		const block = markdownText(input);
+		const append = markdownAppend(input);
+		const blockTokens = lexBlock(block, lexCache, append);
 		if (align === null || completer === null)
 			return blockTokens;
 		const type = blockTokens.at(-1)?.type;
 		if (type !== 'paragraph' && type !== 'list') return blockTokens;
-		const held = withoutPartialAlignmentCloser(block, align, blockLastLine());
+		const held = withoutPartialAlignmentCloser(block, align, blockLastLine(block, append));
 		return held === block ? blockTokens : lexBlock(held, heldLexCache);
 	});
 	const id = $props.id();
@@ -138,7 +125,52 @@
 		})
 	);
 
+	const group = $derived.by(() => {
+		// rowGroup admits exactly one list or table, never an alignment
+		// marker. Reading aligned as well would subscribe to tokens twice.
+		if (!streamingRows || align !== null) return;
+		const group = rowGroup(tokens);
+		return group && { ...group, generation: lexCache.generation, snapshot: snapshotRows(lexCache) };
+	});
+	const head = $derived(group?.head);
+	const frameHtml = $derived(head ? renderRowFrame(head, streamdown) : null);
+	// A table can switch owners when its first body row or footer arrives.
+	let renderedFrame: string | null | undefined;
+	$effect.pre(() => {
+		const next = frameHtml;
+		if (renderedFrame !== undefined && renderedFrame !== next) {
+			untrack(() => streamingRows?.beforeRewrite());
+		}
+		renderedFrame = next;
+	});
+
+	// Sample once per token tree, only if a component row can retire.
+	// Subscribing each finished row would wake them all on every append.
+	const protectedNodes = $derived(tokens.length && streamdown.element
+		? interactionAncestors(streamdown.element.ownerDocument)
+		: undefined);
+	function canCompactRow(children: StreamdownToken[], index: number): boolean {
+		// Only compact inline content. Nested blocks retain their own lifecycle
+		// (code highlighting, table scroll position, and nested row retirement).
+		if (!canSeal(children)) return false;
+		return untrack(() => {
+			const row = streamingRows?.current?.rowElement(index, children) ?? streamdown.element;
+			return !row || !protectedNodes?.has(row);
+		});
+	}
 </script>
+
+{#snippet rowContents(tokens: StreamdownToken[], index: number, appendTail: boolean, sealed: boolean)}
+	<!-- Keep eligibility separate. The parent array changes on each append,
+	     but a finished row's eligibility and children normally stay the same. -->
+	{@const compact = sealed && streamdown.compactStaticHtml && streamdown.parseIncompleteMarkdown}
+	{@const html = compact && canCompactRow(tokens, index) ? renderStaticTokenHtml(tokens, streamdown, id) : null}
+	{#if html !== null}
+		{@html html}
+	{:else}
+		{@render renderChildren(tokens, appendTail)}
+	{/if}
+{/snippet}
 
 {#snippet renderChildren(tokens: StreamdownToken[], appendTail: boolean)}
 	{#each tokens as token, index}
@@ -186,7 +218,7 @@
 			{:else if token.type === 'paragraph' && !streamdown.snippets.paragraph}
 				<p
 					data-streamdown-paragraph={id}
-					class={`${streamdown.theme.paragraph.base}${streamdown.parseIncompleteMarkdown === true ? ' sd-volatile-paragraph' : ''}`}
+					class={paragraphClass(streamdown)}
 				>
 					{@render renderChildren(children, canAppend)}
 				</p>
@@ -223,7 +255,7 @@
 				<li
 					data-streamdown-li={id}
 					style:list-style-type={token.task ? 'none' : undefined}
-					{...token.value && !token.task ? { value: token.value } : {}}
+					value={token.task ? null : token.value}
 					class={`${streamdown.theme.li.base}${token.task ? ' md-task-list-item' : ''}`}
 				>
 					{#if token.task}
@@ -234,7 +266,7 @@
 							class={streamdown.theme.li.checkbox}
 						/>
 					{/if}
-					{@render renderChildren(children, canAppend)}
+					{@render rowContents(children, index, canAppend, index < tokens.length - 1)}
 				</li>
 			{:else if token.type === 'table' && !streamdown.snippets.table}
 				<div class={`${streamdown.theme.table.base} pan-x-frame`}>
@@ -262,7 +294,7 @@
 				</tfoot>
 			{:else if token.type === 'tr' && !streamdown.snippets.tr}
 				<tr data-streamdown-tr={id} class={streamdown.theme.tr.base}>
-					{@render renderChildren(children, canAppend)}
+					{@render rowContents(children, index, canAppend, index < tokens.length - 1)}
 				</tr>
 			{:else if token.type === 'td' && tableCellRenders(token) && !streamdown.snippets.td}
 				<td
@@ -351,7 +383,13 @@
 	{/each}
 {/snippet}
 
-{#if aligned !== null}
+{#if streamingRows && frameHtml}
+	<RowTail {streamingRows} {frameHtml} group={group ?? NO_ROWS} last={directAppendTail}>
+		{#snippet renderRows(remaining)}
+			{@render renderChildren(remaining, directAppendTail)}
+		{/snippet}
+	</RowTail>
+{:else if aligned !== null}
 	{#each aligned as entry, index}
 		{@const canAppend = index + 1 === aligned?.length && !entry.nested && directAppendTail}
 		{#if entry.align !== null}

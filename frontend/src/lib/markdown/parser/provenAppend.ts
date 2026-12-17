@@ -17,6 +17,15 @@ export type ProvenAppend = Readonly<{
     next: string;
     [provenAppendBrand]: true;
 }>;
+// Publish one reactive value per update. Passing the text and its proof
+// separately gives every downstream consumer two paths to the same change.
+// Parsers still validate the proof against their own previous input.
+export type MarkdownSource = string | ProvenAppend;
+export const markdownText = (source: MarkdownSource): string =>
+    typeof source === 'string' ? source : source.next;
+export const markdownAppend = (source: MarkdownSource): ProvenAppend | undefined =>
+    typeof source === 'string' ? undefined : source;
+
 const provenAppends = new WeakSet<object>();
 // The brand is nominal, not structural: minting here and registering in the
 // WeakSet is what `matchesProvenAppend` checks, so the cast is the mint.
@@ -28,6 +37,13 @@ const mintProvenAppend = (previous: string, delta: string, next: string): Proven
 export const createProvenAppend = (previous: string, delta: string): ProvenAppend => {
     return mintProvenAppend(previous, delta, previous + delta);
 };
+// The render lexer sees each word while the document parser can skip
+// a whole line. Only contiguous, independently verified appends compose.
+export function joinProvenAppends(first: ProvenAppend, second: ProvenAppend): ProvenAppend | undefined {
+    if (!provenAppends.has(first) || !provenAppends.has(second) || first.next !== second.previous)
+        return undefined;
+    return mintProvenAppend(first.previous, first.delta + second.delta, second.next);
+}
 // V8 represents a non-trivial String#slice as a SlicedString that retains its
 // complete parent. Joining two non-empty halves copies the code units into an
 // independent sequential string. Keep this at the parser boundary: cached
@@ -66,3 +82,14 @@ export const matchesProvenAppend = (
     proof.delta.length > 0 &&
     proof.previous === previous &&
     proof.next === next;
+
+// At a source transformation the producer and consumer can have skipped
+// different updates. Reuse matching evidence, or establish a new lineage
+// once for the downstream stages. Initial plain text needs no proof.
+export function resolveMarkdownAppend(source: MarkdownSource, previous: string): ProvenAppend | undefined {
+    const next = markdownText(source);
+    const append = markdownAppend(source);
+    if (matchesProvenAppend(append, previous, next)) return append;
+    if (!previous || next.length <= previous.length || !next.startsWith(previous)) return;
+    return mintProvenAppend(previous, next.slice(previous.length), next);
+}

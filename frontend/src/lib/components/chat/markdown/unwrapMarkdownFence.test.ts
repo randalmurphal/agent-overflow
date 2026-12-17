@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createProvenAppend } from '../../../markdown';
+import { createProvenAppend, markdownAppend, markdownText } from '../../../markdown';
 import { MarkdownFenceUnwrapper, unwrapMarkdownFence } from './unwrapMarkdownFence';
 
 describe('unwrapMarkdownFence', () => {
@@ -101,18 +101,37 @@ describe('unwrapMarkdownFence', () => {
     const unwrapper = new MarkdownFenceUnwrapper();
     expect(unwrapper.render('Ordinary prose ', true)).toBe('Ordinary prose ');
 
-    const indexOf = vi.spyOn(String.prototype, 'indexOf')
-      .mockImplementation(() => {
-        throw new Error('ruled-out source was rescanned');
-      });
-    let output = '';
+    const append = createProvenAppend('Ordinary prose ', 'continues\n');
+    const exec = vi.spyOn(RegExp.prototype, 'exec');
     try {
-      const append = createProvenAppend('Ordinary prose ', 'continues ');
-      output = unwrapper.render(append.next, true, append);
+      const output = unwrapper.render(append, true);
+      expect(exec.mock.calls.some(([text]) => text === append.next)).toBe(false);
+      expect(output).toBe(append);
     } finally {
-      indexOf.mockRestore();
+      exec.mockRestore();
     }
-    expect(output).toBe('Ordinary prose continues ');
+  });
+
+  it('skips full-source closer checks for inline code and recognizes a split fence', () => {
+    const unwrapper = new MarkdownFenceUnwrapper();
+    const start = '````md\n```go\ncode\n```\nSee';
+    unwrapper.render(start, true);
+    const inline = createProvenAppend(start, ' `name`');
+    const scan = vi.spyOn(String.prototype, 'lastIndexOf');
+    try {
+      const output = unwrapper.render(inline, true);
+      expect(scan.mock.contexts).not.toContain(inline.next);
+      expect(output).toBe(inline);
+    } finally {
+      scan.mockRestore();
+    }
+    let source = inline.next;
+    for (const chunk of ['\n`', '`', '`']) {
+      const append = createProvenAppend(source, chunk);
+      expect(unwrapper.render(append, true)).toBe(append);
+      source = append.next;
+    }
+    expect(unwrapper.render(createProvenAppend(source, '`'), true)).toBe('```go\ncode\n```\nSee `name`');
   });
 
   it('reconsiders a ruled-out source after an authoritative rewrite', () => {
@@ -127,17 +146,11 @@ describe('unwrapMarkdownFence', () => {
   it('clears append lineage when the same source is rendered authoritatively', () => {
     const unwrapper = new MarkdownFenceUnwrapper();
     const first = createProvenAppend('', 'Plain prose');
-    expect(unwrapper.render(first.next, true, first)).toBe('Plain prose');
-    expect(unwrapper.outputAppend?.delta).toBe('Plain prose');
-
+    expect(unwrapper.render(first, true)).toBe(first);
     expect(unwrapper.render('Plain prose', true)).toBe('Plain prose');
-    expect(unwrapper.outputAppend).toBeUndefined();
 
     const second = createProvenAppend('Plain prose', ' continues');
-    expect(unwrapper.render(second.next, true, second)).toBe(
-      'Plain prose continues',
-    );
-    expect(unwrapper.outputAppend?.delta).toBe(' continues');
+    expect(unwrapper.render(second, true)).toBe(second);
   });
 
   it('keeps a streamed wrapper unwrapped after its inner fence closes', () => {
@@ -156,7 +169,7 @@ describe('unwrapMarkdownFence', () => {
     for (let length = 1; length <= source.length; length++) {
       const prefix = source.slice(0, length);
       const append = createProvenAppend(previous, source[length - 1]);
-      const output = unwrapper.render(prefix, true, append);
+      const output = markdownText(unwrapper.render(append, true));
       if (output !== prefix) unwrapped = true;
       if (unwrapped) {
         expect(output, `prefix length ${length}`).not.toMatch(/^```markdown/);
@@ -175,6 +188,26 @@ describe('unwrapMarkdownFence', () => {
     );
   });
 
+  it('revisits only the withheld lines when prose continues past an inner closer', () => {
+    const unwrapper = new MarkdownFenceUnwrapper();
+    const body = 'A finished line.\n'.repeat(128) + '```go\ncode';
+    const first = '```markdown\n' + body + '\n```';
+    expect(unwrapper.render(first, true)).toBe(body);
+
+    const prose = createProvenAppend(first, '\nMore prose');
+    const inline = createProvenAppend(prose.next, ' `');
+    const split = vi.spyOn(String.prototype, 'split');
+    try {
+      const continued = unwrapper.render(prose, true);
+      const next = unwrapper.render(inline, true);
+      expect(split.mock.contexts.some(text => String(text).length >= body.length)).toBe(false);
+      expect(markdownAppend(continued)?.delta).toBe('\n```\nMore prose');
+      expect(markdownAppend(next)?.delta).toBe(' `');
+    } finally {
+      split.mockRestore();
+    }
+  });
+
   it('withholds partial outer closers without shrinking an active body', () => {
     const unwrapper = new MarkdownFenceUnwrapper();
     const chunks = [
@@ -191,7 +224,7 @@ describe('unwrapMarkdownFence', () => {
     for (const chunk of chunks) {
       const append = createProvenAppend(source, chunk);
       source = append.next;
-      const output = unwrapper.render(source, true, append);
+      const output = markdownText(unwrapper.render(append, true));
       const wasActivated = activated;
       if (output !== source) activated = true;
       if (wasActivated && previousOutput) {
@@ -211,14 +244,10 @@ describe('unwrapMarkdownFence', () => {
     expect(unwrapper.render(innerClosed, true)).toBe(
       ['# Title', '```go', 'code'].join('\n'),
     );
-    expect(unwrapper.render(`${innerClosed}\nMore prose.`, true)).toBe(
+    expect(markdownText(unwrapper.render(`${innerClosed}\nMore prose.`, true))).toBe(
       ['# Title', '```go', 'code', '```', 'More prose.'].join('\n'),
     );
   });
-
-  // Fast-path equivalence: sources admitted by the "backtick within the
-  // first four characters" guard that are NOT ```markdown wrappers must
-  // short-circuit on the opener-line test without changing behavior.
 
   it('returns a message that starts with inline code unchanged', () => {
     const input = '`useTailWindow` is the hook in question.\n\nIt cuts at line starts.\n\n```go\ncode\n```';
@@ -246,13 +275,7 @@ describe('unwrapMarkdownFence', () => {
     expect(unwrapMarkdownFence(input)).toBe(input);
   });
 
-  // OPENER_SCAN_RE (the sticky fast-path pre-check) must accept/reject
-  // exactly the opener lines OPENER_RE does — a divergence silently
-  // breaks the unwrap (or falsely engages it). Each candidate line is
-  // dropped into an otherwise-unwrappable document; whether the unwrap
-  // happens is then decided solely by the opener test, exercising both
-  // regexes through the public API.
-  describe('fast-path equivalence over opener-line shapes', () => {
+  describe('opener shapes', () => {
     const docFor = (opener: string, closer: string): string =>
       [opener, '# Title', '```go', 'code', '```', closer].join('\n');
 

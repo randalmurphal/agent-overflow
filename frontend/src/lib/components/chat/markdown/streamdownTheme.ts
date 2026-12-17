@@ -31,16 +31,9 @@
 
 import type { Theme } from '../../../markdown';
 
-// `md-blk` marks every element that can be a DIRECT child of the
-// .md-committed / .md-volatile wrapper — the app.css edge-margin resets
-// (`.markdown-body > … > .md-blk:first-child`) key on it. The class is
-// not decorative: with a bare `:first-child` in that position, Blink
-// files the rule in its UNIVERSAL invalidation sets, and every
-// sibling-list change anywhere in the document paid a whole-subtree
-// style recalc (measured 2026-08-25: 131 subtree invalidations/15s,
-// 1,091-element passes during two-pane streaming). A block-level theme
-// entry missing the marker keeps its own edge margin when it lands
-// first/last in a message — streamdownTheme.test.ts pins the roster.
+// Streamdown locates the first and last direct blocks by `md-blk` and
+// applies their edge attributes. A missing marker leaves the outer
+// margin untrimmed. streamdownTheme.test.ts pins the roster.
 
 export const chatMarkdownTheme: Theme = {
   // Links: `text-md-link` names the token the unlayered `.markdown-body a`

@@ -28,42 +28,22 @@
  * items are re-tokenized loose (loosenTailItems), mirroring finalizeList.
  * The table-global properties are the header block, alignment row, footer
  * detection, and rowspan chains — the merge verifies the first two are
- * byte-stable and bails on any sign of the last two (tableTailUnsafe).
+ * byte-stable and declines both of the last two.
  *
- * Reference-link definitions are the one cross-item dependency: marked
- * collects them per-Lexer (`tokens.links`, first definition wins) and
- * resolves every reflink usage against that table when the inline queue
- * drains. Two rules keep the merge exact:
- *   - The tail lexer is SEEDED with the links captured by the last full
- *     lex, so a definition inside a sealed item still resolves usages in
- *     the live tail (a fresh full parse would see the same table — no
- *     definition can have been added since without tripping the bail).
- *   - A definition DECLARED in the tail bails to a full re-lex, every
- *     tick it remains there. Seeding cannot express it: first-wins would
- *     freeze the value a still-growing definition line had at the last
- *     full lex. The bail keeps the table current instead; the window is
- *     the definition's own item, and definitions inside list items are
- *     rare (a def after a paragraph line is paragraph continuation, so
- *     only the blank-line-in-loose-item form reaches the lexer at all).
- * Footnote definitions bail the same way (see declaresDefs for why the
- * extension's mutate-the-ref mechanism cannot survive a still-streaming
- * def line), while footnote USAGE only needs the maps carried: a sealed
- * definition resolves a ref arriving in the tail through the seeded
- * maps' footnotes lookup, exactly as one full-document lexer would.
+ * A definition in one item can resolve references in other items.
+ * Reuse the last full lex's link and footnote maps only while the open
+ * item contains no possible definition. Both adding and losing one
+ * require a full pass, including references in already sealed items.
  * Definitions in other blocks arrive through the `DocumentScope`
  * (documentScope.ts), which the tail lexer inherits like a full lex; these
  * mechanisms only close the divergence WITHIN the trailing block.
  *
- * Incomplete-markdown completion composes cleanly: every completer edit is
- * a suffix operation (seal an open fence at the end, drop a dangling
- * trailing line), so applying `complete` to the re-lexed slice only is not
- * an approximation — sealed content is byte-identical between the
- * completed and raw documents.
+ * Keep append geometry in the original source. A completed inline link
+ * can be longer or shorter than the source that the next tick extends.
  *
- * `cache.lastPath` is a debug breadcrumb for tests
- * ('full' | 'list-append' | 'table-append') so descent coverage cannot
- * regress to silent full re-lexes.
-  */
+ * Tests check `cache.lastPath` so descent coverage cannot regress to
+ * silent full re-lexes.
+ */
 import type { Tokens } from './engine';
 import { createProvenAppend, matchesProvenAppend } from './provenAppend';
 import type { ProvenAppend } from './provenAppend';
@@ -72,20 +52,19 @@ import { sameScopeReads, scopeIsPositional } from './documentScope';
 import type { DocumentScope } from './documentScope';
 import type { Extension, StreamdownToken } from './lexer';
 import {
-    hasTrailingRowspanCaret,
     openFenceInfo,
-    scanFenceBody,
-    sealedLengthOf,
-    tableAppendInfo
+    scanFenceBody
 } from './geometry';
-import type { OpenFence, TableAppendInfo } from './geometry';
+import type { OpenFence } from './geometry';
 import { commitLexSource, trimBlock } from './incrementalLex.cache';
-import type { IncrementalLexCache, IncrementalLexPath } from './incrementalLex.cache';
-import { mergeTrailingList, mergeTrailingTable, reuseUnchangedTokens, type ListAppendInfo } from './incrementalLex.merge';
+import type { AppendTail, CodeTail, IncrementalLexCache } from './incrementalLex.cache';
+import { beginTableAppend, listTail, mergeRows, reuseUnchangedTokens } from './incrementalLex.merge';
 import { parseIncompleteMarkdown as defaultIncompleteMarkdown } from './incompleteMarkdown';
-import type { ListToken } from './extensions/list';
-import type { TableToken } from './extensions/table';
+
 const openFenceSourceEnd = (base: string, fence: OpenFence, complete: ((markdown: string) => string) | null): number => {
+    // The fence grammar consumes a final newline outside the code text.
+    if (complete === null && fence.state.lineStart === base.length)
+        return Math.max(fence.bodyStart, base.length - 1);
     let sourceEnd = base.length;
     if (complete === defaultIncompleteMarkdown &&
         fence.state.phase === 'run' &&
@@ -117,7 +96,9 @@ const openFenceLexRecord = (base: string, token: Tokens.Code, complete: ((markdo
     if (complete !== null && complete !== defaultIncompleteMarkdown)
         return null;
     const fence = openFenceInfo(base);
-    if (!fence)
+    // The lexer removes the opener's indentation from later body lines
+    // of an indented backtick fence, even if the first line was flush left.
+    if (!fence || (fence.char === '`' && base.startsWith(' ')))
         return null;
     const rendered = renderOpenFenceToken(base, fence, complete);
     // This equality is the semantic guard for marked version changes,
@@ -129,19 +110,21 @@ const openFenceLexRecord = (base: string, token: Tokens.Code, complete: ((markdo
         : null;
 };
 const mergeOpenFence = (
-    head: Tokens.Code,
+    tail: CodeTail,
     base: string,
     appendDelta: string,
     complete: ((markdown: string) => string) | null,
-    fence: OpenFence
-): { token: Tokens.Code; fence: OpenFence; textAppend: ProvenAppend | undefined } | null => {
+    cache: IncrementalLexCache
+): CodeTail | null => {
+    const { token: head, fence } = tail;
+    const deltaStart = base.length - appendDelta.length;
     const scan = scanFenceBody(
         appendDelta,
         0,
         fence.char,
         fence.length,
         fence.state,
-        base.length - appendDelta.length
+        deltaStart
     );
     if (scan.closed)
         return null;
@@ -151,7 +134,13 @@ const mergeOpenFence = (
     let text: string;
     let textAppend: ProvenAppend | undefined;
     if (nextTextLength >= head.text.length) {
-        const textDelta = base.slice(nextFence.bodyStart + head.text.length, sourceEnd);
+        // Even a short slice of base can flatten the entire growing string.
+        // Only revisit it when a previously withheld closer or newline
+        // becomes part of the code.
+        const start = nextFence.bodyStart + head.text.length;
+        const textDelta = start === deltaStart
+            ? appendDelta.slice(0, nextTextLength - head.text.length)
+            : base.slice(start, sourceEnd);
         textAppend = textDelta.length > 0
             ? createProvenAppend(head.text, textDelta)
             : undefined;
@@ -163,16 +152,85 @@ const mergeOpenFence = (
         // This rare transition is a replacement, not an append proof.
         text = base.slice(nextFence.bodyStart, sourceEnd);
     }
+    cache.lastCodeTextAppend = textAppend;
     return {
+        kind: 'code',
         token: {
             ...head,
             raw: renderOpenFenceRaw(base, nextFence, complete, sourceEnd),
             text
         },
-        fence: nextFence,
-        textAppend
+        fence: nextFence
     };
 };
+const beginTail = (
+    tokens: StreamdownToken[],
+    base: string,
+    completed: string,
+    complete: ((markdown: string) => string) | null
+): AppendTail | null => {
+    // A leading blank line is omitted from the tokens. Their row offsets
+    // would then address the wrong characters in the source.
+    if (tokens.length !== 1 || /^[ \t]*\n/.test(base))
+        return null;
+    const head = tokens[0];
+    // Lexer.lex normalizes CR and CRLF after completion. Offsets in those
+    // tokens cannot be used to split the original source.
+    switch (head.type) {
+        case 'list':
+            return base.includes('\r') ? null : listTail(head, base, completed);
+        case 'table':
+            return completed !== base || base.includes('\r') ? null : beginTableAppend(head, base);
+        case 'code': {
+            const fence = openFenceLexRecord(base, head, complete);
+            return fence ? { kind: 'code', token: head, fence } : null;
+        }
+    }
+    return null;
+};
+
+// The live lexer can move on to the next paragraph before the renderer
+// commits this block. Keep only the evidence for its last painted rows.
+export function snapshotRows(cache: IncrementalLexCache) {
+    const { tail, src, extKey, scope, reads, tokens } = cache;
+    if (!tokens || cache.links || cache.footnotes ||
+        (cache.completeKey && cache.completeKey !== defaultIncompleteMarkdown) || scopeIsPositional(scope))
+        return;
+    const reusable = !cache.leadingTrim && tail && tail.kind !== 'code' ? tail : null;
+    return { tokens, src, extKey, scope, reads, tail: reusable };
+}
+
+export type RowSnapshot = NonNullable<ReturnType<typeof snapshotRows>>;
+
+export function lexCommittedBlock(
+    block: string,
+    extensions: Extension[] = [],
+    scope: DocumentScope | null,
+    previous?: RowSnapshot
+): { tokens: StreamdownToken[]; reads: Set<string> | null } {
+    if (!previous || previous.extKey !== (extensions.length ? extensions : null) ||
+        extensions.some(extension => extension.reopensSealedBlocks) ||
+        scopeIsPositional(scope))
+        return lexCapture(block, extensions, null, null, scope);
+
+    // Only the completed, materialized block pays for a prefix comparison.
+    // Parse its open row verbatim, even when no bytes arrived: a streaming
+    // link or emphasis closer was provisional. The ordinary merge checks
+    // list looseness, table spans and the other cross-row dependencies.
+    if (previous.tail && sameScopeReads(previous.scope, scope, previous.reads) && block.startsWith(previous.src)) {
+        const delta = block.slice(previous.src.length);
+        if (!delta.includes('\r')) {
+            const context = { scope, reads: previous.reads && new Set(previous.reads), links: null, footnotes: null };
+            const merged = mergeRows(previous.tail, block, delta, extensions, null, context);
+            if (merged) return { tokens: [merged.token], reads: context.reads };
+        }
+    }
+    // A changed reference, a correction or normalized whitespace can
+    // force a full parse. Share only rows with identical fields throughout.
+    const { tokens, reads } = lexCapture(block, extensions, null, null, scope);
+    return { tokens: reuseUnchangedTokens(previous.tokens, tokens), reads };
+}
+
 // Drop-in replacement for `lex` on streaming content: same output. An
 // append-only list/table re-lexes only from the last cached item/source row;
 // an open fence updates its code token from closer state. Everything else —
@@ -219,74 +277,17 @@ export const incrementalLex = (
             : null;
         // A tail lex cannot know where a positional scope's headings and
         // footnote references fall in the block.
-        if (previousTokens.length === 1 &&
-            appendDelta !== null &&
-            !scopeIsPositional(scope)) {
-            const head = previousTokens[0];
-            if (head.type === 'code' && cache.codeFence) {
-                const merged = mergeOpenFence(
-                    head,
-                    base,
-                    appendDelta,
-                    complete,
-                    cache.codeFence
-                );
-                if (merged) {
-                    commitLexSource(cache, block, trim);
-                    cache.tokens = [merged.token];
-                    cache.codeFence = merged.fence;
-                    cache.tableAppend = null;
-                    cache.listAppend = null;
-                    cache.lastCodeTextAppend = merged.textAppend;
-                    cache.lastPath = 'code-append';
-                    cache.observeLex?.('code-append', appendDelta.length);
-                    return cache.tokens;
-                }
-            }
-            let merged: ListToken | TableToken | null = null;
-            let nextTableAppend: TableAppendInfo | null = null;
-            let nextListAppend: ListAppendInfo | null = null;
-            let path: IncrementalLexPath = 'full';
-            if (head.type === 'list') {
-                const listMerge = mergeTrailingList(
-                    head,
-                    base,
-                    appendDelta,
-                    extensions,
-                    complete,
-                    cache.listAppend,
-                    cache
-                );
-                merged = listMerge?.token ?? null;
-                nextListAppend = listMerge?.appendInfo ?? null;
-                path = 'list-append';
-            }
-            else if (head.type === 'table') {
-                const tableMerge = mergeTrailingTable(
-                    head,
-                    base,
-                    appendDelta,
-                    extensions,
-                    complete,
-                    cache.tableTailUnstable,
-                    cache.tableAppend,
-                    cache
-                );
-                merged = tableMerge?.token ?? null;
-                nextTableAppend = tableMerge?.appendInfo ?? null;
-                path = 'table-append';
-            }
+        const tail = cache.tail;
+        if (tail && appendDelta !== null && !scopeIsPositional(scope) && !appendDelta.includes('\r')) {
+            const merged = tail.kind === 'code'
+                ? mergeOpenFence(tail, base, appendDelta, complete, cache)
+                : mergeRows(tail, base, appendDelta, extensions, complete, cache);
             if (merged) {
                 commitLexSource(cache, block, trim);
-                // List/table merge functions retain every sealed subtree and
-                // run equality reuse only across the bounded volatile tail.
-                cache.tokens = [merged];
-                cache.codeFence = null;
-                cache.tableTailUnstable = false;
-                cache.tableAppend = nextTableAppend;
-                cache.listAppend = nextListAppend;
-                cache.lastPath = path;
-                cache.observeLex?.(path, appendDelta.length);
+                cache.tokens = [merged.token];
+                cache.tail = merged;
+                cache.lastPath = `${tail.kind}-append`;
+                cache.observeLex?.(cache.lastPath, appendDelta.length);
                 return cache.tokens;
             }
         }
@@ -297,35 +298,18 @@ export const incrementalLex = (
     const completedBase = complete ? complete(base) : base;
     cache.observeLex?.('full', completedBase.length);
     const result = lexCapture(completedBase, extensions, null, null, scope);
+    cache.generation++;
     cache.reads = result.reads;
     cache.tokens = previousTokens
         ? reuseUnchangedTokens(previousTokens, result.tokens)
         : result.tokens;
-    cache.tableTailUnstable = result.tokens.length === 1 &&
-        result.tokens[0].type === 'table' &&
-        hasTrailingRowspanCaret(result.tokens[0].raw);
-    cache.tableAppend = result.tokens.length === 1 &&
-        result.tokens[0].type === 'table' &&
-        completedBase === base
-        ? tableAppendInfo(result.tokens[0], base)
-        : null;
-    if (result.tokens.length === 1 && result.tokens[0].type === 'list') {
-        const sealedLen = sealedLengthOf(result.tokens[0]);
-        cache.listAppend = sealedLen > 0 && sealedLen < base.length
-            ? { sealedLen, sealedPrefix: base.slice(0, sealedLen), tailSrc: base.slice(sealedLen) }
-            : null;
-    } else {
-        cache.listAppend = null;
-    }
+    cache.tail = beginTail(cache.tokens, base, completedBase, complete);
     cache.links = null;
     for (const _ in result.links) {
         cache.links = result.links;
         break;
     }
     cache.footnotes = result.footnotes;
-    cache.codeFence = result.tokens.length === 1 && result.tokens[0].type === 'code'
-        ? openFenceLexRecord(base, result.tokens[0], complete)
-        : null;
     cache.lastPath = 'full';
     return cache.tokens;
 };

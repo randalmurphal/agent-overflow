@@ -220,7 +220,7 @@
       data-testid="activity-rail-hairline"
     ></span>
   {/if}
-  <div bind:this={rowEl} class="{activityRailRowClasses} px-1" data-density={density} data-compact={isCompactLayout() || undefined} data-activity-rail-row>
+  <div bind:this={rowEl} class="{activityRailRowClasses} px-1 isolate" data-density={density} data-compact={isCompactLayout() || undefined} data-activity-rail-row>
     {#if inputRequest}
       <button
         type="button"

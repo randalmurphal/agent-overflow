@@ -8,6 +8,7 @@ import {
   captureTimelineAnchor,
   captureTimelineTailAnchor,
   createAutoLoadGate,
+  createBottomClearance,
   isWithinBottomTriggerZone,
   isWithinTopTriggerZone,
   resolveVisibleTimelineNode,
@@ -15,6 +16,77 @@ import {
   type TimelineGeometry,
   type TimelineTailGeometry,
 } from './timelineScroll';
+
+describe('reclaiming bottom clearance', () => {
+  const row = {
+    height: 555, viewportHeight: 200, width: 390, windowMeasured: true, maxFirstMeasureCorrectionPx: 0,
+  };
+
+  it('uses measured room even if the new row was estimated exactly', () => {
+    const request = vi.fn((_callback: FrameRequestCallback) => 1);
+    const release = vi.fn();
+    const clearance = createBottomClearance(() => 320, { request, cancel: vi.fn() });
+    clearance.update({ ...row, windowMeasured: false });
+    const stop = clearance.whenAvailable(35, release);
+    expect(request).not.toHaveBeenCalled();
+    clearance.update(row);
+    clearance.update({ ...row, height: 575 });
+    expect(request).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    request.mock.calls[0][0](16);
+    expect(release).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('counts the remaining room, including a sample delivered before registration', () => {
+    const request = vi.fn(() => 7);
+    const cancel = vi.fn();
+    let top = 320;
+    const clearance = createBottomClearance(() => top, { request, cancel });
+    clearance.update({ ...row, height: 540 });
+    const stop = clearance.whenAvailable(35, vi.fn());
+    top += 5;
+    clearance.update(row);
+    expect(request).not.toHaveBeenCalled();
+    stop();
+    clearance.update({ ...row, height: 560 });
+    expect(request).not.toHaveBeenCalled();
+    const abort = clearance.whenAvailable(35, vi.fn());
+    expect(request).toHaveBeenCalledOnce();
+    abort();
+    expect(cancel).toHaveBeenCalledWith(7);
+  });
+
+  it('waits for the next measurement if the glide takes a step before release', () => {
+    const request = vi.fn((_callback: FrameRequestCallback) => 1);
+    const release = vi.fn();
+    let top = 320;
+    const clearance = createBottomClearance(() => top, { request, cancel: vi.fn() });
+    const stop = clearance.whenAvailable(35, release);
+    clearance.update(row);
+    top += 3;
+    request.mock.calls[0][0](16);
+    expect(release).not.toHaveBeenCalled();
+    clearance.update({ ...row, height: 575 });
+    request.mock.calls[1][0](32);
+    expect(release).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('keeps the latest reservation when the preceding one is cancelled', () => {
+    const request = vi.fn((_callback: FrameRequestCallback) => 1);
+    const release = vi.fn();
+    const clearance = createBottomClearance(() => 0, { request, cancel: vi.fn() });
+    const stale = clearance.whenAvailable(40, vi.fn());
+    const stop = clearance.whenAvailable(35, release);
+    stale();
+    clearance.update(row);
+    expect(request).toHaveBeenCalledOnce();
+    request.mock.calls[0][0](16);
+    expect(release).toHaveBeenCalledOnce();
+    stop();
+  });
+});
 
 function geometry(indexForOffset: number, offsetForIndex: number): TimelineGeometry {
   return {

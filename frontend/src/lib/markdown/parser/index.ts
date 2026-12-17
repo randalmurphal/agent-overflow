@@ -25,7 +25,6 @@ export type {
   MathToken,
   AlertToken,
   SubSupToken,
-  CitationToken,
   MdxToken,
   HtmlRegionToken,
   TableToken,
@@ -39,25 +38,32 @@ export type {
 } from './lexer';
 export {
   createProvenAppend,
+  markdownAppend,
+  markdownText,
+  resolveMarkdownAppend,
+  joinProvenAppends,
   createMaterializedProvenAppend,
   matchesProvenAppend
 } from './provenAppend';
-export type { ProvenAppend } from './provenAppend';
+export type { MarkdownSource, ProvenAppend } from './provenAppend';
 export { parseBlocks } from './parseBlocks';
 export {
   alignmentAtEnd,
+  canExtendIsolatedBlock,
   blockAlignment,
   createParseBlocksCache,
+  unchangedBlocks,
   updateParseBlockStringMaterialization
 } from './parseBlocks.cache';
 export { topLevelShape } from './extensions/align';
 export { fenceLanguage } from './fenceLanguage';
 export type { Alignment } from './extensions/align';
 export type {
+  BlockRevision,
   ParseBlocksCache,
   ParseBlocksLexPath
 } from './parseBlocks.cache';
-export { incrementalLex } from './incrementalLex';
+export { incrementalLex, lexCommittedBlock, snapshotRows, type RowSnapshot } from './incrementalLex';
 export { createIncrementalLexCache } from './incrementalLex.cache';
 export type {
   IncrementalLexCache,

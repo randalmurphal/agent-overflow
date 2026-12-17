@@ -169,7 +169,6 @@ export function createAgentScopeView(
     get assistantRevealRegistrationGeneration() { return reveal.assistantRevealRegistrationGeneration; },
     registerAssistantRevealSink: reveal.registerAssistantRevealSink,
     assistantMarkdownParserSource: reveal.assistantParserSource,
-    assistantMarkdownSourceAppend: reveal.assistantSourceAppend,
     __flushItemSmoothersForTest: reveal.__flushForTest,
     __itemSmootherCountForTest: reveal.__smootherCountForTest,
     get smoothingItemCount() { return reveal.smootherCount(); },
@@ -265,6 +264,7 @@ export function createAgentScopeView(
     get setSendInFlight() { return sourcePane.setSendInFlight; },
     get awaitSendConfirmation() { return sourcePane.awaitSendConfirmation; },
     get confirmSend() { return sourcePane.confirmSend; },
+    get isAwaitedSendRow() { return sourcePane.isAwaitedSendRow; },
     // Forwarded, not overridden: a flushed user row is a TOP-LEVEL row of
     // the main transcript, so the source pane's window and reveal boundary
     // are the ones that decide whether it is rendered. This scope's

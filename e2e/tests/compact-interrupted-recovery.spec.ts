@@ -13,6 +13,7 @@
 // verdict are wsClient.test.ts's.
 import { type WebSocketRoute } from '@playwright/test';
 import { expect, test } from './base-test.js';
+import { SEND_WITH_OPTIONS } from './send-wire.js';
 import { launchHarness } from '../src/harness.js';
 import { heldPageTime, holdPageClock } from '../src/page-clock.js';
 import {
@@ -56,7 +57,7 @@ test('interrupted then stalled replay recovers a changed thread and an accepted 
     connection = { page: socket, server };
     socket.onMessage(message => {
       const frame = JSON.parse(String(message));
-      if (frame.type === 'rpc' && frame.methodId === 3632185196) sendIds.push(frame.params[2].sendId);
+      if (frame.type === 'rpc' && frame.methodId === SEND_WITH_OPTIONS) sendIds.push(frame.params[2].sendId);
       if (mode === 'recovered' && frame.type === 'watch') recoveredWatch = frame.threads;
       server.send(message);
     });

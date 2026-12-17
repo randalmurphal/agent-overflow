@@ -1,3 +1,9 @@
+import type { StreamdownContext } from './context.svelte';
+
+export function paragraphClass(streamdown: StreamdownContext): string {
+	return streamdown.theme.paragraph.base + (streamdown.parseIncompleteMarkdown ? ' sd-volatile-paragraph' : '');
+}
+
 export const PARAGRAPH_GAP_CLASS = 'sd-paragraph-gap';
 
 function reconcileParagraph(paragraph: Element): void {

@@ -4,7 +4,11 @@ import { fenceLanguage, type Tokens } from '../../../markdown';
 import { addToast } from '../../../stores/toast.svelte';
 import { copyToClipboard, reportCopyFailure } from '../../../utils/clipboard';
 import { reportFrontendDiagnostic } from '../../../utils/frontendErrorCapture';
-import { maskSpriteClass } from '../../../utils/maskSprite';
+import Copy from '@lucide/svelte/icons/copy';
+import Check from '@lucide/svelte/icons/check';
+import TextWrap from '@lucide/svelte/icons/text-wrap';
+import Play from '@lucide/svelte/icons/play';
+import { resolveLucideMask, type LucideIconComponent } from '../../primitives/lucideIconMask';
 import { iconBoxStyle } from '../../primitives/iconBox';
 import { spanSegments, type EncodedLine } from '../../../stores/syntaxSpans';
 import { contentKey } from '../../../utils/fnv1a';
@@ -122,83 +126,36 @@ function attribute(name: string, value: unknown): string {
   return ` ${name}="${escapeHtml(value)}"`;
 }
 
-function copyIconClass(): string {
-  return maskSpriteClass(
-    'static-code-copy',
-    24,
-    24,
-    'fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"',
-    '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>' +
-      '<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
-  );
+// Use the same masks as the mounted toolbar. Registering a second set at
+// handoff forces a document-wide style update in WebKit.
+function iconClass(icon: LucideIconComponent): string {
+  const mask = resolveLucideMask(icon);
+  if (!mask) throw new Error('Missing Lucide mask for a code block action');
+  return `lucide-icon lucide ${mask.maskClass} ${mask.nameClass} inline-block shrink-0 opacity-80`;
 }
 
-function checkIconClass(): string {
-  return maskSpriteClass(
-    'static-code-check',
-    24,
-    24,
-    'fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"',
-    '<path d="M20 6 9 17l-5-5"/>',
-  );
-}
+const icons = new Map<LucideIconComponent, string>();
 
-function wrapIconClass(): string {
-  return maskSpriteClass(
-    'static-code-wrap',
-    24,
-    24,
-    'fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"',
-    '<path d="m16 16-3 3 3 3"/>' +
-      '<path d="M3 12h14.5a1 1 0 0 1 0 7H13"/>' +
-      '<path d="M3 19h6"/>' +
-      '<path d="M3 5h18"/>',
-  );
-}
-
-function runIconClass(): string {
-  return maskSpriteClass(
-    'static-code-run',
-    24,
-    24,
-    'fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"',
-    '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
-  );
+function iconHtml(icon: LucideIconComponent): string {
+  const cached = icons.get(icon);
+  if (cached) return cached;
+  const html = '<span aria-hidden="true"' +
+    (icon === Copy ? ' data-static-code-copy-icon' : '') +
+    attribute('style', iconBoxStyle(13)) +
+    attribute('class', iconClass(icon)) +
+    '></span>';
+  icons.set(icon, html);
+  return html;
 }
 
 let cachedRunButtonHtml: string | undefined;
 function runButtonHtml(): string {
-  if (cachedRunButtonHtml !== undefined) return cachedRunButtonHtml;
-  const cls = runIconClass();
-  return (cachedRunButtonHtml = '<button type="button"' +
+  return cachedRunButtonHtml ??= '<button type="button"' +
     attribute('aria-label', CODE_RUN_LABEL) + attribute('title', CODE_RUN_LABEL) +
     attribute('class', `${CODE_RUN_CLASS} ${COPY_BUTTON_CLASS}`) +
     ' data-icon-button data-static-code-run>' +
-    '<span aria-hidden="true"' +
-      attribute('style', iconBoxStyle(13)) +
-      attribute('class', `lucide-icon lucide ${cls} lucide-play inline-block shrink-0 opacity-80`) +
-      '></span>' +
-    '</button>');
-}
-
-let cachedCopyIconHtml: string | undefined;
-function copyIconHtml(): string {
-  if (cachedCopyIconHtml !== undefined) return cachedCopyIconHtml;
-  const cls = copyIconClass();
-  return (cachedCopyIconHtml = '<span aria-hidden="true" data-static-code-copy-icon' +
-    attribute('style', iconBoxStyle(13)) +
-    attribute('class', `lucide-icon lucide ${cls} lucide-copy inline-block shrink-0 opacity-80`) +
-    '></span>');
-}
-
-let cachedWrapIconHtml: string | undefined;
-function wrapIconHtml(): string {
-  if (cachedWrapIconHtml !== undefined) return cachedWrapIconHtml;
-  const cls = wrapIconClass();
-  return (cachedWrapIconHtml = '<span aria-hidden="true"' +
-    attribute('style', iconBoxStyle(13)) +
-    attribute('class', `lucide-icon lucide ${cls} lucide-text-wrap inline-block shrink-0 opacity-80`) +
-    '></span>');
+    iconHtml(Play) +
+    '</button>';
 }
 
 /**
@@ -259,12 +216,12 @@ export function renderStaticCodeBlockHtml(
           attribute('aria-label', wrapLabel) + attribute('title', wrapLabel) +
           attribute('class', COPY_BUTTON_CLASS) +
           ' data-icon-button data-static-code-wrap>' +
-          wrapIconHtml() +
+          iconHtml(TextWrap) +
           '</button>') +
       '<button type="button" aria-label="Copy code" title="Copy code"' +
         attribute('class', COPY_BUTTON_CLASS) +
         ' data-icon-button data-static-code-copy>' +
-        copyIconHtml() +
+        iconHtml(Copy) +
       '</button>' +
     '</div></div>';
 }
@@ -332,12 +289,7 @@ function setCopiedState(button: HTMLButtonElement, copied: boolean): void {
   const label = copied ? 'Copied' : 'Copy code';
   button.setAttribute('aria-label', label);
   button.title = label;
-  const copyClass = copyIconClass();
-  const checkClass = checkIconClass();
-  icon.classList.toggle(copyClass, !copied);
-  icon.classList.toggle(checkClass, copied);
-  icon.classList.toggle('lucide-copy', !copied);
-  icon.classList.toggle('lucide-check', copied);
+  icon.className = iconClass(copied ? Check : Copy);
 }
 
 async function handleStaticCodeCopy(event: MouseEvent): Promise<void> {

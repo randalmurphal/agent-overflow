@@ -4,6 +4,7 @@
 // reload.
 import { type WebSocketRoute } from '@playwright/test';
 import { expect, test } from './base-test.js';
+import { SEND_WITH_OPTIONS } from './send-wire.js';
 import { launchHarness } from '../src/harness.js';
 import { advance, seedAgentThread, startMock, waitForGate } from './agent-visibility-helpers.js';
 import { PAIRED_APP_MOUNT_MS, confirmOnHost, mintInvite, nonLoopbackIPv4, redeemOnScreen } from './offhost-helpers.js';
@@ -23,7 +24,7 @@ test('a stale idle phone sends into the running Codex turn exactly once', async 
     connection = { page: socket, server };
     socket.onMessage(message => {
       const frame = JSON.parse(String(message));
-      if (frame.type === 'rpc' && frame.methodId === 3632185196) sendIDs.push(frame.params[2].sendId);
+      if (frame.type === 'rpc' && frame.methodId === SEND_WITH_OPTIONS) sendIDs.push(frame.params[2].sendId);
       server.send(message);
     });
     server.onMessage(message => {
