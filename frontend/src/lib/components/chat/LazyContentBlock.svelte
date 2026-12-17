@@ -58,7 +58,7 @@
     getPayloadId: () => payloadId,
     getThreadId: () => threadId ?? '',
     getFallback: () => localFallback,
-    getOptions: () => compactPayloadVersion(preview),
+    getOptions: () => ({ payloadVersion: compactPayloadVersion(preview) }),
   });
   const expansion = $derived(expansionRef.current!);
   const expanded = $derived(inline ? inlineExpanded : expansion.expanded);

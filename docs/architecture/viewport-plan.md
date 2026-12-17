@@ -330,7 +330,8 @@ scrollbar placement there. Keep the diff's distinction between a hold
 and a placement. Board and backlog keep a fixed offset, so edge scrolling
 currently needs no layout correction. Treat drag as deliberate navigation
 when these surfaces share the attachment. Check selection, IME, sticky
-headings and implicit focus scrolls. A browser can move an ancestor without a direct assignment.
+headings and implicit focus scrolls. A browser can move an ancestor
+without a direct assignment.
 
 Check the review section and its enclosing diff together for fragment
 links, thread jumps and editor focus. Request movement from each owner
@@ -365,7 +366,6 @@ baselines. They do not require migrating every scroller.
 
 | Work | Smaller contract and deletion candidate | Proof before accepting |
 |---|---|---|
-| Payload expansion | Registry builds a typed identity and owns acquisition and release. Distinguish pane-backed and local use at construction. Remove duplicate option parsing, `unknown` and missing-method branches from the hook when all hosts and fixtures satisfy the contract. | Expand, update version, promote, unmount, remount, disable and change scope. Preserve deliberate expansion and release prior data, including on error. |
 | Scoped history reads | Determine whether a resource needs the value after applying it. Deliver transient results only where no consumer reads the retained copy. Keep generation, failure and recovery in the existing entity owner. Audit every consumer before changing shared entity semantics. Keep chat policy in the window resource. | Inspect retaining paths and unique bytes before and after refresh and release. Race an invalidation, live mutation, lost connection and scope switch. A page must not overwrite accepted live text. |
 | Structural rows | Keep only identity and fields that affect structure in the projection when current content can be resolved directly. | Change text alone, then change grouping, promotion and removal. Count re-evaluations. Preserve completed history, selection, search and fallback content with no live source. |
 | Long lists | Reuse offsets or key buffers only with explicit ownership of previous and current views. | Compare ordinary suffixes, appends and reorder. A mutated previous key array can silently corrupt survivor mapping. |

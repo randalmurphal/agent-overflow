@@ -1,3 +1,5 @@
+import { onTestFinished } from 'vitest';
+import { createThreadRowUiState } from '../../lib/stores/threadRowUiState.svelte';
 import { PROTOCOL_VERSION } from '../../lib/generated/transportConstants';
 import { refreshWatchedThreads } from '../../lib/stores/watchedThreads';
 import { registerPaneForTest } from '../../lib/stores/panes.svelte';
@@ -72,6 +74,18 @@ export function makeItem(overrides: Partial<Item> = {}): Item {
     rev: 0,
     ...overrides,
   };
+}
+
+// Component fixtures that supply their own pane metadata still use the
+// real expansion registry, including its lease and disposal rules.
+export function rowUiForTest(items: readonly Item[] = []) {
+  const byId = new Map(items.map(item => [item.id, item]));
+  const rows = createThreadRowUiState({
+    getItemById: id => byId.get(id),
+    loadedItems: () => items,
+  });
+  onTestFinished(rows.clear);
+  return rows;
 }
 
 export function emitItemEventUpsert(item: Item): void {

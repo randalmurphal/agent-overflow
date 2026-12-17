@@ -55,12 +55,12 @@ export interface ThreadRowUiState {
   expansionStateForPayload(
     payloadId: string,
     threadId: string,
-    options?: PayloadExpansionStateOptions | unknown,
+    options?: PayloadExpansionStateOptions,
   ): PayloadExpansionHandle;
   retainExpansionStateForPayload(
     payloadId: string,
     threadId: string,
-    options?: PayloadExpansionStateOptions | unknown,
+    options?: PayloadExpansionStateOptions,
   ): PayloadExpansionLease;
   appendLivePayloadDeltaForItem(
     itemId: string,
@@ -194,29 +194,7 @@ export interface PayloadExpansionStateOptions
     'loadMode' | 'loadOnMount' | 'previewBytes' | 'chunkBytes' | 'requestTimeoutMs' | 'cacheEnabled'
   > {
   stateKey?: string;
-  payloadVersion?: unknown;
-}
-
-function normalizePayloadExpansionStateOptions(
-  optionsOrPayloadVersion: PayloadExpansionStateOptions | unknown,
-): PayloadExpansionStateOptions {
-  if (
-    optionsOrPayloadVersion
-    && typeof optionsOrPayloadVersion === 'object'
-    && (
-      'payloadVersion' in optionsOrPayloadVersion
-      || 'stateKey' in optionsOrPayloadVersion
-      || 'loadMode' in optionsOrPayloadVersion
-      || 'loadOnMount' in optionsOrPayloadVersion
-      || 'previewBytes' in optionsOrPayloadVersion
-      || 'chunkBytes' in optionsOrPayloadVersion
-      || 'requestTimeoutMs' in optionsOrPayloadVersion
-      || 'cacheEnabled' in optionsOrPayloadVersion
-    )
-  ) {
-    return optionsOrPayloadVersion as PayloadExpansionStateOptions;
-  }
-  return { payloadVersion: optionsOrPayloadVersion };
+  payloadVersion?: string | number;
 }
 
 function rowCacheEnabled(
@@ -227,7 +205,27 @@ function rowCacheEnabled(
   return typeof cacheEnabled === 'function' ? cacheEnabled(item) : cacheEnabled;
 }
 
-function cacheEnabledRegistryKey(cacheEnabled: unknown): string {
+// A version changes the bytes in an expanded body, never its identity.
+// Use the same identity while the registry parks an entry outside its map.
+export function expansionKey(
+  kind: 'item' | 'payload',
+  threadId: string,
+  id: string,
+  options: RowExpansionStateOptions | PayloadExpansionStateOptions,
+): string {
+  return compositeKey(
+    kind, threadId, id,
+    options.loadMode ?? 'preview',
+    options.loadOnMount ? 'auto' : 'manual',
+    options.stateKey ?? 'default',
+    options.previewBytes ?? 'preview-default',
+    options.chunkBytes ?? 'chunk-default',
+    options.requestTimeoutMs ?? 'timeout-default',
+    cacheEnabledRegistryKey(options.cacheEnabled),
+  );
+}
+
+function cacheEnabledRegistryKey(cacheEnabled: RowExpansionStateOptions['cacheEnabled']): string {
   if (cacheEnabled === undefined) return 'cache-default';
   if (typeof cacheEnabled === 'function') return 'cache-dynamic';
   return cacheEnabled ? 'cache-on' : 'cache-off';
@@ -318,33 +316,13 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     return retainExpansionEntry(entry);
   }
 
-  function itemExpansionKey(
-    item: Item,
-    rowOptions: RowExpansionStateOptions,
-  ): string {
-    const loadMode = rowOptions.loadMode ?? 'preview';
-    const stateKey = rowOptions.stateKey ?? 'default';
-    return compositeKey(
-      'i',
-      item.threadId,
-      item.id,
-      loadMode,
-      rowOptions.loadOnMount ? 'auto' : 'manual',
-      stateKey,
-      rowOptions.previewBytes ?? 'preview-default',
-      rowOptions.chunkBytes ?? 'chunk-default',
-      rowOptions.requestTimeoutMs ?? 'timeout-default',
-      cacheEnabledRegistryKey(rowOptions.cacheEnabled),
-    );
-  }
-
   function getOrCreateItemExpansion(
     item: Item,
     rowOptions: RowExpansionStateOptions,
   ): ExpansionRegistryEntry {
     const loadMode = rowOptions.loadMode ?? 'preview';
     const stateKey = rowOptions.stateKey ?? 'default';
-    const key = itemExpansionKey(item, rowOptions);
+    const key = expansionKey('item', item.threadId, item.id, rowOptions);
     let cached = expansionStates.get(key);
     if (cached) return cached;
 
@@ -386,48 +364,27 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
   function expansionStateForPayload(
     payloadId: string,
     threadId: string,
-    optionsOrPayloadVersion?: PayloadExpansionStateOptions | unknown,
+    payloadOptions?: PayloadExpansionStateOptions,
   ): PayloadExpansionHandle {
-    return getOrCreatePayloadExpansion(payloadId, threadId, optionsOrPayloadVersion).handle;
+    return getOrCreatePayloadExpansion(payloadId, threadId, payloadOptions).handle;
   }
 
   function retainExpansionStateForPayload(
     payloadId: string,
     threadId: string,
-    optionsOrPayloadVersion?: PayloadExpansionStateOptions | unknown,
+    payloadOptions?: PayloadExpansionStateOptions,
   ): PayloadExpansionLease {
-    const entry = getOrCreatePayloadExpansion(payloadId, threadId, optionsOrPayloadVersion);
+    const entry = getOrCreatePayloadExpansion(payloadId, threadId, payloadOptions);
     return retainExpansionEntry(entry);
-  }
-
-  function payloadExpansionKey(
-    payloadId: string,
-    threadId: string,
-    payloadOptions: PayloadExpansionStateOptions,
-  ): string {
-    const loadMode = payloadOptions.loadMode ?? 'preview';
-    return compositeKey(
-      'p',
-      threadId,
-      payloadId,
-      loadMode,
-      payloadOptions.loadOnMount ? 'auto' : 'manual',
-      payloadOptions.stateKey ?? 'default',
-      payloadOptions.previewBytes ?? 'preview-default',
-      payloadOptions.chunkBytes ?? 'chunk-default',
-      payloadOptions.requestTimeoutMs ?? 'timeout-default',
-      cacheEnabledRegistryKey(payloadOptions.cacheEnabled),
-    );
   }
 
   function getOrCreatePayloadExpansion(
     payloadId: string,
     threadId: string,
-    optionsOrPayloadVersion?: PayloadExpansionStateOptions | unknown,
+    payloadOptions: PayloadExpansionStateOptions = {},
   ): ExpansionRegistryEntry {
-    const payloadOptions = normalizePayloadExpansionStateOptions(optionsOrPayloadVersion);
     const loadMode = payloadOptions.loadMode ?? 'preview';
-    const key = payloadExpansionKey(payloadId, threadId, payloadOptions);
+    const key = expansionKey('payload', threadId, payloadId, payloadOptions);
     let cached = expansionStates.get(key);
     if (cached) {
       cached.handle.setPayloadVersion(payloadOptions.payloadVersion);

@@ -60,7 +60,7 @@ describe('threadRowUiState (pane handles)', () => {
     const first = pane.expansionStateForPayload(
       'p-versioned',
       'thread-1',
-      version,
+      { payloadVersion: version },
     );
     await first.expand();
     expect(first.displayData).toBe('payload v1');
@@ -69,7 +69,7 @@ describe('threadRowUiState (pane handles)', () => {
     const second = pane.expansionStateForPayload(
       'p-versioned',
       'thread-1',
-      version,
+      { payloadVersion: version },
     );
     expect(second).toBe(first);
 

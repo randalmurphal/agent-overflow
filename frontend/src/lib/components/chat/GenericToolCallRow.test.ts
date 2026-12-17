@@ -4,8 +4,7 @@ import AgentRow from './AgentRow.svelte';
 import GenericToolCallRow from './GenericToolCallRow.svelte';
 import { watchBrowserThreadForTest } from '../../../test/helpers/browserPane';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { buildPane, makeItem } from '../../../test/helpers/chat';
-import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
+import { buildPane, makeItem, rowUiForTest } from '../../../test/helpers/chat';
 import type { Item } from '../../types/models';
 import {
   REMOTE_BACKEND_UUID,
@@ -22,19 +21,7 @@ import { flushMicrotasks } from '../../../test/helpers/threadPane';
 // GenericToolCallRow reads from. Shared between tests that need a pane
 // reference (workspacePath, expansion state).
 function makeFakePane(extra: Partial<import('../../stores/thread.svelte').ThreadPane> = {}): import('../../stores/thread.svelte').ThreadPane {
-  const cache = new Map<string, ReturnType<typeof createPayloadExpansion>>();
-  return {
-    expansionStateFor(item: Item) {
-      const key = item.id;
-      let h = cache.get(key);
-      if (!h) {
-        h = createPayloadExpansion(() => item.payloadId, () => item.threadId);
-        cache.set(key, h);
-      }
-      return h;
-    },
-    ...extra,
-  } as unknown as import('../../stores/thread.svelte').ThreadPane;
+  return { ...rowUiForTest(), ...extra } as import('../../stores/thread.svelte').ThreadPane;
 }
 
 function expectBefore(left: Element, right: Element) {
@@ -659,8 +646,7 @@ describe('<GenericToolCallRow> empty-body message', () => {
   // ExpandablePayloadBody's empty branch — where an imported item whose tool
   // output the provider CLI garbage-collected also lands.
   function renderWithUnresolvedPayload(item: Item) {
-    const handle = createPayloadExpansion(() => undefined, () => item.threadId);
-    const pane = { expansionStateFor: () => handle } as unknown as import('../../stores/thread.svelte').ThreadPane;
+    const pane = makeFakePane();
     return render(GenericToolCallRow, { props: { pane, item } });
   }
 

@@ -143,8 +143,8 @@ describe('createThreadRowUiState', () => {
   it('keeps payload-keyed expansion handles stable and refreshes their version', () => {
     const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
 
-    const first = rowUiState.expansionStateForPayload('payload-a', 'thread-a', 1);
-    const second = rowUiState.expansionStateForPayload('payload-a', 'thread-a', 2);
+    const first = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 });
+    const second = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 2 });
 
     expect(second).toBe(first);
     expect(second.payloadVersion).toBe(2);
@@ -162,11 +162,11 @@ describe('createThreadRowUiState', () => {
     }));
     const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
 
-    const first = rowUiState.expansionStateForPayload('payload-a', 'thread-a', 'version-a');
+    const first = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 'version-a' });
     const expand = first.expand();
     await vi.waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
 
-    const second = rowUiState.expansionStateForPayload('payload-a', 'thread-a', 'version-a');
+    const second = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 'version-a' });
     expect(second).toBe(first);
     resolvePreview?.({
       data: 'loaded payload',
@@ -1088,7 +1088,7 @@ describe('createThreadRowUiState', () => {
       // Expanding reads the payload's preview.
       setBindingMock('GetPayloadPreview', async () => ({ data: 'x', nextOffset: 1, totalSize: 1, isComplete: true }));
       const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
-      const handle = rowUiState.expansionStateForPayload('payload-a', 'thread-a', 1);
+      const handle = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 });
       await handle.expand();
       expect(handle.expanded).toBe(true);
       expect(rowUiState.expansionSignature()).toContain('p:');

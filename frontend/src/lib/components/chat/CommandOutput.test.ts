@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import CommandOutput from './CommandOutput.svelte';
-import { makeItem } from '../../../test/helpers/chat';
+import { makeItem, rowUiForTest } from '../../../test/helpers/chat';
 import { getBindingMock, resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import type { CommandOutputMeta } from '../../types/models';
 import {
@@ -748,12 +748,7 @@ describe('<CommandOutput>', () => {
         return {
           paneId: 'pane-1',
           threadId: THREAD,
-          expansionStateFor: () => ({
-            expanded: false, displayData: '', loading: false, error: '',
-            toggle() {}, sizeLabel: '', truncated: false,
-            loadedBytes: 0, totalBytes: 0,
-          }),
-          leaseItemExpansion: () => () => {},
+          ...rowUiForTest(),
         } as unknown as import('../../stores/thread.svelte').ThreadPane;
       }
 
@@ -918,19 +913,10 @@ describe('<CommandOutput> background button (agent-visibility)', () => {
   // Minimal pane: canBackground checks provider === 'claude'; the expansion
   // registry is exercised through the pane branch.
   function fakePane(provider: string = 'claude') {
-    const handles = new Map<string, unknown>();
     return {
       paneId: 'pane-1',
       thread: { provider },
-      expansionStateFor(item: { id: string }) {
-        let h = handles.get(item.id);
-        if (!h) {
-          h = { expanded: false, displayData: '', loading: false, error: '', toggle() {}, sizeLabel: '', truncated: false, loadedBytes: 0, totalBytes: 0 };
-          handles.set(item.id, h);
-        }
-        return h;
-      },
-      leaseItemExpansion() { return () => {}; },
+      ...rowUiForTest(),
     } as unknown as import('../../stores/thread.svelte').ThreadPane;
   }
 
