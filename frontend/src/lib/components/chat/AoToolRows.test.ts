@@ -222,6 +222,30 @@ describe('AO thread tool rows', () => {
     await waitFor(() => expect(hint()).toBe('(answer arrived)'));
   });
 
+  it('stops saying an ask waits once the ledger has it settled, before any answer arrives', async () => {
+    let state = 'running';
+    let wake = '';
+    setBindingMock('GetThreadRequestStates', vi.fn(async (threadId: string, tokens: string[]) =>
+      tokens.filter((token) => threadId === THREAD && token === TOKEN).map((token) => ({ token, state, wakeItemId: wake, answered: wake !== '' }))));
+    const item = thread('thread_ask', {
+      input: { thread_id: CHILD, question: 'Why did the build fail?' },
+      ao_result: { token: TOKEN, thread_id: 'fork-9', title: 'Copy of Docs slice', state: 'running', outcome: 'backgrounded' },
+    });
+    const view = render(GenericToolCallRow, { props: { item, pane: paneWith([item]) } });
+    const hint = () => view.queryByTestId('tool-call-card-ao-live-hint')?.textContent ?? null;
+    expect(hint()).toBe('(waiting on the answer)');
+
+    // Settled without notify: nothing is waited on, and nothing arrived.
+    state = 'finished';
+    frameFor();
+    await waitFor(() => expect(hint()).toBeNull());
+
+    // Its wake confirmed later: the answer arrived.
+    wake = 'wake-1';
+    frameFor();
+    await waitFor(() => expect(hint()).toBe('(answer arrived)'));
+  });
+
   it('reads its answer from the ledger alone, and again on its frames and a lost one', async () => {
     const read = ledger({ [TOKEN]: '' });
     replaceAllThreads([makeThread({ id: CHILD, title: 'Docs slice' })]);

@@ -2,6 +2,7 @@ package threadtools
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestSpawnPassesThePromptAndSettingsThrough(t *testing.T) {
 	if result["token"] != "tok-1" || result["kind"] != "spawn" || result["outcome"] != OutcomeBackgrounded {
 		t.Fatalf("result = %v", result)
 	}
-	if note, _ := result["note"].(string); !strings.Contains(note, "thread_status with token tok-1") {
+	if note, _ := result["note"].(string); !strings.Contains(note, "arrive in this thread as a message") {
 		t.Errorf("note = %q", note)
 	}
 }
@@ -157,7 +158,9 @@ func TestSendAndAskRefuseTheCallersOwnThread(t *testing.T) {
 		t.Errorf("message = %q", message)
 	}
 	callErr(t, server, localCaller(), "thread_ask", `{"thread_id":"caller-thread","question":"who am i"}`, CodeSelfSend)
-	callErr(t, server, localCaller(), "thread_status", `{"thread_ids":["caller-thread"]}`, CodeSelfSend)
+	if message := callErr(t, server, localCaller(), "thread_status", `{"thread_ids":["caller-thread"]}`, CodeSelfSend); !strings.Contains(message, "cannot read its own status") {
+		t.Errorf("message = %q", message)
+	}
 	if len(app.sends)+len(app.asks) != 0 {
 		t.Fatal("a self-send reached the app")
 	}
@@ -258,13 +261,97 @@ func TestStatusTakesTokensOrThreadIdsButNotBoth(t *testing.T) {
 	callErr(t, server, localCaller(), "thread_status", `{"tokens":["a","b","c","d","e","f","g","h","i"]}`, CodeInvalidRequest)
 	callErr(t, server, localCaller(), "thread_status", `{"tokens":["a","a"]}`, CodeInvalidRequest)
 	callErr(t, server, localCaller(), "thread_status", `{"tokens":["  "]}`, CodeInvalidRequest)
-	callErr(t, server, localCaller(), "thread_status", `{"tokens":["a"],"wait_seconds":901}`, CodeInvalidRequest)
+	callErr(t, server, localCaller(), "thread_status", `{"tokens":["a"],"wait_seconds":30}`, CodeInvalidRequest)
+	callErr(t, server, localCaller(), "thread_status", `{"tokens":["a"],"after_revision":3}`, CodeInvalidRequest)
 	callErr(t, server, localCaller(), "thread_status", `{"tokens":["a","b"],"to_file":true}`, CodeInvalidRequest)
 	callErr(t, server, localCaller(), "thread_status", `{"to_file":true}`, CodeInvalidRequest)
 
 	app.addThread(Thread{ID: localThreadID, Title: "One"})
 	app.addThread(Thread{ID: twinThreadID, Title: "Two"})
 	callErr(t, server, localCaller(), "thread_status", `{"thread_ids":["`+localThreadID+`","`+localThreadID+`"]}`, CodeInvalidRequest)
+}
+
+// TestStatusNotifyTakesExactlyOneTokenAndNothingElse: notify arms one open
+// request's delivery, so a call naming no token, several, threads, a file
+// or a page is refused before the app is asked anything.
+func TestStatusNotifyTakesExactlyOneTokenAndNothingElse(t *testing.T) {
+	app := newFakeApp("Laptop")
+	app.addThread(Thread{ID: localThreadID, Title: "One"})
+	server := New(app)
+	for name, args := range map[string]string{
+		"two tokens": `{"tokens":["a","b"],"notify":true}`,
+		"thread ids": `{"thread_ids":["` + localThreadID + `"],"notify":true}`,
+		"to_file":    `{"tokens":["a"],"to_file":true,"notify":true}`,
+		"cursor":     `{"tokens":["a"],"cursor":"abc","notify":true}`,
+		"listing":    `{"notify":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			message := callErr(t, server, localCaller(), "thread_status", args, CodeInvalidRequest)
+			if !strings.Contains(message, "notify arms delivery for one open request") {
+				t.Errorf("message = %q", message)
+			}
+		})
+	}
+	if len(app.states)+len(app.lists) != 0 {
+		t.Fatalf("a refused notify reached the app: states %+v, lists %+v", app.states, app.lists)
+	}
+}
+
+// TestStatusNotifySaysWhatItDid: notify on one token reaches the app, and
+// the note says whether delivery is now armed or the request had already
+// settled. A read without notify carries neither note.
+func TestStatusNotifySaysWhatItDid(t *testing.T) {
+	const armedNote = "Delivery is armed: the outcome arrives in this thread as a message when the request settles. You do not need to poll."
+	const settledNote = "That request had already settled, so its answer is here and notify changed nothing."
+	app := newFakeApp("Laptop")
+	server := New(app)
+
+	app.status = StatusReport{Requests: []RequestState{{Token: "tok-1", Kind: "spawn", State: RequestRunning}}}
+	armed := call(t, server, localCaller(), "thread_status", `{"tokens":["tok-1"],"notify":true}`)
+	if len(app.states) != 1 || !app.states[0].Notify || !slices.Equal(app.states[0].Tokens, []string{"tok-1"}) {
+		t.Fatalf("status call = %+v, want notify on tok-1", app.states)
+	}
+	if note, _ := armed["note"].(string); note != armedNote {
+		t.Errorf("open request note = %q, want %q", note, armedNote)
+	}
+
+	app.status = StatusReport{Requests: []RequestState{{Token: "tok-1", Kind: "spawn", State: RequestFinished, Answer: "done"}}}
+	settled := call(t, server, localCaller(), "thread_status", `{"tokens":["tok-1"],"notify":true}`)
+	if note, _ := settled["note"].(string); note != settledNote {
+		t.Errorf("settled request note = %q, want %q", note, settledNote)
+	}
+
+	plain := call(t, server, localCaller(), "thread_status", `{"tokens":["tok-1"]}`)
+	if app.states[2].Notify {
+		t.Fatalf("a read without notify asked for it: %+v", app.states[2])
+	}
+	if note, _ := plain["note"].(string); strings.Contains(note, "notify") || strings.Contains(note, "Delivery is armed") {
+		t.Errorf("a read without notify carried a notify note: %q", note)
+	}
+}
+
+// TestStatusToFileSaysWhenTheAnswersMessageIsQueued: a file written while a
+// message carrying the same answer is on its way says so, as a read does,
+// and the reply carries the file, not the row.
+func TestStatusToFileSaysWhenTheAnswersMessageIsQueued(t *testing.T) {
+	app := newFakeApp("Laptop")
+	app.export = ExportFile{Path: "/data/answers/tok-1.txt", Size: 12}
+	server := New(app)
+
+	app.status = StatusReport{Requests: []RequestState{{Token: "tok-1", Kind: "spawn", State: RequestFinished, Answer: "done", WakeQueued: true}}}
+	queued := call(t, server, localCaller(), "thread_status", `{"tokens":["tok-1"],"to_file":true}`)
+	if note, _ := queued["note"].(string); !strings.Contains(note, wakeQueuedNote) {
+		t.Errorf("note = %q, want it to say the message is queued", note)
+	}
+	if queued["requests"] != nil || queued["file"] == nil {
+		t.Errorf("reply = %v, want the file and no rows", queued)
+	}
+
+	app.status = StatusReport{Requests: []RequestState{{Token: "tok-1", Kind: "spawn", State: RequestFinished, Answer: "done"}}}
+	plain := call(t, server, localCaller(), "thread_status", `{"tokens":["tok-1"],"to_file":true}`)
+	if note, _ := plain["note"].(string); strings.Contains(note, wakeQueuedNote) {
+		t.Errorf("note = %q, want no queued notice without a queued message", note)
+	}
 }
 
 // TestStatusWithNoArgumentsListsTheCallersRequests, so a lost token is
@@ -331,18 +418,15 @@ func TestStatusClipsALongAnswerAndOffersTheRestOfIt(t *testing.T) {
 func TestStatusOnThreadsDerivesRestingFromTheState(t *testing.T) {
 	app := newFakeApp("Laptop")
 	app.addThread(Thread{ID: localThreadID, Title: "Worker"})
-	app.status = StatusReport{Threads: []ThreadState{{ThreadID: localThreadID, State: StateRunning, Resting: true}}, TimedOut: true}
+	app.status = StatusReport{Threads: []ThreadState{{ThreadID: localThreadID, State: StateRunning, Resting: true}}}
 
-	result := call(t, New(app), localCaller(), "thread_status", `{"thread_ids":["`+localThreadID+`"],"wait_seconds":30}`)
+	result := call(t, New(app), localCaller(), "thread_status", `{"thread_ids":["`+localThreadID+`"]}`)
 	row := rows(t, result["threads"])[0].(map[string]any)
 	if row["resting"] != false {
 		t.Fatalf("a running thread was reported as resting: %v", row)
 	}
-	if app.states[0].WaitSeconds != 30 || app.states[0].ThreadIDs[0] != localThreadID {
-		t.Fatalf("status call = %+v", app.states[0])
-	}
-	if note, _ := result["note"].(string); !strings.Contains(note, "within the wait") {
-		t.Errorf("note = %q", note)
+	if len(app.states) != 1 || !slices.Equal(app.states[0].ThreadIDs, []string{localThreadID}) {
+		t.Fatalf("status call = %+v", app.states)
 	}
 }
 
@@ -718,12 +802,12 @@ func TestBackgroundedAckSaysWhetherAnythingWillWakeTheThread(t *testing.T) {
 	server := New(spawnApp())
 
 	armed := call(t, server, localCaller(), "thread_spawn", `{"prompt":"go","notify":true}`)
-	if note := armed["note"].(string); note != "Still working. The answer will arrive in this thread as a message; you do not need to poll. To wait again instead of ending your turn, call thread_status with token tok-1." {
+	if note := armed["note"].(string); note != "Still working. The answer will arrive in this thread as a message; you do not need to poll." {
 		t.Errorf("notify note = %q", note)
 	}
 
 	unattended := call(t, server, localCaller(), "thread_spawn", `{"prompt":"go"}`)
-	if note := unattended["note"].(string); note != "Still working. With no wait and no notify, this thread hears back only if that thread calls thread_reply; its last message is not delivered when its turn ends. To have the outcome delivered either way, call thread_status with token tok-1 and wait_seconds: a wait that ends first arms the message." {
+	if note := unattended["note"].(string); note != "Still working. With no wait and no notify, this thread hears back only if that thread calls thread_reply; its last message is not delivered when its turn ends. To have the outcome delivered either way, call thread_status with token tok-1 and notify: true." {
 		t.Errorf("unattended note = %q", note)
 	}
 }

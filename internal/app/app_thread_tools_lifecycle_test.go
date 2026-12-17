@@ -68,36 +68,47 @@ func TestDeletingAScratchThreadSettlesItsOwnRequest(t *testing.T) {
 }
 
 // TestAWaitArmsItsWakeUnderTheTokensSettleLock pins the serialization a wait
-// and a settlement owe each other: the wait re-reads the row and arms the
-// wake under the token's settle lock, so a settlement cannot decide there is
-// nobody to deliver to while the wait is deciding the answer will arrive as a
-// message. The wait stays registered while it does, so a settlement that
-// takes the lock first finds it and leaves the delivery to its reply.
+// and a settlement owe each other: a send's wait re-reads the row and arms
+// the wake under the token's settle lock, so a settlement cannot decide
+// there is nobody to deliver to while the wait is deciding the answer will
+// arrive as a message. The wait stays registered while it does, so a
+// settlement that takes the lock first finds it and leaves the delivery to
+// its reply.
 func TestAWaitArmsItsWakeUnderTheTokensSettleLock(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	target := f.busyThread(t, "parked")
-	ack, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{
-		ThreadID: target.ID, Message: "when you get to it", WaitSeconds: 0, Notify: false,
-	})
-	if err != nil {
-		t.Fatalf("Send: %v", err)
+	tokens := make(chan string, 1)
+	unlocks := make(chan func(), 1)
+	f.app.requestAckForTest = func(token string) {
+		tokens <- token
+		unlocks <- f.app.threadRequestSettleLock(token)
 	}
-
-	unlock := f.app.threadRequestSettleLock(ack.Token)
 	done := make(chan error, 1)
 	go func() {
-		_, err := f.adapter().RequestStates(context.Background(), f.callerIdentity(), threadtools.StatusCall{
-			Tokens: []string{ack.Token}, WaitSeconds: 1,
+		_, err := f.adapter().Send(context.Background(), f.callerIdentity(), threadtools.SendCall{
+			ThreadID: target.ID, Message: "when you get to it", WaitSeconds: 1,
 		})
 		done <- err
 	}()
-	waitUntil(t, 10*time.Second, func() bool { return f.waitersOn(ack.Token) == 1 })
+	var token string
+	select {
+	case token = <-tokens:
+	case err := <-done:
+		t.Fatalf("Send returned before its ack: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Send never reached its ack")
+	}
+	unlock := <-unlocks
+	if f.waitersOn(token) != 1 {
+		unlock()
+		t.Fatal("the send does not hold its token while it waits")
+	}
 
 	// The wait runs out after a second and parks on this lock to arm the
 	// request, still registered.
-	waitUntil(t, 10*time.Second, func() bool { return f.app.threadRequests.settleLocks.Refs(ack.Token) == 2 })
-	if f.waitersOn(ack.Token) != 1 {
+	waitUntil(t, 10*time.Second, func() bool { return f.app.threadRequests.settleLocks.Refs(token) == 2 })
+	if f.waitersOn(token) != 1 {
 		unlock()
 		t.Fatal("the wait left the registry before it armed the request")
 	}
@@ -112,41 +123,49 @@ func TestAWaitArmsItsWakeUnderTheTokensSettleLock(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("RequestStates: %v", err)
+			t.Fatalf("Send: %v", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the wait never finished after the settle lock was released")
 	}
-	if row := f.request(t, ack.Token); !row.Notify {
+	if row := f.request(t, token); !row.Notify {
 		t.Fatal("the timed-out wait left the request with no way to deliver its answer")
 	}
-	if f.waitersOn(ack.Token) != 0 {
+	if f.waitersOn(token) != 0 {
 		t.Fatal("the wait is still registered after it returned")
 	}
 }
 
-// TestABlockedWaitArmsEveryTokenItWaitedOn pins the other ends of a positive
-// wait. A target that stopped to ask a person ends the wait without settling
-// anything, and every token that call was waiting on is still open: all of
-// them owe their answer as a message, not only the one that ended the wait.
-func TestABlockedWaitArmsEveryTokenItWaitedOn(t *testing.T) {
+// TestABlockedWaitArmsTheRequest pins the other end of a positive wait. A
+// target that stopped to ask a person ends the send's wait without
+// settling anything, and the request still owes its answer as a message.
+func TestABlockedWaitArmsTheRequest(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	blocked := f.busyThread(t, "waiting-on-a-person")
-	quiet := f.busyThread(t, "still-working")
+	tokens := make(chan string, 1)
+	f.app.requestAckForTest = func(token string) { tokens <- token }
+	type result struct {
+		ack threadtools.RequestAck
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		ack, err := f.adapter().Send(context.Background(), f.callerIdentity(), threadtools.SendCall{
+			ThreadID: blocked.ID, Message: "rerun the deploy", WaitSeconds: 30,
+		})
+		done <- result{ack, err}
+	}()
+	var token string
+	select {
+	case token = <-tokens:
+	case got := <-done:
+		t.Fatalf("Send returned before its ack: %+v %v", got.ack, got.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Send never reached its ack")
+	}
+	waitUntil(t, 10*time.Second, func() bool { return f.app.parkedOn(token) })
 
-	first, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{
-		ThreadID: blocked.ID, Message: "rerun the deploy", WaitSeconds: 0,
-	})
-	if err != nil {
-		t.Fatalf("Send(blocked): %v", err)
-	}
-	second, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{
-		ThreadID: quiet.ID, Message: "and check the logs", WaitSeconds: 0,
-	})
-	if err != nil {
-		t.Fatalf("Send(quiet): %v", err)
-	}
 	approval, err := json.Marshal(provider.ApprovalRequest{RequestID: "approval-1", Kind: "permission"})
 	if err != nil {
 		t.Fatal(err)
@@ -158,19 +177,19 @@ func TestABlockedWaitArmsEveryTokenItWaitedOn(t *testing.T) {
 		t.Fatalf("approval request: %v", err)
 	}
 
-	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{
-		Tokens: []string{first.Token, second.Token}, WaitSeconds: 10,
-	})
-	if err != nil {
-		t.Fatalf("RequestStates: %v", err)
-	}
-	if report.WokeOn != first.Token {
-		t.Fatalf("report = %+v, want the blocked target to end the wait", report)
-	}
-	for _, token := range []string{first.Token, second.Token} {
-		if row := f.request(t, token); !row.Notify {
-			t.Errorf("request %s ended a positive wait unsettled with no way to deliver", token)
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("Send: %v", got.err)
 		}
+		if got.ack.Outcome != threadtools.OutcomeBlocked {
+			t.Fatalf("ack = %+v, want the blocked target to end the wait", got.ack)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the blocked target did not end the send's wait")
+	}
+	if row := f.request(t, token); !row.Notify {
+		t.Error("the request ended a positive wait unsettled with no way to deliver")
 	}
 }
 

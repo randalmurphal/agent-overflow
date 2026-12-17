@@ -89,13 +89,12 @@ func (c *session) reply(ctx context.Context, raw json.RawMessage) (any, error) {
 }
 
 type statusArgs struct {
-	Tokens        []string `json:"tokens"`
-	ThreadIDs     []string `json:"thread_ids"`
-	WaitSeconds   *int     `json:"wait_seconds"`
-	AfterRevision int64    `json:"after_revision"`
-	MaxBytes      int      `json:"max_bytes"`
-	ToFile        bool     `json:"to_file"`
-	Cursor        string   `json:"cursor"`
+	Tokens    []string `json:"tokens"`
+	ThreadIDs []string `json:"thread_ids"`
+	Notify    bool     `json:"notify"`
+	MaxBytes  int      `json:"max_bytes"`
+	ToFile    bool     `json:"to_file"`
+	Cursor    string   `json:"cursor"`
 }
 
 type statusResult struct {
@@ -104,14 +103,12 @@ type statusResult struct {
 	// listing only.
 	Wakes   []WakeState   `json:"wakes,omitempty"`
 	Threads []ThreadState `json:"threads,omitempty"`
-	// Errors names each computer a thread_ids wait could not read.
-	Errors   []errorRow  `json:"errors,omitempty"`
-	WokeOn   string      `json:"woke_on,omitempty"`
-	TimedOut bool        `json:"timed_out,omitempty"`
-	More     bool        `json:"more,omitempty"`
-	Cursor   string      `json:"cursor,omitempty"`
-	File     *ExportFile `json:"file,omitempty"`
-	Note     string      `json:"note,omitempty"`
+	// Errors names each computer a thread_ids read could not reach.
+	Errors []errorRow  `json:"errors,omitempty"`
+	More   bool        `json:"more,omitempty"`
+	Cursor string      `json:"cursor,omitempty"`
+	File   *ExportFile `json:"file,omitempty"`
+	Note   string      `json:"note,omitempty"`
 }
 
 func (c *session) status(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -120,14 +117,10 @@ func (c *session) status(ctx context.Context, raw json.RawMessage) (any, error) 
 		return nil, err
 	}
 	if len(args.Tokens) > 0 && len(args.ThreadIDs) > 0 {
-		return nil, invalidf("Pass tokens or thread_ids, not both: one waits on requests you made, the other on threads' live state.")
+		return nil, invalidf("Pass tokens or thread_ids, not both: one reads requests you made, the other threads' live state.")
 	}
 	if len(args.Tokens) > MaxStatusTokens || len(args.ThreadIDs) > MaxStatusTokens {
 		return nil, invalidf("At most %d tokens or thread ids per call.", MaxStatusTokens)
-	}
-	wait, err := c.waitSeconds(args.WaitSeconds, 0)
-	if err != nil {
-		return nil, err
 	}
 	budget, err := showBudget(args.MaxBytes)
 	if err != nil {
@@ -135,6 +128,9 @@ func (c *session) status(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	if args.ToFile && len(args.Tokens) != 1 {
 		return nil, invalidf("to_file writes one request's whole answer, so it needs exactly one token.")
+	}
+	if args.Notify && (len(args.Tokens) != 1 || args.ToFile || args.Cursor != "") {
+		return nil, invalidf("notify arms delivery for one open request: pass exactly one token, without to_file or cursor.")
 	}
 
 	// The cursor is decoded in the branch that minted it: a listing page
@@ -145,15 +141,15 @@ func (c *session) status(ctx context.Context, raw json.RawMessage) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		return c.statusTokens(ctx, args, wait, budget, page)
+		return c.statusTokens(ctx, args, budget, page)
 	case len(args.ThreadIDs) > 0:
-		return c.statusThreads(ctx, args, wait)
+		return c.statusThreads(ctx, args)
 	default:
 		return c.listRequests(ctx, args.Cursor, budget)
 	}
 }
 
-func (c *session) statusTokens(ctx context.Context, args statusArgs, wait, budget int, page cursor) (any, error) {
+func (c *session) statusTokens(ctx context.Context, args statusArgs, budget int, page cursor) (any, error) {
 	tokens := make([]string, 0, len(args.Tokens))
 	for _, token := range args.Tokens {
 		token = trim(token)
@@ -165,16 +161,20 @@ func (c *session) statusTokens(ctx context.Context, args statusArgs, wait, budge
 	if duplicate, found := dedupe(tokens); found {
 		return nil, invalidf("token %s is listed twice. Each token may appear once per call.", duplicate)
 	}
-	report, err := c.app.RequestStates(ctx, c.caller, StatusCall{Tokens: tokens, WaitSeconds: wait, AfterRevision: args.AfterRevision, ToFile: args.ToFile})
+	report, err := c.app.RequestStates(ctx, c.caller, StatusCall{Tokens: tokens, Notify: args.Notify, ToFile: args.ToFile})
 	if err != nil {
 		return nil, err
 	}
 	if report.File != nil {
-		return statusResult{File: report.File, Note: "The whole answer was written to that path. Read it with your own file tools."}, nil
+		result := statusResult{File: report.File, Note: "The whole answer was written to that path. Read it with your own file tools."}
+		if len(report.Requests) == 1 && report.Requests[0].WakeQueued {
+			result.Note = appendNote(result.Note, wakeQueuedNote)
+		}
+		return result, nil
 	}
 	// Clone before stamping and clipping: the rows belong to the app and
 	// a later read of the same request must still see the whole answer.
-	result := statusResult{Requests: slices.Clone(report.Requests), WokeOn: report.WokeOn, TimedOut: report.TimedOut && wait > 0}
+	result := statusResult{Requests: slices.Clone(report.Requests)}
 	c.stampRequests(result.Requests)
 	clipped := clipAnswers(result.Requests, budget, page, tokens)
 	if clipped != "" {
@@ -193,11 +193,31 @@ func (c *session) statusTokens(ctx context.Context, args statusArgs, wait, budge
 	}
 	for _, request := range result.Requests {
 		if request.WakeQueued {
-			result.Note = appendNote(result.Note, "A message carrying this answer is already queued in this thread and will still arrive.")
+			result.Note = appendNote(result.Note, wakeQueuedNote)
 			break
 		}
 	}
+	if args.Notify {
+		if requestOpen(result.Requests[0].State) {
+			result.Note = appendNote(result.Note, "Delivery is armed: the outcome arrives in this thread as a message when the request settles. You do not need to poll.")
+		} else {
+			result.Note = appendNote(result.Note, "That request had already settled, so its answer is here and notify changed nothing.")
+		}
+	}
 	return result, nil
+}
+
+// wakeQueuedNote tells the agent that a message carrying an answer it
+// reads is already on its way.
+const wakeQueuedNote = "A message carrying this answer is already queued in this thread and will still arrive."
+
+// requestOpen reports whether a request state has not settled yet.
+func requestOpen(state string) bool {
+	switch state {
+	case RequestUnconfirmed, RequestAccepted, RequestRunning, RequestBlocked:
+		return true
+	}
+	return false
 }
 
 // clipAnswers keeps a reply inside its budget. Each answer is clipped to an

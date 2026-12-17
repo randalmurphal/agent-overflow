@@ -42,8 +42,9 @@
     THREAD_TOOLS_SERVER,
     type AoToolNames,
   } from './aoTools';
-  import { aoToolError, isSettledRequestState } from './aoToolResults';
-  import { requestAnswered, watchRequestAnswer } from '../../stores/agentRequestAnswers.svelte';
+  import { aoToolError } from './aoToolResults';
+  import { isSettledRequestState } from '../../utils/requestStates';
+  import { requestAnswered, requestSettled, watchRequestAnswer } from '../../stores/agentRequestAnswers.svelte';
   import {
     readItemProjectionSource,
     requestItemProjectionSource,
@@ -308,6 +309,9 @@
   let aoAnswered = $derived(
     aoAnswerToken !== '' && requestAnswered(pane?.threadId, pane?.items, aoAnswerToken),
   );
+  // Settled as the ledger says, its answer in the timeline or not: the ask
+  // is no longer waiting on anything.
+  let aoSettled = $derived(aoAnswerToken !== '' && requestSettled(pane?.threadId, aoAnswerToken));
   let aoLive = $derived.by(() => {
     if (!aoTool || aoTool.server !== THREAD_TOOLS_SERVER) return '';
     if (!['thread_spawn', 'thread_send', 'thread_ask'].includes(aoTool.tool)) return '';
@@ -315,7 +319,7 @@
     if (!token || outcome === 'settled' || isSettledRequestState(state)) return '';
     if (aoAnswered) return 'answer arrived';
     // An ask runs in a hidden copy; the thread asked is not doing the work.
-    if (aoTool.tool === 'thread_ask') return 'waiting on the answer';
+    if (aoTool.tool === 'thread_ask') return aoSettled ? '' : 'waiting on the answer';
     const target = threadId ? getThreadById(threadId) : undefined;
     if (!target) return '';
     const status = getEffectiveThreadStatus(target);

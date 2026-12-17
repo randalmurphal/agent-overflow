@@ -2,7 +2,6 @@ package app
 
 import (
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -547,7 +546,7 @@ func (a *App) stopThreadAgentActivityTimers() {
 func (a *App) noteThreadAgentWait(threadID string, keys []string) {
 	a.noteThreadRestChange(threadID)
 	for _, key := range keys {
-		if key == "" || strings.HasPrefix(key, threadWatchKey("")) {
+		if key == "" {
 			continue
 		}
 		a.queueThreadAgentEmit(func(e *threadAgentEmits) { e.tokens[key] = struct{}{} })

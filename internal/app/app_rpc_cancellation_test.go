@@ -38,7 +38,6 @@ var callerBoundMethods = map[string]string{
 	"ThreadToolResolve":         "store read",
 	"ThreadOwnerRecovery":       "store reads and in-memory prompt and thread listings",
 	"ThreadOwnerChanges":        "store reads and an owner wait released by connection cleanup",
-	"ThreadToolWatch":           "store reads, live state and an in-memory wait registration",
 	"WorkflowGetRunMap":         "store read",
 	"RemoteCommandArtifact":     "in-memory snapshot and local file read",
 	"RemoteCommandLogArtifact":  "local file read",

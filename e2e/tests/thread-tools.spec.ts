@@ -6,7 +6,8 @@
 // a running session; read tools (search, show, item, options), including a
 // 38k-item thread windowed, paged and exported and a multi-megabyte tool
 // output read in ranges; spawn with
-// its origin chip, footer and wake, without changing user defaults; send, reply, late reply and status;
+// its origin chip, footer and wake, without changing user defaults; send, reply, late reply and status,
+// including notify arming the delivery of a request sent with neither wait nor notify;
 // a reply reaching a sender that asked for no wait and no notify; a spawn
 // git refuses answered by its own result and by no message afterwards;
 // ask on a hidden read-only fork that is deleted once it answers; cancel
@@ -1382,7 +1383,7 @@ test('thread_ask answers from a hidden read-only fork that is deleted once it ha
   expect(rows.some((row) => row.mode === 'scratch')).toBe(false);
 });
 
-test('thread_status lists the caller requests, watches a thread and carries a late reply', async ({
+test('thread_status lists the caller requests, reads a thread, arms delivery with notify and carries a late reply', async ({
   harness,
 }) => {
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
@@ -1449,40 +1450,28 @@ test('thread_status lists the caller requests, watches a thread and carries a la
             {
               call: {
                 tool: 'thread_send',
+                // No wait and no notify: the target's final message would
+                // reach the caller only through a thread_reply.
                 args: {
                   thread_id: target,
                   message: 'Where is the leak?',
                   wait_seconds: 0,
-                  notify: true,
                 },
               },
             },
             { capture: { var: 'TOKEN', from: '${MCP_RESULT}', pattern: RESULT_TOKEN_PATTERN } },
             { call: { tool: 'thread_status', args: {} } },
-            {
-              call: {
-                tool: 'thread_status',
-                args: { thread_ids: [target], wait_seconds: 30 },
-                timeoutMs: 60_000,
-              },
-            },
+            // notify on the open request is what makes its outcome arrive
+            // as a message.
+            { call: { tool: 'thread_status', args: { tokens: ['${TOKEN}'], notify: true } } },
+            { call: { tool: 'thread_status', args: { thread_ids: [target] } } },
           ],
           text: 'Sent it and went on.',
         },
         {
-          // after_revision past every settlement this request can have is
-          // how a caller says "only tell me about something new": the wait
-          // runs out instead of re-reporting what it already read.
-          steps: [
-            {
-              call: {
-                tool: 'thread_status',
-                args: { tokens: ['${TOKEN}'], wait_seconds: 3, after_revision: 999999 },
-                timeoutMs: 30_000,
-              },
-            },
-          ],
-          text: 'Nothing new yet.',
+          // Started by the final message the armed notify delivered.
+          steps: [{ call: { tool: 'thread_status', args: { tokens: ['${TOKEN}'] } } }],
+          text: 'Read the final message.',
         },
         {
           steps: [{ call: { tool: 'thread_status', args: { tokens: ['${TOKEN}'] } } }],
@@ -1500,8 +1489,9 @@ test('thread_status lists the caller requests, watches a thread and carries a la
     notify: boolean;
   }
   const send = await awaitToolAnswer<SendAnswer>(harness, { tool: 'thread_send' });
-  expect(send.value?.notify, send.text).toBe(true);
-  await releaseAfterBackgrounded(send, { harness, gate: 'hold-final', cwd: targetPath });
+  expect(send.isError, send.text).toBe(false);
+  expect(send.value!.outcome, send.text).toBe('backgrounded');
+  expect(send.value!.notify, send.text).toBe(false);
   const token = send.value!.token;
 
   interface StatusAnswer {
@@ -1516,8 +1506,7 @@ test('thread_status lists the caller requests, watches a thread and carries a la
       notify: boolean;
     }>;
     threads?: Array<{ thread_id: string; state: string; resting: boolean }>;
-    woke_on?: string;
-    timed_out?: boolean;
+    note?: string;
   }
   // No arguments: the listing that recovers a lost token.
   const listing = await awaitToolAnswer<StatusAnswer>(harness, { tool: 'thread_status' });
@@ -1526,18 +1515,27 @@ test('thread_status lists the caller requests, watches a thread and carries a la
   expect(listed).toBeDefined();
   expect(listed.kind).toBe('send');
   expect(listed.thread_id).toBe(target);
+  expect(listed.notify).toBe(false);
 
-  // thread_ids watches a thread the caller never had to message.
-  const watched = await awaitToolAnswer<StatusAnswer>(harness, {
-    tool: 'thread_status',
-    timeoutMs: 60_000,
-  });
-  expect(watched.isError, watched.text).toBe(false);
-  expect(watched.value!.threads![0].thread_id).toBe(target);
-  expect(watched.value!.requests).toBeUndefined();
+  // notify arms the open request's delivery. The target holds its turn
+  // until the arm has answered, so the settlement finds it armed.
+  const armed = await awaitToolAnswer<StatusAnswer>(harness, { tool: 'thread_status' });
+  expect(armed.isError, armed.text).toBe(false);
+  expect(armed.value!.requests![0].token).toBe(token);
+  expect(armed.value!.requests![0].state).not.toBe('finished');
+  expect(armed.value!.requests![0].notify).toBe(true);
+  expect(armed.value!.note).toContain('Delivery is armed');
+  await releaseAfterBackgrounded(send, { harness, gate: 'hold-final', cwd: targetPath });
 
-  // The target ended its turn without replying, so the sender is woken
-  // with its final text marked as not a reply.
+  // thread_ids reads a thread the caller never had to message.
+  const read = await awaitToolAnswer<StatusAnswer>(harness, { tool: 'thread_status' });
+  expect(read.isError, read.text).toBe(false);
+  expect(read.value!.threads![0].thread_id).toBe(target);
+  expect(read.value!.requests).toBeUndefined();
+
+  // The target ended its turn without replying, and the armed notify is
+  // what delivers that: the sender is woken with its final text marked as
+  // not a reply.
   const finalWake = await harness.waitForEvent<HarnessMockEvent>(
     'harness:mock',
     (ev) =>
@@ -1548,14 +1546,11 @@ test('thread_status lists the caller requests, watches a thread and carries a la
   );
   expect(finalWake.report.input).toContain('I will look into it.');
 
-  const suppressed = await awaitToolAnswer<StatusAnswer>(harness, {
-    tool: 'thread_status',
-    timeoutMs: 30_000,
-  });
-  expect(suppressed.isError, suppressed.text).toBe(false);
-  expect(suppressed.value!.timed_out).toBe(true);
-  expect(suppressed.value!.woke_on ?? '').toBe('');
-  const seen = suppressed.value!.requests![0];
+  expect(finalWake.report.input).toContain(token);
+
+  const final = await awaitToolAnswer<StatusAnswer>(harness, { tool: 'thread_status', timeoutMs: 30_000 });
+  expect(final.isError, final.text).toBe(false);
+  const seen = final.value!.requests![0];
   expect(seen.state).toBe('finished');
   expect(seen.answer_kind).toBe('final');
 
@@ -2583,7 +2578,6 @@ test('a wait ends as blocked when the target stops to ask the user', async ({ ha
                 input: { file_path: notePath, content: 'hello' },
                 toolUseId: 'tu-write',
                 onAllow: [
-                  { gate: 'hold-write' },
                   {
                     emitLines: [
                       JSON.stringify({
@@ -2633,15 +2627,8 @@ test('a wait ends as blocked when the target stops to ask the user', async ({ ha
           text: 'It is waiting on you.',
         },
         {
-          steps: [
-            {
-              call: {
-                tool: 'thread_status',
-                args: { tokens: ['${TOKEN}'], wait_seconds: 45 },
-                timeoutMs: 90_000,
-              },
-            },
-          ],
+          // Started by the message the blocked wait armed.
+          steps: [{ call: { tool: 'thread_status', args: { tokens: ['${TOKEN}'] } } }],
           text: 'It finished after you answered.',
         },
       ],
@@ -2680,33 +2667,27 @@ test('a wait ends as blocked when the target stops to ask the user', async ({ ha
   expect(blocked.value!.notify).toBe(true);
   await asked;
 
-  // Answering the prompt lets the turn finish, and the caller's own watch
-  // is what picks the settlement up. The watch starts only after the
-  // answer: one that finds the prompt still open ends as blocked, which is
-  // the wait above. The target holds after the allow until the watch is
-  // running, so the settlement lands on the watch.
+  // Answering the prompt lets the turn finish, and the wake the blocked
+  // wait armed delivers the outcome: the target ends without a reply, so
+  // its final message reaches the caller and starts the caller's next turn.
   const pending = await approval;
   await awaitTurnCompleted(harness, caller);
   await harness.rpc('RespondToApproval', target, {
     requestId: pending.request!.requestId,
     decision: 'allow',
   });
-  const held = await awaitGate(harness, 'hold-write', targetPath);
-  await harness.send(caller, 'watch it until it is done');
-  await harness.waitForEvent<HarnessMockEvent>(
+  const wake = await harness.waitForEvent<HarnessMockEvent>(
     'harness:mock',
     (ev) =>
-      ev.report.kind === 'step_started' &&
-      ev.report.detail === 'mcpCall' &&
-      ev.report.turn === 2 &&
-      ev.cwd === callerPath,
+      ev.report.kind === 'user_input' &&
+      ev.cwd === callerPath &&
+      (ev.report.input ?? '').includes(blocked.value!.token),
     60_000,
   );
-  await advanceGate(harness, held.mockId, 'hold-write');
+  expect(wake.report.input).toContain('Wrote the note.');
 
   interface StatusAnswer {
     requests?: Array<{ token: string; state: string; answer_kind?: string; answer?: string }>;
-    woke_on?: string;
   }
   const settled = await awaitToolAnswer<StatusAnswer>(harness, {
     tool: 'thread_status',
@@ -2791,13 +2772,7 @@ test('a backgrounded ask arrives as a message and thread_status returns the same
             },
             { capture: { var: 'ASK', from: '${MCP_RESULT}', pattern: RESULT_TOKEN_PATTERN } },
             { gate: 'caller-reads' },
-            {
-              call: {
-                tool: 'thread_status',
-                args: { tokens: ['${ASK}'], wait_seconds: 30 },
-                timeoutMs: 60_000,
-              },
-            },
+            { call: { tool: 'thread_status', args: { tokens: ['${ASK}'] } } },
           ],
           text: 'Read the answer off the token.',
         },
@@ -2858,8 +2833,6 @@ test('a backgrounded ask arrives as a message and thread_status returns the same
       delivered?: string;
       wake_queued?: boolean;
     }>;
-    woke_on?: string;
-    timed_out?: boolean;
     note?: string;
   }
   const status = await awaitToolAnswer<StatusAnswer>(harness, {
@@ -2872,7 +2845,6 @@ test('a backgrounded ask arrives as a message and thread_status returns the same
   expect(request.state).toBe('replied');
   expect(request.answer_kind).toBe('reply');
   expect(request.answer).toContain('Three attempts, then it gives up.');
-  expect(status.value!.timed_out).toBeFalsy();
   // The wake's own turn runs to its end, so the thread is left idle.
   await expect
     .poll(async () =>

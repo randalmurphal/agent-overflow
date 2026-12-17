@@ -125,9 +125,8 @@ describe('thread tool results', () => {
         { token: 'a', kind: 'send', thread_id: tid, title: 'Docs slice', state: 'finished', answer_kind: 'final', answer: 'Shipped.' },
         { token: 'b', kind: 'spawn', thread_id: 'x2', title: 'Tests', state: 'running' },
       ],
-      woke_on: 'a',
     }), {}, names)!;
-    expect(view.outcome).toBe('2 requests · woke on an answer');
+    expect(view.outcome).toBe('2 requests');
     expect(view.lines.map((l) => [l.title, l.detail, l.text])).toEqual([
       ['Docs slice', 'send · finished · final', 'Shipped.'],
       ['Tests', 'spawn · running', ''],
@@ -143,7 +142,6 @@ describe('thread tool results', () => {
         { thread_id: 'x3', state: 'unresolved', error: 'Desk did not answer in time.', error_code: 'thread_resolution_incomplete' },
       ],
       errors: [{ computer_id: 'c3', computer: 'Desk', error: 'Desk did not answer in time.', error_code: 'thread_computer_unreachable' }],
-      woke_on: tid,
     }), {}, names)!;
     expect(view.lines.map((l) => [l.detail, l.text])).toEqual([
       ['idle · resting', ''],

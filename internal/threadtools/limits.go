@@ -17,11 +17,6 @@ const (
 	// ResolutionTimeout bounds the concurrent fan-out. A computer that
 	// misses it makes the result incomplete, never a confident miss.
 	ResolutionTimeout = 10 * time.Second
-	// WakeRefreshTimeout bounds the read of a thread_status wait's other
-	// computers once one of them reported a wake. They are read at once,
-	// and one that misses it reads as not answering, so the wake is never
-	// held longer than this.
-	WakeRefreshTimeout = 3 * time.Second
 	// SearchTimeout bounds one computer's search.
 	SearchTimeout = 10 * time.Second
 
@@ -80,13 +75,8 @@ const (
 	DefaultListLimit   = 30
 	MaxSearchLimit     = 100
 
-	// MaxStatusTokens bounds one thread_status wait.
+	// MaxStatusTokens bounds one thread_status read.
 	MaxStatusTokens = 8
-	// MaxForwardedWaitSeconds bounds one forwarded wait, so a watch on
-	// another computer's thread sits inside that computer's call timeout.
-	// A longer wait is spent in successive calls rather than one that the
-	// transport would end.
-	MaxForwardedWaitSeconds = 55
 	// MaxUpdateThreads bounds one thread_update call.
 	MaxUpdateThreads = 50
 	// DefaultRequestListLimit is how many rows a request listing returns.

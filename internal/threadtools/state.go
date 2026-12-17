@@ -60,8 +60,7 @@ func State(thread Thread, live LiveState) string {
 
 // Rests reports whether a thread_status row's thread rests: its state is
 // a resting one (Resting) and nothing it started still runs (WaitingOn). A
-// thread_status wait on a thread id ends when it rests. A computer that
-// predates waiting_on reports the state alone.
+// computer that predates waiting_on reports the state alone.
 func Rests(state ThreadState) bool {
 	return Resting(state.State) && state.WaitingOn == ""
 }

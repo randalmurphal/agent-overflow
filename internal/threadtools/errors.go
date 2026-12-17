@@ -98,7 +98,7 @@ func resolutionIncomplete(ref string, silent []Computer) error {
 }
 
 // unansweredLookup is the cause a resolution failure carries when a
-// computer did not answer the lookup, so a thread_status wait can report
+// computer did not answer the lookup, so a thread_status read can report
 // the reference instead of failing whole. owner is the computer a recorded
 // move or the caller named as holding the thread, nil when that is not
 // known.

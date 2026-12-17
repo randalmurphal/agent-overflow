@@ -1,13 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1117,26 +1114,29 @@ func TestThreadRequestWaitEndsWhenTheCallersTurnIsInterrupted(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	target := f.busyThread(t, "unhurried")
-
-	ack, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{
-		ThreadID: target.ID, Message: "whenever you can", WaitSeconds: 0, Notify: true,
-	})
-	if err != nil {
-		t.Fatalf("Send: %v", err)
-	}
+	tokens := make(chan string, 1)
+	f.app.requestAckForTest = func(token string) { tokens <- token }
 
 	type result struct {
-		report threadtools.StatusReport
-		err    error
+		ack threadtools.RequestAck
+		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		report, err := f.adapter().RequestStates(context.Background(), f.callerIdentity(), threadtools.StatusCall{
-			Tokens: []string{ack.Token}, WaitSeconds: 30,
+		ack, err := f.adapter().Send(context.Background(), f.callerIdentity(), threadtools.SendCall{
+			ThreadID: target.ID, Message: "whenever you can", WaitSeconds: 30, Notify: true,
 		})
-		done <- result{report, err}
+		done <- result{ack, err}
 	}()
-	waitUntil(t, 10*time.Second, func() bool { return f.app.requestWaitActive(ack.Token) })
+	var token string
+	select {
+	case token = <-tokens:
+	case got := <-done:
+		t.Fatalf("Send returned before its ack: %+v %v", got.ack, got.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Send never reached its ack")
+	}
+	waitUntil(t, 10*time.Second, func() bool { return f.app.parkedOn(token) })
 
 	if err := f.app.interruptTurnForWorkflow(t.Context(), f.caller.ID, workflowhost.InterruptStoppedAttempt); err != nil {
 		t.Fatalf("interruptTurnForWorkflow: %v", err)
@@ -1144,26 +1144,24 @@ func TestThreadRequestWaitEndsWhenTheCallersTurnIsInterrupted(t *testing.T) {
 	select {
 	case got := <-done:
 		if got.err != nil {
-			t.Fatalf("RequestStates: %v", got.err)
+			t.Fatalf("Send: %v", got.err)
 		}
-		if len(got.report.Requests) != 1 || got.report.Requests[0].State != store.ThreadRequestAccepted {
-			t.Fatalf("report = %+v, want the request still running", got.report)
-		}
-		if got.report.WokeOn != "" || got.report.TimedOut {
-			t.Errorf("report = %+v, want neither a settlement nor a timeout", got.report)
+		if got.ack.State != store.ThreadRequestAccepted || got.ack.Outcome != threadtools.OutcomeBackgrounded {
+			t.Fatalf("ack = %+v, want the request still running and the call backgrounded", got.ack)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the interrupt did not end the parked status call")
+		t.Fatal("the interrupt did not end the parked send")
 	}
-	if receipt := f.receipt(t, ack.Token); receipt.State != store.ThreadReceiptAccepted {
+	if receipt := f.receipt(t, token); receipt.State != store.ThreadReceiptAccepted {
 		t.Fatalf("the interrupt disturbed the request itself: %+v", receipt)
 	}
 }
 
-// TestThreadStatusReattachesAndCountsAsDelivery is the re-attach path: the
-// agent left, the answer landed, and reading it in a status reply is what
-// delivers it. No message is owed afterwards.
-func TestThreadStatusReattachesAndCountsAsDelivery(t *testing.T) {
+// TestThreadStatusReadOfASettledAnswerDeliversNothing: the agent left, the
+// answer landed, and reading it with thread_status shows it without
+// recording a delivery. With notify off no message was owed, and the read
+// queues none.
+func TestThreadStatusReadOfASettledAnswerDeliversNothing(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaude(t, "the index rebuild took nine minutes")
@@ -1176,12 +1174,12 @@ func TestThreadStatusReattachesAndCountsAsDelivery(t *testing.T) {
 	}
 	f.awaitRequestState(t, ack.Token, store.ThreadRequestFinished)
 
-	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{
-		Tokens: []string{ack.Token}, WaitSeconds: 5,
-	})
+	ctx, pending := withThreadToolsPending(t.Context())
+	report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{ack.Token}})
 	if err != nil {
 		t.Fatalf("RequestStates: %v", err)
 	}
+	pending.run(true)
 	if len(report.Requests) != 1 {
 		t.Fatalf("report = %+v", report)
 	}
@@ -1189,26 +1187,19 @@ func TestThreadStatusReattachesAndCountsAsDelivery(t *testing.T) {
 	if state.State != store.ThreadRequestFinished || !strings.Contains(state.Answer, "nine minutes") {
 		t.Fatalf("state = %+v", state)
 	}
-	if report.WokeOn != ack.Token {
-		t.Errorf("woke_on = %q, want the settled token", report.WokeOn)
-	}
-	if state.Delivered != store.ThreadWakeInline {
-		t.Errorf("delivered = %q, want the status reply to count as delivery", state.Delivered)
-	}
-	if state.WakeQueued {
-		t.Error("a message was queued for an answer the agent just read")
+	if state.Delivered != "" || state.WakeQueued {
+		t.Errorf("state = %+v, want no delivery recorded or queued by a read", state)
 	}
 	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
-		t.Fatalf("a wake was queued anyway: %+v", rows)
+		t.Fatalf("a read queued a wake: %+v", rows)
 	}
-	if row := f.request(t, ack.Token); row.DeliveredHow != store.ThreadWakeInline || row.DeliveredAt == 0 {
-		t.Errorf("delivery was not recorded: %q at %d", row.DeliveredHow, row.DeliveredAt)
+	if row := f.request(t, ack.Token); row.DeliveredHow != "" || row.DeliveredAt != 0 || row.Notify {
+		t.Errorf("the read changed the request: delivered %q at %d, notify %v", row.DeliveredHow, row.DeliveredAt, row.Notify)
 	}
 }
 
 // settledAnswerOwingAWake leaves one request finished, with its wake armed
-// and not yet delivered: the state the retry pass hands over as a message,
-// and the one a status reply delivers by carrying the answer.
+// and not yet delivered: the state the retry pass hands over as a message.
 func (f *requestFixture) settledAnswerOwingAWake(t *testing.T) string {
 	t.Helper()
 	f.mockClaude(t, "the index rebuild took nine minutes")
@@ -1237,88 +1228,37 @@ func (f *requestFixture) settledAnswerOwingAWake(t *testing.T) string {
 	return ack.Token
 }
 
-// A status reply that carries the answer holds the token until the reply is
-// written: a wake retry that runs while it is still on its way queues
-// nothing and books no attempt.
-func TestAStatusReplyOnItsWayHoldsOffTheWake(t *testing.T) {
+// A status read that shows an answer owing a wake holds nothing and
+// records nothing: the retry pass that runs while its reply is on the way
+// hands the wake over as it would without the read.
+func TestAStatusReadLeavesTheOwedWakeToTheRetry(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	token := f.settledAnswerOwingAWake(t)
 
 	ctx, pending := withThreadToolsPending(t.Context())
-	report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{
-		Tokens: []string{token}, WaitSeconds: 5,
-	})
+	report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}})
 	if err != nil {
 		t.Fatalf("RequestStates: %v", err)
 	}
-	if state := report.Requests[0]; state.Delivered != store.ThreadWakeInline || !strings.Contains(state.Answer, "nine minutes") {
-		t.Fatalf("state = %+v", state)
+	if state := report.Requests[0]; state.Delivered != "" || state.WakeQueued || !strings.Contains(state.Answer, "nine minutes") {
+		t.Fatalf("state = %+v, want the answer shown with no delivery", state)
 	}
-
-	f.app.retryUndeliveredThreadWakes(time.Now())
-	f.app.threadRequestsWG.Wait()
-	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
-		t.Fatalf("a wake was queued while the reply carrying the answer was on its way: %+v", rows)
-	}
-	if row := f.request(t, token); row.DeliveredAt != 0 || row.WakeAttempts != 0 {
-		t.Fatalf("the retry acted on a held token: delivered %q at %d, attempts %d", row.DeliveredHow, row.DeliveredAt, row.WakeAttempts)
-	}
-
-	pending.run(true)
 	if f.app.requestWaitActive(token) {
-		t.Fatal("the reply was written and the token is still held")
+		t.Fatal("a status read holds the token")
 	}
+
 	f.app.retryUndeliveredThreadWakes(time.Now())
 	f.app.threadRequestsWG.Wait()
-	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
-		t.Fatalf("a wake was queued for an answer the reply delivered: %+v", rows)
-	}
-	if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeInline || row.DeliveredAt == 0 {
-		t.Fatalf("delivery was not recorded: %q at %d", row.DeliveredHow, row.DeliveredAt)
-	}
-}
-
-// A reply that never reached the model delivered nothing, so releasing the
-// token leaves the wake owed, asks the sweep for a pass, and the retry hands
-// it over at once.
-func TestADroppedStatusReplyLeavesTheWakeOwed(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	token := f.settledAnswerOwingAWake(t)
-	// The sweep's nudge channel without the sweep, so the test reads the
-	// nudge itself.
-	nudge := make(chan struct{}, 1)
-	f.app.threadRequests.mu.Lock()
-	f.app.threadRequests.nudge = nudge
-	f.app.threadRequests.mu.Unlock()
-
-	ctx, pending := withThreadToolsPending(t.Context())
-	if _, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{
-		Tokens: []string{token}, WaitSeconds: 5,
-	}); err != nil {
-		t.Fatalf("RequestStates: %v", err)
-	}
-	select {
-	case <-nudge:
-	default:
-	}
-	pending.run(false)
-	if f.app.requestWaitActive(token) {
-		t.Fatal("a dropped reply left the token held")
-	}
-	select {
-	case <-nudge:
-	default:
-		t.Fatal("releasing the token did not ask the sweep for a pass")
-	}
-	if row := f.request(t, token); row.DeliveredAt != 0 {
-		t.Fatalf("a dropped reply was recorded as delivered: %q", row.DeliveredHow)
-	}
-	f.app.retryUndeliveredThreadWakes(time.Now())
-	f.app.threadRequestsWG.Wait()
-	if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeQueued {
+	if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeQueued || row.DeliveredAt == 0 {
 		t.Fatalf("the owed wake was not handed over: %q at %d, attempts %d", row.DeliveredHow, row.DeliveredAt, row.WakeAttempts)
+	}
+	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 1 {
+		t.Fatalf("queue = %+v, want the one wake", rows)
+	}
+	pending.run(true)
+	if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeQueued {
+		t.Fatalf("writing the read's reply changed the delivery to %q", row.DeliveredHow)
 	}
 }
 
@@ -1347,72 +1287,6 @@ func TestAWaitingAckHoldsItsTokenUntilTheReplyIsWritten(t *testing.T) {
 	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
 		t.Fatalf("a wake was queued for an answer the ack delivered: %+v", rows)
 	}
-}
-
-// A wait its thread's deletion ends releases its registration once its
-// reply is written, as one that rested does: a registration left behind
-// would hold off the wakes of everything it named for the life of the
-// process.
-func TestAWaitEndedByItsThreadGoingReleasesIt(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	target := f.busyThread(t, "watched")
-	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: target.ID, TurnID: "watched-open", Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn start: %v", err)
-	}
-	key := threadWatchKey(target.ID)
-
-	sessionToken := uuid.NewString()
-	f.app.sessionManager().put(f.caller.ID, session{Token: sessionToken, Provider: string(provider.Claude)})
-	endpoint := threadMCPEndpoint(t, f.app, f.caller, sessionToken)
-	t.Cleanup(func() { _ = f.app.threadMCPServer().Close() })
-
-	type reply struct {
-		raw json.RawMessage
-		err error
-	}
-	done := make(chan reply, 1)
-	go func() {
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
-			"name": "thread_status", "arguments": map[string]any{"thread_ids": []string{target.ID}, "wait_seconds": 60},
-		}})
-		response, err := (&http.Client{Timeout: 30 * time.Second}).Post(endpoint, "application/json", bytes.NewReader(body))
-		if err != nil {
-			done <- reply{err: err}
-			return
-		}
-		raw, err := io.ReadAll(response.Body)
-		done <- reply{raw: raw, err: errors.Join(err, response.Body.Close())}
-	}()
-	for parked := time.After(10 * time.Second); !f.app.requestWaitActive(key); {
-		select {
-		case got := <-done:
-			t.Fatalf("thread_status returned before it parked: %s %v", got.raw, got.err)
-		case <-parked:
-			t.Fatal("thread_status never parked")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-
-	// The thread the call watches goes away under it, so the next check
-	// ends the call with that thread's row.
-	if err := f.app.store.DeleteThread(target.ID); err != nil {
-		t.Fatalf("DeleteThread: %v", err)
-	}
-	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatalf("thread_status: %v", got.err)
-		}
-		if strings.Contains(string(got.raw), `"isError":true`) || !strings.Contains(string(got.raw), `\"error_code\":\"thread_not_found\"`) {
-			t.Fatalf("the call did not report its thread gone: %s", got.raw)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("thread_status did not return")
-	}
-	waitUntil(t, 5*time.Second, func() bool { return !f.app.requestWaitActive(key) })
 }
 
 // mockClaudeHoldingTheTurn answers and then keeps the turn open, which is the
@@ -1699,14 +1573,9 @@ func TestThreadStatusReturnsBlockedWhenTheTargetNeedsAPerson(t *testing.T) {
 		t.Fatalf("approval request: %v", err)
 	}
 
-	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{
-		Tokens: []string{ack.Token}, WaitSeconds: 10,
-	})
+	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{Tokens: []string{ack.Token}})
 	if err != nil {
 		t.Fatalf("RequestStates: %v", err)
-	}
-	if report.WokeOn != ack.Token || report.TimedOut {
-		t.Fatalf("report = %+v, want the blocked target to end the wait", report)
 	}
 	if len(report.Requests) != 1 || report.Requests[0].State != threadtools.RequestBlocked {
 		t.Fatalf("requests = %+v, want a blocked state", report.Requests)
@@ -2663,8 +2532,8 @@ func TestAWakeQueuedJustBeforeAnArchiveGoesBackToItsRequest(t *testing.T) {
 // A person's Stop drops an answer, a late reply or a reminder queued in the
 // live session with the rest of the queue, and gives it back to its request:
 // owed and disarmed, with no start, so the request does not read delivered
-// and nothing reaches the agent unasked. thread_status returns it, and a
-// re-armed wake delivers it.
+// and nothing reaches the agent unasked. thread_status shows it without
+// delivering it, and a re-armed wake delivers it.
 func TestAWakeAStopDropsGoesBackToItsRequest(t *testing.T) {
 	t.Parallel()
 	for _, tc := range owedWakeSeeds() {
@@ -2723,13 +2592,16 @@ func TestAWakeAStopDropsGoesBackToItsRequest(t *testing.T) {
 				owedAndDisarmed("after a retry pass")
 
 				if read {
-					report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}})
+					ctx, pending := withThreadToolsPending(t.Context())
+					report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}})
 					if err != nil {
 						t.Fatalf("RequestStates: %v", err)
 					}
-					if len(report.Requests) != 1 || report.Requests[0].Answer == "" || report.Requests[0].Delivered != store.ThreadWakeInline {
-						t.Fatalf("thread_status after the Stop = %+v, want the answer, delivered by this read", report.Requests)
+					pending.run(true)
+					if len(report.Requests) != 1 || report.Requests[0].Answer == "" || report.Requests[0].WakeQueued {
+						t.Fatalf("thread_status after the Stop = %+v, want the answer with no message coming", report.Requests)
 					}
+					owedAndDisarmed("after a thread_status read")
 					return
 				}
 				if _, err := f.app.store.SetThreadRequestNotify(token, true); err != nil {
@@ -3068,134 +2940,78 @@ func TestBootSweepSettlesWhatTheRestartInterrupted(t *testing.T) {
 	}
 }
 
-// A status call waits on all of its tokens at once and returns on whichever
-// settles first, not on whichever was listed first.
-func TestThreadStatusEndsOnWhicheverRequestSettlesFirst(t *testing.T) {
+// A status call reads every token it names and reports them in the order
+// it listed them, settled or not.
+func TestThreadStatusReadsEveryTokenInCallOrder(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaudeHoldingTheTurn(t, "thinking")
-	// Three tokens, and the one that settles is neither the first nor the
-	// last listed: a wait that returned on list order rather than on a
-	// settlement would pass on two tokens and fail here.
+	// The settled request is neither the first nor the last listed.
 	first := f.runningRequest(t, "the first one")
 	fast := f.runningRequest(t, "the fast one")
 	last := f.runningRequest(t, "the last one")
-
-	type result struct {
-		report threadtools.StatusReport
-		err    error
-	}
-	done := make(chan result, 1)
-	go func() {
-		report, err := f.adapter().RequestStates(context.Background(), f.callerIdentity(), threadtools.StatusCall{
-			Tokens: []string{first.Token, fast.Token, last.Token}, WaitSeconds: 30,
-		})
-		done <- result{report, err}
-	}()
-	waitUntil(t, 10*time.Second, func() bool { return f.app.requestWaitActive(fast.Token) })
-
 	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, fast.ThreadID), threadtools.ReplyCall{
 		Token: fast.Token, Text: "done first",
 	}); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatalf("RequestStates: %v", got.err)
+	f.awaitRequestState(t, fast.Token, store.ThreadRequestReplied)
+
+	report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{
+		Tokens: []string{first.Token, fast.Token, last.Token},
+	})
+	if err != nil {
+		t.Fatalf("RequestStates: %v", err)
+	}
+	if len(report.Requests) != 3 {
+		t.Fatalf("report lists %d requests, want all three", len(report.Requests))
+	}
+	for index, token := range []string{first.Token, fast.Token, last.Token} {
+		if report.Requests[index].Token != token {
+			t.Fatalf("request %d is %s, want %s: the rows left the call's order", index, report.Requests[index].Token, token)
 		}
-		if got.report.WokeOn != fast.Token {
-			t.Fatalf("woke on %q, want the token that settled", got.report.WokeOn)
+	}
+	for _, index := range []int{0, 2} {
+		open := report.Requests[index]
+		if open.State != store.ThreadRequestRunning && open.State != store.ThreadRequestAccepted {
+			t.Errorf("the unsettled request %d reads as %q", index, open.State)
 		}
-		if len(got.report.Requests) != 3 {
-			t.Fatalf("report lists %d requests, want all three", len(got.report.Requests))
+		if open.Answer != "" {
+			t.Errorf("the unsettled request %d carries an answer: %+v", index, open)
 		}
-		for _, index := range []int{0, 2} {
-			open := got.report.Requests[index]
-			if open.State != store.ThreadRequestRunning && open.State != store.ThreadRequestAccepted {
-				t.Errorf("the unsettled request %d reads as %q", index, open.State)
-			}
-			if open.Answer != "" {
-				t.Errorf("the unsettled request %d carries an answer: %+v", index, open)
-			}
-		}
-		if got.report.Requests[1].Answer != "done first" {
-			t.Errorf("the settled request = %+v", got.report.Requests[1])
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the settlement did not end the parked status call")
+	}
+	if report.Requests[1].Answer != "done first" {
+		t.Errorf("the settled request = %+v", report.Requests[1])
 	}
 }
 
-// Two calls parked on the same token both return: a wake is a broadcast, not
-// a handoff to whoever got there first.
-func TestTwoWaitersOnOneRequestBothReturn(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	f.mockClaudeHoldingTheTurn(t, "thinking")
-	ack := f.runningRequest(t, "who won?")
-
-	done := make(chan threadtools.StatusReport, 2)
-	for range 2 {
-		go func() {
-			report, err := f.adapter().RequestStates(context.Background(), f.callerIdentity(), threadtools.StatusCall{
-				Tokens: []string{ack.Token}, WaitSeconds: 30,
-			})
-			if err != nil {
-				report = threadtools.StatusReport{}
-			}
-			done <- report
-		}()
-	}
-	waitUntil(t, 10*time.Second, func() bool { return f.waitersOn(ack.Token) == 2 })
-
-	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{
-		Token: ack.Token, Text: "the cache did",
-	}); err != nil {
-		t.Fatalf("Reply: %v", err)
-	}
-	for range 2 {
-		select {
-		case report := <-done:
-			if report.WokeOn != ack.Token {
-				t.Fatalf("a waiter returned without the settlement: %+v", report)
-			}
-		case <-time.After(15 * time.Second):
-			t.Fatal("a waiter never returned")
-		}
-	}
-	// The answer was read by a wait, so no message is owed on top of it.
-	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
-		t.Fatalf("a wake was queued for an answer two calls just read: %+v", rows)
-	}
-}
-
-// thread_status watches threads as well as tokens: a thread coming to rest
-// is what an agent waiting on somebody else's work is actually waiting for.
-func TestThreadStatusWatchesAThreadUntilItRests(t *testing.T) {
+// thread_status reads threads as well as tokens: whether a thread is at
+// rest is what an agent checking on somebody else's work wants to know.
+func TestThreadStatusReadsWhetherAThreadRests(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	target := f.busyThread(t, "watched")
-	// Whether a thread is running is live state, so the watch is driven
-	// through the router that owns it.
+	// Whether a thread is running is live state, so it is driven through
+	// the router that owns it.
 	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: target.ID, TurnID: "watched-open", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
-
-	type result struct {
-		report threadtools.StatusReport
-		err    error
+	read := func() threadtools.ThreadState {
+		t.Helper()
+		report, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{ThreadIDs: []string{target.ID}})
+		if err != nil {
+			t.Fatalf("RequestStates: %v", err)
+		}
+		if len(report.Threads) != 1 || report.Threads[0].ThreadID != target.ID {
+			t.Fatalf("report = %+v, want the thread", report)
+		}
+		return report.Threads[0]
 	}
-	done := make(chan result, 1)
-	go func() {
-		report, err := f.adapter().RequestStates(context.Background(), f.callerIdentity(), threadtools.StatusCall{
-			ThreadIDs: []string{target.ID}, WaitSeconds: 30,
-		})
-		done <- result{report, err}
-	}()
-	waitUntil(t, 10*time.Second, func() bool { return f.app.requestWaitActive(threadWatchKey(target.ID)) })
+	if state := read(); state.Resting {
+		t.Fatalf("a thread in a turn reads as resting: %+v", state)
+	}
 
 	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, ThreadID: target.ID, TurnID: "watched-open",
@@ -3203,19 +3019,8 @@ func TestThreadStatusWatchesAThreadUntilItRests(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("turn complete: %v", err)
 	}
-	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatalf("RequestStates: %v", got.err)
-		}
-		if len(got.report.Threads) != 1 || got.report.Threads[0].ThreadID != target.ID {
-			t.Fatalf("report = %+v, want the watched thread", got.report)
-		}
-		if !got.report.Threads[0].Resting {
-			t.Errorf("the watched thread still reads as busy: %+v", got.report.Threads[0])
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the thread coming to rest did not end the watch")
+	if state := read(); !state.Resting {
+		t.Errorf("the thread still reads as busy after its turn ended: %+v", state)
 	}
 }
 
@@ -3326,17 +3131,18 @@ func TestThreadRequestsListAndExport(t *testing.T) {
 	}
 }
 
-// thread_status with to_file writes the file only for an answer the call
-// waited for: a request still open, or one with nothing newer than
-// after_revision, gets the status report it would get without to_file.
-func TestThreadStatusToFileWritesOnlyTheAnswerItWaitedFor(t *testing.T) {
+// thread_status with to_file writes the file only once the request has
+// settled: a request still open, or a reminder that has not fired, gets the
+// status report it would get without to_file. Writing the file delivers
+// nothing: the wake the request owes still arrives.
+func TestThreadStatusToFileWritesOnlyASettledAnswer(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaudeHoldingTheTurn(t, "thinking")
 	ack := f.runningRequest(t, "who won?")
-	status := func(token, args string) map[string]any {
+	status := func(token string) map[string]any {
 		answer, err := f.app.threadToolsServer().Call(context.Background(), f.callerIdentity(), "thread_status",
-			json.RawMessage(`{"tokens":["`+token+`"],"to_file":true`+args+`}`))
+			json.RawMessage(`{"tokens":["`+token+`"],"to_file":true}`))
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
@@ -3350,49 +3156,41 @@ func TestThreadStatusToFileWritesOnlyTheAnswerItWaitedFor(t *testing.T) {
 		}
 		return reply
 	}
-	wantReport := func(t *testing.T, reply map[string]any, state string, timedOut bool) {
+	wantReport := func(t *testing.T, reply map[string]any, state string) {
 		t.Helper()
 		requests, _ := reply["requests"].([]any)
-		if len(requests) != 1 || reply["file"] != nil || (reply["timed_out"] == true) != timedOut {
-			t.Fatalf("reply = %v, want the status report (timed_out %v) and no file", reply, timedOut)
+		if len(requests) != 1 || reply["file"] != nil {
+			t.Fatalf("reply = %v, want the status report and no file", reply)
 		}
 		if got := requests[0].(map[string]any)["state"]; got != state {
 			t.Fatalf("state = %v, want %s", got, state)
 		}
 	}
 
-	wantReport(t, status(ack.Token, ``), threadtools.RequestRunning, false)
-	wantReport(t, status(ack.Token, `,"wait_seconds":1`), threadtools.RequestRunning, true)
+	wantReport(t, status(ack.Token), threadtools.RequestRunning)
 
 	// A reminder holds its note from the moment it is armed; it has not
-	// fired, so a wait on it ends with no answer.
+	// fired, so it has no answer to write.
 	reminder, err := f.adapter().Remind(t.Context(), f.callerIdentity(), threadtools.RemindCall{
 		DueAtUnixMs: time.Now().Add(time.Hour).UnixMilli(), Note: "check the deploy",
 	})
 	if err != nil {
 		t.Fatalf("Remind: %v", err)
 	}
-	wantReport(t, status(reminder.Token, `,"wait_seconds":1`), threadtools.RequestAccepted, true)
+	wantReport(t, status(reminder.Token), threadtools.RequestAccepted)
 	if _, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{
 		Tokens: []string{ack.Token, reminder.Token}, ToFile: true,
 	}); !isThreadToolCode(err, threadtools.CodeInvalidRequest) {
 		t.Fatalf("to_file on two tokens = %v, want a refusal", err)
 	}
 
-	done := make(chan map[string]any, 1)
-	go func() { done <- status(ack.Token, `,"wait_seconds":30`) }()
-	waitUntil(t, 10*time.Second, func() bool { return f.waitersOn(ack.Token) == 1 })
 	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{
 		Token: ack.Token, Text: "the cache did",
 	}); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	var reply map[string]any
-	select {
-	case reply = <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the parked to_file call never returned")
-	}
+	f.awaitRequestState(t, ack.Token, store.ThreadRequestReplied)
+	reply := status(ack.Token)
 	file, _ := reply["file"].(map[string]any)
 	path, _ := file["path"].(string)
 	if path == "" || reply["requests"] != nil {
@@ -3401,20 +3199,12 @@ func TestThreadStatusToFileWritesOnlyTheAnswerItWaitedFor(t *testing.T) {
 	if body, err := os.ReadFile(path); err != nil || !strings.Contains(string(body), "the cache did") {
 		t.Fatalf("file = %q, %v; want the reply", body, err)
 	}
-	// The file is the delivery: the export records it, and no message is
-	// owed on top of it.
-	row := f.request(t, ack.Token)
-	if row.DeliveredHow != store.ThreadWakeInline || row.DeliveredAt == 0 {
-		t.Fatalf("delivery = %q at %d, want the file to have delivered the answer", row.DeliveredHow, row.DeliveredAt)
+	// The file is not a delivery: the request's armed wake still carries
+	// the answer.
+	waitUntil(t, 10*time.Second, func() bool { return f.request(t, ack.Token).DeliveredHow == store.ThreadWakeQueued })
+	if row := f.request(t, ack.Token); row.DeliveredHow == store.ThreadWakeInline {
+		t.Fatalf("delivery = %q, want the wake, not the file", row.DeliveredHow)
 	}
-	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
-		t.Fatalf("a wake was queued for an answer the file delivered: %+v", rows)
-	}
-
-	// Nothing newer than the revision the caller has seen: the wait runs
-	// out and says so, and the answer already read is not written again.
-	reply = status(ack.Token, fmt.Sprintf(`,"wait_seconds":1,"after_revision":%d`, row.Revision))
-	wantReport(t, reply, threadtools.RequestReplied, true)
 }
 
 // waitersOn counts the calls parked on one key, which is how a test knows
@@ -3606,7 +3396,7 @@ func TestThreadStatusSaysTheQueuedMessageIsStillComing(t *testing.T) {
 	readStatus := func(t *testing.T, f *requestFixture, token string) statusReply {
 		t.Helper()
 		answer, err := f.app.threadToolsServer().Call(t.Context(), f.callerIdentity(), "thread_status",
-			json.RawMessage(`{"tokens":["`+token+`"],"wait_seconds":5}`))
+			json.RawMessage(`{"tokens":["`+token+`"]}`))
 		if err != nil {
 			t.Fatalf("thread_status: %v", err)
 		}
@@ -3824,25 +3614,16 @@ func TestARetryThatBacksOffForACallBooksNoAttempt(t *testing.T) {
 	waitfor.Until(t, "the retry pass to wait for the settle lock", func() bool {
 		return f.app.threadRequests.settleLocks.Refs(token) == 2
 	})
-	// The call registers its wait before it reads the answer, which it
-	// does under the same lock, so it registers now and waits behind it.
+	// A call holds the token, as a spawn, send or ask holds its own until
+	// its reply is written, while the pass waits for the lock.
 	ctx, pending := withThreadToolsPending(t.Context())
-	rendered := make(chan error, 1)
-	go func() {
-		_, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{
-			Tokens: []string{token}, WaitSeconds: 5,
-		})
-		rendered <- err
-	}()
-	waitfor.Until(t, "the status call to register its wait", func() bool { return f.app.requestWaitActive(token) })
+	_, _, end := f.app.beginRequestWait(ctx, f.caller.ID, []string{token})
+	f.adapter().releaseAfterResponse(ctx, end)
 	unlock()
 	select {
 	case <-passed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the retry pass did not finish once the lock was released")
-	}
-	if err := <-rendered; err != nil {
-		t.Fatalf("RequestStates: %v", err)
 	}
 	f.app.threadRequestsWG.Wait()
 	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
@@ -3877,7 +3658,10 @@ func TestARetryThatBacksOffForACallBooksNoAttempt(t *testing.T) {
 	}
 }
 
-func TestAWakeDecidedBeforeAReplyBacksOffWhileTheReplyHoldsTheAnswer(t *testing.T) {
+// A status read, a listing or a to_file export of an answer that owes a
+// wake shows the answer and takes nothing from the wake: it holds no token,
+// records no delivery, and the wake decided afterwards queues its message.
+func TestAStatusReadLeavesTheOwedWakeToItsMessage(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"thread_status", "thread_status list", "thread_status to_file"} {
 		t.Run(tool, func(t *testing.T) {
@@ -3886,26 +3670,22 @@ func TestAWakeDecidedBeforeAReplyBacksOffWhileTheReplyHoldsTheAnswer(t *testing.
 			token := f.settledAnswerOwingAWake(t)
 
 			pending, state := f.renderOwedAnswer(t, tool, token)
-			if tool != "thread_status to_file" && state.Delivered != store.ThreadWakeInline {
-				t.Fatalf("state = %+v, want the reply to deliver the answer", state)
-			}
-			f.app.deliverThreadWake(token, false)
-			if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
-				t.Fatalf("a wake was queued while the reply carrying the answer was on its way: %+v", rows)
-			}
-			if row := f.request(t, token); row.DeliveredAt != 0 {
-				t.Fatalf("the wake delivered under a held token: %q", row.DeliveredHow)
-			}
-			if f.app.threadWakeInFlight(token, false) {
-				t.Fatal("a wake that backed off is marked in flight")
-			}
-
-			pending.run(true)
-			if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeInline || row.DeliveredAt == 0 {
-				t.Fatalf("delivery = %q at %d, want the reply", row.DeliveredHow, row.DeliveredAt)
+			if tool != "thread_status to_file" && (state.Delivered != "" || state.WakeQueued || !strings.Contains(state.Answer, "nine minutes")) {
+				t.Fatalf("state = %+v, want the answer shown with no delivery", state)
 			}
 			if f.app.requestWaitActive(token) {
-				t.Fatal("the token is still held after the reply was written")
+				t.Fatal("a read holds the token")
+			}
+			if row := f.request(t, token); row.DeliveredAt != 0 {
+				t.Fatalf("the read recorded a delivery: %q", row.DeliveredHow)
+			}
+			f.app.deliverThreadWake(token, false)
+			if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 1 {
+				t.Fatalf("queue = %+v, want the owed wake", rows)
+			}
+			pending.run(true)
+			if row := f.request(t, token); row.DeliveredHow != store.ThreadWakeQueued || row.DeliveredAt == 0 {
+				t.Fatalf("delivery = %q at %d, want the wake", row.DeliveredHow, row.DeliveredAt)
 			}
 		})
 	}
@@ -3974,10 +3754,9 @@ func testAReplyDuringAWakesQueueWrite(t *testing.T, tool string, wake func(f *re
 			t.Fatalf("a reply rendered while the wake was writing its message: %+v", state)
 		}
 	}
-	// A status call, to_file included, holds what it waited on until its
-	// reply is written; a listing holds only what it claims.
-	if tool == "thread_status list" && f.app.requestWaitActive(token) {
-		t.Fatal("a reply that did not deliver the answer holds its token")
+	// A read holds nothing: it delivers nothing.
+	if f.app.requestWaitActive(token) {
+		t.Fatal("a read holds the token")
 	}
 
 	release()

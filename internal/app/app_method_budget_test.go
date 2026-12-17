@@ -19,7 +19,6 @@ import (
 	"agent-overflow/internal/providerupdate"
 	"agent-overflow/internal/shellenv"
 	"agent-overflow/internal/sshsetup"
-	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflowapp"
 )
@@ -108,10 +107,9 @@ var methodServerBounds = map[string]time.Duration{
 	// A Claude interrupt's acknowledgement, which a burst of kill frames
 	// delays, then the turn's settling.
 	"InterruptTurn": claude.DefaultControlRequestCeiling + transport.DefaultMethodBudget/2,
-	// A forwarded wait, then the page it renders.
-	"ThreadToolQuery":    time.Duration(threadtools.MaxForwardedWaitSeconds)*time.Second + 5*time.Second,
+	// One read tool's page; no read waits.
+	"ThreadToolQuery":    transport.DefaultMethodBudget,
 	"ThreadOwnerChanges": ownerWaitBound,
-	"ThreadToolWatch":    time.Duration(threadtools.MaxForwardedWaitSeconds)*time.Second + 5*time.Second,
 	// A spawn may fork (the Codex cut), resolve its worktree's name against
 	// origin and add the worktree.
 	"ThreadToolCall": defaultCodexForkTimeout + hooked + 2*transport.DefaultMethodBudget,

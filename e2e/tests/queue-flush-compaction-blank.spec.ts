@@ -391,34 +391,22 @@ type MidLoopSource = 'composer' | 'agent';
 function midLoopScenario(name: string, source: MidLoopSource, targetId: string): unknown {
   const steps: ScenarioStep[] = [{ emit: { lines: activityBlocks(MID_LOOP_BLOCKS), delayBetweenMs: MID_LOOP_PACE_MS } }];
   if (source === 'agent') {
-    // The reply arrives while thread_status waits for it.
-    steps.push(
-      {
-        mcpCall: {
-          server: THREAD_TOOLS_SERVER,
-          tool: 'thread_send',
-          args: { thread_id: targetId, message: 'Where does the stall come from?', wait_seconds: 0, notify: true },
-          toolUseId: 'tu-thread-send',
-        },
+    steps.push({
+      mcpCall: {
+        server: THREAD_TOOLS_SERVER,
+        tool: 'thread_send',
+        args: { thread_id: targetId, message: 'Where does the stall come from?', wait_seconds: 0, notify: true },
+        toolUseId: 'tu-thread-send',
       },
-      {
-        mcpCall: {
-          server: THREAD_TOOLS_SERVER,
-          tool: 'thread_status',
-          args: { thread_ids: [targetId], wait_seconds: 90 },
-          toolUseId: 'tu-thread-status',
-          timeoutMs: 120_000,
-        },
-      },
-    );
-  } else {
-    steps.push(
-      emit([toolUseLine('msg-block', 'tu-block', 'Bash', { command: 'sleep 900' })]),
-      { waitSignal: { name: 'queued' } },
-      emit([toolResultLine('tu-block', 'slept')]),
-    );
+    });
   }
+  // The message, typed or the reply's wake, is queued while this tool
+  // blocks.
   steps.push(
+    emit([toolUseLine('msg-block', 'tu-block', 'Bash', { command: 'sleep 900' })]),
+    { waitSignal: { name: 'queued' } },
+    emit([toolResultLine('tu-block', 'slept')]),
+
     { waitSignal: { name: 'reserved' } },
     emit([
       ...thinkingLines('msg-check', 'Checking the watchdog.'),
@@ -513,26 +501,23 @@ test.describe('mid-loop consumption', () => {
         item.kind === 'user_text' && (source === 'agent'
           ? (item.meta ?? '').includes('thread-wake:')
           : (item.summary ?? '').includes(MID_LOOP_QUEUED)));
-      let callerMock: string;
+      const callerMock = (await harness.waitForEvent<{ mockId: string; cwd: string; report: { kind: string; detail?: string } }>(
+        'harness:mock',
+        (ev) => ev.cwd === callerPath && ev.report.kind === 'waiting_signal' && ev.report.detail === 'queued',
+        240_000,
+      )).mockId;
       if (source === 'agent') {
         // The reply waits for the send to return, so it reaches the caller
         // as a message rather than inside the send's answer.
-        const send = await awaitToolAnswer<{ outcome: string }>(harness, { tool: 'thread_send', cwd: callerPath, timeoutMs: 240_000 });
+        const send = await awaitToolAnswer<{ outcome: string }>(harness, { tool: 'thread_send', cwd: callerPath });
         await releaseAfterBackgrounded(send, { harness, gate: 'hold-reply', cwd: targetPath });
-        await expect.poll(async () => (await consumedRows()).length, { timeout: 60_000 }).toBe(1);
-        callerMock = (await awaitGate(harness, 'reserved', callerPath)).mockId;
       } else {
-        callerMock = (await harness.waitForEvent<{ mockId: string; cwd: string; report: { kind: string; detail?: string } }>(
-          'harness:mock',
-          (ev) => ev.cwd === callerPath && ev.report.kind === 'waiting_signal' && ev.report.detail === 'queued',
-          240_000,
-        )).mockId;
         await input.fill(MID_LOOP_QUEUED);
         await input.press('Enter');
-        await expect.poll(async () => (await consumedRows()).length, { timeout: 60_000 }).toBe(1);
-        await advance(harness, callerMock, 'queued');
-        await awaitGate(harness, 'reserved', callerPath);
       }
+      await expect.poll(async () => (await consumedRows()).length, { timeout: 60_000 }).toBe(1);
+      await advance(harness, callerMock, 'queued');
+      await awaitGate(harness, 'reserved', callerPath);
       await advance(harness, callerMock, 'reserved');
 
       // The drain consumed the message into the running turn, not a turn of

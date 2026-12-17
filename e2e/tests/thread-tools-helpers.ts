@@ -532,23 +532,6 @@ export async function releaseAfterBackgrounded(
   await advanceGate(responder.harness, parked.mockId, responder.gate);
 }
 
-/**
- * Whether a tool call holds `probe` in the wait registry now
- * (HarnessRequestWaits).
- *
- * The call that makes a request holds its token until its response is
- * written, so the token of the request under test reads held twice: by its
- * send, then by the status call. A probe is a request sent in an earlier
- * turn to a thread that holds and never answers. Once that turn has ended
- * nothing holds it, and named among a thread_status call's tokens it is held
- * exactly while that status call is parked: the one event a test can order a
- * settlement after, so the parked call, not a wake, collects the answer.
- */
-export async function parkedOn(harness: HarnessApp, probe: string): Promise<boolean> {
-  const held = await harness.rpc<Record<string, boolean>>('HarnessRequestWaits', [probe]);
-  return held[probe] === true;
-}
-
 /** Thread row shape the specs read back through HarnessListThreadRows. */
 export interface ThreadRow {
   id: string;

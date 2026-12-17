@@ -2,7 +2,7 @@ import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { resetRegistry } from '../../test/resetRegistry';
-import { requestAnswered, watchRequestAnswer } from './agentRequestAnswers.svelte';
+import { requestAnswered, requestSettled, watchRequestAnswer } from './agentRequestAnswers.svelte';
 import { applyThreadAgentRowsChanged } from './eventsThreadAgentRows';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -45,6 +45,30 @@ function mountRows(threadId: string, tokens: readonly string[]) {
 }
 
 describe('agent request answers', () => {
+  it('tells a request that settled without its answer apart from one its wake answered', async () => {
+    let ledger = { state: 'running', wakeItemId: '', answered: false };
+    const read = vi.fn(async (_thread: string, asked: string[]) => asked.map((token) => ({ token, ...ledger })));
+    setBindingMock('GetThreadRequestStates', read);
+    const release = watchRequestAnswer('lead', 'tok-ask');
+    expect(requestSettled('lead', 'tok-ask')).toBe(false);
+    await settle();
+    expect([requestSettled('lead', 'tok-ask'), requestAnswered('lead', undefined, 'tok-ask')]).toEqual([false, false]);
+
+    // Settled with no answer delivered: settled, not answered.
+    ledger = { state: 'finished', wakeItemId: '', answered: false };
+    applyThreadAgentRowsChanged({ threadId: 'lead', id: 'tok-ask' }, 'home');
+    await settle();
+    expect([requestSettled('lead', 'tok-ask'), requestAnswered('lead', undefined, 'tok-ask')]).toEqual([true, false]);
+
+    // Its wake confirmed: answered, and still settled.
+    ledger = { state: 'finished', wakeItemId: 'w-ask', answered: true };
+    applyThreadAgentRowsChanged({ threadId: 'lead', id: 'tok-ask' }, 'home');
+    await settle();
+    expect([requestSettled('lead', 'tok-ask'), requestAnswered('lead', undefined, 'tok-ask')]).toEqual([true, true]);
+    expect(read).toHaveBeenCalledTimes(3);
+    release();
+  });
+
   it('reruns only the changed row on a frame for one token, and no row\'s watch', async () => {
     const tokens = Array.from({ length: 300 }, (_, i) => `tok-${i}`);
     const answers = new Map(tokens.map((token) => [token, '']));

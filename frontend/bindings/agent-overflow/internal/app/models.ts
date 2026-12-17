@@ -9370,8 +9370,9 @@ export class ThreadRequestState {
 
     /**
      * Answered is set once the answer reached the caller: in its confirmed
-     * wake row, or in the reply of a call that collected it (a thread_status
-     * or a listing), which is the delivery and leaves no wake row.
+     * wake row, or in the reply of the spawn, send or ask that collected it,
+     * which is the delivery and leaves no wake row. A thread_status read is
+     * not a delivery.
      */
     "answered": boolean;
 

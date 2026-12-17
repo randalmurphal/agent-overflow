@@ -785,18 +785,23 @@ func TestAnAssistantPauseEndsTheCallsItsTurnParked(t *testing.T) {
 	assistant := steerIntoRunningCodexTurn(t, f.app)
 	seedRunningRequest(t, f, store.ThreadRequestSend, assistant.ID, f.app.triageRouter().OpenTurnIndex(assistant.ID), time.Now().UnixMilli())
 	other := f.plainThread(t)
-	sent, err := f.adapter().Send(t.Context(), f.targetIdentity(t, assistant.ID), threadtools.SendCall{ThreadID: other.ID, Message: "when you can"})
-	if err != nil {
-		t.Fatalf("Send: %v", err)
-	}
+	caller := f.targetIdentity(t, assistant.ID)
+	tokens := make(chan string, 1)
+	f.app.requestAckForTest = func(token string) { tokens <- token }
 	done := make(chan error, 1)
 	go func() {
-		_, err := f.adapter().RequestStates(context.Background(), f.targetIdentity(t, assistant.ID), threadtools.StatusCall{
-			Tokens: []string{sent.Token}, WaitSeconds: 600,
-		})
+		_, err := f.adapter().Send(context.Background(), caller, threadtools.SendCall{ThreadID: other.ID, Message: "when you can", WaitSeconds: 600})
 		done <- err
 	}()
-	waitUntil(t, 10*time.Second, func() bool { return f.app.parkedOn(sent.Token) })
+	var token string
+	select {
+	case token = <-tokens:
+	case err := <-done:
+		t.Fatalf("Send returned before it parked: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Send never reached its wait")
+	}
+	waitUntil(t, 10*time.Second, func() bool { return f.app.parkedOn(token) })
 
 	if failures := f.app.pauseAssistantThread(assistant.ID); len(failures) != 0 {
 		t.Fatalf("pauseAssistantThread: %v", failures)
@@ -805,12 +810,12 @@ func TestAnAssistantPauseEndsTheCallsItsTurnParked(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("RequestStates: %v", err)
+			t.Fatalf("Send: %v", err)
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the call the turn parked outlived the pause")
 	}
-	if f.app.parkedOn(sent.Token) {
+	if f.app.parkedOn(token) {
 		t.Error("the token still reads as held after the pause")
 	}
 }

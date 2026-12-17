@@ -6,12 +6,14 @@ import { onThreadAgentRowsChanged, type ThreadAgentRowChange } from './eventsThr
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { threadBackend } from '../transport/entityIndex';
 import { answeredRequestTokens } from '../utils/answeredRequestTokens';
+import { isSettledRequestState } from '../utils/requestStates';
 import { createStore } from '../utils/store.svelte';
 
 // Whether the answer to each request a thread made has reached that thread,
 // as the request ledger says (GetThreadRequestStates: the confirmed wake row,
-// loaded in a pane or not, or the reply of a call that collected the answer
-// and so left no wake row). A mounted tool row watches
+// loaded in a pane or not, or the reply of a spawn, send or ask that collected
+// the answer and so left no wake row), and whether the request has settled
+// without that. A mounted tool row watches
 // its own token; the asks of one task are read in one call per thread, in
 // reads of at most MAX_TOKENS, and a change frame naming a token, or the
 // thread, a lost frame or its computer reconnecting, reads them again. A
@@ -31,8 +33,12 @@ const MAX_THREADS = 64;
 // unwatched tokens a thread keeps.
 const MAX_TOKENS = 256;
 
-/** What the ledger said: answered or not, or null for a token it does not know. */
-type Ledger = boolean | null;
+/**
+ * What the ledger said: the answer reached the thread, the request settled
+ * with its answer not in the thread (a wake still on its way, or none owed
+ * without notify), it is still open, or null for a token it does not know.
+ */
+type Ledger = 'answered' | 'settled' | 'open' | null;
 
 // The frame and status listeners hang on the store's lifetime from the first
 // ask; a read from before a reset sees its lifetime's signal aborted and
@@ -60,10 +66,27 @@ const listening = store.value(() => false);
  * which this asks for.
  */
 export function requestAnswered(threadId: string | null | undefined, items: readonly Item[] | undefined, token: string): boolean {
-  if (!threadId || !token) return false;
+  const known = ledger(threadId, token);
+  if (known === undefined || known === null) return answeredRequestTokens(items).has(token);
+  return known === 'answered';
+}
+
+/**
+ * Whether the ledger says a request threadId made has settled, its answer
+ * delivered or not. Reading it records nothing. False until the ledger has
+ * been read, which this asks for, and for a token it does not know.
+ */
+export function requestSettled(threadId: string | null | undefined, token: string): boolean {
+  const known = ledger(threadId, token);
+  return known === 'answered' || known === 'settled';
+}
+
+/** The ledger's word on a token, asking for it the first time; undefined until read. */
+function ledger(threadId: string | null | undefined, token: string): Ledger | undefined {
+  if (!threadId || !token) return undefined;
   const known = answered.get(threadId)?.get(token);
   if (known === undefined) ask(threadId, [token]);
-  return known ?? answeredRequestTokens(items).has(token);
+  return known;
 }
 
 /**
@@ -152,7 +175,7 @@ async function read(threadId: string, tokens: string[]): Promise<void> {
   if (due.has(threadId)) flush();
 }
 
-function apply(threadId: string, tokens: readonly string[], states: readonly { token: string; answered: boolean }[]): void {
+function apply(threadId: string, tokens: readonly string[], states: readonly { token: string; state: string; answered: boolean }[]): void {
   const order = recency.get(threadId);
   // The thread left the cache while it was read.
   if (!order) return;
@@ -161,7 +184,10 @@ function apply(threadId: string, tokens: readonly string[], states: readonly { t
     thread = new SvelteMap();
     answered.set(threadId, thread);
   }
-  const byToken = new Map(states.map((state) => [state.token, state.answered]));
+  const byToken = new Map<string, Ledger>(states.map((state) => [
+    state.token,
+    state.answered ? 'answered' : isSettledRequestState(state.state) ? 'settled' : 'open',
+  ]));
   for (const token of tokens) {
     // A token trimmed while it was read stays out.
     if (!order.has(token)) continue;

@@ -78,7 +78,7 @@ func (s *Server) Tools(shape Shape) []map[string]any {
 		sendSchema(shape),
 		askSchema(shape),
 		replySchema(),
-		statusSchema(shape),
+		statusSchema(),
 		cancelSchema(shape),
 		updateSchema(shape),
 		groupSchema(shape),

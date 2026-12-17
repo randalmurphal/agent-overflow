@@ -142,8 +142,7 @@ func replySchema() map[string]any {
 	return tool("thread_reply", description, properties, "token", "text")
 }
 
-func statusSchema(shape Shape) map[string]any {
-	maxWait := shape.maxWaitSeconds()
+func statusSchema() map[string]any {
 	properties := map[string]any{
 		"tokens": map[string]any{
 			"type":     "array",
@@ -157,16 +156,9 @@ func statusSchema(shape Shape) map[string]any {
 			"minItems": 1,
 			"maxItems": MaxStatusTokens,
 		},
-		"wait_seconds": map[string]any{
-			"type":    "integer",
-			"minimum": 0,
-			"maximum": maxWait,
-			"default": 0,
-		},
-		"after_revision": map[string]any{
-			"type":        "integer",
-			"minimum":     0,
-			"description": "Skip settlements <= revision.",
+		"notify": map[string]any{
+			"type":    "boolean",
+			"default": false,
 		},
 		"max_bytes": map[string]any{
 			"type":    "integer",
@@ -174,10 +166,10 @@ func statusSchema(shape Shape) map[string]any {
 			"maximum": MaxShowBytes,
 			"default": DefaultShowBytes,
 		},
-		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file once settled (after any wait)."},
+		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file once settled."},
 		"cursor":  map[string]any{"type": "string"},
 	}
-	description := "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests, loops and watches."
+	description := "Read your requests by tokens or live threads by thread_ids (up to 8). Omit both to list requests, loops and watches. With one open request, notify true enables outcome delivery."
 	return tool("thread_status", description, properties)
 }
 

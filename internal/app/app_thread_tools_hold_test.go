@@ -329,7 +329,7 @@ func assertOwesNothing(t *testing.T, f *requestFixture, token string) {
 }
 
 // HarnessRequestWaits answers from the wait registry: false before any call
-// holds a token, true while a starting call or a status wait holds it, false
+// holds a token, true while a starting call holds it or waits on it, false
 // once that call returns, and the same again for a second wait.
 func TestHarnessRequestWaitsReadsTheWaitRegistry(t *testing.T) {
 	t.Parallel()
@@ -363,42 +363,61 @@ func TestHarnessRequestWaitsReadsTheWaitRegistry(t *testing.T) {
 		t.Fatal("the send returned and its token still reads as held")
 	}
 
-	status := func(waitSeconds int) chan error {
+	// sendWaiting starts a send that waits on its own token and returns
+	// that token once the send holds it.
+	sendWaiting := func(t *testing.T, waitSeconds int) (chan error, string) {
+		t.Helper()
+		tokens := make(chan string, 1)
+		f.app.requestAckForTest = func(token string) { tokens <- token }
 		done := make(chan error, 1)
 		go func() {
-			_, err := f.adapter().RequestStates(context.Background(), f.callerIdentity(), threadtools.StatusCall{
-				Tokens: []string{ack.Token}, WaitSeconds: waitSeconds,
+			_, err := f.adapter().Send(context.Background(), f.callerIdentity(), threadtools.SendCall{
+				ThreadID: target.ID, Message: "and then this", WaitSeconds: waitSeconds,
 			})
 			done <- err
 		}()
-		return done
+		select {
+		case token := <-tokens:
+			return done, token
+		case err := <-done:
+			t.Fatalf("Send returned before it held its token: %v", err)
+		case <-time.After(20 * time.Second):
+			t.Fatal("Send never held its token")
+		}
+		return nil, ""
 	}
 	returned := func(t *testing.T, done chan error) {
 		t.Helper()
 		select {
 		case err := <-done:
 			if err != nil {
-				t.Fatalf("RequestStates: %v", err)
+				t.Fatalf("Send: %v", err)
 			}
 		case <-time.After(20 * time.Second):
-			t.Fatal("the status wait did not return")
+			t.Fatal("the send's wait did not return")
 		}
 	}
 
 	// A wait the caller's interrupt cancels.
-	first := status(30)
-	waitUntil(t, 10*time.Second, func() bool { return held(t, ack.Token) })
+	first, token := sendWaiting(t, 30)
+	waitUntil(t, 10*time.Second, func() bool { return f.app.parkedOn(token) })
+	if !held(t, token) {
+		t.Fatal("a send parked on its token does not read as holding it")
+	}
 	f.app.cancelThreadRequestWaits(f.caller.ID)
 	returned(t, first)
-	if held(t, ack.Token) {
+	if held(t, token) {
 		t.Fatal("the cancelled wait returned and the token still reads as held")
 	}
 
-	// A second wait on the same token, which runs out.
-	second := status(1)
-	waitUntil(t, 10*time.Second, func() bool { return held(t, ack.Token) })
+	// A second waiting send, whose wait runs out.
+	second, token := sendWaiting(t, 1)
+	if !held(t, token) {
+		t.Fatal("the second send's token does not read as held")
+	}
 	returned(t, second)
-	if held(t, ack.Token) {
+	f.app.requestAckForTest = nil
+	if held(t, token) {
 		t.Fatal("the second wait returned and the token still reads as held")
 	}
 }

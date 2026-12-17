@@ -110,7 +110,7 @@ func (m *Manager) CheckAgentPeer(ctx context.Context, id string) error {
 // two carry different authority: a thread call never runs a shell.
 var threadPeerMethods = map[string]struct{}{
 	"ThreadToolResolve": {}, "ThreadToolQuery": {}, "ThreadToolCall": {},
-	"ThreadOwnerRecovery": {}, "ThreadOwnerChanges": {}, "ThreadToolRequestStatus": {}, "ThreadToolExportChunk": {}, "ThreadToolWatch": {},
+	"ThreadOwnerRecovery": {}, "ThreadOwnerChanges": {}, "ThreadToolRequestStatus": {}, "ThreadToolExportChunk": {},
 }
 
 // CallThreadPeer makes one authenticated RPC call for the agent thread

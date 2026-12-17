@@ -1,6 +1,6 @@
-// A thread_status wait over threads on two computers when one of them is
+// A thread_status read of threads on two computers when one of them is
 // down, both of them real harness backends with their own stores and mock
-// providers. The wait answers for the thread that resolved, reads the one
+// providers. The read answers for the thread that resolved, reads the one
 // the down computer may hold as unresolved with the reason on its line, and
 // names that computer under errors; the timeline row shows all three, the
 // unresolved reference as text rather than a control that opens it.
@@ -57,7 +57,7 @@ interface StatusAnswer {
   note?: string;
 }
 
-test('a wait reads a thread a down computer may hold as unresolved beside the thread that resolved', async ({ page }) => {
+test('a read reports a thread a down computer may hold as unresolved beside the thread that resolved', async ({ page }) => {
   test.setTimeout(180_000);
   const local = await seed(home, 'status-unanswered-home', ['Unanswered watch caller', 'Watched here']);
   const there = await seed(bench!, 'status-unanswered-bench', ['Watched on the bench']);
@@ -67,7 +67,7 @@ test('a wait reads a thread a down computer may hold as unresolved beside the th
     name: 'status-unanswered',
     provider: 'claude',
     turns: [{
-      steps: [{ call: { tool: 'thread_status', args: { thread_ids: [watchedHere, watchedThere], wait_seconds: 5 }, timeoutMs: 90_000 } }],
+      steps: [{ call: { tool: 'thread_status', args: { thread_ids: [watchedHere, watchedThere] }, timeoutMs: 90_000 } }],
       text: 'Read what answered.',
     }],
   }));
@@ -75,7 +75,7 @@ test('a wait reads a thread a down computer may hold as unresolved beside the th
   bench = undefined;
   await down.close();
 
-  await home.send(caller, 'wait on both threads');
+  await home.send(caller, 'read both threads');
   const answer = await awaitToolAnswer<StatusAnswer>(home, { tool: 'thread_status', cwd: local.path, timeoutMs: 120_000 });
   expect(answer.isError, answer.text).toBe(false);
   const [here, unresolved] = answer.value!.threads;
