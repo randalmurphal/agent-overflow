@@ -27,7 +27,7 @@ export function createScrollLayout(
   onIdle?: () => void,
 ) {
   let viewport: HTMLElement | undefined;
-  let moving = false;
+  let motion: 'relative' | 'home' | undefined;
   let sawScroll = false;
   let lastTop = 0;
   let wheelTarget: number | undefined;
@@ -46,7 +46,7 @@ export function createScrollLayout(
   }
 
   function settle(): void {
-    moving = false;
+    motion = undefined;
     wheelTarget = undefined;
     if (viewport && origin) {
       const before = viewport.scrollTop;
@@ -64,9 +64,8 @@ export function createScrollLayout(
   // animation. Protect that step too. A gesture at an edge may produce
   // no scroll event. Arm the fallback without restarting the interval
   // measured from the last real scroll.
-  function startMotion(): void {
-    if (moving) return;
-    moving = true;
+  function startMotion(kind: 'relative' | 'home' = 'relative'): void {
+    motion = kind;
     idle.arm();
   }
 
@@ -79,7 +78,7 @@ export function createScrollLayout(
     life.listen(scroller, 'wheel', (event) => {
       if (event.defaultPrevented || event.ctrlKey || !event.deltaY) return;
       const towardHeldStart = origin < 0 && event.deltaY < 0 && event.deltaMode === 0;
-      if ((!moving || towardHeldStart) && wheelConsumedBelow(event, scroller)) return;
+      if ((motion !== 'relative' || towardHeldStart) && wheelConsumedBelow(event, scroller)) return;
       if (sawScroll) idle.noteWheel(event);
       // Continuous input can reach physical zero after a prepend. Restore
       // the range before the next step, only when the last one has landed.
@@ -94,7 +93,7 @@ export function createScrollLayout(
     life.listen(scroller, 'keydown', (event) => {
       if (!navigationKeyScrollDelta(event, scroller)) return;
       if (event.key === 'Home' || event.key === 'End') settle();
-      else startMotion();
+      startMotion(event.key === 'Home' ? 'home' : 'relative');
     });
     life.listen(scroller, 'pointerdown', (event) => {
       if (origin && inScrollbarGutter(scroller, event)) settle();
@@ -123,7 +122,7 @@ export function createScrollLayout(
     sawScroll = true;
     idle.noteScroll();
     idle.arm();
-    if (traveled) moving = true;
+    if (traveled) motion ??= 'relative';
     if (origin && top <= Math.max(0, origin)) settle();
   }
 
@@ -131,7 +130,10 @@ export function createScrollLayout(
   // writer takes the entire shift, including any earlier held distance.
   // A missing box means this placement belongs to the surface owner.
   function shift(box: HTMLElement | undefined, top: number, delta: number): number | null {
-    if (!box || !moving || !viewport || top <= Math.max(0, origin - delta)) {
+    // Home targets the start of the loaded content. A correction here
+    // cancels the key animation or hides the destination above DOM zero.
+    if (box && motion === 'home') return 0;
+    if (!box || !motion || !viewport || top <= Math.max(0, origin - delta)) {
       return delta + reset();
     }
     origin -= delta;

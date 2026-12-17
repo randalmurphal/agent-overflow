@@ -68,6 +68,31 @@ describe('content shifts during native scrolling', () => {
     expect(positions).toEqual([]);
   });
 
+  it.each([160, -160, 3200])('keeps Home aimed at the real start through a %i px change', (delta) => {
+    const { el, box, layout, travel } = fixture();
+    el.scrollTop = 1000;
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    travel(900);
+    expect(layout.shift(box, 900, delta)).toBe(0);
+    expect(layout.origin).toBe(0);
+    travel(0);
+    expect(layout.origin).toBe(0);
+    expect(el.scrollTop).toBe(0);
+  });
+
+  it('preserves the reading point when a wheel takes over from Home', () => {
+    const { el, box, layout, travel } = fixture();
+    el.scrollTop = 1000;
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    travel(50);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -50 }));
+    expect(layout.shift(box, 50, 160)).toBeNull();
+    expect(layout.origin).toBe(-160);
+    travel(0);
+    expect(el.scrollTop).toBe(160);
+    expect(layout.origin).toBe(0);
+  });
+
   it('does not hold for zoom, canceled input or input consumed by a nested scroller', () => {
     const { el, box, layout } = fixture();
     el.scrollTop = 300;
