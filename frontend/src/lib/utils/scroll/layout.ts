@@ -62,9 +62,10 @@ export function createScrollLayout(
   // a complete wheel step. The next step can land before its wheel event.
   function needsRange(top: number, nextOrigin: number): boolean {
     const room = top - Math.max(0, nextOrigin);
-    return room <= 0 || (
-      upwardRemaining === 0 && viewport !== undefined && room < viewport.clientHeight
-    );
+    // A trackpad can request fractional pixels on a scroller that reads
+    // back whole pixels. Require movement and every whole pixel requested.
+    const landed = !awaitingTravel && upwardRemaining !== undefined && upwardRemaining < 1;
+    return room <= 0 || (landed && viewport !== undefined && room < viewport.clientHeight);
   }
 
   function endTouch(): void {

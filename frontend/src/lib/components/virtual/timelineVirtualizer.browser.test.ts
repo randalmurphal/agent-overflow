@@ -728,8 +728,11 @@ describe('exact leading header', () => {
     expect(scrollEl.scrollTop).toBe(620);
 
     // Input reaches the new range before WebKit reports the +200 write.
+    // A subpixel readback difference on that write is not reader travel.
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
-    scrollEl.dispatchEvent(new Event('scroll'));
+    const echo = new Event('scroll');
+    recordScrollEventObservation(echo, 620.0001);
+    scrollEl.dispatchEvent(echo);
     scrollEl.dispatchEvent(new Event('scrollend'));
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
 

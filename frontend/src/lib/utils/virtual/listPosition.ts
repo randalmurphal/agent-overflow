@@ -123,8 +123,8 @@ export function createListPosition(source: ListPositionSource) {
   }
 
   function observe(next: number, notify?: (offset: number) => void): void {
-    const travel = next - top;
-    if (Math.abs(travel) > 0.01 && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
+    const travel = Math.abs(next - top) > 0.01 ? next - top : 0;
+    if (travel && engine.getAnchorBoundary() !== null) engine.clearAnchorBoundary();
     staleTop = null;
     top = next;
     update(engine.applyScroll(engineOffset(top)));

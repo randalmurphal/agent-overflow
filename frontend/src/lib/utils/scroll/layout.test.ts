@@ -150,6 +150,28 @@ describe('content shifts during native scrolling', () => {
     expect(moved).toHaveBeenCalledOnce();
   });
 
+  it('restores the range when whole-pixel readback leaves a fractional wheel remainder', () => {
+    const { layout, travel, box, moved, el } = fixture();
+    travel(620);
+    layout.shift(box, 620, 1200);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -40.75 }));
+    travel(581);
+    expect(moved).not.toHaveBeenCalled();
+    travel(580);
+    expect(el.scrollTop).toBe(1780);
+    expect(layout.origin).toBe(0);
+  });
+
+  it('does not treat a fractional wheel as landed before any travel', () => {
+    const { layout, travel, box, moved, el } = fixture();
+    travel(480);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -0.75 }));
+    expect(layout.shift(box, 480, 1000)).toBeNull();
+    expect(moved).not.toHaveBeenCalled();
+    travel(479);
+    expect(el.scrollTop).toBe(1479);
+  });
+
   it('ignores an authored scrollend between input and the first native movement', () => {
     const { el, layout, travel, box, moved } = fixture();
     travel(1800);
