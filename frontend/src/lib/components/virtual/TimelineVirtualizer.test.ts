@@ -47,6 +47,30 @@ describe('TimelineVirtualizer under happy-dom', () => {
     }
   });
 
+  it('rejects a duplicate suffix before any of its rows join the live index', async () => {
+    const host = document.createElement('div');
+    const rows = makeRows(4);
+    const app = mount(TimelineVirtualizerHarness, {
+      target: host,
+      props: { initialRows: rows.slice(0, 3), renderAll: true },
+    });
+    try {
+      await tick();
+      const list = app.handle()!;
+      const initialSize = list.getTotalSize();
+      for (const suffix of [[rows[0]], [rows[3], rows[0]], [rows[3], rows[3]]]) {
+        app.setRows([...rows.slice(0, 3), ...suffix]);
+        expect(() => list.getTotalSize()).toThrow(/unique key/);
+      }
+      app.setRows(rows);
+      expect(list.getTotalSize()).toBeGreaterThan(initialSize);
+      await tick();
+      expect(host.querySelectorAll('[data-row-index]')).toHaveLength(4);
+    } finally {
+      await unmount(app);
+    }
+  });
+
   // Row-reuse tripwire: the projection derived re-runs on every data
   // identity change, and the keyed each writes each row into a per-key
   // signal. Unchanged rows must keep their previous row OBJECT, or every

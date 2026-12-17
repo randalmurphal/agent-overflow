@@ -188,7 +188,7 @@
     get scroller() { return observedScroller; },
     get header() { return renderHeaderSize; },
     get footer() { return renderFooterSize; },
-    keys: () => prevKeys,
+    keys: () => keyIndex.keys,
     reconcile,
     invalidate() { geometryVersion++; },
     onPlacement: () => reading.clear(),
@@ -373,7 +373,7 @@
     void geometryVersion;
     const current = reconciledData;
     const currentData = current.items;
-    const currentKeys = current.keys;
+    const currentKeys = keyIndex.keys;
     const windowRange = engine.getWindow();
     const [start, end] = windowRange;
     const firstIndex = Math.max(0, start);
@@ -448,12 +448,12 @@
   const UNCHANGED_KEY_MUTATION = { kind: 'unchanged', headSplice: 0 } as const;
   const TAIL_APPEND_KEY_MUTATION = { kind: 'tail', headSplice: 0 } as const;
 
-  function keysFor(items: readonly T[]): { keys: unknown[]; unique: Set<unknown> } {
+  function keysFor(items: readonly T[], start = 0, existing?: ReadonlySet<unknown>) {
     const keys: unknown[] = [];
     const unique = new Set<unknown>();
-    for (let index = 0; index < items.length; index++) {
+    for (let index = start; index < items.length; index++) {
       const key = getKey(items[index], index);
-      if (unique.has(key)) {
+      if (unique.has(key) || existing?.has(key)) {
         throw new Error('TimelineVirtualizer requires a unique key for every row');
       }
       unique.add(key);
@@ -462,9 +462,27 @@
     return { keys, unique };
   }
 
-  const initialKeys = untrack(() => keysFor(data));
-  let prevKeys: readonly unknown[] = initialKeys.keys;
-  let prevKeySet: Set<unknown> = initialKeys.unique;
+  // Only this list owns the live key index. Projections retain individual
+  // keys. A prepend, trim or reorder builds a separate index for comparison.
+  let keyIndex = untrack(() => keysFor(data));
+
+  function appendKeys(items: readonly T[]): void {
+    const { keys, unique } = keyIndex;
+    const start = keys.length;
+    if (items.length === start + 1) {
+      const key = getKey(items[start], start);
+      if (unique.has(key)) throw new Error('TimelineVirtualizer requires a unique key for every row');
+      keys.push(key);
+      unique.add(key);
+      return;
+    }
+    // Validate the whole suffix before publishing any of it.
+    const added = keysFor(items, start, unique);
+    for (const key of added.keys) {
+      keys.push(key);
+      unique.add(key);
+    }
+  }
 
   // This reconciliation is a render dependency, not an effect. An effect.pre
   // still lets Svelte derive one intermediate template from NEW data and the
@@ -472,11 +490,10 @@
   // flush. On a large head prune that transient range is empty, so every
   // visible keyed row unmounts and remounts in one mutation batch. Reading
   // `reconciledData` is now the only door to the render data: it updates the
-  // non-reactive engine first and returns that exact keyed snapshot, making an
-  // unreconciled data/range pair structurally unavailable to the template.
+  // key index and engine together before the template reads either one.
   const reconciledData = $derived.by(() => {
     const items = data;
-    const prev = prevKeys;
+    const prev = keyIndex.keys;
     const prevLen = prev.length;
     const nextLen = items.length;
 
@@ -494,31 +511,16 @@
       }
       if (prefixMatches) {
         if (nextLen === prevLen) {
-          return { items, keys: prev, mutation: UNCHANGED_KEY_MUTATION };
+          return { items, mutation: UNCHANGED_KEY_MUTATION };
         }
-        const nextKeys = prev.slice();
-        const added = nextLen - prevLen === 1 ? null : new Set<unknown>();
-        for (let i = prevLen; i < nextLen; i++) {
-          const key = getKey(items[i], i);
-          if (prevKeySet.has(key) || added?.has(key)) {
-            throw new Error('TimelineVirtualizer requires a unique key for every row');
-          }
-          added?.add(key);
-          nextKeys.push(key);
-        }
-        for (let i = prevLen; i < nextLen; i++) {
-          prevKeySet.add(nextKeys[i]);
-        }
-        prevKeys = nextKeys;
+        appendKeys(items);
         position.queueUpdate(engine.applyLength(nextLen, 0));
-        return { items, keys: nextKeys, mutation: TAIL_APPEND_KEY_MUTATION };
+        return { items, mutation: TAIL_APPEND_KEY_MUTATION };
       }
     }
 
-    const built = keysFor(items);
-    const nextKeys = built.keys;
-    prevKeys = nextKeys;
-    prevKeySet = built.unique;
+    keyIndex = keysFor(items);
+    const nextKeys = keyIndex.keys;
     const mutation = classifyKeyedSequenceMutation(prev, nextKeys);
     switch (mutation.kind) {
       case 'unchanged':
@@ -534,7 +536,7 @@
         position.syncBeforeMutation(false);
         position.queueUpdate(engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys)));
     }
-    return { items, keys: nextKeys, mutation };
+    return { items, mutation };
   });
 
   // Handle reads in index space answer against the data the caller passed.
@@ -1017,13 +1019,13 @@
     const sizes = engine.takeSnapshot();
     const measured = new Map<unknown, number>();
     for (let index = 0; index < sizes.length; index++) {
-      if (sizes[index] !== UNMEASURED) measured.set(prevKeys[index], sizes[index]);
+      if (sizes[index] !== UNMEASURED) measured.set(keyIndex.keys[index], sizes[index]);
     }
     return measured;
   }
   export function keyAt(offset: number): unknown {
     if (engine.getItemCount() === 0) return undefined;
-    return prevKeys[engine.findItemIndex(position.engineOffset(offset))];
+    return keyIndex.keys[engine.findItemIndex(position.engineOffset(offset))];
   }
 </script>
 
