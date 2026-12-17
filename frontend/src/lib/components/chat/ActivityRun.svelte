@@ -335,11 +335,14 @@
   // needed to follow late payloads or hold a reading position.
   let settledFollowing = false;
   let pendingRestoreTop: number | null = null;
-  // Each placement and each native step advances the same position,
-  // including across a change of driver on the same clip.
+  // Keep the last placement until input claims the move, even across
+  // a driver change. Wheel distance starts at the last observed position,
+  // including scrolls that happened before the gesture.
+  let attributedTop: number | null = null;
   let observedTop: number | null = null;
   let pagingArmed = false;
   function notePlacement(top: number | null): void {
+    attributedTop = top;
     observedTop = top;
     pagingArmed = false;
   }
@@ -409,9 +412,9 @@
     if (pagingArmed) return;
     pagingArmed = true;
     const clip = clipEl;
-    if (clip && observedTop !== null) {
+    if (clip && attributedTop !== null) {
       const top = clip.scrollTop;
-      if (Math.abs(observedTop - top) > 1) recordReaderPosition(clip, top);
+      if (Math.abs(attributedTop - top) > 1) recordReaderPosition(clip, top);
     }
   }
 
@@ -420,17 +423,17 @@
     // Compare to the last position on this element, including across handoff.
     let travel: UnclaimedTravel | undefined;
     function pendingTravel(top: number, max: number): boolean {
-      if (observedTop === null || top >= Math.min(observedTop, max) - 1) return false;
+      if (attributedTop === null || top >= Math.min(attributedTop, max) - 1) return false;
       if (!travel) {
         travel = new UnclaimedTravel(() => life, measure);
-        travel.observe({ delta: top - observedTop, distFromBottom: max - top }, nowMs());
+        travel.observe({ delta: top - attributedTop, distFromBottom: max - top }, nowMs());
       }
       return travel.deferFollow();
     }
     function measure(): void {
       let metrics = readScrollMetrics(clip);
       const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
-      if (settledFollowing && observedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
+      if (settledFollowing && attributedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
         travel?.clear();
         travel = undefined;
         if (max !== metrics.scrollTop) {
@@ -486,8 +489,13 @@
 
   function onClipScroll(event: Event): void {
     const clip = clipEl;
-    if (!clip || !pagingArmed) return;
-    recordReaderPosition(clip, observedScrollTopFromEvent(event) ?? clip.scrollTop);
+    if (!clip) return;
+    const top = observedScrollTopFromEvent(event) ?? clip.scrollTop;
+    const travel = dragOwner === null && observedTop !== null ? top - observedTop : 0;
+    observedTop = top;
+    if (!pagingArmed) return;
+    recordReaderPosition(clip, top);
+    layout.noteScroll(top, travel);
   }
 
   function recordReaderPosition(clip: HTMLElement, scrollTop: number): void {
@@ -496,14 +504,12 @@
       scrollHeight: clip.scrollHeight,
       clientHeight: clip.clientHeight,
     };
-    const travel = dragOwner === null && observedTop !== null ? scrollTop - observedTop : 0;
-    observedTop = scrollTop;
+    attributedTop = scrollTop;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
     if (!stick && dragOwner === null) settledFollowing = activityRunAtBottom(metrics);
     saveInnerScroll(metrics);
     const logical = atScrollTop(metrics, scrollTop - layout.origin);
     if (activityRunShouldMountEarlier(logical, hiddenEarlier)) void mountEarlier();
-    layout.noteScroll(scrollTop, travel);
   }
 
   // Keep one writer for the whole gesture. Closing prose can displace a
