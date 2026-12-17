@@ -7,21 +7,7 @@
 import { createLifetime } from '../lifetime';
 import { remainingShift } from './ledger';
 import { inScrollbarGutter, navigationKeyScrollDelta } from './readerInput';
-import type { ScrollDestination } from './types';
 import { wheelConsumedBelow } from './wheelAttribution';
-
-// An overlay scrollbar or a controller taking over a list must see the
-// full range before it measures a destination in that list.
-const layouts = new WeakMap<HTMLElement, () => void>();
-
-export function settleScrollLayout(scroller: HTMLElement): void {
-  layouts.get(scroller)?.();
-}
-
-export function resolveScrollDestination(scroller: HTMLElement, to: ScrollDestination): number {
-  settleScrollLayout(scroller);
-  return typeof to === 'number' ? to : to();
-}
 
 export function createScrollLayout(
   applyShift: (delta: number, el: HTMLElement, before: number) => void,
@@ -74,7 +60,6 @@ export function createScrollLayout(
 
   function attach(scroller: HTMLElement, onTouchStart?: () => void): () => void {
     viewport = scroller;
-    layouts.set(scroller, settle);
     const life = createLifetime();
     const passive = { passive: true } as const;
     life.listen(scroller, 'scrollend', () => {
@@ -118,7 +103,6 @@ export function createScrollLayout(
       life.dispose();
       touching = false;
       settle();
-      if (layouts.get(scroller) === settle) layouts.delete(scroller);
       viewport = undefined;
     };
   }

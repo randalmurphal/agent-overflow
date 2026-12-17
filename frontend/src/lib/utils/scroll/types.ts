@@ -82,6 +82,8 @@ export interface OverlayScrollbarControl {
   readonly geometry: Pick<ScrollbarGeometry, 'scrollable' | 'subscribe'>;
   /** Suppress reader activity while the owner moves its own position. */
   readonly following: boolean;
+  /** Include any held displacement before sampling the range for input. */
+  restoreRange(): void;
   begin(): void;
   scrollTo(top: number): void;
   end(atBottom: boolean): void;

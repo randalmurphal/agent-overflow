@@ -1,15 +1,11 @@
 <script lang="ts" module>
-  import type { ContentGeometrySample, ScrollToIndexAlign } from '../../utils/virtual/types';
+  import type { ScrollToIndexAlign } from '../../utils/virtual/types';
 
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
   export interface LongListHandle {
     scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
     revalidate(): void;
-    /** The virtualizer's content geometry, for a scroll controller that
-     * follows the bottom (`TimelineVirtualizerHandle.subscribeContentGeometry`).
-     * The height is that of the held rows. */
-    subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
     /** The scroller's content-box height. */
@@ -250,14 +246,6 @@
 
   export function revalidate(): void {
     list?.revalidate();
-  }
-
-  export function subscribeContentGeometry(
-    onSample: (sample: ContentGeometrySample) => void,
-  ): () => void {
-    const inner = list;
-    if (!inner) throw new Error('LongListVirtualizer: subscribeContentGeometry before mount');
-    return inner.subscribeContentGeometry(onSample);
   }
 
   export function getScrollOffset(): number {

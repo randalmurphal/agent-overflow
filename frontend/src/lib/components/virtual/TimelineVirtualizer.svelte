@@ -288,8 +288,7 @@
   let scrollerContentHeight: number | undefined;
   let maxFirstMeasureCorrectionPx = 0;
   let lastGeometrySample: ContentGeometrySample | undefined;
-  // A callback may unsubscribe itself during delivery.
-  const geometrySubscribers = new Set<(sample: ContentGeometrySample) => void>();
+  let onGeometry: ((sample: ContentGeometrySample) => void) | undefined;
 
   function windowFullyMeasured(): boolean {
     const [start, end] = engine.getWindow();
@@ -318,11 +317,8 @@
   }
 
   function maybeDeliverContentGeometry(): void {
-    // Nobody is listening: skip the window-measured scan entirely (the
-    // review surfaces mount this component with no geometry consumer).
-    // A subscriber arriving later does not lose anything — it is handed
-    // a freshly built sample at subscribe time.
-    if (geometrySubscribers.size === 0) return;
+    // A static list without a scrollbar skips the measured-window scan.
+    if (!onGeometry) return;
     const sample = buildContentGeometrySample();
     if (!sample) return;
     const prev = lastGeometrySample;
@@ -337,9 +333,7 @@
       return;
     }
     lastGeometrySample = sample;
-    // Deleting during iteration is safe (a removed entry is not
-    // visited), so a callback that unsubscribes itself is fine.
-    for (const notify of geometrySubscribers) notify(sample);
+    onGeometry(sample);
   }
 
   // Recomputes on EVERY data identity change (each streaming beat passes
@@ -925,6 +919,7 @@
     const host = scrollHost;
     return untrack(() => host.connect({
       beginReading,
+      restoreRange: position.restoreRange,
       preserveScrollAnchor(delta: number) {
         position.preserveScrollAnchor(delta, container);
         beginReading();
@@ -964,18 +959,16 @@
   }
 
   // Replay outside the subscribing effect's dependency tracking.
-  export function subscribeContentGeometry(
+  function subscribeContentGeometry(
     onSample: (sample: ContentGeometrySample) => void,
   ): () => void {
-    geometrySubscribers.add(onSample);
+    onGeometry = onSample;
     const sample = untrack(buildContentGeometrySample);
     if (sample) {
       lastGeometrySample = sample;
       onSample(sample);
     }
-    return () => {
-      geometrySubscribers.delete(onSample);
-    };
+    return () => { if (onGeometry === onSample) onGeometry = undefined; };
   }
 
   // ------------------------------------------------------------------

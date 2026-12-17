@@ -106,12 +106,6 @@
       update();
     });
   });
-  $effect(() => {
-    const ref = listRef;
-    if (!ref) return;
-    // The subscription replays its sample at once, inside this effect.
-    return ref.subscribeContentGeometry(() => untrack(update));
-  });
   const FOCUS_FRAMES = 4;
 
   /** The scroller, focusable by script: the list find's focus fallback. */
@@ -149,7 +143,7 @@
 <ListViewport
   bind:scroller={scrollEl}
   owner={scrollHost}
-  list={listRef}
+  onGeometry={update}
   {after}
   {scrollbarLabel}
   class="border-t border-border-subtle"

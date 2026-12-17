@@ -270,6 +270,7 @@ export function createListPosition(source: ListPositionSource) {
 
   return {
     attach: layout.attach,
+    restoreRange: layout.settle,
     clearNavigation: navigation.clear,
     get top() { return top; },
     rowStart, readingEdge, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,

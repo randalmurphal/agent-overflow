@@ -7,7 +7,7 @@ import { motionReduced } from '../reducedMotion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
-import { settleScrollLayout } from './layout';
+import { createListBinding } from './list';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
@@ -38,6 +38,7 @@ import type {
   VirtualEnd,
   ReadingPosition,
   ScrollContent,
+  ScrollDestination,
   ScrollObservationKind,
   ScrollShiftMark,
   ShiftWriteCaller,
@@ -102,13 +103,16 @@ export function createUseStickToBottomController(
   }
 
   // ===== Write chokepoint =====
-  let list: VirtualizerConnection | undefined;
+  const list = createListBinding<VirtualizerConnection>(() => {
+    resetContentGeometry();
+    options.onVirtualGeometry?.(undefined);
+  });
   const chokepoint = createWriteChokepoint({
     getScrollEl: () => scrollEl,
     ledger,
     noteProgrammaticWrite: ({ after, actualDelta }, kind) => {
       intent.noteProgrammaticWrite(kind);
-      list?.noteScrollTopWritten(after, kind);
+      list.current?.noteScrollTopWritten(after, kind);
       options.onScrollTopWritten?.(after, kind);
       if (kind === 'reader' && actualDelta !== 0) options.onViewportTravel?.(after, actualDelta);
     },
@@ -297,7 +301,7 @@ export function createUseStickToBottomController(
     getScrollEl: () => scrollEl,
     ownershipChanged: () => {
       ownershipRevision += 1;
-      if (intent.owner === 'reading') list?.beginReading();
+      if (intent.owner === 'reading') list.current?.beginReading();
       publishOwner?.();
     },
     pauseDepth: () => pauseDepth,
@@ -407,6 +411,7 @@ export function createUseStickToBottomController(
 
   const overlayScrollbarControl: OverlayScrollbarControl = {
     geometry: scrollbar,
+    restoreRange: list.restoreRange,
     get following() { return intent.owner === 'following'; },
     begin(): void {
       intent.noteOverlayScrollbarStart();
@@ -423,10 +428,14 @@ export function createUseStickToBottomController(
     },
   };
 
+  function applyScrollTarget(to: ScrollDestination): void {
+    if (scrollEl) writeVirtualTarget(list.resolve(to));
+  }
+
   function readAt(position: ReadingPosition): void {
     intent.escape();
     if (typeof position !== 'object') {
-      writeVirtualTarget(position);
+      applyScrollTarget(position);
     } else {
       const { list, index, ...options } = position;
       list.scrollToIndex(index, options);
@@ -475,7 +484,7 @@ export function createUseStickToBottomController(
   // can rejoin follow a few pixels before its last frame. Leave that
   // correction to scrollend so a write cannot cut the gesture short.
   function resumeFollowing(): void {
-    if (scrollEl) settleScrollLayout(scrollEl);
+    if (scrollEl) list.restoreRange();
     intent.resumeFollowing();
   }
 
@@ -641,7 +650,7 @@ export function createUseStickToBottomController(
       // A pause can include a browser clamp followed by a layout shift.
       // Return the full scroll range before sampling a new bottom target.
       const resumed = following();
-      if (resumed && scrollEl) settleScrollLayout(scrollEl);
+      if (resumed && scrollEl) list.restoreRange();
       const willRepin = repin && resumed;
       if (trace) trace('scroll.pause.release', () => ({
         pauseDepth,
@@ -695,7 +704,9 @@ export function createUseStickToBottomController(
     observers.attach();
     intent.attach(nextScrollEl);
     stickStateDevHook.install();
-    subscribeToList();
+    if (content === 'virtualizer') {
+      unsubscribeGeometry = list.attachViewport(receiveGeometry);
+    }
   }
 
   const stickStateDevHook = createStickStateDevHook({
@@ -710,7 +721,8 @@ export function createUseStickToBottomController(
   });
 
   function detach(): void {
-    unsubscribeFromList();
+    unsubscribeGeometry?.();
+    unsubscribeGeometry = undefined;
     stickStateDevHook.uninstall();
     observers.detach();
     intent.detach();
@@ -731,24 +743,12 @@ export function createUseStickToBottomController(
   }
 
   const liveScrollTopForMutation = () => scrollEl ? ledger.liveTopForMutation(scrollEl) : null;
-  // The scroller can outlive a keyed list. Either may mount first. Only
-  // subscribe while both are present, so even a synchronous replay can
-  // position the scroller and report the write to this list.
   let unsubscribeGeometry: (() => void) | undefined;
 
   function receiveGeometry(sample: ContentGeometrySample): void {
     observers.deliverSample(sample);
     scrollbar.update(ledger.cachedMetrics());
     options.onVirtualGeometry?.(sample);
-  }
-
-  function subscribeToList(): void {
-    if (content === 'virtualizer') unsubscribeGeometry = list?.subscribeContentGeometry(receiveGeometry);
-  }
-
-  function unsubscribeFromList(): void {
-    unsubscribeGeometry?.();
-    unsubscribeGeometry = undefined;
   }
 
   function resetContentGeometry(): void {
@@ -759,17 +759,8 @@ export function createUseStickToBottomController(
 
   const virtualizerHost: ControlledVirtualizerScrollHost = {
     kind: 'controlled',
-    connect(connection) {
-      list = connection;
-      subscribeToList();
-      return () => {
-        unsubscribeFromList();
-        list = undefined;
-        resetContentGeometry();
-        options.onVirtualGeometry?.(undefined);
-      };
-    },
-    applyScrollTarget: writeVirtualTarget,
+    connect: list.connect,
+    applyScrollTarget,
     onCompensation: applyEngineCompensation,
     knownScrollTop: ledger.knownTop,
     liveScrollTopForMutation,

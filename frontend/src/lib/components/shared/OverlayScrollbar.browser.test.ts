@@ -13,7 +13,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function mountOutsidePlacementScrollbar(): {
+function mountOutsidePlacementScrollbar(restoreRange = () => {}): {
   column: HTMLDivElement;
   clipHost: HTMLDivElement;
   scroller: HTMLDivElement;
@@ -54,6 +54,7 @@ function mountOutsidePlacementScrollbar(): {
       control: {
         geometry,
         following: false,
+        restoreRange,
         begin() {},
         scrollTo(top) { scroller.scrollTop = top; },
         end() {},
@@ -70,9 +71,9 @@ function mountOutsidePlacementScrollbar(): {
 
 describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
   it.each(['thumb', 'track'])('keeps a %s press on its original side when a prepend settles', async (part) => {
-    const { scroller, track } = mountOutsidePlacementScrollbar();
-    const box = scroller.firstElementChild as HTMLElement;
     const layout = createMeasuredScrollLayout((el, delta) => { el.scrollTop += delta; });
+    const { scroller, track } = mountOutsidePlacementScrollbar(layout.settle);
+    const box = scroller.firstElementChild as HTMLElement;
     onTestFinished(layout.attach(scroller));
     scroller.scrollTop = 120;
     await waitFor(() => track.dataset.shown === 'true', 'scroll exposes the thumb');

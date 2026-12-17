@@ -4,10 +4,10 @@
   import { untrack, type Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
   import { createLifetime } from '../../utils/lifetime';
+  import type { StandaloneListHost } from '../../utils/scroll/list';
   import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
   import { reportReaderNavigation } from '../../utils/scroll/readerInput';
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
-  import type { StandaloneVirtualizerScrollHost, TimelineVirtualizerHandle } from '../../utils/virtual/types';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
 
   type Props = HTMLAttributes<HTMLDivElement> & {
@@ -17,15 +17,15 @@
     after?: Snippet;
     children: Snippet;
   } & (
-    | { owner: StandaloneVirtualizerScrollHost; list: Pick<TimelineVirtualizerHandle, 'subscribeContentGeometry'> | undefined }
-    | { owner: OverlayScrollbarControl; list?: never }
+    | { owner: StandaloneListHost; onGeometry?: () => void }
+    | { owner: OverlayScrollbarControl; onGeometry?: never }
   );
 
   let {
     scroller = $bindable(),
     scrollbarLabel,
     owner,
-    list,
+    onGeometry,
     overlay,
     after,
     children,
@@ -35,10 +35,11 @@
 
   const id = $props.id();
   const geometry = new ScrollbarGeometry();
-  function standalone(host: StandaloneVirtualizerScrollHost): OverlayScrollbarControl {
+  function standalone(host: StandaloneListHost): OverlayScrollbarControl {
     return {
       geometry,
       following: false,
+      restoreRange: host.restoreRange,
       begin() { reportReaderNavigation(scroller); },
       scrollTo: host.applyScrollTarget,
       end() {},
@@ -48,20 +49,28 @@
 
   // The list publishes after its rows resize. Observing their common
   // parent instead would invalidate an ancestor in the same resize pass.
-  function measureList(el: HTMLElement) {
-    const ref = list;
-    if (!ref) return;
-    return untrack(() => ref.subscribeContentGeometry(() => geometry.update(readScrollMetrics(el))));
+  function measureList(el: HTMLElement, footer?: HTMLElement) {
+    const host = owner;
+    if (!('attachViewport' in host)) return;
+    const life = createLifetime();
+    const measure = () => geometry.update(readScrollMetrics(el));
+    const observer = footer && typeof ResizeObserver !== 'undefined'
+      ? life.observe(new ResizeObserver(measure), footer)
+      : undefined;
+    life.add(untrack(() => host.attachViewport(() => {
+      measure();
+      onGeometry?.();
+    }, () => {
+      // When only the footer is present, its observer also measures the
+      // viewport. Return that job to the list as soon as it mounts.
+      observer?.observe(el);
+      return () => observer?.unobserve(el);
+    })));
+    return life.dispose;
   }
 
-  // Only content outside the measured list needs its own observation.
-  function observeAfter(footer: HTMLElement) {
-    const el = scroller;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const life = createLifetime();
-    const observer = life.observe(new ResizeObserver(() => geometry.update(readScrollMetrics(el))), footer);
-    if (!list) observer.observe(el);
-    return life.dispose;
+  function measureWithFooter(footer: HTMLElement) {
+    if (scroller) return measureList(scroller, footer);
   }
 </script>
 
@@ -71,12 +80,12 @@
     {id}
     {...attributes}
     bind:this={scroller}
-    {@attach measureList}
+    {@attach after ? undefined : measureList}
     class={['list-scroll-surface relative h-full overflow-y-auto [overflow-anchor:none] focus:outline-none', classes]}
   >
     {@render children()}
     {#if after}
-      <div class="flow-root" {@attach observeAfter}>{@render after()}</div>
+      <div class="flow-root" {@attach measureWithFooter}>{@render after()}</div>
     {/if}
   </div>
   <OverlayScrollbar

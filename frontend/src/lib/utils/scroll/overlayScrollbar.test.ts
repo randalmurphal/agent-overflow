@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MIN_THUMB_PX,
+  ScrollbarGeometry,
   scrollTopForDrag,
   scrollTopForTrackClick,
   scrollTopForWheel,
@@ -12,6 +13,18 @@ import {
 function metrics(scrollTop: number, clientHeight: number, scrollHeight: number): ScrollMetrics {
   return { scrollTop, clientHeight, scrollHeight };
 }
+
+it('keeps the replacement thumb subscribed when its predecessor unmounts', () => {
+  const source = new ScrollbarGeometry();
+  const first = source.subscribe(() => {});
+  const offsets: number[] = [];
+  const second = source.subscribe((sample) => { if (sample) offsets.push(sample.scrollTop); });
+  first();
+  source.update(metrics(80, 100, 400));
+  second();
+  source.update(metrics(90, 100, 400));
+  expect(offsets).toEqual([80]);
+});
 
 describe('thumbMetrics', () => {
   it('sizes the thumb by the visible fraction', () => {

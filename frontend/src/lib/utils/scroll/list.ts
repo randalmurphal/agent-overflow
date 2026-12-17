@@ -1,35 +1,88 @@
-import { resolveScrollDestination } from './layout';
 import { watchReaderScrollInput } from './readerInput';
 import { shiftWithContent } from './ledger';
 import type { ScrollDestination } from './types';
-import type { StandaloneListConnection, StandaloneVirtualizerScrollHost } from '../virtual/types';
+import type { ContentGeometrySample, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
+
+type Release = () => void;
+type ReceiveGeometry = (sample: ContentGeometrySample) => void;
+
+// Either the scroller or its keyed list may arrive first. Bind geometry
+// only for their shared lifetime. Publish the new write recipient before
+// subscribing: the geometry replay may immediately place the viewport.
+export function createListBinding<List extends VirtualizerConnection>(onDisconnect?: Release) {
+  let current: List | undefined;
+  let observe: (() => Release | undefined) | undefined;
+  let stop: Release | undefined;
+
+  function replace(next: List | undefined) {
+    const previous = current;
+    previous?.restoreRange();
+    stop?.();
+    current = next;
+    if (previous) onDisconnect?.();
+    stop = observe?.();
+  }
+
+  function restoreRange() {
+    current?.restoreRange();
+  }
+
+  return {
+    restoreRange,
+    resolve(to: ScrollDestination) {
+      restoreRange();
+      return typeof to === 'number' ? to : to();
+    },
+    get current() { return current; },
+    connect(list: List) {
+      replace(list);
+      return () => { if (current === list) replace(undefined); };
+    },
+    attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release) {
+      const start = () => current ? current.subscribeContentGeometry(receive) : whileEmpty?.();
+      stop?.();
+      observe = start;
+      stop = start();
+      return () => {
+        if (observe !== start) return;
+        stop?.();
+        stop = undefined;
+        observe = undefined;
+      };
+    },
+  };
+}
 
 export type ListAnchor = 'offset' | 'row' | 'row-or-start';
 
 type Scroller = () => HTMLElement | undefined;
 type Options = Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'>;
-type RowHost = StandaloneVirtualizerScrollHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
+export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
+  /** One viewport owns the list until detached or replaced. */
+  attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release): Release;
+  restoreRange(): void;
+}
+type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
 
 /** Only a list that holds rows can refine its anchor after layout. */
 export function standaloneScrollHost(scroller: Scroller, anchor: 'row', options?: Options): RowHost;
-export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options?: Options): StandaloneVirtualizerScrollHost | RowHost;
-export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options: Options = {}): StandaloneVirtualizerScrollHost | RowHost {
+export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options?: Options): StandaloneListHost | RowHost;
+export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options: Options = {}): StandaloneListHost | RowHost {
   let revision = 0;
-  let list: StandaloneListConnection | undefined;
+  const list = createListBinding<StandaloneListConnection>();
   const host = {
     kind: 'standalone',
-    connect(connection) {
-      list = connection;
-      return () => { if (list === connection) list = undefined; };
-    },
+    connect: list.connect,
+    attachViewport: list.attachViewport,
+    restoreRange: list.restoreRange,
     applyScrollTarget(to: ScrollDestination) {
       const el = scroller();
       if (!el) return;
-      const target = resolveScrollDestination(el, to);
+      const target = list.resolve(to);
       // A scrollbar drag and an index placement are both authored writes.
       // Publish the readback before the scroll event can look like travel.
       shiftWithContent(el, target - el.scrollTop);
-      list?.noteScrollTopWritten(el.scrollTop, 'place');
+      list.current?.noteScrollTopWritten(el.scrollTop, 'place');
     },
     readerInputRevision: () => revision,
     watchReaderInput(el) {
@@ -42,12 +95,12 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
       if (el) shiftWithContent(el, change.target - liveTop);
       return 'shift';
     },
-  } satisfies StandaloneVirtualizerScrollHost;
+  } satisfies StandaloneListHost;
   if (anchor !== 'row') return host;
   return {
     ...host,
     preserveScrollAnchor(delta: number) {
-      if (delta) list?.preserveScrollAnchor(delta);
+      if (delta) list.current?.preserveScrollAnchor(delta);
     },
   };
 }

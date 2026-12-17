@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { createScrollLayout, settleScrollLayout } from './layout';
+import { createScrollLayout } from './layout';
 import { registerNestedScroller } from './wheelAttribution';
 
 afterEach(() => vi.useRealTimers());
@@ -75,7 +75,7 @@ describe('content shifts during native scrolling', () => {
     expect(layout.shift(box, 300, 40)).toBeNull();
     vi.advanceTimersByTime(10_000);
     expect(moved).not.toHaveBeenCalled();
-    settleScrollLayout(el);
+    layout.settle();
     expect(el.scrollTop).toBe(340);
     expect(layout.origin).toBe(0);
     expect(layout.shift(box, 340, 10)).toBe(10);
@@ -240,13 +240,13 @@ describe('content shifts during native scrolling', () => {
     const { el, box, layout, travel, detach, moved } = fixture();
     travel(400);
     layout.shift(box, 400, 100);
-    settleScrollLayout(el);
+    layout.settle();
     expect(el.scrollTop).toBe(500);
     travel(490);
     layout.shift(box, 490, 20);
     detach();
     expect(el.scrollTop).toBe(510);
-    settleScrollLayout(el);
+    layout.settle();
     el.dispatchEvent(new Event('scrollend'));
     expect(vi.getTimerCount()).toBe(0);
     expect(moved).toHaveBeenCalledTimes(2);

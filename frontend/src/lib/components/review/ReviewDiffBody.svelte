@@ -597,7 +597,6 @@
     bind:scroller={scrollEl}
     onscrollend={() => saveReadingPosition(scrollKey, readingAnchor)}
     owner={scrollHost}
-    list={listRef}
     scrollbarLabel="Scroll review diff"
     class="bg-surface-0"
     {@attach holdScroller}

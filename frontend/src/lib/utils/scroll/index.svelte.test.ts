@@ -378,6 +378,38 @@ describe('createUseStickToBottomController', () => {
   });
 
   describe('virtualizerHost', () => {
+    it('moves both geometry and write receipts to the replacement before the old list cleans up', () => {
+      geom.scrollTop = 120;
+      controller.attach(scrollEl, 'virtualizer');
+      const host = controller.virtualizerHost;
+      const stopFirst = vi.fn();
+      const stopSecond = vi.fn();
+      const oldWrite = vi.fn();
+      const write = vi.fn();
+      const first = host.connect({
+        beginReading() {},
+        restoreRange() { controller.applyMeasuredShift(60); },
+        noteScrollTopWritten: oldWrite,
+        subscribeContentGeometry: () => stopFirst,
+      });
+      const second = host.connect({
+        beginReading() {},
+        restoreRange() {},
+        noteScrollTopWritten: write,
+        subscribeContentGeometry: () => stopSecond,
+      });
+      expect(stopFirst).toHaveBeenCalledOnce();
+      expect(oldWrite).toHaveBeenCalledWith(180, 'shift');
+      first();
+      controller.readAt(90);
+      expect(oldWrite).toHaveBeenCalledOnce();
+      expect(write).toHaveBeenCalledOnce();
+      expect(write).toHaveBeenCalledWith(90, 'place');
+      expect(stopSecond).not.toHaveBeenCalled();
+      second();
+      expect(stopSecond).toHaveBeenCalledOnce();
+    });
+
     it('is one stable controlled host over the controller ports', () => {
       const host = controller.virtualizerHost;
       expect(controller.virtualizerHost).toBe(host);
@@ -407,6 +439,7 @@ describe('createUseStickToBottomController', () => {
       const beginReading = vi.fn();
       const unsubscribe = host.connect({
         beginReading,
+        restoreRange() {},
         noteScrollTopWritten(top) {
           expect(controller.owner).toBe('reading');
           placed.push(top);

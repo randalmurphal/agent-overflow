@@ -55,7 +55,7 @@ export class ScrollbarGeometry {
 
   subscribe(listener: GeometryListener): () => void {
     this.listener = listener;
-    return () => { this.listener = undefined; };
+    return () => { if (this.listener === listener) this.listener = undefined; };
   }
 }
 

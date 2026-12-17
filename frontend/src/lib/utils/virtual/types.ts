@@ -93,8 +93,11 @@ export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 export interface VirtualizerConnection {
   /** Sample the reading line before a resize can precede the first scroll. */
   readonly beginReading: () => void;
+  /** Restore the full range before computing a navigation target. */
+  readonly restoreRange: () => void;
   readonly noteScrollTopWritten: ScrollWriteListener;
-  readonly subscribeContentGeometry: TimelineVirtualizerHandle['subscribeContentGeometry'];
+  /** Replay the current complete sample, then report changes after flush. */
+  readonly subscribeContentGeometry: (onSample: (sample: ContentGeometrySample) => void) => () => void;
 }
 
 // Function properties keep compensation parameters contravariant. The
@@ -162,8 +165,6 @@ export interface TimelineVirtualizerHandle {
   /** Resolve after the selected mounted rows have remeasured and the
    * resulting window has committed. Omit select for a full replacement. */
   measureMountedRows(signal: AbortSignal, select?: (index: number) => boolean): Promise<void>;
-  /** Replay the current complete sample synchronously, then publish changes after flush. */
-  subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
   getScrollOffset(): number;
   getViewportSize(): number;
   getScrollSize(): number;

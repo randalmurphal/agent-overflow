@@ -84,13 +84,17 @@ describe('LongListVirtualizer', () => {
     const { harness, scrollEl } = await mountHarness(makeRows(200));
     harness.place(2000);
     await settle(scrollEl);
+    const oldHeights: number[] = [];
+    const detachOld = harness.observeHeight(height => oldHeights.push(height));
     const heights: number[] = [];
-    const off = harness.handle()!.subscribeContentGeometry(({ height }) => heights.push(height));
+    const off = harness.observeHeight(height => heights.push(height));
+    detachOld();
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
     harness.preserveScrollAnchor(5000);
     await raf();
     expect(scrollEl.scrollTop).toBe(2000);
     expect(topRow(scrollEl).index).toBe(70);
+    expect(oldHeights).toEqual([20000]);
     expect(heights.at(-1)).toBe(15000);
     off();
   });

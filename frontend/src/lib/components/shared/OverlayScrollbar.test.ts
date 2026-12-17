@@ -126,6 +126,7 @@ function controlFor(target: HTMLElement, handlers: {
   return {
     geometry: new ScrollbarGeometry(),
     get following() { return handlers.following?.() ?? false; },
+    restoreRange() {},
     begin: () => handlers.begin?.(),
     scrollTo: (top: number) => { target.scrollTop = top; },
     end: (atBottom: boolean) => handlers.end?.(atBottom),
@@ -761,6 +762,7 @@ describe('<OverlayScrollbar>', () => {
     const control = {
       geometry: new ScrollbarGeometry(),
       following: false,
+      restoreRange() {},
       begin: () => { events.push('begin'); },
       scrollTo: (top: number) => {
         events.push(`scrollTo:${Math.round(top)}`);

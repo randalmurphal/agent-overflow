@@ -51,6 +51,10 @@
     scrollHost.preserveScrollAnchor(delta);
   }
 
+  export function observeHeight(report: (height: number) => void): () => void {
+    return scrollHost.attachViewport(({ height }) => report(height));
+  }
+
   export function place(top: number): void {
     scrollHost.applyScrollTarget(top);
   }
