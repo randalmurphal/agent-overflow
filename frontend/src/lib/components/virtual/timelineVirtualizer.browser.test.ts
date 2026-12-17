@@ -1166,6 +1166,33 @@ describe('straddling-row attribution (reading anchor)', () => {
     expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(640);
   });
 
+  it.each([
+    ['inside', 9],
+    ['into', 18],
+  ] as const)('keeps travel %s a paragraph margin when the head shrinks in the same frame', async (_, start) => {
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    const row = rowEl(scrollEl, 'tall')!;
+    const body = row.querySelector<HTMLElement>('[data-row-body]')!;
+    body.style.marginTop = '16px';
+    body.textContent = 'Reading here';
+    const top = TALL_INDEX * SHORT_PX + HEAD_PX + start;
+    scrollEl.scrollTop = top;
+    await waitForStableGeometry(scrollEl, 'reading point by the margin');
+    const rect = scrollEl.getBoundingClientRect();
+    expect(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 1)).toBe(start < 16 ? row : body);
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        scrollEl.scrollTop -= 5;
+        harness.growRowHead('tall', -190);
+        resolve();
+      });
+    });
+    await waitForStableGeometry(scrollEl, 'head shrink during scroll');
+
+    expect(compensations.map((c) => c.delta)).toEqual([-190]);
+    expect(compensations[0].target).toBe(top - 5 - 190);
+  });
+
   it('preserves reading-anchor compensation across a same-frame undelivered 1px scroll inside the same element', async () => {
     // Same-element 1px undelivered scroll + head growth in one rAF callback:
     // reading point stays inside the 800px body element, so head growth (+55px)

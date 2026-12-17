@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as readingEdge from '../findReadingEdge';
 import {
   READING_ANCHOR_UNSTABLE_ATTR,
   measureReadingAnchorShift,
@@ -6,9 +7,7 @@ import {
   sampleReadingAnchor,
 } from './readingAnchor';
 
-// happy-dom reports zero geometry, so every rect in this suite is stubbed.
-// Rects are the ONLY input the module reads besides the hit test, which
-// makes stubbing them a faithful model rather than a shortcut.
+// happy-dom provides no layout, so supply the rectangles and hit tests.
 function stubRect(el: Element, top: number, width = 800, height = 100): void {
   vi.spyOn(el, 'getBoundingClientRect').mockImplementation(
     () => ({ top, left: 0, width, height, bottom: top + height, right: width, x: 0, y: top, toJSON: () => ({}) }) as DOMRect,
@@ -94,13 +93,86 @@ describe('sampleReadingAnchor', () => {
       { top: 120, left: 40, width: 800, height: 600, bottom: 720, right: 840, x: 40, y: 120, toJSON: () => ({}) } as DOMRect,
     );
     Object.defineProperty(scroller, 'clientTop', { value: 3, configurable: true });
-    stubRect(row, 0);
+    stubRect(row, 0, 900);
     stubRect(inner, 0);
     hit = inner;
 
     sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null });
 
     expect(document.elementFromPoint).toHaveBeenCalledWith(440, 124); // left + width/2, top + clientTop + 1
+  });
+
+  it('samples the visible row when a wider WebKit scroller is clipped', () => {
+    const { scroller, row, inner } = makeScroller();
+    stubRect(scroller, 0, 2049);
+    stubRect(row, -300, 560);
+    stubRect(inner, -40, 560);
+    hit = inner;
+
+    sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null });
+
+    expect(document.elementFromPoint).toHaveBeenCalledWith(280, 1);
+  });
+
+  it('keeps the sample inside the window when both row and scroller extend past it', () => {
+    const { scroller, row, inner } = makeScroller();
+    const wide = window.innerWidth * 3;
+    stubRect(scroller, 0, wide);
+    stubRect(row, -300, wide);
+    stubRect(inner, -40, wide);
+    hit = inner;
+
+    sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null });
+
+    expect(document.elementFromPoint).toHaveBeenCalledWith(window.innerWidth / 2, 1);
+  });
+
+  it('uses the block below a gap even if the caret lands at the end of the previous block', () => {
+    const { scroller, row, inner } = makeScroller();
+    const group = document.createElement('div');
+    const next = document.createElement('p');
+    const link = document.createElement('a');
+    link.textContent = 'Previous';
+    inner.append(link);
+    group.append(inner, next);
+    row.append(group);
+    stubRect(row, -300);
+    stubRect(group, -300);
+    stubRect(inner, -105);
+    stubRect(next, 8);
+    hit = group;
+    vi.spyOn(readingEdge, 'caretAt').mockReturnValue({ node: link.firstChild!, offset: 8 });
+    const sample = () => sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
+
+    const anchor = sample();
+    expect(anchor.anchorEl).toBe(next);
+    expect(readingAnchorContainsOffset(anchor, 294)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 293)).toBe(false);
+    expect(readingAnchorContainsOffset(anchor, 307)).toBe(true);
+    next.setAttribute(READING_ANCHOR_UNSTABLE_ATTR, '');
+    expect(sample().anchorEl).toBe(group);
+    next.removeAttribute(READING_ANCHOR_UNSTABLE_ATTR);
+
+    // While the edge is in whitespace, a change in the paragraph's own
+    // height on rewrap is entirely below it.
+    stubRect(row, -300, 600);
+    stubRect(next, -33, 600, 250);
+    expect(measureReadingAnchorShift(anchor)).toBe(-41);
+  });
+
+  it('counts whitespace between blocks as a gap and stops at intervening text', () => {
+    const { scroller, row, inner } = makeScroller();
+    const earlier = document.createElement('p');
+    const separation = document.createTextNode(' ');
+    row.prepend(earlier, separation, document.createComment(''));
+    stubRect(row, -300);
+    stubRect(earlier, -116);
+    stubRect(inner, -2);
+    hit = inner;
+    const sample = () => sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
+    expect(readingAnchorContainsOffset(sample(), 295)).toBe(true);
+    separation.data = 'A line between them.';
+    expect(readingAnchorContainsOffset(sample(), 295)).toBe(false);
   });
 
   it('returns null when the hit sits inside a container marked data-reading-anchor-unstable', () => {
@@ -146,6 +218,30 @@ describe('measureReadingAnchorShift', () => {
     expect(measureReadingAnchorShift(anchor)).toBeCloseTo(-24.6);
   });
 
+  it.each([
+    ['keeps the text below a partly visible placeholder fixed', 600, -200],
+    ['keeps progress when a placeholder fills the viewport', 70, -150],
+  ] as const)('%s', (_, viewport, expected) => {
+    const { scroller, row, inner } = makeScroller();
+    const source = document.createElement('pre');
+    inner.setAttribute('data-reading-anchor-reflow', '');
+    inner.append(source);
+    stubRect(scroller, 0, 800, viewport);
+    stubRect(row, -300, 800, 1000);
+    stubRect(inner, -299, 800, 400);
+    hit = source;
+    const anchor = sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
+    expect(anchor.anchorEl).toBe(inner);
+
+    const drawing = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    inner.replaceChildren(drawing);
+    stubRect(inner, -299, 800, 200);
+    expect(measureReadingAnchorShift(anchor)).toBe(expected);
+    hit = drawing;
+    stubRect(inner, -100, 800, 200);
+    expect(sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })?.anchorEl).toBe(inner);
+  });
+
   it('ignores a change below the reading point at the same wrap width', () => {
     const { row, inner, anchor } = sample();
     stubRect(row, -300, 800, 450);
@@ -189,7 +285,7 @@ describe('measureReadingAnchorShift', () => {
 
 describe('readingAnchorContainsOffset', () => {
   it('stays true while undelivered travel remains within the sampled element bounds', () => {
-    const anchor = { scrollTop: 1500, offsetWithinAnchor: 100, anchorHeight: 800 };
+    const anchor = { scrollTop: 1500, offsetWithinAnchor: 100, anchorHeight: 800, leadingGap: 0 };
     expect(readingAnchorContainsOffset(anchor, 1500)).toBe(true);
     expect(readingAnchorContainsOffset(anchor, 1501)).toBe(true);
     expect(readingAnchorContainsOffset(anchor, 1400)).toBe(true);

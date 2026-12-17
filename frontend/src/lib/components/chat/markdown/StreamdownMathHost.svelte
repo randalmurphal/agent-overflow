@@ -144,6 +144,7 @@
     {@attach watchMathRendered}
     class={[hostClass, 'math-host-with-fallback']}
     class:math-rendered={mathRendered}
+    data-reading-anchor-reflow
     data-math-source={token.text}
     data-find-skip
     style:--math-cached-min-h={cachedRenderedHeight ? `${cachedRenderedHeight}px` : null}

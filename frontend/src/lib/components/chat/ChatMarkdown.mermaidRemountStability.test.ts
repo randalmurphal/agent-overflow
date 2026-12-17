@@ -101,6 +101,7 @@ describe('<ChatMarkdown> mermaid host: cached min-height emitted on mount', () =
     const wrapper = r.container.querySelector(
       '.mermaid-host-with-fallback',
     ) as HTMLElement;
+    expect(wrapper.hasAttribute('data-reading-anchor-reflow')).toBe(true);
     insertRenderedMermaidSvg(wrapper);
 
     await waitFor(() => {

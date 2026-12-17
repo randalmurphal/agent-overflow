@@ -47,6 +47,7 @@ export const PROJECT_FILES = {
       /[\\/]chat-width\.spec\.ts$/,
       /[\\/]interface-scale\.spec\.ts$/,
       /[\\/]scroll-dpr\.spec\.ts$/,
+      /[\\/]timeline-reading-position\.spec\.ts$/,
       SEND_CONFIRMATION,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],
