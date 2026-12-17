@@ -923,6 +923,10 @@
     const host = scrollHost;
     return untrack(() => host.connect({
       beginReading,
+      preserveScrollAnchor(delta: number) {
+        position.preserveScrollAnchor(delta, container);
+        beginReading();
+      },
       noteScrollTopWritten: position.noteScrollTopWritten,
       subscribeContentGeometry,
     }));

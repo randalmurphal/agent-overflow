@@ -45,8 +45,7 @@ export function createListPosition(source: ListPositionSource) {
     // A shrink can clamp the viewport as soon as the margin leaves.
     // Include any travel that reached the DOM before its scroll event.
     top = before;
-    write(capture(leadingShift(delta)));
-    source.invalidate();
+    shiftAfterCommit(delta);
   });
 
   function rowStart(): number {
@@ -199,6 +198,22 @@ export function createListPosition(source: ListPositionSource) {
     return shift !== null;
   }
 
+  // A more precise reference (for example a focused editor inside a row)
+  // supersedes index alignment. Keep the correction relative during motion.
+  function preserveScrollAnchor(delta: number, box: HTMLElement | undefined): void {
+    navigation.clear();
+    syncBeforeMutation(false);
+    shiftAfterCommit(layout.shift(box, top, delta));
+  }
+
+  // After the row flush, publish the new extent even if the same rows
+  // stay mounted. A held shift changes the window without a scroll echo.
+  function shiftAfterCommit(delta: number | null): void {
+    if (delta === null) engine.reconcileScrollOffset(engineOffset(top));
+    else write(capture(leadingShift(delta)));
+    source.invalidate();
+  }
+
   function write({ change, host, mark }: PendingShift): void {
     const el = source.scroller;
     const live = liveTop();
@@ -259,6 +274,6 @@ export function createListPosition(source: ListPositionSource) {
     get top() { return top; },
     rowStart, readingEdge, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
     syncBeforeMutation, revalidate, eventTop, observe, noteScrollTopWritten,
-    headerChanged, queueUpdate, update, commit, scrollToIndex,
+    headerChanged, queueUpdate, update, commit, preserveScrollAnchor, scrollToIndex,
   };
 }

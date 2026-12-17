@@ -46,6 +46,11 @@
     return listRef;
   }
 
+  export function preserveScrollAnchor(delta: number): void {
+    if (!('preserveScrollAnchor' in scrollHost)) throw new Error('Expected a row anchor');
+    scrollHost.preserveScrollAnchor(delta);
+  }
+
   export function place(top: number): void {
     scrollHost.applyScrollTarget(top);
   }

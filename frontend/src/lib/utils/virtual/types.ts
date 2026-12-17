@@ -121,12 +121,17 @@ export interface ControlledVirtualizerScrollHost {
   readonly followsBottom: () => boolean;
 }
 
+export interface StandaloneListConnection extends VirtualizerConnection {
+  /** Residual movement of a more specific reading point after row layout. */
+  preserveScrollAnchor(delta: number): void;
+}
+
 // Standalone documents use DOM offsets. Only the controller has a ledger,
 // with a pre-layout clamp mark and a separate live position.
 export interface StandaloneVirtualizerScrollHost {
   readonly kind: 'standalone';
   readonly applyScrollTarget: ControlledVirtualizerScrollHost['applyScrollTarget'];
-  readonly connect: ControlledVirtualizerScrollHost['connect'];
+  readonly connect: (list: StandaloneListConnection) => () => void;
   readonly trackReadingAnchor?: (offset?: number) => boolean;
   readonly readerInputRevision: ControlledVirtualizerScrollHost['readerInputRevision'];
   readonly watchReaderInput: (scroller: HTMLElement) => () => void;

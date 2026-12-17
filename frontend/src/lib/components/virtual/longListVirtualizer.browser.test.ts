@@ -80,6 +80,21 @@ function contentPosition(scrollEl: HTMLElement, rowPx: number): number {
 }
 
 describe('LongListVirtualizer', () => {
+  it('publishes the held extent and renders its rows before the wheel moves', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(200));
+    harness.place(2000);
+    await settle(scrollEl);
+    const heights: number[] = [];
+    const off = harness.handle()!.subscribeContentGeometry(({ height }) => heights.push(height));
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    harness.preserveScrollAnchor(5000);
+    await raf();
+    expect(scrollEl.scrollTop).toBe(2000);
+    expect(topRow(scrollEl).index).toBe(70);
+    expect(heights.at(-1)).toBe(15000);
+    off();
+  });
+
   it.each([
     ['exact', 100, 100],
     ['estimated', 1000, 60],

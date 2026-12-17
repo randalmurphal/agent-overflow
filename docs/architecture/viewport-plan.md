@@ -325,12 +325,12 @@ one writer throughout. Do not run two controllers against a live element.
 ### 4. Own all effects on each managed element
 
 First use the current ledger and layout implementation behind the
-attachment. Move standalone placement, the three direct diff holds in
-`restoreAnchor` and `restoreFocusedEditor`, board and backlog edge scrolling,
-overlay measurement and scrollbar placement through it. Classify editor
-preservation as a hold, opening as a placement, and drag as deliberate
-navigation. Check selection, IME, sticky headings and implicit focus
-scrolls. A browser can move an ancestor without a direct assignment.
+attachment. Consolidate standalone placement, overlay measurement and
+scrollbar placement there. Keep the diff's distinction between a hold
+and a placement. Board and backlog keep a fixed offset, so edge scrolling
+currently needs no layout correction. Treat drag as deliberate navigation
+when these surfaces share the attachment. Check selection, IME, sticky
+headings and implicit focus scrolls. A browser can move an ancestor without a direct assignment.
 
 Check the review section and its enclosing diff together for fragment
 links, thread jumps and editor focus. Request movement from each owner

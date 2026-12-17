@@ -53,6 +53,9 @@ scroll controller (`utils/scroll/`).
     app writes from native travel. The board and backlog keep the offset on data
     changes. The pull request list holds the first position at the top
     and the reading row elsewhere. Other static lists hold the reading row.
+    After a diff reload, pass any remaining displacement of the editor or
+    line to the row host's `preserveScrollAnchor`. The list accounts for
+    pending travel and keeps the right rows mounted through the gesture.
 - `utils/scroll/` owns intent and programmatic writes for each controlled
   scroller.
   - `index.svelte.ts` connects the controller, observer, spring and ledger.
