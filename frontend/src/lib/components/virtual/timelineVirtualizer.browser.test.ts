@@ -17,7 +17,6 @@ import type {
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
-import { SCROLL_END_IDLE_MS, WHEEL_CONTINUATION_MIN_MS } from '../../utils/virtual/scrollEndSynthesis';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
@@ -62,7 +61,6 @@ function mountHarness(
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
-    onscrollend: () => void;
     onCompensation: (compensation: EngineCompensation) => void;
     applyScrollTarget: (top: number) => void;
     readerInputRevision: () => number;
@@ -234,6 +232,19 @@ describe('mount + tail seeding', () => {
     ctx.harness.setRows([...before.slice(-6), ...before.slice(0, -6)]);
     await waitForStableGeometry(ctx.scrollEl, 'unconsumed compensation');
     expect(rowEl(ctx.scrollEl, 'row-53')).not.toBeNull();
+  });
+
+  it('skips reading-point hit tests when scrolling through exact rows', async () => {
+    const { scrollEl } = mountHarness({ estimate: { at: () => ROW_PX, isExact: () => true } });
+    await pinToBottomAndSettle(scrollEl, 'initial bottom');
+    const hit = vi.spyOn(document, 'elementFromPoint');
+    try {
+      scrollEl.scrollTop -= 5;
+      scrollEl.dispatchEvent(new Event('scroll'));
+      expect(hit).not.toHaveBeenCalled();
+    } finally {
+      hit.mockRestore();
+    }
   });
 
   it('reuses the intent owner scrollTop observation', async () => {
@@ -611,6 +622,283 @@ describe('exact leading header', () => {
     expect(rowEl(scrollEl, 'row-1')).toBe(anchor);
     expect(anchor.getBoundingClientRect().top).toBeCloseTo(anchorTop, 0);
   });
+
+  // Move and resize in the same task, before Chromium can send scrollend.
+  // This exercises the same frame conversion as a slow wheel on WebKit.
+  async function readingThroughHeaderResize(header = 60, next = 220, top = 416) {
+    const shifts: number[] = [];
+    const ctx = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      renderAll: true,
+      headerSize: header,
+      footerSize: 40,
+      onCompensation: ({ delta, target }) => {
+        shifts.push(delta);
+        ctx.scrollEl.scrollTop = target;
+      },
+    });
+    const { scrollEl, harness } = ctx;
+    await waitForStableGeometry(scrollEl, 'reading frame');
+    const list = harness.handle()!;
+    scrollEl.scrollTop = top;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    shifts.length = 0;
+    harness.setHeaderSize(next);
+    await tick();
+    return { scrollEl, harness, list, shifts };
+  }
+
+  it('reports the same visible rows and extent as the DOM on both sides of scrollend', async () => {
+    const { scrollEl, list, shifts, harness } = await readingThroughHeaderResize();
+    function check(top: number, height: number) {
+      expect(list.getScrollOffset()).toBe(scrollEl.scrollTop);
+      expect(list.getScrollOffset()).toBe(top);
+      expect(list.getTotalSize()).toBe(scrollEl.scrollHeight);
+      expect(list.getScrollSize()).toBe(height);
+      const index = list.findItemIndex(top);
+      expect(index).toBe(3);
+      const y = rowEl(scrollEl, 'row-3')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+      expect(list.getItemOffset(index) - top).toBe(y);
+      expect(y).toBe(-56);
+    }
+    check(416, 2100);
+    // A second correction combines with the first one. The reader moves
+    // another 10 px while the margin is still in effect.
+    scrollEl.scrollTop = 406;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    harness.setHeaderSize(190);
+    await tick();
+    expect(list.getItemOffset(3) - list.getScrollOffset()).toBe(-46);
+    expect(shifts).toEqual([]);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([130]);
+    expect(list.getScrollOffset()).toBe(536);
+    expect(list.getItemOffset(3) - list.getScrollOffset()).toBe(-46);
+    expect(scrollEl.scrollHeight).toBe(2230);
+    expect(list.getTotalSize()).toBe(scrollEl.scrollHeight);
+  });
+
+  it('keeps the current line until the browser finishes the scroll, even across a long pause', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize();
+    const hold = (event: Event) => event.stopImmediatePropagation();
+    scrollEl.addEventListener('scrollend', hold, true);
+    onTestFinished(() => scrollEl.removeEventListener('scrollend', hold, true));
+    const line = () => list.getItemOffset(3) - list.getScrollOffset();
+    expect(line()).toBe(-56);
+
+    // Simulate the browser delivering timers before the remainder of a wheel.
+    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 10_000);
+    onTestFinished(() => now.mockRestore());
+    vi.advanceTimersByTime(10_000);
+    expect(shifts).toEqual([]);
+    expect(scrollEl.scrollTop).toBe(416);
+    expect(line()).toBe(-56);
+    scrollEl.scrollTop -= 40;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(line()).toBe(-16);
+    scrollEl.removeEventListener('scrollend', hold, true);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(536);
+    expect(line()).toBe(-16);
+  });
+
+  it('releases a change when measurement saw the travel before the scroll event', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize(60, 60, 1250);
+    await waitForStableGeometry(scrollEl, 'reader away from both edges');
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    scrollEl.scrollTop -= 40;
+    harness.setHeaderSize(220);
+    await tick();
+    expect(shifts).toEqual([]);
+    expect(scrollEl.scrollTop).toBe(1210);
+
+    await waitForStableGeometry(scrollEl, 'scrollend after measurement');
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(1370);
+  });
+
+  it('counts wheel travel across a correction whose scroll event is still pending', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize(60, 260, 420);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([200]);
+    expect(scrollEl.scrollTop).toBe(620);
+
+    // Input reaches the new range before WebKit reports the +200 write.
+    // A subpixel readback difference on that write is not reader travel.
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
+    const echo = new Event('scroll');
+    recordScrollEventObservation(echo, 620.0001);
+    scrollEl.dispatchEvent(echo);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
+
+    // Measurement sees the first 20 px before the next scroll event.
+    scrollEl.scrollTop = 600;
+    harness.setHeaderSize(360);
+    await tick();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    scrollEl.scrollTop = 595;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(shifts).toEqual([200]);
+
+    scrollEl.scrollTop = 590;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(shifts).toEqual([200, 100]);
+    expect(scrollEl.scrollTop).toBe(690);
+  });
+
+  it('restores the full range before computing an index placement', async () => {
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize();
+    expect(shifts).toEqual([]);
+    list.scrollToIndex(1, { align: 'start' });
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(320);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(rowEl(scrollEl, 'row-1')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
+  });
+
+  it('keeps unreported travel through the clamp when returning a shrink near the bottom', async () => {
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize(220, 60, 1590);
+    expect(shifts).toEqual([]);
+    expect(scrollEl.scrollHeight).toBe(2260);
+    scrollEl.scrollTop += 20;
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([-160]);
+    expect(scrollEl.scrollHeight).toBe(2100);
+    expect(list.getScrollOffset()).toBe(1450);
+    expect(scrollEl.scrollTop).toBe(1450);
+  });
+
+  it('keeps the reader at the same line when the keyed list remounts on the same scroller', async () => {
+    const { scrollEl, harness, shifts, list } = await readingThroughHeaderResize();
+    expect(shifts).toEqual([]);
+    harness.setListKey('remount');
+    await tick();
+    expect(harness.handle()).not.toBe(list);
+    await waitForStableGeometry(scrollEl, 'remounted list');
+    expect(shifts).toEqual([160]);
+    expect(rowEl(scrollEl, 'row-3')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top).toBe(-56);
+  });
+
+  it('does not apply a former list correction to the next thread placement', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize();
+    expect(shifts).toEqual([]);
+    harness.setListKey('next thread');
+    harness.setHeaderSize(80);
+    harness.setRows(makeRows(20).map((row) => ({ ...row, id: 'next-' + row.id })));
+    await tick();
+    harness.handle()!.scrollToIndex(2, { align: 'start' });
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    await waitForStableGeometry(scrollEl, 'next thread');
+    expect(scrollEl.scrollTop).toBe(280);
+    expect(rowEl(scrollEl, 'next-row-2')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
+  });
+
+  it('restores the full range on pause release after a clamp during follow', async () => {
+    const stick = createUseStickToBottomController();
+    onTestFinished(() => stick.detach());
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      renderAll: true,
+      headerSize: 60,
+      footerSize: 200,
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    await waitForStableGeometry(scrollEl, 'before layout pause');
+    stick.jumpToBottom();
+    const release = stick.pauseAutoScroll();
+    harness.setFooterSize(40);
+    await tick();
+    expect(scrollEl.scrollTop).toBe(1500);
+    scrollEl.dispatchEvent(new Event('scroll'));
+    expect(stick.owner).toBe('following');
+    harness.setHeaderSize(220);
+    await tick();
+    release();
+    expect(harness.handle()!.getTotalSize()).toBe(2260);
+    expect(scrollEl.scrollTop).toBe(1660);
+  });
+
+  it('lets a native wheel finish the last pixels after follow resumes inside the landing tolerance', async () => {
+    const stick = createUseStickToBottomController();
+    onTestFinished(() => stick.detach());
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      renderAll: true,
+      headerSize: 60,
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    await waitForStableGeometry(scrollEl, 'wheel landing');
+    const end = scrollEl.scrollHeight - scrollEl.clientHeight;
+    const step = (top: number) => {
+      scrollEl.scrollTop = top;
+      scrollEl.dispatchEvent(new Event('scroll'));
+    };
+    stick.readAt(end - 120);
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 330 }));
+    step(end - 100);
+    harness.setHeaderSize(220);
+    await tick();
+    expect(stick.owner).toBe('reading');
+    expect(scrollEl.scrollTop).toBe(end - 100);
+
+    // A scroll write here would terminate the browser's animation.
+    step(end - 3);
+    expect(stick.owner).toBe('following');
+    expect(scrollEl.scrollTop).toBe(end - 3);
+    step(end);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(scrollEl.scrollTop).toBe(end + 160);
+    expect(scrollEl.scrollHeight - scrollEl.clientHeight).toBe(scrollEl.scrollTop);
+  });
+
+  for (const action of ['placement', 'relative', 'follow', 'shrink'] as const) {
+    it(`reconciles a pending layout shift with the controller on ${action}`, async () => {
+      const stick = createUseStickToBottomController();
+      onTestFinished(() => stick.detach());
+      const shrinking = action === 'shrink';
+      const { harness, scrollEl } = mountHarness({
+        initialRows: makeRows(20),
+        estimate: { at: () => ROW_PX },
+        renderAll: true,
+        headerSize: shrinking ? 220 : 60,
+        footerSize: 40,
+        controlledHost: stick.virtualizerHost,
+      });
+      stick.attach(scrollEl, 'virtualizer');
+      await waitForStableGeometry(scrollEl, 'initial controlled list');
+      const list = harness.handle()!;
+      const start = shrinking ? 1590 : 416;
+      stick.readAt(start + 10);
+      scrollEl.scrollTop = start;
+      scrollEl.dispatchEvent(new Event('scroll'));
+      harness.setHeaderSize(shrinking ? 60 : 220);
+      await tick();
+      expect(list.getScrollOffset()).toBe(start);
+      expect(list.getTotalSize()).toBe(shrinking ? 2260 : 2100);
+      if (action === 'placement') stick.readAt(200);
+      if (action === 'relative') stick.readAt(() => scrollEl.scrollTop + 40);
+      if (action === 'follow') stick.followReplacement();
+      if (shrinking) {
+        scrollEl.scrollTop += 20;
+        scrollEl.dispatchEvent(new Event('scrollend'));
+      }
+      expect(list.getTotalSize()).toBe(shrinking ? 2100 : 2260);
+      const expected = { placement: 200, relative: 616, shrink: 1450, follow: 576 }[action];
+      expect(list.getScrollOffset()).toBe(expected);
+      expect(scrollEl.scrollTop).toBe(expected);
+      scrollEl.dispatchEvent(new Event('scrollend'));
+      expect(scrollEl.scrollTop).toBe(expected);
+    });
+  }
 
   it('keeps transcript identity and reading geometry stable across prepend and header resize', async () => {
     let scrollEl: HTMLElement | undefined;
@@ -1191,6 +1479,210 @@ describe('straddling-row attribution (reading anchor)', () => {
 
     expect(compensations.map((c) => c.delta)).toEqual([-190]);
     expect(compensations[0].target).toBe(top - 5 - 190);
+  });
+
+  async function followTallRow() {
+    const stick = createUseStickToBottomController();
+    const { harness, scrollEl } = mountHarness({
+      initialRows: straddleRows().slice(0, TALL_INDEX + 1),
+      renderAll: true,
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    onTestFinished(stick.detach);
+    await waitForStableGeometry(scrollEl, 'last message measured');
+    stick.jumpToBottom();
+    await waitForStableGeometry(scrollEl, 'following at the bottom');
+    expect(stick.isSticky).toBe(true);
+    const body = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-body]')!;
+    return { stick, harness, scrollEl, body };
+  }
+
+  it('holds the line under a finger before the first drag without making a tap leave follow', async () => {
+    const { stick, harness, scrollEl, body } = await followTallRow();
+    await waitFor(() => stick.isWarm, 'the bottom follow glide is ready');
+    stick.markStructuralContentPending();
+    const start = body.getBoundingClientRect().top;
+    scrollEl.dispatchEvent(new TouchEvent('touchstart'));
+    harness.growRowHead('tall', 160);
+    await raf();
+    await raf();
+    expect(body.getBoundingClientRect().top).toBe(start);
+    expect(stick.isSticky).toBe(true);
+    scrollEl.dispatchEvent(new TouchEvent('touchend'));
+    expect(stick.isSticky).toBe(true);
+  });
+
+  it.each([
+    { delta: 160, lead: 0 },
+    { delta: -160, lead: 0 },
+    { delta: 55, lead: 120 },
+  ])('holds the line through a $delta px resize on the first wheel off the bottom ($lead px ahead)', async ({ delta, lead }) => {
+    const { stick, harness, scrollEl, body } = await followTallRow();
+    const start = body.getBoundingClientRect().top;
+    expect(start).toBeLessThan(scrollEl.getBoundingClientRect().top);
+    const top = scrollEl.scrollTop;
+    // Native scrolling may already have moved the text when the wheel
+    // hands it to the reader. Resize before the first scroll event.
+    await raf();
+    scrollEl.scrollTop -= lead;
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -90 }));
+    expect(stick.isSticky).toBe(false);
+    // An end queued by the previous follow write can arrive before
+    // this gesture has moved the viewport.
+    if (!lead) scrollEl.dispatchEvent(new Event('scrollend'));
+    harness.growRowHead('tall', delta);
+    await raf();
+    await raf();
+    expect(body.getBoundingClientRect().top).toBe(start + lead);
+    if (!lead) expect(scrollEl.scrollTop).toBe(top);
+    scrollEl.scrollTop -= 90;
+    await waitForStableGeometry(scrollEl, 'first wheel through resize');
+    expect(body.getBoundingClientRect().top).toBe(start + lead + 90);
+  });
+
+  async function mountMeasuredRows() {
+    const { harness, scrollEl } = mountHarness({
+      initialRows: straddleRows(), renderAll: true,
+      onCompensation: ({ target }) => { scrollEl.scrollTop = target; },
+    });
+    await waitForStableGeometry(scrollEl, 'all rows measured');
+    return { harness, scrollEl };
+  }
+
+  it.each([
+    { step: 12, delta: 160, offset: 0, observed: false },
+    { step: 12, delta: -160, offset: 3, observed: false },
+    { step: 12, delta: -160, offset: 0, observed: true },
+    { step: 12, delta: 160, offset: 3, observed: true },
+    { step: 180, delta: 160, offset: 0, observed: false },
+    { step: 180, delta: -60, offset: 3, observed: true },
+  ])('preserves a $step px move into or past a resizing row (change $delta, event $observed)', async ({ step, delta, offset, observed }) => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    const crossing = step > SHORT_PX;
+    const next = rowEl(scrollEl, crossing ? 'row-12' : 'row-11')!;
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX + TALL_PX + (crossing ? SHORT_PX : 0) + offset;
+    await waitForStableGeometry(scrollEl, 'at the start of the next row');
+    const before = next.getBoundingClientRect().top;
+    await raf();
+    scrollEl.scrollTop -= step;
+    if (crossing) harness.resizeRow('row-11', SHORT_PX + delta);
+    else harness.growRowHead('tall', delta);
+    await tick();
+    if (observed) scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'entered the resizing row');
+    expect(next.getBoundingClientRect().top).toBe(before + step);
+  });
+
+  it('resamples after a resize at the exact start of a row', async () => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX;
+    await waitForStableGeometry(scrollEl, 'aligned to row top');
+    harness.growRowHead('tall', 160);
+    await waitForStableGeometry(scrollEl, 'first resize below the top');
+    // At depth 500 the old 400 px head would be behind us. The new
+    // head still contains the reading point, so its end can grow freely.
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP;
+    await waitForStableGeometry(scrollEl, 'inside the enlarged head');
+    harness.growRowHead('tall', 55);
+    await waitForStableGeometry(scrollEl, 'second resize below the top');
+    expect(scrollEl.scrollTop).toBe(STRADDLE_SCROLL_TOP);
+  });
+
+  it('releases the previous line when the reader moves a viewport past it', async () => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX + TALL_PX + SHORT_PX;
+    await waitForStableGeometry(scrollEl, 'at the next reply');
+    expect(scrollEl.scrollTop - STRADDLE_SCROLL_TOP).toBeGreaterThan(scrollEl.clientHeight);
+    await raf();
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP;
+    harness.resizeRow('row-11', SHORT_PX + 160);
+    await tick();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'after a jump over the resizing row');
+    expect(scrollEl.scrollTop).toBe(STRADDLE_SCROLL_TOP);
+  });
+
+  it('leaves a new placement alone when a row crossed on the way is still resizing', async () => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX + TALL_PX + SHORT_PX;
+    await waitForStableGeometry(scrollEl, 'at the next reply');
+    await raf();
+    const target = scrollEl.scrollTop - 180;
+    scrollEl.scrollTop = target;
+    harness.externalWrite(target, 'place');
+    harness.resizeRow('row-11', SHORT_PX + 160);
+    await tick();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'after a placement during resize');
+    expect(scrollEl.scrollTop).toBe(target);
+  });
+
+  it('separates a held header correction from travel within a resizing row', async () => {
+    const shifts: number[] = [];
+    const { scrollEl, harness } = mountHarness({
+      initialRows: straddleRows(), headerSize: 400, renderAll: true,
+      onCompensation: ({ delta, target }) => {
+        shifts.push(delta);
+        scrollEl.scrollTop = target;
+      },
+    });
+    await waitForStableGeometry(scrollEl, 'tall row below the header');
+    const list = harness.handle()!;
+    const body = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-body]')!;
+    await raf();
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP + 400;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    shifts.length = 0;
+    const start = body.getBoundingClientRect().top;
+    harness.setHeaderSize(60);
+    await tick();
+    expect(list.getItemOffset(TALL_INDEX) - scrollEl.scrollTop).toBe(-500);
+    expect(shifts).toEqual([]);
+    harness.growRowHead('tall', 55);
+    await tick();
+    // Release after the row grew, before the measurement. The viewport
+    // remains 500 px into the row, despite a 340 px change in scrollTop.
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([-340]);
+    await waitForStableGeometry(scrollEl, 'row growth after header release');
+    expect(shifts).toEqual([-340, 55]);
+    expect(body.getBoundingClientRect().top).toBe(start);
+  });
+
+  it.each([
+    { resize: -160, travel: -9, report: true },
+    { resize: 160, travel: -9, report: false },
+    { resize: -160, travel: 9, report: true },
+    { resize: 160, travel: 9, report: false },
+    { resize: -160, travel: -108, report: false },
+    { resize: 160, travel: 108, report: true },
+  ])('holds the text across a paragraph edge during a $resize px resize and $travel px scroll (reported $report)', async ({
+    resize, travel, report,
+  }) => {
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    const body = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-body]')!;
+    body.style.display = 'flow-root';
+    const line = document.createElement('p');
+    line.style.cssText = 'height:24px;margin:0 0 12px';
+    line.textContent = 'Read here';
+    body.append(line, ...Array.from({ length: 4 }, () => line.cloneNode(true)));
+    const start = travel === -108 ? 128 : travel < 0 ? 27 : 20;
+    const top = TALL_INDEX * SHORT_PX + HEAD_PX + start;
+    scrollEl.scrollTop = top;
+    await waitForStableGeometry(scrollEl, 'reading point at the paragraph edge');
+    const rect = scrollEl.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + 1);
+    expect(hit).toBe(travel === -108 ? body.children[3] : travel < 0 ? body : line);
+
+    await raf();
+    harness.growRowHead('tall', resize);
+    await tick();
+    scrollEl.scrollTop += travel;
+    if (report) scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'paragraph edge crossed during resize');
+    expect(compensations.map((c) => c.delta)).toEqual([resize]);
+    expect(compensations[0].target).toBe(top + travel + resize);
   });
 
   it('preserves reading-anchor compensation across a same-frame undelivered 1px scroll inside the same element', async () => {
@@ -1876,100 +2368,6 @@ describe('scrollToIndex against the browser scroll range', () => {
 
     const top = rowEl(scrollEl, 'new-0')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
     expect(Math.abs(top)).toBeLessThanOrEqual(1);
-  });
-});
-
-describe('scrollend synthesis', () => {
-  it('fires once ~150ms after the last scroll event', async () => {
-    const onscrollend = vi.fn();
-    const { scrollEl } = mountHarness({ onscrollend });
-    await waitForStableGeometry(scrollEl, 'mount');
-    onscrollend.mockClear();
-
-    scrollEl.scrollTop = 1000;
-    await raf();
-    expect(onscrollend).not.toHaveBeenCalled();
-    await waitFor(() => onscrollend.mock.calls.length > 0, 'synthetic scrollend');
-    expect(onscrollend).toHaveBeenCalledTimes(1);
-  });
-
-  it('a cancelled touch still releases the synthetic scrollend', async () => {
-    // A system gesture / context menu ends a touch with touchcancel and
-    // no touchend. A stuck `touching` flag would re-arm the debounce
-    // forever: scrollend (snapshot save, row-UI-state prune) never fires.
-    const onscrollend = vi.fn();
-    const { scrollEl } = mountHarness({ onscrollend });
-    await waitForStableGeometry(scrollEl, 'mount');
-    onscrollend.mockClear();
-
-    scrollEl.dispatchEvent(new TouchEvent('touchstart'));
-    scrollEl.scrollTop = 1000;
-    // Well past the 150ms debounce: the open touch holds scrollend.
-    await waitMs(250);
-    expect(onscrollend).not.toHaveBeenCalled();
-
-    scrollEl.dispatchEvent(new TouchEvent('touchcancel'));
-    await waitFor(() => onscrollend.mock.calls.length > 0, 'scrollend after touchcancel');
-    expect(onscrollend).toHaveBeenCalledTimes(1);
-  });
-
-  // The wheel tests step the debounce on a fake clock: the continuation
-  // window is 50-150ms after the last scroll event, which a real wait on a
-  // busy page can overshoot. The scroll event and the wheel stay real DOM
-  // events. Returns at the scroll event plus WHEEL_CONTINUATION_MIN_MS + 5.
-  async function scrollOnFakeClock() {
-    const onscrollend = vi.fn();
-    let scrolls = 0;
-    const { scrollEl } = mountHarness({
-      onscrollend,
-      onscroll: () => {
-        scrolls++;
-      },
-    });
-    await waitForStableGeometry(scrollEl, 'mount');
-    // A scroll while mounting armed a real timer; once it fired none stands.
-    await waitFor(() => scrolls === 0 || onscrollend.mock.calls.length > 0, 'mount scrollend');
-    onscrollend.mockClear();
-    // The synthesis reads performance.now(); it follows the fake Date.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const now = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
-    onTestFinished(() => {
-      now.mockRestore();
-      vi.useRealTimers();
-    });
-    scrolls = 0;
-    scrollEl.scrollTop = 1000;
-    // The scroll handler arms the idle timer in the task that calls onscroll.
-    await waitFor(() => scrolls > 0, 'scroll event');
-    vi.advanceTimersByTime(WHEEL_CONTINUATION_MIN_MS + 5);
-    return { onscrollend, scrollEl, sinceScroll: WHEEL_CONTINUATION_MIN_MS + 5 };
-  }
-
-  it('a wheel event inside the continuation window holds the synthetic scrollend', async () => {
-    // Wheel events landing 50-150ms after the last scroll event mean the
-    // gesture is still alive through dropped frames; the debounce must
-    // renew once instead of firing mid-gesture.
-    const { onscrollend, scrollEl, sinceScroll } = await scrollOnFakeClock();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 }));
-
-    // Not delivered on the original schedule, nor before the renewed
-    // window ends two idle windows after the scroll event...
-    vi.advanceTimersByTime(2 * SCROLL_END_IDLE_MS - sinceScroll - 1);
-    expect(onscrollend).not.toHaveBeenCalled();
-    // ...when it delivers exactly once.
-    vi.advanceTimersByTime(1);
-    expect(onscrollend).toHaveBeenCalledTimes(1);
-  });
-
-  it('ctrl-wheel (pinch zoom) does not hold the synthetic scrollend', async () => {
-    const { onscrollend, scrollEl, sinceScroll } = await scrollOnFakeClock();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, ctrlKey: true }));
-
-    // Delivered on the original schedule, one idle window after the scroll.
-    vi.advanceTimersByTime(SCROLL_END_IDLE_MS - sinceScroll - 1);
-    expect(onscrollend).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(onscrollend).toHaveBeenCalledTimes(1);
   });
 });
 

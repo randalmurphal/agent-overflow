@@ -107,16 +107,10 @@ Extract the cadence the auto-collapse gate and row-UI prune both
 implement into one module (`components/chat/timelineQuietWork.ts`) and
 make the recent-window prune its third consumer:
 
-- **Triggers** (unchanged, now in one place): structural effects
-  (`threadId` / `timelineRevision` / `revealBoundary` /
-  `activityRuns.revision`), listRef/scrollEl attach, and
-  `handleTimelineScrollEnd`. Debounced one tick.
-- **Quiet condition**, shared: `!autoScrollInFlight()`. This is already
-  the visual-quiet predicate: the sentinel holds `springActive` true
-  across the whole reveal drain (liveness stamps on every reveal tick),
-  so "spring idle" *means* "nothing is streaming visibly and no glide is
-  running". The glide's own settle synthesizes the scrollend that
-  re-runs the scheduler. Deferral loses nothing.
+- Structural changes and native `scrollend` schedule the
+  [quiet passes](frontend-scroll.md). The scheduler checks reader input
+  and the glide before running them. A glide can outlast its final write,
+  so the scheduler rechecks deferred work even without another event.
 - **Sequencing**: at most one *geometry-mutating* pass per quiet
   callback, in deterministic order: (1) recent-window prune retry,
   (2) auto-collapse releases. The remainder is re-scheduled for the

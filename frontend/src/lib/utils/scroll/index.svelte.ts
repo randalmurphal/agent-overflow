@@ -7,6 +7,7 @@ import { motionReduced } from '../reducedMotion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
+import { settleScrollLayout } from './layout';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
@@ -170,7 +171,7 @@ export function createUseStickToBottomController(
       event.phase === 'latched'
         ? at - lastRefusalDiagnosticAt >= WRITE_REFUSAL_DIAGNOSTIC_COOLDOWN_MS
         : refusalLatchDiagnosed;
-    const traceEnabled = isUiRenderTraceEnabled();
+    const traceEnabled = trace && isUiRenderTraceEnabled();
     if (!traceEnabled && !wantDiagnostic) return;
     // DOM diagnostics (computed style is a forced style recompute) only
     // when something below will actually record them.
@@ -192,7 +193,7 @@ export function createUseStickToBottomController(
         overflowY = 'unreadable';
       }
     }
-    if (traceEnabled) trace('scroll.writeRefusal', () => ({
+    if (trace) trace('scroll.writeRefusal', () => ({
       phase: event.phase,
       consecutiveRefusals: event.consecutiveRefusals,
       requested: Math.round(event.requested),
@@ -297,6 +298,7 @@ export function createUseStickToBottomController(
     getScrollEl: () => scrollEl,
     ownershipChanged: () => {
       ownershipRevision += 1;
+      if (intent.owner === 'reading') list?.beginReading();
       publishOwner?.();
     },
     pauseDepth: () => pauseDepth,
@@ -364,7 +366,7 @@ export function createUseStickToBottomController(
       bottomTarget: measureTarget(),
     };
     const caller = resolveEngineCompensation(resolverStateSnapshot(), observation);
-    if (isUiRenderTraceEnabled()) trace('scroll.engineCompensation', () => ({
+    if (trace) trace('scroll.engineCompensation', () => ({
       kind: compensation.kind,
       target: Math.round(compensation.target),
       delta: Math.round(compensation.delta),
@@ -433,7 +435,7 @@ export function createUseStickToBottomController(
 
   function readAt(position: ReadingPosition): void {
     intent.escape();
-    if (typeof position === 'number') {
+    if (typeof position !== 'object') {
       writeVirtualTarget(position);
     } else {
       const { list, index, ...options } = position;
@@ -479,9 +481,17 @@ export function createUseStickToBottomController(
     }
   }
 
+  // Explicit navigation takes over the whole range. A native gesture
+  // can rejoin follow a few pixels before its last frame. Leave that
+  // correction to scrollend so a write cannot cut the gesture short.
+  function resumeFollowing(): void {
+    if (scrollEl) settleScrollLayout(scrollEl);
+    intent.resumeFollowing();
+  }
+
   function jumpToBottom(end?: VirtualEnd): void {
     spring.cancel();
-    intent.resumeFollowing();
+    resumeFollowing();
     if (end) {
       end.list.scrollToIndex(end.lastIndex, { align: 'end' });
     } else {
@@ -491,7 +501,7 @@ export function createUseStickToBottomController(
 
   function finishRestore(destination: 'empty' | 'bottom'): void {
     if (intent.owner !== 'restoring') return;
-    intent.resumeFollowing();
+    resumeFollowing();
     if (destination === 'empty') return;
     observers.beginWarmup();
     claimBottom('restoreBottom');
@@ -523,7 +533,7 @@ export function createUseStickToBottomController(
 
   function notifyContentMaybeGrew(): void {
     const canPin = scrollEl !== undefined && following();
-    if (isUiRenderTraceEnabled()) trace('scroll.notifyContentMaybeGrew', () => ({
+    if (trace) trace('scroll.notifyContentMaybeGrew', () => ({
       willPin: canPin,
       springActive: spring.isActive(),
       owner: intent.owner,
@@ -559,7 +569,7 @@ export function createUseStickToBottomController(
       && isWarm()
       && !motionReduced()
       && (liveContentActiveNow() || spring.structuralAppendPending());
-    if (isUiRenderTraceEnabled()) trace('scroll.notifyLiveContentMaybeGrew', () => ({
+    if (trace) trace('scroll.notifyLiveContentMaybeGrew', () => ({
       canPin,
       willSpring,
       springActive: spring.isActive(),
@@ -629,7 +639,7 @@ export function createUseStickToBottomController(
 
   function pauseAutoScroll(repin = true): () => void {
     pauseDepth += 1;
-    if (isUiRenderTraceEnabled()) trace('scroll.pause.acquire', () => ({
+    if (trace) trace('scroll.pause.acquire', () => ({
       pauseDepth,
       owner: intent.owner,
     }));
@@ -638,8 +648,12 @@ export function createUseStickToBottomController(
       if (released) return;
       released = true;
       pauseDepth -= 1;
-      const willRepin = repin && following();
-      if (isUiRenderTraceEnabled()) trace('scroll.pause.release', () => ({
+      // A pause can include a browser clamp followed by a layout shift.
+      // Return the full scroll range before sampling a new bottom target.
+      const resumed = following();
+      if (resumed && scrollEl) settleScrollLayout(scrollEl);
+      const willRepin = repin && resumed;
+      if (trace) trace('scroll.pause.release', () => ({
         pauseDepth,
         willRepin,
         owner: intent.owner,
@@ -679,7 +693,7 @@ export function createUseStickToBottomController(
     scrollEl = nextScrollEl;
     content = nextContent;
     observers.beginWarmup();
-    if (isUiRenderTraceEnabled()) trace('scroll.attach', () => ({
+    if (trace) trace('scroll.attach', () => ({
       surface: nextScrollEl.dataset?.testid ?? '',
       scrollTop: Math.round(nextScrollEl.scrollTop),
       scrollHeight: Math.round(nextScrollEl.scrollHeight),
@@ -771,7 +785,7 @@ export function createUseStickToBottomController(
     liveScrollTopForMutation,
     captureShiftMark: ledger.captureShiftMark,
     readerInputRevision: () => scrollInputRevision,
-    trackReadingAnchor: () => !isSticky(),
+    followsBottom: isSticky,
   };
 
   return {
@@ -813,7 +827,7 @@ export function createUseStickToBottomController(
     finishRestore,
     beginReconnectRecovery,
     beginContentReconciliation: observers.beginContentReconciliation,
-    followReplacement: intent.resumeFollowing,
+    followReplacement: resumeFollowing,
     resetContentGeometry,
     readAt,
     stopFollowing: intent.escape,

@@ -1,0 +1,171 @@
+// A relative scrollBy composes with a trackpad's in-flight travel, but on
+// WebKit it also ends a native wheel or key animation. During that motion,
+// keep the reading point by moving the start of the content in layout.
+// Return it through the surface writer on native scrollend or when the
+// full range is needed. Time without events says nothing about travel
+// still in the browser's queue.
+import { createLifetime } from '../lifetime';
+import { remainingShift } from './ledger';
+import { inScrollbarGutter, navigationKeyScrollDelta } from './readerInput';
+import type { ScrollDestination } from './types';
+import { wheelConsumedBelow } from './wheelAttribution';
+
+// An overlay scrollbar or a controller taking over a list must see the
+// full range before it measures a destination in that list.
+const layouts = new WeakMap<HTMLElement, () => void>();
+
+export function settleScrollLayout(scroller: HTMLElement): void {
+  layouts.get(scroller)?.();
+}
+
+export function resolveScrollDestination(scroller: HTMLElement, to: ScrollDestination): number {
+  settleScrollLayout(scroller);
+  return typeof to === 'number' ? to : to();
+}
+
+export function createScrollLayout(
+  applyShift: (delta: number, el: HTMLElement, before: number) => void,
+) {
+  let viewport: HTMLElement | undefined;
+  let motion: 'relative' | 'home' | undefined;
+  let awaitingTravel = false;
+  let touching = false;
+  // Outstanding upward pixel input is a distance. An app write can
+  // change every absolute offset before its scroll event arrives.
+  let upwardRemaining: number | undefined;
+  let origin = 0;
+  let content: HTMLElement | undefined;
+
+  // One margin-free content box. The scroll range and the visible rows
+  // move together. A transform would leave the old range scrollable.
+  function reset(): number {
+    const delta = -origin;
+    if (content) content.style.marginTop = '';
+    content = undefined;
+    origin = 0;
+    upwardRemaining = undefined;
+    return delta;
+  }
+
+  function settle(): void {
+    motion = undefined;
+    awaitingTravel = false;
+    upwardRemaining = undefined;
+    if (viewport && origin) {
+      const before = viewport.scrollTop;
+      applyShift(reset(), viewport, before);
+    }
+  }
+
+  // A prepend can put the real start above scrollTop 0. A shrink can
+  // leave space before it. Restore the range within one viewport, after
+  // a complete wheel step. The next step can land before its wheel event.
+  function needsRange(top: number, nextOrigin: number): boolean {
+    const room = top - Math.max(0, nextOrigin);
+    // A trackpad can request fractional pixels on a scroller that reads
+    // back whole pixels. Require movement and every whole pixel requested.
+    const landed = !awaitingTravel && upwardRemaining !== undefined && upwardRemaining < 1;
+    return room <= 0 || (landed && viewport !== undefined && room < viewport.clientHeight);
+  }
+
+  function endTouch(): void {
+    touching = false;
+  }
+
+  function attach(scroller: HTMLElement, onTouchStart?: () => void): () => void {
+    viewport = scroller;
+    layouts.set(scroller, settle);
+    const life = createLifetime();
+    const passive = { passive: true } as const;
+    life.listen(scroller, 'scrollend', () => {
+      // A previous write can finish after a new wheel or key arrived.
+      // That end belongs to the write until the reader has moved.
+      if (!awaitingTravel) settle();
+    }, passive);
+    life.listen(scroller, 'wheel', (event) => {
+      if (event.defaultPrevented || event.ctrlKey || !event.deltaY || wheelConsumedBelow(event, scroller)) return;
+      // A resize can precede the first scroll event. Even a wheel at
+      // the edge that produces no scrollend can safely stay in this frame.
+      motion = 'relative';
+      awaitingTravel = true;
+      // A second notch can arrive before the first finishes.
+      upwardRemaining = event.deltaMode === 0 && event.deltaY < 0
+        ? (upwardRemaining ?? 0) - event.deltaY
+        : undefined;
+    }, passive);
+    life.listen(scroller, 'keydown', (event) => {
+      if (!navigationKeyScrollDelta(event, scroller)) return;
+      if (event.key === 'Home' || event.key === 'End') settle();
+      upwardRemaining = undefined;
+      if (event.key === 'Home') {
+        if (scroller.scrollTop > 0) motion = 'home';
+      } else {
+        motion = 'relative';
+      }
+      awaitingTravel = motion !== undefined;
+    });
+    life.listen(scroller, 'pointerdown', (event) => {
+      if (motion && inScrollbarGutter(scroller, event)) settle();
+    }, passive);
+    life.listen(scroller, 'touchstart', () => {
+      settle();
+      touching = true;
+      onTouchStart?.();
+    }, passive);
+    life.listen(scroller, 'touchend', endTouch, passive);
+    life.listen(scroller, 'touchcancel', endTouch, passive);
+    return () => {
+      life.dispose();
+      touching = false;
+      settle();
+      if (layouts.get(scroller) === settle) layouts.delete(scroller);
+      viewport = undefined;
+    };
+  }
+
+  // Count each native change of the owner's position once. A layout
+  // read can see it first, leaving zero travel for the scroll event.
+  // App writes also produce trusted events but never pay down a step.
+  function noteTravel(delta: number): void {
+    if (!delta) return;
+    awaitingTravel = false;
+    if (upwardRemaining !== undefined) upwardRemaining = Math.max(0, upwardRemaining + delta);
+  }
+
+  function noteScroll(top: number, travel: number): void {
+    // A measurement alone can also see a clamp. Only input and
+    // delivered scroll events start motion.
+    if (travel) motion ??= 'relative';
+    noteTravel(travel);
+    if (motion === 'home' && top <= 0) motion = undefined;
+    if (origin && needsRange(top, origin)) settle();
+  }
+
+  // null means layout already applied the displacement. Otherwise the
+  // writer takes the entire shift, including any earlier held distance.
+  // A missing box means this placement belongs to the surface owner.
+  function shift(box: HTMLElement | undefined, top: number, delta: number): number | null {
+    // Home targets the start of the loaded content. A correction here
+    // cancels the key animation or hides the destination above DOM zero.
+    if (box && motion === 'home') return 0;
+    if (!box || !motion || !viewport || needsRange(top, origin - delta)) {
+      return delta + reset();
+    }
+    origin -= delta;
+    content = box;
+    box.style.marginTop = origin ? `${origin}px` : '';
+    return null;
+  }
+
+  return {
+    attach, noteTravel, noteScroll, shift, settle,
+    get origin() { return origin; },
+    get touching() { return touching; },
+  };
+}
+
+// A virtual list passes the pre-layout mark to its scroll ledger. These
+// surfaces measure displacement after any clamp, including at release.
+export function createMeasuredScrollLayout(write: (el: HTMLElement, delta: number, before: number) => void) {
+  return createScrollLayout((delta, el, before) => write(el, remainingShift(el, before, delta), before));
+}

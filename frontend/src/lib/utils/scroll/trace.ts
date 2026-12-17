@@ -1,17 +1,10 @@
-import { isUiRenderTraceEnabled, recordUiTrace } from '../uiRenderTrace';
+import { UI_TRACE_BUILD_GATE, isUiRenderTraceEnabled, recordUiTrace } from '../uiRenderTrace';
 
-// Diagnostic trace helper for the scroll modules — no-op in production
-// (gated by `isUiRenderTraceEnabled` which only returns true in dev with
-// `VITE_AGENT_OVERFLOW_UI_TRACE=1`, set by `make dev DEBUG=1`). The
-// thunk skips object construction when disabled. Records flow into
-// `${configDir}/ui-trace/ui-render.jsonl` via the same batched
-// `AppendUIRenderTraceBatch` binding the timeline render trace uses.
-//
-// Call sites double-gate with `if (isUiRenderTraceEnabled()) trace(…)`
-// because Rolldown inlines the gate but does not eliminate the closure
-// allocation — the outer guard prevents ~120 closures/sec during
-// spring animation in production builds.
-export function trace(label: string, build: () => Record<string, unknown>): void {
-  if (!isUiRenderTraceEnabled()) return;
-  recordUiTrace(label, build());
+// Guard each call with if (trace). Optional calls leave the payload builders
+// in the production bundle even when the build flag is off.
+// The runtime switch in a trace build decides whether to run that builder.
+export const trace = UI_TRACE_BUILD_GATE ? recordScrollTrace : undefined;
+
+function recordScrollTrace(label: string, build: () => Record<string, unknown>): void {
+  if (isUiRenderTraceEnabled()) recordUiTrace(label, build());
 }

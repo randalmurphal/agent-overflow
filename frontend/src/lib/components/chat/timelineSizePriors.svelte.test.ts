@@ -747,14 +747,7 @@ describe('createTimelineSizePriors', () => {
     __resetSizePriorsStorageForTest();
     vi.useRealTimers();
   });
-  describe('scroll-driven capture rate bound', () => {
-    // `maybePersistSizePriorsInterim` is what the scroll snapshot path
-    // calls, and that path fires per scroll frame. The bound has to hold
-    // in BOTH directions: it must swallow a burst, and it must let the
-    // next real change through once the interval has passed — a bound
-    // that latched would freeze the thread's priors at the first frame of
-    // its cascade, which is exactly the stale-estimate replay this module
-    // exists to prevent.
+  describe('interim capture rate bound', () => {
     function harness(threadId: string) {
       let sizes = [100];
       let node = leaf('a', { summary: 'hi', updatedAt: 1 });

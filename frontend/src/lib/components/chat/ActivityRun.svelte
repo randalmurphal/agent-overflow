@@ -34,6 +34,7 @@
   } from '../../utils/activityRunClip';
   import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
   import { shiftWithContent } from '../../utils/scroll/ledger';
+  import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
@@ -305,11 +306,13 @@
   let measuredClip: HTMLElement | undefined;
   function mountClip(clip: HTMLElement): () => void {
     measuredClip = clip;
+    const detach = layout.attach(clip);
     const snapshot = pane.activityRuns.scrollSnapshot(runId);
     settledFollowing = !snapshot?.escaped && pane.activityRuns.windowAnchor(runId) === null;
     pendingRestoreTop = !settledFollowing && snapshot ? snapshot.scrollTop : null;
     notePlacement(null);
     return () => {
+      detach();
       measuredClip = undefined;
       scrollbarGeometry.update(null);
     };
@@ -332,12 +335,15 @@
   // needed to follow late payloads or hold a reading position.
   let settledFollowing = false;
   let pendingRestoreTop: number | null = null;
-  // A gesture can start inside a child. Keep the last placement until
-  // the clip itself has moved, including across a change of driver.
-  let placedTop: number | null = null;
+  // Keep the last placement until input claims the move, even across
+  // a driver change. Wheel distance starts at the last observed position,
+  // including scrolls that happened before the gesture.
+  let attributedTop: number | null = null;
+  let observedTop: number | null = null;
   let pagingArmed = false;
   function notePlacement(top: number | null): void {
-    placedTop = top;
+    attributedTop = top;
+    observedTop = top;
     pagingArmed = false;
   }
 
@@ -346,13 +352,17 @@
     else settledFollowing = false;
   }
 
+  function followsBottom(): boolean {
+    return stick ? stick.owner === 'following' : settledFollowing;
+  }
+
   function saveInnerScroll(metrics: ScrollMetrics): void {
     // A thread switch can archive this run before teardown. Save each reader
     // position, ignoring the zero reported after its rows leave the DOM.
     if (metrics.scrollHeight <= metrics.clientHeight) return;
     pane.activityRuns.saveScrollSnapshot(runId, {
-      scrollTop: metrics.scrollTop,
-      escaped: stick ? stick.owner !== 'following' : !settledFollowing,
+      scrollTop: metrics.scrollTop - layout.origin,
+      escaped: !followsBottom(),
     });
   }
 
@@ -363,7 +373,20 @@
     saveInnerScroll(metrics);
   }
 
+  const layout = createMeasuredScrollLayout((clip, delta) => {
+    applyRowShift(clip, readScrollMetrics(clip), delta);
+  });
+
   function shiftRows(clip: HTMLElement, metrics: ScrollMetrics, delta: number): void {
+    // A wheel can pass through a following clip to its parent without
+    // ever scrolling the clip. Only a reader holds a layout margin.
+    const box = followsBottom() ? undefined : clipContent(clip);
+    const shift = layout.shift(box, metrics.scrollTop, delta);
+    if (shift === null) saveInnerScroll(metrics);
+    else applyRowShift(clip, metrics, shift);
+  }
+
+  function applyRowShift(clip: HTMLElement, metrics: ScrollMetrics, delta: number): void {
     // Both prepend and head advance measure the remaining shift after layout.
     if (!delta) {
       savePlacement(metrics);
@@ -389,28 +412,28 @@
     if (pagingArmed) return;
     pagingArmed = true;
     const clip = clipEl;
-    if (clip && placedTop !== null) {
+    if (clip && attributedTop !== null) {
       const top = clip.scrollTop;
-      if (Math.abs(placedTop - top) > 1) recordReaderPosition(clip, top);
+      if (Math.abs(attributedTop - top) > 1) recordReaderPosition(clip, top);
     }
   }
 
   function attachSettledClip(clip: HTMLElement, life: Lifetime): void {
     // The controller can retire after native travel but before its input.
-    // Compare to the last placement on this element, including across handoff.
+    // Compare to the last position on this element, including across handoff.
     let travel: UnclaimedTravel | undefined;
     function pendingTravel(top: number, max: number): boolean {
-      if (placedTop === null || top >= Math.min(placedTop, max) - 1) return false;
+      if (attributedTop === null || top >= Math.min(attributedTop, max) - 1) return false;
       if (!travel) {
         travel = new UnclaimedTravel(() => life, measure);
-        travel.observe({ delta: top - placedTop, distFromBottom: max - top }, nowMs());
+        travel.observe({ delta: top - attributedTop, distFromBottom: max - top }, nowMs());
       }
       return travel.deferFollow();
     }
     function measure(): void {
       let metrics = readScrollMetrics(clip);
       const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
-      if (settledFollowing && placedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
+      if (settledFollowing && attributedTop !== max && !pendingTravel(metrics.scrollTop, max)) {
         travel?.clear();
         travel = undefined;
         if (max !== metrics.scrollTop) {
@@ -466,8 +489,13 @@
 
   function onClipScroll(event: Event): void {
     const clip = clipEl;
-    if (!clip || !pagingArmed) return;
-    recordReaderPosition(clip, observedScrollTopFromEvent(event) ?? clip.scrollTop);
+    if (!clip) return;
+    const top = observedScrollTopFromEvent(event) ?? clip.scrollTop;
+    const travel = dragOwner === null && observedTop !== null ? top - observedTop : 0;
+    observedTop = top;
+    if (!pagingArmed) return;
+    recordReaderPosition(clip, top);
+    layout.noteScroll(top, travel);
   }
 
   function recordReaderPosition(clip: HTMLElement, scrollTop: number): void {
@@ -476,13 +504,12 @@
       scrollHeight: clip.scrollHeight,
       clientHeight: clip.clientHeight,
     };
+    attributedTop = scrollTop;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
-    if (!stick && dragOwner === null) {
-      settledFollowing = activityRunAtBottom(metrics);
-      if (settledFollowing) placedTop = scrollTop;
-    }
+    if (!stick && dragOwner === null) settledFollowing = activityRunAtBottom(metrics);
     saveInnerScroll(metrics);
-    if (activityRunShouldMountEarlier(metrics, hiddenEarlier)) void mountEarlier();
+    const logical = atScrollTop(metrics, scrollTop - layout.origin);
+    if (activityRunShouldMountEarlier(logical, hiddenEarlier)) void mountEarlier();
   }
 
   // Keep one writer for the whole gesture. Closing prose can displace a
@@ -603,6 +630,7 @@
     if (row < run.mountedFrom || row >= run.mountedFrom + run.mountedRows) return;
     const el = activityRunChildElement(clip, row);
     if (!el) return;
+    layout.settle();
     if (request.relocated || !activityRunRowFullyVisible(clip, el)) {
       readAt(clip, activityRunCenteredScrollTop(clip, el));
     } else {

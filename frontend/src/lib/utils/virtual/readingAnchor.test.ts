@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createEngine } from './engine';
 import * as readingEdge from '../findReadingEdge';
 import {
   READING_ANCHOR_UNSTABLE_ATTR,
+  createReadingTracker,
   measureReadingAnchorShift,
-  readingAnchorContainsOffset,
   sampleReadingAnchor,
 } from './readingAnchor';
 
@@ -25,6 +26,10 @@ function makeScroller(): { scroller: HTMLElement; row: HTMLElement; inner: HTMLE
   return { scroller, row, inner };
 }
 
+function sampleAt(scroller: HTMLElement, row: HTMLElement, rowDepth: number) {
+  return sampleReadingAnchor({ scroller, row, rowDepth, rowRect: row.getBoundingClientRect() });
+}
+
 let hit: Element | null = null;
 
 beforeEach(() => {
@@ -37,6 +42,34 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+describe('reading across consecutive measurements', () => {
+  it.each(['above', 'below'])('counts only the next change %s the line when layout gets ahead of sampling', (where) => {
+    const { scroller, row, inner } = makeScroller();
+    const engine = createEngine({ itemCount: 1, estimate: { at: () => 1200 }, bufferSize: 0 });
+    engine.applyViewportResize(100);
+    engine.applyMeasurements([[0, 1200]]);
+    engine.applyScroll(500);
+    const tracker = createReadingTracker(engine, new Map([[0, row]]), new WeakMap([[row, 0]]));
+    hit = inner;
+    stubRect(row, -500, 800, 1200.25);
+    stubRect(inner, -40);
+    tracker.sample(scroller, 500, true);
+
+    stubRect(row, -500, 800, 1260);
+    stubRect(inner, 20);
+    const first = engine.applyMeasurements([[0, 1260]], tracker.reference(500));
+    expect(first?.compensation?.delta).toBe(60);
+    engine.noteScrollOffset(560);
+    // Before the post-layout sample another 50 px has appeared. The
+    // browser cannot hit-test the intermediate 1260 px layout anymore.
+    stubRect(row, -560, 800, 1310);
+    stubRect(inner, where === 'above' ? 10 : -40);
+    tracker.sample(scroller, 560, true);
+    const next = engine.applyMeasurements([[0, 1310]], tracker.reference(560));
+    expect(next?.compensation?.delta ?? 0).toBe(where === 'above' ? 50 : 0);
+  });
+});
+
 describe('sampleReadingAnchor', () => {
   it('records the hit element offset from its own row top', () => {
     const { scroller, row, inner } = makeScroller();
@@ -44,22 +77,22 @@ describe('sampleReadingAnchor', () => {
     stubRect(inner, -40);
     hit = inner;
 
-    const anchor = sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null });
+    const anchor = sampleAt(scroller, row, 300);
 
     expect(anchor).not.toBeNull();
     expect(anchor?.rowEl).toBe(row);
-    expect(anchor?.rowHeight).toBe(100);
-    expect(anchor?.scrollTop).toBe(300);
-    expect(anchor?.anchorEl).toBe(inner);
-    expect(anchor?.intraRowOffset).toBe(260); // -40 - (-300)
-    expect(anchor?.offsetWithinAnchor).toBe(41); // (0 + 0 + 1) - (-40)
-    expect(anchor?.anchorHeight).toBe(100);
+    expect(anchor?.sampledHeight).toBe(100);
+    expect(anchor?.rowDepth).toBe(300);
+    expect(anchor?.block.el).toBe(inner);
+    expect(anchor?.block.top).toBe(260); // -40 - (-300)
+    expect(anchor?.point).toBe(301); // one pixel inside the viewport
+    expect(anchor?.block.height).toBe(100);
   });
 
   it('rejects a hit outside the measured row', () => {
     const { scroller, row } = makeScroller();
     hit = scroller;
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
+    expect(sampleAt(scroller, row, 0)).toBeNull();
   });
 
   it('returns null when the hit IS the row (no sub-row information)', () => {
@@ -69,13 +102,13 @@ describe('sampleReadingAnchor', () => {
     const { scroller, row } = makeScroller();
     stubRect(row, -300);
     hit = row;
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
+    expect(sampleAt(scroller, row, 0)).toBeNull();
   });
 
   it('returns null when nothing is painted at the point', () => {
     const { scroller, row } = makeScroller();
     hit = null;
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
+    expect(sampleAt(scroller, row, 0)).toBeNull();
   });
 
   it('returns null for a zero-sized scroller (hidden pane, unmeasured mount)', () => {
@@ -84,7 +117,7 @@ describe('sampleReadingAnchor', () => {
       { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
     );
     hit = inner;
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
+    expect(sampleAt(scroller, row, 0)).toBeNull();
   });
 
   it('hit-tests one px inside the content box, at the horizontal center', () => {
@@ -97,7 +130,7 @@ describe('sampleReadingAnchor', () => {
     stubRect(inner, 0);
     hit = inner;
 
-    sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null });
+    sampleAt(scroller, row, 0);
 
     expect(document.elementFromPoint).toHaveBeenCalledWith(440, 124); // left + width/2, top + clientTop + 1
   });
@@ -109,7 +142,7 @@ describe('sampleReadingAnchor', () => {
     stubRect(inner, -40, 560);
     hit = inner;
 
-    sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null });
+    sampleAt(scroller, row, 300);
 
     expect(document.elementFromPoint).toHaveBeenCalledWith(280, 1);
   });
@@ -122,7 +155,7 @@ describe('sampleReadingAnchor', () => {
     stubRect(inner, -40, wide);
     hit = inner;
 
-    sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null });
+    sampleAt(scroller, row, 300);
 
     expect(document.elementFromPoint).toHaveBeenCalledWith(window.innerWidth / 2, 1);
   });
@@ -142,15 +175,17 @@ describe('sampleReadingAnchor', () => {
     stubRect(next, 8);
     hit = group;
     vi.spyOn(readingEdge, 'caretAt').mockReturnValue({ node: link.firstChild!, offset: 8 });
-    const sample = () => sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
+    const sample = () => sampleAt(scroller, row, 300)!;
 
     const anchor = sample();
-    expect(anchor.anchorEl).toBe(next);
-    expect(readingAnchorContainsOffset(anchor, 294)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 293)).toBe(false);
-    expect(readingAnchorContainsOffset(anchor, 307)).toBe(true);
+    expect(anchor.block.el).toBe(next);
+    stubRect(next, 28);
+    expect(measureReadingAnchorShift({ ...anchor }, 294)).toBe(20); // start of gap
+    expect(measureReadingAnchorShift({ ...anchor }, 293)).toBe(0); // preceding line
+    expect(measureReadingAnchorShift({ ...anchor }, 307)).toBe(20); // following line
+    stubRect(next, 8);
     next.setAttribute(READING_ANCHOR_UNSTABLE_ATTR, '');
-    expect(sample().anchorEl).toBe(group);
+    expect(sample().block.el).toBe(group);
     next.removeAttribute(READING_ANCHOR_UNSTABLE_ATTR);
 
     // While the edge is in whitespace, a change in the paragraph's own
@@ -169,10 +204,27 @@ describe('sampleReadingAnchor', () => {
     stubRect(earlier, -116);
     stubRect(inner, -2);
     hit = inner;
-    const sample = () => sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
-    expect(readingAnchorContainsOffset(sample(), 295)).toBe(true);
+    const sample = () => sampleAt(scroller, row, 300)!;
+    expect(sample().above?.el).toBe(earlier);
     separation.data = 'A line between them.';
-    expect(readingAnchorContainsOffset(sample(), 295)).toBe(false);
+    expect(sample().above).toBeNull();
+  });
+
+  it('does not use a transient or detached preceding block as a reference', () => {
+    const { scroller, row, inner } = makeScroller();
+    const earlier = document.createElement('div');
+    row.prepend(earlier);
+    stubRect(row, -300);
+    stubRect(earlier, -116);
+    stubRect(inner, -2);
+    hit = inner;
+    const anchor = () => sampleAt(scroller, row, 300)!;
+    earlier.setAttribute(READING_ANCHOR_UNSTABLE_ATTR, '');
+    expect(anchor().above).toBeNull();
+    earlier.removeAttribute(READING_ANCHOR_UNSTABLE_ATTR);
+    const sample = anchor();
+    earlier.remove();
+    expect(measureReadingAnchorShift(sample, 270)).toBeNull();
   });
 
   it('returns null when the hit sits inside a container marked data-reading-anchor-unstable', () => {
@@ -188,15 +240,15 @@ describe('sampleReadingAnchor', () => {
     stubRect(volatileBlock, -40);
 
     hit = volatileBlock;
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
+    expect(sampleAt(scroller, row, 0)).toBeNull();
 
     hit = volatile;
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null })).toBeNull();
+    expect(sampleAt(scroller, row, 0)).toBeNull();
 
     // Sibling content outside the unstable container remains eligible.
     hit = inner;
-    const stableAnchor = sampleReadingAnchor({ scroller, row, scrollTop: 0, previous: null });
-    expect(stableAnchor?.anchorEl).toBe(inner);
+    const stableAnchor = sampleAt(scroller, row, 0);
+    expect(stableAnchor?.block.el).toBe(inner);
   });
 });
 
@@ -206,7 +258,7 @@ describe('measureReadingAnchorShift', () => {
     stubRect(row, -300, 800, 400);
     stubRect(inner, -40);
     hit = inner;
-    const anchor = sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
+    const anchor = sampleAt(scroller, row, 300)!;
     return { row, inner, anchor };
   }
 
@@ -230,8 +282,8 @@ describe('measureReadingAnchorShift', () => {
     stubRect(row, -300, 800, 1000);
     stubRect(inner, -299, 800, 400);
     hit = source;
-    const anchor = sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })!;
-    expect(anchor.anchorEl).toBe(inner);
+    const anchor = sampleAt(scroller, row, 300)!;
+    expect(anchor.block.el).toBe(inner);
 
     const drawing = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     inner.replaceChildren(drawing);
@@ -239,7 +291,17 @@ describe('measureReadingAnchorShift', () => {
     expect(measureReadingAnchorShift(anchor)).toBe(expected);
     hit = drawing;
     stubRect(inner, -100, 800, 200);
-    expect(sampleReadingAnchor({ scroller, row, scrollTop: 300, previous: null })?.anchorEl).toBe(inner);
+    expect(sampleAt(scroller, row, 300)?.block.el).toBe(inner);
+  });
+
+  it('includes growth of the sampled block only once the reading point has passed it', () => {
+    const { inner, anchor } = sample();
+    stubRect(inner, -40, 800, 140);
+    // The inset puts the sample 41 px into a 100 px block at depth 300.
+    for (const depth of [258, 259, 300, 301, 358]) {
+      expect(measureReadingAnchorShift({ ...anchor }, depth)).toBe(0);
+    }
+    expect(measureReadingAnchorShift(anchor, 359)).toBe(40);
   });
 
   it('ignores a change below the reading point at the same wrap width', () => {
@@ -251,7 +313,7 @@ describe('measureReadingAnchorShift', () => {
 
   it('reports intra-row movement, ignoring movement of the row itself', () => {
     const { row, inner, anchor } = sample();
-    // Sampled: row at -300, anchor at -40 → intraRowOffset 260.
+    // Sampled: row at -300, anchor at -40 → block.top 260.
     // Now the whole row moved down 500px (rows above it grew, already
     // compensated exactly by the engine) AND 30px appeared inside the row
     // above the anchor. Only the 30 is ours to report.
@@ -280,17 +342,5 @@ describe('measureReadingAnchorShift', () => {
     elements[removed].remove();
     const { anchor } = elements;
     expect(measureReadingAnchorShift(anchor)).toBeNull();
-  });
-});
-
-describe('readingAnchorContainsOffset', () => {
-  it('stays true while undelivered travel remains within the sampled element bounds', () => {
-    const anchor = { scrollTop: 1500, offsetWithinAnchor: 100, anchorHeight: 800, leadingGap: 0 };
-    expect(readingAnchorContainsOffset(anchor, 1500)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 1501)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 1400)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 2199)).toBe(true);
-    expect(readingAnchorContainsOffset(anchor, 1399)).toBe(false);
-    expect(readingAnchorContainsOffset(anchor, 2200)).toBe(false);
   });
 });

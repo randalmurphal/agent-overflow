@@ -539,6 +539,9 @@ body::selection {
 
 .ao-virtual-header {
   position: absolute;
+  /* Paint the spinner after the rows. Otherwise WebKit reparents the
+     row plane when the animation starts and again when it stops. */
+  z-index: 1;
   left: 0;
   top: 0;
   width: 100%;
@@ -646,18 +649,40 @@ pre, code, kbd, samp, .ansi-body {
  * centered column, so a gutter would inset its rows relative to the
  * prose above and below and knock them off the rail the run draws.
  *
- * Scoped deliberately. Other nested boxes in the app have the same
- * latent shift; adopting the overlay bar there is a separate, visible
- * change.
+ * A measured list also needs a stable wrap width. ListViewport uses
+ * the same overlay scrollbar without reserving composited tiles.
  */
 .pane-scroll-surface {
   will-change: scroll-position;
+}
+
+.pane-scroll-surface,
+.list-scroll-surface {
   scrollbar-width: none;
 }
 
-.pane-scroll-surface::-webkit-scrollbar {
+.pane-scroll-surface::-webkit-scrollbar,
+.list-scroll-surface::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* Keep the full track clear of the divider's pointer target. Compact
+   layouts and lists outside the pane strip have no divider. */
+.pane-with-dividers {
+  --pane-divider-inset: 0.375rem;
+}
+
+.timeline-viewport,
+.list-viewport {
+  --pane-scrollbar-inset: var(--pane-divider-inset, 0.125rem);
+  --pane-scrollbar-width: 0.375rem;
+  --pane-scrollbar-space: calc(var(--pane-scrollbar-inset) + var(--pane-scrollbar-width));
+}
+
+.pane-edge-scrollbar {
+  right: var(--pane-scrollbar-inset);
+  width: var(--pane-scrollbar-width);
 }
 
 /*

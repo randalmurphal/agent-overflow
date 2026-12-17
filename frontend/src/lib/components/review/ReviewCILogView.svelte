@@ -10,6 +10,7 @@
   import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Icon from '../primitives/Icon.svelte';
+  import ListViewport from '../virtual/ListViewport.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import ReviewCIJobActions from './ReviewCIJobActions.svelte';
   import ReviewCILogBlockRow from './ReviewCILogBlockRow.svelte';
@@ -286,7 +287,7 @@
     const el = scrollEl;
     if (!el || delta === 0) return;
     listRef?.revalidate();
-    stick.readAt(Math.max(0, el.scrollTop + delta));
+    stick.readAt(() => Math.max(0, el.scrollTop + delta));
   }
 
   let copiedKey: string | null = $state(null);
@@ -421,14 +422,13 @@
   {#if rows.length > 0}
     <!-- Scrollable region: tabindex makes keyboard scrolling reachable
          (the axe scrollable-region-focusable pattern). -->
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div
-      bind:this={scrollEl}
+    <ListViewport
+      bind:scroller={scrollEl}
+      owner={stick.overlayScrollbarControl}
+      scrollbarLabel="Scroll CI job log"
       {@attach attachStick}
       {@attach placeJobAtEnd}
-      class="min-h-0 flex-1 overflow-y-auto focus:outline-none"
-      style:overflow-anchor="none"
-      tabindex="0"
+      tabindex={0}
       role="region"
       aria-label="CI job log"
       data-testid="review-ci-log-scroll"
@@ -448,7 +448,7 @@
             {@const lines = hasLines(section)}
             {@const duration = formatCIDuration(section.durationSeconds)}
             <div
-              class="group flex items-center gap-1 border-b border-border-subtle/60 bg-surface-0 px-2 py-0.5 text-xs"
+              class="group flex items-center gap-1 border-b border-border-subtle/60 bg-surface-0 py-0.5 pl-2 pr-[var(--pane-scrollbar-space)] text-xs"
               data-testid="review-ci-section"
               data-key={section.key}
               data-status={section.status}
@@ -499,7 +499,7 @@
           {/if}
         {/snippet}
       </LongListVirtualizer>
-    </div>
+    </ListViewport>
   {:else if !loading && !error && available && !log?.downloading}
     <div class="px-4 py-3 text-xs text-fg-muted" data-testid="review-ci-log-empty">Log is empty.</div>
   {/if}

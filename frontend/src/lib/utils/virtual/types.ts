@@ -88,13 +88,15 @@ export interface ContentGeometrySample {
   viewportHeight: number;
 }
 
-import type { ScrollShiftMark, ScrollWriteKind, ScrollWriteOutcome } from '../scroll/types';
+import type { ScrollDestination, ScrollShiftMark, ScrollWriteKind, ScrollWriteOutcome } from '../scroll/types';
 
 export type ScrollWriteListener = (top: number, kind: ScrollWriteKind) => void;
 
 export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 
 export interface VirtualizerConnection {
+  /** Sample the reading line before a resize can precede the first scroll. */
+  readonly beginReading: () => void;
   readonly noteScrollTopWritten: ScrollWriteListener;
   readonly subscribeContentGeometry: TimelineVirtualizerHandle['subscribeContentGeometry'];
 }
@@ -105,8 +107,8 @@ export interface ControlledVirtualizerScrollHost {
   readonly kind: 'controlled';
   /** One list lifetime. Register the write listener before replaying geometry. */
   readonly connect: (list: VirtualizerConnection) => () => void;
-  /** Performs an imperative scroll write (scrollToIndex convergence). */
-  readonly applyScrollTarget: (top: number) => void;
+  /** Resolve a range-dependent target after releasing any held correction. */
+  readonly applyScrollTarget: (to: ScrollDestination) => void;
   /** Use the first pre-layout sample for all changes in the same flush. */
   readonly captureShiftMark: (preTop: number) => ScrollShiftMark;
   readonly onCompensation: (change: EngineCompensation, mark: ScrollShiftMark) => ScrollWriteOutcome;
@@ -119,18 +121,16 @@ export interface ControlledVirtualizerScrollHost {
   /** Monotonic reader-input revision; a change cancels an in-flight
    * `scrollToIndex` convergence. */
   readonly readerInputRevision: () => number;
-  /** Whether the viewport top is a reading position to hold stationary.
-   * False while the owner holds bottom-follow intent, where its pin write
-   * already absorbs growth. */
-  readonly trackReadingAnchor: (offset?: number) => boolean;
+  /** The owner pins the bottom and handles growth there. */
+  readonly followsBottom: () => boolean;
 }
 
 // Standalone documents use DOM offsets. Only the controller has a ledger,
 // with a pre-layout clamp mark and a separate live position.
 export interface StandaloneVirtualizerScrollHost {
   readonly kind: 'standalone';
-  readonly applyScrollTarget: (top: number) => void;
-  readonly connect?: ControlledVirtualizerScrollHost['connect'];
+  readonly applyScrollTarget: ControlledVirtualizerScrollHost['applyScrollTarget'];
+  readonly connect: ControlledVirtualizerScrollHost['connect'];
   readonly trackReadingAnchor?: (offset?: number) => boolean;
   readonly readerInputRevision?: () => number;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */

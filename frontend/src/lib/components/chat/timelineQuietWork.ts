@@ -1,26 +1,8 @@
-// One cadence for the timeline's deferred structural work. The
-// recent-window prune retry, the activity-run auto-collapse releases,
-// and the row-UI-state prune all ask the same question — "now that the
-// dust settled, is anything held that should not be?" — and before this
-// module each grew its own copy of the answer's scheduling (structural
-// triggers + scroll end, debounced one tick, stand down while a glide
-// runs). This module owns that scheduling once; the passes own only
-// their work.
-//
-// The quiet condition is `!autoScrollInFlight()`, and that is already
-// the visual-quiet predicate: the spring's sentinel holds it true
-// across the whole streaming reveal drain (liveness stamps on every
-// reveal tick), so "no glide running or armed" means "nothing is
-// visibly moving". A pass deferred by an animation is retried on a
-// short timer rather than waiting for the next external trigger,
-// because the moment the animation dies is not otherwise observable:
-// the sentinel outlives the last scroll write by the liveness hold
-// window, so the virtualizer's synthesized scrollend fires while the
-// sentinel is still alive, and without the recheck a deferred prune
-// would sit until the next turn's churn — and land exactly where it
-// must not, at the start of the next glide. The timer only cycles
-// while an animation is actually blocking quiet work; at idle nothing
-// is armed.
+// Structural changes and native scrollend schedule list maintenance.
+// During animated follow the browser may send scrollend on every write.
+// Check the controller's glide and reader state before doing quiet work.
+// A glide can remain armed after its last write, so deferred work checks
+// again even when no more events arrive. A recheck never ends a gesture.
 //
 // Three structural rules, all load-bearing:
 //   - Callbacks are RATE-BOUND: no run starts within

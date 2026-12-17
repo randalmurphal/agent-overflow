@@ -37,7 +37,7 @@
   const items = $derived(pullsListItems(projectErrors, 'pipelines-project-group', [{ id: 'pipelines', heading: null, rows }]));
 </script>
 
-<PullsListBody bind:this={body} testid="pipelines-list" {items} rowEstimatePx={52} {shown} {onVisible} {onRetry} {retrying}>
+<PullsListBody bind:this={body} scrollbarLabel="Scroll pipelines" testid="pipelines-list" {items} rowEstimatePx={52} {shown} {onVisible} {onRetry} {retrying}>
   {#snippet row(view: PipelineRowView)}
     <PipelineRow row={view} selected={selectedKey === view.key} {onOpen} />
   {/snippet}

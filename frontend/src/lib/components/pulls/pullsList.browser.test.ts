@@ -14,6 +14,7 @@ import PipelinesList from './PipelinesList.svelte';
 import type { PullRowView } from '../../stores/pullRowView';
 import type { PipelineRowView } from '../../stores/pipelineRowView';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 
 const VIEWPORT_PX = 600;
@@ -159,6 +160,12 @@ function stuckHeading(host: HTMLElement): string | null {
 }
 
 describe('PullsList', () => {
+  it('leaves the full row menu clear of the overlay scrollbar', async () => {
+    const { scrollEl } = mountPulls();
+    await settle(scrollEl);
+    await expectClearOfScrollbar(scrollEl, 'pull-row-menu');
+  });
+
   it('mounts the rows near the viewport of thousands, from the top', async () => {
     const { scrollEl } = mountPulls();
     await settle(scrollEl);
@@ -310,6 +317,18 @@ function pipelineRow(index: number): PipelineRowView {
 }
 
 describe('PipelinesList', () => {
+  it('keeps the scrollbar accurate when the status below the rows changes', async () => {
+    const { props, host, scrollEl } = mountPipelines([]);
+    const bar = host.querySelector<HTMLElement>('[role="scrollbar"]')!;
+    expect(bar.getAttribute('aria-label')).toBe('Scroll pipelines');
+    await settle(scrollEl);
+    expect(bar.dataset.visible).toBe('false');
+    props.error = 'Unable to load this project. '.repeat(150);
+    await waitFor(() => scrollEl.scrollHeight > scrollEl.clientHeight && bar.dataset.visible === 'true', 'the status overflows');
+    props.error = null;
+    await waitFor(() => scrollEl.scrollHeight === scrollEl.clientHeight && bar.dataset.visible === 'false', 'the empty list fits');
+  });
+
   it('mounts the rows near the viewport of thousands and reports the last row once scrolled to', async () => {
     const { host, reports, scrollEl } = mountPipelines(
       Array.from({ length: 5_000 }, (_, index) => pipelineRow(index)),

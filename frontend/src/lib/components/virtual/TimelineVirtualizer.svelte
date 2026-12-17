@@ -1,9 +1,9 @@
 <script lang="ts" generics="T">
-  import { travelSinceLayout } from '../../utils/scroll/ledger';
+  import { createListPosition } from '../../utils/virtual/listPosition';
   import { createMeasurementBarrier } from '../../utils/virtual/measurementBarrier';
   import { createLifetime } from '../../utils/lifetime';
   import { onDestroy, untrack, type Snippet } from 'svelte';
-  import { createEngine, mergeCompensations } from '../../utils/virtual/engine';
+  import { createEngine } from '../../utils/virtual/engine';
   import {
     classifyKeyedSequenceMutation,
     keyedReorderPermutation,
@@ -13,30 +13,15 @@
     type GlobalPlaneRow,
     type VirtualPlaneState,
   } from '../../utils/virtual/plane';
-  import {
-    createIndexScrollConvergence,
-  } from '../../utils/virtual/indexScrollConvergence';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import { createScrollEndSynthesis } from '../../utils/virtual/scrollEndSynthesis';
   import { UNMEASURED } from '../../utils/virtual/sizes';
-  import {
-    measureReadingAnchorShift,
-    readingAnchorContainsOffset,
-    sampleReadingAnchor,
-    type ReadingAnchor,
-  } from '../../utils/virtual/readingAnchor';
+  import { createReadingTracker } from '../../utils/virtual/readingAnchor';
   import type {
     ContentGeometrySample,
-    ControlledVirtualizerScrollHost,
-    StandaloneVirtualizerScrollHost,
-    EngineCompensation,
-    EngineUpdate,
     RowEstimate,
     ScrollToIndexAlign,
     VirtualizerScrollHost,
   } from '../../utils/virtual/types';
-  import type { ScrollShiftMark, ScrollWriteKind } from '../../utils/scroll/types';
-  import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import VirtualRow from './VirtualRow.svelte';
 
@@ -115,7 +100,6 @@
     /** The stable mounted-row plane. */
     renderPlane?: HTMLDivElement;
     onscroll?: (offset: number) => void;
-    onscrollend?: () => void;
     /** The scroll owner: performs every write and, when controller-backed,
      * supplies ledger reads and the reading-anchor policy. See
      * `VirtualizerScrollHost`. */
@@ -138,7 +122,6 @@
     renderAll = false,
     renderPlane = $bindable(),
     onscroll,
-    onscrollend,
     scrollHost,
     children,
   }: Props = $props();
@@ -182,19 +165,6 @@
 
   const renderHeaderSize = $derived(validatedEdgeSize('header', header, headerSize));
   const renderFooterSize = $derived(validatedEdgeSize('footer', footer, footerSize));
-  const ledger = $derived(scrollHost.kind === 'controlled' ? scrollHost : null);
-  let actualScrollOffset = 0;
-
-  function viewportTop(): number {
-    const scroller = observedScroller;
-    if (!scroller) return actualScrollOffset;
-    return ledger?.liveScrollTopForMutation() ?? ledger?.knownScrollTop() ?? Math.max(0, scroller.scrollTop);
-  }
-
-  function engineOffsetFor(offset: number): number {
-    return Math.max(0, offset - renderHeaderSize);
-  }
-
   const engineEstimate = untrack(
     () => estimate ?? createRowEstimate({ defaultSize: DEFAULT_ESTIMATE_PX }),
   );
@@ -212,30 +182,18 @@
   // remeasure shifts the rows below it).
   let geometryVersion = $state(0);
 
-  function applyUpdate(update: EngineUpdate | null): void {
-    if (!update) return;
-    geometryVersion++;
-    if (update.compensation) queueCompensation(update.compensation);
-  }
+  const position = createListPosition({
+    engine,
+    get host() { return scrollHost; },
+    get scroller() { return observedScroller; },
+    get header() { return renderHeaderSize; },
+    get footer() { return renderFooterSize; },
+    keys: () => prevKeys,
+    reconcile,
+    invalidate() { geometryVersion++; },
+    onPlacement: () => reading.clear(),
+  });
 
-  // ------------------------------------------------------------------
-  // Post-flush write timing
-  // ------------------------------------------------------------------
-  // applyUpdate lands engine geometry in Svelte state; the DOM (spacer
-  // height, row offsets) reflects it only after the template flush.
-  // Compensation delivery and index-scroll convergence both end in a
-  // scrollTop write against live DOM geometry: delivered pre-flush, a
-  // target beyond the STALE scrollHeight clamps (the pinned tail visibly
-  // shifts by the growth delta, or the spring inherits the whole
-  // correction as a multi-frame chase), and the resolver samples a stale
-  // bottom target. This effect delivers both after the DOM is
-  // consistent, still before paint — the same timing virtua's patched
-  // applier seam had, which the resolver tiers were calibrated against.
-  type PendingCompensation = { change: EngineCompensation } & (
-    | { host: ControlledVirtualizerScrollHost; mark: ScrollShiftMark }
-    | { host: StandaloneVirtualizerScrollHost; mark: null }
-  );
-  let pendingCompensation: PendingCompensation | null = null;
   let deliveredGeometryVersion = -1;
   let deliveredContentGeometryTrigger = -1;
   let deliveredDataSnapshot: object | null = null;
@@ -243,92 +201,6 @@
   // only the content geometry and reading anchor delivered below read it.
   let deliveredFooterSize = untrack(() => renderFooterSize);
   let appliedIntrinsicViewportLimitCss: string | undefined;
-
-  function queueCompensation(next: EngineCompensation): void {
-    // Multiple changes in one flush share the first pre-layout position
-    // and clamp mark, including a delayed native clamp between the changes.
-    if (pendingCompensation) {
-      pendingCompensation.change = mergeCompensations(pendingCompensation.change, next, actualScrollOffset);
-    } else {
-      pendingCompensation = scrollHost.kind === 'controlled'
-        ? { change: next, host: scrollHost, mark: scrollHost.captureShiftMark(actualScrollOffset) }
-        : { change: next, host: scrollHost, mark: null };
-    }
-  }
-
-  // When `syncLiveScrollBeforeMutation` advances `actualScrollOffset` ahead of
-  // `knownScrollTop()`, remember the stale ledger value it was ahead of so
-  // `getScrollOffset()` keeps returning the fresher mirror until the ledger
-  // catches up or silently resyncs to another position.
-  let liveMirrorAheadOfKnownTop: number | null = null;
-
-  // Synchronize the engine's scrollOffset and `actualScrollOffset` to the live
-  // scroller position before anchoring a splice/reorder or classifying row
-  // measurements. Fast compositor scrolling whose scroll event has not arrived
-  // yet would otherwise cause `applyKeyedReorder` or `applyMeasurements` to
-  // anchor or classify rows against the stale pre-scroll position.
-  function syncLiveScrollBeforeMutation(checkBottomClamp: boolean): void {
-    const scroller = observedScroller;
-    if (!scroller) return;
-    const liveTop = viewportTop();
-    const travel = liveTop - actualScrollOffset;
-    if (Math.abs(travel) <= 0.01) return;
-    if (checkBottomClamp && liveTop < actualScrollOffset) {
-      // A shrinking row above the viewport can cause the browser to clamp
-      // scrollTop down to the new maxScroll before ResizeObserver fires. Do
-      // not mistake that clamp for upward user scroll.
-      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      if (liveTop >= maxScroll - 1) return;
-    }
-    if (readingAnchor && !readingAnchorContainsOffset(readingAnchor, liveTop)) {
-      readingAnchor = null;
-    }
-    liveMirrorAheadOfKnownTop = ledger?.knownScrollTop() ?? null;
-    actualScrollOffset = liveTop;
-    engine.noteScrollOffset(engineOffsetFor(liveTop));
-  }
-
-  function compensationBase(change: EngineCompensation, liveTop: number): number {
-    const scroller = observedScroller;
-    if (!scroller) return actualScrollOffset;
-    if (Math.abs(liveTop - actualScrollOffset) <= 0.01) return actualScrollOffset;
-    return change.delta < 0
-      ? actualScrollOffset + travelSinceLayout(scroller, actualScrollOffset, liveTop)
-      : liveTop;
-  }
-
-  function deliverCompensation({ change, host, mark }: PendingCompensation): void {
-    const liveTop = viewportTop();
-    const base = compensationBase(change, liveTop);
-    // Engine offsets exclude headers. Only the current viewport knows
-    // the absolute target, including travel between queue and delivery.
-    const target = Math.max(0, base + change.delta);
-    const effective = change.target === target ? change : { ...change, target };
-    let top: number | undefined;
-    if (mark !== null) {
-      const result = host.onCompensation(effective, mark);
-      if (result.status === 'applied') {
-        top = result.top;
-        // A redirect replaces the old destination even if the viewport
-        // was already pinned and the write moved zero pixels.
-        if (result.kind === 'shift') indexScroll.noteCompensation(result.actualDelta);
-        else indexScroll.clear();
-      } else {
-        top = observedScroller?.scrollTop;
-      }
-    } else {
-      const kind = host.onCompensation?.(effective, liveTop);
-      top = observedScroller?.scrollTop;
-      if (kind === 'place') indexScroll.clear();
-      if (kind === 'shift' && top !== undefined) indexScroll.noteCompensation(top - base);
-    }
-    // The requested window can be wrong after a clamp or redirect. A
-    // same-position write produces no scroll event to reconcile it later.
-    if (top === undefined) return;
-    liveMirrorAheadOfKnownTop = null;
-    actualScrollOffset = top;
-    applyUpdate(engine.reconcileScrollOffset(engineOffsetFor(top)));
-  }
 
   // A header-only resize can leave the header itself anchored. When
   // rows move in the same flush, keep the retained row instead. Reconcile
@@ -341,15 +213,8 @@
     priorHeaderSize = next;
     geometryVersion++;
     reconcile();
-    syncLiveScrollBeforeMutation(false);
-    if (pendingCompensation || actualScrollOffset >= prior) {
-      const delta = next - prior;
-      queueCompensation({
-        kind: 'head-splice',
-        delta,
-        target: Math.max(0, actualScrollOffset + delta),
-      });
-    }
+    position.syncBeforeMutation(false);
+    position.headerChanged(prior);
   });
 
   $effect(() => {
@@ -377,11 +242,12 @@
     deliveredFooterSize = currentFooterSize;
     deliveredDataSnapshot = currentData;
     deliveredContentGeometryTrigger = currentContentGeometryTrigger;
-    const compensation = pendingCompensation;
-    pendingCompensation = null;
+    // Write the spacer height and its margin together after the rows
+    // move. A position write against the old extent would be clamped.
+    // Keep both styles out of the template so neither resets the other.
     untrack(() => {
-      if (compensation) deliverCompensation(compensation);
-      indexScroll.converge();
+      if (container && (geometryChanged || dataChanged)) container.style.height = `${position.boxHeight()}px`;
+      const shifted = position.commit(container);
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
         engine.clearAnchorBoundary();
       }
@@ -394,7 +260,7 @@
         measurementBarrier.commit();
       }
       if (geometryChanged || structuralChange) {
-        refreshReadingAnchor(actualScrollOffset, compensation !== null || structuralChange);
+        refreshReadingAnchor(position.top, shifted || structuralChange);
       }
     });
   });
@@ -443,7 +309,7 @@
   function buildContentGeometrySample(): ContentGeometrySample | undefined {
     if (scrollerContentWidth === undefined || scrollerContentHeight === undefined) return undefined;
     return {
-      height: engine.getTotalSize() + renderHeaderSize + renderFooterSize,
+      height: position.contentHeight(),
       width: scrollerContentWidth,
       windowMeasured: windowFullyMeasured(),
       maxFirstMeasureCorrectionPx,
@@ -562,7 +428,7 @@
       reused.set(key, row);
     }
     rowReuse = reused;
-    return { rows, plane: plane.geometry };
+    return { rows, plane: plane.geometry, totalSize: engine.getTotalSize() };
   });
 
   const rows = $derived(projection.rows);
@@ -644,7 +510,7 @@
           prevKeySet.add(nextKeys[i]);
         }
         prevKeys = nextKeys;
-        queueUpdate(engine.applyLength(nextLen, 0));
+        position.queueUpdate(engine.applyLength(nextLen, 0));
         return { items, keys: nextKeys, mutation: TAIL_APPEND_KEY_MUTATION };
       }
     }
@@ -658,22 +524,18 @@
       case 'unchanged':
         break;
       case 'head':
-        syncLiveScrollBeforeMutation(false);
-        queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
+        position.syncBeforeMutation(false);
+        position.queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
         break;
       case 'tail':
-        queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
+        position.queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
         break;
       case 'keyed':
-        syncLiveScrollBeforeMutation(false);
-        queueUpdate(engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys)));
+        position.syncBeforeMutation(false);
+        position.queueUpdate(engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys)));
     }
     return { items, keys: nextKeys, mutation };
   });
-
-  function queueUpdate(update: EngineUpdate | null): void {
-    if (update?.compensation) queueCompensation(update.compensation);
-  }
 
   // Handle reads in index space answer against the data the caller passed.
   // A caller can read between a data change and the flush that renders it:
@@ -696,12 +558,7 @@
     );
   }
 
-  const renderTotalSize = $derived.by(() => {
-    void geometryVersion;
-    void reconciledData;
-    return engine.getTotalSize();
-  });
-
+  const renderTotalSize = $derived(projection.totalSize);
   const renderHeader = $derived.by(() => {
     void geometryVersion;
     const current = reconciledData;
@@ -736,63 +593,18 @@
   let observedScroller: HTMLElement | undefined;
   let observedWidthRef: HTMLElement | undefined;
 
-  // ------------------------------------------------------------------
-  // Reading anchor (sub-row attribution for the straddling row)
-  // ------------------------------------------------------------------
-  // Rationale lives in utils/virtual/readingAnchor.ts. The anchor is
-  // sampled whenever the CURRENT layout is the one the next measurement
-  // should be judged against — after a scroll, and after each measurement
-  // pass has flushed and been compensated — so every batch is measured
-  // against the state the previous batch left behind.
-  let readingAnchor: ReadingAnchor | null = null;
+  const reading = createReadingTracker(engine, rowElementByIndex, rowIndexes);
 
-  function readingAnchorWanted(offset?: number): boolean {
-    return scrollHost.trackReadingAnchor?.(offset) ?? true;
-  }
-
-  // The measured layout identifies the row even when its content has moved.
-  // Exact rows never resize and unmeasured rows are hidden.
-  function straddlingRow(offset: number): HTMLElement | undefined {
-    if (engine.getItemCount() === 0) return;
-    const engineOffset = engineOffsetFor(offset);
-    const idx = engine.findItemIndex(engineOffset);
-    if (idx < 0 || estimate?.isExact?.(idx) || !engine.isMeasuredAt(idx)) return;
-    const top = engine.getItemOffset(idx);
-    if (top < engineOffset && top + engine.sizeAt(idx) > engineOffset) {
-      return rowElementByIndex.get(idx);
-    }
+  function beginReading(): void {
+    untrack(() => refreshReadingAnchor(position.top, true));
   }
 
   function refreshReadingAnchor(offset: number, layoutChanged: boolean): void {
-    const scroller = observedScroller;
-    const row = scroller && readingAnchorWanted(offset) && straddlingRow(offset);
-    if (!scroller || !row) {
-      readingAnchor = null;
-    } else if (
-      layoutChanged ||
-      readingAnchor?.rowEl !== row ||
-      readingAnchor.scrollTop !== offset ||
-      !readingAnchor.anchorEl.isConnected
-    ) {
-      readingAnchor = sampleReadingAnchor({ scroller, row, scrollTop: offset, previous: readingAnchor });
-    }
-  }
-
-  // Passed to the engine, which calls it ONLY for the row spanning the
-  // viewport top and only when that row's size changed. Identity is
-  // checked against the live element→index map rather than the index
-  // captured at sample time, so a head splice between sample and
-  // measurement can't misattribute the shift to a different row.
-  //
-  // Recheck ownership at use. A jump to the end can resume follow
-  // between a sample and its measurement without firing a scroll event.
-  function measureStraddleShift(index: number): number {
-    const anchor = readingAnchor;
-    if (!anchor || !readingAnchorWanted()) return 0;
-    if (rowIndexes.get(anchor.rowEl) !== index) return 0;
-    // The post-layout pass needs a fresh baseline even when the shifts cancel.
-    readingAnchor = null;
-    return measureReadingAnchorShift(anchor) ?? 0;
+    if (!observedScroller || !position.readingAnchorWanted(offset)) return reading.clear();
+    // The DOM may have moved before the next scroll event. Sample the
+    // block and the viewport at the same position in the new layout.
+    const top = layoutChanged ? position.liveTop() : offset;
+    reading.sample(observedScroller, position.readingEdge(top), layoutChanged);
   }
 
   function deferNewRowObservationUntilNextFrame(): void {
@@ -898,9 +710,7 @@
           scrollerContentWidth = entry.contentRect.width;
           contentGeometryTrigger++;
         }
-        // Content-box height: trailing row margins stay contained by the
-        // [data-row-geometry-content] flow-root contract, so content-box
-        // and visual extent agree (settle-flicker analysis).
+        // The unpadded wrapper contains trailing margins in a flow-root.
         const height = entry.contentRect.height;
         if (!engine.isMeasuredAt(index)) {
           // First measurement of this row: how far it landed from its
@@ -917,10 +727,12 @@
         resizes.push([index, height]);
       }
     }
-    if (viewportHeight !== undefined) applyUpdate(engine.applyViewportResize(viewportHeight));
+    if (viewportHeight !== undefined) position.update(engine.applyViewportResize(viewportHeight));
     if (resizes.length) {
-      syncLiveScrollBeforeMutation(true);
-      applyUpdate(engine.applyMeasurements(resizes, measureStraddleShift));
+      position.syncBeforeMutation(true);
+      // A jump can resume follow between a sample and its measurement.
+      const reference = position.readingAnchorWanted() ? reading.reference(position.readingEdge()) : undefined;
+      position.update(engine.applyMeasurements(resizes, reference));
     }
     if (intrinsicViewportLimitCss !== undefined) applyIntrinsicViewportSize();
     const [windowStartAfter, windowEndAfter] = engine.getWindow();
@@ -938,12 +750,12 @@
   function applyIntrinsicViewportSize(): void {
     const limit = intrinsicViewportLimitPx;
     if (limit === undefined) return;
-    const viewport = Math.min(engine.getTotalSize() + renderHeaderSize + renderFooterSize, limit);
+    const viewport = Math.min(position.boxHeight(), limit);
     if (viewport !== scrollerContentHeight) {
       scrollerContentHeight = viewport;
       contentGeometryTrigger++;
     }
-    applyUpdate(engine.applyViewportResize(viewport));
+    position.update(engine.applyViewportResize(viewport));
   }
 
   function observeResize(target: Element): void {
@@ -1015,21 +827,20 @@
   }
 
   // ------------------------------------------------------------------
-  // Scroll input + scrollend synthesis
+  // Scroll input
   // ------------------------------------------------------------------
-  const scrollEnd = createScrollEndSynthesis(() => onscrollend?.());
+  let container: HTMLElement | undefined;
+  function holdContainer(el: HTMLElement): () => void {
+    container = el;
+    return () => { container = undefined; };
+  }
 
   // Only descendants invalidate here. For the scroller itself the
   // bubble listener runs after the controller has classified the event.
   function handleScrollCapture(event: Event): void {
     const scroller = observedScroller;
     if (!scroller) return;
-    if (event.target !== scroller) {
-      const anchor = readingAnchor;
-      if (anchor && event.target instanceof Node && anchor.anchorEl && event.target.contains(anchor.anchorEl)) {
-        readingAnchor = null;
-      }
-    }
+    if (event.target !== scroller) reading.nestedScroll(event.target);
   }
 
   // Bubble-phase listener runs strictly after `intent.ts`'s capture listener
@@ -1037,17 +848,9 @@
   function handleScroll(event: Event): void {
     const scroller = observedScroller;
     if (!scroller || event.target !== scroller) return;
-    scrollEnd.noteScroll();
-    const offset = ledger?.knownScrollTop() ?? observedScrollTopFromEvent(event) ?? Math.max(0, scroller.scrollTop);
-    if (offset !== readingAnchor?.scrollTop) refreshReadingAnchor(offset, false);
-    if (engine.getAnchorBoundary() !== null && Math.abs(offset - actualScrollOffset) > 0.01) {
-      engine.clearAnchorBoundary();
-    }
-    liveMirrorAheadOfKnownTop = null;
-    actualScrollOffset = offset;
-    applyUpdate(engine.applyScroll(engineOffsetFor(offset)));
-    onscroll?.(offset);
-    scrollEnd.arm();
+    const offset = position.eventTop(event, scroller);
+    refreshReadingAnchor(offset, false);
+    position.observe(offset, onscroll);
   }
 
   $effect(() => {
@@ -1079,27 +882,23 @@
       }
       observedScroller = undefined;
       observedWidthRef = undefined;
-      scrollEnd.cancel();
     });
     const passive = { passive: true } as const;
     life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
     life.listen(scroller, 'scroll', handleScroll, passive);
-    life.listen(scroller, 'wheel', scrollEnd.noteWheel, passive);
-    life.listen(scroller, 'touchstart', scrollEnd.noteTouchStart, passive);
-    life.listen(scroller, 'touchend', scrollEnd.noteTouchEnd, passive);
-    life.listen(scroller, 'touchcancel', scrollEnd.noteTouchEnd, passive);
+    life.add(position.attach(scroller, beginReading));
     return life.dispose;
   });
 
   onDestroy(() => {
     measurementBarrier.cancel();
-    indexScroll.clear();
-    scrollEnd.cancel();
+    position.clearNavigation();
     if (deferredRowObservationFrame !== undefined) {
       cancelAnimationFrame(deferredRowObservationFrame);
       deferredRowObservationFrame = undefined;
     }
     deferredRowObservations.clear();
+    reading.clear();
     rowElementByIndex.clear();
     resizeObserver = undefined;
     measureLife.dispose();
@@ -1112,37 +911,18 @@
   // Connect after commit so the old list has already released the host.
   $effect(() => {
     const host = scrollHost;
-    return untrack(() => host.connect?.({ noteScrollTopWritten, subscribeContentGeometry }));
-  });
-
-  const indexScroll = createIndexScrollConvergence({
-    engine,
-    keys: () => prevKeys,
-    headerSize: () => renderHeaderSize,
-    scroller: () => observedScroller,
-    viewportTop,
-    readerInputRevision: () => scrollHost.readerInputRevision?.(),
-    applyScrollTarget(top) {
-      scrollHost.applyScrollTarget(top);
-      if (scrollHost.kind === 'standalone') {
-        const landed = viewportTop();
-        noteScrollTopWritten(landed, 'place');
-      }
-      return actualScrollOffset;
-    },
+    return untrack(() => host.connect({
+      beginReading,
+      noteScrollTopWritten: position.noteScrollTopWritten,
+      subscribeContentGeometry,
+    }));
   });
 
   export function scrollToIndex(
     index: number,
     opts: { align?: ScrollToIndexAlign; offset?: number } = {},
   ): void {
-    indexScroll.clear();
-    reconcile();
-    // Same clamp as the engine's target math: a navigation past either
-    // end lands on the end row. No rows means nothing to navigate to.
-    if (prevKeys.length === 0) return;
-    const clamped = Math.min(Math.max(0, index), prevKeys.length - 1);
-    indexScroll.start(prevKeys[clamped], clamped, opts);
+    position.scrollToIndex(index, opts);
   }
 
   // Explicit geometry recheck after a host-layout move (pane reorder /
@@ -1162,13 +942,8 @@
     // would poison the engine's viewport).
     const paddingTop = Number.parseFloat(style.paddingTop) || 0;
     const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
-    applyUpdate(engine.applyViewportResize(scroller.clientHeight - paddingTop - paddingBottom));
-    const ledgerTop = ledger?.knownScrollTop() ?? null;
-    const currentTop = ledger?.liveScrollTopForMutation() ?? ledgerTop ?? Math.max(0, scroller.scrollTop);
-    liveMirrorAheadOfKnownTop =
-      ledgerTop !== null && Math.abs(currentTop - ledgerTop) > 0.01 ? ledgerTop : null;
-    actualScrollOffset = currentTop;
-    applyUpdate(engine.applyScroll(engineOffsetFor(currentTop)));
+    position.update(engine.applyViewportResize(scroller.clientHeight - paddingTop - paddingBottom));
+    position.revalidate(scroller);
   }
 
   // Replay outside the subscribing effect's dependency tracking.
@@ -1190,26 +965,7 @@
   // Read-only handle (see TimelineVirtualizerHandle in utils/virtual/types)
   // ------------------------------------------------------------------
   export function getScrollOffset(): number {
-    const ledgerTop = ledger?.knownScrollTop();
-    if (ledgerTop !== undefined && ledgerTop !== null) {
-      if (liveMirrorAheadOfKnownTop !== null && ledgerTop === liveMirrorAheadOfKnownTop) {
-        return actualScrollOffset;
-      }
-      liveMirrorAheadOfKnownTop = null;
-      return ledgerTop;
-    }
-    return actualScrollOffset;
-  }
-  // A shift translates the same view. A placement or reader action replaces
-  // it. A spring frame can run between a prepend and its layout commit, so
-  // it ends the old anchor but leaves the outstanding shift intact.
-  function noteScrollTopWritten(top: number, kind: ScrollWriteKind): void {
-    liveMirrorAheadOfKnownTop = null;
-    actualScrollOffset = top;
-    engine.noteScrollOffset(engineOffsetFor(top));
-    if (kind === 'shift') return;
-    engine.clearAnchorBoundary();
-    if (kind !== 'follow') pendingCompensation = null;
+    return position.offset();
   }
 
   export function getViewportSize(): number {
@@ -1217,22 +973,19 @@
   }
   export function getScrollSize(): number {
     reconcile();
-    return Math.max(
-      engine.getTotalSize() + renderHeaderSize + renderFooterSize,
-      engine.getViewportSize(),
-    );
+    return Math.max(position.contentHeight(), engine.getViewportSize());
   }
   export function getTotalSize(): number {
     reconcile();
-    return engine.getTotalSize() + renderHeaderSize + renderFooterSize;
+    return position.contentHeight();
   }
   export function findItemIndex(offset: number): number {
     reconcile();
-    return engine.findItemIndex(engineOffsetFor(offset));
+    return engine.findItemIndex(position.engineOffset(offset));
   }
   export function getItemOffset(index: number): number {
     reconcile();
-    return engine.getItemOffset(index) + renderHeaderSize;
+    return engine.getItemOffset(index) + position.rowStart();
   }
   export function sizeAt(index: number): number {
     reconcile();
@@ -1255,7 +1008,7 @@
   }
   export function keyAt(offset: number): unknown {
     if (engine.getItemCount() === 0) return undefined;
-    return prevKeys[engine.findItemIndex(engineOffsetFor(offset))];
+    return prevKeys[engine.findItemIndex(position.engineOffset(offset))];
   }
 </script>
 
@@ -1267,7 +1020,7 @@
      upstream behavior is deliberately dropped (plan §2 DOM contracts). -->
 <div
   class="ao-virtual-container"
-  style={`height:${renderTotalSize + renderHeaderSize + renderFooterSize}px`}
+  {@attach holdContainer}
 >
   {#if intrinsicViewportLimitCss !== undefined}
     <!-- Fixed and zero-width so the probe resolves viewport/rem units but can

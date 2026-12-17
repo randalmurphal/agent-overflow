@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { settleScrollLayout } from '../../utils/scroll/layout';
   // A scrollbar that consumes zero layout width, in every state.
   //
   // Absolutely positioned, so it cannot shift content when the surface
@@ -83,7 +84,7 @@
   // When the track is faded out (`visibility: hidden`), pointer events pass
   // through it so neither Blink nor WebKit allocates an Overlap composited
   // layer over the scroller while idle or streaming. To preserve hover
-  // discoverability for BOTH inside-host (`right-0.5`) and outside-host
+  // discoverability for BOTH inside-host and outside-host
   // (`-right-3`, e.g. ActivityRun / SubagentBodyClip) placements, attach a
   // passive pointermove listener to the nearest ancestor whose box actually
   // contains the track's right edge (falling back to the parent or document
@@ -383,14 +384,18 @@
     const scrollTarget = target;
     const captureOwner = trackEl;
     if (!scrollTarget || !captureOwner || event.button !== 0 || drag) return;
+    // Settling a prepend can move the thumb past the pointer. Hit test
+    // what the reader pressed, then navigate in the restored range.
+    const pressed = thumb;
+    const offsetY = offsetWithinTrack(event.clientY);
+    settleScrollLayout(scrollTarget);
     sample(scrollTarget);
     if (!thumb.visible) return;
-    const offsetY = offsetWithinTrack(event.clientY);
-    const onThumb = offsetY >= thumb.topPx && offsetY <= thumb.topPx + thumb.heightPx;
+    const page = scrollTopForTrackClick(offsetY, metrics, pressed.visible ? pressed : thumb);
     markActive();
 
-    if (!onThumb) {
-      runDiscreteGesture(scrollTarget, scrollTopForTrackClick(offsetY, metrics, trackPx));
+    if (page !== null) {
+      runDiscreteGesture(scrollTarget, page);
       return;
     }
 
@@ -456,6 +461,7 @@
     if (!scrollTarget || event.deltaY === 0) return;
     // Browser zoom, not a scroll.
     if (event.ctrlKey) return;
+    settleScrollLayout(scrollTarget);
     // Metrics can be stale while the bar is hidden (hidden bars skip
     // every sample); both the visibility test and the wheel target read
     // from them.
@@ -478,9 +484,8 @@
 
 <!-- Inert whenever there is nothing to scroll: an invisible 6px strip that
      still swallowed clicks would be a worse bug than the one this fixes.
-     While it IS scrollable the strip sits in column padding that holds no
-     content, so being interactive costs nothing — and hovering it brings
-     the faded thumb back, which is what makes a drag discoverable. -->
+     Keep the track clear of buttons and dividers. Pointer approach
+     reveals a faded thumb so the reader can grab it. -->
 <!-- `touch-none`: a touch drag on the strip must be this control's gesture, not
      a native pan of whatever scroller is behind it. `preventDefault` on
      pointerdown cannot suppress that — only `touch-action` can. -->
@@ -489,7 +494,7 @@
      Overlap composited layer over the scroller while idle or streaming. Neither
      track nor thumb ever writes `visibility: visible`, preserving inherited
      `visibility: hidden` during compact screen swaps. Hover discoverability for
-     both inside-host (`right-0.5`) and outside-host (`-right-3`) placements is
+     both inside-host and outside-host (`-right-3`) placements is
      maintained by `watchHoverReveal` above while faded out. -->
 <div
   bind:this={trackEl}

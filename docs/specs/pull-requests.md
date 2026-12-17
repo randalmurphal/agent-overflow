@@ -408,8 +408,16 @@ pixel through arrivals and growth above it, and a chip "↑ N new" on the
 header counts the arrivals that joined meanwhile; pressing it scrolls to
 the newest, and it goes once that one has been in view. At the top with
 focus elsewhere, an arrival simply appears and pushes the cards down.
-The chip only points at entries already in the feed. An explicit
-re-read of the threads (the Conversation header's refresh, the
+The chip only points at entries already in the feed.
+
+Reopening keeps the first surviving card whose top was visible at the
+same position. If only a partial card remains, it keeps its offset.
+If everything in view was deleted or hidden, reading continues at the
+next surviving entry in the original order, or at the end of the feed.
+A reader at the start sees the newest entries. An explicit jump chooses
+a new reading position.
+
+An explicit re-read of the threads (the Conversation header's refresh, the
 toolbar's reload and a stale-head Reload, which re-read the threads of a
 PR on screen) shows everything it read: when its answer lands, nothing
 up to it is counted. A thread read carries no pump sequence, so its

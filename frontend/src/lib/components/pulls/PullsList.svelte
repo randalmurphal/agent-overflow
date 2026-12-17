@@ -73,7 +73,7 @@
   });
 </script>
 
-<PullsListBody bind:this={body} testid="pulls-list" {items} rowEstimatePx={84} {shown} {orderKey} {onRetry} {retrying}>
+<PullsListBody bind:this={body} scrollbarLabel="Scroll merge requests" testid="pulls-list" {items} rowEstimatePx={84} {shown} {orderKey} {onRetry} {retrying}>
   {#snippet row(view: PullRowView)}
     <PullRow row={view} selected={selectedKey === view.key} {onOpen} {onMenu} {onTicket} />
   {/snippet}

@@ -147,7 +147,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   let telemetryLife: Lifetime | null = null;
 
   function beginChaseTelemetry(): void {
-    if (!isUiRenderTraceEnabled()) return;
+    if (!trace || !isUiRenderTraceEnabled()) return;
     chaseTelemetry = {
       chaseId: ++nextChaseId,
       startedAt: nowMs(),
@@ -212,7 +212,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   }
 
   function flushChaseTicks(stats: ChaseTelemetry, cadence: ChaseCadence | null): void {
-    if (stats.tickFrame.length === 0) return;
+    if (!trace || stats.tickFrame.length === 0) return;
     const chunk = stats.chunk;
     const frame = stats.tickFrame;
     const late = stats.tickLate;
@@ -266,7 +266,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     if (cadence) foldGlideChase(cadence);
     telemetryLife?.dispose();
     telemetryLife = null;
-    if (!stats || !isUiRenderTraceEnabled()) return;
+    if (!trace || !stats || !isUiRenderTraceEnabled()) return;
     if (stats.ticks < 3 && stats.selectionPausedTicks === 0) return;
     flushChaseTicks(stats, cadence);
     const observedCadenceMs = getObservedDisplayFramePeriodMs();
@@ -427,7 +427,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         if (chaseTelemetry) chaseTelemetry.selectionPausedTicks += 1;
         if (!selectionPauseTraced) {
           selectionPauseTraced = true;
-          if (isUiRenderTraceEnabled()) trace('scroll.spring.selectionPause', () => ({
+          if (trace) trace('scroll.spring.selectionPause', () => ({
             scrollTop: Math.round(el.scrollTop),
             target: Math.round(Math.max(0, el.scrollHeight - el.clientHeight)),
           }));

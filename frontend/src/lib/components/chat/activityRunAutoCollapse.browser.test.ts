@@ -227,19 +227,14 @@ describe('activity run — auto-collapse off-screen', () => {
     );
     expect(subject!.dataset.collapsed).toBe('false');
 
-    // Unblock, then hand the gate its trigger. The scroll-end path is the
-    // one that reaches it with no geometry change: dispatching `scroll` at
-    // the current offset re-arms the virtualizer's write-settle timer,
-    // exactly what the pin's own writes do after any tail activity. (A
-    // bumped item stamp is NOT a trigger — `updatedAt` sits outside
-    // `itemTimelineStructureKey`, so it bumps nothing the gate's effects
-    // watch.)
+    // Deliver the end of scrolling with no change in geometry. Only
+    // the quiet pass it schedules can release the run.
     pane.setDiffCardExpanded('a5', 'src/blocker.ts', false);
     const anchor = () =>
       scrollEl.querySelector(`[data-item-id="${lastProse.id}"]`) as HTMLElement;
     const tops = await sampleTopsUntil(
       anchor,
-      () => scrollEl.dispatchEvent(new Event('scroll')),
+      () => scrollEl.dispatchEvent(new Event('scrollend')),
       () => runEl(scrollEl, runId)?.dataset.collapsed === 'true',
       'mounted run to auto-collapse',
     );
@@ -281,7 +276,7 @@ describe('activity run — auto-collapse off-screen', () => {
       scrollEl.querySelector(`[data-item-id="${lastProse.id}"]`) as HTMLElement;
     const tops = await sampleTopsUntil(
       anchor,
-      () => scrollEl.dispatchEvent(new Event('scroll')),
+      () => scrollEl.dispatchEvent(new Event('scrollend')),
       () => pane.activityRuns.openedLiveRunIds().length === 0,
       'unmounted run to auto-collapse',
     );
@@ -360,7 +355,7 @@ describe('activity run — auto-collapse off-screen', () => {
       pane.setDiffCardExpanded('a5', 'src/blocker.ts', false);
       // The cached geometry says "eligible". Hidden lifecycle state must win
       // even after the quiet scheduler's rate bound and old recheck windows.
-      scrollEl.dispatchEvent(new Event('scroll'));
+      scrollEl.dispatchEvent(new Event('scrollend'));
       for (let i = 0; i < 30; i += 1) await raf();
       expect(pane.activityRuns.openedLiveRunIds()).toContain(runId);
       expect(runEl(scrollEl, runId)!.dataset.collapsed).toBe('false');
@@ -403,7 +398,7 @@ describe('activity run — auto-collapse off-screen', () => {
     pane.setDiffCardExpanded('a5', 'src/blocker.ts', true);
     await growTail(mounted, 6, true);
     pane.setDiffCardExpanded('a5', 'src/blocker.ts', false);
-    scrollEl.dispatchEvent(new Event('scroll'));
+    scrollEl.dispatchEvent(new Event('scrollend'));
     await waitFor(
       () => runEl(scrollEl, runId)?.dataset.collapsed === 'true',
       'release',

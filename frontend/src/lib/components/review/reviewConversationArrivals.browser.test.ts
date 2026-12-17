@@ -164,10 +164,56 @@ describe('a reader scrolled into the Conversation feed', () => {
     expect(testid('review-conversation-new')).toBeNull();
   });
 
+  it('keeps the last step of a gesture when another arrival follows scrollend', async () => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    const scroll = scroller();
+    scroll.scrollTop -= 8;
+    scroll.dispatchEvent(new Event('scroll'));
+    const before = offsetOf(top);
+    const reactions = [{ name: 'thumbsup', count: 2, viewerReacted: false }];
+    push(threads.map((item) => item.id === 'n12'
+      ? { ...item, comments: [{ ...item.comments[0], reactions }] }
+      : item));
+    expect(Math.abs(offsetOf(top) - before)).toBeLessThanOrEqual(1);
+    // The DOM can already show the last step while the saved reading
+    // point still reflects the previous scroll event.
+    scroll.scrollTop -= 40;
+    scroll.dispatchEvent(new Event('scrollend'));
+    expect(Math.abs(offsetOf(top) - before - 40)).toBeLessThanOrEqual(1);
+    push([...threads, note('n14', 14)]);
+    await frames(3);
+    expect(Math.abs(offsetOf(top) - before - 40)).toBeLessThanOrEqual(1);
+  });
+
+  it('counts travel seen by a feed update once as the wheel finishes near the top', async () => {
+    await openConversation();
+    await scrollIntoFeed();
+    const feed = testid('review-conversation')!;
+    const scroll = scroller();
+    const start = scroll.scrollTop;
+    expect(start).toBeGreaterThan(100);
+    scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 - start }));
+    scroll.scrollTop -= 50;
+    push([...threads, note('n13', 13)]);
+    const growth = -parseFloat(feed.style.marginTop);
+    expect(growth).toBeGreaterThan(0);
+
+    scroll.dispatchEvent(new Event('scroll'));
+    scroll.scrollTop = 60;
+    scroll.dispatchEvent(new Event('scroll'));
+    expect(scroll.scrollTop).toBe(60);
+    scroll.scrollTop = 40;
+    scroll.dispatchEvent(new Event('scroll'));
+    expect(Math.abs(scroll.scrollTop - 40 - growth)).toBeLessThanOrEqual(1);
+    expect(feed.style.marginTop).toBe('');
+  });
+
   it.each(['arrival', 'resize'])('handles %s without undoing a scroll still awaiting its event', async (change) => {
     await openConversation();
     const top = await scrollIntoFeed();
     // Between this frame's scroll dispatch and its resize delivery.
+    scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
     scroller().scrollTop -= 40;
     const reading = offsetOf(top);
     if (change === 'arrival') push([...threads, note('n13', 13)]);
@@ -176,6 +222,7 @@ describe('a reader scrolled into the Conversation feed', () => {
     expect(Math.abs(offsetOf(top) - reading)).toBeLessThanOrEqual(1);
     await frames(2);
     expect(Math.abs(offsetOf(top) - reading)).toBeLessThanOrEqual(1);
+    expect(testid('review-conversation')!.style.marginTop).toBe('');
   });
 
   it('keeps the top card where it was when scrolled to the end of the feed', async () => {
@@ -291,6 +338,138 @@ describe('the reading place across a remount and the jumps', () => {
     expect(Math.abs(offsetOf(id) - before)).toBeLessThan(1);
   });
 
+  async function toggleConversation(): Promise<void> {
+    testid('review-pr-conversation')!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    await frames(3);
+  }
+
+  it('reopens on the same card when another comment arrived during a scroll', async () => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    const scroll = scroller();
+    scroll.addEventListener('scrollend', (event) => event.stopImmediatePropagation(), { capture: true });
+    scroll.scrollTop -= 8;
+    scroll.dispatchEvent(new Event('scroll'));
+    const before = offsetOf(top);
+    const height = scroll.scrollHeight;
+    push([...threads, note('n13', 13)]);
+    await frames(3);
+    expect(parseFloat(testid('review-conversation')!.style.marginTop)).toBeLessThan(-10);
+    expect(Math.abs(scroll.scrollHeight - height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(offsetOf(top) - before)).toBeLessThanOrEqual(1);
+
+    await toggleConversation();
+    expect(testid('review-conversation')).toBeNull();
+    await toggleConversation();
+    expect(Math.abs(offsetOf(top) - before)).toBeLessThanOrEqual(1);
+    expect(testid('review-conversation-new')).toBeNull();
+  });
+
+  it.each(['open', 'closed'])('keeps the next visible card in place if the top one disappears while %s', async (mode) => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    const before = offsetOf('n7');
+    expect(before).toBeGreaterThan(0);
+    expect(before).toBeLessThan(scroller().clientHeight);
+    if (mode === 'closed') await toggleConversation();
+    push(threads.filter((item) => item.id !== top));
+    if (mode === 'closed') await toggleConversation();
+    await frames(3);
+
+    expect(target.querySelector('[data-feed-id="t:n8"]')).toBeNull();
+    expect(Math.abs(offsetOf('n7') - before)).toBeLessThanOrEqual(1);
+  });
+
+  it('uses the latest visible positions when a card grows before being deleted', async () => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    const first = offsetOf('n7');
+    entry(top).style.paddingBottom = '32px';
+    await frames(2);
+    const before = offsetOf('n7');
+    expect(before - first).toBe(32);
+    expect(before).toBeLessThan(scroller().clientHeight);
+
+    await toggleConversation();
+    push(threads.filter((item) => item.id !== top));
+    await toggleConversation();
+    expect(Math.abs(offsetOf('n7') - before)).toBeLessThanOrEqual(1);
+  });
+
+  it('shows the next card if every visible comment was removed while closed', async () => {
+    await openConversation();
+    await scrollIntoFeed();
+    const view = scroller().getBoundingClientRect();
+    const remaining = threads.filter((item) => {
+      const rect = entry(item.id).getBoundingClientRect();
+      return rect.bottom <= view.top || rect.top >= view.bottom;
+    });
+    const next = remaining.filter((item) => offsetOf(item.id) > 0).at(-1)!;
+    expect(offsetOf(next.id)).toBeGreaterThanOrEqual(scroller().clientHeight);
+    await toggleConversation();
+    push(remaining);
+    await toggleConversation();
+    expect(Math.abs(offsetOf(next.id))).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps the first visible card start when a thread above it folds on close', async () => {
+    threads = INITIAL.map((item) => item.id === 'n8'
+      ? { ...note('n8', 8, 4), isResolvable: true, isResolved: true, path: 'a.ts', line: 1, side: 'right' }
+      : item);
+    await openConversation();
+    const replies = () => entry('n8').querySelector<HTMLButtonElement>('[data-testid="review-conversation-replies"]')!;
+    replies().click();
+    await frames(3);
+    expect(replies().getAttribute('aria-expanded')).toBe('true');
+    scroller().scrollTop += offsetOf('n7') - 64;
+    await frames(2);
+    const before = offsetOf('n7');
+    expect(Math.abs(before - 64)).toBeLessThan(1);
+    expect(offsetOf('n8')).toBeLessThan(-100);
+    await toggleConversation();
+    await toggleConversation();
+    expect(replies().getAttribute('aria-expanded')).toBe('false');
+    expect(Math.abs(offsetOf('n7') - before)).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps the place in the conversation when hiding several threads in and above the view', async () => {
+    // Hide n10 and n5..n8. The next card below the gap is n4.
+    threads = INITIAL.map((item) => ['n5', 'n6', 'n7', 'n8', 'n10'].includes(item.id)
+      ? { ...item, isResolvable: true, isResolved: true, path: 'a.ts', line: 1, side: 'right' }
+      : item);
+    await openConversation();
+    await scrollIntoFeed();
+    expect(offsetOf('n4')).toBeGreaterThan(scroller().clientHeight);
+    await toggleConversation();
+    state().setHideResolved(true);
+    try {
+      await toggleConversation();
+      expect(target.querySelector('[data-feed-id="t:n8"]')).toBeNull();
+      expect(Math.abs(offsetOf('n4'))).toBeLessThanOrEqual(1);
+    } finally {
+      state().setHideResolved(false);
+    }
+  });
+
+  it('returns to the same spot after comments arrive while the section is closed', async () => {
+    await openConversation();
+    const top = await scrollIntoFeed();
+    const before = offsetOf(top);
+    await toggleConversation();
+    push([...threads, note('n13', 13), note('n14', 14)]);
+    await toggleConversation();
+    expect(Math.abs(offsetOf(top) - before)).toBeLessThanOrEqual(1);
+    expect(testid('review-conversation-new')).toBeNull();
+
+    scroller().scrollTop = 0;
+    await frames(2);
+    await toggleConversation();
+    push([...threads, note('n15', 15)]);
+    await toggleConversation();
+    expect(scroller().scrollTop).toBe(0);
+    expect(inView('n15')).toBe(true);
+  });
+
   it('brings the newest arrival into view on the chip\'s press', async () => {
     await openConversation();
     await scrollIntoFeed();
@@ -319,8 +498,13 @@ describe('the reading place across a remount and the jumps', () => {
     state().openConversationAt('n1');
     await frames(2);
     expect(inView('n1')).toBe(true);
-    expect(state().overviewSectionScrollTop('conversation')).toBe(scroller().scrollTop);
     expect(scroller().scrollTop).toBeGreaterThan(0);
+    const before = offsetOf('n1');
+    await unmount(app!);
+    app = mount(ReviewPane, { target, props });
+    await vi.waitFor(() => expect(target.querySelectorAll('[data-feed-id]').length).toBe(INITIAL.length));
+    await frames(3);
+    expect(Math.abs(offsetOf('n1') - before)).toBeLessThanOrEqual(1);
   });
 });
 

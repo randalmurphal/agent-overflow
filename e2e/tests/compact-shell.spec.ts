@@ -123,6 +123,10 @@ test('the viewport picks compact with the list as the root screen; opening a thr
   await expect(page.getByTestId('sidebar')).toHaveAttribute('inert', '');
   await expect(page.getByTestId('pane-close')).toHaveCount(0);
   await expect(page.getByTestId('pane-divider')).toHaveCount(0);
+  await expect(page.getByTestId('pane-end-handle')).toHaveCount(0);
+  // The compact strip has no resize target to inset the scrollbar around.
+  const bar = page.getByTestId('message-timeline-viewport').getByTestId('overlay-scrollbar');
+  await expect(bar).toHaveCSS('right', '2px');
   // Desktop affordances that have no phone equivalent are gone.
   await expect(page.getByTestId('message-nav-rail')).toHaveCount(0);
   const pane = page.locator('section[data-pane-id]').first();

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
+  import ListViewport from '../virtual/ListViewport.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import ReviewFileHeaderRow from './ReviewFileHeaderRow.svelte';
   import ReviewDiffRow from './ReviewDiffRow.svelte';
@@ -276,25 +277,6 @@
   let stickyFileIndex = $state(-1);
   let topFileIndex = $state(-1);
   let overviewOff = false;
-  // The overlay must stop short of the scroll container's scrollbar —
-  // `inset-x-0` on the outer wrapper would paint over it. Classic
-  // scrollbars report their width via offsetWidth − clientWidth;
-  // overlay scrollbars report 0 and need no inset. Measured via
-  // ResizeObserver rather than on every scroll event to avoid forcing
-  // synchronous layout mid-scroll.
-  let scrollbarInset = $state(0);
-
-  function observeScrollbarInset(el: HTMLElement): (() => void) | undefined {
-    const syncInset = (): void => {
-      scrollbarInset = el.offsetWidth - el.clientWidth;
-    };
-    syncInset();
-    if (typeof ResizeObserver === 'undefined') return;
-    const life = createLifetime();
-    life.observe(new ResizeObserver(syncInset), el);
-    return life.dispose;
-  }
-
   function setTopFileIndex(fileIndex: number): void {
     if (topFileIndex === fileIndex) return;
     topFileIndex = fileIndex;
@@ -365,9 +347,9 @@
     const position = resolveReadingAnchor(built, files, blockRows, target);
     if (!position) return;
     if (ref.holds(position.index)) {
-      const top = Math.max(0, ref.getItemOffset(position.index) + position.offset);
+      const top = () => Math.max(0, ref.getItemOffset(position.index) + position.offset);
       if (action === 'open') scrollHost.applyScrollTarget(top);
-      else shiftWithContent(el, top - el.scrollTop);
+      else shiftWithContent(el, top() - el.scrollTop);
     } else {
       ref.scrollToIndex(position.index, { offset: position.offset });
     }
@@ -596,7 +578,7 @@
   /** Find: moves the view by `delta` pixels through the scroll owner. */
   export function scrollFindBy(delta: number): void {
     const el = scrollEl;
-    if (el && delta !== 0) scrollHost.applyScrollTarget(Math.max(0, el.scrollTop + delta));
+    if (el && delta !== 0) scrollHost.applyScrollTarget(() => Math.max(0, el.scrollTop + delta));
   }
 
   // Intra-row straddle-shift tracking (`sampleReadingAnchor`) only matters when
@@ -620,37 +602,39 @@
 </script>
 
 <div class="relative h-full min-h-0 min-w-0 flex-1" data-testid="review-diff-body">
-  {#if stickyFile}
-    <!-- left/right match the row slabs' inset (--review-slab-inset). -->
-    <div
-      class="absolute left-[var(--review-slab-inset)] top-0 z-10 shadow-sheet"
-      style:right="calc({scrollbarInset}px + var(--review-slab-inset))"
-      data-testid="review-sticky-header"
-    >
-      <ReviewFileHeaderRow
-        file={stickyFile}
-        collapsed={collapsedPaths.has(stickyFile?.path ?? '')}
-        onToggle={toggleStickyFile}
-        rendered={stickyRendered}
-        onToggleRendered={toggleStickyRendered}
-        overlay
-        onJump={jumpToStickyFile}
-      />
-    </div>
-  {/if}
-  <div
-    bind:this={scrollEl}
+  <ListViewport
+    bind:scroller={scrollEl}
+    onscrollend={() => saveReadingPosition(scrollKey, readingAnchor)}
+    owner={scrollHost}
+    list={listRef}
+    scrollbarLabel="Scroll review diff"
+    class="bg-surface-0"
     {@attach holdScroller}
-    {@attach observeScrollbarInset}
-    class="h-full overflow-y-auto bg-surface-0 focus:outline-none"
-    style:overflow-anchor="none"
-    tabindex="0"
+    tabindex={0}
     role="grid"
     aria-label="Review diff"
     data-pane-scroller
     data-testid="review-scroll"
     onkeydown={handleKeydown}
   >
+    {#snippet overlay()}
+      {#if stickyFile}
+        <div
+          class="absolute inset-x-[var(--review-slab-inset)] top-0 z-10 shadow-sheet"
+          data-testid="review-sticky-header"
+        >
+          <ReviewFileHeaderRow
+            file={stickyFile}
+            collapsed={collapsedPaths.has(stickyFile?.path ?? '')}
+            onToggle={toggleStickyFile}
+            rendered={stickyRendered}
+            onToggleRendered={toggleStickyRendered}
+            overlay
+            onJump={jumpToStickyFile}
+          />
+        </div>
+      {/if}
+    {/snippet}
     {#key geometryKey}
       <LongListVirtualizer
         bind:this={listRef}
@@ -661,7 +645,6 @@
         renderAll={IS_TEST}
         {scrollHost}
         onscroll={(offset) => { updateSticky(offset); captureAnchor(offset); }}
-        onscrollend={() => saveReadingPosition(scrollKey, readingAnchor)}
       >
         {#snippet children(row: ReviewRow)}
           <ReviewDiffRow
@@ -694,8 +677,8 @@
         {/snippet}
       </LongListVirtualizer>
     {/key}
-    {#if files.length === 0}
-      {@render empty?.()}
-    {/if}
-  </div>
+    {#snippet after()}
+      {#if files.length === 0}{@render empty?.()}{/if}
+    {/snippet}
+  </ListViewport>
 </div>

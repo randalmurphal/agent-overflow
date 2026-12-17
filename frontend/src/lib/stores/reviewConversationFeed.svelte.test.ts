@@ -73,6 +73,8 @@ function push(next: ReviewThread[]): void {
   flushSync();
 }
 
+const SCROLLED = { atTop: false, cards: [{ id: 't:old', offset: -80 }] };
+
 async function open(initial: ReviewThread[] = [OLD, MID]): Promise<ReviewPaneState> {
   threads = initial;
   const state = reviewStateForPR('tools-1', reviewSubjectForPR({ ownerPaneId: 'tools-1', backend: HOME_BACKEND, projectId: 'project-1', pr: REF }));
@@ -150,7 +152,7 @@ describe('a background arrival', () => {
 
   it('counts while the reader is scrolled into the feed, and the chip points at the newest', async () => {
     const state = await open();
-    state.setOverviewSectionScrollTop('conversation', 80);
+    state.setConversationAnchor(SCROLLED);
     push([OLD, MID, thread('t-between', 2)]);
     expect(ids(state)).toEqual(['t-mid', 't-between', 't-old']);
     expect(state.conversationNewCount).toBe(1);
@@ -174,7 +176,7 @@ describe('a background arrival', () => {
 
   it('the chip clears when its newest arrival was seen, and on its press, which stages the scroll', async () => {
     const state = await open();
-    state.setOverviewSectionScrollTop('conversation', 80);
+    state.setConversationAnchor(SCROLLED);
     push([OLD, MID, thread('t-new', 5)]);
     state.acknowledgeConversationArrivals();
     expect(state.conversationNewCount).toBe(0);
@@ -203,7 +205,7 @@ describe('a background arrival', () => {
 describe('an explicit refresh shows everything it read, with no chip', () => {
   it('for an arrival before, during and after its read', async () => {
     const state = await open();
-    state.setOverviewSectionScrollTop('conversation', 80);
+    state.setConversationAnchor(SCROLLED);
     // Before: a background arrival while scrolled counts.
     push([OLD, MID, thread('t-before', 4)]);
     expect(state.conversationNewCount).toBe(1);
@@ -228,7 +230,7 @@ describe('an explicit refresh shows everything it read, with no chip', () => {
 
   it('a refresh that is not the reader\'s leaves arrivals counted', async () => {
     const state = await open();
-    state.setOverviewSectionScrollTop('conversation', 80);
+    state.setConversationAnchor(SCROLLED);
     threads = [OLD, MID, thread('t-read', 7)];
     await state.refreshPRThreads();
     await settle();
@@ -238,7 +240,7 @@ describe('an explicit refresh shows everything it read, with no chip', () => {
 
   it('a failed one leaves the chip as it was', async () => {
     const state = await open();
-    state.setOverviewSectionScrollTop('conversation', 80);
+    state.setConversationAnchor(SCROLLED);
     push([OLD, MID, thread('t-before', 4)]);
     const reads = deferThreadReads();
     const refresh = state.refreshPRThreads({ explicit: true });
@@ -251,7 +253,7 @@ describe('an explicit refresh shows everything it read, with no chip', () => {
 
   it('the reader\'s reload re-reads the threads and shows them; a reload nobody asked for does not read', async () => {
     const state = await open();
-    state.setOverviewSectionScrollTop('conversation', 80);
+    state.setConversationAnchor(SCROLLED);
     const list = setBindingMock('ListPRReviewThreads', async () => threads);
     await state.reload();
     await settle();

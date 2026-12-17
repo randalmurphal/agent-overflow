@@ -93,7 +93,11 @@ export interface VirtualEnd {
   lastIndex: number;
 }
 
-export type ReadingPosition = number | {
+// Numbers name absolute offsets in the full range. A placement based
+// on the current viewport must measure after any held shift is applied.
+export type ScrollDestination = number | (() => number);
+
+export type ReadingPosition = ScrollDestination | {
   list: Pick<TimelineVirtualizerHandle, 'scrollToIndex'>;
   index: number;
   align?: ScrollToIndexAlign;
@@ -240,9 +244,8 @@ export interface UseStickToBottomController {
   /**
    * The complete virtualizer wiring for this controller:
    * `<TimelineVirtualizer scrollHost={stick.virtualizerHost}>`. Stable for
-   * the controller's lifetime. `trackReadingAnchor` answers `!isSticky`;
-   * a surface with a different reading-anchor policy spreads this host and
-   * replaces only that member.
+   * the controller's lifetime. A surface can override followsBottom if
+   * it also holds the bottom during a temporary pause.
    */
   readonly virtualizerHost: ControlledVirtualizerScrollHost;
 }

@@ -837,8 +837,10 @@ shift every index without moving a mounted row, so an index read against the
 previous flush's DOM names a different row, and the hold would apply a bogus
 splice and start a follow glide.
 
-`applyMeasuredShift` applies the displacement remaining after layout,
-including any native clamp. Only a settled clip without a controller
+During [native scrolling](frontend-scroll.md#native-travel-during-layout)
+the clip holds a correction in layout and saves the reading position in
+the restored range. `applyMeasuredShift` applies the displacement that
+remains after a browser clamp. A settled clip without a controller
 writes its element directly.
 
 **Advances only.** The new head is an advance exactly when the old window

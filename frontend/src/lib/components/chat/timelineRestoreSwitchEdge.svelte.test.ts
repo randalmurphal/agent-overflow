@@ -46,6 +46,7 @@ interface Harness {
   geom: Geometry;
   scrollEl: HTMLDivElement;
   onWarmupArmed: ReturnType<typeof vi.fn>;
+  persistSizePriorsExact: ReturnType<typeof vi.fn>;
   resetAutoLoadGates: ReturnType<typeof vi.fn>;
   /** Mutate the pane the restore session reads through its getter. */
   pane: {
@@ -74,6 +75,7 @@ function makeHarness(nodes: TimelineNode[]): Harness {
   stubGeometry(scrollEl, contentEl, geom);
 
   const onWarmupArmed = vi.fn();
+  const persistSizePriorsExact = vi.fn();
   let restoreRef: TimelineRestore | undefined;
   const stick = createUseStickToBottomController({
     onWarmupArmed,
@@ -120,8 +122,7 @@ function makeHarness(nodes: TimelineNode[]): Harness {
       const index = list.findIndex((node) => (node as { item?: { id?: string } }).item?.id === itemId);
       return index < 0 ? null : { index, itemId };
     },
-    persistSizePriors: () => {},
-    persistSizePriorsExact: () => {},
+    persistSizePriorsExact,
     resetAutoLoadGates,
   });
   restoreRef = restore;
@@ -132,6 +133,7 @@ function makeHarness(nodes: TimelineNode[]): Harness {
     geom,
     scrollEl,
     onWarmupArmed,
+    persistSizePriorsExact,
     resetAutoLoadGates,
     pane,
     setListRefPresent(present: boolean) {
@@ -434,6 +436,23 @@ describe('timeline restore switch edges', () => {
     expect(h.stick.owner).toBe('reading');
     expect(h.geom.scrollTop).toBe(0);
   });
+  it('tracks the reading line on each move without copying measured rows', () => {
+    const h = (harness = makeHarness([leaf('a'), leaf('b'), leaf('c')]));
+    mountThread(h, 'thread-cadence');
+    h.restore.handleSwitchEdgePre('thread-cadence', 0);
+    h.restore.maybeRestoreAfterFlush();
+    h.stick.stopFollowing();
+    h.persistSizePriorsExact.mockClear();
+
+    h.geom.scrollTop = 133;
+    h.restore.saveScrollSnapshot();
+    expect(getThreadScrollSnapshot('thread-cadence')).toEqual({ kind: 'anchor', itemId: 'b', offsetTop: -33 });
+    h.geom.scrollTop = 87;
+    h.restore.saveScrollSnapshot();
+    expect(getThreadScrollSnapshot('thread-cadence')).toEqual({ kind: 'anchor', itemId: 'a', offsetTop: -87 });
+    expect(h.persistSizePriorsExact).not.toHaveBeenCalled();
+  });
+
   it('saves the end of an older loaded window as an anchor until newer history is loaded', () => {
     const h = (harness = makeHarness([leaf('a'), leaf('b'), leaf('c')]));
     mountThread(h, 'older-window');

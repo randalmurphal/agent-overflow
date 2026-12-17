@@ -240,7 +240,7 @@ describe('createTimelineQuietWork', () => {
 
   it('re-checks a blocked quiet pass on its own timer once the glide dies', async () => {
     // The gap this exists for: the spring sentinel outlives the last
-    // scroll write, so the synthesized scrollend fires while
+    // scroll write, so the native scrollend can fire while
     // autoScrollInFlight is still true and no later external trigger is
     // coming. Without the recheck the deferred work would wait for the
     // NEXT turn's churn — and land exactly where it must not.

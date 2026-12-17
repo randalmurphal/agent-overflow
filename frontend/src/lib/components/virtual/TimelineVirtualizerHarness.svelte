@@ -31,7 +31,8 @@
     type RowEstimate,
     type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
-  import type { ScrollWriteKind } from '../../utils/scroll/types';
+  import { resolveScrollDestination } from '../../utils/scroll/layout';
+  import type { ScrollDestination, ScrollWriteKind } from '../../utils/scroll/types';
 
   interface Props {
     initialRows: HarnessRow[];
@@ -47,7 +48,6 @@
      * engine's range (chat's "Load newer messages" footer). */
     footerPx?: number;
     onscroll?: (offset: number) => void;
-    onscrollend?: () => void;
     onCompensation?: (compensation: EngineCompensation) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
@@ -76,7 +76,6 @@
     footerSize = 0,
     footerPx = 0,
     onscroll,
-    onscrollend,
     onCompensation,
     applyScrollTarget: applyScrollTargetProp,
     readerInputRevision,
@@ -157,7 +156,12 @@
   const scrollHost = $derived<VirtualizerScrollHost>(
     controlledHost ?? {
       kind: 'standalone',
-      applyScrollTarget: applyScrollTargetProp ?? list.applyScrollTarget,
+      applyScrollTarget(to: ScrollDestination) {
+        if (!scrollEl) return;
+        if (applyScrollTargetProp) applyScrollTargetProp(resolveScrollDestination(scrollEl, to));
+        else list.applyScrollTarget(to);
+        publishWrite?.(scrollEl.scrollTop, 'place');
+      },
       connect(list) {
         publishWrite = list.noteScrollTopWritten;
         return () => { publishWrite = undefined; };
@@ -210,7 +214,6 @@
       {estimate}
       {renderAll}
       {onscroll}
-      {onscrollend}
       {scrollHost}
       headerSize={currentHeaderSize}
       footerSize={currentFooterSize}

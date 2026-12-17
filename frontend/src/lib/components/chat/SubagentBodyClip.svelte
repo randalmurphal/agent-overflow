@@ -44,7 +44,7 @@
   // A layout pause inside a clip leaves the bottom edge in charge.
   const scrollHost: ControlledVirtualizerScrollHost = {
     ...stick.virtualizerHost,
-    trackReadingAnchor: () => stick.owner !== 'following',
+    followsBottom: () => stick.owner === 'following',
   };
 
   let scrollEl = $state<HTMLElement | undefined>();

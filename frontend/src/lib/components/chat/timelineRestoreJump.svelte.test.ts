@@ -76,7 +76,6 @@ function harness(opts: { revealed?: string[]; grouped?: string[]; nodes?: Timeli
       const index = opts.resolveAs?.[itemId] ?? nodes.findIndex((node) => nodeId(node) === itemId);
       return index < 0 ? null : { index, itemId };
     },
-    persistSizePriors: () => {},
     persistSizePriorsExact: () => {},
     resetAutoLoadGates: () => {},
   });

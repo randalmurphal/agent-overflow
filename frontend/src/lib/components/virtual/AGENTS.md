@@ -3,16 +3,18 @@
 This directory adapts the surface-agnostic windowing engine in `utils/virtual/`
 to the DOM. Chat and review surfaces share it.
 
-`TimelineVirtualizer.svelte` owns scroller and row observation, spacer layout,
-absolute row positioning, scroll-event input, and the
-`TimelineVirtualizerHandle`. It delegates synthetic `scrollend` timing to
-`utils/virtual/scrollEndSynthesis.ts` and multi-pass `scrollToIndex` to
-`utils/virtual/indexScrollConvergence.ts`. `VirtualRow.svelte` mounts and measures one row.
-`LongListVirtualizer.svelte` wraps it for lists that can pass a browser's
-element height limit: it hands the virtualizer a contiguous range of rows
-that fits (`utils/virtual/heldRows.ts`) and moves the range as the reader
-nears its ends or jumps outside it. Its handle takes indices of the whole
-list; only held rows have scroll offsets.
+`TimelineVirtualizer.svelte` binds the scroller, measures rows and applies
+spacer and row geometry. `utils/virtual/listPosition.ts` owns scroller
+coordinates, corrections and index navigation. `utils/virtual/readingAnchor.ts`
+tracks the reading point across layout changes. `utils/scroll/layout.ts`
+coordinates content shifts with native gestures. `ListViewport.svelte`
+provides a stable width for lists with wrapping rows.
+`VirtualRow.svelte` mounts one row and registers it for measurement.
+`LongListVirtualizer.svelte` wraps the virtualizer for lists that can
+exceed the browser's element height limit. It supplies a contiguous range
+of rows that fits (`utils/virtual/heldRows.ts`) and moves the range as the
+reader nears its ends or jumps outside it. Its handle takes indices of the
+whole list. Only held rows have scroll offsets.
 
 - Keep this layer surface-agnostic. Surface-specific paging, restore, grouping,
   and scroll intent stay with the consumer. Imports flow from surfaces to this
@@ -25,13 +27,15 @@ list; only held rows have scroll offsets.
 - Controller-backed surfaces use `stick.attach(scroller, 'virtualizer')` and
   pass `stick.virtualizerHost`. The adapter connects write readbacks and
   geometry for the lifetime of each list. A surface can override
-  `trackReadingAnchor` for its reading anchor policy. Static lists choose the offset,
+  `followsBottom` for its bottom-follow policy. Static lists choose the offset,
   reading row or reading row with a pinned start in
   `standaloneScrollHost` (`utils/scroll/list.ts`). `getScrollOffset()` answers from
   `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
   offset reads, while the internal mirror stays pre-clamp for shift accounting.
-  Follow steps (`kind === 'follow'`) never discard a queued coordinate-frame
-  compensation; explicit placements and reader moves do.
+  Follow steps (`kind === 'follow'`) preserve queued corrections. A placement
+  clears them and the old reading point. For a relative destination use the
+  callback form of `ScrollDestination` so the owner restores the range
+  before measuring.
 - The reading anchor tracks content at the viewport top. Keep it
   enabled unless the consumer already owns bottom-follow positioning. Mark
   containers that reuse descendant DOM nodes across distinct content items with

@@ -134,7 +134,7 @@ describe('activity run clip — scrollbar suppression', () => {
 
     expect(getComputedStyle(clip).scrollbarWidth).toBe('none');
     const bar = styleRules().find(
-      (rule) => rule.selectorText === '.pane-scroll-surface::-webkit-scrollbar',
+      (rule) => rule.selectorText.split(/,\s*/).includes('.pane-scroll-surface::-webkit-scrollbar'),
     );
     expect(bar?.style.width).toBe('0px');
     expect(bar?.style.height).toBe('0px');

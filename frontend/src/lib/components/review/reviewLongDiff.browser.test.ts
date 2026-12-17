@@ -24,6 +24,7 @@ import { conflictPatchFile } from '../../utils/conflictFile';
 import { HELD_EDGE_PX, HELD_LIMIT_PX } from '../../utils/virtual/heldRows';
 import { setPatchTextBudgetForTest } from '../../utils/patchMemory.svelte';
 import { waitFor } from '../../../test/helpers/browserFrames';
+import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { streamPatch } from '../../../test/helpers/streamedPatch';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { spyScheduling } from '../../../test/helpers/schedulingSpy';
@@ -141,6 +142,7 @@ function lineAtTop(scrollEl: HTMLElement): { text: string; top: number } {
 describe('a review diff past the held limit', () => {
   it('holds a range of rows and jumps to any file', async () => {
     const { props, scrollEl, topFiles } = await mountBody();
+    await expectClearOfScrollbar(scrollEl, 'review-file-header-path');
     expect(scrollEl.scrollHeight).toBeLessThanOrEqual(HELD_LIMIT_PX);
     for (const target of [650, 3, 699, 350]) {
       props.jumpToFilePath = `src/f${String(target).padStart(3, '0')}.ts`;

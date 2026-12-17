@@ -22,6 +22,7 @@ import { attachTrackerBoard, holdTrackerBoardPlan } from '../../stores/trackerBo
 import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { waitFor } from '../../../test/helpers/browserFrames';
+import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 const mounted: { app: object; host: HTMLElement }[] = [];
@@ -419,6 +420,8 @@ describe('the Backlog screen over 2,000 rows', () => {
     await waitFor(() => head.querySelector('[data-testid="issues-backlog-sprint-controls"]') !== null, 'the actions');
     const box = (testId: string) => head.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.getBoundingClientRect();
     expect(box('issues-backlog-sprint-controls').top).toBeGreaterThan(box('issues-backlog-fold').bottom - 4);
+    const scroller = host.querySelector<HTMLElement>('[data-testid="issues-backlog"]')!;
+    await expectClearOfScrollbar(scroller, 'issues-backlog-sprint-controls');
     const inner = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
     expect(Math.abs(box('issues-backlog-sprint-controls').right - inner)).toBeLessThan(2);
   });

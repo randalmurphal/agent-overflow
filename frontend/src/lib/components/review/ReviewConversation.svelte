@@ -8,11 +8,13 @@
   import ReviewPRCommentField from './ReviewPRCommentField.svelte';
   import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
   import { shiftWithContent, travelSinceLayout } from '../../utils/scroll/ledger';
+  import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { relativeTime } from '../../utils/format';
   import { REVIEW_JUMP_PULSE_MS } from '../../utils/reviewJumpPulse';
   import { visibleBody } from '../../utils/reviewComments';
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, reviewEventLabel, reviewEventTone } from '../../utils/reviewReadiness';
+  import type { ConversationFeedAnchor, ConversationViewport } from '../../stores/reviewConversationFeed.svelte';
   import type { ReviewPaneState } from '../../stores/reviewPane.svelte';
   import { createLifetime } from '../../utils/lifetime';
 
@@ -59,18 +61,20 @@
     return listEl?.querySelector<HTMLElement>(`[data-feed-id="${CSS.escape(id)}"]`) ?? null;
   }
 
-  // The reader's place is held while the section is scrolled or focus is
-  // inside it; at the top, arrivals simply push the cards down.
-  function placeHeld(scroller: HTMLElement): boolean {
-    return scroller.scrollTop > 0 || (!!rootEl && rootEl.contains(document.activeElement));
+  interface CardPosition {
+    el: Element;
+    offset: number;
   }
 
-  // The first entry whose bottom is below the viewport's top: entries are
-  // stacked in order, so a binary search finds it in a long feed.
-  function topEntry(scroller: HTMLElement): { id: string; offset: number } | null {
+  function atTop(scroller: HTMLElement): boolean {
+    return scroller.scrollTop <= layout.origin;
+  }
+
+  // Find the first card by binary search, then measure just the viewport.
+  function capturePlace(scroller: HTMLElement, fixed?: CardPosition): ConversationViewport | null {
     const items = listEl?.children;
-    if (!items || items.length === 0) return null;
-    const top = scroller.getBoundingClientRect().top;
+    if (!items?.length) return null;
+    const { top, bottom } = scroller.getBoundingClientRect();
     let lo = 0;
     let hi = items.length - 1;
     while (lo < hi) {
@@ -78,18 +82,58 @@
       if (items[mid].getBoundingClientRect().bottom > top) hi = mid;
       else lo = mid + 1;
     }
-    const el = items[lo] as HTMLElement;
-    const id = el.dataset.feedId;
-    return id ? { id, offset: el.getBoundingClientRect().top - top } : null;
+    const cards = [];
+    for (let i = lo; i < items.length; i++) {
+      const el = items[i] as HTMLElement;
+      const rect = el.getBoundingClientRect();
+      if (i > lo && rect.top >= bottom) break;
+      const id = el.dataset.feedId;
+      if (!id) continue;
+      // Keep the exact reference through rounded writes. Other cards
+      // may have moved within the viewport since the previous layout.
+      const measured = rect.top - top;
+      const offset = fixed?.el === el && Math.abs(fixed.offset - measured) < 1 ? fixed.offset : measured;
+      cards.push({ id, offset });
+    }
+    return cards.length ? { atTop: atTop(scroller), cards } : null;
+  }
+
+  // Keep the top card while reading. On reopen its replies may have
+  // folded, so prefer a card whose start was actually in view.
+  function locatePlace(anchor: ConversationFeedAnchor, reopening = false): CardPosition | null {
+    let partial: CardPosition | undefined;
+    for (const card of anchor.cards) {
+      const el = entryOf(card.id);
+      if (!el) continue;
+      const point = { el, offset: card.offset };
+      if (!reopening || card.offset >= 0) return point;
+      partial = point;
+    }
+    if (partial) return partial;
+
+    // The whole visible range disappeared. Other cards above it may
+    // also have gone, so locate the gap in the original order.
+    const remaining = new Set(review.conversationFeed.map((item) => item.id));
+    const start = anchor.order.indexOf(anchor.cards[0].id);
+    const next = anchor.order.find((id, i) => i >= start && remaining.has(id));
+    const el = next ? entryOf(next) : listEl?.lastElementChild;
+    return el ? { el, offset: 0 } : null;
   }
 
   // Top when we measured the anchor or last compensated it. Null until
   // mount restoration. A reader can move again before the scroll event.
   let placedTop: number | null = null;
 
-  function recordPlace(scroller: HTMLElement): void {
+  const layout = createMeasuredScrollLayout((scroller, delta, before) => {
+    shiftWithContent(scroller, delta);
+    // Translate only our correction. The reader's last step can reach
+    // the DOM before its event and still belongs to the next measurement.
+    if (placedTop !== null) placedTop += scroller.scrollTop - before;
+  });
+
+  function recordPlace(scroller: HTMLElement, fixed?: CardPosition): void {
     placedTop = scroller.scrollTop;
-    review.setConversationAnchor(topEntry(scroller));
+    review.setConversationAnchor(capturePlace(scroller, fixed));
     noteArrivalSeen(scroller);
   }
 
@@ -103,32 +147,33 @@
     if (rect.bottom > view.top && rect.top < view.bottom) review.acknowledgeConversationArrivals();
   }
 
-  // Keep the anchored entry where it was on screen: the anchor stays as
-  // recorded, so rounding never accumulates. Otherwise record where
-  // things stand. Runs after every feed change and every size change.
+  // Preserve changes above the reader, including travel the browser
+  // has applied but has not reported in a scroll event yet.
   function holdPlace(): void {
     const scroller = scrollerOf();
-    if (!scroller || placedTop === null) return;
+    if (!scroller || !rootEl || placedTop === null) return;
+    const travel = travelSinceLayout(scroller, placedTop, scroller.scrollTop);
+    layout.noteTravel(travel);
     const anchor = review.conversationAnchor;
-    const el = anchor ? entryOf(anchor.id) : null;
-    if (!anchor || !el || !placeHeld(scroller)) {
+    const held = !atTop(scroller) || rootEl.contains(document.activeElement);
+    const point = held && anchor ? locatePlace(anchor) : null;
+    if (!point) {
       recordPlace(scroller);
       return;
     }
-    const travel = travelSinceLayout(scroller, placedTop, scroller.scrollTop);
-    const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    const growth = offset - anchor.offset + travel;
-    if (Math.abs(growth) >= 0.5) shiftWithContent(scroller, growth);
-    if (travel !== 0) recordPlace(scroller);
-    else {
-      placedTop = scroller.scrollTop;
-      noteArrivalSeen(scroller);
+    const offset = point.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const growth = offset - point.offset + travel;
+    if (Math.abs(growth) >= 0.5) {
+      const shift = layout.shift(rootEl, scroller.scrollTop, growth);
+      if (shift !== null) shiftWithContent(scroller, shift);
     }
+    recordPlace(scroller, travel === 0 ? point : undefined);
   }
 
   // Scrolls the section alone (never the diff around it) so `el` is in
   // view, the least distance.
   function scrollEntryIntoView(scroller: HTMLElement, el: HTMLElement): void {
+    layout.settle();
     const view = scroller.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
     if (rect.top < view.top) scroller.scrollTop += rect.top - view.top;
@@ -153,9 +198,7 @@
     }), root);
   }
 
-  // Restore the reading place once the cards have laid out: by entry,
-  // else by the remembered offset. A staged jump decides the place
-  // instead.
+  // Restore after the cards lay out. A staged jump owns the destination.
   $effect(() => {
     const scroller = scrollerOf();
     if (!scroller) return;
@@ -164,21 +207,20 @@
       observer.disconnect();
       if (!review.pendingConversationThreadId && !review.pendingConversationArrivalId) {
         const anchor = review.conversationAnchor;
-        const el = anchor ? entryOf(anchor.id) : null;
-        if (anchor && el) {
-          scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
-        } else {
-          const offset = review.overviewSectionScrollTop('conversation');
-          if (offset > 0) scroller.scrollTop = offset;
+        const point = anchor && !anchor.atTop ? locatePlace(anchor, true) : null;
+        if (point) {
+          scroller.scrollTop += point.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - point.offset;
         }
       }
-      placedTop = scroller.scrollTop;
-      holdPlace();
+      recordPlace(scroller);
     }), scroller);
+    life.add(layout.attach(scroller));
     life.listen(scroller, 'scroll', () => {
       if (placedTop === null) return;
-      if (scroller.scrollTop === placedTop) noteArrivalSeen(scroller);
-      else recordPlace(scroller);
+      const travel = scroller.scrollTop - placedTop;
+      if (travel) recordPlace(scroller);
+      else noteArrivalSeen(scroller);
+      layout.noteScroll(scroller.scrollTop, travel);
     }, { passive: true });
     life.add(() => { placedTop = null; });
     return life.dispose;
@@ -286,8 +328,8 @@
     const scroller = rootEl.parentElement;
     afterLayout(() => {
       if (!el.isConnected) return;
+      layout.settle();
       el.scrollIntoView({ block: 'nearest' });
-      if (scroller) review.setOverviewSectionScrollTop('conversation', scroller.scrollTop);
       // The jump is the reader's new place: held from here, before a
       // late layout could be taken for growth above the old one.
       if (scroller && placedTop !== null) recordPlace(scroller);

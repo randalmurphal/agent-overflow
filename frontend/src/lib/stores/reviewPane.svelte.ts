@@ -186,7 +186,7 @@ import { sortFilesTreeOrder } from '../utils/reviewTree';
 import type { ReviewSectionId } from './reviewSectionSizes.svelte';
 import { REVIEW_COMMIT_CARD_ROW_KEY, REVIEW_OVERVIEW_ROW_KEY } from '../utils/reviewRows';
 import { createReviewCommentActions, type ReviewCommentActionsState } from './reviewCommentActions.svelte';
-import { createConversationFeed, type ConversationFeedAnchor, type ConversationFeedItem } from './reviewConversationFeed.svelte';
+import { createConversationFeed, type ConversationFeedAnchor, type ConversationFeedItem, type ConversationViewport } from './reviewConversationFeed.svelte';
 import { createHideResolved, hideResolvedPreference } from './reviewHideResolved.svelte';
 import { createReviewCommentExtras, type ReviewCommentExtrasState } from './reviewCommentExtras.svelte';
 import { EDITOR_PREVIEW_KEY } from './reviewEditorPreview.svelte';
@@ -222,6 +222,8 @@ export interface MergePRChoice {
   /** The edited commit message (prMergeMessage.svelte.ts); omitted, the forge's default. */
   commitMessage?: MergeMessage;
 }
+
+type OffsetSection = Exclude<ReviewSectionId, 'conversation'>;
 
 export interface ReviewPaneState extends ReviewCommentActionsState, ReviewCommentExtrasState {
   /** Subject this state was created for — the registry's staleness check.
@@ -534,8 +536,8 @@ export interface ReviewPaneState extends ReviewCommentActionsState, ReviewCommen
   readonly descriptionOpen: boolean;
   setDescriptionOpen(open: boolean): void;
   /** A section body's scroll offset, restored when the row remounts. */
-  overviewSectionScrollTop(section: ReviewSectionId): number;
-  setOverviewSectionScrollTop(section: ReviewSectionId, px: number): void;
+  overviewSectionScrollTop(section: OffsetSection): number;
+  setOverviewSectionScrollTop(section: OffsetSection, px: number): void;
   /** Scroll the diff body back to the overview, opening `section`. */
   jumpToOverview(section?: ReviewSectionId): void;
   /** Open the Conversation section at `prThreadId`'s card and bring the
@@ -580,10 +582,9 @@ export interface ReviewPaneState extends ReviewCommentActionsState, ReviewCommen
   consumePendingConversationArrival(): void;
   /** The mounted section answers whether focus is inside the feed. */
   attachConversationFocusProbe(probe: () => boolean): () => void;
-  /** The entry at the top of the section's viewport, kept across the
-   * overview row unmounting so the reader's place is restored by entry. */
+  /** The reading position survives closing the section or unmounting the overview. */
   readonly conversationAnchor: ConversationFeedAnchor | null;
-  setConversationAnchor(anchor: ConversationFeedAnchor | null): void;
+  setConversationAnchor(anchor: ConversationViewport | null): void;
   /** Thread the section should scroll to; consumed by the section. */
   readonly pendingConversationThreadId: string | null;
   setConversationOpen(open: boolean): void;
@@ -1066,7 +1067,7 @@ export function createReviewPaneState(
   let descriptionOpen = $state(false);
   let mergeOpen = $state(false);
   const backendLaunch = $derived(getTransportHelloFor(backend)?.launchId ?? '');
-  const overviewScrollTops = new SvelteMap<ReviewSectionId, number>();
+  const overviewScrollTops = new SvelteMap<OffsetSection, number>();
   let unresolvedCursor: string | null = $state(null);
   let pendingConversationThreadId: string | null = $state(null);
   const expandedPRThreadIds = new SvelteSet<string>();
@@ -1281,7 +1282,6 @@ export function createReviewPaneState(
   const conversation = createConversationFeed({
     source: () => conversationFeedSource,
     subjectKey: () => prEntityKey,
-    scrolled: () => (overviewScrollTops.get('conversation') ?? 0) > 0,
     hidden: (threadId) => hideResolved.isHidden(threadId),
   });
   const conversationCount = $derived(conversationFeedSource.reduce((count, entry) => count
@@ -1881,7 +1881,8 @@ export function createReviewPaneState(
       resetConflictView();
       closeCILogView();
       // The held order describes the previous scope's threads.
-      resetConversationView();
+      conversation.reset();
+      resetConversationNavigation();
     }
     if (scope === 'pr' && nextScope !== 'pr') releasePR();
     // Re-entering the subject on screen (the PR badge, the selected scope
@@ -3431,8 +3432,7 @@ export function createReviewPaneState(
   // Forget the view: a fresh visit is a fresh view, so the order
   // and the reply-fold defaults recompute and the previous visit's manual
   // choices go. The section's open state is the reader's and stays.
-  function resetConversationView(): void {
-    conversation.reset();
+  function resetConversationNavigation(): void {
     pendingConversationThreadId = null;
     unresolvedCursor = null;
   }
@@ -3440,7 +3440,7 @@ export function createReviewPaneState(
   function setConversationOpen(open: boolean): void {
     if (open === conversation.open) return;
     conversation.setOpen(open);
-    if (!open) resetConversationView();
+    if (!open) resetConversationNavigation();
   }
 
   function openConversationAt(prThreadId: string): void {
@@ -3454,7 +3454,6 @@ export function createReviewPaneState(
     // The jump decides where the section is scrolled. A remembered
     // reading place is restored when the overview row remounts, which
     // would land on top of the jump's scroll.
-    overviewScrollTops.delete('conversation');
     conversation.setAnchor(null);
     pendingConversationThreadId = prThreadId;
   }
@@ -3792,7 +3791,7 @@ export function createReviewPaneState(
     consumePendingConversationArrival: () => conversation.consumePendingArrival(),
     attachConversationFocusProbe: (probe: () => boolean) => conversation.attachFocusProbe(probe),
     get conversationAnchor() { return conversation.anchor; },
-    setConversationAnchor: (anchor: ConversationFeedAnchor | null) => conversation.setAnchor(anchor),
+    setConversationAnchor: (anchor: ConversationViewport | null) => conversation.setAnchor(anchor),
     get hideResolved() { return hideResolved.on; },
     setHideResolved: (on: boolean) => hideResolved.set(on),
     get hiddenResolvedCount() { return hideResolved.hiddenCount; },
@@ -3921,10 +3920,10 @@ export function createReviewPaneState(
     setDescriptionOpen(open: boolean): void {
       descriptionOpen = open;
     },
-    overviewSectionScrollTop(section: ReviewSectionId): number {
+    overviewSectionScrollTop(section: OffsetSection): number {
       return overviewScrollTops.get(section) ?? 0;
     },
-    setOverviewSectionScrollTop(section: ReviewSectionId, px: number): void {
+    setOverviewSectionScrollTop(section: OffsetSection, px: number): void {
       overviewScrollTops.set(section, px);
     },
     jumpToOverview,

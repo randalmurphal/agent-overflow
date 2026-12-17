@@ -26,6 +26,7 @@
   import { tick, untrack } from 'svelte';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import Icon from '../primitives/Icon.svelte';
+  import ListViewport from '../virtual/ListViewport.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import { standaloneScrollHost } from '../../utils/scroll/list';
   import { SvelteMap } from 'svelte/reactivity';
@@ -371,21 +372,25 @@
 {#if kind === 'linear' && held.shape.plansSprints}
   <p class="shrink-0 px-3 pt-2 text-xs text-fg-muted" data-testid="issues-backlog-cycles">Linear runs this team's cycles from its settings: they start and end there.</p>
 {/if}
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  bind:this={scrollEl}
-  class="relative min-h-0 flex-1 overflow-y-auto pb-6 focus:outline-none"
-  style:overflow-anchor="none"
-  tabindex="-1"
+<ListViewport
+  bind:scroller={scrollEl}
+  owner={scrollHost}
+  list={listRef}
+  scrollbarLabel="Scroll backlog"
+  class="pb-6"
+  tabindex={-1}
   data-pane-scroller
   data-testid="issues-backlog"
   data-carry-list=""
   data-carrying={carrying ? '' : undefined}
   onpointerdown={press.down}
 >
-  {#if sections.length === 0}
-    <p class="px-3 py-2 text-sm text-fg-muted" data-testid="issues-backlog-none">This board has no backlog.</p>
-  {:else}
+  {#snippet after()}
+    {#if sections.length === 0}
+      <p class="px-3 py-2 text-sm text-fg-muted" data-testid="issues-backlog-none">This board has no backlog.</p>
+    {/if}
+  {/snippet}
+  {#if sections.length > 0}
     <!-- No height of its own, so the list's origin stays the scroller's
          top. Not shown under a carry, which reads the rows at the top. -->
     {#if pinned >= 0 && sections[pinned] && !carrying}
@@ -478,7 +483,7 @@
       {/snippet}
     </LongListVirtualizer>
   {/if}
-</div>
+</ListViewport>
 
 {#if menu}
   {@const open = menu}

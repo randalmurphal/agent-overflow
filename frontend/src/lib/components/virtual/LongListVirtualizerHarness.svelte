@@ -47,6 +47,10 @@
     return listRef;
   }
 
+  export function place(top: number): void {
+    scrollHost.applyScrollTarget(top);
+  }
+
   const scrollHost = $derived(
     standaloneScrollHost(() => scrollEl, anchor, { readerInputRevision }),
   );

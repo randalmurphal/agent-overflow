@@ -34,15 +34,7 @@ export interface TimelineRestoreOptions {
   windowVerified(): boolean;
   /** The node of `nodes` that shows `itemId` (`resolveVisibleTimelineNode`). */
   resolveTimelineNode(itemId: string, nodes: readonly TimelineNode[]): ResolvedTimelineNode | null;
-  /**
-   * Wired to module 2's `maybePersistSizePriorsInterim` — the RATE-BOUND
-   * capture. This one rides the scroll cadence, which fires per frame.
-   */
-  persistSizePriors(): void;
-  /**
-   * Wired to module 2's `persistSizePriorsFinal`, the final-edge capture,
-   * refused by neither the rate bound nor the total-size gate.
-   */
+  /** Unmount is the last chance to capture this thread's measured rows. */
   persistSizePriorsExact(): void;
   /** Wired to module 3's `resetGates` (both auto-load gates' `.reset()`). */
   resetAutoLoadGates(): void;
@@ -82,7 +74,7 @@ export interface TimelineRestore {
   noteReaderGesture(): void;
   /** Teardown: ends every navigation and hold. */
   invalidateRestore(): void;
-  saveScrollSnapshot(opts?: { skipPriors?: boolean }): void;
+  saveScrollSnapshot(): void;
   handleSwitchEdgePre(nextThreadId: string | null, nextSwitchGeneration: number): void;
   maybeRestoreAfterFlush(): void;
   scrollToItem(id: string): Promise<boolean>;
@@ -121,16 +113,10 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
     return options.getPane().scrollStateKey || null;
   }
 
-  function saveScrollSnapshot(opts?: { skipPriors?: boolean }): void {
+  function saveScrollSnapshot(): void {
     const threadId = snapshotThreadId();
     if (!threadId) return;
     saveScrollSnapshotForThread(threadId);
-    // Refresh the size priors on the same triggers as the scroll position
-    // snapshot (restore, scrollend, load-older settle). Active 60-165Hz
-    // scroll events pass `skipPriors: true` so reading/streaming never scans
-    // the full revealed node list mid-scroll; `handleTimelineScrollEnd` and
-    // the final switch/unmount edges capture once motion settles.
-    if (!opts?.skipPriors) options.persistSizePriors();
   }
 
   function saveScrollSnapshotForThread(threadId: string): void {

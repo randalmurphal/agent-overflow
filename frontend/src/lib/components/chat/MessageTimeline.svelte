@@ -418,11 +418,6 @@
     getGroupedNodes: () => rows.groupedNodes,
     windowVerified: () => !pane.historyWindowPending,
     resolveTimelineNode: (itemId, nodes) => resolveVisibleTimelineNode(nodes, pane.items, itemId),
-    // The rate-bounded variant: this reaches the snapshot path, which
-    // fires per scroll frame. The settle edge captures exactly; the final
-    // edges (unmount here, switch-away through the controller adapter)
-    // capture past both the rate bound and the size gate.
-    persistSizePriors: () => sizePriors.maybePersistSizePriorsInterim(),
     persistSizePriorsExact: () => sizePriors.persistSizePriorsFinal(),
     resetAutoLoadGates: () => paging.resetGates(),
   });
@@ -525,6 +520,16 @@
       createTimelineRowUiPrune({
         ...timeline,
       }),
+      // An animated follow can issue a native scrollend every frame.
+      // Capture the measured rows only once the list is quiet.
+      {
+        key: 'size-priors',
+        when: 'quiet',
+        run: () => {
+          sizePriors.maybePersistSizePriorsInterim();
+          return false;
+        },
+      },
     ],
   });
 
@@ -687,7 +692,7 @@
   }
 
   // Quiet-work cadence: structural timeline changes (revision / reveal /
-  // thread switch) plus scroll END — never per scroll frame. Each pass
+  // thread switch) and the native scrollend event. Each pass
   // recomputes its work fresh on every run, so transitions that ride no
   // structural bump (a lone settle flip) are picked up by the next
   // trigger; until then held state is only over-retained, never
@@ -727,21 +732,11 @@
   // Snapshots and the navigation rail track every offset, including writes.
   // Paging receives movement separately from the controller.
   function handleTimelineScroll(offset: number): void {
-    restore.saveScrollSnapshot({ skipPriors: true });
+    restore.saveScrollSnapshot();
     // Both are O(1)-ish on this 60Hz path: noteScroll is a subtraction,
     // and the rail sync is rAF-coalesced binary-search math.
     jump.noteScroll(offset);
     navRail?.scheduleViewportSync();
-  }
-
-  function handleTimelineScrollEnd(): void {
-    restore.saveScrollSnapshot();
-    navRail?.scheduleViewportSync();
-    // Scroll end is also how tail growth with no structural bump reaches
-    // the quiet passes: the bottom pin's scrollTop writes end in a
-    // synthesized scrollend once streaming goes quiet. (The scheduler's
-    // own recheck timer covers the sentinel outliving that scrollend.)
-    quietWork.schedule();
   }
 
   $effect.pre(() => {
@@ -864,6 +859,7 @@
   <div
     bind:this={scrollEl}
     {@attach attachScrollSurface}
+    onscrollend={quietWork.schedule}
     {@attach compact ? keyboardPull.attach : undefined}
     class="pane-scroll-surface flex-1 min-h-0 w-full overflow-y-auto focus-visible:outline-none"
     style={forceShortStreamTiling
@@ -930,7 +926,6 @@
           headerSize={pane.hasMoreHistory ? TIMELINE_LOAD_OLDER_HEADER_PX : TIMELINE_TOP_SPACER_PX}
           footerSize={pane.hasMoreNewer ? TIMELINE_LOAD_NEWER_FOOTER_PX : 0}
           onscroll={handleTimelineScroll}
-          onscrollend={handleTimelineScrollEnd}
           scrollHost={stick.virtualizerHost}
         >
           {#snippet header()}
@@ -1090,7 +1085,7 @@
   <OverlayScrollbar
     target={scrollEl}
     ariaLabel="Scroll message history"
-    placement="inset-y-0 right-0.5 w-1.5"
+    placement="pane-edge-scrollbar inset-y-0"
     control={stick.overlayScrollbarControl}
   />
 

@@ -394,7 +394,7 @@ describe('createUseStickToBottomController', () => {
       const host = controller.virtualizerHost;
       const list = {
         scrollToIndex(index: number) {
-          expect(host.trackReadingAnchor()).toBe(true);
+          expect(host.followsBottom()).toBe(false);
           host.applyScrollTarget(index * 100);
         },
       };
@@ -404,7 +404,9 @@ describe('createUseStickToBottomController', () => {
 
       controller.jumpToBottom();
       const placed: number[] = [];
+      const beginReading = vi.fn();
       const unsubscribe = host.connect({
+        beginReading,
         noteScrollTopWritten(top) {
           expect(controller.owner).toBe('reading');
           placed.push(top);
@@ -414,21 +416,22 @@ describe('createUseStickToBottomController', () => {
       controller.readAt(90);
       unsubscribe();
       controller.jumpToBottom();
+      expect(beginReading).toHaveBeenCalledOnce();
       expect(placed).toEqual([90]);
     });
 
     it('tracks a reading anchor exactly while the controller is not sticky', () => {
       const host = controller.virtualizerHost;
       expect(controller.isSticky).toBe(true);
-      expect(host.trackReadingAnchor()).toBe(false);
+      expect(host.followsBottom()).toBe(true);
       geom.scrollTop = 100;
       controller.stopFollowing();
       fireScroll(scrollEl);
       expect(controller.isSticky).toBe(false);
-      expect(host.trackReadingAnchor()).toBe(true);
+      expect(host.followsBottom()).toBe(false);
       controller.jumpToBottom();
       expect(controller.isSticky).toBe(true);
-      expect(host.trackReadingAnchor()).toBe(false);
+      expect(host.followsBottom()).toBe(true);
     });
   });
 
