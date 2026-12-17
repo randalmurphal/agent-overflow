@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -787,8 +788,9 @@ func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
 }
 
 // A staged send with nothing waiting writes its row before its start, as
-// any send does: a start that fails leaves the row with a failed turn,
-// which took nothing, and the retry carries the block.
+// any send does: a start that fails leaves the row and its failure in the
+// thread and consumes the draft, nothing took the opening, and the retry
+// carries the block.
 func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -797,6 +799,22 @@ func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	f.app.setStartSessionFn(func(string) error { return errors.New("the provider would not start") })
 	if _, err := f.sendDraft(snapshot, false); err == nil {
 		t.Fatal("the send whose start failed was accepted")
+	}
+	items, err := f.app.store.ListItems(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := slices.IndexFunc(items, func(item store.Item) bool { return item.Kind == "user_text" && item.Summary == "on sonnet" })
+	if row < 0 {
+		t.Fatal("the failed send left no row")
+	}
+	if !slices.ContainsFunc(items, func(item store.Item) bool {
+		return item.Kind == "error" && item.TurnIndex == items[row].TurnIndex && strings.HasPrefix(item.Summary, "Failed to send")
+	}) {
+		t.Fatalf("the failed send's turn %d shows no failure: %+v", items[row].TurnIndex, items)
+	}
+	if draft, found := f.storedDraft(t); found && !draftIsEmpty(draft) {
+		t.Fatalf("the draft after the failed send = %+v; want it consumed", draft)
 	}
 	f.app.setStartSessionFn(nil)
 	f.send(t, "the retry")
@@ -1126,7 +1144,9 @@ func TestAStagedSendSwitchesOnceForItsIdAndForItsSnapshot(t *testing.T) {
 // that finds the session gone, from either start site: after its row lands
 // when nothing waits, and before, ahead of the queue, when messages wait.
 // The client is told the handoff carries the text, and the text is in the
-// successor's composer once, not in the past thread's as well.
+// successor's composer once, not in the past thread's as well. A person's
+// message that waited goes there too, ahead of the opener, and leaves the
+// past thread's queue.
 func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1148,11 +1168,20 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			if tc.waiting {
 				f.queueWaiting(t)
 			}
-			release := holdSessionLossHandOff(t, f.app, nil)
-			if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", nil, nil, nil); err != nil {
+			attStore, err := attachment.NewStore(attachment.Config{RootDir: filepath.Join(t.TempDir(), "attachments")}, f.app.store)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.sendDraft(DraftSnapshot{Content: "the opener", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false); !isSessionGone(err) {
+			f.app.attachments = attStore
+			att := uploadTestAttachment(t, f.app, f.caller.ID, "note.txt", "text/plain", []byte("hello"))
+			release := holdSessionLossHandOff(t, f.app, nil)
+			if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", []string{att.ID}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			opts := pageSendOptions(uuid.NewString())
+			opts.AttachmentIDs = []string{att.ID}
+			opts.ConsumeDraft = &DraftSnapshot{Content: "the opener", AttachmentIDs: []string{att.ID}, TerminalChips: []TerminalChip{}}
+			if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, "the opener", opts); !isSessionGone(err) {
 				t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
 			}
 			if landed := f.hasUserRow(t, "the opener"); landed == tc.waiting {
@@ -1163,6 +1192,37 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			waitUntil(t, 20*time.Second, func() bool { return strings.Count(draftContent(t, f.app, successor), "the opener") == 1 })
 			if old := draftContent(t, f.app, f.caller.ID); strings.Contains(old, "the opener") {
 				t.Fatalf("the past thread's composer = %q, want the opener only in the successor's", old)
+			}
+			moved, _, err := f.app.store.GetThreadDraft(successor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			if err := json.Unmarshal([]byte(moved.Attachments), &ids); err != nil || len(ids) != 1 {
+				t.Fatalf("the successor's attachments = %s %v; want the opener's one", moved.Attachments, err)
+			}
+			if got, found, err := f.app.store.GetAttachment(ids[0]); err != nil || !found || got.ThreadID != successor {
+				t.Fatalf("the moved attachment = %+v %v %v; want one owned by %s", got, found, err, successor)
+			}
+			if !tc.waiting {
+				return
+			}
+			// The person's message that waited goes with the opener, ahead of
+			// it, as a failed start of the queue's own puts it back.
+			if moved := draftContent(t, f.app, successor); strings.Count(moved, "my earlier words") != 1 || strings.Index(moved, "my earlier words") > strings.Index(moved, "the opener") {
+				t.Fatalf("the successor's composer = %q; want the waiting message once, then the opener", moved)
+			}
+			// The other thread's request waits on the successor's queue, where
+			// the handoff takes it.
+			waitUntil(t, 20*time.Second, func() bool {
+				return slices.ContainsFunc(durableQueueRows(t, f.app, successor), func(row store.FlushQueueItem) bool {
+					return strings.Contains(row.Message, "Fix the nil check.")
+				})
+			})
+			for _, row := range durableQueueRows(t, f.app, f.caller.ID) {
+				if row.Message == "my earlier words" {
+					t.Fatalf("the past thread's queue still holds the person's message %+v", row)
+				}
 			}
 		})
 	}
