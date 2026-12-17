@@ -8,24 +8,17 @@ scroll controller (`utils/scroll/`).
 ## Owners
 
 - `MessageTimeline.svelte` owns the outer chat scroll container.
-- `components/virtual/TimelineVirtualizer.svelte` + `utils/virtual/` own
-  virtual row geometry. The split inside:
-  - `utils/virtual/` is the bespoke windowing engine, pure data + math
-    with no DOM and no Svelte: `sizes.ts` (the size store: measured px
-    or estimate per row, memoized offsets), `window.ts` (visible-range
-    math), `engine.ts` (the reducer: scroll/resize/measurement/length
-    inputs in → mount window + totalSize + at most one compensation
-    observation out), `priors.ts` (per-thread, per-row measured-size
-    persistence and the estimate resolver, DOM-free; see its header for
-    the per-row signature model and the storage-adapter seam),
-    `priorsStorage.ts` (the localStorage-backed adapter that makes
-    priors survive an app restart, not just a same-session thread
-    switch), `types.ts` (the shared shapes and the `VirtualizerScrollHost`
-    handshake). The adapter's two timer-driven state machines also live
-    here, reading the scroller only through injected callbacks:
-    `scrollEndSynthesis.ts` (synthetic `scrollend` timing) and
-    `indexScrollConvergence.ts` (multi-pass `scrollToIndex`). Design doc:
-    [`virtualizer-replacement-plan.md`](virtualizer-replacement-plan.md).
+- `components/virtual/` and `utils/virtual/` own virtual row geometry.
+  - The DOM-free engine (`engine.ts`) turns measurements, viewport changes
+    and data updates into a row window, a total size and at most one
+    correction per update. `window.ts` selects rows. `sizes.ts` stores
+    measurements, estimates and offsets. `priors.ts` resolves row estimates
+    and `priorsStorage.ts` persists them across app restarts.
+  - `listPosition.ts` converts between engine offsets and scroller offsets,
+    tracks the latest observed or authored position and delivers layout
+    corrections. It delegates multi-pass navigation to
+    `indexScrollConvergence.ts`. See the
+    [virtualizer design](virtualizer-replacement-plan.md).
   - `TimelineVirtualizer.svelte` is the adapter binding the engine to the
     DOM: one lazy ResizeObserver for the scroller and every mounted row,
     scroll-event feed, spacer + absolute row positioning (`VirtualRow`),
@@ -52,20 +45,12 @@ scroll controller (`utils/scroll/`).
     A 0×0 box is the hidden-`display:none` signal and is ignored. Do not add a
     synchronous visibility query such as `offsetParent`: it forces layout for
     every visible row while providing no information the delivery lacks.
-  - **The engine never writes `scrollTop`.** Geometry changes that would
-    move content above the viewport surface as `EngineCompensation`
-    observations; imperative scrolls (`scrollToIndex`) compute their
-    target in the engine and perform the write through the controller
-    chokepoint (`scrollHost.applyScrollTarget`). There is no second
-    scrollTop writer to guard against by construction.
-  - Both virtualizers take a `VirtualizerScrollHost`. A controller-backed
-    surface passes `stick.virtualizerHost`. The adapter subscribes to writes
-    for the lifetime of that host. The ledger reports the landed offset and
-    write kind synchronously, so compensation computed before the next scroll
-    event already includes the latest glide step. A standalone list uses
-    `standaloneScrollHost` (`utils/scroll/list.ts`) and reads the landing
-    from the DOM. Its index corrections and layout shifts both compose
-    with native travel. The board and backlog keep the offset on data
+  - Both virtualizers connect to one `VirtualizerScrollHost` for the
+    lifetime of each list. Controller-backed surfaces receive the ledger's
+    write notifications. Standalone lists use `standaloneScrollHost`
+    (`utils/scroll/list.ts`) and read the landing from the DOM. Both
+    report placements synchronously so the next scroll event can distinguish
+    app writes from native travel. The board and backlog keep the offset on data
     changes. The pull request list holds the first position at the top
     and the reading row elsewhere. Other static lists hold the reading row.
 - `utils/scroll/` owns intent and programmatic writes for each controlled
@@ -777,23 +762,40 @@ activity shimmer.
 
 ## Engine Compensation Routing
 
-The engine compensates for geometry changes that move content above the
-viewport: above-viewport row remeasures (`remeasure-above`) and load-page
-head splices (`head-splice`). It does so by **reporting** an absolute
-scroll target instead of writing `scrollTop` itself. `TimelineVirtualizer` forwards each
-`EngineCompensation` with its pre-layout mark to `onCompensation`, which
-delegates the decision to the pure `resolveEngineCompensation`
-(`utils/scroll/resolver.ts`) and applies at most one write through the
-controller's chokepoint. The controller is the single `scrollTop` writer
-during follow by construction (browser clamps are native and untagged).
+The engine reports how far content above the viewport moved when rows
+resized (`remeasure-above`) or the list gained or lost leading rows
+(`head-splice`). `listPosition.ts` combines changes in one flush using the
+first pre-layout position and clamp mark. The virtualizer applies the new
+spacer height after row layout, then commits the correction before paint.
+This order gives the writer the new scroll range.
 
-Delivery timing is load-bearing: the virtualizer queues the compensation
-and delivers it from a post-flush `$effect` (after the spacer height and
-row offsets reflect the new geometry, still before paint), so the
-resolver samples live `scrollHeight`, and a target beyond the old maximum
-cannot clamp. The rationale lives in `TimelineVirtualizer.svelte`
-("Post-flush write timing"); the regression test is the "write timing"
-describe in `timelineVirtualizer.browser.test.ts`.
+### Native travel during layout
+
+An instant `scrollBy` can stop an in-flight wheel or keyboard animation
+in WebKit. During native travel, `utils/scroll/layout.ts` offsets the
+content box by the opposite of the correction. For example, if 200 px
+of history arrive above the reader, a margin of −200 px keeps the same
+line in place while the browser finishes the gesture.
+
+The engine measures from row zero. Public list offsets include the header
+and the current margin. The scrollable extent includes the margin, while
+an intrinsic viewport sizes itself from the actual content box. On
+`scrollend`, or idle detected by `utils/scroll/scrollEndSynthesis.ts`,
+the layout owner removes the margin and passes the distance to the
+surface writer in the same call. The writer accounts for travel already
+visible in the DOM and any clamp caused by the new range.
+
+A continuing upward trackpad gesture can reach the old start of the
+list. Within one viewport of that edge, the next wheel event restores
+the range if the previous step has landed. Restoring on every wheel
+would cancel a still-moving notch. Explicit navigation restores the
+range before measuring a destination. A wheel that rejoins bottom
+follow within the arrival tolerance can finish its last pixels.
+
+Activity clips and review conversations use the same layout owner.
+Their measured shifts already account for any clamp at measurement.
+`timeline-wheel.spec.ts` checks travel of visible text against the
+browser's own uninterrupted wheel and Page Up distances.
 
 ### The row that spans the viewport top
 
@@ -837,10 +839,10 @@ the clip, sideways and textarea cases in the same describe, and
 `readRow` in `ao-tool-rows-more-helpers.ts`, which checks a row opens
 downward from where it was clicked.
 
-`scrollHost.trackReadingAnchor` enables measurement while the surface
-needs a reading position. The controller rechecks ownership at measurement
-time. A reader can resume following between the anchor sample and the
-measurement, even when there is no scroll event.
+Controller-backed lists sample a reading anchor when
+`scrollHost.followsBottom()` is false. Standalone lists choose their
+policy with `trackReadingAnchor`. Ownership is checked again at
+measurement because follow can resume without a scroll event.
 
 `resolveEngineCompensation` always shifts for head splices, warm-up,
 reading, restoration and pauses. While following, a remeasurement can
@@ -1221,12 +1223,14 @@ also set on the virtualizer's spacer). Browser scroll anchoring otherwise
 fights the engine's compensation targets and the controller's sync-pin.
 
 `.pane-scroll-surface` suppresses the native gutter and uses
-`will-change: scroll-position` to keep the scroll layer composited. Its
-sibling `OverlayScrollbar` occupies no layout width. The same control
-receives gestures and supplies overflow and measurements from the surface
-owner. It retains overflow across mount order so a bar can reveal without
-another resize. Hidden bars sample position on reveal. They never observe
-the measured rows or their ancestors independently.
+`will-change: scroll-position` to keep the scroll layer composited.
+`ListViewport.svelte` uses `.list-scroll-surface` for measured lists
+whose rows rewrap when a native scrollbar appears. Both use a sibling
+`OverlayScrollbar` that takes no layout width. The list publishes
+geometry after measurement. Only trailing content outside the list
+needs a separate content observer. Hidden bars sample on reveal.
+A pointer press uses the displayed thumb for hit testing and the
+restored range for the resulting drag or page.
 
 Activity rows share a column with the surrounding prose. An inset for a
 native gutter would break that alignment. See
