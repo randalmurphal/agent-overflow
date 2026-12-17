@@ -103,20 +103,17 @@ export function scrollTopForDrag(
   return clamp(origin.scrollTop + moved, 0, scrollable);
 }
 
-/**
- * Where a click on the track (not the thumb) puts `scrollTop`: one page
- * toward the click, matching every platform's track-click behavior. A
- * click that lands on the thumb is a no-op — that gesture is a drag.
- */
+// A press on the painted thumb starts a drag. Otherwise page toward
+// the press using the full scrollable range, including any new rows.
 export function scrollTopForTrackClick(
   offsetY: number,
   metrics: ScrollMetrics,
-  trackPx: number,
-): number {
-  const { topPx, heightPx, visible } = thumbMetrics(metrics, trackPx);
+  thumb: ThumbMetrics,
+): number | null {
+  const { topPx, heightPx, visible } = thumb;
   if (!visible) return metrics.scrollTop;
   const direction = offsetY < topPx ? -1 : offsetY > topPx + heightPx ? 1 : 0;
-  if (direction === 0) return metrics.scrollTop;
+  if (direction === 0) return null;
   return clamp(
     metrics.scrollTop + direction * metrics.clientHeight,
     0,

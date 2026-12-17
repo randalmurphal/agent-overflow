@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import '../../../app.css';
+import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
 import OverlayScrollbar from './OverlayScrollbar.svelte';
 import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
 import { waitFor } from '../../../test/helpers/browserFrames';
@@ -68,6 +69,38 @@ function mountOutsidePlacementScrollbar(): {
 }
 
 describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
+  it.each(['thumb', 'track'])('keeps a %s press on its original side when a prepend settles', async (part) => {
+    const { scroller, track } = mountOutsidePlacementScrollbar();
+    const box = scroller.firstElementChild as HTMLElement;
+    const layout = createMeasuredScrollLayout((el, delta) => { el.scrollTop += delta; });
+    onTestFinished(layout.attach(scroller));
+    scroller.scrollTop = 120;
+    await waitFor(() => track.dataset.shown === 'true', 'scroll exposes the thumb');
+    const thumb = track.querySelector<HTMLElement>('[data-testid="overlay-scrollbar-thumb"]')!;
+    const rect = thumb.getBoundingClientRect();
+    // More content has loaded above. The visible range is still the old
+    // one until the press returns the held distance to the scroller.
+    layout.noteScroll(scroller.scrollTop, true);
+    box.style.height = '1600px';
+    layout.shift(box, scroller.scrollTop, 800);
+    expect(scroller.scrollHeight).toBe(800);
+    const y = part === 'thumb' ? rect.top + rect.height / 2 : rect.bottom + 5;
+    const capture = vi.fn();
+    track.setPointerCapture = capture;
+    const press = { bubbles: true, cancelable: true, pointerId: 1, clientY: y };
+    track.dispatchEvent(new PointerEvent('pointerdown', press));
+    expect(scroller.scrollHeight).toBe(1600);
+    expect(scroller.scrollTop).toBe(part === 'thumb' ? 920 : 1080);
+    if (part === 'thumb') {
+      expect(capture).toHaveBeenCalledWith(1);
+      track.dispatchEvent(new PointerEvent('pointermove', { ...press, clientY: y + 5 }));
+      expect(scroller.scrollTop).toBeGreaterThan(920);
+      track.dispatchEvent(new PointerEvent('pointerup', press));
+    } else {
+      expect(capture).not.toHaveBeenCalled();
+    }
+  });
+
   it('hover-reveals, intercepts wheel, drags thumb, pages track, and refreshes bounds after layout shift', async () => {
     const { column, clipHost, scroller, track } = mountOutsidePlacementScrollbar();
 

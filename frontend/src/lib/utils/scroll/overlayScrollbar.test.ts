@@ -83,11 +83,11 @@ describe('scrollTopForTrackClick', () => {
   it.each([
     ['pages down when the click is below the thumb', 180, surface, 100],
     ['pages up when the click is above the thumb', 10, metrics(200, 100, 400), 100],
-    ['does nothing when the click lands on the thumb — that gesture is a drag', 25, surface, 0],
+    ['starts a drag when the press lands on the thumb', 25, surface, null],
     ['clamps a page against the end of the content', 199, metrics(250, 100, 400), 300],
     ['is inert when there is nothing to scroll', 180, metrics(0, 400, 400), 0],
   ])('%s', (_name, clickY, clicked, expected) => {
-    expect(scrollTopForTrackClick(clickY, clicked, 200)).toBe(expected);
+    expect(scrollTopForTrackClick(clickY, clicked, thumbMetrics(clicked, 200))).toBe(expected);
   });
 });
 

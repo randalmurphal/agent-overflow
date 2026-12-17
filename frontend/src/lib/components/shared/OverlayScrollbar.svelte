@@ -384,15 +384,18 @@
     const scrollTarget = target;
     const captureOwner = trackEl;
     if (!scrollTarget || !captureOwner || event.button !== 0 || drag) return;
+    // Settling a prepend can move the thumb past the pointer. Hit test
+    // what the reader pressed, then navigate in the restored range.
+    const pressed = thumb;
+    const offsetY = offsetWithinTrack(event.clientY);
     settleScrollLayout(scrollTarget);
     sample(scrollTarget);
     if (!thumb.visible) return;
-    const offsetY = offsetWithinTrack(event.clientY);
-    const onThumb = offsetY >= thumb.topPx && offsetY <= thumb.topPx + thumb.heightPx;
+    const page = scrollTopForTrackClick(offsetY, metrics, pressed.visible ? pressed : thumb);
     markActive();
 
-    if (!onThumb) {
-      runDiscreteGesture(scrollTarget, scrollTopForTrackClick(offsetY, metrics, trackPx));
+    if (page !== null) {
+      runDiscreteGesture(scrollTarget, page);
       return;
     }
 
