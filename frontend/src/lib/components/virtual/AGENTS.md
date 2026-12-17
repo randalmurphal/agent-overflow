@@ -5,7 +5,8 @@ to the DOM. Chat and review surfaces share it.
 
 `TimelineVirtualizer.svelte` binds the scroller, measures rows and applies
 spacer and row geometry. `utils/virtual/listPosition.ts` owns scroller
-coordinates, corrections and index navigation. `utils/scroll/layout.ts`
+coordinates, corrections and index navigation. `utils/virtual/readingAnchor.ts`
+tracks the reading point across layout changes. `utils/scroll/layout.ts`
 coordinates content shifts with native gestures. `ListViewport.svelte`
 provides a stable width for lists with wrapping rows.
 `VirtualRow.svelte` mounts one row and registers it for measurement.
@@ -32,8 +33,9 @@ whole list. Only held rows have scroll offsets.
   `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
   offset reads, while the internal mirror stays pre-clamp for shift accounting.
   Follow steps (`kind === 'follow'`) preserve queued corrections. A placement
-  clears them. For a relative destination use the callback form of
-  `ScrollDestination` so the owner restores the range before measuring.
+  clears them and the old reading point. For a relative destination use the
+  callback form of `ScrollDestination` so the owner restores the range
+  before measuring.
 - The reading anchor tracks content at the viewport top. Keep it
   enabled unless the consumer already owns bottom-follow positioning. Mark
   containers that reuse descendant DOM nodes across distinct content items with

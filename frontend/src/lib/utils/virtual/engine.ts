@@ -34,6 +34,13 @@ import type {
   ScrollToIndexAlign,
 } from './types';
 
+/** A reading point in the last measured layout. Resolve its current index
+ * after any reorder and before applying a batch of sizes. */
+export interface ReadingReference {
+  index: number;
+  measureShift(rowDepth: number): number;
+}
+
 export interface EngineOptions {
   itemCount: number;
   estimate: RowEstimate;
@@ -66,19 +73,11 @@ export interface VirtualEngine {
    * tail seeding. A redirected or unconsumed request may emit no scroll event. */
   reconcileScrollOffset(offset: number): EngineUpdate | null;
   applyViewportResize(size: number): EngineUpdate | null;
-  /** One RO delivery batch of [index, size] pairs.
-   *
-   * `measureStraddleShift` supplies sub-row attribution for the at-most-one
-   * row spanning the viewport top: how much of that row's delta landed
-   * ABOVE the reading position. `rowDepth` is the distance from the old
-   * row top to the viewport top. The engine calls it only for that row and
-   * only when its size actually changed, so there is no call sequence in
-   * which a caller can attribute a shift to the wrong row. Omit it (or
-   * return 0) to compensate nothing for the straddling row. See
-   * `readingAnchor.ts` for the DOM-side measurement. */
+  /** Apply one observer batch. For the reading row itself, ask how much
+   * changed above the viewport top at its current depth in the old row. */
   applyMeasurements(
     entries: readonly (readonly [index: number, size: number])[],
-    measureStraddleShift?: (index: number, rowDepth: number) => number,
+    reading?: ReadingReference,
   ): EngineUpdate | null;
   /** Data length changed to `count`; `headSplice` rows of that change were
    * inserted (+) / removed (-) at the head, and the rest is tail
@@ -232,7 +231,7 @@ export function createEngine(options: EngineOptions): VirtualEngine {
       return refresh(undefined, false);
     },
 
-    applyMeasurements(entries, measureStraddleShift) {
+    applyMeasurements(entries, reading) {
       const changed: [number, number][] = [];
       for (const [index, size] of entries) {
         // Stale RO deliveries can trail a removal; drop out-of-range rows.
@@ -242,16 +241,10 @@ export function createEngine(options: EngineOptions): VirtualEngine {
       }
       if (!changed.length) return null;
 
-      // Pass 1 — compensation delta against PRE-mutation geometry: growth
-      // of rows entirely above the viewport top moves the reading
-      // position; rows at or below it don't (while pinned, the per-beat
-      // pin write covers the tail growth instead).
-      //
-      // The at-most-one row SPANNING the top is the mixed case: only the
-      // part of its delta above the reading position shifts what the eye
-      // is holding. Whole-row `[index, size]` cannot express that split,
-      // so the adapter measures it in the DOM (readingAnchor.ts) and the
-      // result is bounded here.
+      // Classify changes in the old layout. A reader can scroll up into
+      // or past a resizing row before measurement. It was entirely above
+      // the line still in view. Only the prepend boundary also holds
+      // hidden rows through their first measurement.
       let delta = 0;
       for (const [index, size] of changed) {
         const top = storeItemOffset(store, index);
@@ -260,14 +253,11 @@ export function createEngine(options: EngineOptions): VirtualEngine {
         if (
           top + oldSize <= scrollOffset
           || (anchorBoundaryIndex !== null && index < anchorBoundaryIndex)
+          || (reading && index < reading.index && isMeasured(store, index))
         ) {
           delta += rowDelta;
-        } else if (measureStraddleShift && rowDelta !== 0 && top < scrollOffset) {
-          // rowDelta !== 0 skips a first measurement that landed exactly on
-          // its estimate (UNMEASURED → same px still counts as changed).
-          // Its bounded shift is necessarily 0, so asking would only cost
-          // the measurer a DOM read.
-          delta += boundStraddleShift(measureStraddleShift(index, scrollOffset - top), rowDelta);
+        } else if (index === reading?.index && rowDelta !== 0 && top < scrollOffset) {
+          delta += boundStraddleShift(reading.measureShift(scrollOffset - top), rowDelta);
         }
       }
 

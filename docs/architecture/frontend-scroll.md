@@ -792,10 +792,15 @@ A continuing upward trackpad gesture can reach the old start of the
 list. Within one viewport of that edge, the next pixel-mode wheel event
 restores the range if the previous step has landed. Restoring on every
 wheel would cancel a still-moving notch. Line-mode wheels and relative
-keys such as Page Up restore the range at the edge or at rest. Explicit
-navigation restores the range before measuring a destination. A wheel
+keys such as Page Up restore the range at the edge or at rest. A wheel
 that rejoins bottom follow within the arrival tolerance can finish its
 last pixels.
+
+Explicit navigation restores the range before measuring a destination.
+Home targets the start of the loaded list. While that key animation is
+in progress, the browser owns the absolute position. A resize or prepend
+changes the range without holding a margin or issuing a scroll write.
+A new gesture takes over immediately.
 
 Activity clips and review conversations use the same layout owner.
 Their measured shifts already account for any clamp at measurement.
@@ -804,11 +809,10 @@ browser's own uninterrupted wheel and Page Up distances.
 
 ### The row that spans the viewport top
 
-A resize above the viewport shifts the reading position by its full size
-change. A resize below the top needs no correction. For the one row that
-spans the top, only changes above the reading point should move the
-scroller. `utils/virtual/readingAnchor.ts` measures the anchor relative to
-the top of its own row, so earlier rows are counted only once.
+`createReadingTracker` in `utils/virtual/readingAnchor.ts` keeps the
+last reading point in a measured layout. Changes above the line count
+in full. Within its row the tracker measures movement relative to the
+row top, so earlier rows are counted only once.
 
 When control passes to the reader, sample the center of the visible row
 one pixel inside the top of the scroller. On touch, take the sample at
@@ -824,13 +828,23 @@ that point identifies the adjacent blocks. Anchor the following block
 in the gap and keep the preceding block's bounds for upward travel.
 
 A scroll event can arrive after layout changed but before measurement.
-Keep the old sample until the engine measures that row. Use the change
-in depth inside the row to locate the reader in the old layout. A
-correction for earlier rows or a released margin can change `scrollTop`
-without moving the reader inside the message.
-The measurement needs a sample from before the change in the same row.
-It cannot reconstruct that layout if reflow preceded the first sample
-or the reader crossed a row boundary during the resize.
+Use the change in depth inside the row to locate the reader in the old
+layout. A correction for earlier rows or a released margin can change
+`scrollTop` without moving the reader inside the message.
+
+An upward step can enter or cross a whole resizing row. While the old
+line remains in view, check the height of the new row and any measured
+rows crossed on the way. If a height disagrees with the engine, keep
+the old point until measurement. Resolve the sampled row's index again
+after any prepend. A row above that line counts in full even if the
+viewport now starts inside or above it. Hidden rows waiting for a first
+measurement still use the viewport and prepend rules. A reflow before
+the first sample has no earlier position to restore.
+
+An explicit placement discards both the reading point and any pending
+correction. A measurement advances the reference block to the measured
+layout. A second resize can arrive before the next hit test, and only
+its own movement should count.
 
 When the row width changes, keep the same fraction of the way through
 a rewrapped paragraph. At a fixed width, new text can grow below the
@@ -839,14 +853,10 @@ Track the stable host and hold its bottom when visible so the text below
 stays in place. If the host fills the viewport, keep the same fraction
 through it. See `timeline-reading-position.spec.ts`.
 
-The engine stays DOM-free: `applyMeasurements` takes an optional measurer
-and calls it only for the straddling row, only when that row's height
-actually moved. `boundStraddleShift` then clamps the answer to the row's
-own delta (same sign, no greater magnitude), a physical bound, since the
-part above the reading position is a *part* of the whole. That is what
-keeps the DOM measurement non-load-bearing: a stale anchor, a re-rendered
-subtree, or a NaN can only pull the correction back toward zero (toward
-the historical behavior), never past it into an over-correction.
+The engine receives an optional `ReadingReference`. It calls
+`measureShift` only when the sampled row spans the viewport top and
+its height has changed. `boundStraddleShift` limits the answer to the
+row's own delta and rejects a non-finite value.
 
 A scroller inside a row (an activity run's clip) moves the anchor within
 its row with no scroll event on the timeline, which would read as growth
@@ -859,8 +869,9 @@ the clip, sideways and textarea cases in the same describe, and
 `readRow` in `ao-tool-rows-more-helpers.ts`, which checks a row opens
 downward from where it was clicked.
 
-Controller-backed lists sample a reading anchor when
-`scrollHost.followsBottom()` is false. Standalone lists choose their
+Controller-backed lists sample when `scrollHost.followsBottom()` is
+false or a finger is on the scroller. During contact, measurement can
+refresh the sample even while following. Standalone lists choose their
 policy with `trackReadingAnchor`. Ownership is checked again at
 measurement because follow can resume without a scroll event.
 

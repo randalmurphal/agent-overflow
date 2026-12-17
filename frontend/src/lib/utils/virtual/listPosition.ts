@@ -25,6 +25,7 @@ interface ListPositionSource {
   keys(): readonly unknown[];
   reconcile(): void;
   invalidate(): void;
+  onPlacement(): void;
   onIdle(): void;
 }
 
@@ -53,8 +54,12 @@ export function createListPosition(source: ListPositionSource) {
     return source.header + layout.origin;
   }
 
+  function readingEdge(offset = top): number {
+    return offset - rowStart();
+  }
+
   function engineOffset(offset: number): number {
-    return Math.max(0, offset - rowStart());
+    return Math.max(0, readingEdge(offset));
   }
 
   function boxHeight(): number {
@@ -135,7 +140,10 @@ export function createListPosition(source: ListPositionSource) {
     engine.noteScrollOffset(engineOffset(top));
     if (kind === 'shift') return;
     engine.clearAnchorBoundary();
-    if (kind !== 'follow') pending = null;
+    if (kind !== 'follow') {
+      pending = null;
+      source.onPlacement();
+    }
   }
 
   // A change in the leading space translates every row like a head splice.
@@ -251,7 +259,7 @@ export function createListPosition(source: ListPositionSource) {
     attach: layout.attach,
     clearNavigation: navigation.clear,
     get top() { return top; },
-    rowStart, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
+    rowStart, readingEdge, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
     syncBeforeMutation, revalidate, eventTop, observe, noteScrollTopWritten,
     headerChanged, queueUpdate, update, commit, scrollToIndex,
   };

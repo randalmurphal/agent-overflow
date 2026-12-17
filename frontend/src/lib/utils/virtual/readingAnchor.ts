@@ -1,9 +1,16 @@
 import { caretAt } from '../findReadingEdge';
+import type { ReadingReference, VirtualEngine } from './engine';
 
 // For the one row spanning the viewport top, measure movement relative to
 // its own top. The engine already accounts for changes in preceding rows.
 // Keep the sampled layout until ResizeObserver can compare it with the new
 // one, including when a scroll event arrives between them.
+
+// Pick the row and its block at the same inset across fractional row edges.
+const READING_INSET = 1;
+// Row wrappers have no padding or border. Allow subpixel rounding
+// between the layout rectangle and the observer's content box.
+const ROW_ROUNDING_PX = 0.5;
 
 // The streaming tail can reuse a node for a different block.
 export const READING_ANCHOR_UNSTABLE_ATTR = 'data-reading-anchor-unstable';
@@ -20,12 +27,16 @@ interface ReadingBlock {
   height: number;
 }
 
-export interface ReadingAnchor {
+interface ReadingRow {
   rowEl: HTMLElement;
-  rowWidth: number;
-  rowHeight: number;
   /** The engine's pre-resize position inside this row. */
   rowDepth: number;
+}
+
+interface ReadingAnchor extends ReadingRow {
+  rowWidth: number;
+  /** Height at the last hit test, used to invalidate the sample. */
+  sampledHeight: number;
   /** Actual hit-test position inside the row, including the one pixel inset. */
   point: number;
   /** Visible distance below the reading point. */
@@ -38,7 +49,72 @@ export interface ReadingAnchorDeps {
   scroller: HTMLElement;
   row: HTMLElement;
   rowDepth: number;
-  previous: ReadingAnchor | null;
+  rowRect: DOMRectReadOnly;
+}
+
+/** Keep the last reading point until the engine has measured the layout
+ * that a new hit test would see. The row alone still locates a reader
+ * over padding or a block whose contents are being replaced. */
+export function createReadingTracker(
+  engine: VirtualEngine,
+  rows: ReadonlyMap<number, HTMLElement>,
+  indices: WeakMap<Element, number>,
+) {
+  let point: ReadingAnchor | (ReadingRow & { block: null }) | undefined;
+
+  function clear(): void {
+    point = undefined;
+  }
+
+  // Resolve after any prepend. A page jump can leave the old line
+  // entirely outside the viewport, where it no longer needs protection.
+  function referenceIndex(edge: number): number | undefined {
+    if (!point) return;
+    const index = indices.get(point.rowEl);
+    if (index === undefined || engine.getItemOffset(index) + point.rowDepth >= edge + engine.getViewportSize()) return;
+    return index;
+  }
+
+  function sample(scroller: HTMLElement, edge: number, layoutChanged: boolean): void {
+    const index = engine.findItemIndex(edge + READING_INSET);
+    const row = rows.get(index);
+    if (!row || !engine.isMeasuredAt(index)) return clear();
+    const depth = edge - engine.getItemOffset(index);
+    const height = engine.sizeAt(index);
+    if (depth + READING_INSET < 0 || depth + READING_INSET >= height) return clear();
+    if (
+      !layoutChanged && point?.block && point.rowEl === row && point.rowDepth === depth &&
+      point.sampledHeight === height && point.block.el.isConnected
+    ) return;
+
+    // Wheel travel can cross a whole short row before its resize arrives.
+    // Only inspect rows crossed within the visible part of this gesture.
+    const until = referenceIndex(edge);
+    if (until !== undefined) {
+      for (let i = index + 1; i < until; i++) {
+        const crossed = rows.get(i);
+        if (crossed && engine.isMeasuredAt(i) &&
+          Math.abs(crossed.getBoundingClientRect().height - engine.sizeAt(i)) > ROW_ROUNDING_PX) return;
+      }
+    }
+    const rowRect = row.getBoundingClientRect();
+    if (Math.abs(rowRect.height - height) > ROW_ROUNDING_PX) return;
+    point = sampleReadingAnchor({ scroller, row, rowDepth: depth, rowRect })
+      ?? { rowEl: row, rowDepth: depth, block: null };
+  }
+
+  function reference(edge: number): ReadingReference | undefined {
+    const index = referenceIndex(edge);
+    if (index === undefined) return;
+    const anchor = point;
+    return { index, measureShift: depth => anchor?.block ? measureReadingAnchorShift(anchor, depth) ?? 0 : 0 };
+  }
+
+  function nestedScroll(target: EventTarget | null): void {
+    if (point?.block && target instanceof Node && target.contains(point.block.el)) clear();
+  }
+
+  return { sample, reference, clear, nestedScroll };
 }
 
 // Include the margin even when sampling on the first line. An upward
@@ -75,26 +151,16 @@ function blockAfterGap(hit: HTMLElement, x: number, y: number, bottom: number) {
   return before && before.box.bottom <= y ? { anchorEl: next, box, before } : null;
 }
 
-/** Keep a reading point in one coordinate system until its resize is measured. */
+/** Hit test in the row box the adapter matched to the measured layout. */
 export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | null {
-  const { scroller, row, rowDepth, previous } = deps;
-  const rowRect = row.getBoundingClientRect();
-  // A scroll or a new reply can expose changed layout before ResizeObserver.
-  // A new hit test would mix the new layout with the old row height.
-  // Account for travel in the old layout when measuring the resize.
-  if (
-    previous?.rowEl === row &&
-    previous.rowHeight !== rowRect.height &&
-    previous.block.el.isConnected
-  ) return previous;
-
+  const { scroller, row, rowDepth, rowRect } = deps;
   const scrollerRect = scroller.getBoundingClientRect();
   if (scrollerRect.width <= 0 || scrollerRect.height <= 0) return null;
 
   // One px inside the content box: `clientTop` skips the border, and a hit
   // landing in the scroller's own padding resolves to no row, which
   // correctly yields null rather than a bogus anchor.
-  const y = scrollerRect.top + scroller.clientTop + 1;
+  const y = scrollerRect.top + scroller.clientTop + READING_INSET;
   // WebKit can use a wide, clipped scroller to tile a narrow timeline.
   // Sample the visible part of the row, clear of the gutters on either side.
   const left = Math.max(0, scrollerRect.left, rowRect.left);
@@ -124,7 +190,7 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   return {
     rowEl: row,
     rowWidth: rowRect.width,
-    rowHeight: rowRect.height,
+    sampledHeight: rowRect.height,
     rowDepth,
     point: y - rowRect.top,
     room: bottom - y,
@@ -133,7 +199,7 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   };
 }
 
-/** Measure movement within the row. The engine accounts for earlier rows. */
+/** Consume movement within the row. The engine accounts for earlier rows. */
 export function measureReadingAnchorShift(
   anchor: ReadingAnchor,
   rowDepth = anchor.rowDepth,
@@ -158,5 +224,14 @@ export function measureReadingAnchorShift(
   } else if (within > 0 && (row.width !== anchor.rowWidth || replaced)) {
     shift += within / block.height * (hit.height - block.height);
   }
-  return Number.isFinite(shift) ? shift : null;
+  if (!Number.isFinite(shift)) return null;
+
+  // Another change can land before the next hit test. Count only movement
+  // since this measurement, even if the next sample has to wait.
+  anchor.rowWidth = row.width;
+  anchor.rowDepth = rowDepth + shift;
+  anchor.point = point + shift;
+  anchor.block = { el: block.el, top: hit.top - row.top, height: hit.height };
+  anchor.above = null;
+  return shift;
 }

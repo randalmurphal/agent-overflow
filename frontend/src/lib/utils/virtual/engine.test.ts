@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createEngine, mergeCompensations, type EngineOptions } from './engine';
 import { createRowEstimate } from './priors';
 import { UNMEASURED } from './sizes';
@@ -189,47 +189,42 @@ describe('applyMeasurements — straddling-row attribution', () => {
   ] as const)('%s', (_, size, shift, compensation) => {
     const engine = mountedEngine();
     engine.applyScroll(350);
-    expect(engine.applyMeasurements([[3, size]], () => shift)?.compensation).toEqual(compensation);
+    expect(engine.applyMeasurements([[3, size]], { index: 3, measureShift: () => shift })?.compensation).toEqual(compensation);
   });
 
-  it('asks only about the row that spans the top, and only once', () => {
+  it('asks only for the reading row at its current depth, and only once', () => {
     const engine = mountedEngine();
     engine.applyScroll(350);
-    const asked: number[] = [];
-    // Rows 1 (fully above), 3 (straddling), 6 (fully below) all change.
-    engine.applyMeasurements(
-      [
-        [1, 150],
-        [3, 200],
-        [6, 150],
-      ],
-      (index) => {
-        asked.push(index);
-        return 40;
-      },
+    const measureShift = vi.fn(() => 40);
+    engine.applyMeasurements([[1, 150], [3, 200], [6, 150]], { index: 3, measureShift });
+    expect(measureShift).toHaveBeenCalledExactlyOnceWith(50);
+  });
+
+  it('counts only previously measured rows crossed on the way up', () => {
+    const engine = mountedEngine();
+    engine.applyMeasurements([[3, 100], [5, 100]]);
+    engine.applyScroll(350);
+    // The reader started on 5. Row 4 is only now being measured.
+    const measureShift = vi.fn(() => 40);
+    const update = engine.applyMeasurements(
+      [[3, 160], [4, 140], [5, 180]],
+      { index: 5, measureShift },
     );
-    expect(asked).toEqual([3]);
+    expect(update?.compensation?.delta).toBe(60);
+    expect(measureShift).not.toHaveBeenCalled();
   });
 
   it('never asks about a row whose height did not actually move', () => {
     const engine = mountedEngine();
     engine.applyScroll(350);
-    const asked: number[] = [];
+    const reference = { index: 3, measureShift: vi.fn(() => 40) };
 
     // First measurement landing exactly on the estimate: recorded
     // (UNMEASURED → 100) but zero delta, so there is nothing to attribute.
-    expect(engine.applyMeasurements([[3, 100]], (index) => {
-      asked.push(index);
-      return 40;
-    })).not.toBeNull();
-    expect(asked).toEqual([]);
-
-    // Re-delivering the same size filters out before the loop entirely.
-    expect(engine.applyMeasurements([[3, 100]], (index) => {
-      asked.push(index);
-      return 40;
-    })).toBeNull();
-    expect(asked).toEqual([]);
+    expect(engine.applyMeasurements([[3, 100]], reference)).not.toBeNull();
+    expect(reference.measureShift).not.toHaveBeenCalled();
+    expect(engine.applyMeasurements([[3, 100]], reference)).toBeNull();
+    expect(reference.measureShift).not.toHaveBeenCalled();
   });
 
   it('composes with the exact above-viewport sum', () => {
@@ -240,7 +235,7 @@ describe('applyMeasurements — straddling-row attribution', () => {
         [0, 160], // fully above: exact +60
         [3, 200], // straddling: measured +40 of its +100
       ],
-      () => 40,
+      { index: 3, measureShift: () => 40 },
     );
     expect(update?.compensation?.delta).toBe(100);
   });
@@ -257,12 +252,9 @@ describe('applyMeasurements — straddling-row attribution', () => {
   ] as const)('%s', (_, scroll, compensation) => {
     const engine = mountedEngine();
     engine.applyScroll(scroll);
-    const asked: number[] = [];
-    const update = engine.applyMeasurements([[3, 200]], (index) => {
-      asked.push(index);
-      return 40;
-    });
-    expect(asked).toEqual([]);
+    const measureShift = vi.fn(() => 40);
+    const update = engine.applyMeasurements([[3, 200]], { index: 3, measureShift });
+    expect(measureShift).not.toHaveBeenCalled();
     expect(update?.compensation).toEqual(compensation);
   });
 

@@ -8,16 +8,21 @@ import { openScrollableConversation } from './review-conversation-live-flow.js';
 // Use desktop geometry and native mouse and keyboard input on both engines.
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
+const replyParagraph = '[data-testid="assistant-message-body"] p';
+
 async function travelDuringResize(
   list: Locator, selector: string, input: () => Promise<void>,
   resizeOn: 'scroll' | 'wheel' | 'keydown' = 'scroll',
+  position?: () => Promise<void>,
 ): Promise<void> {
   // Compare to the engine's own distance. Page Up in particular depends on
   // the platform. A resize can land on the first input leaving follow or
   // partway through the gesture while already reading.
   let control = 0;
   for (const delta of [0, 160, -160]) {
-    if (resizeOn === 'scroll') {
+    if (position) {
+      await position();
+    } else if (resizeOn === 'scroll') {
       await list.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 300; });
     } else {
       await list.press('End');
@@ -58,8 +63,8 @@ async function travelDuringResize(
   }
 }
 
-for (const key of ['wheel', 'PageUp']) {
-  test(`${key} keeps its full travel when a message above the reading line changes height`, async ({ page, harness }) => {
+test.describe('native navigation in a long reply', () => {
+  test.beforeEach(async ({ page, harness }) => {
     const summary = Array.from({ length: 90 }, (_, i) => `Reading ${i}.`).join('\n\n');
     await harness.rpc('HarnessSeed', {
       projects: [{ name: 'Travel', repo: {}, threads: [{
@@ -72,13 +77,77 @@ for (const key of ['wheel', 'PageUp']) {
     await expect(list.getByText('Reading 78.', { exact: true })).toBeAttached();
     await waitForWebFonts(page);
     await waitForBottomArrival(list);
-    if (key === 'wheel') await page.getByTestId('message-timeline-viewport').hover();
-    else await list.focus();
-    const input = () => key === 'wheel' ? page.mouse.wheel(0, -330) : page.keyboard.press(key);
-    await travelDuringResize(list, 'p', input, key === 'wheel' ? 'wheel' : 'keydown');
-    await travelDuringResize(list, 'p', input);
   });
-}
+
+  for (const key of ['wheel', 'PageUp']) {
+    test(`${key} keeps its full travel when a message above the reading line changes height`, async ({ page }) => {
+      const list = page.getByTestId('message-timeline-scroll');
+      if (key === 'wheel') await page.getByTestId('message-timeline-viewport').hover();
+      else await list.focus();
+      const input = () => key === 'wheel' ? page.mouse.wheel(0, -330) : page.keyboard.press(key);
+      await travelDuringResize(list, replyParagraph, input, key === 'wheel' ? 'wheel' : 'keydown');
+      await travelDuringResize(list, replyParagraph, input);
+    });
+  }
+
+  test('Home reaches the real top when a paragraph grows during navigation', async ({ page }) => {
+    const list = page.getByTestId('message-timeline-scroll');
+    await list.focus();
+    await list.evaluate((el) => { el.scrollTop = 2000; });
+    await waitForScrollSettle(list);
+    const height = await list.evaluate((el, selector) => {
+      const first = el.querySelector<HTMLElement>(selector)!;
+      el.addEventListener('keydown', () => { first.style.paddingTop = '160px'; }, { once: true });
+      return el.scrollHeight;
+    }, replyParagraph);
+    await page.keyboard.press('Home');
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeLessThan(1000);
+    await waitForScrollSettle(list);
+    expect(await list.evaluate((el) => el.scrollHeight)).toBe(height + 160);
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  });
+});
+
+test.describe('crossing the boundary between replies', () => {
+  test.use({ deviceScaleFactor: 1.25 });
+
+  test('a wheel entering a resizing reply keeps the next line at its expected position', async ({ page, harness }) => {
+    // Use fractional row boxes as well as fractional physical pixels.
+    await page.addInitScript(() => {
+      localStorage.setItem('agent-overflow:frontend:preferences', JSON.stringify({ fontSize: 15 }));
+    });
+    const turns = ['First', 'Second'].map((name) => ({
+      userText: name,
+      items: [{ kind: 'assistant_text', summary: Array.from({ length: 45 }, (_, i) => `${name} ${i}.`).join('\n\n') }],
+    }));
+    await harness.rpc('HarnessSeed', {
+      projects: [{ name: 'Travel', repo: {}, threads: [{ title: 'Replies', turns }] }],
+    });
+    await harness.open(page);
+    await page.getByTestId('thread-row').click();
+    const list = page.getByTestId('message-timeline-scroll');
+    await expect(list.getByText('Second 43.', { exact: true })).toBeAttached();
+    expect(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)))
+      .toBeCloseTo(15 * 16 / 13, 2);
+    await waitForWebFonts(page);
+    await waitForBottomArrival(list);
+    await page.getByTestId('message-timeline-viewport').hover();
+    await page.mouse.wheel(0, -98);
+    await expect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(20);
+    await waitForScrollSettle(list);
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    await expect(list.getByText('First 0.', { exact: true })).toBeAttached();
+    await waitForScrollSettle(list);
+    await travelDuringResize(list, replyParagraph, () => page.mouse.wheel(0, -330), 'wheel', async () => {
+      // Park at the boundary again after each growth or shrink. The first
+      // wheel step can put the viewport inside the row before measurement.
+      await list.evaluate((el, selector) => {
+        const row = el.querySelector(selector)!.closest('[data-virtual-row]')!;
+        el.scrollTop += row.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
+      }, replyParagraph);
+    });
+  });
+});
 
 test('scrolling into earlier activity keeps the rest of the wheel gesture inside the run', async ({ page, harness }) => {
   const tools = Array.from({ length: 140 }, (_, i) => ({ kind: 'tool_call', toolName: 'Bash', summary: `run call ${i}` }));

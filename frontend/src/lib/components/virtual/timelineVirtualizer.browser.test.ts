@@ -236,6 +236,19 @@ describe('mount + tail seeding', () => {
     expect(rowEl(ctx.scrollEl, 'row-53')).not.toBeNull();
   });
 
+  it('skips reading-point hit tests when scrolling through exact rows', async () => {
+    const { scrollEl } = mountHarness({ estimate: { at: () => ROW_PX, isExact: () => true } });
+    await pinToBottomAndSettle(scrollEl, 'initial bottom');
+    const hit = vi.spyOn(document, 'elementFromPoint');
+    try {
+      scrollEl.scrollTop -= 5;
+      scrollEl.dispatchEvent(new Event('scroll'));
+      expect(hit).not.toHaveBeenCalled();
+    } finally {
+      hit.mockRestore();
+    }
+  });
+
   it('reuses the intent owner scrollTop observation', async () => {
     const { scrollEl } = mountHarness();
     await waitFor(() => mountedRowIndexes(scrollEl).length > 0, 'rows to mount');
@@ -1453,6 +1466,83 @@ describe('straddling-row attribution (reading anchor)', () => {
     scrollEl.scrollTop -= 90;
     await waitForStableGeometry(scrollEl, 'first wheel through resize');
     expect(body.getBoundingClientRect().top).toBe(start + lead + 90);
+  });
+
+  async function mountMeasuredRows() {
+    const { harness, scrollEl } = mountHarness({
+      initialRows: straddleRows(), renderAll: true,
+      onCompensation: ({ target }) => { scrollEl.scrollTop = target; },
+    });
+    await waitForStableGeometry(scrollEl, 'all rows measured');
+    return { harness, scrollEl };
+  }
+
+  it.each([
+    { step: 12, delta: 160, offset: 0, observed: false },
+    { step: 12, delta: -160, offset: 3, observed: false },
+    { step: 12, delta: -160, offset: 0, observed: true },
+    { step: 12, delta: 160, offset: 3, observed: true },
+    { step: 180, delta: 160, offset: 0, observed: false },
+    { step: 180, delta: -60, offset: 3, observed: true },
+  ])('preserves a $step px move into or past a resizing row (change $delta, event $observed)', async ({ step, delta, offset, observed }) => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    const crossing = step > SHORT_PX;
+    const next = rowEl(scrollEl, crossing ? 'row-12' : 'row-11')!;
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX + TALL_PX + (crossing ? SHORT_PX : 0) + offset;
+    await waitForStableGeometry(scrollEl, 'at the start of the next row');
+    const before = next.getBoundingClientRect().top;
+    await raf();
+    scrollEl.scrollTop -= step;
+    if (crossing) harness.resizeRow('row-11', SHORT_PX + delta);
+    else harness.growRowHead('tall', delta);
+    await tick();
+    if (observed) scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'entered the resizing row');
+    expect(next.getBoundingClientRect().top).toBe(before + step);
+  });
+
+  it('resamples after a resize at the exact start of a row', async () => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX;
+    await waitForStableGeometry(scrollEl, 'aligned to row top');
+    harness.growRowHead('tall', 160);
+    await waitForStableGeometry(scrollEl, 'first resize below the top');
+    // At depth 500 the old 400 px head would be behind us. The new
+    // head still contains the reading point, so its end can grow freely.
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP;
+    await waitForStableGeometry(scrollEl, 'inside the enlarged head');
+    harness.growRowHead('tall', 55);
+    await waitForStableGeometry(scrollEl, 'second resize below the top');
+    expect(scrollEl.scrollTop).toBe(STRADDLE_SCROLL_TOP);
+  });
+
+  it('releases the previous line when the reader moves a viewport past it', async () => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX + TALL_PX + SHORT_PX;
+    await waitForStableGeometry(scrollEl, 'at the next reply');
+    expect(scrollEl.scrollTop - STRADDLE_SCROLL_TOP).toBeGreaterThan(scrollEl.clientHeight);
+    await raf();
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP;
+    harness.resizeRow('row-11', SHORT_PX + 160);
+    await tick();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'after a jump over the resizing row');
+    expect(scrollEl.scrollTop).toBe(STRADDLE_SCROLL_TOP);
+  });
+
+  it('leaves a new placement alone when a row crossed on the way is still resizing', async () => {
+    const { harness, scrollEl } = await mountMeasuredRows();
+    scrollEl.scrollTop = TALL_INDEX * SHORT_PX + TALL_PX + SHORT_PX;
+    await waitForStableGeometry(scrollEl, 'at the next reply');
+    await raf();
+    const target = scrollEl.scrollTop - 180;
+    scrollEl.scrollTop = target;
+    harness.externalWrite(target, 'place');
+    harness.resizeRow('row-11', SHORT_PX + 160);
+    await tick();
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await waitForStableGeometry(scrollEl, 'after a placement during resize');
+    expect(scrollEl.scrollTop).toBe(target);
   });
 
   it('separates a held header correction from travel within a resizing row', async () => {

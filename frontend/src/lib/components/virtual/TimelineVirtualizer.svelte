@@ -15,11 +15,7 @@
   } from '../../utils/virtual/plane';
   import { createRowEstimate } from '../../utils/virtual/priors';
   import { UNMEASURED } from '../../utils/virtual/sizes';
-  import {
-    measureReadingAnchorShift,
-    sampleReadingAnchor,
-    type ReadingAnchor,
-  } from '../../utils/virtual/readingAnchor';
+  import { createReadingTracker } from '../../utils/virtual/readingAnchor';
   import type {
     ContentGeometrySample,
     RowEstimate,
@@ -197,6 +193,7 @@
     keys: () => prevKeys,
     reconcile,
     invalidate() { geometryVersion++; },
+    onPlacement: () => reading.clear(),
     onIdle: () => onscrollend?.(),
   });
 
@@ -599,66 +596,18 @@
   let observedScroller: HTMLElement | undefined;
   let observedWidthRef: HTMLElement | undefined;
 
-  // ------------------------------------------------------------------
-  // Reading anchor (sub-row attribution for the straddling row)
-  // ------------------------------------------------------------------
-  // Rationale lives in utils/virtual/readingAnchor.ts. The anchor is
-  // sampled whenever the CURRENT layout is the one the next measurement
-  // should be judged against — after a scroll, and after each measurement
-  // pass has flushed and been compensated — so every batch is measured
-  // against the state the previous batch left behind.
-  let readingAnchor: ReadingAnchor | null = null;
+  const reading = createReadingTracker(engine, rowElementByIndex, rowIndexes);
 
   function beginReading(): void {
     untrack(() => refreshReadingAnchor(position.top, true));
   }
 
-  // The measured layout identifies the row even when its content has moved.
-  // Exact rows never resize and unmeasured rows are hidden.
-  function straddlingRow(offset: number) {
-    if (engine.getItemCount() === 0) return;
-    const engineOffset = position.engineOffset(offset);
-    const idx = engine.findItemIndex(engineOffset);
-    if (idx < 0 || estimate?.isExact?.(idx) || !engine.isMeasuredAt(idx)) return;
-    const rowDepth = engineOffset - engine.getItemOffset(idx);
-    if (rowDepth <= 0 || rowDepth >= engine.sizeAt(idx)) return;
-    const row = rowElementByIndex.get(idx);
-    if (row) return { row, rowDepth };
-  }
-
   function refreshReadingAnchor(offset: number, layoutChanged: boolean): void {
-    const scroller = observedScroller;
-    // When taking a new baseline the hit test sees any travel that has
-    // reached the DOM ahead of its scroll event. Use that same depth.
-    const target = scroller && position.readingAnchorWanted(offset)
-      && straddlingRow(layoutChanged ? position.liveTop() : offset);
-    if (!scroller || !target) {
-      readingAnchor = null;
-    } else if (
-      layoutChanged ||
-      readingAnchor?.rowEl !== target.row ||
-      readingAnchor.rowDepth !== target.rowDepth ||
-      !readingAnchor.block.el.isConnected
-    ) {
-      readingAnchor = sampleReadingAnchor({ scroller, ...target, previous: readingAnchor });
-    }
-  }
-
-  // Passed to the engine, which calls it ONLY for the row spanning the
-  // viewport top and only when that row's size changed. Identity is
-  // checked against the live element→index map rather than the index
-  // captured at sample time, so a head splice between sample and
-  // measurement can't misattribute the shift to a different row.
-  //
-  // Recheck ownership at use. A jump to the end can resume follow
-  // between a sample and its measurement without firing a scroll event.
-  function measureStraddleShift(index: number, rowDepth: number): number {
-    const anchor = readingAnchor;
-    if (!anchor || !position.readingAnchorWanted()) return 0;
-    if (rowIndexes.get(anchor.rowEl) !== index) return 0;
-    // The post-layout pass needs a fresh baseline even when the shifts cancel.
-    readingAnchor = null;
-    return measureReadingAnchorShift(anchor, rowDepth) ?? 0;
+    if (!observedScroller || !position.readingAnchorWanted(offset)) return reading.clear();
+    // The DOM may have moved before the next scroll event. Sample the
+    // block and the viewport at the same position in the new layout.
+    const top = layoutChanged ? position.liveTop() : offset;
+    reading.sample(observedScroller, position.readingEdge(top), layoutChanged);
   }
 
   function deferNewRowObservationUntilNextFrame(): void {
@@ -764,9 +713,7 @@
           scrollerContentWidth = entry.contentRect.width;
           contentGeometryTrigger++;
         }
-        // Content-box height: trailing row margins stay contained by the
-        // [data-row-geometry-content] flow-root contract, so content-box
-        // and visual extent agree (settle-flicker analysis).
+        // The unpadded wrapper contains trailing margins in a flow-root.
         const height = entry.contentRect.height;
         if (!engine.isMeasuredAt(index)) {
           // First measurement of this row: how far it landed from its
@@ -786,7 +733,9 @@
     if (viewportHeight !== undefined) position.update(engine.applyViewportResize(viewportHeight));
     if (resizes.length) {
       position.syncBeforeMutation(true);
-      position.update(engine.applyMeasurements(resizes, measureStraddleShift));
+      // A jump can resume follow between a sample and its measurement.
+      const reference = position.readingAnchorWanted() ? reading.reference(position.readingEdge()) : undefined;
+      position.update(engine.applyMeasurements(resizes, reference));
     }
     if (intrinsicViewportLimitCss !== undefined) applyIntrinsicViewportSize();
     const [windowStartAfter, windowEndAfter] = engine.getWindow();
@@ -894,12 +843,7 @@
   function handleScrollCapture(event: Event): void {
     const scroller = observedScroller;
     if (!scroller) return;
-    if (event.target !== scroller) {
-      const anchor = readingAnchor;
-      if (anchor && event.target instanceof Node && event.target.contains(anchor.block.el)) {
-        readingAnchor = null;
-      }
-    }
+    if (event.target !== scroller) reading.nestedScroll(event.target);
   }
 
   // Bubble-phase listener runs strictly after `intent.ts`'s capture listener
@@ -957,6 +901,7 @@
       deferredRowObservationFrame = undefined;
     }
     deferredRowObservations.clear();
+    reading.clear();
     rowElementByIndex.clear();
     resizeObserver = undefined;
     measureLife.dispose();
