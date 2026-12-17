@@ -57,6 +57,13 @@ var steerProviders = []struct {
 // turn running and steers steerText into it.
 func steerIntoRunningCodexTurn(t *testing.T, a *App) steeredThread {
 	t.Helper()
+	return steerItemsIntoRunningCodexTurn(t, a, triage.QueuedFlushItem{ID: "queue:steered", Message: steerText, Payload: json.RawMessage(`{}`)})
+}
+
+// steerItemsIntoRunningCodexTurn is steerIntoRunningCodexTurn steering
+// items, each in its own turn/steer.
+func steerItemsIntoRunningCodexTurn(t *testing.T, a *App, items ...triage.QueuedFlushItem) steeredThread {
+	t.Helper()
 	thread := testThread("steer-" + uuid.NewString())
 	thread.WorkspacePath = t.TempDir()
 	if err := a.store.CreateThread(thread); err != nil {
@@ -74,10 +81,10 @@ func steerIntoRunningCodexTurn(t *testing.T, a *App) steeredThread {
 	}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
-	dispatchThroughWorker(t, a, thread.ID, []triage.QueuedFlushItem{
-		{ID: "queue:steered", Message: steerText, Payload: json.RawMessage(`{}`)},
-	})
-	waitForSteerFrames(t, capture, 1)
+	for _, item := range items {
+		dispatchThroughWorker(t, a, thread.ID, []triage.QueuedFlushItem{item})
+	}
+	waitForSteerFrames(t, capture, len(items))
 	requireUnconfirmedSteer(t, a, thread.ID)
 	// Every request is answered before the call that wrote it returns, so
 	// the frame file already holds every one the app wrote. The fake never

@@ -1348,6 +1348,9 @@ thread:
    A message steered into the cut turn is not sent again. The messages
    the person queued or sent unconfirmed go back to its composer, as
    when its session dies; `StopSession` in the thread itself drops them.
+   What the app wrote never goes to the composer: it goes back to its
+   owner, or, with none (a workflow run's wake, the usage limit's
+   continue), is dropped.
 6. Withdraws what the app queued for it and cancels its asks and the
    commands it started on paired computers, as an archive does. A cancel
    the computer does not take is named in the failures and sent again

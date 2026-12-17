@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/composerdraft"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
@@ -33,15 +34,29 @@ import (
 // when the provider refused it with its session alive, it settles, its text
 // going nowhere. When a person's message was joined with them, the person's
 // text alone goes back to the composer.
+//
+// A Stop from outside the thread (queueRestoredReasonStopped) also keeps
+// out of the composer what the app wrote with no owner to go back to, a
+// workflow run's wake or the usage limit's continue, told apart from the
+// person's by its attribution: it is dropped, as the Stop's drop of the
+// whole queue dropped it, and nothing is told it was delivered.
 func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlushItem, part composerdraft.Part, reason string) (composerdraft.Part, bool, notTakenIn) {
+	stopped := reason == queueRestoredReasonStopped
 	wakeOutcome, sendWhy := agentWakeOutcomeSessionEnded, "the session ended before the agent took it in"
-	if reason != queueRestoredReasonSessionDied && reason != queueRestoredReasonNotDelivered {
+	if reason != queueRestoredReasonSessionDied && reason != queueRestoredReasonNotDelivered && !stopped {
 		wakeOutcome, sendWhy = agentWakeOutcomeNotDelivered, "the provider did not take it in"
 	}
-	sessionEnded := reason == queueRestoredReasonSessionDied || item.Discarded
+	sessionEnded := reason == queueRestoredReasonSessionDied || stopped || item.Discarded
 	members := unconfirmedMembersOf(item)
 	ids := members.ids
-	if !slices.ContainsFunc(ids, appWrittenSendID) {
+	appPart := sessionEndAppPart
+	if stopped {
+		appPart = stopAppPart
+		if !members.joined && len(ids) == 1 && !appWrittenSendID(ids[0]) && members.own.Origin != "" {
+			return composerdraft.Part{}, false, notTakenIn{rowID: item.QueueItemID, dropped: true}
+		}
+	}
+	if !slices.ContainsFunc(ids, appWrittenSendID) && !slices.ContainsFunc(members.parts, appPart) {
 		return part, true, notTakenIn{}
 	}
 	var owed notTakenIn
@@ -58,7 +73,7 @@ func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlush
 		}
 		owed.owned = append(owed.owned, ownedMessage{sendID: id, rowID: rowID, unconfirmed: true, ended: true})
 	}
-	messages, person, split := splitSessionEndParts(members)
+	messages, person, split := splitPartsBy(members, appPart)
 	if !split {
 		// The text does not hold a part for every app message the item
 		// names, so none of it can be told apart from the person's: all of
@@ -79,6 +94,11 @@ func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlush
 		}
 		return part, true, owed
 	}
+	// What a Stop keeps out of the composer with no owner to go back to
+	// is dropped with nothing told it was delivered.
+	owed.dropped = stopped && slices.ContainsFunc(members.parts, func(p agentmeta.JoinedPart) bool {
+		return appPart(p) && !sessionEndAppPart(p)
+	})
 	for _, id := range ids {
 		if agentAppPartRoot(id) != "" {
 			owed.messages = append(owed.messages, appMessageOutcome{sendID: id, wakeOutcome: wakeOutcome, message: messages[id], sendWhy: sendWhy})
@@ -298,6 +318,10 @@ type notTakenIn struct {
 	// rowID is the queue row of an item wholly the app's, which no composer
 	// restore retires.
 	rowID string
+	// dropped marks an item a Stop from outside the thread took a message
+	// of out of the composer with no owner to go back to: its settlement
+	// does not run.
+	dropped bool
 }
 
 // returnedRequest is another thread's request whose message goes back to its

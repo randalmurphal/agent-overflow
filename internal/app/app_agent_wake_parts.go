@@ -40,6 +40,27 @@ func threadRequestSendIDToken(sendID string) string {
 // dispatch recorded, exactly, whatever number of its members have send ids;
 // one whose parts are unknown or no longer describe its text does not split.
 func splitSessionEndParts(members unconfirmedMembers) (app map[string]usermessage.AgentMessage, person *string, ok bool) {
+	return splitPartsBy(members, sessionEndAppPart)
+}
+
+// sessionEndAppPart reports a member of a joined message that a session end
+// keeps out of the composer: one whose send id names it the app's
+// (appWrittenSendID).
+func sessionEndAppPart(part agentmeta.JoinedPart) bool {
+	return appWrittenSendID(part.SendID)
+}
+
+// stopAppPart reports a member that a Stop from outside the thread keeps out
+// of the composer: one a session end keeps out, and any other whose
+// attribution says the app or an agent wrote it.
+func stopAppPart(part agentmeta.JoinedPart) bool {
+	return sessionEndAppPart(part) || part.Origin != ""
+}
+
+// splitPartsBy is splitSessionEndParts with app naming the members that are
+// not the person's. A member app names without a send id is in neither
+// result.
+func splitPartsBy(members unconfirmedMembers, app func(agentmeta.JoinedPart) bool) (map[string]usermessage.AgentMessage, *string, bool) {
 	if !members.joined {
 		if len(members.ids) != 1 {
 			return nil, nil, false
@@ -55,24 +76,26 @@ func splitSessionEndParts(members unconfirmedMembers) (app map[string]usermessag
 	if !fits || !partsNameIDs(members.parts, members.ids) {
 		return nil, nil, false
 	}
-	app = make(map[string]usermessage.AgentMessage)
+	messages := make(map[string]usermessage.AgentMessage)
 	var kept []string
 	var cut []cutText
 	for i, part := range members.parts {
-		if appWrittenSendID(part.SendID) {
-			app[part.SendID] = storedAgentMessage(part.SendID, texts[i], part.Origin, part.OriginThread, part.OriginWake)
-			last := !slices.ContainsFunc(members.parts[i+1:], func(p agentmeta.JoinedPart) bool { return !appWrittenSendID(p.SendID) })
+		if app(part) {
+			if part.SendID != "" {
+				messages[part.SendID] = storedAgentMessage(part.SendID, texts[i], part.Origin, part.OriginThread, part.OriginWake)
+			}
+			last := !slices.ContainsFunc(members.parts[i+1:], func(p agentmeta.JoinedPart) bool { return !app(p) })
 			cut = append(cut, cutText{text: texts[i], first: len(kept) == 0, last: last})
 			continue
 		}
 		kept = append(kept, texts[i])
 	}
 	if len(kept) == 0 {
-		return app, nil, true
+		return messages, nil, true
 	}
 	if members.textBefore == nil {
 		joined := strings.Join(kept, agentmeta.JoinSeparator)
-		return app, &joined, true
+		return messages, &joined, true
 	}
 	// What the app wrote renders no review comments, so it stands in the
 	// text before them as it was sent.
@@ -80,7 +103,7 @@ func splitSessionEndParts(members unconfirmedMembers) (app map[string]usermessag
 	if !fits {
 		return nil, nil, false
 	}
-	return app, &own, true
+	return messages, &own, true
 }
 
 // partsNameIDs reports whether parts name the send ids of a joined message

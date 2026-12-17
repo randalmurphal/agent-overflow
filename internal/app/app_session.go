@@ -1846,6 +1846,15 @@ func (a *App) teardownAndCloseSessionRestoringQueueCtx(ctx context.Context, thre
 	return a.teardownSessionCtx(ctx, threadID, sess, false, restoreQueue)
 }
 
+// teardownAndCloseStoppedSession is the teardown of a Stop of a spawned
+// thread from outside it: its spawner's Agents tray or thread_cancel. The
+// person's queued and unconfirmed text goes back to the composer, and none
+// of what the app wrote (restorePersonsQueue). The caller holds the thread
+// action lock and not its mutation lock.
+func (a *App) teardownAndCloseStoppedSession(threadID string, sess session) error {
+	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, false, restorePersonsQueue)
+}
+
 // teardownQueue is what a session teardown does with the messages queued
 // behind the session and the ones it sent and never saw confirmed.
 type teardownQueue uint8
@@ -1856,6 +1865,10 @@ const (
 	dropQueue teardownQueue = iota
 	// restoreQueue hands them back to the composer.
 	restoreQueue
+	// restorePersonsQueue hands the person's text back to the composer;
+	// what the app wrote goes back to its owner or is dropped
+	// (queueRestoredReasonStopped).
+	restorePersonsQueue
 	// keepQueue leaves the queued messages queued, durable rows and memory,
 	// for the thread's next session: a session switch, which requires that
 	// no message is sent and unconfirmed (startNextThreadSession).
@@ -2083,7 +2096,9 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		// The restore settles what the app wrote as a session end does
 		// (agentPartsNotTakenIn): answers and completions back to their
 		// owners, other threads' requests back to their queue.
-		restore = a.restoreUnconfirmedQueueOwing(threadID)
+		restore = a.restoreQueueOwing(threadID, queueRestoredReasonSessionDied, nil)
+	case restorePersonsQueue:
+		restore = a.restoreQueueOwing(threadID, queueRestoredReasonStopped, nil)
 	case dropQueue:
 		fallthrough
 	default:
@@ -2115,7 +2130,7 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		}
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
-	if queue == restoreQueue && !mutationsHeld && ctx.Done() != nil {
+	if (queue == restoreQueue || queue == restorePersonsQueue) && !mutationsHeld && ctx.Done() != nil {
 		// Move owner-bound messages (answers, reminders, remote completions)
 		// into held so giveBackToOwners still waits until closeProviderSession
 		// finishes, and settle every remaining committed restore obligation

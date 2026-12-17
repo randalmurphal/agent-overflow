@@ -147,7 +147,9 @@ queued whole after it. The person's Stop of a session and archive drop the
 queue, the rows of written, unconfirmed messages included; a stop nobody asked
 for in the thread itself (a removed worktree, a reconnect, turning assistants
 off, a Stop of a spawned thread from its spawner's Agents tray or
-`thread_cancel`) returns it to the composer, as a session death does. A
+`thread_cancel`) returns it to the composer, as a session death does; that
+Stop returns only the person's text, and drops what the app wrote that has
+no owner to go back to (`queueRestoredReasonStopped`). A
 caller releases that lock before it tears down; the idle reaper, which holds
 it, uses the HoldingMutations variant. See
 [turn-lifecycle.md](../../docs/architecture/turn-lifecycle.md). A queued

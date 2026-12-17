@@ -342,10 +342,11 @@ func (a *App) cancelRequestsOnThread(threadID string, result *ThreadAgentStop, c
 // takes, so nothing runs between the two. It is the rest's one interrupt,
 // and the only one that knows the session ends (turnStop.endingSession).
 // The messages a person queued or sent unconfirmed go back to the thread's
-// composer, and what the app wrote to its owners, as when turning
-// assistants off ends a session; a thread with no session has its queue
-// given back the same way. The Stop came from outside the thread, so
-// unlike End Session it does not throw away what the person typed there.
+// composer; a thread with no session has its queue given back the same way.
+// The Stop came from outside the thread, so unlike End Session it does not
+// throw away what the person typed there. What the app wrote never reaches
+// the composer: it goes back to its owner, or, with none, is dropped
+// (teardownAndCloseStoppedSession).
 // Its browser pages stay open, as End Session leaves them. It reports the
 // background tasks the session end stopped.
 func (a *App) endRestingThreadSession(threadID string, by restStop, result *ThreadAgentStop) (int, error) {
@@ -368,7 +369,7 @@ func (a *App) endRestingThreadSession(threadID string, by restStop, result *Thre
 		}
 	}
 	sess, _ := a.sessionManager().take(threadID)
-	if err := a.teardownAndCloseSessionRestoringQueue(threadID, sess); err != nil {
+	if err := a.teardownAndCloseStoppedSession(threadID, sess); err != nil {
 		errs = append(errs, err)
 	}
 	return background, errors.Join(errs...)

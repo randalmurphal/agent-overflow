@@ -99,24 +99,21 @@ func (a *App) restoreQueueLockedCtx(ctx context.Context, threadID string, sent *
 		return nil, nil
 	}
 	defer doneStore()
-	restore := a.restoreQueueOwing(threadID, sent)
+	restore := a.restoreQueueOwing(threadID, queueRestoredReasonSessionDied, sent)
 	unlock()
 	a.finishFlushRestore(threadID, restore)
 	return restore.requeued, restore.requeueFailed.untransferred
 }
 
-// restoreUnconfirmedQueueOwing is restoreUnconfirmedQueueLocked leaving the
-// settlement of what the app wrote and the announcement to the caller
+// restoreQueueOwing is restoreUnconfirmedQueueLocked leaving the settlement
+// of what the app wrote and the announcement to the caller
 // (finishFlushRestore), for a caller that holds the thread's mutation lock
 // (restoreFlushItemsToDraftOwing) and releases it before it settles: settling
 // requeues other threads' requests, a queue write that takes that lock.
-func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
-	return a.restoreQueueOwing(threadID, nil)
-}
-
-// restoreQueueOwing is restoreUnconfirmedQueueOwing with a send's own
-// message, sent, when set, restored after what waited.
-func (a *App) restoreQueueOwing(threadID string, sent *triage.UnconfirmedFlushItem) flushRestore {
+// reason is why the session ended: a session's death, or a Stop from outside
+// the thread (queueRestoredReasonStopped). sent, when set, is a send's own
+// message, restored after what waited.
+func (a *App) restoreQueueOwing(threadID, reason string, sent *triage.UnconfirmedFlushItem) flushRestore {
 	a.forgetAgentWakeTurns(threadID)
 	if a.triageRouter() == nil {
 		return flushRestore{}
@@ -138,7 +135,7 @@ func (a *App) restoreQueueOwing(threadID string, sent *triage.UnconfirmedFlushIt
 	if len(drained) == 0 {
 		return flushRestore{}
 	}
-	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, queueRestoredReasonSessionDied)
+	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, reason)
 	if len(restore.requeueFailed.untransferred) > 0 {
 		a.triageRouter().ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
 	}
@@ -396,13 +393,19 @@ func (a *App) writeFlushDraft(threadID string, drained []triage.UnconfirmedFlush
 		}
 		part, restore, itemOwed := a.agentPartsNotTakenIn(threadID, item, a.restoredFlushDraftPart(threadID, item), reason)
 		owed = append(owed, itemOwed)
+		settlement := item.Settlement
+		if itemOwed.dropped {
+			// Nothing is told a message the Stop dropped reached the agent
+			// or the composer.
+			settlement = nil
+		}
 		if !restore {
-			settlements = append(settlements, item.Settlement)
+			settlements = append(settlements, settlement)
 			continue
 		}
 		if !emptyDraftPart(part) {
 			parts = append(parts, part)
-			settlements = append(settlements, item.Settlement)
+			settlements = append(settlements, settlement)
 		}
 	}
 	if len(parts) > 0 || len(retire) > 0 || len(queueItemIDs) > 0 {
@@ -1061,6 +1064,11 @@ func (a *App) restoreEagerPersistedFlushesToDraft(threadID string, persisted []t
 const (
 	queueRestoredReasonSessionDied  = "session_died"
 	queueRestoredReasonNotDelivered = "not_delivered"
+	// A Stop from outside the thread ended its session: a spawner's Agents
+	// tray or thread_cancel. Only the person's text goes back to the
+	// composer; what the app wrote goes back to its owner, or, with none to
+	// go back to, is dropped (agentPartsNotTakenIn).
+	queueRestoredReasonStopped = "stopped"
 	// The thread had no session for a message queued on it, and starting
 	// one failed.
 	queueRestoredReasonSessionStartFailed = "session_start_failed"
