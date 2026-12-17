@@ -186,25 +186,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     }
   });
 
-  // The measured-size priors are what let a revisited thread skip the
-  // estimate→measure cascade (the thread-switch flicker). This proves the
-  // wiring: a mount that settles persists an entry stamped with the
-  // thread's width/expansion, keyed per-row by content signature. The
-  // actual replay-at-final-height behavior is proven against the engine
-  // in utils/virtual/engine.test.ts (it can't be observed in happy-dom,
-  // which reports zero geometry and never delivers a ResizeObserver
-  // callback — see setup.ts's StubResizeObserver — so `rows` in this
-  // environment captures no real measurements, only the wiring).
-  it('runs the settle capture but stores nothing while no row has measured', async () => {
-    // happy-dom's ResizeObserver is a no-op, so no row ever measures in
-    // this suite. The capture path must still RUN on settle (that wiring
-    // is what this test pins), but a capture that resolved no sizes is
-    // refused rather than stored: pre-guard it persisted an EMPTY rows
-    // map here, and in the real app the restore-time save did the same —
-    // wholesale-replacing a thread's settled priors with nothing (the
-    // coldload trace's memory/replayed/rowsResolved:0 signature).
-    // Measured-row capture/replay behavior lives in
-    // timelineSizePriors.svelte.test.ts, driven by a fake handle.
+  it('tries a capture only on the warm edge and keeps the cache empty without measurements', async () => {
     const resolveSpy = vi.spyOn(sizePriorsModule, 'getThreadSizePriors');
     onTestFinished(() => resolveSpy.mockRestore());
     const pane = await buildPane(undefined, [
@@ -218,12 +200,18 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     await tick();
     await tick();
 
-    // The mount's estimate resolve is one lookup; a capture that passed
-    // the size-gate performs a second (the carry-forward lookup). Two or
-    // more proves the capture wiring fired.
-    const lookups = resolveSpy.mock.calls.filter((call) => call[0] === 'thread-size-cache');
-    expect(lookups.length).toBeGreaterThanOrEqual(2);
-    // ...and the information-free capture stored nothing.
+    // Mount resolves estimates. No ResizeObserver delivers in happy-dom,
+    // so open the real controller's warm gate explicitly.
+    const lookups = () => resolveSpy.mock.calls.filter(([key]) => key === 'thread-size-cache');
+    expect(timelineStick().isWarm).toBe(false);
+    expect(lookups()).toHaveLength(1);
+    resolveSpy.mockClear();
+
+    timelineStick().skipWarmup();
+    await tick();
+    expect(timelineStick().isWarm).toBe(true);
+    // Capture consults the previous bucket to carry measurements forward.
+    expect(lookups()).toHaveLength(1);
     expect(peekThreadSizePriorsForTest('thread-size-cache')).toBeUndefined();
   });
 
