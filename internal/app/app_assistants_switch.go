@@ -379,6 +379,10 @@ func (a *App) endPausedAssistantSession(threadID string) error {
 	if _, live := a.sessionManager().get(threadID); !live {
 		return nil
 	}
+	// The calls its turn parked on requests and remote commands end with
+	// the turn, as an interrupt of whatever is running ends them
+	// (interruptTurnAtIndex); the requests keep running.
+	a.cancelParkedTurnCalls(threadID)
 	var errs []error
 	if a.triageRouter() != nil && a.triageRouter().SampleInterrupt(threadID).CutTurn() >= 0 {
 		if _, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, assistantsOffStop().turn.endingSession(), a.observeInterruptTarget(threadID)); err != nil {

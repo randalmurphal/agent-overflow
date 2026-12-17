@@ -14,7 +14,10 @@ import (
 	"time"
 
 	"agent-overflow/internal/flushqueue"
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
@@ -248,14 +251,18 @@ func assertSentAgainOnce(t *testing.T, a *App, thread steeredThread) {
 	}
 }
 
-// draftHolds reports whether the thread's composer holds the steer.
+// draftHolds reports whether the thread's composer holds the steer and
+// nothing else, once.
 func draftHolds(t *testing.T, a *App, threadID string) bool {
 	t.Helper()
 	draft, _, err := a.store.GetThreadDraft(threadID)
 	if err != nil {
 		t.Fatalf("GetThreadDraft: %v", err)
 	}
-	return strings.Contains(draft.Content, steerText)
+	if draft.Content != steerText {
+		t.Logf("composer = %q, want %q", draft.Content, steerText)
+	}
+	return draft.Content == steerText
 }
 
 // seedSpawn records the fixture's caller as having spawned worker, the
@@ -540,8 +547,15 @@ func TestAWorkerStopAnswersAHeldSpawnWhenANewerRequestOwnsTheTurn(t *testing.T) 
 		}
 	}
 	a.cancelReadForTest = func(token string) {
-		raw, _ := os.ReadFile(wireLog)
-		if token != spawn || !strings.Contains(string(raw), `"method":"session/cancel"`) {
+		if token != spawn {
+			return
+		}
+		raw, err := os.ReadFile(wireLog)
+		if err != nil {
+			t.Errorf("read the worker's wire log at the spawn's cancel: %v", err)
+			return
+		}
+		if !strings.Contains(string(raw), `"method":"session/cancel"`) {
 			return
 		}
 		select {
@@ -586,7 +600,10 @@ func TestAWorkerStopAnswersAHeldSpawnWhenANewerRequestOwnsTheTurn(t *testing.T) 
 	if !woken {
 		t.Error("no wake in the caller's queue names the spawn")
 	}
-	raw, _ := os.ReadFile(wireLog)
+	raw, err := os.ReadFile(wireLog)
+	if err != nil {
+		t.Fatalf("read the worker's wire log: %v", err)
+	}
 	if n := strings.Count(string(raw), `"method":"session/cancel"`); n != 1 {
 		t.Errorf("the Stop interrupted the worker %d times, want once", n)
 	}
@@ -675,5 +692,278 @@ func TestAComposerStopDuringAWorkerStopKeepsTheSteer(t *testing.T) {
 				t.Errorf("the steer has %d rows in the timeline, want the one of the turn it went out in", rows)
 			}
 		})
+	}
+}
+
+// A worker that answers its spawn while a person's Stop of the spawn is
+// bringing it to rest, after the Stop found the spawn open and before the
+// rest cancels the requests on it, keeps its answer: the Stop is then one of
+// a worker that outlived its spawn, and the spawner is told once that the
+// user stopped it.
+func TestAWorkerThatAnswersDuringItsStopTellsTheSpawnerOnce(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.holdCallerTurn(t)
+	f.mockClaudeHoldingTheTurn(t, "working")
+	ack := f.runningRequest(t, "deploy it and keep watching")
+	const answer = "Deployed; still watching."
+	var replyErr error
+	replied := false
+	f.app.restRunsListedForTest = func([]store.WorkItem) {
+		if replied {
+			return
+		}
+		replied = true
+		_, replyErr = f.adapter().Reply(context.Background(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{Token: ack.Token, Text: answer})
+	}
+
+	stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, ack.Token)
+	if !replied || replyErr != nil {
+		t.Fatalf("the worker's reply during the rest: ran %v, %v", replied, replyErr)
+	}
+	if err != nil || stop.Outcome != threadAgentStopped || len(stop.Failures) != 0 {
+		t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+	}
+	if row := f.request(t, ack.Token); row.State != store.ThreadRequestReplied || string(row.Answer) != answer {
+		t.Errorf("the spawn = %s %q, want the worker's reply %q", row.State, row.Answer, answer)
+	}
+	if got := workerStoppedMessages(t, f.app, f.caller.ID, ack.Token); got != 1 {
+		t.Errorf("the spawner was told %d times that the user stopped its worker, want once", got)
+	}
+}
+
+// Turning assistants off ends the calls the thread's turn parked on its own
+// requests, as the interrupt of a request's turn on it did: the turn is cut
+// with the session, and a wait left behind would hold the answer it waited
+// on until it ran out.
+func TestAnAssistantPauseEndsTheCallsItsTurnParked(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.mockClaudeHoldingTheTurn(t, "working")
+	assistant := steerIntoRunningCodexTurn(t, f.app)
+	seedRunningRequest(t, f, store.ThreadRequestSend, assistant.ID, f.app.triageRouter().OpenTurnIndex(assistant.ID), time.Now().UnixMilli())
+	other := f.plainThread(t)
+	sent, err := f.adapter().Send(t.Context(), f.targetIdentity(t, assistant.ID), threadtools.SendCall{ThreadID: other.ID, Message: "when you can"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.adapter().RequestStates(context.Background(), f.targetIdentity(t, assistant.ID), threadtools.StatusCall{
+			Tokens: []string{sent.Token}, WaitSeconds: 600,
+		})
+		done <- err
+	}()
+	waitUntil(t, 10*time.Second, func() bool { return f.app.parkedOn(sent.Token) })
+
+	if failures := f.app.pauseAssistantThread(assistant.ID); len(failures) != 0 {
+		t.Fatalf("pauseAssistantThread: %v", failures)
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RequestStates: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the call the turn parked outlived the pause")
+	}
+	if f.app.parkedOn(sent.Token) {
+		t.Error("the token still reads as held after the pause")
+	}
+}
+
+// mixedRequests gives the fixture's caller a worker it spawned, whose turn
+// is running, with three open requests on it from the caller, each asking
+// to be woken: the spawn, bound to the running turn as its own; a send whose
+// message is still queued; and a send held for the worker's rest. The
+// caller's wakes stay in its queue.
+func mixedRequests(t *testing.T, f *requestFixture) (worker string, requests map[string]string) {
+	t.Helper()
+	f.holdCallerTurn(t)
+	f.mockClaudeHoldingTheTurn(t, "working")
+	spawn := f.runningRequest(t, "work on it")
+	worker = spawn.ThreadID
+	a := f.app
+	a.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+		if threadID != f.caller.ID && threadID != worker {
+			a.enqueueFlushDispatch(threadID, items)
+		}
+	})
+	queued, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{ThreadID: worker, Message: "and this", Notify: true})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if receipt := f.receipt(t, queued.Token); receipt.State != store.ThreadReceiptAccepted {
+		t.Fatalf("the queued send's receipt is %s, want it accepted", receipt.State)
+	}
+	open := a.triageRouter().OpenTurnIndex(worker)
+	held := seedRunningRequest(t, f, store.ThreadRequestSend, worker, open, time.Now().UnixMilli())
+	a.holdReceiptGate(worker, held, open, open)
+	return worker, map[string]string{"bound": spawn.Token, "queued": queued.Token, "held": held}
+}
+
+// wakeFor is the caller's queued wake that names token, with its facts.
+func wakeFor(t *testing.T, a *App, callerID, token string) (store.FlushQueueItem, *threadtools.MessageFacts, bool) {
+	t.Helper()
+	for _, row := range durableQueueRows(t, a, callerID) {
+		var payload flushqueue.Payload
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			t.Fatalf("decode the payload of %s: %v", row.SendID, err)
+		}
+		if payload.OriginThread != nil && payload.OriginThread.Facts != nil && slices.Contains(payload.OriginThread.Facts.Tokens, token) {
+			return row, payload.OriginThread.Facts, true
+		}
+	}
+	return store.FlushQueueItem{}, nil, false
+}
+
+// Every stop that ends a worker's session settles each open request on it
+// cancelled with that stop's answer before it cuts the turn: one queued,
+// one bound to the running turn and one held for the worker's rest. Each
+// caller is woken as it asked, with the real wake naming the request,
+// except where the stop disarms the wake: an agent's thread_cancel of a
+// thread it spawned disarms its own spawn's, since the agent stopped it.
+func TestAStopThatEndsASessionSettlesEachKindOfRequestOnIt(t *testing.T) {
+	t.Parallel()
+	byThread := func(f *requestFixture) string { return threadRestStop(f.caller.Title, f.caller.ID, "").answer }
+	entries := []struct {
+		name     string
+		stop     func(t *testing.T, f *requestFixture, worker string, requests map[string]string)
+		answer   func(f *requestFixture) string
+		disarmed []string
+	}{
+		{"tray Stop", func(t *testing.T, f *requestFixture, _ string, requests map[string]string) {
+			if stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, requests["bound"]); err != nil || len(stop.Failures) != 0 {
+				t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+			}
+		}, func(*requestFixture) string { return threadRequestUserStop }, nil},
+		{"Stop All", func(t *testing.T, f *requestFixture, _ string, _ map[string]string) {
+			stops, err := f.app.StopThreadAgentRows(t.Context(), f.caller.ID)
+			if err != nil {
+				t.Fatalf("StopThreadAgentRows: %v", err)
+			}
+			for _, stop := range stops {
+				if len(stop.Failures) != 0 {
+					t.Fatalf("StopThreadAgentRows = %+v", stops)
+				}
+			}
+		}, func(*requestFixture) string { return threadRequestUserStop }, nil},
+		{"thread_cancel by thread id", func(t *testing.T, f *requestFixture, worker string, _ map[string]string) {
+			if _, err := f.adapter().Cancel(t.Context(), f.callerIdentity(), threadtools.CancelCall{ThreadID: worker}); err != nil {
+				t.Fatalf("Cancel by thread id: %v", err)
+			}
+		}, byThread, []string{"bound"}},
+		{"assistants off", func(t *testing.T, f *requestFixture, worker string, _ map[string]string) {
+			if failures := f.app.pauseAssistantThread(worker); len(failures) != 0 {
+				t.Fatalf("pauseAssistantThread: %v", failures)
+			}
+		}, func(*requestFixture) string { return assistantsOffStop().answer }, nil},
+	}
+	for _, entry := range entries {
+		t.Run(entry.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			worker, requests := mixedRequests(t, f)
+
+			entry.stop(t, f, worker, requests)
+
+			if _, live := f.app.sessionManager().get(worker); live {
+				t.Fatal("the worker still has a session")
+			}
+			answer := entry.answer(f)
+			for kind, token := range requests {
+				row := f.request(t, token)
+				if row.State != store.ThreadRequestCancelled || string(row.Answer) != answer {
+					t.Errorf("%s request settled %s with %q, want cancelled with %q", kind, row.State, row.Answer, answer)
+				}
+				if slices.Contains(entry.disarmed, kind) {
+					if _, _, woken := wakeFor(t, f.app, f.caller.ID, token); woken || row.Notify || row.DeliveredAt != 0 {
+						t.Errorf("%s request: woken %v, notify %v, delivered at %d; want its wake disarmed", kind, woken, row.Notify, row.DeliveredAt)
+					}
+					continue
+				}
+				waitfor.Until(t, kind+" request's wake", func() bool { return f.request(t, token).DeliveredAt != 0 })
+				wake, facts, woken := wakeFor(t, f.app, f.caller.ID, token)
+				if !woken {
+					t.Errorf("no wake in the caller's queue names the %s request", kind)
+					continue
+				}
+				if facts.Outcome != threadtools.WakeCancelled || !strings.Contains(facts.BodyOf(wake.Message), answer) {
+					t.Errorf("the %s request's wake = %+v %q, want it cancelled with %q", kind, facts, wake.Message, answer)
+				}
+			}
+			if queued := queuedSendIDsOf(t, f.app, worker, threadRequestSendIDPrefix); len(queued) != 0 {
+				t.Errorf("the worker still queues %q, want the queued send taken back", queued)
+			}
+		})
+	}
+}
+
+// steerIntoRunningClaudeTurn gives a new Claude thread a live session with a
+// turn running and steers steerText into it. Claude never confirms it, and
+// acks each interrupt, which interrupts counts.
+func steerIntoRunningClaudeTurn(t *testing.T, a *App) steeredThread {
+	t.Helper()
+	thread := testThread("steer-" + uuid.NewString())
+	thread.Provider = string(provider.Claude)
+	thread.WorkspacePath = t.TempDir()
+	if err := a.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	interruptLog := filepath.Join(t.TempDir(), "interrupts.log")
+	sess, err := claude.NewSession(context.Background(), thread.ID,
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Cleanup: claude.CleanupDays(0),
+			Binary: writeClaudeInterruptRecorderBinary(t, interruptLog), WorkDir: thread.WorkspacePath},
+		func(provider.ProviderEvent) {})
+	if err != nil {
+		t.Fatalf("claude.NewSession: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	a.sessionManager().put(thread.ID, session{
+		Provider: string(provider.Claude), Token: thread.ID + "-session", Claude: sess,
+		Liveness: newSessionLiveness(time.Now()),
+	})
+	if err := a.triageRouter().Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "active-turn", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("turn start: %v", err)
+	}
+	dispatchThroughWorker(t, a, thread.ID, []triage.QueuedFlushItem{
+		{ID: "queue:steered", Message: steerText, Payload: json.RawMessage(`{}`)},
+	})
+	requireUnconfirmedSteer(t, a, thread.ID)
+	return steeredThread{Thread: thread, sentAgain: func(*testing.T) int { return 0 }, interrupts: func(t *testing.T) int {
+		raw, err := os.ReadFile(interruptLog)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0
+		}
+		if err != nil {
+			t.Fatalf("read the interrupt log: %v", err)
+		}
+		return strings.Count(string(raw), "\n")
+	}}
+}
+
+// Claude takes a message sent during a turn without confirming it, and its
+// row is written quietly; an interrupt shows that row in the timeline. A Stop
+// of the worker from the Agents tray then gives the message back to the
+// worker's composer exactly once: its row goes, and nothing of it stays
+// queued, durable or pending.
+func TestAWorkerStopGivesAClaudeMessageBackToTheComposerOnce(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	worker := steerIntoRunningClaudeTurn(t, f.app)
+	token := seedSpawn(t, f, worker.ID, true)
+
+	stop, err := f.app.StopThreadAgentRow(t.Context(), f.caller.ID, token)
+	if err != nil || stop.Outcome != threadAgentStopped || len(stop.Failures) != 0 {
+		t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
+	}
+
+	assertEndedWithoutResend(t, f.app, worker)
+	requireDraft(t, f.app, worker.ID, steerText)
+	if rows := durableQueueRows(t, f.app, worker.ID); len(rows) != 0 {
+		t.Errorf("durable queue after the Stop = %+v, want none", rows)
 	}
 }

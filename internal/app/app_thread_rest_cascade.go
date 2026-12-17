@@ -147,11 +147,34 @@ func (a *App) stopAgentRequestBy(ctx context.Context, row store.ThreadRequest, v
 	notice := a.workerStoppedNotice(current, outlived, &result)
 	before := result
 	a.restThreadHere(ctx, current.TargetThreadID, by, visited, &result)
+	if pressed && !settled {
+		// The rest settles the spawn cancelled, its answer the Stop's,
+		// unless the spawn settled first: its worker answered while the rest
+		// paused the runs that report to it. The Stop is then one of a
+		// worker that outlived its spawn.
+		settled, notice = a.spawnSettledBeforeTheRest(current, &result)
+	}
 	if settled && (working || restStoppedWork(before, result)) {
 		result.Outcome = threadAgentStopped
 		a.tellSpawnerOfUserStop(current, notice, &result)
 	}
 	return result
+}
+
+// spawnSettledBeforeTheRest reports whether spawn, which a person's Stop
+// found open, settled before the rest cancelled it, and then the send id of
+// the message that tells its spawner (workerStoppedNotice). A spawn the rest
+// or another cancel settled cancelled is not: its answer tells the spawner.
+func (a *App) spawnSettledBeforeTheRest(spawn store.ThreadRequest, result *ThreadAgentStop) (bool, string) {
+	current, found, err := a.store.GetThreadRequest(spawn.Token)
+	if err != nil {
+		result.Failures = append(result.Failures, "read the request: "+err.Error())
+		return false, ""
+	}
+	if !found || !threadRequestSettled(current) || current.State == store.ThreadRequestCancelled {
+		return false, ""
+	}
+	return true, a.workerStoppedNotice(current, true, result)
 }
 
 // workerStoppedNotice is the send id of the message a person's Stop of a
