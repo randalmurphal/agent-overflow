@@ -504,27 +504,27 @@ func (a *App) readStandingAgentSession(thread store.Thread, posts bool) (standin
 	}
 	identity := agenthome.Identity{Name: thread.Title, AgentID: row.ID, ThreadID: thread.ID, Home: row.Home}
 	if row.CreatorAgentID != "" {
-		identity.CreatorName, identity.CreatorThreadID = a.assistantName(row.CreatorAgentID)
+		identity.CreatorName = a.assistantName(row.CreatorAgentID)
 	}
 	return standingAgentSession{Block: agenthome.SessionBlock(identity, posts), Agent: &row}, nil
 }
 
-// assistantName reads an assistant's name and current thread, empty when it
-// is gone or unreadable.
-func (a *App) assistantName(agentID string) (name, threadID string) {
+// assistantName reads an assistant's name, empty when it is gone or
+// unreadable.
+func (a *App) assistantName(agentID string) string {
 	agent, found, err := a.store.GetAgent(agentID)
 	if err != nil {
 		log.Printf("assistants: read assistant %s: %v", agentID, err)
 	}
 	if !found {
-		return "", ""
+		return ""
 	}
 	thread, err := a.store.GetThread(agent.ThreadID)
 	if err != nil {
 		log.Printf("assistants: read the thread of assistant %s: %v", agentID, err)
-		return "", agent.ThreadID
+		return ""
 	}
-	return thread.Title, agent.ThreadID
+	return thread.Title
 }
 
 // joinPromptParts joins the non-empty parts of an appended prompt with a

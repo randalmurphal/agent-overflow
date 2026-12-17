@@ -81,7 +81,10 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     const openingEvent = await opening;
     expect(openingEvent.cwd).toBe(scout.home);
     const input = openingEvent.report.input ?? '';
-    expect(input).toContain(`(thread ${lead})`);
+    // The opening names the creator by name alone; the request footer carries its thread.
+    expect(input).toContain('created by the standing agent "Lead". You report to it.');
+    expect(input).not.toContain(`(thread ${lead})`);
+    expect(input).toContain(`Agent request from thread "Lead" (${lead}).`);
     expect(input).toContain(`> ${ROLE}`);
     expect(input).toContain(`Your home is ${scout.home}, empty but for a README.`);
     // Its answer reaches the lead.

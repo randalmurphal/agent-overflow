@@ -236,11 +236,14 @@ func runHookAt(args []string, stdin io.Reader, stdout, stderr io.Writer, now tim
 	}
 	d := readDelivery(plan, now, part)
 	// The warnings part reads every part to measure it; each part's own run
-	// reports its failures.
+	// reports its failures, and the warnings' run only the home measurement,
+	// which no other part reads.
 	if part != PartWarnings {
 		for _, problem := range d.errs {
 			report.Printf("%v\n", problem)
 		}
+	} else if d.homeErr != nil {
+		report.Printf("%v\n", d.homeErr)
 	}
 	sent := deliverPart(plan, d, event, part, session.SessionID, now, report)
 	if sent.text == "" {

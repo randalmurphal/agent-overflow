@@ -257,7 +257,7 @@ func TestNewAssistantToolCreatesAnAssistantThatReportsToItsCreator(t *testing.T)
 		t.Error("the creator is not owed the answer")
 	}
 	first := awaitFirstUserText(t, f.app, ack.ThreadID)
-	opening := agenthome.CreatedOpeningMessage("Scout", created.Home, f.caller.Title, f.caller.ID, call.Role)
+	opening := agenthome.CreatedOpeningMessage("Scout", created.Home, f.caller.Title, call.Role)
 	if !strings.HasPrefix(first, opening+"\n\n---\n") {
 		t.Fatalf("first message:\n%s\nwant it to open with:\n%s", first, opening)
 	}
@@ -277,7 +277,7 @@ func TestNewAssistantToolCreatesAnAssistantThatReportsToItsCreator(t *testing.T)
 			f.caller.Provider, f.caller.Model, f.caller.ReasoningEffort, f.caller.RuntimeMode)
 	}
 	agent, err := f.app.readStandingAgentSession(thread, false)
-	if err != nil || !strings.Contains(agent.Block, `You report to the standing agent "`+f.caller.Title+`" (thread `+f.caller.ID+`), which created you.`) {
+	if err != nil || !strings.Contains(agent.Block, `You report to the standing agent "`+f.caller.Title+`", which created you.`) {
 		t.Fatalf("session block = %q, %v", agent.Block, err)
 	}
 	// An assistant it created is its own row, never the creator's worker.

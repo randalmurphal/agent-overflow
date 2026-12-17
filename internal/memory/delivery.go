@@ -3,8 +3,10 @@ package memory
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,6 +36,14 @@ const (
 	// delivery reads; a longer file is named with its path instead, and
 	// the assistant is warned.
 	instructionsKeep = 64 << 10
+	// instructionsBudget is the size of instructions.md past which the
+	// assistant is warned to prune it.
+	instructionsBudget = 5 << 10
+	// homeEntriesBudget and homeBytesBudget bound an assistant's home
+	// outside its memory folder: past either, the assistant is warned to
+	// prune it.
+	homeEntriesBudget = 30
+	homeBytesBudget   = 500 << 10
 	// maxListedProblems bounds the warnings about single files a delivery
 	// lists; the rest are counted.
 	maxListedProblems = 20
@@ -170,6 +180,12 @@ func readDelivery(plan Plan, now time.Time, part Part) *delivery {
 		}
 	}
 	if reads(PartWarnings) && d.assistant {
+		over, err := homeOverBudget(plan.Home)
+		if err != nil {
+			d.homeErr = fmt.Errorf("measure the home %s: %w", plan.Home, err)
+			d.errs = append(d.errs, d.homeErr)
+		}
+		d.homeOver = over
 		d.measure(PartWarnings)
 	}
 	return d
@@ -217,6 +233,11 @@ type delivery struct {
 	projects     *projectList
 	instructions *instructions
 	home         *index
+	// homeOver says the home holds more than homeEntriesBudget entries or
+	// homeBytesBudget bytes outside its memory folder; homeErr is why it
+	// could not be measured, which only the warnings part reads.
+	homeOver bool
+	homeErr  error
 	// problems are the maintenance warnings about the folders' files.
 	problems []string
 	// over holds each part over Limit with its stamped size, its notice
@@ -652,17 +673,27 @@ const (
 
 // The fixes the warnings name for a part over Limit.
 const (
-	fixInstructions = "Keep its role rules and dated grants. Move procedures into home files it points to, and cross-project preferences and project facts into memory where the write rules allow."
+	fixInstructions = "Keep its role rules and dated grants. Prune and tighten the rest; delete obsolete rules instead of moving them to another file, and move cross-project preferences and project facts into memory where the write rules allow."
 	fixIndex        = "Merge or delete facts, or move detail from their descriptions into their bodies."
 )
 
 // warnings is the maintenance block of an assistant's delivery. A warning
-// that a part is over Limit names no size, so the block reads the same
+// about a size over its bound names no size, so the block reads the same
 // while it stays over.
 func (d *delivery) warnings() string {
 	lines := d.oversizeWarnings()
-	if b := d.instructions; b != nil && b.out {
+	switch b := d.instructions; {
+	case b == nil:
+	case b.out:
 		lines = append(lines, fmt.Sprintf("%s (%d bytes) is more than the %d a delivery carries, so it is named instead of shown. %s", b.path, b.bytes, instructionsKeep, fixInstructions))
+	case b.bytes > instructionsBudget:
+		lines = append(lines, fmt.Sprintf("Your %s is more than %d bytes. %s", b.path, instructionsBudget, fixInstructions))
+	}
+	if d.homeErr != nil {
+		lines = append(lines, fmt.Sprintf("Could not %v. Fix what keeps your home from being read.", d.homeErr))
+	}
+	if d.homeOver {
+		lines = append(lines, fmt.Sprintf("Your home %s holds more than %d files and folders or %d KiB outside %s/. Delete files you no longer use instead of keeping dumps.", folderShown(d.plan.Home), homeEntriesBudget, homeBytesBudget>>10, homeFolder))
 	}
 	problems := d.problems
 	if len(problems) > maxListedProblems {
@@ -691,8 +722,6 @@ func (d *delivery) oversizeWarnings() []string {
 			continue
 		}
 		switch {
-		case part == PartInstructions:
-			over("Your "+d.instructions.path, fixInstructions)
 		case part == PartHome:
 			over("The index of "+folderShown(d.home.dir), fixIndex)
 		case part == PartProject && d.project != nil:
@@ -712,7 +741,7 @@ func (d *delivery) oversizeWarnings() []string {
 // receives, so a rule that other sessions need goes to a shared folder.
 func writeRules(home, project bool) string {
 	rules := []string{
-		"Write a fact only after one of these happened: the user gave you a rule, a correction, a preference, a condition that holds for now, or where something lives; a check caught a problem, or a miss got through; something failed or misled you, and no file warns of it. What you did, plan to do, noticed, concluded yourself or learned by reading the repository is not a fact.",
+		"Write a fact only after one of these happened: the user settled a standing rule or preference, asked you to remember something, or told you a condition that holds for now or where something lives; a check caught a problem, or a miss got through; something failed or misled you, and no file warns of it. What you did, plan to do, noticed, concluded yourself or learned by reading the repository is not a fact.",
 		"Then save it only when all of these hold: a future session would act differently, and the description says how; the user said it or you verified it in this session, and source quotes which; no file, doc or code already holds it; it stays true after this task.",
 		"A fact that a contributor to the repository would need too belongs in its docs: propose that change, and give the fact an until that names it.",
 		"Read the index before you add: update the fact on the subject, never a second one beside it. Delete a fact the moment it is shown wrong. When you rely on a fact and it holds, set confirmed to today.",
@@ -734,7 +763,7 @@ func writeRules(home, project bool) string {
 	default:
 		rules = append(rules, "The user folder holds only how the user decides, across projects.")
 	}
-	rules = append(rules, "A user's correction is a ruling in the scope it is about, or a user preference when it holds across projects.")
+	rules = append(rules, "Save a ruling or preference only when the user establishes it for future work or asks you to save it; a correction alone is not enough. Preserve its exact scope and conditions.")
 	if project {
 		rules = append(rules, "A check that caught a problem, or a miss that got through, is a project verification: how to prove that kind of work.")
 	}
@@ -764,4 +793,69 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + many
+}
+
+// homeOverBudget reports whether home holds more than homeEntriesBudget files
+// and folders, or more than homeBytesBudget bytes, outside its memory folder.
+// It reads no file's contents, follows no link, and stops at the first
+// bound it passes; an absent home is within both.
+func homeOverBudget(home string) (_ bool, err error) {
+	root, err := openFolder(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer closeInto(root, &err)
+	var entries int
+	var bytes int64
+	for dirs := []string{"."}; len(dirs) > 0; {
+		dir := dirs[len(dirs)-1]
+		dirs = dirs[:len(dirs)-1]
+		list, err := readDirUpTo(root, dir, homeEntriesBudget+2-entries)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range list {
+			if dir == "." && entry.Name() == homeFolder {
+				continue
+			}
+			if entries++; entries > homeEntriesBudget {
+				return true, nil
+			}
+			if entry.IsDir() {
+				dirs = append(dirs, path.Join(dir, entry.Name()))
+				continue
+			}
+			info, err := entry.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if bytes += info.Size(); bytes > homeBytesBudget {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// readDirUpTo reads at most n entries of the folder dir in root.
+func readDirUpTo(root *os.Root, dir string, n int) (_ []fs.DirEntry, err error) {
+	opened, err := root.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer closeInto(opened, &err)
+	list, err := opened.ReadDir(n)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return list, err
 }

@@ -66,7 +66,7 @@ func (t threadToolsApp) NewAssistant(ctx context.Context, caller threadtools.Cal
 	if err != nil {
 		return threadtools.NewAssistantAck{}, publicAssistantNameError(err)
 	}
-	prompt := agenthome.CreatedOpeningMessage(thread.Title, agent.Home, creatorThread.Title, caller.ThreadID, call.Role)
+	prompt := agenthome.CreatedOpeningMessage(thread.Title, agent.Home, creatorThread.Title, call.Role)
 	// The thread exists, so the request is written accepted and naming it.
 	hold, release := t.holdNewRequest(ctx, caller)
 	defer release()

@@ -650,13 +650,14 @@ Mechanism in
   episode, at once when its process cannot start and otherwise at a
   failed run five minutes after the episode's first, and its next clean
   run withdraws it; it never wakes the agent and adds no retry. The
-  assistant instructions say workers implement project changes while the
-  assistant may build tools in its home, that a worker's evidence is
-  checked before work is reported done, that investigations are delegated
-  because the assistant's thread accumulates what it reads (owner ruling
-  2026-12-09, [session block](specs/standing-agents.md#agent-home-contents)),
-  that a working procedure is saved and reused, and that the opening settles a first task before any
-  recurring work. An Instructions action on the assistant is declined
+  assistant instructions say an assistant works only on what the user
+  asked for or granted, that workers implement project changes, that a
+  worker's evidence is checked before work is reported done, that
+  investigations are delegated because the assistant's thread
+  accumulates what it reads (owner ruling 2026-12-09,
+  [session block](specs/standing-agents.md#agent-home-contents)), that
+  its home stays small, and that the opening settles the role, the
+  active priority and the boundaries. An Instructions action on the assistant is declined
   for now (owner ruling 2026-11-17,
   [wake supervisor](specs/standing-agents.md#wake-supervisor)).
 - A workflow run's Pause keeps its members' sessions and Pause and End

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -197,6 +198,38 @@ func TestASectionWhoseNoticesChangeIsSentWhole(t *testing.T) {
 	}
 	if body := changesBody(t, context); body != "### User memory ("+folderShown(s.plan.User)+")\n["+folderShown(s.plan.User)+" could not be read: open "+s.plan.User+": not a folder.]" {
 		t.Fatalf("changes:\n%s", body)
+	}
+}
+
+// A home the warnings cannot measure is a maintenance warning and one report
+// on the warnings run's stderr, which no other part's run repeats; once the
+// home reads again, the warning goes.
+func TestAHomeThatCannotBeMeasuredIsWarnedAndReportedOnce(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a folder without permissions is still listable here")
+	}
+	s := newScopes(t)
+	run := newSession(t, s.plan, "s1")
+	run.run(AtSessionStart)
+	locked := filepath.Join(s.plan.Home, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	context, stderr := run.runAt(AtPrompt, day)
+	if strings.Count(stderr, "measure the home "+s.plan.Home+": ") != 1 {
+		t.Fatalf("stderr %q", stderr)
+	}
+	warning := "- Could not measure the home " + s.plan.Home + ": "
+	if body := changesBody(t, context); !strings.Contains(body, warningsHeading+warningsFix+"\n"+warning) || !strings.Contains(body, ". Fix what keeps your home from being read.") {
+		t.Fatalf("changes:\n%s", body)
+	}
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if body := changesBody(t, run.run(AtPrompt)); body != warningsHeading+"\n"+noWarnings {
+		t.Fatalf("changes after the home reads again:\n%s", body)
 	}
 }
 
