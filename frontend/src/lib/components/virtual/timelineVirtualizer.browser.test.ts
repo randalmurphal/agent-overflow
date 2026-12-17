@@ -17,7 +17,7 @@ import type {
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
-import { SCROLL_END_IDLE_MS, WHEEL_CONTINUATION_MIN_MS } from '../../utils/virtual/scrollEndSynthesis';
+import { SCROLL_END_IDLE_MS, WHEEL_CONTINUATION_MIN_MS } from '../../utils/scroll/scrollEndSynthesis';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
@@ -611,6 +611,148 @@ describe('exact leading header', () => {
     expect(rowEl(scrollEl, 'row-1')).toBe(anchor);
     expect(anchor.getBoundingClientRect().top).toBeCloseTo(anchorTop, 0);
   });
+
+  // Move and resize in the same task, before Chromium can send scrollend.
+  // This exercises the same frame conversion as a slow wheel on WebKit.
+  async function readingThroughHeaderResize(header = 60, next = 220, top = 416) {
+    const shifts: number[] = [];
+    const ctx = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      renderAll: true,
+      headerSize: header,
+      footerSize: 40,
+      onCompensation: ({ delta, target }) => {
+        shifts.push(delta);
+        ctx.scrollEl.scrollTop = target;
+      },
+    });
+    const { scrollEl, harness } = ctx;
+    await waitForStableGeometry(scrollEl, 'reading frame');
+    const list = harness.handle()!;
+    scrollEl.scrollTop = top;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    shifts.length = 0;
+    harness.setHeaderSize(next);
+    await tick();
+    return { scrollEl, harness, list, shifts };
+  }
+
+  it('reports the same visible rows and extent as the DOM on both sides of scrollend', async () => {
+    const { scrollEl, list, shifts, harness } = await readingThroughHeaderResize();
+    function check(top: number, height: number) {
+      expect(list.getScrollOffset()).toBe(scrollEl.scrollTop);
+      expect(list.getScrollOffset()).toBe(top);
+      expect(list.getTotalSize()).toBe(scrollEl.scrollHeight);
+      expect(list.getScrollSize()).toBe(height);
+      const index = list.findItemIndex(top);
+      expect(index).toBe(3);
+      const y = rowEl(scrollEl, 'row-3')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+      expect(list.getItemOffset(index) - top).toBe(y);
+      expect(y).toBe(-56);
+    }
+    check(416, 2100);
+    // A second correction combines with the first one. The reader moves
+    // another 10 px while the margin is still in effect.
+    scrollEl.scrollTop = 406;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    harness.setHeaderSize(190);
+    await tick();
+    expect(list.getItemOffset(3) - list.getScrollOffset()).toBe(-46);
+    expect(shifts).toEqual([]);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([130]);
+    expect(list.getScrollOffset()).toBe(536);
+    expect(list.getItemOffset(3) - list.getScrollOffset()).toBe(-46);
+    expect(scrollEl.scrollHeight).toBe(2230);
+    expect(list.getTotalSize()).toBe(scrollEl.scrollHeight);
+  });
+
+  it('restores the full range before computing an index placement', async () => {
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize();
+    expect(shifts).toEqual([]);
+    list.scrollToIndex(1, { align: 'start' });
+    expect(shifts).toEqual([160]);
+    expect(scrollEl.scrollTop).toBe(320);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(rowEl(scrollEl, 'row-1')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
+  });
+
+  it('keeps unreported travel through the clamp when returning a shrink near the bottom', async () => {
+    const { scrollEl, list, shifts } = await readingThroughHeaderResize(220, 60, 1590);
+    expect(shifts).toEqual([]);
+    expect(scrollEl.scrollHeight).toBe(2260);
+    scrollEl.scrollTop += 20;
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([-160]);
+    expect(scrollEl.scrollHeight).toBe(2100);
+    expect(list.getScrollOffset()).toBe(1450);
+    expect(scrollEl.scrollTop).toBe(1450);
+  });
+
+  it('keeps the reader at the same line when the keyed list remounts on the same scroller', async () => {
+    const { scrollEl, harness, shifts, list } = await readingThroughHeaderResize();
+    expect(shifts).toEqual([]);
+    harness.setListKey('remount');
+    await tick();
+    expect(harness.handle()).not.toBe(list);
+    await waitForStableGeometry(scrollEl, 'remounted list');
+    expect(shifts).toEqual([160]);
+    expect(rowEl(scrollEl, 'row-3')!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top).toBe(-56);
+  });
+
+  it('does not apply a former list correction to the next thread placement', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize();
+    expect(shifts).toEqual([]);
+    harness.setListKey('next thread');
+    harness.setHeaderSize(80);
+    harness.setRows(makeRows(20).map((row) => ({ ...row, id: 'next-' + row.id })));
+    await tick();
+    harness.handle()!.scrollToIndex(2, { align: 'start' });
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    await waitForStableGeometry(scrollEl, 'next thread');
+    expect(scrollEl.scrollTop).toBe(280);
+    expect(rowEl(scrollEl, 'next-row-2')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
+  });
+
+  for (const action of ['placement', 'follow', 'shrink'] as const) {
+    it(`reconciles a pending layout shift with the controller on ${action}`, async () => {
+      const stick = createUseStickToBottomController();
+      onTestFinished(() => stick.detach());
+      const shrinking = action === 'shrink';
+      const { harness, scrollEl } = mountHarness({
+        initialRows: makeRows(20),
+        estimate: { at: () => ROW_PX },
+        renderAll: true,
+        headerSize: shrinking ? 220 : 60,
+        footerSize: 40,
+        controlledHost: stick.virtualizerHost,
+      });
+      stick.attach(scrollEl, 'virtualizer');
+      await waitForStableGeometry(scrollEl, 'initial controlled list');
+      const list = harness.handle()!;
+      const start = shrinking ? 1590 : 416;
+      stick.readAt(start + 10);
+      scrollEl.scrollTop = start;
+      scrollEl.dispatchEvent(new Event('scroll'));
+      harness.setHeaderSize(shrinking ? 60 : 220);
+      await tick();
+      expect(list.getScrollOffset()).toBe(start);
+      expect(list.getTotalSize()).toBe(shrinking ? 2260 : 2100);
+      if (action === 'placement') stick.readAt(200);
+      if (action === 'follow') stick.followReplacement();
+      if (shrinking) {
+        scrollEl.scrollTop += 20;
+        scrollEl.dispatchEvent(new Event('scrollend'));
+      }
+      expect(list.getTotalSize()).toBe(shrinking ? 2100 : 2260);
+      const expected = action === 'placement' ? 200 : shrinking ? 1450 : 576;
+      expect(list.getScrollOffset()).toBe(expected);
+      expect(scrollEl.scrollTop).toBe(expected);
+      scrollEl.dispatchEvent(new Event('scrollend'));
+      expect(scrollEl.scrollTop).toBe(expected);
+    });
+  }
 
   it('keeps transcript identity and reading geometry stable across prepend and header resize', async () => {
     let scrollEl: HTMLElement | undefined;

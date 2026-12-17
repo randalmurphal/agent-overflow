@@ -7,6 +7,7 @@ import { motionReduced } from '../reducedMotion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
+import { settleScrollLayout } from './layout';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
@@ -296,6 +297,7 @@ export function createUseStickToBottomController(
   const intent = createScrollIntent({
     getScrollEl: () => scrollEl,
     ownershipChanged: () => {
+      if (scrollEl && intent.owner === 'following') settleScrollLayout(scrollEl);
       ownershipRevision += 1;
       publishOwner?.();
     },
@@ -771,7 +773,7 @@ export function createUseStickToBottomController(
     liveScrollTopForMutation,
     captureShiftMark: ledger.captureShiftMark,
     readerInputRevision: () => scrollInputRevision,
-    trackReadingAnchor: () => !isSticky(),
+    followsBottom: isSticky,
   };
 
   return {

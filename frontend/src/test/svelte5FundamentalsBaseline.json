@@ -60,8 +60,6 @@
   "lib/components/virtual/TimelineVirtualizer.svelte|<top>|coarseReactivity|counter geometryVersion",
   "lib/components/virtual/TimelineVirtualizer.svelte|projection|coarseReactivity|void geometryVersion",
   "lib/components/virtual/TimelineVirtualizer.svelte|renderHeader|coarseReactivity|void geometryVersion",
-  "lib/components/virtual/TimelineVirtualizer.svelte|renderTotalSize|coarseReactivity|void geometryVersion",
-  "lib/components/virtual/TimelineVirtualizer.svelte|renderTotalSize|coarseReactivity|void reconciledData",
   "lib/components/workflows/WorkflowRunMap.svelte|<top>|coarseReactivity|void view",
   "lib/components/workflows/WorkflowRunMap.svelte|<top>|coarseReactivity|void view#2",
   "lib/components/workflows/WorkflowRunMapFold.svelte|<top>|coarseReactivity|void open",

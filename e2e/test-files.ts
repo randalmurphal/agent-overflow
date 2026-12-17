@@ -48,6 +48,7 @@ export const PROJECT_FILES = {
       /[\\/]interface-scale\.spec\.ts$/,
       /[\\/]scroll-dpr\.spec\.ts$/,
       /[\\/]timeline-reading-position\.spec\.ts$/,
+      /[\\/]timeline-wheel\.spec\.ts$/,
       SEND_CONFIRMATION,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],

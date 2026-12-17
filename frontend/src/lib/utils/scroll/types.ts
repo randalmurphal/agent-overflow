@@ -240,9 +240,8 @@ export interface UseStickToBottomController {
   /**
    * The complete virtualizer wiring for this controller:
    * `<TimelineVirtualizer scrollHost={stick.virtualizerHost}>`. Stable for
-   * the controller's lifetime. `trackReadingAnchor` answers `!isSticky`;
-   * a surface with a different reading-anchor policy spreads this host and
-   * replaces only that member.
+   * the controller's lifetime. A surface can override followsBottom if
+   * it also holds the bottom during a temporary pause.
    */
   readonly virtualizerHost: ControlledVirtualizerScrollHost;
 }

@@ -39,6 +39,14 @@ export function travelSinceLayout(el: ScrollMetrics, before: number, top: number
   return top - before;
 }
 
+// A measured displacement excludes the part of a shrink that the browser
+// already applied by clamping to the new end of the scroll range.
+export function remainingShift(el: ScrollMetrics, before: number, delta: number): number {
+  if (delta >= 0) return delta;
+  const top = el.scrollTop;
+  return delta + before + travelSinceLayout(el, before, top) - top;
+}
+
 // A surface without a controller has no pending writes to reconcile.
 // Its layout corrections still have to compose with native travel.
 export function shiftWithContent(el: HTMLElement, delta: number): void {

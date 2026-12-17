@@ -34,6 +34,7 @@
   } from '../../utils/activityRunClip';
   import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
   import { shiftWithContent } from '../../utils/scroll/ledger';
+  import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
@@ -305,11 +306,13 @@
   let measuredClip: HTMLElement | undefined;
   function mountClip(clip: HTMLElement): () => void {
     measuredClip = clip;
+    const detach = layout.attach(clip);
     const snapshot = pane.activityRuns.scrollSnapshot(runId);
     settledFollowing = !snapshot?.escaped && pane.activityRuns.windowAnchor(runId) === null;
     pendingRestoreTop = !settledFollowing && snapshot ? snapshot.scrollTop : null;
     notePlacement(null);
     return () => {
+      detach();
       measuredClip = undefined;
       scrollbarGeometry.update(null);
     };
@@ -351,7 +354,7 @@
     // position, ignoring the zero reported after its rows leave the DOM.
     if (metrics.scrollHeight <= metrics.clientHeight) return;
     pane.activityRuns.saveScrollSnapshot(runId, {
-      scrollTop: metrics.scrollTop,
+      scrollTop: metrics.scrollTop - layout.origin,
       escaped: stick ? stick.owner !== 'following' : !settledFollowing,
     });
   }
@@ -363,7 +366,19 @@
     saveInnerScroll(metrics);
   }
 
+  const layout = createMeasuredScrollLayout((clip, delta) => {
+    applyRowShift(clip, readScrollMetrics(clip), delta);
+  });
+
   function shiftRows(clip: HTMLElement, metrics: ScrollMetrics, delta: number): void {
+    // Prepending while a wheel is still turning must leave the gesture
+    // armed. Save the offset in the run's restored coordinate system.
+    const shift = layout.shift(clipContent(clip), metrics.scrollTop, delta);
+    if (shift === null) saveInnerScroll(metrics);
+    else applyRowShift(clip, metrics, shift);
+  }
+
+  function applyRowShift(clip: HTMLElement, metrics: ScrollMetrics, delta: number): void {
     // Both prepend and head advance measure the remaining shift after layout.
     if (!delta) {
       savePlacement(metrics);
@@ -476,13 +491,16 @@
       scrollHeight: clip.scrollHeight,
       clientHeight: clip.clientHeight,
     };
+    const traveled = dragOwner === null && scrollTop !== placedTop;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
     if (!stick && dragOwner === null) {
       settledFollowing = activityRunAtBottom(metrics);
       if (settledFollowing) placedTop = scrollTop;
     }
     saveInnerScroll(metrics);
-    if (activityRunShouldMountEarlier(metrics, hiddenEarlier)) void mountEarlier();
+    const logical = atScrollTop(metrics, scrollTop - layout.origin);
+    if (activityRunShouldMountEarlier(logical, hiddenEarlier)) void mountEarlier();
+    layout.noteScroll(scrollTop, traveled);
   }
 
   // Keep one writer for the whole gesture. Closing prose can displace a
@@ -603,6 +621,7 @@
     if (row < run.mountedFrom || row >= run.mountedFrom + run.mountedRows) return;
     const el = activityRunChildElement(clip, row);
     if (!el) return;
+    layout.settle();
     if (request.relocated || !activityRunRowFullyVisible(clip, el)) {
       readAt(clip, activityRunCenteredScrollTop(clip, el));
     } else {

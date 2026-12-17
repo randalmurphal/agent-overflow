@@ -1,4 +1,5 @@
 <script lang="ts" generics="T">
+  import { createScrollLayout } from '../../utils/scroll/layout';
   import { travelSinceLayout } from '../../utils/scroll/ledger';
   import { createMeasurementBarrier } from '../../utils/virtual/measurementBarrier';
   import { createLifetime } from '../../utils/lifetime';
@@ -17,7 +18,6 @@
     createIndexScrollConvergence,
   } from '../../utils/virtual/indexScrollConvergence';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import { createScrollEndSynthesis } from '../../utils/virtual/scrollEndSynthesis';
   import { UNMEASURED } from '../../utils/virtual/sizes';
   import {
     measureReadingAnchorShift,
@@ -191,8 +191,22 @@
     return ledger?.liveScrollTopForMutation() ?? ledger?.knownScrollTop() ?? Math.max(0, scroller.scrollTop);
   }
 
+  // The engine measures from row zero. A leading header and any active
+  // layout shift move that origin in the scroller's coordinates.
+  function rowStart(): number {
+    return renderHeaderSize + layout.origin;
+  }
+
+  function boxHeight(): number {
+    return engine.getTotalSize() + renderHeaderSize + renderFooterSize;
+  }
+
+  function contentHeight(): number {
+    return boxHeight() + layout.origin;
+  }
+
   function engineOffsetFor(offset: number): number {
-    return Math.max(0, offset - renderHeaderSize);
+    return Math.max(0, offset - rowStart());
   }
 
   const engineEstimate = untrack(
@@ -244,15 +258,19 @@
   let deliveredFooterSize = untrack(() => renderFooterSize);
   let appliedIntrinsicViewportLimitCss: string | undefined;
 
+  function capture(change: EngineCompensation): PendingCompensation {
+    return scrollHost.kind === 'controlled'
+      ? { change, host: scrollHost, mark: scrollHost.captureShiftMark(actualScrollOffset) }
+      : { change, host: scrollHost, mark: null };
+  }
+
   function queueCompensation(next: EngineCompensation): void {
     // Multiple changes in one flush share the first pre-layout position
     // and clamp mark, including a delayed native clamp between the changes.
     if (pendingCompensation) {
       pendingCompensation.change = mergeCompensations(pendingCompensation.change, next, actualScrollOffset);
     } else {
-      pendingCompensation = scrollHost.kind === 'controlled'
-        ? { change: next, host: scrollHost, mark: scrollHost.captureShiftMark(actualScrollOffset) }
-        : { change: next, host: scrollHost, mark: null };
+      pendingCompensation = capture(next);
     }
   }
 
@@ -297,13 +315,25 @@
       : liveTop;
   }
 
-  function deliverCompensation({ change, host, mark }: PendingCompensation): void {
+  function deliverCompensation(pending: PendingCompensation): void {
+    const { host, change } = pending;
+    const reading = host.onCompensation && (host.kind === 'standalone' || !host.followsBottom());
+    const delta = layout.shift(reading ? container : undefined, actualScrollOffset, change.delta);
+    if (delta === null) {
+      engine.noteScrollOffset(engineOffsetFor(actualScrollOffset));
+      return;
+    }
+    if (delta !== change.delta) pending.change = { kind: 'head-splice', delta, target: actualScrollOffset + delta };
+    applyCompensation(pending);
+  }
+
+  function applyCompensation({ change, host, mark }: PendingCompensation): void {
     const liveTop = viewportTop();
     const base = compensationBase(change, liveTop);
     // Engine offsets exclude headers. Only the current viewport knows
     // the absolute target, including travel between queue and delivery.
     const target = Math.max(0, base + change.delta);
-    const effective = change.target === target ? change : { ...change, target };
+    const effective = { ...change, target };
     let top: number | undefined;
     if (mark !== null) {
       const result = host.onCompensation(effective, mark);
@@ -342,7 +372,7 @@
     geometryVersion++;
     reconcile();
     syncLiveScrollBeforeMutation(false);
-    if (pendingCompensation || actualScrollOffset >= prior) {
+    if (pendingCompensation || actualScrollOffset >= prior + layout.origin) {
       const delta = next - prior;
       queueCompensation({
         kind: 'head-splice',
@@ -380,6 +410,7 @@
     const compensation = pendingCompensation;
     pendingCompensation = null;
     untrack(() => {
+      if (container && (geometryChanged || dataChanged)) container.style.height = `${boxHeight()}px`;
       if (compensation) deliverCompensation(compensation);
       indexScroll.converge();
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
@@ -443,7 +474,7 @@
   function buildContentGeometrySample(): ContentGeometrySample | undefined {
     if (scrollerContentWidth === undefined || scrollerContentHeight === undefined) return undefined;
     return {
-      height: engine.getTotalSize() + renderHeaderSize + renderFooterSize,
+      height: contentHeight(),
       width: scrollerContentWidth,
       windowMeasured: windowFullyMeasured(),
       maxFirstMeasureCorrectionPx,
@@ -562,7 +593,7 @@
       reused.set(key, row);
     }
     rowReuse = reused;
-    return { rows, plane: plane.geometry };
+    return { rows, plane: plane.geometry, totalSize: engine.getTotalSize() };
   });
 
   const rows = $derived(projection.rows);
@@ -696,12 +727,7 @@
     );
   }
 
-  const renderTotalSize = $derived.by(() => {
-    void geometryVersion;
-    void reconciledData;
-    return engine.getTotalSize();
-  });
-
+  const renderTotalSize = $derived(projection.totalSize);
   const renderHeader = $derived.by(() => {
     void geometryVersion;
     const current = reconciledData;
@@ -747,6 +773,7 @@
   let readingAnchor: ReadingAnchor | null = null;
 
   function readingAnchorWanted(offset?: number): boolean {
+    if (scrollHost.kind === 'controlled') return !scrollHost.followsBottom();
     return scrollHost.trackReadingAnchor?.(offset) ?? true;
   }
 
@@ -938,7 +965,7 @@
   function applyIntrinsicViewportSize(): void {
     const limit = intrinsicViewportLimitPx;
     if (limit === undefined) return;
-    const viewport = Math.min(engine.getTotalSize() + renderHeaderSize + renderFooterSize, limit);
+    const viewport = Math.min(boxHeight(), limit);
     if (viewport !== scrollerContentHeight) {
       scrollerContentHeight = viewport;
       contentGeometryTrigger++;
@@ -1017,7 +1044,19 @@
   // ------------------------------------------------------------------
   // Scroll input + scrollend synthesis
   // ------------------------------------------------------------------
-  const scrollEnd = createScrollEndSynthesis(() => onscrollend?.());
+  let container: HTMLElement | undefined;
+  function holdContainer(el: HTMLElement): () => void {
+    container = el;
+    return () => { container = undefined; };
+  }
+
+  const layout = createScrollLayout((delta, _el, before) => {
+    // The new range may clamp as soon as the margin leaves. Capture
+    // travel that reached the DOM before its scroll event first.
+    actualScrollOffset = before;
+    applyCompensation(capture({ kind: 'head-splice', delta, target: actualScrollOffset + delta }));
+    geometryVersion++;
+  }, () => onscrollend?.());
 
   // Only descendants invalidate here. For the scroller itself the
   // bubble listener runs after the controller has classified the event.
@@ -1037,17 +1076,17 @@
   function handleScroll(event: Event): void {
     const scroller = observedScroller;
     if (!scroller || event.target !== scroller) return;
-    scrollEnd.noteScroll();
     const offset = ledger?.knownScrollTop() ?? observedScrollTopFromEvent(event) ?? Math.max(0, scroller.scrollTop);
+    const traveled = Math.abs(offset - actualScrollOffset) > 0.01;
     if (offset !== readingAnchor?.scrollTop) refreshReadingAnchor(offset, false);
-    if (engine.getAnchorBoundary() !== null && Math.abs(offset - actualScrollOffset) > 0.01) {
+    if (traveled && engine.getAnchorBoundary() !== null) {
       engine.clearAnchorBoundary();
     }
     liveMirrorAheadOfKnownTop = null;
     actualScrollOffset = offset;
     applyUpdate(engine.applyScroll(engineOffsetFor(offset)));
     onscroll?.(offset);
-    scrollEnd.arm();
+    layout.noteScroll(offset, traveled);
   }
 
   $effect(() => {
@@ -1079,22 +1118,17 @@
       }
       observedScroller = undefined;
       observedWidthRef = undefined;
-      scrollEnd.cancel();
     });
     const passive = { passive: true } as const;
     life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
     life.listen(scroller, 'scroll', handleScroll, passive);
-    life.listen(scroller, 'wheel', scrollEnd.noteWheel, passive);
-    life.listen(scroller, 'touchstart', scrollEnd.noteTouchStart, passive);
-    life.listen(scroller, 'touchend', scrollEnd.noteTouchEnd, passive);
-    life.listen(scroller, 'touchcancel', scrollEnd.noteTouchEnd, passive);
+    life.add(layout.attach(scroller));
     return life.dispose;
   });
 
   onDestroy(() => {
     measurementBarrier.cancel();
     indexScroll.clear();
-    scrollEnd.cancel();
     if (deferredRowObservationFrame !== undefined) {
       cancelAnimationFrame(deferredRowObservationFrame);
       deferredRowObservationFrame = undefined;
@@ -1118,7 +1152,7 @@
   const indexScroll = createIndexScrollConvergence({
     engine,
     keys: () => prevKeys,
-    headerSize: () => renderHeaderSize,
+    headerSize: rowStart,
     scroller: () => observedScroller,
     viewportTop,
     readerInputRevision: () => scrollHost.readerInputRevision?.(),
@@ -1137,6 +1171,7 @@
     opts: { align?: ScrollToIndexAlign; offset?: number } = {},
   ): void {
     indexScroll.clear();
+    layout.settle();
     reconcile();
     // Same clamp as the engine's target math: a navigation past either
     // end lands on the end row. No rows means nothing to navigate to.
@@ -1217,14 +1252,11 @@
   }
   export function getScrollSize(): number {
     reconcile();
-    return Math.max(
-      engine.getTotalSize() + renderHeaderSize + renderFooterSize,
-      engine.getViewportSize(),
-    );
+    return Math.max(contentHeight(), engine.getViewportSize());
   }
   export function getTotalSize(): number {
     reconcile();
-    return engine.getTotalSize() + renderHeaderSize + renderFooterSize;
+    return contentHeight();
   }
   export function findItemIndex(offset: number): number {
     reconcile();
@@ -1232,7 +1264,7 @@
   }
   export function getItemOffset(index: number): number {
     reconcile();
-    return engine.getItemOffset(index) + renderHeaderSize;
+    return engine.getItemOffset(index) + rowStart();
   }
   export function sizeAt(index: number): number {
     reconcile();
@@ -1267,7 +1299,7 @@
      upstream behavior is deliberately dropped (plan §2 DOM contracts). -->
 <div
   class="ao-virtual-container"
-  style={`height:${renderTotalSize + renderHeaderSize + renderFooterSize}px`}
+  {@attach holdContainer}
 >
   {#if intrinsicViewportLimitCss !== undefined}
     <!-- Fixed and zero-width so the probe resolves viewport/rem units but can

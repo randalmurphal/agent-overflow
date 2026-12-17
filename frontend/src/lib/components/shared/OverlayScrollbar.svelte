@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { settleScrollLayout } from '../../utils/scroll/layout';
   // A scrollbar that consumes zero layout width, in every state.
   //
   // Absolutely positioned, so it cannot shift content when the surface
@@ -383,6 +384,7 @@
     const scrollTarget = target;
     const captureOwner = trackEl;
     if (!scrollTarget || !captureOwner || event.button !== 0 || drag) return;
+    settleScrollLayout(scrollTarget);
     sample(scrollTarget);
     if (!thumb.visible) return;
     const offsetY = offsetWithinTrack(event.clientY);
@@ -456,6 +458,7 @@
     if (!scrollTarget || event.deltaY === 0) return;
     // Browser zoom, not a scroll.
     if (event.ctrlKey) return;
+    settleScrollLayout(scrollTarget);
     // Metrics can be stale while the bar is hidden (hidden bars skip
     // every sample); both the visibility test and the wheel target read
     // from them.

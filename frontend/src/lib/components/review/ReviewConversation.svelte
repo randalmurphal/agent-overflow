@@ -8,6 +8,7 @@
   import ReviewPRCommentField from './ReviewPRCommentField.svelte';
   import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
   import { shiftWithContent, travelSinceLayout } from '../../utils/scroll/ledger';
+  import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { relativeTime } from '../../utils/format';
   import { REVIEW_JUMP_PULSE_MS } from '../../utils/reviewJumpPulse';
   import { visibleBody } from '../../utils/reviewComments';
@@ -87,6 +88,11 @@
   // mount restoration. A reader can move again before the scroll event.
   let placedTop: number | null = null;
 
+  const layout = createMeasuredScrollLayout((scroller, delta) => {
+    shiftWithContent(scroller, delta);
+    placedTop = scroller.scrollTop;
+  });
+
   function recordPlace(scroller: HTMLElement): void {
     placedTop = scroller.scrollTop;
     review.setConversationAnchor(topEntry(scroller));
@@ -108,7 +114,7 @@
   // things stand. Runs after every feed change and every size change.
   function holdPlace(): void {
     const scroller = scrollerOf();
-    if (!scroller || placedTop === null) return;
+    if (!scroller || !rootEl || placedTop === null) return;
     const anchor = review.conversationAnchor;
     const el = anchor ? entryOf(anchor.id) : null;
     if (!anchor || !el || !placeHeld(scroller)) {
@@ -118,7 +124,10 @@
     const travel = travelSinceLayout(scroller, placedTop, scroller.scrollTop);
     const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     const growth = offset - anchor.offset + travel;
-    if (Math.abs(growth) >= 0.5) shiftWithContent(scroller, growth);
+    if (Math.abs(growth) >= 0.5) {
+      const shift = layout.shift(rootEl, scroller.scrollTop, growth);
+      if (shift !== null) shiftWithContent(scroller, shift);
+    }
     if (travel !== 0) recordPlace(scroller);
     else {
       placedTop = scroller.scrollTop;
@@ -129,6 +138,7 @@
   // Scrolls the section alone (never the diff around it) so `el` is in
   // view, the least distance.
   function scrollEntryIntoView(scroller: HTMLElement, el: HTMLElement): void {
+    layout.settle();
     const view = scroller.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
     if (rect.top < view.top) scroller.scrollTop += rect.top - view.top;
@@ -175,10 +185,13 @@
       placedTop = scroller.scrollTop;
       holdPlace();
     }), scroller);
+    life.add(layout.attach(scroller));
     life.listen(scroller, 'scroll', () => {
       if (placedTop === null) return;
-      if (scroller.scrollTop === placedTop) noteArrivalSeen(scroller);
-      else recordPlace(scroller);
+      const traveled = scroller.scrollTop !== placedTop;
+      if (traveled) recordPlace(scroller);
+      else noteArrivalSeen(scroller);
+      layout.noteScroll(scroller.scrollTop, traveled);
     }, { passive: true });
     life.add(() => { placedTop = null; });
     return life.dispose;
@@ -286,6 +299,7 @@
     const scroller = rootEl.parentElement;
     afterLayout(() => {
       if (!el.isConnected) return;
+      layout.settle();
       el.scrollIntoView({ block: 'nearest' });
       if (scroller) review.setOverviewSectionScrollTop('conversation', scroller.scrollTop);
       // The jump is the reader's new place: held from here, before a

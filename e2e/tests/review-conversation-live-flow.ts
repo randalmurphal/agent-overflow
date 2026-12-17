@@ -142,6 +142,15 @@ function card(review: Locator, text: string): Locator {
   return review.getByTestId('review-conversation').locator('[data-feed-id]').filter({ hasText: text });
 }
 
+export async function openScrollableConversation(harness: HarnessApp, page: Page): Promise<Locator> {
+  await seedPullRequest(harness, 'github');
+  await harness.open(page);
+  const review = await openPinnedReview(page, NUMBER.github);
+  await openConversation(review, target => target.click());
+  await scrollFeedToEnd(review);
+  return feedScroller(review);
+}
+
 export function conversationLiveFlow({ compact }: ConversationSurface): void {
   const press = (target: Locator) => (compact ? target.tap() : target.click());
   const layout = compact ? 'compact' : 'desktop';

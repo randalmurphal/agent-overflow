@@ -14,7 +14,7 @@ const HOST_MEMBERS = [
   'liveScrollTopForMutation',
   'captureShiftMark',
   'readerInputRevision',
-  'trackReadingAnchor',
+  'followsBottom',
 ] as const satisfies readonly HostMember[];
 type ListedMember = (typeof HOST_MEMBERS)[number];
 const membersListed: [HostMember] extends [ListedMember] ? true : false = true;
@@ -31,7 +31,7 @@ describe('VirtualizerScrollHost', () => {
   it('requires every member of a controlled host', () => {
     expect(membersListed).toBe(true);
     expect(noOptionalMember).toBe(true);
-    // @ts-expect-error a controlled host cannot omit trackReadingAnchor
+    // @ts-expect-error a controlled host cannot omit followsBottom
     const halfWired: ControlledVirtualizerScrollHost = {
       kind: 'controlled',
       connect: () => () => {},

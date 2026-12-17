@@ -119,10 +119,8 @@ export interface ControlledVirtualizerScrollHost {
   /** Monotonic reader-input revision; a change cancels an in-flight
    * `scrollToIndex` convergence. */
   readonly readerInputRevision: () => number;
-  /** Whether the viewport top is a reading position to hold stationary.
-   * False while the owner holds bottom-follow intent, where its pin write
-   * already absorbs growth. */
-  readonly trackReadingAnchor: (offset?: number) => boolean;
+  /** The owner pins the bottom and handles growth there. */
+  readonly followsBottom: () => boolean;
 }
 
 // Standalone documents use DOM offsets. Only the controller has a ledger,

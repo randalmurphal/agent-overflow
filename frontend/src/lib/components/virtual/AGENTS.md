@@ -6,7 +6,7 @@ to the DOM. Chat and review surfaces share it.
 `TimelineVirtualizer.svelte` owns scroller and row observation, spacer layout,
 absolute row positioning, scroll-event input, and the
 `TimelineVirtualizerHandle`. It delegates synthetic `scrollend` timing to
-`utils/virtual/scrollEndSynthesis.ts` and multi-pass `scrollToIndex` to
+`utils/scroll/scrollEndSynthesis.ts` and multi-pass `scrollToIndex` to
 `utils/virtual/indexScrollConvergence.ts`. `VirtualRow.svelte` mounts and measures one row.
 `LongListVirtualizer.svelte` wraps it for lists that can pass a browser's
 element height limit: it hands the virtualizer a contiguous range of rows
@@ -25,7 +25,7 @@ list; only held rows have scroll offsets.
 - Controller-backed surfaces use `stick.attach(scroller, 'virtualizer')` and
   pass `stick.virtualizerHost`. The adapter connects write readbacks and
   geometry for the lifetime of each list. A surface can override
-  `trackReadingAnchor` for its reading anchor policy. Static lists choose the offset,
+  `followsBottom` for its bottom-follow policy. Static lists choose the offset,
   reading row or reading row with a pinned start in
   `standaloneScrollHost` (`utils/scroll/list.ts`). `getScrollOffset()` answers from
   `knownScrollTop()` when wired so silent ledger resyncs never lag consumer

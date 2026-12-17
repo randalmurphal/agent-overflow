@@ -1,0 +1,109 @@
+// A native wheel or Page Up can still be moving when layout shifts. Measure
+// a line on screen, since a correct change in scrollTop includes both.
+import type { Locator } from '@playwright/test';
+import { waitForBottomArrival, waitForScrollSettle, waitForWebFonts } from '../src/scroll.js';
+import { expect, test } from './fixtures.js';
+import { openScrollableConversation } from './review-conversation-live-flow.js';
+
+// Use desktop geometry and native mouse and keyboard input on both engines.
+test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+async function travelDuringResize(list: Locator, selector: string, input: () => Promise<void>): Promise<void> {
+  // Compare to the engine's own distance. Page Up in particular depends on
+  // the platform. Change a block above the reader on the first scroll event.
+  let control = 0;
+  for (const delta of [0, 160, -160]) {
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 300; });
+    await waitForScrollSettle(list);
+    const marker = await list.evaluateHandle((el, { selector, delta }) => {
+      const blocks = [...el.querySelectorAll<HTMLElement>(selector)];
+      const top = el.getBoundingClientRect().top;
+      const line = blocks.find((node) => node.getBoundingClientRect().bottom > top);
+      const first = blocks[0];
+      if (!line || line === first || first.getBoundingClientRect().bottom >= top) {
+        throw new Error('Expected a mounted block above the reading point');
+      }
+      el.addEventListener('scroll', () => {
+        if (delta) first.style.paddingTop = delta > 0 ? '160px' : '';
+      }, { once: true });
+      return { line, y: line.getBoundingClientRect().top, top: el.scrollTop, height: el.scrollHeight };
+    }, { selector, delta });
+    try {
+      await input();
+      await expect.poll(() => list.evaluate((el, m) => el.scrollTop !== m.top, marker)).toBe(true);
+      await waitForScrollSettle(list);
+      const moved = await list.evaluate((el, m) => {
+        if (!m.line.isConnected) throw new Error('Reading point was unmounted');
+        return { travel: m.line.getBoundingClientRect().top - m.y, growth: el.scrollHeight - m.height };
+      }, marker);
+      expect(moved.growth).toBe(delta);
+      if (!delta) {
+        expect(moved.travel).toBeGreaterThan(200);
+        control = moved.travel;
+      } else {
+        expect(Math.abs(moved.travel - control), `change of ${delta}px`).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      await marker.dispose();
+    }
+  }
+}
+
+for (const key of ['wheel', 'PageUp']) {
+  test(`${key} keeps its full travel when a message above the reading line changes height`, async ({ page, harness }) => {
+    const summary = Array.from({ length: 90 }, (_, i) => `Reading ${i}.`).join('\n\n');
+    await harness.rpc('HarnessSeed', {
+      projects: [{ name: 'Travel', repo: {}, threads: [{
+        title: 'Long reply', turns: [{ userText: 'Explain.', items: [{ kind: 'assistant_text', summary }] }],
+      }] }],
+    });
+    await harness.open(page);
+    await page.getByTestId('thread-row').click();
+    const list = page.getByTestId('message-timeline-scroll');
+    await expect(list.getByText('Reading 78.', { exact: true })).toBeAttached();
+    await waitForWebFonts(page);
+    await waitForBottomArrival(list);
+    if (key === 'wheel') await page.getByTestId('message-timeline-viewport').hover();
+    else await list.focus();
+    await travelDuringResize(list, 'p', () => key === 'wheel' ? page.mouse.wheel(0, -330) : page.keyboard.press(key));
+  });
+}
+
+test('scrolling into earlier activity keeps the rest of the wheel gesture inside the run', async ({ page, harness }) => {
+  const tools = Array.from({ length: 140 }, (_, i) => ({ kind: 'tool_call', toolName: 'Bash', summary: `run call ${i}` }));
+  await harness.rpc('HarnessSeed', {
+    projects: [{ name: 'Travel', repo: {}, threads: [{
+      title: 'Long activity', turns: [{ userText: 'Explain.', items: [...tools, { kind: 'assistant_text', summary: 'Done' }] }],
+    }] }],
+  });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const run = page.getByTestId('activity-run');
+  await expect(run).toHaveCount(1);
+  if (await run.getAttribute('data-collapsed') === 'true') await run.getByTestId('activity-run-header').click();
+  const clip = run.getByTestId('activity-run-clip');
+  const rows = run.getByTestId('command-output-row');
+  const outer = page.getByTestId('message-timeline-scroll');
+  await expect(rows).toHaveCount(30);
+  await waitForWebFonts(page);
+  await waitForScrollSettle(outer);
+  await clip.hover();
+  await clip.evaluate((el) => { el.scrollTop = 130; });
+  await waitForScrollSettle(clip);
+  const outerTop = await outer.evaluate((el) => el.scrollTop);
+  const row = rows.filter({ hasText: 'run call 115' });
+  const y = await row.evaluate((el) => el.getBoundingClientRect().top);
+  await page.mouse.wheel(0, -120);
+  await expect(rows).toHaveCount(55);
+  await waitForScrollSettle(clip);
+  const travel = await row.evaluate((el) => el.getBoundingClientRect().top) - y;
+  expect(Math.abs(travel - 120)).toBeLessThanOrEqual(1);
+  expect(await outer.evaluate((el) => el.scrollTop)).toBe(outerTop);
+});
+
+test('a review conversation keeps the wheel gesture through growth and shrink above the reader', async ({ page, harness }) => {
+  const feed = await openScrollableConversation(harness, page);
+  await waitForWebFonts(page);
+  await feed.hover();
+  await travelDuringResize(feed, '[data-feed-id]', () => page.mouse.wheel(0, -240));
+});

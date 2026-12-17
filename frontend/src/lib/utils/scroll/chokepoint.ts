@@ -11,6 +11,7 @@ import type { SampledPosition } from './position';
 import { ARRIVAL_DISTANCE_PX } from './resolver';
 import type { ArrivalReadback, SpringChaseDeps } from './springTypes';
 import { trace } from './trace';
+import { settleScrollLayout } from './layout';
 import type {
   ArrivalCaller, BottomClaimCaller, FollowBlock, FollowWriteCaller, FrameCaller, PinCaller, ScrollShiftMark,
   ScrollOwner, ScrollWriteCaller, ScrollWriteKind, ScrollWriteOutcome, ShiftWriteCaller,
@@ -216,6 +217,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   function writeVirtualTarget(top: number): void {
     const el = deps.getScrollEl();
     if (!el) return;
+    settleScrollLayout(el);
     const before = traceBefore(el, 'virtualizer.scrollTarget');
     publish('place', ledger.writeVirtualTarget(el, top), top, before);
   }
