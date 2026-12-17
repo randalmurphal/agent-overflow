@@ -1228,6 +1228,33 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 	}
 }
 
+// An opener ahead of the queue that finds the assistant's session gone while
+// the app stops runs no handoff: the send fails as any start failure does,
+// the draft keeps the text, and the queue waits for the retry.
+func TestAnOpenerAheadOfTheQueueThatFindsTheSessionGoneWithNoHandOffKeepsTheQueue(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t)
+	f.send(t, "first")
+	testAssistant(t, f.app, f.caller.ID)
+	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
+	if _, err := f.app.store.UpdateSessionRef(f.caller.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	f.queueWaiting(t)
+	f.app.stopAgentNoticeWork()
+	if err := f.app.SaveDraft(context.Background(), f.caller.ID, "the opener", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.sendDraft(DraftSnapshot{Content: "the opener", AttachmentIDs: []string{}, TerminalChips: []TerminalChip{}}, false)
+	if err == nil || isSessionGone(err) {
+		t.Fatalf("the opener's send = %v; want a start failure that carries nothing", err)
+	}
+	if draft := draftContent(t, f.app, f.caller.ID); draft != "the opener" {
+		t.Fatalf("the composer = %q; want the opener alone", draft)
+	}
+	f.requireWaiting(t)
+}
+
 // An app that dies while a staged send's session start is blocked, with
 // messages waiting, leaves them to the boot's restore as any death does:
 // the person's queued message goes back to the composer ahead of the
