@@ -25,12 +25,12 @@ scroll controller (`utils/scroll/`).
     and the imperative handle (`TimelineVirtualizerHandle` in
     `utils/virtual/types.ts`). For chat, subagent clips and CI logs the
     controller attaches to the scroller with `'virtualizer'` as its content.
-    After Svelte commits the keyed branch and disconnects the previous list,
-    the new list registers its write listener and geometry source together
-    through `stick.virtualizerHost`. Once both the list and scroller mount,
-    the controller receives the current sample and subsequent updates.
-    Replacing a list changes the subscription while preserving the scroller's
-    input listeners. No extra ResizeObserver reads the mounted row plane.
+    The scroller and keyed list can mount in either order.
+    `createListBinding` connects a single geometry recipient while both are
+    present. The list receives write receipts before the first sample can
+    place it. Replacement returns held space through the old writer, removes
+    the old subscription and replays the new list's geometry. The controller
+    keeps its input listeners. No extra ResizeObserver reads the row plane.
     Each sample includes full spacer height, width and the viewport's
     content-box height. The list waits for the viewport measurement before
     publishing. With stable width and viewport, growth uses
@@ -1265,8 +1265,10 @@ fights the virtualizer's corrections and the controller's sync-pin.
 `ListViewport.svelte` uses `.list-scroll-surface` for measured lists
 whose rows rewrap when a native scrollbar appears. Both use a sibling
 `OverlayScrollbar` that takes no layout width. The list publishes
-geometry after measurement. Only trailing content outside the list
-needs a separate content observer. Hidden bars sample on reveal.
+geometry after measurement. Standalone surfaces pass the same host to
+`ListViewport` and the list. Use `onGeometry` for paging and sticky headings.
+The footer observer also watches the viewport while the list is absent.
+Hidden bars sample on reveal.
 A pointer press uses the displayed thumb for hit testing and the
 restored range for the resulting drag or page. The pane divider and the
 adjacent track share `--pane-divider-inset` so their pointer targets

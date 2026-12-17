@@ -252,10 +252,9 @@ It is an internal rendering transform.
 
 The three existing owners should cease computing `noteTravel` increments
 themselves. Preserve their distinct attribution rules. Move ordering into
-the attachment before trying to retire `eventObservation.ts`, the layout
-registry or `staleTop`. Remove the event bridge once all consumers use
-one captured observation. Remove the registry once every takeover has
-the attachment. A stale read can still exist with only one writer.
+the attachment before trying to retire `eventObservation.ts` or `staleTop`.
+Remove the event bridge once all consumers use one captured observation.
+A stale read can still exist with only one writer.
 
 To decide whether the stale-value test can go, compare it to recorded
 observation order in a disposable build. Include a new observation equal
@@ -324,10 +323,7 @@ one writer throughout. Do not run two controllers against a live element.
 
 ### 4. Own all effects on each managed element
 
-First use the current ledger and layout implementation behind the
-attachment. Consolidate standalone placement, overlay measurement and
-scrollbar placement there. Keep the diff's distinction between a hold
-and a placement. Board and backlog keep a fixed offset, so edge scrolling
+Board and backlog keep a fixed offset, so edge scrolling
 currently needs no layout correction. Treat drag as deliberate navigation
 when these surfaces share the attachment. Check selection, IME, sticky
 headings and implicit focus scrolls. A browser can move an ancestor
@@ -345,8 +341,8 @@ and measured bodies. Keep the current cheaper path for surfaces without
 follow. Verify controller swap, stale cleanup, nested activation, clip
 handoff and conversation close, delete, hide and reopen. Prevent a stale
 binding from writing even when cleanup and replacement run in reverse
-order. Retire obsolete host callbacks and global lookups when their final
-consumer moves. Re-run real gestures before simplifying the ledger.
+order. Retire obsolete host callbacks when their final consumer moves.
+Re-run real gestures before simplifying the ledger.
 A script replay can check arithmetic but cannot establish native timing.
 
 ### 5. Replace inferred completion one producer at a time

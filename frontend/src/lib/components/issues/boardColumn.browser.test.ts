@@ -103,6 +103,29 @@ async function settle(scrollEl: HTMLElement): Promise<void> {
 }
 
 describe('BoardColumn', () => {
+  it('tracks overflow as a filter removes and restores the list inside the same column', async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => card(i));
+    const { props, scrollEl } = mountColumn([], false);
+    const bar = scrollEl.parentElement!.querySelector<HTMLElement>('[role="scrollbar"]')!;
+    const overflows = (expected: boolean) => waitFor(() =>
+      (scrollEl.scrollHeight > scrollEl.clientHeight) === expected && bar.dataset.visible === String(expected),
+      expected ? 'column overflows' : 'column fits',
+    );
+    await overflows(false);
+    props.column = column(rows, false);
+    props.rows = rows;
+    await overflows(true);
+    props.rows = [];
+    await overflows(false);
+    // The status keeps the same height while the viewport changes.
+    scrollEl.style.height = '18px';
+    await overflows(true);
+    scrollEl.style.height = '';
+    await overflows(false);
+    props.rows = rows;
+    await overflows(true);
+  });
+
   it('says the tracker\'s limit beside the column\'s name, marked once the column is over it', async () => {
     const rows = Array.from({ length: 3 }, (_, i) => card(i));
     const { props } = mountColumn(rows, false);

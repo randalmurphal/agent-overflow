@@ -705,7 +705,7 @@ export function createUseStickToBottomController(
     intent.attach(nextScrollEl);
     stickStateDevHook.install();
     if (content === 'virtualizer') {
-      unsubscribeGeometry = list.observeList(source => source?.subscribeContentGeometry(receiveGeometry));
+      unsubscribeGeometry = list.attachViewport(receiveGeometry);
     }
   }
 

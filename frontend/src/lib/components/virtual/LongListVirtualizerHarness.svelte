@@ -52,7 +52,7 @@
   }
 
   export function observeHeight(report: (height: number) => void): () => void {
-    return scrollHost.observeList(list => list?.subscribeContentGeometry(({ height }) => report(height)));
+    return scrollHost.attachViewport(({ height }) => report(height));
   }
 
   export function place(top: number): void {

@@ -1,24 +1,26 @@
 import { watchReaderScrollInput } from './readerInput';
 import { shiftWithContent } from './ledger';
 import type { ScrollDestination } from './types';
-import type { StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
+import type { ContentGeometrySample, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
 
 type Release = () => void;
-type ObserveList = (list: Pick<VirtualizerConnection, 'subscribeContentGeometry'> | undefined) => Release | undefined;
+type ReceiveGeometry = (sample: ContentGeometrySample) => void;
 
 // Either the scroller or its keyed list may arrive first. Bind geometry
 // only for their shared lifetime. Publish the new write recipient before
 // subscribing: the geometry replay may immediately place the viewport.
 export function createListBinding<List extends VirtualizerConnection>(onDisconnect?: Release) {
   let current: List | undefined;
-  let observer: ObserveList | undefined;
+  let observe: (() => Release | undefined) | undefined;
   let stop: Release | undefined;
 
   function replace(next: List | undefined) {
+    const previous = current;
+    previous?.restoreRange();
     stop?.();
-    if (current) onDisconnect?.();
     current = next;
-    stop = observer?.(current);
+    if (previous) onDisconnect?.();
+    stop = observe?.();
   }
 
   function restoreRange() {
@@ -36,15 +38,16 @@ export function createListBinding<List extends VirtualizerConnection>(onDisconne
       replace(list);
       return () => { if (current === list) replace(undefined); };
     },
-    observeList(observe: ObserveList) {
+    attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release) {
+      const start = () => current ? current.subscribeContentGeometry(receive) : whileEmpty?.();
       stop?.();
-      observer = observe;
-      stop = observe(current);
+      observe = start;
+      stop = start();
       return () => {
-        if (observer !== observe) return;
+        if (observe !== start) return;
         stop?.();
         stop = undefined;
-        observer = undefined;
+        observe = undefined;
       };
     },
   };
@@ -55,7 +58,8 @@ export type ListAnchor = 'offset' | 'row' | 'row-or-start';
 type Scroller = () => HTMLElement | undefined;
 type Options = Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'>;
 export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
-  observeList(observe: ObserveList): Release;
+  /** One viewport owns the list until detached or replaced. */
+  attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release): Release;
   restoreRange(): void;
 }
 type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
@@ -69,7 +73,7 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
   const host = {
     kind: 'standalone',
     connect: list.connect,
-    observeList: list.observeList,
+    attachViewport: list.attachViewport,
     restoreRange: list.restoreRange,
     applyScrollTarget(to: ScrollDestination) {
       const el = scroller();

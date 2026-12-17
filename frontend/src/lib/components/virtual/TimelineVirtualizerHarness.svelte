@@ -184,7 +184,7 @@
 
   $effect(() => {
     const cb = onContentGeometry;
-    if (cb) return list.observeList(source => source?.subscribeContentGeometry(cb));
+    if (cb) return list.attachViewport(cb);
   });
 </script>
 

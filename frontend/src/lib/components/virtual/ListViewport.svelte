@@ -49,31 +49,28 @@
 
   // The list publishes after its rows resize. Observing their common
   // parent instead would invalidate an ancestor in the same resize pass.
-  function measureList(el: HTMLElement) {
+  function measureList(el: HTMLElement, footer?: HTMLElement) {
     const host = owner;
-    if (!('observeList' in host)) return;
+    if (!('attachViewport' in host)) return;
+    const life = createLifetime();
     const measure = () => geometry.update(readScrollMetrics(el));
-    return untrack(() => host.observeList(list => {
-      if (list) return list.subscribeContentGeometry(() => {
-        measure();
-        onGeometry?.();
-      });
-      // Empty columns and sections have only a footer. Return viewport
-      // observation to the list as soon as it mounts.
-      if (typeof ResizeObserver === 'undefined') return;
-      const life = createLifetime();
-      life.observe(new ResizeObserver(measure), el);
-      return life.dispose;
-    }));
+    const observer = footer && typeof ResizeObserver !== 'undefined'
+      ? life.observe(new ResizeObserver(measure), footer)
+      : undefined;
+    life.add(untrack(() => host.attachViewport(() => {
+      measure();
+      onGeometry?.();
+    }, () => {
+      // When only the footer is present, its observer also measures the
+      // viewport. Return that job to the list as soon as it mounts.
+      observer?.observe(el);
+      return () => observer?.unobserve(el);
+    })));
+    return life.dispose;
   }
 
-  // Only content outside the measured list needs its own observation.
-  function observeAfter(footer: HTMLElement) {
-    const el = scroller;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const life = createLifetime();
-    life.observe(new ResizeObserver(() => geometry.update(readScrollMetrics(el))), footer);
-    return life.dispose;
+  function measureWithFooter(footer: HTMLElement) {
+    if (scroller) return measureList(scroller, footer);
   }
 </script>
 
@@ -83,12 +80,12 @@
     {id}
     {...attributes}
     bind:this={scroller}
-    {@attach measureList}
+    {@attach after ? undefined : measureList}
     class={['list-scroll-surface relative h-full overflow-y-auto [overflow-anchor:none] focus:outline-none', classes]}
   >
     {@render children()}
     {#if after}
-      <div class="flow-root" {@attach observeAfter}>{@render after()}</div>
+      <div class="flow-root" {@attach measureWithFooter}>{@render after()}</div>
     {/if}
   </div>
   <OverlayScrollbar

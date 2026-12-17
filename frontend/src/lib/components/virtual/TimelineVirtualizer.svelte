@@ -968,7 +968,7 @@
       lastGeometrySample = sample;
       onSample(sample);
     }
-    return () => { onGeometry = undefined; };
+    return () => { if (onGeometry === onSample) onGeometry = undefined; };
   }
 
   // ------------------------------------------------------------------
