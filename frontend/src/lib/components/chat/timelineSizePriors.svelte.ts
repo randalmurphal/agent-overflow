@@ -197,6 +197,7 @@ export interface TimelineSizePriors {
    * edge uses it, as do tests that want a capture at a known moment.
    */
   maybePersistSizePriors(): void;
+  beginMeasurements(): (node: TimelineNode, height: number) => void;
   /**
    * Capture for a final edge (switch-away, unmount): neither the rate
    * bound nor the total-size gate may refuse it, because a signature can
@@ -261,6 +262,41 @@ export function createTimelineSizePriors(
     return timelineRowStructuralSizeFor(options.getRevealedNodes()[index], currentItem);
   }
 
+  // One continuous scroll can cross many windows between captures. Keep
+  // the last actual measurement with the content and layout that earned it.
+  // A structural pass rewraps unchanged runs but reuses their children.
+  function observationKey(node: TimelineNode) {
+    return node.kind === 'activity_run' ? node.children : node;
+  }
+
+  let observations: {
+    geometry: SizePriorsGeometry;
+    expansionSig: string;
+    rows: WeakMap<ReturnType<typeof observationKey>, { signature: string; height: number }>;
+  } | undefined;
+
+  function atCurrentLayout() {
+    const width = Math.round(options.getScrollSurfaceContentWidth());
+    const typography = options.getTypographySignature();
+    const expansionSig = options.getPane().expansionSignature();
+    if (
+      !observations ||
+      observations.geometry.width !== width ||
+      observations.geometry.typography !== typography ||
+      observations.expansionSig !== expansionSig
+    ) {
+      observations = { geometry: { width, typography }, expansionSig, rows: new WeakMap() };
+    }
+    return observations;
+  }
+
+  function beginMeasurements() {
+    const { rows } = atCurrentLayout();
+    return (node: TimelineNode, height: number) => {
+      rows.set(observationKey(node), { signature: nodeSignature(node, currentItem), height });
+    };
+  }
+
   // The store replaces a whole bucket. Preserve prior measurements of
   // offscreen rows only for the same layout and live content signatures.
   // An empty measurement pass cannot replace a usable bucket.
@@ -277,29 +313,22 @@ export function createTimelineSizePriors(
     if (!final && totalSize === lastPersistedTotalSize) return;
     lastPersistedTotalSize = totalSize;
 
-    const geometry: SizePriorsGeometry = {
-      width: options.getScrollSurfaceContentWidth(),
-      typography: options.getTypographySignature(),
-    };
-    const expansionSig = pane.expansionSignature();
+    const { geometry, expansionSig, rows: observed } = atCurrentLayout();
     const previous = getThreadSizePriors(threadId);
     const previousBucket = previous ? sizePriorsAtGeometry(previous, geometry) : undefined;
     const carry =
       previousBucket && previousBucket.expansionSig === expansionSig
         ? previousBucket.rows
         : undefined;
-    const measured = listRef.measuredSizes();
+    const mounted = listRef.measuredSizes('mounted');
     const rows = new Map<string, number>();
     for (const node of options.getRevealedNodes()) {
       const signature = nodeSignature(node, currentItem);
-      const size = measured.get(timelineNodeKey(node)) ?? -1;
-      if (size >= 0) {
-        // Negative sizes (UNMEASURED or any corrupt value) never persist.
-        rows.set(signature, size);
-        continue;
-      }
-      const carried = carry?.get(signature);
-      if (carried !== undefined) rows.set(signature, carried);
+      const report = observed.get(observationKey(node));
+      // A mounted row can settle at the same height without another report.
+      const size = mounted.get(timelineNodeKey(node))
+        ?? (report?.signature === signature ? report.height : carry?.get(signature));
+      if (size !== undefined && size >= 0) rows.set(signature, size);
     }
     if (rows.size === 0) return;
     setThreadSizePriors(threadId, geometry, { expansionSig, rows });
@@ -344,6 +373,7 @@ export function createTimelineSizePriors(
   function resolveRowEstimateOnThreadEdge(threadId: string | null): void {
     if (threadId === rowEstimateThreadId) return;
     rowEstimateThreadId = threadId;
+    observations = undefined;
     lastPersistedTotalSize = -1;
     lastInterimCaptureEndedAt = null;
     if (threadId) {
@@ -456,6 +486,7 @@ export function createTimelineSizePriors(
       return rowEstimate;
     },
     maybePersistSizePriors,
+    beginMeasurements,
     persistSizePriorsFinal,
     maybePersistSizePriorsInterim,
     resolveRowEstimateOnThreadEdge,

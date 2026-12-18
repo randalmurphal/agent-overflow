@@ -228,7 +228,7 @@ describe('mount + tail seeding', () => {
         ctx.harness.handle()!.scrollToIndex(index);
         await waitForStableGeometry(scroller, 'visit history');
       }
-      const measured = ctx.harness.handle()!.measuredSizes();
+      const measured = ctx.harness.handle()!.measuredSizes('held');
       expect(measured.size).toBe(ROW_COUNT);
       expect([...measured.values()].every((size) => size === ROW_PX)).toBe(true);
     }
@@ -2575,7 +2575,7 @@ describe('hidden pane guard (display:none RO deliveries)', () => {
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
     const totalBefore = handle.getTotalSize();
-    const snapshotBefore = handle.measuredSizes();
+    const snapshotBefore = handle.measuredSizes('held');
     expect([...snapshotBefore.values()].some((size) => size === 0)).toBe(false);
 
     // Hiding the pane makes the RO deliver 0×0 for the scroller and every
@@ -2587,7 +2587,7 @@ describe('hidden pane guard (display:none RO deliveries)', () => {
     await raf();
     expect(handle.getTotalSize()).toBe(totalBefore);
     expect(handle.getViewportSize()).toBe(VIEWPORT_PX);
-    expect(handle.measuredSizes()).toEqual(snapshotBefore);
+    expect(handle.measuredSizes('held')).toEqual(snapshotBefore);
 
     host.style.display = '';
     await raf();
@@ -2731,12 +2731,12 @@ describe('handle reads across a data change the virtualizer has not rendered', (
     const offset = handle.getScrollOffset();
     expect(offset).toBe((ROW_COUNT - VIEWPORT_PX / ROW_PX) * ROW_PX);
     expect(handle.keyAt(offset)).toBe('row-54');
-    const measured = handle.measuredSizes();
+    const measured = handle.measuredSizes('held');
     expect(measured.size).toBeGreaterThan(0);
 
     harness.setRows([{ id: 'new-head', heightPx: ROW_PX, label: 'New head' }, ...harness.getRows()]);
     expect(handle.keyAt(offset)).toBe('row-54');
-    expect(handle.measuredSizes()).toEqual(measured);
+    expect(handle.measuredSizes('held')).toEqual(measured);
     // An index read takes the new rows. The unmeasured head row moved
     // everything down by its estimate, so row 53 now spans the offset.
     expect(handle.findItemIndex(offset)).toBe(54);

@@ -213,6 +213,31 @@ describe('createTimelineSizePriors', () => {
     expect(priors.rowEstimate!.at(0)).toBe(121);
   });
 
+  it.each(['typography', 'expansion'])('forgets reports before a change in %s', (change) => {
+    const threadId = 'thread-observed-' + change;
+    const nodes = [leaf('first'), leaf('second'), leaf('third')];
+    let pane = fakePane(threadId);
+    const priors = createTimelineSizePriors({
+      getPane: () => pane,
+      getListRef: () => fakeListRef(nodes, [-1, -1, 40]),
+      getRevealedNodes: () => nodes,
+      getScrollSurfaceContentWidth: () => 800,
+      getTypographySignature: () => typography,
+      getRestoredThreadId: () => threadId,
+    });
+    priors.beginMeasurements()(nodes[0], 80);
+    if (change === 'typography') typography += '/larger';
+    else pane = fakePane(threadId, 'u:first');
+
+    function saved() {
+      priors.persistSizePriorsFinal();
+      return sizePriorsAtGeometry(getThreadSizePriors(threadId)!, { width: 800, typography })!.rows;
+    }
+    expect([...saved().values()]).toEqual([40]);
+    priors.beginMeasurements()(nodes[1], 90);
+    expect([...saved().values()]).toEqual([90, 40]);
+  });
+
   it('resolves a run captured open, and reopened closed, from the bucket\'s closed-run height', () => {
     // The tail run of a finished turn stays open at switch-away (its
     // `openedLive` hold) and comes back closed on the reopen, since the hold
@@ -235,7 +260,7 @@ describe('createTimelineSizePriors', () => {
       atTail: false,
     });
     let nodes: TimelineNode[] = [run('early', true), run('tail', false)];
-    let listRef = fakeListRef(nodes, [38, 69.5]);
+    let listRef = fakeListRef(nodes, [-1, 69.5]);
     const pane = fakePane(threadId);
     const priors = createTimelineSizePriors({
       getPane: () => pane,
@@ -245,6 +270,9 @@ describe('createTimelineSizePriors', () => {
       getTypographySignature: () => typography,
       getRestoredThreadId: () => threadId,
     });
+    // A structural pass rewraps a run but keeps its unchanged children.
+    priors.beginMeasurements()(nodes[0], 38);
+    nodes[0] = { ...nodes[0] };
     priors.persistSizePriorsFinal();
 
     nodes = [run('early', true), run('tail', true)];

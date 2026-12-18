@@ -807,6 +807,7 @@
           widthRef={viewportEl}
           data={revealedNodes}
           estimate={sizePriors.rowEstimate}
+          beginMeasurements={sizePriors.beginMeasurements}
           getKey={(node) => timelineNodeKey(node)}
           renderAll={IS_TEST}
           headerSize={pane.hasMoreHistory ? TIMELINE_LOAD_OLDER_HEADER_PX : TIMELINE_TOP_SPACER_PX}

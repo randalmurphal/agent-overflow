@@ -180,8 +180,9 @@ export interface TimelineVirtualizerHandle {
   getItemOffset(index: number): number;
   sizeAt(index: number): number;
   isMeasuredAt(index: number): boolean;
-  /** Measured heights of the held rows by key; unmeasured rows are absent. */
-  measuredSizes(): Map<unknown, number>;
+  /** Heights by key. Mounted requires a report from the current element.
+   * Held includes earlier mounts whose heights the engine still uses. */
+  measuredSizes(range: 'mounted' | 'held'): Map<unknown, number>;
   /** Key of the held row at a scroll offset; undefined with no rows. */
   keyAt(offset: number): unknown;
 }
