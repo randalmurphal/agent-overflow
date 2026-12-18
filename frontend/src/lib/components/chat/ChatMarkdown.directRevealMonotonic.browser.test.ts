@@ -1,10 +1,7 @@
 import { render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import DirectMarkdownDifferentialHarness from './DirectMarkdownDifferentialHarness.svelte';
-import {
-  describeViolations,
-  recordVisibleText,
-} from './markdown/visibleTextMonotonicity';
+import { recordVisibleText } from '../../../test/helpers/visibleTextMonotonicity';
 import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 type Harness = {
@@ -12,19 +9,15 @@ type Harness = {
   complete(finalSource: string): Promise<void>;
 };
 
-// The reported item, verbatim (thread 01f857b5, item text:9:2). Its reveal
-// rolled the visible string back three times in one paragraph: to
-// "The hour-long", to "… main-thread", and to "… pane-local".
-const INCIDENT_PARAGRAPH =
+// The reveal crosses several text nodes before completion.
+const FIRST_PARAGRAPH =
   'The hour-long monitor rules out a process crash and a multi-minute ' +
   'main-thread lock. Backend items kept persisting. Renderer animation ' +
   'callbacks continued near 165 Hz. The page remained partly interactive. ' +
   'Frontend exceptions explain the pane-local failure.';
 
-// The completion patch: the provider's final body is not what the reveal
-// painted. This one is shorter, so the controller cannot reach it by
-// extending — it is the genuine-divergence branch.
-const INCIDENT_COMPLETION =
+// Shorter, with a different ending. The reveal must be replaced atomically.
+const COMPLETION =
   'The hour-long monitor rules out a process crash and a multi-minute ' +
   'main-thread lock. Backend items kept persisting. The page remained ' +
   'partly interactive.';
@@ -34,7 +27,7 @@ const SECOND_PARAGRAPH =
   'stall, so the recovery spring is a consequence rather than a physics bug.';
 
 const MULTI_PARAGRAPH_COMPLETION =
-  `${INCIDENT_PARAGRAPH}\n\n` +
+  `${FIRST_PARAGRAPH}\n\n` +
   'Frontend exceptions explain the pane-local failure without a renderer ' +
   'stall.';
 
@@ -61,27 +54,12 @@ describe('direct markdown reveal visible-text monotonicity', () => {
     if (!root) throw new Error('direct markdown root did not mount');
 
     const recorder = recordVisibleText(root);
-    const expectMonotonic = (): void => {
-      recorder.drain();
-      expect(recorder.matchesDom(), 'replay model diverged from the live tree').toBe(true);
-      const violations = recorder.violations();
-      expect(
-        violations.length,
-        `visible text stopped extending:\n${describeViolations(violations)}`,
-      ).toBe(0);
-      expect(recorder.checkpointViolations()).toEqual([]);
-    };
     try {
-      for (const unit of revealUnits(INCIDENT_PARAGRAPH)) await harness.append(unit);
-      expectMonotonic();
-      expect(recorder.visible().trim()).toBe(INCIDENT_PARAGRAPH);
-      expect(recorder.steps().length).toBeGreaterThan(0);
+      for (const unit of revealUnits(FIRST_PARAGRAPH)) await harness.append(unit);
+      expect(recorder.check().trim()).toBe(FIRST_PARAGRAPH);
 
-      // A diverging completion body replaces the reveal in one atomic
-      // mutation record.
-      await harness.complete(INCIDENT_COMPLETION);
-      expectMonotonic();
-      expect(recorder.visible().trim()).toBe(INCIDENT_COMPLETION);
+      await harness.complete(COMPLETION);
+      expect(recorder.check().trim()).toBe(COMPLETION);
       const baseline = view.container.querySelector('[data-differential-baseline] .markdown-body');
       const direct = view.container.querySelector('[data-differential-direct] .markdown-body');
       expect(direct?.textContent).toBe(baseline?.textContent);
@@ -96,11 +74,8 @@ describe('direct markdown reveal visible-text monotonicity', () => {
     const root = view.container.querySelector<HTMLElement>('[data-differential-direct]');
     if (!root) throw new Error('direct markdown root did not mount');
 
-    // Settle the first paragraph into the committed container BEFORE
-    // recording. Promoting a block out of the volatile tail is Streamdown's
-    // own committed/volatile handoff, not the reveal, and
-    // it is deliberately outside this window.
-    for (const unit of revealUnits(INCIDENT_PARAGRAPH)) await harness.append(unit);
+    // Start recording after Streamdown has promoted the first paragraph.
+    for (const unit of revealUnits(FIRST_PARAGRAPH)) await harness.append(unit);
     await harness.append('\n\n');
     await harness.append('Frontend ');
 
@@ -110,15 +85,7 @@ describe('direct markdown reveal visible-text monotonicity', () => {
         await harness.append(unit);
       }
       await harness.complete(MULTI_PARAGRAPH_COMPLETION);
-      recorder.drain();
-      expect(recorder.matchesDom(), 'replay model diverged from the live tree').toBe(true);
-
-      const violations = recorder.violations();
-      expect(
-        violations.length,
-        `visible text stopped extending:\n${describeViolations(violations)}`,
-      ).toBe(0);
-      expect(recorder.checkpointViolations()).toEqual([]);
+      recorder.check();
 
       const baseline = view.container.querySelector('[data-differential-baseline] .markdown-body');
       const direct = view.container.querySelector('[data-differential-direct] .markdown-body');
