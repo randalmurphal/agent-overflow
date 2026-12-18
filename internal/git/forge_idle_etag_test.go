@@ -60,4 +60,8 @@ func TestCoreReleaseIdleMemoryTrimsForgeETagBodies(t *testing.T) {
 	if revalidated(t, client, calls, 1) {
 		t.Fatal("the release kept a cold body past the idle floor")
 	}
+	core.ResetForgeCaches()
+	if revalidated(t, client, calls, reads-1) {
+		t.Fatal("a new fixture revalidated the previous fixture's body")
+	}
 }

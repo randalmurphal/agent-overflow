@@ -984,6 +984,22 @@ func TestForgeFactsRateGate(t *testing.T) {
 	if entries, _ := g.core.forges["gitlab"].(*gitlabForge).facts.held(); entries != 0 {
 		t.Fatalf("a rate limited read held %d facts", entries)
 	}
+
+	// The next fixture shares the host and token. Neither the reserve
+	// nor an exhausted pool may keep it from reaching its own forge.
+	checkReset := func(f *factsForge, fixture forgefake.Fixture, pr PRReference, key string) {
+		t.Helper()
+		f.engine.Reset()
+		f.core.ResetForgeCaches()
+		if _, err := f.engine.Seed(fixture); err != nil {
+			t.Fatal(err)
+		}
+		if fact := resolveFacts(t, f.core, pr, key)[key]; fact.Status != FactFound {
+			t.Errorf("after reset %s is %s, want found", key, fact.Status)
+		}
+	}
+	checkReset(f, githubFactsFixture(), githubFactsPR, "ref:acme/app#2")
+	checkReset(g, gitlabFactsFixture(), gitlabFactsPR, "ref:grp/app#1")
 }
 
 // A problem at one alias other than NOT_FOUND makes that key unavailable
