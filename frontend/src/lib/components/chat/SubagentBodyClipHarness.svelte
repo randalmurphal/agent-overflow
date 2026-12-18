@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nowMs } from '../../utils/clock';
   import { makeItem } from '../../../test/helpers/chat';
   import { timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
   import type { PaneScrollController } from '../../stores/threadPaneShared';
@@ -26,7 +27,7 @@
     })),
   );
   function append() {
-    windowOwner.lastLiveContentAt = performance.now();
+    windowOwner.lastLiveContentAt = nowMs();
     count += 1;
   }
 </script>

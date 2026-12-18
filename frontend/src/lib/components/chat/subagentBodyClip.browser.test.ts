@@ -2,7 +2,6 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
 import type { PaneScrollController } from '../../stores/threadPaneShared';
 import { fireEvent, render } from '@testing-library/svelte';
-import { LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import SubagentBodyClipHarness from './SubagentBodyClipHarness.svelte';
@@ -42,17 +41,16 @@ describe('subagent body clip', () => {
     expect(clip.clientHeight).toBeLessThanOrEqual(Math.min(window.innerHeight / 2, 320) + 1);
     expect(container.querySelectorAll('[data-testid="clip-row"]').length).toBeLessThan(180);
 
+    holder.controller?.markStructuralContentPending();
     await fireEvent.click(getByTestId('append-row'));
-    for (let i = 0; i < 4; i += 1) await raf();
+    await waitFor(() => holder.controller?.autoScrollInFlight() === false, 'first append settled');
     await waitFor(
       () => Math.abs(distanceFromBottom(clip)) <= 2,
       'subagent digest appended bottom',
     );
     expect(container.textContent).toContain('Read row 180');
 
-    // Start from a warm list after a silent interval, with the agent
-    // still running. Follow a new row, then let the clip go quiet again.
-    await new Promise(resolve => setTimeout(resolve, LIVE_CONTENT_ACTIVE_HOLD_MS));
+    // A new row can glide after the previous append has settled.
     await fireEvent.click(getByTestId('append-row'));
     await waitFor(() => holder.controller?.autoScrollInFlight() === true, 'gliding after silence');
     await waitFor(() => holder.controller?.autoScrollInFlight() === false, 'idle while the agent waits');

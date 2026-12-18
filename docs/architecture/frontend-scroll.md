@@ -949,7 +949,8 @@ Each controller reads `lastLiveContentAt` for its own surface. A transcript
 records the time when prose, reasoning, tool previews or results advance,
 and when an append or reveal enters its loaded tail. A child agent has its
 own transcript clock. Its work cannot keep the main timeline active.
-Neither a running status nor an unchanged summary advances the clock.
+Keeping the same running status does not renew the clock. A change to
+that status can update the row and advance it.
 An activity run reads the pane's clock while at the tail. Background task
 output has its own append time.
 
