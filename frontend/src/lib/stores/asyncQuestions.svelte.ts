@@ -1,5 +1,5 @@
 import { ListAsyncQuestions, SubmitAsyncAnswers, SetAsyncQuestionDismissed, AsyncQuestionAnswer, type AsyncQuestion } from './bindings';
-import { createEntityStore } from './entityStore.svelte';
+import { createEntityStore, nothingToRelease } from './entityStore.svelte';
 import { threadBackend, onThreadOwnershipChanged } from '../transport/entityIndex';
 import { withBackendTarget } from '../transport/backends';
 import { holdBackendRecovery } from './transportRecovery';
@@ -25,7 +25,7 @@ const questions = createEntityStore<AsyncQuestion[], void>({
     const backend = threadBackend(threadId);
     if (backend !== undefined) holdBackendRecovery(backend, read);
     await read;
-    return () => {};
+    return nothingToRelease;
   },
 });
 

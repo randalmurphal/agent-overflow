@@ -16,7 +16,7 @@ import {
   removeReplicaWindow,
 } from '../replica';
 
-import { installPaneMocks, makeItem, makeThread } from '../../test/helpers/chat';
+import { installPaneMocks, makeItem, makeThread, makeTimelinePage as page } from '../../test/helpers/chat';
 import {
   __resetBackendIdentityForTest,
   setBackendIdentityFromBootstrap,
@@ -83,31 +83,9 @@ function countingWarmupController(onArm: () => void): PaneScrollController {
   });
 }
 
-function page(items: Item[]): PagedItems {
-  return {
-    items,
-    oldestCursor: items[0]
-      ? { turnIndex: items[0].turnIndex, itemIndex: items[0].itemIndex, itemId: items[0].id }
-      : { turnIndex: -1, itemIndex: -1, itemId: '' },
-    newestCursor: items.at(-1)
-      ? {
-          turnIndex: items.at(-1)!.turnIndex,
-          itemIndex: items.at(-1)!.itemIndex,
-          itemId: items.at(-1)!.id,
-        }
-      : { turnIndex: -1, itemIndex: -1, itemId: '' },
-    oldestTurnIndex: items[0]?.turnIndex ?? -1,
-    newestTurnIndex: items.at(-1)?.turnIndex ?? -1,
-    hasMore: false,
-    hasMoreOlder: false,
-    hasMoreNewer: false,
-    runs: [],
-  };
-}
-
-/** Install a SyncThreadWindow mock and capture every request it saw. */
+/** Only the thread under test owns these answers. Switch-away threads start empty. */
 function installSync(
-  answer: (req: SyncRequest, threadId: string) => Partial<SyncThreadWindowResult>,
+  answer: (req: SyncRequest) => Partial<SyncThreadWindowResult>,
 ): SyncRequest[] {
   const requests: SyncRequest[] = [];
   setBindingMock('SyncThreadWindow', async (threadId: unknown, req: unknown) => {
@@ -118,7 +96,7 @@ function installSync(
       epoch: 1,
       rev: 1,
       generation: 'gen-1',
-      ...answer(request, String(threadId)),
+      ...(threadId === THREAD_ID ? answer(request) : { page: page([]) }),
     };
   });
   return requests;
@@ -159,7 +137,7 @@ describe('cold-open window sync', () => {
     const original = Array.from({ length: 60 }, (_, i) => row(`i${i}`, { rev: 1 }));
     const fresh = original.map(item => ({ ...item, summary: `${item.summary} refreshed`, rev: 2 }));
     const pane = createThreadPane();
-    installSync((_request, id) => ({ page: page(id === THREAD_ID ? original : []) }));
+    installSync(() => ({ page: page(original) }));
     await pane.switchThread(thread);
     await pane.switchThread(away);
 
@@ -173,7 +151,6 @@ describe('cold-open window sync', () => {
     await switching;
     expect(pane.items.map(item => item.summary)).toEqual(fresh.map(item => item.summary));
 
-    installSync(() => ({ page: page([]) }));
     await pane.switchThread(away);
     const requests = installSync(() => ({ status: 'fresh', rev: 3 }));
     await pane.switchThread(thread);
@@ -364,11 +341,11 @@ describe('cold-open window sync', () => {
   it('discards a replica read superseded by a newer switch', async () => {
     await putReplicaWindow(THREAD_ID, replicaBody([row('i0')], 1, 5));
     const pane = createThreadPane();
-    installSync((_req, threadId) => ({
+    installSync(() => ({
       status: 'stale',
       epoch: 1,
       rev: 2,
-      page: page(threadId === THREAD_ID ? [row('i0')] : []),
+      page: page([row('i0')]),
     }));
 
     const first = pane.switchThread(makeThread({ id: THREAD_ID }));
@@ -766,6 +743,7 @@ describe('cold-open window sync', () => {
         expect(await getReplicaWindow(THREAD_ID)).toMatchObject({ epoch: 1, rev: 9 });
 
         await pane.switchThread(makeThread({ id: 'other-thread' }));
+        expect(pane.generalErrorKind).toBeNull();
         expect(threadItemCache.get(THREAD_ID)?.historyStamp).toEqual({
           epoch: 1,
           rev: 9,
@@ -948,6 +926,7 @@ describe('cold-open window sync', () => {
     expect(pane.items.map((it) => it.id)).toEqual(['i0']);
 
     await pane.switchThread(makeThread({ id: 'other-thread' }));
+    expect(pane.generalErrorKind).toBeNull();
     expect(await getReplicaWindow(THREAD_ID)).toMatchObject({ epoch: 1, rev: 30 });
 
     dispose();

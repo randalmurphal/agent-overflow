@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { modelCatalog } from '../../test/helpers/modelCatalog';
+import { makeGitStatus } from '../../test/integration/_helpers';
 import { pairViewOnly, resetToLocalPage } from '../../test/helpers/scopes';
 import {
   hydrateBrowserCompanionState,
@@ -32,10 +33,14 @@ const THREAD = 'thread-1';
 const WORKSPACE_REF: WorkspaceRef = { projectId: 'project-1', workspacePath: WORKSPACE };
 
 function stubBindings() {
+  const status = makeGitStatus({
+    isRepo: false, branch: '', isDefaultBranch: false,
+    hasUpstream: false, hasOriginRemote: false, forge: '',
+  });
   return {
-    gitStatus: setBindingMock('GitStatusSubscribe', async () => ({ id: 'sub-1', status: null })),
+    gitStatus: setBindingMock('GitStatusSubscribe', async () => ({ id: 'sub-1', cwd: WORKSPACE, status })),
     gitUnsubscribe: setBindingMock('GitStatusUnsubscribe', async () => undefined),
-    gitRefresh: setBindingMock('GetGitStatus', async () => null),
+    gitRefresh: setBindingMock('GetGitStatus', async () => status),
     mcp: setBindingMock('ListThreadMcpServers', async () => []),
     models: setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped')),
     worktreeSetup: setBindingMock('GetThreadWorktreeSetup', async () => null),
@@ -90,6 +95,7 @@ describe('view-only sessions issue no passive operate RPCs', () => {
     const handle = attachGitStatus(WORKSPACE, { workspace: WORKSPACE_REF });
     await settle();
     expect(bindings.gitStatus).toHaveBeenCalled();
+    expect(handle.current?.isRepo).toBe(false);
     handle.release();
   });
 

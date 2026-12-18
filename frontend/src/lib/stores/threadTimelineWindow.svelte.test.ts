@@ -9,8 +9,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import { type Item } from '../types/models';
+import type { PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { makeItem, makeThread, stubScrollController } from '../../test/helpers/chat';
+import { makeItem, makeThread, makeTimelinePage, stubScrollController } from '../../test/helpers/chat';
 import { flushMicrotasks, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { createAutoLoadGate } from '../components/chat/timelineScroll';
 import {
@@ -2181,20 +2182,18 @@ describe('threadTimelineWindow', () => {
 describe('pages at both edges', () => {
   beforeEach(installThreadPaneTestEnv);
 
-  type Page = { items: Item[]; hasMoreOlder: boolean; hasMoreNewer: boolean; hasMore?: boolean };
   function held() {
-    const answers: ((page: Page) => void)[] = [];
-    const call = () => new Promise<Page>((resolve) => answers.push(resolve));
-    return { call, answer: (page: Page) => answers.shift()!(page), get pending() { return answers.length; } };
+    const answers: ((page: PagedItems) => void)[] = [];
+    const call = () => new Promise<PagedItems>((resolve) => answers.push(resolve));
+    return { call, answer: (page: PagedItems) => answers.shift()!(page), get pending() { return answers.length; } };
   }
   const row = (turnIndex: number) => makeItem({ id: `t${turnIndex}`, threadId: 't', turnIndex, itemIndex: 0 });
   const rows = (from: number, count: number) => Array.from({ length: count }, (_, index) => row(from + index));
 
   async function windowPane(initial: Item[], edges: { older: boolean; newer: boolean }) {
     const pane = createThreadPane();
-    setBindingMock('ListThreadSliceAround', async () => ({
-      items: initial, hasMore: edges.older, hasMoreOlder: edges.older, hasMoreNewer: edges.newer,
-    }));
+    setBindingMock('ListThreadSliceAround', async () =>
+      makeTimelinePage(initial, { hasMoreOlder: edges.older, hasMoreNewer: edges.newer }));
     await pane.switchThread(makeThread({ id: 't' }));
     return pane;
   }
@@ -2214,8 +2213,8 @@ describe('pages at both edges', () => {
     expect(pane.loadingOlder).toBe(true);
     expect(pane.loadingNewer).toBe(true);
     const answer = {
-      older: () => older.answer({ items: [row(9)], hasMore: true, hasMoreOlder: true, hasMoreNewer: false }),
-      newer: () => newer.answer({ items: [row(13)], hasMoreOlder: true, hasMoreNewer: true }),
+      older: () => older.answer(makeTimelinePage([row(9)], { hasMoreOlder: true })),
+      newer: () => newer.answer(makeTimelinePage([row(13)], { hasMoreOlder: true, hasMoreNewer: true })),
     };
     const other = landsFirst === 'older' ? 'newer' : 'older';
     answer[landsFirst]();
@@ -2238,7 +2237,7 @@ describe('pages at both edges', () => {
     pane.attachScrollController(stubScrollController({ visibleTimelineItemIds: () => new Set(['t1000', 't1001']) }));
     const newer = held();
     setBindingMock('ListItemsAfterCursor', newer.call);
-    setBindingMock('ListItemsBeforeCursor', async () => ({ items: [row(999)], hasMore: true, hasMoreOlder: true, hasMoreNewer: false }));
+    setBindingMock('ListItemsBeforeCursor', async () => makeTimelinePage([row(999)], { hasMoreOlder: true }));
 
     const newerLoad = pane.loadNewer();
     expect((await pane.loadOlder()).status).toBe('loaded');
@@ -2247,7 +2246,7 @@ describe('pages at both edges', () => {
 
     // Its rows follow the ceiling the cut dropped; attached, they would
     // leave a gap inside the window.
-    newer.answer({ items: [row(1000 + max)], hasMoreOlder: true, hasMoreNewer: true });
+    newer.answer(makeTimelinePage([row(1000 + max)], { hasMoreOlder: true, hasMoreNewer: true }));
     expect((await newerLoad).status).toBe('stale');
     expect(pane.items).toHaveLength(target);
     expect(pane.items.some((it) => it.id === `t${1000 + max}`)).toBe(false);
@@ -2261,14 +2260,14 @@ describe('pages at both edges', () => {
     const pane = await windowPane(rows(1000, max), { older: true, newer: true });
     const older = held();
     setBindingMock('ListItemsBeforeCursor', older.call);
-    setBindingMock('ListItemsAfterCursor', async () => ({ items: [row(1000 + max)], hasMoreOlder: true, hasMoreNewer: true }));
+    setBindingMock('ListItemsAfterCursor', async () => makeTimelinePage([row(1000 + max)], { hasMoreOlder: true, hasMoreNewer: true }));
 
     const olderLoad = pane.loadOlder();
     expect((await pane.loadNewer()).status).toBe('loaded');
     const floor = { turnIndex: 1000 + max + 1 - target, itemIndex: 0, itemId: `t${1000 + max + 1 - target}` };
     expect(pane.oldestLoadedCursor).toEqual(floor);
 
-    older.answer({ items: [row(999)], hasMore: true, hasMoreOlder: true, hasMoreNewer: false });
+    older.answer(makeTimelinePage([row(999)], { hasMoreOlder: true }));
     expect((await olderLoad).status).toBe('stale');
     expect(pane.items).toHaveLength(target);
     expect(pane.items.some((it) => it.id === 't999')).toBe(false);
@@ -2297,7 +2296,7 @@ describe('pages at both edges', () => {
     expect(pane.items).toHaveLength(ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS);
     expect(pane.items[0].id).toBe(readerAtHead ? 't1000' : `t${1000 + max + 1 - ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS}`);
 
-    older.answer({ items: [row(999)], hasMore: true, hasMoreOlder: true, hasMoreNewer: false });
+    older.answer(makeTimelinePage([row(999)], { hasMoreOlder: true }));
     expect((await olderLoad).status).toBe(status);
     expect(pane.items.some((it) => it.id === 't999')).toBe(status === 'loaded');
   });
@@ -2318,7 +2317,7 @@ describe('pages at both edges', () => {
     expect((await pane.loadOlder()).status).toBe('noop');
     expect(older.pending).toBe(0);
 
-    tail.answer({ items: rows(40, 3), hasMore: true, hasMoreOlder: true, hasMoreNewer: false });
+    tail.answer(makeTimelinePage(rows(40, 3), { hasMoreOlder: true }));
     expect(await jump).toBe(true);
     expect(pane.items.map((it) => it.id)).toEqual(['t40', 't41', 't42']);
     expect(pane.loadingOlder).toBe(false);
@@ -2330,12 +2329,11 @@ describe('pages at both edges', () => {
     const older = held();
     setBindingMock('ListItemsBeforeCursor', older.call);
     const olderLoad = pane.loadOlder();
-    setBindingMock('ListThreadSliceAround', async () => ({
-      items: rows(40, 3), hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
-    }));
+    setBindingMock('ListThreadSliceAround', async () =>
+      makeTimelinePage(rows(40, 3), { hasMoreOlder: true }));
 
     expect(await pane.loadRecentTail()).toBe(true);
-    older.answer({ items: [row(9)], hasMore: true, hasMoreOlder: true, hasMoreNewer: false });
+    older.answer(makeTimelinePage([row(9)], { hasMoreOlder: true }));
     expect((await olderLoad).status).toBe('stale');
     expect(pane.items.map((it) => it.id)).toEqual(['t40', 't41', 't42']);
     expect(pane.loadingOlder).toBe(false);
@@ -2349,16 +2347,15 @@ describe('pages at both edges', () => {
 describe('a stalled edge', () => {
   beforeEach(installThreadPaneTestEnv);
 
-  type Page = { items: Item[]; hasMoreOlder: boolean; hasMoreNewer: boolean; hasMore?: boolean };
   const row = (turnIndex: number, itemIndex = 0) =>
     makeItem({ id: `t${turnIndex}.${itemIndex}`, threadId: 't', turnIndex, itemIndex });
   const rows = (from: number, count: number) => Array.from({ length: count }, (_, index) => row(from + index));
-  const more = (older: boolean, newer: boolean, items: Item[]): Page =>
-    ({ items, hasMore: older, hasMoreOlder: older, hasMoreNewer: newer });
+  const more = (older: boolean, newer: boolean, items: Item[]): PagedItems =>
+    makeTimelinePage(items, { hasMoreOlder: older, hasMoreNewer: newer });
   const failing = async () => { throw new Error('page failed'); };
   function held() {
-    const calls: { resolve: (page: Page) => void; reject: (error: Error) => void }[] = [];
-    const call = () => new Promise<Page>((resolve, reject) => calls.push({ resolve, reject }));
+    const calls: { resolve: (page: PagedItems) => void; reject: (error: Error) => void }[] = [];
+    const call = () => new Promise<PagedItems>((resolve, reject) => calls.push({ resolve, reject }));
     return { call, calls };
   }
 
@@ -2516,12 +2513,15 @@ describe('a stalled edge', () => {
     };
     await stallBoth();
 
-    setBindingMock('ListThreadSliceAround', async () => more(true, true, rows(10, 3).map((item) => ({ ...item, threadId: 'u' }))));
+    setBindingMock('ListThreadSliceAround', async (threadId: string) =>
+      more(true, true, rows(10, 3).map(item => ({ ...item, threadId }))));
     await pane.switchThread(makeThread({ id: 'u' }));
     expect([pane.olderStalled, pane.newerStalled]).toEqual([false, false]);
 
     await stallBoth();
     await pane.switchThread(makeThread({ id: 't' }));
+    expect(pane.paneErrorList).toEqual([]);
+    expect(pane.items).toEqual(rows(10, 3));
     expect([pane.olderStalled, pane.newerStalled]).toEqual([false, false]);
   });
 });

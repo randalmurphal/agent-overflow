@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentScopeView, type AgentScopeView } from './agentScopeView.svelte';
 import { createThreadPane } from './thread.svelte';
-import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread } from '../../test/helpers/chat';
+import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread, makeTimelinePage } from '../../test/helpers/chat';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { applyItemStreamEvent, flushItemEventQueue } from './eventsItemStream';
 import { applyTimelineMutation } from './timelineSurfaces';
+import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { setThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { setBackendIdentityFromBootstrap, __resetBackendIdentityForTest } from '../transport/backendIdentity';
-import { cursorFromItem } from './threadItems';
 import type { Item } from '../types/models';
 import { ActivityRunStub, type PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { registerPaneForTest } from './panes.svelte';
@@ -16,13 +16,8 @@ import { ACTIVE_TIMELINE_WINDOW_MAX_ITEMS, ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS }
 const threadId = 'scope-thread';
 const root = makeItem({ id: 'agent', threadId, kind: 'tool_call', toolName: 'Agent', status: 'running' });
 const row = (id: string, index: number, extra: Partial<Item> = {}) => makeItem({ id, threadId, parentId: root.id, itemIndex: index, ...extra });
-const empty = { turnIndex: -1, itemIndex: -1, itemId: '' };
-function page(items: Item[], older = false, newer = false): PagedItems {
-  return { items, runs: [], scope: { root, lifecycle: root }, hasMore: older,
-    hasMoreOlder: older, hasMoreNewer: newer, oldestTurnIndex: items[0]?.turnIndex ?? -1,
-    newestTurnIndex: items.at(-1)?.turnIndex ?? -1,
-    oldestCursor: items[0] ? { ...cursorFromItem(items[0]), itemId: items[0].id } : empty,
-    newestCursor: items.at(-1) ? { ...cursorFromItem(items.at(-1)!), itemId: items.at(-1)!.id } : empty };
+function page(items: Item[], hasMoreOlder = false, hasMoreNewer = false): PagedItems {
+  return makeTimelinePage(items, { scope: { root, lifecycle: root }, hasMoreOlder, hasMoreNewer });
 }
 const views: AgentScopeView[] = [];
 async function setup(items = [root, row('child', 1)]) {
@@ -40,6 +35,10 @@ async function open(pane: Awaited<ReturnType<typeof setup>>, toolsOnly = false, 
   return view;
 }
 function push(item: Item) { applyItemStreamEvent({ action: 'upsert', threadId, item }); flushItemEventQueue(); }
+function reconnect() {
+  __setTransportStatusForTest({ status: 'disconnected', nextAttemptAt: null });
+  __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
+}
 beforeEach(() => {
   installTimelineScopeCapability();
 });
@@ -325,9 +324,15 @@ describe('independent agent timeline', () => {
       expect(reads()).toBe(1);
     });
 
-    it('re-reads once the read ends when it leaves the gap open', async () => {
-      const { view, reads } = await readWith([page([streaming('w1 w2 ')]), page([streaming('w1 w2 w3 ')])], () => delta('w4 ', 9));
-      await vi.waitFor(() => expect(reads()).toBe(2));
+    it.each(['same connection', 'reconnect'])('fills a gap left open by the current read on %s', async connection => {
+      const partial = page([streaming('w1 w2 ')]);
+      const pages = [partial, page([streaming('w1 w2 w3 ')])];
+      if (connection === 'reconnect') pages.unshift(partial);
+      const { view, reads } = await readWith(pages, () => {
+        delta('w4 ', 9);
+        if (connection === 'reconnect') reconnect();
+      });
+      await vi.waitFor(() => expect(reads()).toBe(pages.length));
       await vi.waitFor(() => {
         view.pane.__flushItemSmoothersForTest();
         expect(view.pane.getItemById('stream')?.summary).toBe('w1 w2 w3 w4 ');
@@ -485,7 +490,10 @@ describe('independent agent timeline', () => {
     views.push(view); view.start();
     await vi.waitFor(() => expect(view.error).toContain('network unavailable'));
     expect(view.gone).toBe(false);
-    setBindingMock('SyncThreadWindow', async () => ({ status: 'stale', page: page([row('recovered', 1)]) }));
+    push(row('live', 2));
+    expect(view.pane.getItemById('live')?.id).toBe('live');
+    expect(view.error).toContain('network unavailable');
+    setBindingMock('SyncThreadWindow', async () => ({ status: 'stale', page: page([row('recovered', 1), row('live', 2)]) }));
     await view.pane.retryHistoryLoad();
     expect(view.error).toBeNull(); expect(view.items[0]?.id).toBe('recovered');
   });
@@ -500,6 +508,7 @@ describe('independent agent timeline', () => {
     await refresh;
     expect(view.gone).toBe(true);
     expect(view.pane.getItemById('stale')).toBeUndefined();
+    expect(view.pane.loading).toBe(false);
   });
 
   it('separates two panes showing the same transcript and releases only its own window', async () => {
@@ -610,6 +619,37 @@ describe('independent agent timeline', () => {
     await refresh;
     expect(view.items.map(item => item.id)).toEqual(['early', 'middle']);
     expect(view.pane.hasMoreHistory).toBe(false);
+  });
+
+  it.each(['before', 'after'])('serves a refresh requested %s reconnect while the old read is outstanding', async when => {
+    const view = await open(await setup());
+    const answers: Array<(value: unknown) => void> = [];
+    setBindingMock('SyncThreadWindow', () => new Promise(done => answers.push(done)));
+    const first = view.pane.refreshFromBackend();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+
+    const queued = when === 'before' ? view.pane.refreshFromBackend() : undefined;
+    reconnect();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    push(row('live', 2));
+    answers[1]({ status: 'stale', page: page([row('resumed', 1)]) });
+    await vi.waitFor(() => expect(view.pane.getItemById('resumed')).toBeDefined());
+    expect(view.items.map(item => item.id)).toEqual(['resumed', 'live']);
+    expect(view.error).toBeNull();
+    if (!queued) expect(view.pane.loading).toBe(false);
+
+    const next = queued ?? view.pane.refreshFromBackend();
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    push(row('live', 2, { summary: 'latest' }));
+    answers[0]({ status: 'stale', page: page([row('old', 1)]) });
+    if (!queued) await first;
+    expect(view.pane.loading).toBe(true);
+    answers[2]({ status: 'stale', page: page([row('new', 1)]) });
+    await Promise.all([first, next]);
+    expect(view.items.map(item => item.id)).toEqual(['new', 'live']);
+    expect(view.pane.getItemById('live')?.summary).toBe('latest');
+    expect(view.error).toBeNull();
+    expect(view.pane.loading).toBe(false);
   });
 
   it('coalesces refresh requests without cancelling a slow remote snapshot', async () => {

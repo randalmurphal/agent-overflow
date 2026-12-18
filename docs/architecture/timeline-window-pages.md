@@ -80,6 +80,10 @@ The pane, each inline card and each tray digest own separate windows, run state
 and row leases. Collapsing a card releases its window.
 Their history resources share ordered item events and backend recovery with
 the main thread. Main-thread pruning therefore cannot evict scoped content.
+`timelineWindowResource.svelte.ts` passes snapshots and live mutations
+through the same entity store. The scoped window retains the accepted rows.
+The resource keeps the read status and releases the page and merge inputs
+after delivery. Only a successful read clears a read failure.
 
 ## 2. The page
 

@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { buildPane, installPaneMocks, makeItem, makeThread } from '../../../test/helpers/chat';
+import { buildPane, installPaneMocks, makeItem, makeThread, makeTimelinePage as page } from '../../../test/helpers/chat';
 import { makeSettings } from '../../../test/helpers/settings';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
 import type { Item } from '../../types/models';
@@ -68,12 +68,6 @@ function runs(nodes: readonly TimelineNode[]): ActivityRunNode[] {
   return nodes.filter((node): node is ActivityRunNode => node.kind === 'activity_run');
 }
 
-function page(items: Item[]) {
-  return { items, oldestTurnIndex: 1, newestTurnIndex: 1, hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
-    oldestCursor: { turnIndex: 1, itemIndex: items[0].itemIndex, itemId: items[0].id },
-    newestCursor: { turnIndex: 1, itemIndex: items.at(-1)!.itemIndex, itemId: items.at(-1)!.id } };
-}
-
 /**
  * First visit ends inside a run and is verified by the switch; leaving
  * caches that window; the return paints it and holds the sync open until
@@ -88,9 +82,10 @@ async function reenter(cachedItems: Item[]): Promise<{
 }> {
   const pane = await buildPane(makeThread({ id: THREAD }), cachedItems);
   const projection = mountProjection(pane);
-  setBindingMock('ListThreadSliceAround', async () => page([]));
+  installPaneMocks();
   await pane.switchThread(makeThread({ id: 't-other' }));
   flushSync();
+  expect(pane.paneErrorList).toEqual([]);
   expect(projection.nodes).toEqual([]);
 
   let answer!: (response: unknown) => void;
@@ -115,7 +110,7 @@ describe('tail facts through the pane', () => {
   it('a window short of the thread tail has no tail run', async () => {
     const items = [user(), prose('p0', 1), tool('t1', 2)];
     installPaneMocks(items);
-    setBindingMock('ListThreadSliceAround', async () => ({ ...page(items), hasMoreNewer: true }));
+    setBindingMock('ListThreadSliceAround', async () => page(items, { hasMoreNewer: true }));
     const pane = createThreadPane();
     await pane.switchThread(makeThread({ id: THREAD }));
     const projection = mountProjection(pane);

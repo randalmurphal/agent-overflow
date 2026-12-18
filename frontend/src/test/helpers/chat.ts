@@ -9,8 +9,8 @@ import { createThreadPane, type ThreadPane } from '../../lib/stores/thread.svelt
 import type { PaneScrollController } from '../../lib/stores/threadPaneShared';
 import type { ItemDeltaEvent } from '../../lib/types/events';
 import type { Item, Thread } from '../../lib/types/models';
-import type { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
-import { compareCursors, cursorFromItem } from '../../lib/stores/threadItems';
+import type { ActivityRunStub, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
+import { compareCursors } from '../../lib/stores/threadItems';
 import { setBindingMock } from '../mocks/bindings-app';
 import { emitWailsEvent } from '../mocks/wailsio-runtime';
 import { __setTransportHelloForTest } from '../../lib/stores/transportStatus.svelte';
@@ -129,6 +129,31 @@ export function installTimelineScopeCapability(): void {
     bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
 }
 
+// Store pages bound whole runs, including members outside the shipped
+// slice. An empty page carries the negative cursor on each side.
+export function makeTimelinePage(
+  items: Item[],
+  { runs = [], hasMoreOlder = false, hasMoreNewer = false, scope }: Partial<Pick<PagedItems,
+    'runs' | 'hasMoreOlder' | 'hasMoreNewer' | 'scope'>> = {},
+): PagedItems {
+  const cursor = (item: Item) => ({ turnIndex: item.turnIndex, itemIndex: item.itemIndex, itemId: item.id });
+  const last = items.at(-1);
+  let oldest = items[0] && cursor(items[0]);
+  let newest = last && cursor(last);
+  for (const run of runs) {
+    const first = { turnIndex: run.firstTurnIndex, itemIndex: run.firstItemIndex, itemId: run.firstItemId };
+    const end = { turnIndex: run.lastTurnIndex, itemIndex: run.lastItemIndex, itemId: run.lastItemId };
+    if (!oldest || compareCursors(first, oldest) < 0) oldest = first;
+    if (!newest || compareCursors(end, newest) > 0) newest = end;
+  }
+  const empty = { turnIndex: -1, itemIndex: -1, itemId: '' };
+  return {
+    items, runs, scope, hasMore: hasMoreOlder, hasMoreOlder, hasMoreNewer,
+    oldestCursor: oldest ?? empty, newestCursor: newest ?? empty,
+    oldestTurnIndex: oldest?.turnIndex ?? -1, newestTurnIndex: newest?.turnIndex ?? -1,
+  };
+}
+
 export function installPaneMocks(items: Item[] = [], runs: ActivityRunStub[] = []): void {
   setBindingMock('GetTimelineUserMessageTicks', async () => []);
   setBindingMock('SwitchThread', async (threadId: unknown) =>
@@ -142,29 +167,6 @@ export function installPaneMocks(items: Item[] = [], runs: ActivityRunStub[] = [
   // runParallelLoad; leaving it unmocked floods every buildPane-based test
   // with a swallowed "called without a mock" console.error. No-op default.
   setBindingMock('AutoResumeThread', async () => {});
-  // The pane loads the initial slice of history via ListThreadSliceAround
-  // on switch (works for both bottom-snapshot and saved-anchor cases).
-  // `runs` are the page's activity run stubs: a run whose members the
-  // page did not all ship is described by one, and the pane's registry
-  // folds it against the rows it holds.
-  // The page's cursors bound whole units (internal/store/paging.go):
-  // a run whose members the page did not all ship still lies inside them.
-  const first = items[0] ?? null;
-  const last = items[items.length - 1] ?? null;
-  const oldestCursor = runs.reduce(
-    (cursor, stub) => {
-      const edge = { turnIndex: stub.firstTurnIndex, itemIndex: stub.firstItemIndex, itemId: stub.firstItemId };
-      return cursor === null || compareCursors(edge, cursor) < 0 ? edge : cursor;
-    },
-    first ? cursorFromItem(first) : null,
-  );
-  const newestCursor = runs.reduce(
-    (cursor, stub) => {
-      const edge = { turnIndex: stub.lastTurnIndex, itemIndex: stub.lastItemIndex, itemId: stub.lastItemId };
-      return cursor === null || compareCursors(edge, cursor) > 0 ? edge : cursor;
-    },
-    last ? cursorFromItem(last) : null,
-  );
   setBindingMock('ListThreadSliceAround', async (_thread: string, _anchor: string, _budget: number, options: { selection?: { scopeRootId?: string; tools?: boolean; digestItemId?: string } }) => {
     const selection = options.selection;
     const rootId = selection?.scopeRootId;
@@ -181,15 +183,7 @@ export function installPaneMocks(items: Item[] = [], runs: ActivityRunStub[] = [
         answerId: [...selected].reverse().find(it => it.kind === 'assistant_text')?.id ?? '',
       } });
     }
-    return {
-      items: selected, scope,
-      oldestCursor: rootId ? selected[0] ? cursorFromItem(selected[0]) : { turnIndex: -1, itemIndex: -1, itemId: '' } : oldestCursor,
-      newestCursor: rootId ? selected.at(-1) ? cursorFromItem(selected.at(-1)!) : { turnIndex: -1, itemIndex: -1, itemId: '' } : newestCursor,
-      oldestTurnIndex: selected[0]?.turnIndex ?? -1,
-      newestTurnIndex: selected.at(-1)?.turnIndex ?? -1,
-      hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
-      runs: rootId ? [] : runs,
-    };
+    return makeTimelinePage(selected, { scope, runs: rootId ? [] : runs });
   });
   setBindingMock('ListPendingInteractiveRequests', async () => ({
     approvals: [],

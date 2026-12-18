@@ -541,10 +541,10 @@ describe('<ActivityRail>', () => {
     const launchA = backgroundLaunch({ id: 'a', threadId: 'thread-A' });
     const threadA = makeThread({ id: 'thread-A' });
     const threadB = makeThread({ id: 'thread-B' });
+    const pane = await buildPane(threadA);
     setBindingMock('SwitchThread', async (id: unknown) => (id === 'thread-B' ? threadB : threadA));
     setBindingMock('ListLiveBackgroundTasks', async (id: unknown) => (id === 'thread-A' ? [launchA] : []));
 
-    const pane = await buildPane(threadA);
     pane.upsertItem(launchA);
 
     const { findByTestId, queryByTestId } = render(ActivityRailHost, { props: { pane } });
@@ -563,6 +563,7 @@ describe('<ActivityRail>', () => {
 
     // Back to A — rail re-renders and Background body remembered as open.
     await pane.switchThread(threadA);
+    expect(pane.paneErrorList).toEqual([]);
     pane.upsertItem(launchA);
     await tick();
     await tick();
