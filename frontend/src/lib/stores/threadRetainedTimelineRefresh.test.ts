@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { captureRetainedTimelineWindow, refreshRetainedTimelineWindow } from './threadRetainedTimelineRefresh';
-import { buildPane, installTimelineScopeCapability, makeItem, makeThread } from '../../test/helpers/chat';
+import { buildPane, installTimelineScopeCapability, makeItem, makeThread, makeTimelinePage } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
+import type { PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import type { ThreadPane } from './thread.svelte';
 import type { Item } from '../types/models';
 
@@ -13,8 +13,7 @@ const row = (i: number, overrides: Partial<Item> = {}) => makeItem({ id: `r${i}`
 const cursor = (i: number) => ({ turnIndex: 0, itemIndex: i, itemId: `r${i}` });
 const rows = (first: number, count: number) => Array.from({ length: count }, (_, i) => row(first + i));
 function page(items: Item[], hasMoreOlder = false, hasMoreNewer = false) {
-  return new PagedItems({ items, runs: [], oldestCursor: cursor(items[0]?.itemIndex ?? 0),
-    newestCursor: cursor(items.at(-1)?.itemIndex ?? 0), hasMore: hasMoreOlder, hasMoreOlder, hasMoreNewer });
+  return makeTimelinePage(items, { hasMoreOlder, hasMoreNewer });
 }
 function held(first = 0, last = 99, followingTail = true) {
   return { oldest: cursor(first), newest: cursor(last), count: last - first + 1, runs: [], followingTail };

@@ -1,17 +1,16 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { refreshRetainedRunWindows } from './threadRetainedRunRefresh';
 import { groupActivityRunSpans } from '../utils/activityRunSpans';
-import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
+import { buildPane, makeItem, makeThread, makeTimelinePage } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { ActivityRunStub, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
+import { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
 import type { ThreadPane } from './thread.svelte';
 import type { Item } from '../types/models';
 
 const shape = { runWindowRows: 30, inlinePreviews: false, maxBytes: 524288 };
 const row = (i: number, overrides: Partial<Item> = {}) => makeItem({ id: `r${i}`, threadId: 't',
   itemIndex: i, turnIndex: 0, kind: 'tool_call', toolName: 'Bash', rev: i + 1, ...overrides });
-const cursor = (i: number) => ({ turnIndex: 0, itemIndex: i, itemId: `r${i}` });
 function run(first: number, last: number, loadedFirst: number, loadedLast: number) {
   return new ActivityRunStub({ firstItemId: `r${first}`, lastItemId: `r${last}`,
     firstTurnIndex: 0, firstItemIndex: first, lastTurnIndex: 0, lastItemIndex: last,
@@ -20,10 +19,7 @@ function run(first: number, last: number, loadedFirst: number, loadedLast: numbe
     unshippedDigest: '0000000000000000' });
 }
 function page(items: Item[], runs: ActivityRunStub[]) {
-  return new PagedItems({ items, runs,
-    oldestCursor: runs.length ? cursor(runs[0].firstItemIndex) : cursor(items[0]?.itemIndex ?? 0),
-    newestCursor: runs.length ? cursor(runs.at(-1)!.lastItemIndex) : cursor(items.at(-1)?.itemIndex ?? 0),
-    hasMoreOlder: false, hasMoreNewer: false, oldestTurnIndex: 0, newestTurnIndex: 0 });
+  return makeTimelinePage(items, { runs });
 }
 const rows = (first: number, count: number) => Array.from({ length: count }, (_, i) => row(first + i));
 let pane: ThreadPane;

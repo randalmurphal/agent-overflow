@@ -16,7 +16,7 @@ import {
   removeReplicaWindow,
 } from '../replica';
 
-import { installPaneMocks, makeItem, makeThread } from '../../test/helpers/chat';
+import { installPaneMocks, makeItem, makeThread, makeTimelinePage as page } from '../../test/helpers/chat';
 import {
   __resetBackendIdentityForTest,
   setBackendIdentityFromBootstrap,
@@ -81,28 +81,6 @@ function countingWarmupController(onArm: () => void): PaneScrollController {
       return () => undefined;
     },
   });
-}
-
-function page(items: Item[]): PagedItems {
-  return {
-    items,
-    oldestCursor: items[0]
-      ? { turnIndex: items[0].turnIndex, itemIndex: items[0].itemIndex, itemId: items[0].id }
-      : { turnIndex: -1, itemIndex: -1, itemId: '' },
-    newestCursor: items.at(-1)
-      ? {
-          turnIndex: items.at(-1)!.turnIndex,
-          itemIndex: items.at(-1)!.itemIndex,
-          itemId: items.at(-1)!.id,
-        }
-      : { turnIndex: -1, itemIndex: -1, itemId: '' },
-    oldestTurnIndex: items[0]?.turnIndex ?? -1,
-    newestTurnIndex: items.at(-1)?.turnIndex ?? -1,
-    hasMore: false,
-    hasMoreOlder: false,
-    hasMoreNewer: false,
-    runs: [],
-  };
 }
 
 /** Install a SyncThreadWindow mock and capture every request it saw. */

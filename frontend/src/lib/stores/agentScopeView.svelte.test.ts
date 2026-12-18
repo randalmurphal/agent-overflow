@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentScopeView, type AgentScopeView } from './agentScopeView.svelte';
 import { createThreadPane } from './thread.svelte';
-import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread } from '../../test/helpers/chat';
+import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread, makeTimelinePage } from '../../test/helpers/chat';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { applyItemStreamEvent, flushItemEventQueue } from './eventsItemStream';
 import { applyTimelineMutation } from './timelineSurfaces';
 import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { setThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { setBackendIdentityFromBootstrap, __resetBackendIdentityForTest } from '../transport/backendIdentity';
-import { cursorFromItem } from './threadItems';
 import type { Item } from '../types/models';
 import { ActivityRunStub, type PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { registerPaneForTest } from './panes.svelte';
@@ -17,13 +16,8 @@ import { ACTIVE_TIMELINE_WINDOW_MAX_ITEMS, ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS }
 const threadId = 'scope-thread';
 const root = makeItem({ id: 'agent', threadId, kind: 'tool_call', toolName: 'Agent', status: 'running' });
 const row = (id: string, index: number, extra: Partial<Item> = {}) => makeItem({ id, threadId, parentId: root.id, itemIndex: index, ...extra });
-const empty = { turnIndex: -1, itemIndex: -1, itemId: '' };
-function page(items: Item[], older = false, newer = false): PagedItems {
-  return { items, runs: [], scope: { root, lifecycle: root }, hasMore: older,
-    hasMoreOlder: older, hasMoreNewer: newer, oldestTurnIndex: items[0]?.turnIndex ?? -1,
-    newestTurnIndex: items.at(-1)?.turnIndex ?? -1,
-    oldestCursor: items[0] ? { ...cursorFromItem(items[0]), itemId: items[0].id } : empty,
-    newestCursor: items.at(-1) ? { ...cursorFromItem(items.at(-1)!), itemId: items.at(-1)!.id } : empty };
+function page(items: Item[], hasMoreOlder = false, hasMoreNewer = false): PagedItems {
+  return makeTimelinePage(items, { scope: { root, lifecycle: root }, hasMoreOlder, hasMoreNewer });
 }
 const views: AgentScopeView[] = [];
 async function setup(items = [root, row('child', 1)]) {
