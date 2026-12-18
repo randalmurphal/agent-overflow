@@ -56,7 +56,8 @@ func TestACloseRacingAFailedCreationLeavesNoHiddenTab(t *testing.T) {
 
 // A close of a tab whose creation becomes a live page as the close runs
 // finds the tab in one state or the other: it never answers that the page
-// is not found, and the tab is gone.
+// is not found, and the tab is gone. Both races use ClosePage so the
+// engine releases the thread slot before the next iteration needs it.
 func TestACloseRacingACreationsPromotionFindsTheTab(t *testing.T) {
 	manager, engine := newLifecycleManager(t)
 	access := manager.Bind(Caller{ThreadID: "thread", Workspace: t.TempDir()})
@@ -73,7 +74,7 @@ func TestACloseRacingACreationsPromotionFindsTheTab(t *testing.T) {
 		start := make(chan struct{})
 		closed := async(func() error {
 			<-start
-			return manager.closePage(context.Background(), access, PageID(id), false, false)
+			return manager.ClosePage(context.Background(), access, PageID(id))
 		})
 		close(start)
 		release()
@@ -113,7 +114,7 @@ func TestACloseRacingARestoreFindsTheTab(t *testing.T) {
 		start := make(chan struct{})
 		closed := async(func() error {
 			<-start
-			return manager.closePage(context.Background(), access, PageID(page.ID), false, false)
+			return manager.ClosePage(context.Background(), access, PageID(page.ID))
 		})
 		close(start)
 		release()
