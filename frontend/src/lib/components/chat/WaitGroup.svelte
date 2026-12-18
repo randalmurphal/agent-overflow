@@ -22,7 +22,7 @@
     codexSubagentReceiverLabels?: ReadonlyMap<string, string>;
     /** The timeline's node renderer: a waited Codex spawn's completion
      * is that spawn's CARD (`SubagentGroupNode.anchor`), not a leaf. */
-    renderNode: Snippet<[TimelineNode, number]>;
+    renderNode: Snippet<[TimelineNode]>;
   } = $props();
 
   // Registry state, not local: `group.groupKey` is the `wait:` key in the
@@ -66,7 +66,7 @@
         {#if child.kind === 'leaf'}
           <TimelineLeaf {pane} item={child.item} {userMessageActions} {codexSubagentReceiverLabels} />
         {:else}
-          {@render renderNode(child, 1)}
+          {@render renderNode(child)}
         {/if}
       {/each}
       {#if hiddenChildCount > 0}

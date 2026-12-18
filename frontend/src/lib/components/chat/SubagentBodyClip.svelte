@@ -15,17 +15,15 @@
   let {
     nodes,
     getKey,
-    depth,
     maxHeight = 'min(50vh, 20rem)',
     renderNode,
     windowOwner,
   }: {
     nodes: T[];
     getKey: (node: T) => string;
-    depth: number;
     /** CSS max-height of the clip's viewport. */
     maxHeight?: string;
-    renderNode: Snippet<[T, number]>;
+    renderNode: Snippet<[T]>;
     windowOwner?: {
       readonly lastLiveContentAt: number | undefined;
       attach(controller: PaneScrollController): void;
@@ -96,7 +94,7 @@
       {scrollHost}
     >
       {#snippet children(node)}
-        {@render renderNode(node, depth)}
+        {@render renderNode(node)}
       {/snippet}
     </TimelineVirtualizer>
   </div>

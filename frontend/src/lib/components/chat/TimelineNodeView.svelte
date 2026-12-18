@@ -19,24 +19,20 @@
   let {
     pane,
     node,
-    depth,
     userMessageActions,
     codexSubagentReceiverLabels = new Map<string, string>(),
   }: {
     pane: ThreadPane;
     node: TimelineNode;
-    /** Nesting depth of this node in the timeline tree; top-level rows are 1. */
-    depth: number;
     userMessageActions?: UserMessageActions;
     codexSubagentReceiverLabels?: ReadonlyMap<string, string>;
   } = $props();
 </script>
 
-{#snippet renderNode(child: TimelineNode, childDepth: number)}
+{#snippet renderNode(child: TimelineNode)}
   <TimelineNodeView
     {pane}
     node={child}
-    depth={childDepth}
     {userMessageActions}
     {codexSubagentReceiverLabels}
   />
@@ -51,7 +47,7 @@
     {codexSubagentReceiverLabels}
   />
 {:else if node.kind === 'group'}
-  <SubagentGroup {pane} group={node} {depth} {renderNode} />
+  <SubagentGroup {pane} group={node} />
 {:else if node.kind === 'wait_group'}
   <WaitGroup
     {pane}
@@ -66,7 +62,6 @@
   <ActivityRun
     {pane}
     run={node}
-    {depth}
     live={node.live}
     atTail={node.atTail}
     {renderNode}

@@ -1,8 +1,8 @@
 // Agent visibility, the NOTIFICATION criterion
 // (docs/specs/agent-visibility.md § "Success criteria", Q11):
 //
-//   A top-level agent's stop is a card in the main timeline; a nested
-//   one's is inside its parent's card. No agent stop rings a bell.
+//   Stops belong to the nearest running agent's transcript or the main
+//   timeline. No agent stop rings a bell.
 //
 // Two backgrounded agents finish in the same turn: one launched by the
 // main thread, one launched by that agent. Each stop is its completion
@@ -138,7 +138,7 @@ test('a background agent rings no bell at any depth: its card sits at the comple
   await expect(topCard.getByTestId('subagent-group-tools').first()).toHaveText('9 tools');
   await expect(timeline.locator('[data-item-id="complete:tu-top"]')).toHaveCount(0);
   expect(await completionGap(spawnRow, topCard)).toBeGreaterThan(-1);
-  // The nested completion sits inside the outer card, never at top level.
+  // The nested completion stays in the outer agent's transcript.
   await expect(timeline.locator('[data-item-id="complete:tu-nested"]')).toHaveCount(0);
 
   // --- The nested agent stays out of the inline digest ---------------

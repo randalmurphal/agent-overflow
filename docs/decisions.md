@@ -522,8 +522,7 @@ Mechanism in
   it sits at: the numbers reported there, the duration from the launch to
   that stop, and every row up to it. A Codex card keeps its execution: its
   saved bounds, or without them the rows since the previous completion.
-  Card headers, the depth-cap marker and the tray show tools and tokens,
-  never a row count. Mechanism:
+  Card headers and the tray show tools and tokens, never a row count. See
   [immutable agent history](specs/agent-visibility.md#immutable-agent-history)
   and [agent runs and stops](specs/agent-visibility.md#agent-runs-and-stops).
 - A Codex child's answer is a normal message; never a special final-answer

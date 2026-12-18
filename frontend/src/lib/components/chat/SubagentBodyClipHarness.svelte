@@ -38,4 +38,4 @@
     {node.kind === 'leaf' ? node.item.summary : node.kind}
   </div>
 {/snippet}
-<SubagentBodyClip getKey={timelineNodeKey} {nodes} depth={1} {renderNode} {windowOwner} />
+<SubagentBodyClip getKey={timelineNodeKey} {nodes} {renderNode} {windowOwner} />

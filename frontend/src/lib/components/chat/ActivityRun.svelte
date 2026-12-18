@@ -50,14 +50,12 @@
   let {
     pane,
     run,
-    depth,
     live,
     atTail,
     renderNode,
   }: {
     pane: PaneSession & RevealRead & ScrollHost & TimelineSource;
     run: ActivityRunNode;
-    depth: number;
     /** This run holds the timeline's tail, so new activity lands here. */
     live: boolean;
     /**
@@ -69,7 +67,7 @@
      * glide's whole remainder in one frame (the 2026-08-19 in-run jump).
      */
     atTail: boolean;
-    renderNode: Snippet<[TimelineNode, number]>;
+    renderNode: Snippet<[TimelineNode]>;
   } = $props();
 
   let clipEl = $state<HTMLElement | undefined>();
@@ -770,7 +768,7 @@
                   class={cutThrough && pendingCut?.isCut(child) ? PENDING_CUT_DIM_CLASS : undefined}
                   data-pending-cut={cutThrough && pendingCut?.isCut(child) ? 'true' : undefined}
                 >
-                  {@render renderNode(child, depth)}
+                  {@render renderNode(child)}
                 </div>
               {/each}
               {#if hiddenLater > 0}

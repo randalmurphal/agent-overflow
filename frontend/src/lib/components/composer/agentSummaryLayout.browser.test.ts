@@ -1,13 +1,14 @@
 import { expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import '../../../app.css';
-import { makeItem } from '../../../test/helpers/chat';
+import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 import { raf } from '../../../test/helpers/browserFrames';
 import { applySubagentProgress } from '../../stores/subagentProgress.svelte';
+import type { Item } from '../../types/models';
 import type { TrayTask } from '../../utils/backgroundTray';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import BackgroundTaskTrayRow from './BackgroundTaskTrayRow.svelte';
-import SubagentGroupTestHarness from '../chat/SubagentGroupTestHarness.svelte';
+import SubagentGroup from '../chat/SubagentGroup.svelte';
 
 const activity = 'Searching for Reuters March coverage and checking the original sources';
 
@@ -27,21 +28,24 @@ function expectInside(element: HTMLElement, container: HTMLElement): void {
 }
 
 function agent(provider: 'claude' | 'codex') {
-  const launch = makeItem({
+  return makeItem({
     id: 'agent-launch', threadId: 'thread-layout', kind: 'tool_call',
     toolName: provider === 'claude' ? 'Agent' : 'collab_agent', status: 'running',
     payloadMeta: JSON.stringify({ input: { subagent_type: 'Research original financial sources', description: activity } }),
     meta: JSON.stringify({ input: { tool: 'spawn_agent', receiverThreadIds: ['child'], newAgentNickname: 'Research original financial sources', newAgentRole: 'explorer', prompt: activity } }),
   });
+}
+
+function showProgress(launch: Item) {
   applySubagentProgress({ threadId: launch.threadId, itemId: launch.id, updatedAt: 1,
     progress: { toolUses: 66, totalTokens: 117_500, activity } });
-  return launch;
 }
 
 for (const provider of ['claude', 'codex'] as const) {
   for (const compact of [false, true]) {
     it(`${provider} tray fits long labels and controls, compact=${compact}`, async () => {
       const launch = agent(provider);
+      showProgress(launch);
       const task: TrayTask = { rowId: launch.id, anchor: launch, launch, completion: null, status: 'running', elapsedMs: 320_000, depth: 0 };
       const target = host();
       target.classList.toggle('layout-compact', compact);
@@ -103,7 +107,9 @@ for (const provider of ['claude', 'codex'] as const) {
 it('inline agent metrics stay visible and previews align at narrow and wide widths', async () => {
   const parent = agent('claude');
   const target = host();
-  const view = render(SubagentGroupTestHarness, { target, props: { group: {
+  const pane = await buildPane(makeThread({ id: parent.threadId, provider: 'claude' }), [parent]);
+  showProgress(parent);
+  const view = render(SubagentGroup, { target, props: { pane, group: {
     kind: 'group', parent, anchor: parent, groupKey: parent.id, children: [],
     descendantCount: 180, loadedDescendantCount: 0, latestChildSummary: '',
   } } });

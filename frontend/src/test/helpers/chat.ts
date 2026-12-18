@@ -1,3 +1,4 @@
+import { includesDigestItem } from '../../lib/stores/timelineDigest';
 import { compareTimelinePositions } from '../../lib/utils/timelinePosition';
 import { onTestFinished } from 'vitest';
 import { createThreadRowUiState, type PayloadExpansionLease } from '../../lib/stores/threadRowUiState.svelte';
@@ -178,10 +179,12 @@ export function installPaneMocks(items: Item[] = [], runs: ActivityRunStub[] = [
     const lifecycle = rootId ? [...items].reverse().find(item => item.meta?.includes(`"transcript_root_id":"${rootId}"`)) ?? root : undefined;
     const scope = root && lifecycle ? { root, lifecycle, completion: [...items].reverse().find(item => item.completionOf === lifecycle.id) } : undefined;
     if (scope && selection?.digestItemId) {
-      Object.assign(scope, { digest: {
+      const digest = {
         promptId: selected.find(it => it.kind === 'user_text')?.id ?? '',
         answerId: [...selected].reverse().find(it => it.kind === 'assistant_text')?.id ?? '',
-      } });
+      };
+      Object.assign(scope, { digest });
+      return makeTimelinePage(selected.filter(item => includesDigestItem(item, digest)), { scope });
     }
     return makeTimelinePage(selected, { scope, runs: rootId ? [] : runs });
   });
