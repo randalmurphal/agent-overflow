@@ -21,14 +21,8 @@ import { parseJsonObject } from './parseJsonObject';
 export function withoutNestedAgentCards(node: TimelineNode): TimelineNode | null {
   if (node.kind === 'group') return null;
   if (node.kind !== 'wait_group') return node;
-  const children = node.children
-    .map(withoutNestedAgentCards)
-    .filter((child): child is TimelineNode => child !== null);
-  return {
-    ...node,
-    children,
-    descendantCount: children.length,
-  };
+  const children = node.children.filter(child => child.kind === 'leaf');
+  return children.length === node.children.length ? node : { ...node, children };
 }
 
 /**

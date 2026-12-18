@@ -130,38 +130,29 @@ export interface AutoLoadZoneThresholds {
 // fetching another page on the same edge.
 const AUTO_LOAD_COOLDOWN_MS = 350;
 
-/**
- * Where a row lands in a node list. `itemId` is the row the node holds:
- * the target itself, the agent launch whose card folds it, or the
- * lifecycle row whose card replaces its hidden bell. A jump points an
- * activity run at this id, never at a row the run does not hold.
- */
+// The row held by the run can differ from the requested item.
 export interface ResolvedTimelineNode {
   index: number;
   itemId: string;
 }
 
-/**
- * Resolve `itemId` to the node that shows it: the node holding it, else
- * the launch that folds it (`visibleTimelineItemIdForItem`), else, for a
- * bell the notification filter hid, the first of its covering rows that
- * resolves (`notificationCoverIds`). Null when no node shows it.
- */
+// A withheld completion can still resolve to its launch. A hidden
+// notification resolves through the lifecycle rows that replaced it.
 export function resolveVisibleTimelineNode(
   nodes: readonly TimelineNode[],
   items: readonly Item[],
   itemId: string,
 ): ResolvedTimelineNode | null {
-  const own = resolveThroughAncestry(nodes, items, itemId);
+  const own = resolveRowOrLaunch(nodes, items, itemId);
   if (own) return own;
   for (const cover of notificationCoverIds(items, itemId)) {
-    const covered = resolveThroughAncestry(nodes, items, cover);
+    const covered = resolveRowOrLaunch(nodes, items, cover);
     if (covered) return covered;
   }
   return null;
 }
 
-function resolveThroughAncestry(
+function resolveRowOrLaunch(
   nodes: readonly TimelineNode[],
   items: readonly Item[],
   itemId: string,

@@ -84,9 +84,7 @@ function mkGroup(
     parent,
     anchor: parent,
     groupKey: parentId,
-    children: [],
     descendantCount: 0,
-    loadedDescendantCount: 0,
     latestChildSummary: '',
     ...rest,
   };
@@ -512,14 +510,12 @@ describe('<SubagentGroup>', () => {
       parent: mkItem({ id: 'wait', kind: 'tool_call', toolName: 'wait_agent' }),
       groupKey: 'wait:wait',
       children: [nested, ordinary],
-      descendantCount: 2,
     };
 
     const sanitized = withoutNestedAgentCards(wait);
     expect(sanitized?.kind).toBe('wait_group');
     if (sanitized?.kind !== 'wait_group') throw new Error('wait group was removed');
     expect(sanitized.children).toEqual([ordinary]);
-    expect(sanitized.descendantCount).toBe(1);
   });
 
   it('shows loading until the scoped read returns an empty page', async () => {

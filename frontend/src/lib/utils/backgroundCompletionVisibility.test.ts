@@ -118,7 +118,6 @@ describe('background completion visibility (filter + grouping, production order)
     const nodes = project([
       mkItem({ id: 'lead', itemIndex: 0, summary: 'launching' }),
       ...backgroundTask({ toolName: 'Agent', launchId: 'agent-1', taskId: 'T1', at: 1 }),
-      mkItem({ id: 'child', itemIndex: 2, kind: 'tool_call', toolName: 'Bash', parentId: 'agent-1', summary: 'Bash: ls' }),
       mkItem({ id: 'main-prose', itemIndex: 5, summary: 'main keeps going' }),
     ]);
 
@@ -137,7 +136,6 @@ describe('background completion visibility (filter + grouping, production order)
     const card = nodes[3];
     if (card.kind !== 'group') throw new Error('expected the completion point to be the card');
     expect(card.parent.id).toBe('agent-1');
-    expect(card.children.map((child) => timelineNodeItemId(child))).toEqual(['child']);
     expect(findTimelineNodeIndex(nodes, 'complete:agent-1')).toBe(3);
   });
 
@@ -158,47 +156,34 @@ describe('background completion visibility (filter + grouping, production order)
     expect(nodes.every((node) => node.kind === 'leaf')).toBe(true);
   });
 
-  it('a nested background agent: its completion row sits inside the parent card, no bell is written', () => {
-    // An agent's stops ring no bell at any depth, so there is none to hide;
-    // the completion row is still a row, inside the launching agent's body.
+  it('shows a nested completion once in the outer agent transcript', () => {
     const nodes = project([
-      ...backgroundTask({ toolName: 'Agent', launchId: 'outer', taskId: 'T3', at: 0, completedAt: 12 }),
       ...backgroundTask({ toolName: 'Agent', launchId: 'inner', taskId: 'T4', at: 1, parentId: 'outer' }),
       mkItem({ id: 'outer-prose', itemIndex: 3, parentId: 'outer', summary: 'outer continues' }),
     ]);
 
     expect(bellsIn(nodes)).toEqual([]);
     expect(rowsCarrying(nodes, 'complete:inner')).toBe(1);
-    expect(rowsCarrying(nodes, 'complete:outer')).toBe(1);
-    expect(nodes.map((node) => timelineNodeItemId(node))).toEqual(['outer', 'complete:outer']);
-    expect(nodes[0].kind).toBe('leaf');
-    const outer = nodes[1];
-    if (outer.kind !== 'group') throw new Error('expected the outer completion point to be a card');
-    expect(outer.children.map((child) => timelineNodeItemId(child))).toEqual([
+    expect(nodes.map(timelineNodeItemId)).toEqual([
       'inner',
       'outer-prose',
       'complete:inner',
     ]);
-    expect(outer.children[0].kind).toBe('leaf');
-    expect(outer.children[2].kind).toBe('group');
+    expect(nodes[0].kind).toBe('leaf');
+    expect(nodes[2].kind).toBe('group');
   });
 
-  it('a parked agent: a card at every stop with every row up to it, and an older build’s agent bell stays', () => {
+  it('keeps every parked stop and a legacy bell at its own position', () => {
     const meta = JSON.stringify({ task_id: 'T7', toolName: 'Agent', input: { description: 'gate watcher' } });
     const stop = (id: string, itemIndex: number, status: 'parked' | 'completed') => mkItem({
       id, itemIndex, kind: 'tool_completion', toolName: 'Agent', isBackground: true, completionOf: 'agent', status, meta,
     });
     const nodes = project([
       mkItem({ id: 'agent', itemIndex: 0, kind: 'tool_call', toolName: 'Agent', isBackground: true, status: 'running', meta }),
-      mkItem({ id: 'run-1-tool', itemIndex: 1, kind: 'tool_call', toolName: 'Bash', parentId: 'agent' }),
       stop('complete:agent:parked:u1', 2, 'parked'),
       mkItem({ id: 'legacy-bell', itemIndex: 3, kind: 'notification', toolName: 'Agent', summary: 'Agent reported', meta }),
-      mkItem({ id: 'wake-1', itemIndex: 4, kind: 'user_text', role: 'user', parentId: 'agent' }),
-      mkItem({ id: 'run-2-tool', itemIndex: 5, kind: 'tool_call', toolName: 'Bash', parentId: 'agent' }),
       mkItem({ id: 'main-prose', itemIndex: 6, summary: 'meanwhile' }),
       stop('complete:agent:parked:u2', 7, 'parked'),
-      mkItem({ id: 'wake-2', itemIndex: 8, kind: 'user_text', role: 'user', parentId: 'agent' }),
-      mkItem({ id: 'run-3-tool', itemIndex: 9, kind: 'tool_call', toolName: 'Bash', parentId: 'agent' }),
       stop('complete:agent', 10, 'completed'),
     ]);
 
@@ -211,52 +196,32 @@ describe('background completion visibility (filter + grouping, production order)
       'complete:agent:parked:u2',
       'complete:agent',
     ]);
-    const runs = [nodes[1], nodes[4], nodes[5]].map((card) => {
-      if (card.kind !== 'group') throw new Error('expected every stop to be a card');
-      return card.children.map((child) => timelineNodeItemId(child));
-    });
-    expect(runs).toEqual([
-      ['run-1-tool'],
-      ['run-1-tool', 'wake-1', 'run-2-tool'],
-      ['run-1-tool', 'wake-1', 'run-2-tool', 'wake-2', 'run-3-tool'],
-    ]);
+    expect(nodes.filter(node => node.kind === 'group').map(node => node.anchor.status))
+      .toEqual(['parked', 'parked', 'completed']);
   });
 
-  it('a nested parked agent: each of its stops is a card inside the parent card', () => {
-    const outerMeta = JSON.stringify({ task_id: 'T8', toolName: 'Agent', input: { description: 'outer' } });
+  it('places every stop of a nested agent in the outer transcript', () => {
     const innerMeta = JSON.stringify({ task_id: 'T9', toolName: 'Agent', input: { description: 'inner' } });
     const agentRow = (id: string, itemIndex: number, overrides: Partial<Item>) => mkItem({
       id, itemIndex, toolName: 'Agent', isBackground: true, ...overrides,
     });
     const nodes = project([
-      agentRow('outer', 0, { kind: 'tool_call', status: 'running', meta: outerMeta }),
       agentRow('inner', 1, { kind: 'tool_call', status: 'running', parentId: 'outer', meta: innerMeta }),
-      mkItem({ id: 'inner-run-1', itemIndex: 2, kind: 'tool_call', toolName: 'Bash', parentId: 'inner' }),
       agentRow('complete:inner:parked:u1', 3, {
         kind: 'tool_completion', status: 'parked', parentId: 'outer', completionOf: 'inner', meta: innerMeta,
       }),
       mkItem({ id: 'outer-prose', itemIndex: 4, parentId: 'outer', summary: 'outer continues' }),
-      mkItem({ id: 'inner-wake', itemIndex: 5, kind: 'user_text', role: 'user', parentId: 'inner' }),
-      mkItem({ id: 'inner-run-2', itemIndex: 6, kind: 'tool_call', toolName: 'Bash', parentId: 'inner' }),
       agentRow('complete:inner', 7, { kind: 'tool_completion', parentId: 'outer', completionOf: 'inner', meta: innerMeta }),
-      agentRow('complete:outer', 8, { kind: 'tool_completion', completionOf: 'outer', meta: outerMeta }),
     ]);
 
     expect(bellsIn(nodes)).toEqual([]);
-    expect(nodes.map((node) => timelineNodeItemId(node))).toEqual(['outer', 'complete:outer']);
-    const outer = nodes[1];
-    if (outer.kind !== 'group') throw new Error('expected the outer completion point to be a card');
-    expect(outer.children.map((child) => timelineNodeItemId(child))).toEqual([
+    expect(nodes.map(timelineNodeItemId)).toEqual([
       'inner',
       'complete:inner:parked:u1',
       'outer-prose',
       'complete:inner',
     ]);
-    const innerRuns = [outer.children[1], outer.children[3]].map((card) => {
-      if (card.kind !== 'group') throw new Error('expected every nested stop to be a card');
-      return card.children.map((child) => timelineNodeItemId(child));
-    });
-    expect(innerRuns).toEqual([['inner-run-1'], ['inner-run-1', 'inner-wake', 'inner-run-2']]);
+    expect(nodes.map(node => node.kind)).toEqual(['leaf', 'group', 'leaf', 'group']);
   });
 
   it('a watch task keeps its bells: they are the history, not a redundant ping', () => {

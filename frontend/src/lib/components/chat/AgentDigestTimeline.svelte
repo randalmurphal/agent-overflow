@@ -48,9 +48,8 @@
     const scoped = transcript.pane;
     void scoped.activityRuns.revision;
     void scoped.loading;
-    const scopeRootId = scoped.agentScopeRootId;
     const items = scoped.activityRuns.loadedItems(transcript.items);
-    const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items, scopeRootId), {
+    const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items), {
       identity: scoped.activityRuns, getItem: scoped.getItemById, withheld: [],
       windowReachesTail: !scoped.hasMoreNewer, promptedItemIds: scoped.promptedItemIds,
     }));

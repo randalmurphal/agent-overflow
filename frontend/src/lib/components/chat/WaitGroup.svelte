@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import SubagentGroup from './SubagentGroup.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
-  import { timelineNodeKey, type TimelineNode, type WaitGroupNode } from '../../utils/subagentGrouping';
+  import { timelineNodeKey, type WaitGroupNode } from '../../utils/subagentGrouping';
   import TimelineLeaf from './TimelineLeaf.svelte';
   import type { UserMessageActions } from './userMessageActions';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
@@ -14,15 +14,11 @@
     group,
     userMessageActions,
     codexSubagentReceiverLabels = new Map<string, string>(),
-    renderNode,
   }: {
     pane: ThreadPane;
     group: WaitGroupNode;
     userMessageActions?: UserMessageActions;
     codexSubagentReceiverLabels?: ReadonlyMap<string, string>;
-    /** The timeline's node renderer: a waited Codex spawn's completion
-     * is that spawn's CARD (`SubagentGroupNode.anchor`), not a leaf. */
-    renderNode: Snippet<[TimelineNode]>;
   } = $props();
 
   // Registry state, not local: `group.groupKey` is the `wait:` key in the
@@ -66,7 +62,7 @@
         {#if child.kind === 'leaf'}
           <TimelineLeaf {pane} item={child.item} {userMessageActions} {codexSubagentReceiverLabels} />
         {:else}
-          {@render renderNode(child)}
+          <SubagentGroup {pane} group={child} />
         {/if}
       {/each}
       {#if hiddenChildCount > 0}

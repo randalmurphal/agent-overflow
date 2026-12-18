@@ -100,7 +100,6 @@ export function createTimelineRowUiPrune(
       {
         nodeBuffer: ROW_UI_RETAIN_NODE_BUFFER,
         tailNodeCount: ROW_UI_RETAIN_TAIL_NODE_COUNT,
-        isGroupExpanded: pane.isSubagentGroupExpanded,
         resolveItem: pane.getItemById,
       },
     );

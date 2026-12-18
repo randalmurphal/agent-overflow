@@ -29,13 +29,11 @@
   let {
     pane,
     item,
-    orphan = false,
     userMessageActions,
     codexSubagentReceiverLabels = new Map<string, string>(),
   }: {
     pane: ThreadPane;
     item: Item;
-    orphan?: boolean;
     userMessageActions?: UserMessageActions;
     codexSubagentReceiverLabels?: ReadonlyMap<string, string>;
   } = $props();
@@ -97,16 +95,6 @@
   data-item-status={displayItem.status}
   data-discarded={discarded ? 'true' : undefined}
 >
-  {#if orphan}
-    <div
-      class="mb-1 flex items-center gap-2 text-xs text-warning"
-      role="status"
-      aria-label="Orphan Subagent Item"
-    >
-      <span aria-hidden="true">⚠</span>
-      <span>Orphan subagent entry — parent tool call not found.</span>
-    </div>
-  {/if}
   <!-- AskUserQuestion no longer suppressed: the backend now persists
        it as a normal tool_call → tool_completion lifecycle. The
        in-composer ComposerPendingUserInputPanel still drives the live

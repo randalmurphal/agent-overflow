@@ -9,29 +9,20 @@ import {
   revealActivityRunItem,
   type ActivityRunReveal,
 } from './activityRunWindow';
-import type { ActivityRunNode, TimelineNode } from './subagentGrouping';
+import type { ActivityRunNode, ActivityRunChild } from './subagentGrouping';
 
-function leaf(id: string): TimelineNode {
+function leaf(id: string): ActivityRunChild {
   return { kind: 'leaf', item: makeItem({ id, kind: 'tool_call', toolName: 'Bash' }) };
 }
 
-/** A subagent card: one run row, several items, none of them the row's own. */
-function card(parentId: string, childId: string): TimelineNode {
-  const parent = makeItem({ id: parentId, kind: 'tool_call', toolName: 'Task' });
-  return {
-    kind: 'group',
-    parent,
-    anchor: parent,
-    groupKey: parentId,
-    children: [leaf(childId)],
-    descendantCount: 1,
-    loadedDescendantCount: 1,
-    latestChildSummary: '',
-  };
+function waitForResult(id: string, resultId: string): ActivityRunChild {
+  const parent = makeItem({ id, kind: 'tool_call', toolName: 'wait_agent' });
+  const item = makeItem({ id: resultId, kind: 'tool_completion' });
+  return { kind: 'wait_group', parent, groupKey: id, children: [{ kind: 'leaf', item }] };
 }
 
 function run(
-  children: TimelineNode[],
+  children: ActivityRunChild[],
   window: { from: number; rows: number },
 ): ActivityRunNode {
   return {
@@ -51,7 +42,7 @@ function run(
   };
 }
 
-function rows(n: number): TimelineNode[] {
+function rows(n: number): ActivityRunChild[] {
   return Array.from({ length: n }, (_, i) => leaf(`i${i}`));
 }
 
@@ -60,8 +51,8 @@ describe('activityRunRowIndexOfItem', () => {
     expect(activityRunRowIndexOfItem(run(rows(5), { from: 0, rows: 5 }), 'i3')).toBe(3);
   });
 
-  it('finds the card a nested item is inside', () => {
-    const node = run([leaf('i0'), card('agent', 'agent-child')], { from: 0, rows: 2 });
+  it('finds the wait containing a result', () => {
+    const node = run([leaf('i0'), waitForResult('wait', 'agent-child')], { from: 0, rows: 2 });
 
     expect(activityRunRowIndexOfItem(node, 'agent-child')).toBe(1);
   });
@@ -95,9 +86,9 @@ describe('activityRunFocusWindow', () => {
       .toEqual({ rows: 10, startItemId: null, from: 90 });
   });
 
-  it('anchors on the card, not the item, for a nested target', () => {
+  it('anchors on the wait for a nested result', () => {
     const node = run(
-      [...rows(20), card('agent', 'agent-child'), ...rows(20)],
+      [...rows(20), waitForResult('wait', 'agent-child'), ...rows(20)],
       { from: 31, rows: 10 },
     );
 
@@ -197,7 +188,7 @@ describe('revealActivityRunItem', () => {
     // A jump is resolved when the reader clicks, against a node the projection
     // built earlier. If an older-side prune took `i35` in between, writing it
     // would be coerced to tail-follow by the registry AND reported as a broken
-    // TimelineNode kind — a false positive on the one writer that cannot read
+    // ActivityRunChild kind — a false positive on the one writer that cannot read
     // from a live node. Ask first; write the answer the coercion would give.
     const reveal = registry(true, (id) => id !== 'i35');
     const node = run(rows(100), { from: 90, rows: 10 });

@@ -357,30 +357,6 @@ export const NO_LOADED_SUBAGENT_CHILDREN: SubagentLaunchContext = {
 };
 
 /**
- * Build a context over a list of loaded items. The parent-id index is
- * built on FIRST USE, not eagerly: `subagentLaunchInfo` reaches
- * `hasChildren` only for `Skill` rows, so a window with none never pays
- * for the pass.
- */
-export function subagentLaunchContextFrom(
-  items: readonly Item[],
-): SubagentLaunchContext {
-  let parentIds: Set<string> | null = null;
-  return {
-    hasChildren(itemId: string): boolean {
-      if (parentIds === null) {
-        parentIds = new Set<string>();
-        for (const item of items) {
-          const parentId = item.parentId ?? '';
-          if (parentId) parentIds.add(parentId);
-        }
-      }
-      return parentIds.has(itemId);
-    },
-  };
-}
-
-/**
  * Meta key the store stamps on every anchor it finds children for
  * (internal/store/subagent_items.go `decorateSubagentAnchors`). Read here
  * rather than in `subagentGrouping.ts` because forked-Skill detection is

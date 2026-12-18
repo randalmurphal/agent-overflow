@@ -1,13 +1,8 @@
 <script lang="ts">
-  // One timeline node dispatched by kind: the leaf and group renderers the
-  // transcript is made of. Every surface that renders transcript rows
-  // mounts this (the main timeline, the agent pane's scoped timeline and
-  // the background tray's digest), so a row can never look different
-  // depending on which surface shows it. Container nodes take the same
-  // component back as their `renderNode` snippet, which is how nesting
-  // recurses without any surface knowing the node kinds.
+  // Main and agent transcripts use the same renderer. A run renders
+  // one level of rows through the same snippet.
   import type { ThreadPane } from '../../stores/thread.svelte';
-  import type { TimelineNode } from '../../utils/subagentGrouping';
+  import type { ActivityRunChild, TimelineNode } from '../../utils/subagentGrouping';
   import type { UserMessageActions } from './userMessageActions';
   import ActivityRun from './ActivityRun.svelte';
   import ReadGroupRow from './ReadGroupRow.svelte';
@@ -29,7 +24,7 @@
   } = $props();
 </script>
 
-{#snippet renderNode(child: TimelineNode)}
+{#snippet renderNode(child: ActivityRunChild)}
   <TimelineNodeView
     {pane}
     node={child}
@@ -42,7 +37,6 @@
   <TimelineLeaf
     {pane}
     item={node.item}
-    orphan={node.orphan === true}
     {userMessageActions}
     {codexSubagentReceiverLabels}
   />
@@ -54,7 +48,6 @@
     group={node}
     {userMessageActions}
     {codexSubagentReceiverLabels}
-    {renderNode}
   />
 {:else if node.kind === 'read_group'}
   <ReadGroupRow {pane} group={node} />

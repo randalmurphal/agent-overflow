@@ -10,7 +10,6 @@ import type {
   TimelineSource,
   TimelineWindow,
 } from '../../stores/threadPaneRoles';
-import { inTimelineScope } from '../../utils/timelineSelection';
 import { formatElapsedSeconds } from '../../utils/format';
 import {
   enforceUniqueTimelineNodeKeys,
@@ -18,6 +17,7 @@ import {
   groupItemsBySubagent,
   sliceRevealedNodes,
   type TimelineNode,
+  type ActivityRunChild,
 } from '../../utils/subagentGrouping';
 import { groupConsecutiveReads } from '../../utils/readGrouping';
 import { groupActivityRuns } from '../../utils/activityRunGrouping';
@@ -37,7 +37,7 @@ import { itemsWithinLoadedWindow } from '../../stores/threadItems';
 import { getFlushedForThread } from '../../stores/sendQueue.svelte';
 
 /** Shared, so the common "gate is holding nothing" case allocates nothing. */
-const NO_WITHHELD_NODES: readonly TimelineNode[] = [];
+const NO_WITHHELD_NODES: readonly ActivityRunChild[] = [];
 
 export interface TimelineRowProjectionOptions {
   getPane(): PaneSession & TimelineSource & RowUiRegistry & RevealRead
@@ -46,7 +46,7 @@ export interface TimelineRowProjectionOptions {
 
 export interface TimelineRowProjection {
   /** Reactive — the structural snapshot, before the reveal gate. */
-  readonly groupedNodes: TimelineNode[];
+  readonly groupedNodes: ActivityRunChild[];
   /** Reactive — the reveal-gated set the virtualizer renders. */
   readonly revealedNodes: TimelineNode[];
   readonly codexReceiverLabels: ReadonlyMap<string, string>;
@@ -82,7 +82,6 @@ export function createTimelineRowProjection(
     // render only on that scope's surface. The edges move with the
     // window, so a cursor change alone re-derives here.
     void options.getPane().activityRuns.windowRevision;
-    const scopeRootId = options.getPane().agentScopeRootId;
     const oldest = options.getPane().oldestLoadedCursor;
     const newest = options.getPane().newestLoadedCursor;
     return untrack(() => {
@@ -92,15 +91,15 @@ export function createTimelineRowProjection(
         (item) => !pendingIds.has(item.id) || !isPendingFlushRow(item),
       );
       const loadedIds = new Set(pane.activityRuns.loadedItems(visibleItems).map(item => item.id));
-      // Relationship lookup sees retained agent context and children; only
-      // positional roots are constrained by the history window.
+      // A retained row outside the visible span can still supply a launch
+      // or a wait header. Only loaded positions reach the virtualizer.
       // A hidden bell is a physical run member that never reaches a run
       // row, so the registry is told it will not open one.
       const graph = groupItemsBySubagent(filterRedundantNotifications(
         pane.items,
-        item => !inTimelineScope(item, scopeRootId) || loadedIds.has(item.id),
+        item => loadedIds.has(item.id),
         bell => pane.activityRuns.noteMemberHidden(bell.id),
-      ), scopeRootId);
+      ));
       return groupConsecutiveReads(graph.filter(node => loadedIds.has(timelineNodeItemId(node))));
     });
   });

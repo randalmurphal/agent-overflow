@@ -97,12 +97,8 @@
   // preview come from the backend decoration on the live anchor, which
   // triage re-pushes as the children are written.
   let decorated = $derived(decoratedSubagentAggregates(parent, completionItem));
-  // Max, not replace: the same reconciliation `subagentGroupNode` does,
-  // re-run against the live anchor. The node's count covers the children a
-  // scoped window loads and whatever decoration existed when it was built;
-  // only the decoration can move without a structural bump. Taking the max
-  // picks up a decoration that lands mid-turn and falls back to the
-  // structural count (never to zero) if a later upsert arrives without one.
+  // An update can omit the decoration. Keep the count and preview
+  // available when the structural row was built.
   let descendantCount = $derived(Math.max(group.descendantCount, decorated.count));
   // The backend ranks a card's children; the node's build-time preview
   // stands in only for a write that carries no decoration at all.
@@ -118,15 +114,8 @@
   let inputObject = $derived(readClaudeSubagentInput(payloadMeta, parentMeta));
   let parentToolName = $derived((parent.toolName ?? '').trim());
 
-  // The provider-neutral launch identity: kind chip, display name,
-  // async-ness. The context answers "does this launch have children?"
-  // from the node (built from the rows the window holds) and the live
-  // anchor's decoration. A group node whose row somehow stops answering
-  // the predicate (cannot happen for the kinds the grouping mints, but the
-  // type allows it) falls back to a plain foreground agent presentation
-  // rather than a blank header.
   let launchCtx = $derived<SubagentLaunchContext>({
-    hasChildren: () => group.children.length > 0 || descendantCount > 0,
+    hasChildren: () => descendantCount > 0,
     threadProvider: pane.thread?.provider,
   });
   let identityItem = $derived(parent.toolName === 'collab_agent' && completionItem

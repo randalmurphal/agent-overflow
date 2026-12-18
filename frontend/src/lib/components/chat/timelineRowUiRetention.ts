@@ -18,7 +18,6 @@ export interface TimelineRowUiRetentionRange {
 export interface TimelineRowUiRetentionOptions {
   nodeBuffer: number;
   tailNodeCount: number;
-  isGroupExpanded(groupKey: string): boolean;
   /**
    * `pane.getItemById`. Timeline nodes carry the item refs they were
    * built from, and those are frozen at the last STRUCTURAL rebuild —
@@ -118,20 +117,8 @@ export function collectTimelineRowUiRetention(
 
 type RetainableItem = Pick<Item, 'id' | 'threadId' | 'payloadId'>;
 
-/**
- * The row this node describes AS IT IS NOW, or the node's own snapshot
- * when the store no longer holds it.
- *
- * The fallback is the right answer for an id that does not resolve, not a
- * concession: a row leaves the window by being pruned or by being folded
- * into a subagent aggregate, and in both cases the last thing known about
- * it is what the node carries. Retaining that costs one entry in a set
- * already bounded by the node band, and it keeps the reader's expansion
- * alive across the fold/unfold round trip; dropping it would dispose
- * state a card re-expansion immediately asks for. A row that is genuinely
- * gone for good stops appearing in the node band on the next structural
- * pass, and its state is disposed then.
- */
+// Use live payload ids when available. A launch on another page may
+// only be available through its completion's embedded context.
 function currentItem(
   options: TimelineRowUiRetentionOptions,
   embedded: RetainableItem,
@@ -187,7 +174,7 @@ function retainNode(
   retained.groupKeys.add(node.groupKey);
   retainItem(retained, currentItem(options, node.parent));
 
-  if (node.kind === 'group' && !options.isGroupExpanded(node.groupKey)) return;
+  if (node.kind === 'group') return;
   for (const child of node.children) {
     retainNode(retained, child, options);
   }
@@ -216,9 +203,9 @@ function retainActiveGroupKeys(
   }
 
   let containsActiveItem = activeItemIds.has(node.parent.id);
-  for (const child of node.children) {
-    if (retainActiveGroupKeys(retained, child, activeItemIds)) {
-      containsActiveItem = true;
+  if (node.kind === 'wait_group') {
+    for (const child of node.children) {
+      if (retainActiveGroupKeys(retained, child, activeItemIds)) containsActiveItem = true;
     }
   }
   if (containsActiveItem) {

@@ -110,8 +110,8 @@ it('inline agent metrics stay visible and previews align at narrow and wide widt
   const pane = await buildPane(makeThread({ id: parent.threadId, provider: 'claude' }), [parent]);
   showProgress(parent);
   const view = render(SubagentGroup, { target, props: { pane, group: {
-    kind: 'group', parent, anchor: parent, groupKey: parent.id, children: [],
-    descendantCount: 180, loadedDescendantCount: 0, latestChildSummary: '',
+    kind: 'group', parent, anchor: parent, groupKey: parent.id,
+    descendantCount: 180, latestChildSummary: '',
   } } });
   try {
     for (const compact of [false, true]) {

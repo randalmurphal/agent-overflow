@@ -12,7 +12,7 @@
     ScrollHost,
     TimelineSource,
   } from '../../stores/threadPaneRoles';
-  import type { ActivityRunNode, TimelineNode } from '../../utils/subagentGrouping';
+  import type { ActivityRunChild, ActivityRunNode } from '../../utils/subagentGrouping';
   import { timelineNodeItemId, timelineNodeKey } from '../../utils/subagentGrouping';
   import {
     ACTIVITY_RUN_CHUNK_ROWS,
@@ -67,7 +67,7 @@
      * glide's whole remainder in one frame (the 2026-08-19 in-run jump).
      */
     atTail: boolean;
-    renderNode: Snippet<[TimelineNode]>;
+    renderNode: Snippet<[ActivityRunChild]>;
   } = $props();
 
   let clipEl = $state<HTMLElement | undefined>();

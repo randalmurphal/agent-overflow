@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { wholeRunNodeFields } from '../../../test/helpers/activityRuns';
 import { makeItem } from '../../../test/helpers/chat';
-import type { ActivityRunNode, TimelineNode } from '../../utils/subagentGrouping';
+import type { ActivityRunNode, TimelineLeaf } from '../../utils/subagentGrouping';
 import { ACTIVITY_RUN_CAP_REM_PX } from '../../utils/activityRunClip';
 import { timelineRowStructuralSizeFor } from './timelineSizePriors.svelte';
 
@@ -20,7 +20,7 @@ function setViewportHeight(px: number): void {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function leaf(id: string): TimelineNode {
+function leaf(id: string): TimelineLeaf {
   return { kind: 'leaf', item: makeItem({ id, kind: 'tool_call', toolName: 'Bash' }) };
 }
 

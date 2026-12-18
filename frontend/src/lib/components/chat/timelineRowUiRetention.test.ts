@@ -15,28 +15,22 @@ function resolveFrom(items: readonly Item[]): (itemId: string) => Item | undefin
 }
 
 describe('timeline row UI retention', () => {
-  it('retains collapsed subagent group state without retaining hidden child rows', () => {
+  it('retains a card in the mounted band with its launch payload', () => {
     const parent = makeItem({
       id: 'agent-parent',
       payloadId: 'payload-parent',
       threadId: 'thread-a',
     });
-    const hiddenChild = makeItem({
-      id: 'agent-child',
-      payloadId: 'payload-child',
-      threadId: 'thread-a',
-    });
-    const group = subagentGroup(parent, [{ kind: 'leaf', item: hiddenChild }]);
+    const group = subagentGroup(parent);
 
     const result = collectTimelineRowUiRetention(
       [group],
-      [parent, hiddenChild],
+      [parent],
       { first: 0, last: 0 },
       {
         nodeBuffer: 0,
         tailNodeCount: 0,
-        isGroupExpanded: () => false,
-        resolveItem: resolveFrom([parent, hiddenChild]),
+        resolveItem: resolveFrom([parent]),
       },
     );
 
@@ -47,7 +41,7 @@ describe('timeline row UI retention', () => {
     expect(new Set(result.groupKeys)).toEqual(new Set(['group:agent-parent']));
   });
 
-  it('retains expanded subagent descendants', () => {
+  it('retains the results displayed in a wait', () => {
     const parent = makeItem({
       id: 'agent-parent',
       payloadId: 'payload-parent',
@@ -58,7 +52,7 @@ describe('timeline row UI retention', () => {
       payloadId: 'payload-child',
       threadId: 'thread-a',
     });
-    const group = subagentGroup(parent, [{ kind: 'leaf', item: child }]);
+    const group = waitGroup(parent, child);
 
     const result = collectTimelineRowUiRetention(
       [group],
@@ -67,7 +61,6 @@ describe('timeline row UI retention', () => {
       {
         nodeBuffer: 0,
         tailNodeCount: 0,
-        isGroupExpanded: () => true,
         resolveItem: resolveFrom([parent, child]),
       },
     );
@@ -82,7 +75,7 @@ describe('timeline row UI retention', () => {
     ]));
   });
 
-  it('retains group keys for active offscreen descendants', () => {
+  it('retains a wait key for an active offscreen result', () => {
     const parent = makeItem({
       id: 'agent-parent',
       payloadId: 'payload-parent',
@@ -99,7 +92,7 @@ describe('timeline row UI retention', () => {
       payloadId: 'payload-visible',
       threadId: 'thread-a',
     });
-    const group = subagentGroup(parent, [{ kind: 'leaf', item: activeChild }]);
+    const group = waitGroup(parent, activeChild);
 
     const result = collectTimelineRowUiRetention(
       [group, { kind: 'leaf', item: visible }],
@@ -108,7 +101,6 @@ describe('timeline row UI retention', () => {
       {
         nodeBuffer: 0,
         tailNodeCount: 0,
-        isGroupExpanded: () => false,
         resolveItem: resolveFrom([parent, activeChild, visible]),
       },
     );
@@ -117,7 +109,7 @@ describe('timeline row UI retention', () => {
       'agent-child',
       'visible-row',
     ]));
-    expect(new Set(result.groupKeys)).toEqual(new Set(['group:agent-parent']));
+    expect(new Set(result.groupKeys)).toEqual(new Set(['wait:agent-parent']));
   });
 
   // Nodes are rebuilt on STRUCTURE only, so the item refs they carry are
@@ -141,7 +133,6 @@ describe('timeline row UI retention', () => {
       {
         nodeBuffer: 0,
         tailNodeCount: 0,
-        isGroupExpanded: () => false,
         resolveItem: resolveFrom([current]),
       },
     );
@@ -157,7 +148,7 @@ describe('timeline row UI retention', () => {
     const currentParent = { ...staleParent, payloadId: 'payload-parent' };
     const staleRead = makeItem({ id: 'read:1', threadId: 'thread-a', payloadId: 'payload-old' });
     const currentRead = { ...staleRead, payloadId: 'payload-new' };
-    const group = subagentGroup(staleParent, []);
+    const group = subagentGroup(staleParent);
 
     const result = collectTimelineRowUiRetention(
       [group, { kind: 'read_group', members: [staleRead], groupKey: 'read:group' } as TimelineNode],
@@ -166,7 +157,6 @@ describe('timeline row UI retention', () => {
       {
         nodeBuffer: 0,
         tailNodeCount: 0,
-        isGroupExpanded: () => false,
         resolveItem: resolveFrom([currentParent, currentRead]),
       },
     );
@@ -196,7 +186,6 @@ describe('timeline row UI retention', () => {
       {
         nodeBuffer: 0,
         tailNodeCount: 0,
-        isGroupExpanded: () => false,
         resolveItem: () => undefined,
       },
     );
@@ -249,15 +238,22 @@ describe('timeline row UI retention', () => {
   });
 });
 
-function subagentGroup(parent: ReturnType<typeof makeItem>, children: TimelineNode[]): TimelineNode {
+function waitGroup(parent: Item, child: Item): TimelineNode {
+  return {
+    kind: 'wait_group',
+    parent,
+    groupKey: `wait:${parent.id}`,
+    children: [{ kind: 'leaf', item: child }],
+  };
+}
+
+function subagentGroup(parent: Item): TimelineNode {
   return {
     kind: 'group',
     parent,
     anchor: parent,
     groupKey: `group:${parent.id}`,
-    children,
-    descendantCount: children.length,
-    loadedDescendantCount: children.length,
+    descendantCount: 0,
     latestChildSummary: '',
   };
 }

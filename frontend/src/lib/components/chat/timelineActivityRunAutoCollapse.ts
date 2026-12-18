@@ -43,10 +43,8 @@ function readerEngagedWith(pane: AutoCollapseHost, run: ActivityRunNode): boolea
   const runs = pane.activityRuns;
   if (runs.windowAnchor(run.runId) !== null) return true;
   if (runs.scrollSnapshot(run.runId)?.escaped) return true;
-  // Rendered scope, not `memberItemIds`: identity membership deliberately
-  // stops at group parents, but a reader's expansion can sit on any row a
-  // group renders — a wait group's children, an opened subagent card's
-  // transcript.
+  // A folded result can have an open payload of its own, even though
+  // only the carrier contributes to the run's membership.
   return pane.hasUserExpansionWithin(renderedItemIdsWithin(run.children));
 }
 

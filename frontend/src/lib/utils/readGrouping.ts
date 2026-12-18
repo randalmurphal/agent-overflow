@@ -1,14 +1,8 @@
 // Post-pass over `groupItemsBySubagent`'s output that folds runs of
 // adjacent Read tool_call leaves into a single `read_group` node.
 //
-// The pass runs only at the top level of the timeline — Reads nested
-// inside a SubagentGroupNode / WaitGroupNode
-// stay inside their parent group untouched, both because those
-// surfaces already have their own packing and because the rail
-// continuity for subagent transcripts is owned by the group
-// container. Status (running, errored, declined, completed) does not
-// split groups; the renderer derives visible status/error state from
-// the current members.
+// Each transcript groups its own Reads. Their status comes from the
+// current members and never splits a group.
 //
 // Single Read rows also project through `read_group`. That keeps the
 // virtualized row key and component shell stable when a second adjacent
@@ -28,7 +22,7 @@
 // (`activityRunGrouping.ts`) hitting on runs that contain Reads.
 
 import type { Item } from '../types/models';
-import { readGroupKey, type ReadGroupNode, type TimelineLeaf, type TimelineNode } from './subagentGrouping';
+import { readGroupKey, type ReadGroupNode, type TimelineLeaf, type ActivityRunChild } from './subagentGrouping';
 
 const readGroupByFirstMember = new WeakMap<Item, ReadGroupNode>();
 
@@ -54,7 +48,7 @@ function cachedReadGroup(members: Item[]): ReadGroupNode {
   return node;
 }
 
-function isReadLeaf(node: TimelineNode): node is TimelineLeaf {
+function isReadLeaf(node: ActivityRunChild): node is TimelineLeaf {
   if (node.kind !== 'leaf') return false;
   const item = node.item;
   if (item.kind !== 'tool_call') return false;
@@ -66,7 +60,7 @@ function isReadLeaf(node: TimelineNode): node is TimelineLeaf {
   return true;
 }
 
-export function groupConsecutiveReads(nodes: TimelineNode[]): TimelineNode[] {
+export function groupConsecutiveReads(nodes: ActivityRunChild[]): ActivityRunChild[] {
   if (nodes.length === 0) return nodes;
   // Same array reference when there is nothing to fold — a window with no
   // Read leaves (most agent burns) must not pay a full copy per pass.
@@ -78,7 +72,7 @@ export function groupConsecutiveReads(nodes: TimelineNode[]): TimelineNode[] {
     }
   }
   if (!hasReadLeaf) return nodes;
-  const out: TimelineNode[] = [];
+  const out: ActivityRunChild[] = [];
   let i = 0;
   while (i < nodes.length) {
     const head = nodes[i];
