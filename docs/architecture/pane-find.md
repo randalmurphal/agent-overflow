@@ -73,8 +73,10 @@ rows outside the window. `searchRevision` schedules a refresh.
 replaces changed candidates on an incremental answer. A full answer
 replaces the set.
 
-A new query starts near the reading position. Reveal the selected match
-only if it is offscreen. Stepping wraps and always requests a reveal.
+Start at the first match at or below the reading position, or the last
+match if all are above it. Without a reading position, start at the first
+match. Reveal it only if its row is offscreen. Stepping wraps and always
+requests a reveal.
 The request belongs to that Find session. Closing it while a row loads
 must [free the paging edges](timeline-viewport.md#jumping-to-an-item)
 even if the lookup is still in flight.
