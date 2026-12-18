@@ -197,7 +197,7 @@
 
   let deliveredGeometryVersion = -1;
   let deliveredContentGeometryTrigger = -1;
-  let deliveredKeyVersion = 0;
+  let deliveredIndex: ReturnType<typeof keysFor> | undefined;
   // The footer sits below the engine's rows, so its size moves no row:
   // only the content geometry and reading anchor delivered below read it.
   let deliveredFooterSize = untrack(() => renderFooterSize);
@@ -231,19 +231,19 @@
       untrack(applyIntrinsicViewportSize);
     }
     const currentGeometryVersion = geometryVersion;
-    const currentKeyVersion = keyVersion;
+    const currentIndex = reconciledIndex;
     const currentContentGeometryTrigger = contentGeometryTrigger;
     const currentFooterSize = renderFooterSize;
     const geometryChanged =
       currentGeometryVersion !== deliveredGeometryVersion || currentFooterSize !== deliveredFooterSize;
-    const structuralChange = currentKeyVersion !== deliveredKeyVersion;
+    const structuralChange = deliveredIndex !== undefined && currentIndex !== deliveredIndex;
     // Finishing an unchanged remeasurement needs this commit, but it
     // need not build a second sample or scan the window twice.
     const viewportChanged = currentContentGeometryTrigger !== deliveredContentGeometryTrigger &&
       (scrollerContentWidth !== lastGeometrySample?.width || scrollerContentHeight !== lastGeometrySample?.viewportHeight);
     deliveredGeometryVersion = currentGeometryVersion;
     deliveredFooterSize = currentFooterSize;
-    deliveredKeyVersion = currentKeyVersion;
+    deliveredIndex = currentIndex;
     deliveredContentGeometryTrigger = currentContentGeometryTrigger;
     // Write the spacer height and its margin together after the rows
     // move. A position write against the old extent would be clamped.
@@ -338,9 +338,7 @@
     onGeometry(sample);
   }
 
-  // Only geometry and key changes reshape the mounted plane. Each row
-  // reads its current item separately from the same reconciled data.
-  interface RenderRow {
+  interface RowLayout {
     key: unknown;
     index: number;
     offset: number;
@@ -354,15 +352,13 @@
   };
   let captureSurvivor = false;
 
-  // Rows from the previous projection pass, by key, for identity reuse
-  // below. Plain Map, replaced wholesale each pass — entries for keys that
-  // left the window die with the old Map.
-  let rowReuse = new Map<unknown, RenderRow>();
+  // The mounted window is contiguous. Only a row at the same absolute
+  // index with the same key can keep its layout and item bindings.
+  let mounted: { row: RowLayout; item: T }[] = [];
 
   const projection = $derived.by(() => {
     void geometryVersion;
-    void keyVersion;
-    const currentKeys = keyIndex.keys;
+    const currentKeys = reconciledIndex.keys;
     const windowRange = engine.getWindow();
     const [start, end] = windowRange;
     const firstIndex = Math.max(0, start);
@@ -382,8 +378,8 @@
     planeState = plane;
     // Reuse unchanged descriptors so scrolling one row into the window
     // leaves the surviving wrappers alone.
-    const rows: RenderRow[] = [];
-    const reused = new Map<unknown, RenderRow>();
+    const rows: RowLayout[] = [];
+    const priorStart = mounted[0]?.row.index ?? 0;
     const isExact = engineEstimate.isExact;
     for (let i = 0; i < rowCount; i++) {
       const index = firstIndex + i;
@@ -391,11 +387,11 @@
       const offset = plane.localOffsets.get(key) ?? 0;
       const measured = engine.isMeasuredAt(index);
       const observe = !(isExact?.(index) ?? false);
-      const previous = rowReuse.get(key);
-      let row: RenderRow;
+      const previous = mounted[index - priorStart]?.row;
+      let row: RowLayout;
       if (
         previous &&
-        previous.index === index &&
+        previous.key === key &&
         previous.offset === offset &&
         previous.measured === measured &&
         previous.observe === observe
@@ -405,23 +401,34 @@
         row = { key, index, offset, measured, observe };
       }
       rows.push(row);
-      reused.set(key, row);
     }
-    rowReuse = reused;
     return { rows, plane: plane.geometry, totalSize: engine.getTotalSize() };
   });
 
-  const rows = $derived(projection.rows);
+  // Text edits change only the affected row. Give each keyed block its
+  // item as a value so cleanup reads what that row rendered. Reading data
+  // there can replay a range plan against the previous list in Svelte.
+  const rows = $derived.by(() => {
+    const layout = projection.rows;
+    const items = data;
+    const priorStart = mounted[0]?.row.index ?? 0;
+    let next: typeof mounted | undefined;
+    for (let i = 0; i < layout.length; i++) {
+      const row = layout[i];
+      const item = items[row.index];
+      const prior = mounted[row.index - priorStart];
+      const entry = prior?.row === row && prior.item === item ? prior : { row, item };
+      if (!next && entry === mounted[i]) continue;
+      (next ??= mounted.slice(0, i)).push(entry);
+    }
+    if (next) mounted = next;
+    else if (mounted.length !== layout.length) mounted = mounted.slice(0, layout.length);
+    return mounted;
+  });
 
   // ------------------------------------------------------------------
   // Data changes (tail append/trim, load-older head splice, reorders)
   // ------------------------------------------------------------------
-  // An in-place reorder can change identity without changing length.
-  // Handle reads can also reconcile several edits before a single
-  // render. Advance the revision on every change to the keys. Keep the
-  // need to rebase separately until the mounted plane runs.
-  let revision = 0;
-
   function keysFor(items: readonly T[], start = 0, existing?: ReadonlySet<unknown>) {
     const keys: unknown[] = [];
     const unique = new Set<unknown>();
@@ -436,11 +443,12 @@
     return { keys, unique };
   }
 
-  // Only this list owns the live key index. Projections retain individual
-  // keys. A prepend, trim or reorder builds a separate index for comparison.
+  // A new index identity publishes a structural change even if a handle
+  // reconciles several edits before the render. Only the list owns its
+  // arrays, so a verified append can reuse the prefix in place.
   let keyIndex = untrack(() => keysFor(data));
 
-  function appendKeys(items: readonly T[]): void {
+  function appendKeys(items: readonly T[]) {
     const { keys, unique } = keyIndex;
     const start = keys.length;
     if (items.length === start + 1) {
@@ -448,20 +456,21 @@
       if (unique.has(key)) throw new Error('TimelineVirtualizer requires a unique key for every row');
       keys.push(key);
       unique.add(key);
-      return;
+    } else {
+      // Validate the whole suffix before publishing any of it.
+      const added = keysFor(items, start, unique);
+      for (const key of added.keys) {
+        keys.push(key);
+        unique.add(key);
+      }
     }
-    // Validate the whole suffix before publishing any of it.
-    const added = keysFor(items, start, unique);
-    for (const key of added.keys) {
-      keys.push(key);
-      unique.add(key);
-    }
+    return { keys, unique };
   }
 
   // The template and synchronous handle reads reconcile through one
   // derived so new items can never render against an old engine range.
   // A pre-effect alone can produce an empty intermediate window on prune.
-  const reconciledData = $derived.by(() => {
+  const reconciledIndex = $derived.by(() => {
     const items = data;
     const prev = keyIndex.keys;
     const prevLen = prev.length;
@@ -480,11 +489,11 @@
         }
       }
       if (prefixMatches) {
-        if (nextLen === prevLen) return { items, revision };
-        appendKeys(items);
-        position.queueUpdate(engine.applyLength(nextLen, 0));
-        revision++;
-        return { items, revision };
+        if (nextLen > prevLen) {
+          keyIndex = appendKeys(items);
+          position.queueUpdate(engine.applyLength(nextLen, 0));
+        }
+        return keyIndex;
       }
     }
 
@@ -499,12 +508,9 @@
       position.queueUpdate(mutation.kind === 'keyed'
         ? engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys))
         : engine.applyLength(nextKeys.length, mutation.headSplice));
-      revision++;
     }
-    return { items, revision };
+    return keyIndex;
   });
-
-  const keyVersion = $derived(reconciledData.revision);
 
   // Handle reads in index space answer against the data the caller passed.
   // A caller can read between a data change and the flush that renders it:
@@ -512,7 +518,7 @@
   // right after the reveal that grew the rows. Answered from the previous
   // rows, its indices address rows the engine does not hold.
   export function reconcile(): void {
-    untrack(() => reconciledData);
+    untrack(() => reconciledIndex);
   }
 
   // A non-finite total leaves an empty window and a blank viewport with no
@@ -530,8 +536,7 @@
   const renderTotalSize = $derived(projection.totalSize);
   const renderHeader = $derived.by(() => {
     void geometryVersion;
-    void keyVersion;
-    return header && (engine.getItemCount() === 0 || engine.getWindow()[0] === 0) ? header : undefined;
+    return header && (reconciledIndex.keys.length === 0 || engine.getWindow()[0] === 0) ? header : undefined;
   });
 
   const plane = $derived(projection.plane);
@@ -1055,8 +1060,7 @@
     class="ao-virtual-plane"
     style={`top:${plane.origin + renderHeaderSize}px;height:${plane.size}px`}
   >
-    {#each rows as row (row.key)}
-      {@const item = reconciledData.items[row.index]}
+    {#each rows as { row, item } (row.key)}
       <VirtualRow
         {item}
         index={row.index}

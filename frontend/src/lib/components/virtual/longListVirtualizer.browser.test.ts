@@ -29,7 +29,7 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
 async function mountHarness(
   rows: LongListRow[],
   limits: HeldLimits | undefined = LIMITS,
-  opts: { anchor?: ListAnchor } = {},
+  opts: { anchor?: ListAnchor; onRowLeave?: (id: string) => void } = {},
 ) {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -237,6 +237,25 @@ describe('LongListVirtualizer', () => {
     harness.handle()!.scrollToIndex(0);
     await settle(scrollEl);
     expect(topRow(scrollEl).id).toBe('new0');
+  });
+
+  it('keeps the new range when a leaving row reads its item', async () => {
+    const left: string[] = [];
+    const rows = makeRows(1000);
+    const { harness, scrollEl } = await mountHarness(rows, LIMITS, { onRowLeave: (id) => left.push(id) });
+    const list = harness.handle()!;
+    list.scrollToIndex(500);
+    await settle(scrollEl);
+    left.length = 0;
+    const top = list.findItemIndex(scrollEl.scrollTop);
+    expect(topRow(scrollEl).id).toBe(`r${top}`);
+    const next = rows.slice();
+    next[top + 1] = { ...rows[top + 1], id: 'replacement' };
+    harness.setRows([...makeRows(50, 100, 100, 'new'), ...next]);
+    await settle(scrollEl);
+    expect(left).toEqual([`r${top + 1}`]);
+    expect(topRow(scrollEl).id).toBe(`r${top}`);
+    expect(list.findItemIndex(scrollEl.scrollTop)).toBe(top + 50);
   });
 
   it('answers reads made before a data change renders against the new rows', async () => {

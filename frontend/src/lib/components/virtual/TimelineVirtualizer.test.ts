@@ -47,6 +47,31 @@ describe('TimelineVirtualizer under happy-dom', () => {
     }
   });
 
+  it('lets a leaving row read its item without reverting the live key index', async () => {
+    const host = document.createElement('div');
+    const rows = makeRows(5);
+    const left: string[] = [];
+    const app = mount(TimelineVirtualizerHarness, {
+      target: host,
+      props: {
+        initialRows: rows.slice(0, 4),
+        renderAll: true,
+        onRowLeave: (id) => left.push(id),
+      },
+    });
+    try {
+      await tick();
+      const list = app.handle()!;
+      app.setRows(rows.slice(1));
+      await tick();
+      expect(left).toEqual(['row-0']);
+      expect(list.keyAt(0)).toBe('row-1');
+      expect(list.keyAt(list.getTotalSize() - 1)).toBe('row-4');
+    } finally {
+      await unmount(app);
+    }
+  });
+
   it('rejects a duplicate suffix before any of its rows join the live index', async () => {
     const host = document.createElement('div');
     const rows = makeRows(4);
