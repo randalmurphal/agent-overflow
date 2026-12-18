@@ -1,40 +1,9 @@
-// Geometry for an activity run's height-capped clip.
-//
-// The cap bounds how much vertical space a stretch of ACTIVITY takes. An
-// expanded payload is not activity — it is content the user explicitly
-// asked to read — so the cap grows by exactly what expansion added, and
-// reading a diff inside a run never means scroll-within-scroll.
-//
-// Expanded bodies are found through the disclosure contract rather than a
-// marker attribute rows have to remember: an expandable row header is a
-// `TranscriptDisclosureHeader`, which emits `aria-expanded` and points at
-// its body with `aria-controls`. A body that skipped the query would be an
-// accessibility defect first, so the coupling pushes in the right
-// direction — a new expandable body cannot silently opt out of the cap
-// while staying correct for a screen reader.
-//
-// "What expansion added" is not always the body's whole height. Two body
-// kinds exist:
-//
-//   - Mount-on-expand (tool payloads, subagent cards): absent while
-//     collapsed, so the whole `offsetHeight` is what expansion added.
-//   - Always-mounted (the tail-clamped reasoning rows, a command result's
-//     output pane): present in BOTH states, showing a clamped preview while
-//     collapsed. That preview height is activity, already inside the base
-//     cap's budget — lifting the cap by the whole expanded height over-grows
-//     the clip by exactly the preview's height. Visibly: expanding a short
-//     think block added no height to the row while the run grew by three
-//     lines.
-//
-// So an expanded body contributes `offsetHeight − collapsed baseline`. The
-// baseline comes from `data-collapsed-lines` when the body declares one (a
-// fixed N-line clamp — exact at any moment, because `min(content, N lines)`
-// is what collapsing would show), else from the height last measured while
-// the disclosure was collapsed (the content-dependent previews), else 0.
+// Keep the activity cap independent of content the reader opened.
+// See docs/architecture/activity-runs.md for the disclosure contract.
 
 import type { ScrollMetrics } from './scroll/overlayScrollbar';
 import { createAnimationFrameBatcher } from './animationFrameBatcher';
-import { createLifetime, type Lifetime } from './lifetime';
+import { createLifetime } from './lifetime';
 
 const clipResizeFrames = createAnimationFrameBatcher('activity-run-clip', 'dom-update');
 
@@ -116,26 +85,6 @@ function boxHeight(el: HTMLElement): number {
   return el.getBoundingClientRect().height;
 }
 
-/**
- * Height each always-mounted disclosure body last measured while its
- * disclosure was COLLAPSED, keyed by the body element.
- *
- * Element-keyed and module-level on purpose: the run recreates its observers
- * on every mounted-set change (each streamed row, while live), and a record
- * keyed any other way would be wiped mid-read — for a body the reader has
- * expanded, exactly when it can no longer be re-measured. The element
- * survives those recreations, and the record dies with it when the row
- * unmounts.
- */
-const measuredCollapsedHeights = new WeakMap<Element, number>();
-
-/**
- * What each expanded body contributed at its last measurement, keyed the
- * same way and for the same reason. It is the cap a still-open body keeps
- * while a sibling collapses, applied before any geometry is read.
- */
-const lastContributions = new WeakMap<Element, number>();
-
 export interface ActivityRunDisclosureBodies {
   /**
    * Bodies revealed by an expanded disclosure, minus any nested inside
@@ -188,177 +137,129 @@ export function activityRunDisclosureBodies(clip: Element): ActivityRunDisclosur
   };
 }
 
-/**
- * Remember what each collapsed body contributes as plain activity, so that
- * height can be subtracted from its expanded height later. Runs on every
- * measurement pass — a collapsed preview can still be growing (a reasoning
- * tail filling its clamp), and only the latest collapsed height is the
- * truth of what expansion will replace.
- */
-export function activityRunRecordCollapsedHeights(bodies: readonly HTMLElement[]): void {
-  for (const body of bodies) {
-    // Bodies declaring `data-collapsed-lines` compute their collapsed baseline
-    // from their declared clamp (`min(height, N lines)`) and never consult
-    // `measuredCollapsedHeights`; skip their layout read on the hot path.
-    if (declaredCollapsedLines(body) > 0) continue;
-    measuredCollapsedHeights.set(body, boxHeight(body));
-  }
-}
+// A collapsed preview can grow before expansion. Once open, only the
+// same body's last measurement is a valid baseline. An unmounted body
+// contributes nothing when closed.
+export class ActivityRunLift {
+  readonly #previews = new WeakMap<HTMLElement, number>();
 
-/**
- * What `body` contributes to the run's height while its disclosure is
- * collapsed. Zero for the mount-on-expand kind — absent is what collapsing
- * shows.
- *
- * The declared clamp wins over the measurement when both exist: a
- * measurement freezes at expand time, and for a body that keeps streaming
- * after the reader expanded it mid-clamp-fill it goes stale, while
- * `min(height, N lines)` stays exactly what collapsing would show now.
- */
-function collapsedBaselinePx(body: HTMLElement, height: number): number {
-  const declaredLines = declaredCollapsedLines(body);
-  if (declaredLines > 0) {
-    const lineHeight = Number.parseFloat(getComputedStyle(body).lineHeight);
-    if (Number.isFinite(lineHeight) && lineHeight > 0) {
-      return Math.min(height, declaredLines * lineHeight);
+  recordPreviews(bodies: readonly HTMLElement[]): void {
+    for (const body of bodies) this.#previews.set(body, boxHeight(body));
+  }
+
+  #baseline(body: HTMLElement, height: number): number {
+    // A line clamp follows the content even if it kept growing while open.
+    const lines = declaredCollapsedLines(body);
+    if (lines > 0) {
+      const lineHeight = Number.parseFloat(getComputedStyle(body).lineHeight);
+      if (Number.isFinite(lineHeight)) return Math.min(height, lines * lineHeight);
     }
+    return this.#previews.get(body) ?? 0;
   }
-  return measuredCollapsedHeights.get(body) ?? 0;
+
+  expandedHeight(bodies: readonly HTMLElement[]): number {
+    let total = 0;
+    for (const body of bodies) {
+      const height = boxHeight(body);
+      total += Math.max(0, height - this.#baseline(body, height));
+    }
+    return total;
+  }
 }
 
 /**
- * What `bodies` add over their collapsed state right now. Records each
- * body's contribution for `activityRunLastExpandedHeight`.
- */
-export function activityRunExpandedHeight(bodies: readonly HTMLElement[]): number {
-  let total = 0;
-  for (const body of bodies) {
-    const height = boxHeight(body);
-    const contribution = Math.max(0, height - collapsedBaselinePx(body, height));
-    lastContributions.set(body, contribution);
-    total += contribution;
-  }
-  return total;
-}
-
-/** The lift `bodies` earned at their last measurement, with no geometry read. */
-export function activityRunLastExpandedHeight(bodies: readonly HTMLElement[]): number {
-  let total = 0;
-  for (const body of bodies) total += lastContributions.get(body) ?? 0;
-  return total;
-}
-
-/**
- * Keep `clip`'s `max-height` at the base cap plus what its expanded bodies
- * add over their collapsed state, as they open, close, load and resize.
- * Returns a teardown. The observer is the cap's only writer after mount.
- *
- * A body change and the cap it earns must reach one paint together. The
- * clip pins or clamps its inner `scrollTop` against whichever cap is current
- * at layout time, so a cap that lands a frame after its body moves the row
- * the reader clicked by the body's height and back. Two paths, by how the
- * change announces itself:
- *
- * - A DOM mutation (a disclosure toggling `aria-expanded`, a payload or
- *   streamed text landing inside an expanded body) is observed on the
- *   microtask after the flush that made it, before any layout, and the cap
- *   is measured and written there. The forced layout is the frame's own
- *   layout taken early. It also lands before the anchor hold that wraps a
- *   toggle reads its geometry, so that hold sees the settled row and writes
- *   nothing.
- * - A resize with no mutation (width reflow, a font or image load) is seen
- *   only by the ResizeObserver, after layout. Writing the clip from inside
- *   that delivery is what Chromium reports as "ResizeObserver loop completed
- *   with undelivered notifications" (the clip is an observed ancestor of the
- *   bodies), and it then delivers the clip's, row's and content's
- *   observations a frame late anyway; so this path measures on the next
- *   animation frame instead.
- *
- * Retargeting from the caller's effect (a mounted-set change) is
- * attribute-only. It runs inside a Svelte flush that is still mutating the
- * tree, where a geometry read forces a layout the flush then invalidates,
- * once per window advance while streaming (2026-08-26, the 165Hz frame-drop
- * attribution). The resize path's initial delivery measures for it. A run
- * with no expanded body needs no geometry at all: its lift is zero.
+ * The clip has one range box, observed by both scroll drivers. Its inner
+ * flow root contains the mounted rows and their margins. A row can mount
+ * already expanded, so watch direct child changes as well as toggles.
  */
 export function observeActivityRunExpansion(clip: HTMLElement): () => void {
+  const range = clip.firstElementChild as HTMLElement;
+  const rows = range.firstElementChild as HTMLElement;
   const life = createLifetime();
-  // The observers watching the current bodies, replaced on each retarget.
-  let watching: Lifetime | null = null;
-  let applied: number | null = null;
-  let cachedBodies: ActivityRunDisclosureBodies = { expanded: [], collapsed: [] };
-  let observableCollapsed: HTMLElement[] = [];
+  const lift = new ActivityRunLift();
+  let applied = 0;
+  let minimum = 0;
+  let expanded: HTMLElement[];
+  let previews: HTMLElement[];
+  let sizes: ResizeObserver | undefined;
+
+  // A text edit can make WebKit lay out removals before new styles.
+  // Keep the last full height until both the range and its cap can
+  // shrink in one layout. The inner rows still measure naturally.
+  function reserve(height: number): void {
+    if (height === minimum) return;
+    minimum = height;
+    range.style.minHeight = height ? `${height}px` : '';
+  }
 
   function apply(px: number): void {
-    if (applied === px) return;
+    reserve(px > 0 ? boxHeight(rows) : 0);
+    if (px === applied) return;
     applied = px;
     clip.style.maxHeight = activityRunClipMaxHeight(px);
   }
-  // From a mutation, the cap the still-expanded bodies last earned is
-  // written BEFORE any geometry is read. A read forces layout, and a layout
-  // taken with a body already collapsed but its lift still applied is where
-  // the browser clamps the clip's inner scrollTop by that body's height,
-  // which no later cap write undoes. With nothing expanded the sync path
-  // reads nothing at all; collapsed baselines come from the resize path,
-  // whose read follows a layout the cap already reached.
-  function measureAndApply(fromMutation: boolean, bodies: ActivityRunDisclosureBodies): void {
-    if (life.disposed) return;
-    if (fromMutation) {
-      apply(activityRunLastExpandedHeight(bodies.expanded));
-      if (bodies.expanded.length === 0) return;
-    }
-    activityRunRecordCollapsedHeights(observableCollapsed);
-    apply(activityRunExpandedHeight(bodies.expanded));
+
+  function measure(): void {
+    lift.recordPreviews(previews);
+    apply(lift.expandedHeight(expanded));
   }
+
+  // Changes that resize an observed ancestor wait for the next frame.
   let deferred: number | null = null;
   life.add(() => {
     if (deferred !== null) clipResizeFrames.cancel(deferred);
-    deferred = null;
   });
-  function measureNextFrame(): void {
-    if (life.disposed || deferred !== null) return;
-    if (cachedBodies.expanded.length === 0 && observableCollapsed.length === 0) return;
+  function resize(entries: ResizeObserverEntry[]): void {
+    if (life.disposed) return;
+    // Growth already fits. Reserve it before a collapse can take it
+    // back, without changing any observed box during this delivery.
+    for (const entry of entries) {
+      if (entry.target === rows && applied && entry.contentRect.height > minimum) {
+        reserve(entry.contentRect.height);
+      }
+    }
+    if (deferred !== null) return;
     deferred = clipResizeFrames.request(() => {
       deferred = null;
-      measureAndApply(false, cachedBodies);
+      measure();
     });
   }
-  // A mutation inside an expanded body may reveal a nested disclosure; refresh
-  // bodies once on that cold path rather than on every ResizeObserver tick.
-  function onContentMutation(): void {
-    if (life.disposed) return;
-    cachedBodies = activityRunDisclosureBodies(clip);
-    observableCollapsed = cachedBodies.collapsed.filter((body) => declaredCollapsedLines(body) === 0);
-    measureAndApply(true, cachedBodies);
+
+  const toggles = { subtree: true, attributeFilter: ['aria-expanded'] };
+  const changes = life.observe(new MutationObserver((records) => {
+    if (records.some((r) => r.type === 'attributes' || r.target === rows)) {
+      changes.disconnect();
+      changes.observe(clip, toggles);
+      retarget();
+    }
+    // Refit before the toggle's anchor hold reads geometry. Payload
+    // arrivals inside an open body also need their lift in this paint.
+    if (expanded.length) measure();
+    else apply(0);
+  }), clip, toggles);
+
+  function watchSize(body: HTMLElement): void {
+    if (sizes) sizes.observe(body);
+    else sizes = life.observe(new ResizeObserver(resize), body);
   }
-  // Not attributes: the reasoning tail's line-slide writes a transform on
-  // its inner wrapper every frame while draining, and that changes no height.
-  const CONTENT_MUTATIONS: MutationObserverInit = { childList: true, characterData: true, subtree: true };
-  function retarget(fromMutation: boolean): void {
-    if (life.disposed) return;
+
+  function retarget(): void {
+    sizes?.disconnect();
     const bodies = activityRunDisclosureBodies(clip);
-    cachedBodies = bodies;
-    observableCollapsed = bodies.collapsed.filter((body) => declaredCollapsedLines(body) === 0);
-    watching?.dispose();
-    watching = life.child();
-    const sized = [...bodies.expanded, ...observableCollapsed];
-    if (sized.length > 0) {
-      const sizes = watching.observe(new ResizeObserver(measureNextFrame), sized[0]);
-      for (const body of sized.slice(1)) sizes.observe(body);
+    expanded = bodies.expanded;
+    previews = bodies.collapsed.filter((body) => declaredCollapsedLines(body) === 0);
+    changes.observe(rows, { childList: true });
+    for (const body of previews) watchSize(body);
+    if (expanded.length) watchSize(rows);
+    for (const body of expanded) {
+      watchSize(body);
+      // Ignore the reasoning tail's per-frame transform.
+      changes.observe(body, { childList: true, characterData: true, subtree: true });
     }
-    if (bodies.expanded.length > 0) {
-      const contents = watching.observe(new MutationObserver(onContentMutation), bodies.expanded[0], CONTENT_MUTATIONS);
-      for (const body of bodies.expanded.slice(1)) contents.observe(body, CONTENT_MUTATIONS);
-    }
-    if (fromMutation) measureAndApply(true, bodies);
-    else if (bodies.expanded.length === 0) apply(0);
   }
-  life.observe(new MutationObserver(() => retarget(true)), clip, {
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['aria-expanded'],
-  });
-  retarget(false);
+
+  // First measurement comes from the observer, outside the mount flush.
+  retarget();
   return life.dispose;
 }
 

@@ -1041,15 +1041,6 @@ describe('activity run — the top fade covers the clip\'s sub-pixel top edge', 
 });
 
 describe('activity run — collapsing an expanded body keeps the tail pinned', () => {
-  // Collapsing a disclosure inside a bottom-following clip shrinks the
-  // CONTENT in one layout pass, while the cap lift it granted
-  // (observeActivityRunExpansion → style:max-height) retracts in a later
-  // one. Between the two the browser clamps `scrollTop` down by the body's
-  // height; when the cap then retracts, the scrollable range grows back and
-  // — on the tail run, whose geometry RO deliberately does not bottom-hold
-  // because the controller owns the follow — nothing re-asks for the
-  // bottom. The run stranded a body's height above its newest row
-  // (2026-08-31, "the collapse doesn't collapse in the right direction").
   const THREAD_ID = 'thread-run-collapse-pin';
   const THOUGHT = 'Deciding how the fixture should behave in detail: this reasoning row '
     + 'carries several full clauses so that, once expanded past its three-line clamp, '
@@ -1121,16 +1112,7 @@ describe('activity run — collapsing an expanded body keeps the tail pinned', (
   });
 
   it('re-pins when the clip viewport shrinks under a pinned run', async () => {
-    // The two halves of a collapse land in separate layout passes: the
-    // body's shrink (whose clamp the controller's content observer explains
-    // and re-pins), then the cap-lift retraction
-    // (observeActivityRunExpansion → style:max-height). The controller's
-    // only geometry source is the CONTENT box, so whichever pass resolves
-    // last must still reach it — when the retraction lands after the
-    // content delivery already wrote its bottom, the re-opened gap is a
-    // viewport change no content delta will ever report. This drives that
-    // half alone: shrink the clip's viewport under a pinned run and require
-    // the follow to re-ask for the bottom.
+    // A viewport-only change reopens a gap without a content resize.
     const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
     const run = scrollEl.querySelector('[data-testid="activity-run"]') as HTMLElement;
     expect(run.dataset.live).toBe('true');
@@ -1245,6 +1227,40 @@ describe('activity run — a body toggle inside the clip paints once', () => {
     toggle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     toggle.click();
   }
+
+  it.each([true, false])('tracks a shorter sibling with a payload open (tail %s)', async (tail) => {
+    const { clip, toggle } = await mountWithPayload(tail);
+    const cap = clip.clientHeight;
+    click(toggle);
+    await waitFor(() => clip.clientHeight > cap + 100, 'the expanded payload');
+    await afterPaint();
+    await afterPaint();
+    const end = () => clip.scrollHeight - clip.clientHeight;
+    const initial = end();
+    expect(clip.scrollTop).toBeCloseTo(initial, 0);
+    const last = runRow(clip, 'b3').closest<HTMLElement>('[data-run-child]')!;
+    last.style.display = 'none';
+    await afterPaint();
+    await afterPaint();
+    expect(end()).toBeLessThan(initial - 10);
+    expect(clip.scrollTop).toBeCloseTo(end(), 0);
+    expect(Math.abs(runRow(clip, 'b2').getBoundingClientRect().bottom - clip.getBoundingClientRect().bottom)).toBeLessThan(10);
+
+    // Keep the top fixed when the next row leaves. No scroll event can
+    // refresh a thumb that missed the new range.
+    wheelIntent(clip, -120);
+    clip.scrollTop -= 120;
+    await afterPaint();
+    await expectReaderThumb(clip);
+    const before = end();
+    const reading = clip.scrollTop;
+    runRow(clip, 'b2').closest<HTMLElement>('[data-run-child]')!.style.display = 'none';
+    await afterPaint();
+    await afterPaint();
+    expect(end()).toBeLessThan(before - 10);
+    expect(clip.scrollTop).toBe(reading);
+    await expectReaderThumb(clip);
+  });
 
   it('keeps the clicked header still for an escaped reader, through expand, payload and collapse', async () => {
     const { scrollEl, run, clip, toggle } = await mountWithPayload(false);
