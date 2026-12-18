@@ -302,7 +302,7 @@ describe('side chat companions', () => {
 
   beforeEach(() => {
     replaceAllThreads([]);
-    setBindingMock('DeleteThread', async () => {});
+    setBindingMock('DeleteThread', async () => ({}));
   });
 
   afterEach(() => {
@@ -329,6 +329,7 @@ describe('side chat companions', () => {
       expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['side-1']]);
       expect(getThreads().map((thread) => thread.id)).toEqual([]);
     });
+    expect(getToasts().filter((toast) => toast.type === 'error')).toEqual([]);
   });
 
   it('deletes the scratch thread when a source pane with no thread is destroyed', async () => {

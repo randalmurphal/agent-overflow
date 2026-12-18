@@ -74,7 +74,7 @@ beforeEach(() => {
   installCompanionStash();
   installPaneMocks();
   replaceAllThreads([A, B]);
-  setBindingMock('DeleteThread', async () => {});
+  setBindingMock('DeleteThread', async () => ({}));
   setBindingMock('GetThread', async (id: unknown) => (id === SIDE.id ? SIDE : null));
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
   createPane('main');

@@ -59,7 +59,7 @@ beforeEach(() => {
   setBindingMock('SwitchThread', async (threadId: unknown) =>
     getThreadById(String(threadId)) ?? makeThread({ id: String(threadId) }));
   replaceAllThreads([SOURCE, OTHER, WORKER, SECOND]);
-  setBindingMock('DeleteThread', async () => {});
+  setBindingMock('DeleteThread', async () => ({}));
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
   createPane('main');
 });
