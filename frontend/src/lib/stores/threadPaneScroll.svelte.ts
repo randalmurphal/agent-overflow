@@ -1,20 +1,7 @@
-// stores/threadPaneScroll.svelte.ts
-//
-// OWNS the pane's edge onto its scroll surface: the registered
-// `PaneScrollController` slot, the scroll-to-item INTENT the timeline reads,
-// and every decision about arming the structural-append spring and the
-// warm-up gate — including the gates each arm shares (restore-in-progress,
-// empty pane) and the superseded-nudge token.
-//
-// MUST NOT write scroll offsets. Nothing here touches `scrollTop`, the DOM,
-// or the virtualizer: it talks only to the minimal `PaneScrollController`
-// surface a mounted timeline registers, and publishes an intent for
-// everything that needs virtualizer index resolution. It also owns no
-// timeline data — the item count arrives through a dep, and the live-content
-// stamp stays on the pane because it is read imperatively by the controller.
+// A pane marks structural appends before the list flush, arms warm-up
+// and hands navigation to its mounted timeline. Only the controller
+// and list receive the resulting geometry and move the viewport.
 
-import { tick, untrack } from 'svelte';
-import { createLifetime } from '../utils/lifetime';
 import type {
   PaneScrollController,
   ScrollToItemOptions,
@@ -25,7 +12,7 @@ import type {
 export interface ThreadPaneScrollOptions {
   /** The pane's `loading` flag — a switch+load settle is a restore, not an append. */
   getLoading(): boolean;
-  /** Bumped by switch/clear; captured across the nudge's awaits. */
+  /** Discard navigation requested before a thread switch or clear. */
   getSwitchGeneration(): number;
   /** Rows currently in the loaded window (the warm-up gate's empty-pane test). */
   getItemCount(): number;
@@ -97,99 +84,12 @@ export function createThreadPaneScroll(
   // through it, and every consumer re-reads the slot itself.
   let scrollController: PaneScrollController | null = $state.raw(null);
 
-  // One flush and one frame/timeout pair per pane. Bursts replace the
-  // pending intent instead of allocating an async chain for every append.
-  let structuralNudgeToken = 0;
-  let nudgeController: PaneScrollController | null = null;
-  let nudgeGeneration = 0;
-  let nudgeFlushPending = false;
-  let nudgeFrame: number | null = null;
-  // Holds the fallback timer; never disposed, cancelNudge releases it.
-  const timers = createLifetime();
-  let cancelNudgeTimer: (() => void) | null = null;
-  const HIDDEN_FRAME_FALLBACK_MS = 32;
-
-  function cancelNudge(): void {
-    structuralNudgeToken += 1;
-    if (nudgeFrame !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(nudgeFrame);
-    }
-    cancelNudgeTimer?.();
-    nudgeFrame = null;
-    cancelNudgeTimer = null;
-    nudgeController = null;
-  }
-
-  function scheduleNudge(controller: PaneScrollController): void {
-    nudgeController = controller;
-    nudgeGeneration = options.getSwitchGeneration();
-    if (nudgeFlushPending) return;
-    nudgeFlushPending = true;
-    void tick().then(() => {
-      nudgeFlushPending = false;
-      const expectedController = nudgeController;
-      if (!expectedController) return;
-      const token = structuralNudgeToken;
-      const generation = nudgeGeneration;
-      const settle = (): void => {
-        if (token !== structuralNudgeToken) return;
-        cancelNudge();
-        if (generation !== options.getSwitchGeneration()) return;
-        if (scrollController !== expectedController || options.getLoading()) return;
-        expectedController.observe('live-content');
-      };
-      // Hidden WebViews suspend rAF while wire batches keep arriving.
-      // Either boundary releases both handles; teardown cancels them too.
-      if (typeof requestAnimationFrame === 'function') {
-        nudgeFrame = requestAnimationFrame(settle);
-        cancelNudgeTimer = timers.timeout(settle, HIDDEN_FRAME_FALLBACK_MS);
-      } else {
-        cancelNudgeTimer = timers.timeout(settle, 0);
-      }
-    });
-  }
-
-  /**
-   * Arm the structural-append spring and schedule its follow-up nudge.
-   * Returns whether the gates passed and the controller was armed. The
-   * pane data layer is the sole owner of this decision; the call sites
-   * are `armLiveContentAppendSpring` below (wire appends to the loaded
-   * tail via `applyProviderItemUpserts`, and `recomputeRevealPass`
-   * releasing withheld rows) plus the replacement row of an
-   * edit-and-resend, which arms WITHOUT the live-content stamp (the
-   * replacement stays a one-shot; see `lastLiveContentAt`). Scroll writes still belong to
-   * the controller — the pane only talks to the registered
-   * `PaneScrollController` surface, the same seam the
-   * `scrollToItemRequest` intent publishes through when a scroll needs
-   * virtualizer index resolution.
-   *
-   * The arm runs synchronously with the data change — strictly before the
-   * Svelte flush in which the virtualizer measures the new/released rows
-   * and delivers their geometry — so the growth itself is spring-eligible,
-   * not just the remeasure that follows it. An effect-based arm loses that
-   * ordering race (bug-report-20260702T193212Z).
-   *
-   * The nudge (observe('live-content') after flush + one frame) re-checks
-   * the bottom once the DOM has settled. A thinking row tail-pins its
-   * clipped body internally, so its visible movement often does not grow
-   * the outer timeline row; when the next top-level row mounts, contentRO
-   * timing alone can miss the first bottom target, especially with
-   * Streamdown's async markdown layout still growing the row.
-   * 'live-content' honors spring mode / the just-armed structural window
-   * and is escape-aware, so a user scrolled away is never yanked.
-   *
-   * Gate, shared by every caller: `loading`. The whole switch+load
-   * settle is a restore, not an in-turn append
-   * (bug-report-20260622T041049Z class); the warm gate independently pins
-   * the post-restore settle.
-   */
+  // Arm before the flush, including reveal releases and post-turn
+  // appends. The list reports growth and position shifts after its
+  // rows commit. A switch still loading its first slice is a restore.
   function armStructuralSpring(): boolean {
-    cancelNudge();
-    const controller = scrollController;
-    if (!controller) return false;
-    if (options.getLoading()) return false;
-    controller.markStructuralContentPending();
-    scheduleNudge(controller);
+    if (!scrollController || options.getLoading()) return false;
+    scrollController.markStructuralContentPending();
     return true;
   }
 
@@ -230,18 +130,10 @@ export function createThreadPaneScroll(
       return scrollController;
     },
     attach(controller: PaneScrollController): void {
-      if (untrack(() => scrollController) !== controller) cancelNudge();
       scrollController = controller;
     },
     detach(controller: PaneScrollController): void {
-      // Only clear if the registered controller matches — protects
-      // against a stale teardown disposing a freshly remounted pane's
-      // controller during fast thread switches. Depends on the slot being
-      // `$state.raw`; see its declaration.
-      if (scrollController === controller) {
-        cancelNudge();
-        scrollController = null;
-      }
+      if (scrollController === controller) scrollController = null;
     },
     get scrollToItemRequest() {
       return scrollToItemRequest;

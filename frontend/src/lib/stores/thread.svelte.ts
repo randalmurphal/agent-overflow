@@ -697,10 +697,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     replaceTimelineItems([]);
     rowUiState.clear();
     activityRuns.clear();
-    // Clearing to empty: drop the live-content stamp too (see
-    // installCacheOrFreshState — keeps a stale stamp from springing the
-    // next thread's settled content). The switchGeneration bump below
-    // also cancels any in-flight structural nudge.
+    // A new thread must not inherit the previous thread's spring.
     lastLiveContentAt = 0;
     pendingInteractiveState.clear();
     contextWindow = null;

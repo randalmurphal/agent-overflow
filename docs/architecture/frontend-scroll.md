@@ -1026,24 +1026,19 @@ edit-and-resend. A sent message appears through the wire-append arm when
 its row arrives. All arm sites run
 synchronously with the data change, strictly before the Svelte flush in
 which the virtualizer measures the new/released rows and delivers their
-geometry sample. An effect-based arm (MessageTimeline's former
-live-follow signature effect) loses that ordering race, so the append's
-own growth is seen a frame late by the sentinel and the viewport path;
-a turn-keyed effect is additionally blind to appends landing after turn
-end (interrupt echo, force-closed tool rows), which under the retired
-mode latch sync-pinned as whole-viewport teleports
-(bug-report-20260702T193212Z). The arm is a TTL refresh
-(250ms), so double-arming (an upsert whose recompute also releases rows)
-is harmless. Each arm also schedules a one-frame-after-flush
-`observe('live-content')` nudge, so growth that never fires a
-content-geometry delta (a thinking row tail-pins its clipped body
-internally while the next top-level row mounts) still gets a bottom
-re-check. A burst shares one pending flush and one owned frame/timeout
-pair, with both handles cancelled on replacement, opt-out, or detach. A
-monotonic token rejects already-dispatched stale callbacks and a
-`switchGeneration` capture cancels stale ones across switch/reload/clear.
+geometry sample. Arming refreshes a 250 ms window, so an upsert can
+also release withheld rows in the same flush.
 
-Restore safety is layered: `armStructuralSpring` itself gates on
+The list publishes a correction after the spacer and position commit.
+If a head cut or a remeasurement above the viewport offsets new tail
+content exactly, the total stays unchanged but the viewport can now be
+short of the bottom. The controller resolves that distance with the
+same pause, motion and reconciliation policy as a size change. Paging
+and other geometry consumers only receive changed samples. Later row
+growth arrives through measurement, including when a previously clipped
+run grows. The pane schedules no second check.
+
+During restore, `armStructuralSpring` gates on
 `pane.loading` (the whole switch+load settle is a restore, not an
 in-turn append, per bug-report-20260622T041049Z), the reveal arm
 additionally requires that the boundary change actually releases rows

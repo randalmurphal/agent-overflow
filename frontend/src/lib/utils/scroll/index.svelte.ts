@@ -590,10 +590,8 @@ export function createUseStickToBottomController(
     }));
     if (!canPin) return;
 
-    // External-geometry surfaces (MessageTimeline) already deliver exact
-    // bottom targets post-flush. When a structural 'live-content' nudge lands
-    // while a spring chase is already active and within overshoot tolerance,
-    // refreshing the retain window needs no forced layout read.
+    // A virtual list already delivered the target. A repin during
+    // a glide can refresh that chase without forcing another layout.
     if (
       source === 'live-content'
       && content === 'virtualizer'
