@@ -1,54 +1,33 @@
 import { untrack } from 'svelte';
 import type { UseStickToBottomController } from '../../utils/scroll/types';
-import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
+import type { MeasuredTimeline } from '../../utils/virtual/types';
 import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
-
-interface Reconciliation {
-  revision: number;
-  release: () => void;
-  signal: AbortSignal;
-}
-
-async function measureMounted(list: TimelineVirtualizerHandle | undefined, signal: AbortSignal): Promise<void> {
-  if (!signal.aborted) await list?.measureMountedRows(signal);
-}
+import { createLifetime } from '../../utils/lifetime';
 
 /** History installs retain their correction ownership through row measurement. */
 export function installTimelineReconciliation(options: {
   revision(): number;
-  getList(): TimelineVirtualizerHandle | undefined;
-  stick: UseStickToBottomController;
+  getList(): Pick<MeasuredTimeline, 'holdForRowMeasurements'> | undefined;
+  stick: Pick<UseStickToBottomController, 'beginContentReconciliation'>;
 }): void {
   let observedRevision = untrack(options.revision);
-  let pending: Reconciliation | null = null;
 
-  // Before the install renders: the controller holds correction ownership
-  // from the first delivery the new rows cause. A newer install or teardown
-  // aborts the measurement and releases the hold.
   $effect.pre(() => {
     const revision = options.revision();
     if (revision === observedRevision) return;
     observedRevision = revision;
-    const release = options.stick.beginContentReconciliation();
-    const abort = new AbortController();
-    pending = { revision, release, signal: abort.signal };
-    return () => {
-      abort.abort();
-      release();
-    };
-  });
 
-  // After the install renders: measure the mounted rows, then release.
-  // Rows that mount or unmount while the measurement is out join or leave it.
-  $effect(() => {
-    const revision = options.revision();
-    const job = pending;
-    if (job?.revision !== revision) return;
-    pending = null;
-    void measureMounted(untrack(options.getList), job.signal)
-      .finally(job.release)
-      .catch(error => {
+    // Take the hold before the install renders. Measure its rows after
+    // the flush unless another install or teardown already withdrew it.
+    const install = createLifetime();
+    install.add(options.stick.beginContentReconciliation());
+    $effect(() => {
+      void untrack(async () => {
+        await options.getList()?.holdForRowMeasurements(install.signal);
+      }).finally(install.dispose).catch(error => {
         reportFrontendDiagnostic('timeline: history measurement failed', String(error));
       });
+    });
+    return install.dispose;
   });
 }

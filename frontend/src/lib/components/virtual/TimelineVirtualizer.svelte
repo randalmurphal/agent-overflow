@@ -237,8 +237,10 @@
     const geometryChanged =
       currentGeometryVersion !== deliveredGeometryVersion || currentFooterSize !== deliveredFooterSize;
     const dataChanged = currentData !== deliveredDataSnapshot;
-    const contentGeometryTriggerChanged =
-      currentContentGeometryTrigger !== deliveredContentGeometryTrigger;
+    // Finishing an unchanged remeasurement needs this commit, but it
+    // need not build a second sample or scan the window twice.
+    const viewportChanged = currentContentGeometryTrigger !== deliveredContentGeometryTrigger &&
+      (scrollerContentWidth !== lastGeometrySample?.width || scrollerContentHeight !== lastGeometrySample?.viewportHeight);
     deliveredGeometryVersion = currentGeometryVersion;
     deliveredFooterSize = currentFooterSize;
     deliveredDataSnapshot = currentData;
@@ -253,11 +255,11 @@
         engine.clearAnchorBoundary();
       }
       const structuralChange = dataChanged && currentData.mutation.kind !== 'unchanged';
-      if (geometryChanged || structuralChange || contentGeometryTriggerChanged) {
+      if (geometryChanged || structuralChange || viewportChanged) {
         maybeDeliverContentGeometry();
       }
       reportNonFiniteGeometry();
-      if (measurementBarrier.active && (engine.getItemCount() === 0 || windowFullyMeasured())) {
+      if (measurementBarrier.ready && (engine.getItemCount() === 0 || windowFullyMeasured())) {
         measurementBarrier.commit();
       }
       if (geometryChanged || structuralChange) {
@@ -772,16 +774,16 @@
   const measurementBarrier = createMeasurementBarrier<HTMLElement>();
 
   /** Request fresh row measurements, including unchanged retained rows. */
-  export function measureMountedRows(
+  export function holdForRowMeasurements(
     signal: AbortSignal,
     select?: (index: number) => boolean,
   ): Promise<void> {
     if (signal.aborted || engine.getItemCount() === 0) return Promise.resolve();
-    const rows: HTMLElement[] = [];
+    const rows = new Set<HTMLElement>();
     for (const [index, row] of rowElementByIndex) {
-      if (!select || select(index)) rows.push(row);
+      if (!select || select(index)) rows.add(row);
     }
-    if (select && !rows.length) return Promise.resolve();
+    if (select && !rows.size) return Promise.resolve();
     const measured = measurementBarrier.request(rows, signal);
     for (const row of rows) {
       resizeObserver?.unobserve(row);
@@ -790,7 +792,9 @@
     // A request may follow a geometry commit inside an RO delivery. Observe
     // in the next rendering update, just like newly mounted window rows.
     deferNewRowObservationUntilNextFrame();
-    contentGeometryTrigger++;
+    // Nonempty requests schedule a commit when their final row reports
+    // or leaves, even if no geometry changed.
+    if (!rows.size) contentGeometryTrigger++;
     return measured;
   }
 

@@ -1,22 +1,28 @@
-/** Completes explicit remeasurement requests after their geometry has committed. */
+/** A wait lasts until its final row has reported or left and the window
+ * commits. Cancellation ends the wait without requesting a commit. */
 export function createMeasurementBarrier<T>() {
   const requests = new Set<{ pending: Set<T>; finish(): void }>();
 
   function measured(row: T): boolean {
-    let changed = false;
+    let ready = false;
     for (const request of requests) {
-      if (request.pending.delete(row)) changed = true;
+      if (request.pending.delete(row) && request.pending.size === 0) ready = true;
     }
-    return changed;
+    return ready;
   }
 
   return {
-    get active(): boolean { return requests.size > 0; },
-    request(rows: readonly T[], signal: AbortSignal): Promise<void> {
+    get ready(): boolean {
+      if (requests.size === 0) return false;
+      for (const request of requests) if (request.pending.size === 0) return true;
+      return false;
+    },
+    /** Takes ownership of the selected rows. New mounts join every open wait. */
+    request(pending: Set<T>, signal: AbortSignal): Promise<void> {
       if (signal.aborted) return Promise.resolve();
       return new Promise(resolve => {
         const request = {
-          pending: new Set(rows),
+          pending,
           finish() {
             signal.removeEventListener('abort', request.finish);
             requests.delete(request);
@@ -33,12 +39,12 @@ export function createMeasurementBarrier<T>() {
     measured,
     removed: measured,
     commit(): void {
-      for (const request of Array.from(requests)) {
+      for (const request of requests) {
         if (request.pending.size === 0) request.finish();
       }
     },
     cancel(): void {
-      for (const request of Array.from(requests)) request.finish();
+      for (const request of requests) request.finish();
     },
   };
 }

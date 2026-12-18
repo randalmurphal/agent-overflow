@@ -5,7 +5,6 @@ import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import { stubGeometry } from '../../utils/scroll/testGeometry';
-import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import type { Item } from '../../types/models';
 
@@ -50,13 +49,13 @@ function makeHarness({
     getListRef: () =>
       ({
         scrollToIndex,
-        measureMountedRows: () => measured,
+        holdForRowMeasurements: () => measured,
         getScrollOffset,
         getViewportSize: () => 200,
         findItemIndex: () => 0,
         getItemOffset: () => 0,
         sizeAt: () => 250,
-      }) as unknown as TimelineVirtualizerHandle,
+      }),
     getScrollEl: () => scrollEl,
     getRevealedNodes: () => nodes,
     findTimelineNodeIndex: (id) => nodes.findIndex((n) => n.kind === 'leaf' && n.item.id === id),
@@ -136,7 +135,9 @@ describe('visibleTimelineItemIds', () => {
           getViewportSize: () => viewport,
           findItemIndex: (px: number) => Math.min(Math.floor(px / rowHeight), nodes.length - 1),
           getItemOffset: (index: number) => index * rowHeight,
-        }) as unknown as TimelineVirtualizerHandle,
+          sizeAt: () => rowHeight,
+          holdForRowMeasurements: async () => {},
+        }),
       getScrollEl: () => document.createElement('div'),
       getRevealedNodes: () => nodes,
       findTimelineNodeIndex: () => 0,

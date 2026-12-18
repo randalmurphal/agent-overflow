@@ -517,6 +517,7 @@ describe('timeline restore switch edges', () => {
     expect(h.stick.owner).toBe('following');
 
     const scrollToIndex = vi.fn();
+    const holdForRowMeasurements = vi.fn(async () => {});
     const listRef = {
       getScrollOffset: () => h.geom.scrollTop,
       getViewportSize: () => h.geom.clientHeight,
@@ -524,7 +525,8 @@ describe('timeline restore switch edges', () => {
       getItemOffset: (index: number) => index * ROW_PX,
       sizeAt: () => ROW_PX,
       scrollToIndex,
-    } as unknown as TimelineVirtualizerHandle;
+      holdForRowMeasurements,
+    };
 
     const anchor = createTimelineWindowAnchor({
       getPane: () => ({ ...h.pane, switchGeneration: 0, hasMoreNewer: false }) as unknown as PaneSession & TimelineWindow,
@@ -548,9 +550,7 @@ describe('timeline restore switch edges', () => {
     h.scrollEl.dispatchEvent(new Event('scroll'));
 
     await tick();
-    await tick();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-
+    expect(holdForRowMeasurements).not.toHaveBeenCalled();
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(h.geom.scrollTop).toBe(220);
     expect(h.stick.owner).toBe('reading');
