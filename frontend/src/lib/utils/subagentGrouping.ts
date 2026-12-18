@@ -5,36 +5,23 @@
 // Later messages and executions never update an earlier completed card.
 // See docs/specs/agent-visibility.md#immutable-agent-history.
 //
-// A Codex completion card slices child rows to its saved execution bounds, or
-// without them to the rows since its previous completion; a Claude completion
-// card covers every row up to its stop. The separate agent pane retains the
-// continuous transcript. Claude resume carriers slice their transcript root at
-// provider-established resume prompts.
-// Wait carriers group the completions they explicitly observed. Nested agent
-// cards recurse to MAX_DEPTH; deeper descendants render as leaves.
-// A pane window holds only rows of its own scope, so the main timeline loads
-// no subagent children: a collapsed card's count and preview come from the
-// backend aggregates decorated on its anchor row, ratcheted against any rows
-// a scoped window does load.
+// Each card opens a separately paged digest. A wait can contain result
+// cards. An activity run can contain waits and cards.
 
 import { compareTimelinePositions, type TimelinePosition } from './timelinePosition';
 import type { Item } from '../types/models';
-import { inTimelineScope } from './timelineSelection';
 import { userMessageIdentity } from './userMessageIdentity';
 import { parseJsonObject } from './parseJsonObject';
 import {
-  claudeResumeTranscriptRootId,
-  isCodexSubagentLaunchItem,
   isPotentialSubagentLaunch,
   launchRunsDetached,
   subagentDescendantCountFromMeta,
-  subagentLaunchContextFrom,
+  NO_LOADED_SUBAGENT_CHILDREN,
   subagentLaunchInfo,
 } from './subagentLaunch';
 import { reportFrontendDiagnostic } from './frontendErrorCapture';
 import { isCommandAgentResult } from './commandAgentResult';
 
-export const MAX_DEPTH = 3;
 const PREVIEW_MAX_CHARS = 160;
 // The head of a summary the preview reads.
 const PREVIEW_SCAN_CHARS = 512;
@@ -46,132 +33,43 @@ function previewScanWindow(summary: string): string {
     : summary;
 }
 
-/**
- * A node in the timeline tree returned by `groupItemsBySubagent`,
- * plus the `read_group` variant produced as a top-level post-pass by
- * `groupConsecutiveReads` (`readGrouping.ts`). Consumers should
- * dispatch on `.kind`.
- */
-export type TimelineNode =
-  | TimelineLeaf
-  | SubagentGroupNode
-  | WaitGroupNode
-  | ReadGroupNode
-  | ActivityRunNode;
+type WaitChild = TimelineLeaf | SubagentGroupNode;
+export type ActivityRunChild = WaitChild | WaitGroupNode | ReadGroupNode;
+export type TimelineNode = ActivityRunChild | ActivityRunNode;
 
 export interface TimelineLeaf {
   kind: 'leaf';
   item: Item;
-  /**
-   * True when the item declared a parentId that didn't match any
-   * visible parent. Rendered with a warning indicator instead of dropped.
-   */
-  orphan?: boolean;
 }
 
-// Share structural leaves across projections of the same stored item.
-// Live rows resolve content by id. A direct text append can change the
-// summary in place without changing the leaf. Only orphan status depends
-// on the surrounding transcript.
+// Reuse structural rows while their stored items are unchanged. Live
+// text and progress resolve by id at the mounted row.
 const leafByItem = new WeakMap<Item, TimelineLeaf>();
-const orphanLeafByItem = new WeakMap<Item, TimelineLeaf>();
+const cardByAnchor = new WeakMap<Item, SubagentGroupNode>();
+const waitByCarrier = new WeakMap<Item, WaitGroupNode>();
 
-function leafNode(item: Item, orphan = false): TimelineLeaf {
-  const cache = orphan ? orphanLeafByItem : leafByItem;
-  let node = cache.get(item);
-  if (node === undefined) {
-    node = orphan ? { kind: 'leaf', item, orphan: true } : { kind: 'leaf', item };
-    cache.set(item, node);
+function leafNode(item: Item): TimelineLeaf {
+  let node = leafByItem.get(item);
+  if (!node) {
+    node = { kind: 'leaf', item };
+    leafByItem.set(item, node);
   }
   return node;
 }
 
-/**
- * Group and wait-group nodes cached across passes, keyed by the Item they
- * are built ON (the launch for a card, the carrier for a wait group), for
- * the same reason leaves are cached per Item: an unchanged subtree should
- * present the same node object pass after pass. Reference-stable cards are
- * what keep the activity-run build cache valid for runs that contain one —
- * per-pass minting invalidated it on every projection pass of every window
- * holding a subagent card, which put the whole run rebuild back on the
- * streaming path (part of the 64MB/min allocation rate, 2026-08-27).
- *
- * Unlike a leaf, a card's output depends on more than its own Item, so a
- * hit requires validation against the CURRENT pass's inputs (buckets,
- * carrier links, completion folds; see
- * `groupItemsBySubagent`'s `cardStillValid`). The entry records the depth
- * it was built at because nested builds are depth-capped; entries die with
- * their Item, and any write to the launch/carrier row replaces the Item.
- *
- * Two projections can walk the SAME Item objects with different windows
- * (the agent-scope facade projects a sub-window of its source pane). That
- * is safe — validation always runs against the calling pass's maps, so the
- * worst case is the two projections alternately rebuilding, never a stale
- * node.
- */
-interface CachedCardBuild<Node> {
-  node: Node;
-  depth: number;
-}
-
-const launchGroupBuildByAnchor = new WeakMap<Item, CachedCardBuild<SubagentGroupNode>>();
-const waitGroupBuildByCarrier = new WeakMap<Item, CachedCardBuild<WaitGroupNode>>();
-
-const EMPTY_ITEMS: readonly Item[] = [];
-
 export interface SubagentGroupNode {
   kind: 'group';
-  /**
-   * The launch tool-call this card IS: its identity (label, model,
-   * description), its expansion key, and the bucket its children were
-   * collected under. Always the launch, wherever the card sits.
-   */
+  /** The launch supplies identity, even when it belongs to another scope. */
   parent: Item;
-  /**
-   * The item whose POSITION the card occupies, and the id the card
-   * answers to for ordering, reveal gating, scroll anchors and
-   * jump-to-item (`timelineNodeItemId`, `nodeContainsItem`):
-   *
-   *   - an AWAITED launch completes in place, so the card sits at the
-   *     launch and `anchor === parent`;
-   *   - a DETACHED Claude launch (`launchRunsDetached`: async,
-   *     run_in_background, a resume carrier, or backgrounded mid-flight)
-   *     keeps its pre-card launch row — a compact leaf that never changes
-   *     — and the card sits at the launch's `complete:<id>` sibling,
-   *     after everything the main thread wrote while the agent ran.
-   *     There `anchor === completion`. Until that sibling loads there is
-   *     no card at all: the agent's live transcript is the pane's and the
-   *     tray's, never the launch row's (user ruling 2026-08-23).
-   *   - a Codex spawn is detached by definition and gets the same shape:
-   *     the collab `launched` leaf at the launch, the card at its
-   *     completion sibling. When the parent `wait_agent`ed on the child,
-   *     that sibling is a child of the wait group, and the card renders
-   *     there (`WaitGroupNode.children` are nodes, not only leaves).
-   *
-   * Each completion sibling has its own card. The anchor is also its
-   * positional identity and never changes when another execution finishes.
+  /** Awaited cards occupy their launch. Each detached execution owns
+   * its completion's position and expansion key, including inside waits.
    */
   anchor: Item;
-  /** Expansion belongs to this card's anchor, independently of other executions. */
   groupKey: string;
-  /** This execution's immutable result, identical to its detached card anchor.
-   * It supplies status and final progress, and is not counted as a child.
-   * Awaited launches settle in place and have no separate completion.
-   */
+  /** The result supplies status when it is separate from the launch. */
   completion?: Item;
-  /** Recursively grouped children, preserving chronological order. */
-  children: TimelineNode[];
-  /**
-   * Total child count (counts *all* descendants, not just immediate
-   * children): descendants loaded in this window, ratcheted against the
-   * backend-decorated aggregate stamped on the anchor.
-   */
+  /** Child count stamped on the anchor when the row was built. */
   descendantCount: number;
-  /**
-   * Descendants in the host window. Expanded cards load their own paged
-   * digest independently of this count.
-   */
-  loadedDescendantCount: number;
   /**
    * The backend-decorated summary from the anchor's meta at build time,
    * or ''. The backend alone ranks a card's children; a mounted card
@@ -205,19 +103,10 @@ export interface WaitGroupNode {
    * completion is a leaf. Terminal command completions intentionally
    * render as sibling rows.
    */
-  children: TimelineNode[];
-  /** Total child count. */
-  descendantCount: number;
+  children: WaitChild[];
 }
 
-/**
- * Top-level wrapper that renders adjacent Read tool_calls through one
- * stable row. Produced by `groupConsecutiveReads` (`readGrouping.ts`)
- * as a post-pass over the output of `groupItemsBySubagent`, so Reads
- * nested inside a subagent stay inside their parent group and only
- * the top-level transcript collapses. Has no expansion or body — the
- * row renders a wrapped list of file links keyed by `members[i].id`.
- */
+/** Adjacent Read calls in one transcript share a row of file links. */
 export interface ReadGroupNode {
   kind: 'read_group';
   /** Stable structural key derived from the first member id. */
@@ -253,7 +142,7 @@ export interface ActivityRunNode {
   /** Carried directly because this node has no anchor item of its own. */
   threadId: string;
   /** The wrapped rows, in timeline order. Always >= 1. */
-  children: TimelineNode[];
+  children: ActivityRunChild[];
   /**
    * Resolved at projection time from the per-pane registry (per-run override,
    * live-open hold under `activityRunLiveDefault === 'expanded'`, else
@@ -486,7 +375,7 @@ export function* renderedItemIdsWithin(
         // payload expands like any other row, so the engagement peek has
         // to be able to see an expansion on it.
         if (node.completion) yield node.completion.id;
-        yield* renderedItemIdsWithin(node.children);
+        if (node.kind === 'wait_group') yield* renderedItemIdsWithin(node.children);
         break;
       case 'activity_run':
         yield* renderedItemIdsWithin(node.children);
@@ -495,66 +384,26 @@ export function* renderedItemIdsWithin(
   }
 }
 
-/**
- * Count every descendant (recursive) under a group node. Nested group
- * children contribute their own `descendantCount`, which is ratcheted
- * against their decoration, so an outer card's descendant count stays
- * honest when an inner agent's transcript is not loaded.
- */
-function countDescendants(children: TimelineNode[]): number {
-  let n = 0;
-  for (const child of children) {
-    if (child.kind === 'activity_run') {
-      // A run is a presentation wrapper, not a descendant: count through it
-      // so a card's descendant count is unchanged by how its rows are grouped.
-      n += countDescendants(child.children);
-      continue;
-    }
-    n += 1;
-    if (child.kind === 'group' || child.kind === 'wait_group') n += child.descendantCount;
-    if (child.kind === 'read_group') n += child.members.length - 1;
-  }
-  return n;
-}
-
-/**
- * Assemble a SubagentGroupNode from the children loaded with it and the
- * backend-decorated aggregates on the anchor. The count is the loaded
- * count, ratcheted against the decoration; the preview is the
- * decoration's alone.
- */
-function subagentGroupNode(
-  parent: Item,
-  /** Where the card sits: the launch, or its completion sibling (see `SubagentGroupNode.anchor`). */
-  anchor: Item,
-  children: TimelineNode[],
-  loadedDescendantCount: number,
-  /**
-   * The launch's background completion sibling, when one has loaded. Folded
-   * onto the node as its status source; the FOLD adds nothing to the
-   * counts or the preview (a finished agent with an empty transcript must
-   * not wedge its body on "Loading…").
-   */
-  completion?: Item,
-): SubagentGroupNode {
-  const historical = anchor.id !== parent.id;
-  const decorated = decoratedSubagentAggregates(parent, historical ? anchor : undefined);
-  return {
+function agentCard(parent: Item, anchor: Item, completion?: Item): SubagentGroupNode {
+  const prior = cardByAnchor.get(anchor);
+  if (prior && prior.parent === parent && prior.completion === completion) return prior;
+  const decorated = decoratedSubagentAggregates(anchor);
+  const card: SubagentGroupNode = {
     kind: 'group',
     parent,
     anchor,
     groupKey: anchor.id,
-    ...(completion ? { completion } : {}),
-    children,
-    descendantCount: Math.max(loadedDescendantCount, decorated.count),
-    loadedDescendantCount,
+    completion,
+    descendantCount: decorated.count,
     latestChildSummary: decorated.summary,
   };
+  cardByAnchor.set(anchor, card);
+  return card;
 }
 
 /**
  * The derived `subagentGroupExpanded` registry keys an anchor item can own
- * next to its bare id (a subagent group's `groupKey` IS its parent id):
+ * next to its bare id (a card uses its anchor id):
  * `wait:` minted for wait groups below, `reads:` by `groupConsecutiveReads`
  * (`readGrouping.ts`). Minting, clearing (`disposeItems`), and the
  * engagement peek (`hasUserExpansionWithin`) all build the keys here, so a
@@ -615,15 +464,9 @@ export function timelineNodeKey(node: TimelineNode): string {
 // ---------------------------------------------------------------------
 
 /**
- * Per-list key sets, pooled by walk depth. The walk runs on every
- * projection pass over every node in the window, so it must allocate
- * nothing; nesting is bounded by MAX_DEPTH plus the run/read wrappers, so
- * the pool never grows past a handful of entries.
- *
- * A MAP rather than a Set because the repair has to tell two different
- * corruptions apart: two DISTINCT nodes minting one key (repairable — the
- * later one gets a suffix) and one node object appearing twice in one list
- * (not repairable through a per-object memo; see `repairDuplicateKey`).
+ * A key is unique among siblings. Reuse the maps for the outer list,
+ * a run and a wait. Keep the holder to distinguish two objects sharing
+ * a key from one object used twice in a list.
  */
 const KEY_SCOPE_POOL: Map<string, TimelineNode>[] = [];
 let duplicateKeyRepairs = 0;
@@ -684,10 +527,7 @@ function walkKeyScope(nodes: readonly TimelineNode[], depth: number): void {
     const holder = scope.get(key);
     if (holder !== undefined) key = repairDuplicateKey(node, holder, key, scope);
     scope.set(key, node);
-    if (node.kind === 'group' || node.kind === 'wait_group' || node.kind === 'activity_run') {
-      // The child lists are keyed blocks of their own (`SubagentBodyClip`'s
-      // virtualizer, `WaitGroup`'s and `ActivityRun`'s `{#each}`), so each
-      // gets its own scope one level down.
+    if (node.kind === 'wait_group' || node.kind === 'activity_run') {
       walkKeyScope(node.children, depth + 1);
     }
   }
@@ -769,7 +609,9 @@ export function collectTimelineNodeItemIds(node: TimelineNode, out: Set<string>)
     return;
   }
   out.add(node.kind === 'group' ? node.anchor.id : node.parent.id);
-  for (const child of node.children) collectTimelineNodeItemIds(child, out);
+  if (node.kind === 'wait_group') {
+    for (const child of node.children) collectTimelineNodeItemIds(child, out);
+  }
 }
 
 /**
@@ -778,16 +620,11 @@ export function collectTimelineNodeItemIds(node: TimelineNode, out: Set<string>)
  * order, so the withheld set is always a trailing run. A `null` boundary
  * returns the same array reference (no gate) so downstream `$derived`s don't
  * re-run. Pure — never mutates the input.
- *
- * The boundary is always a top-level item (the sequencer ignores subagent
- * children when choosing it), so a subagent group whose parent sits at or
- * before the boundary is returned whole — its still-streaming children
- * animate inside the card and are never individually gated here.
  */
 export function sliceRevealedNodes(
-  nodes: TimelineNode[],
+  nodes: ActivityRunChild[],
   boundary: TimelinePosition | null,
-): TimelineNode[] {
+): ActivityRunChild[] {
   if (!boundary) return nodes;
   for (let i = 0; i < nodes.length; i++) {
     if (compareTimelinePositions(timelineNodeRepresentativeItem(nodes[i]), boundary) > 0) return nodes.slice(0, i);
@@ -855,16 +692,8 @@ export function itemTurnIndexKey(item: Item): number {
  */
 export function nodeContainsItem(node: TimelineNode, itemId: string): boolean {
   if (node.kind === 'leaf') return node.item.id === itemId;
-  if (node.kind === 'group') {
-    // A card claims the row it renders AT (its anchor) and its children.
-    // For an awaited launch the anchor IS the launch; for a detached one
-    // it is the completion sibling, and the launch id is deliberately
-    // NOT claimed: that row is the spawn leaf, rendered on its own
-    // turns earlier, and a scroll anchor or jump naming it must land
-    // there (see `timelineNodeItemId`).
-    return node.anchor.id === itemId
-      || node.children.some((child) => nodeContainsItem(child, itemId));
-  }
+  // A detached launch has its own leaf. Its card claims the stop only.
+  if (node.kind === 'group') return node.anchor.id === itemId;
   if (node.kind === 'wait_group') {
     // A wait group's folded `completion` is rendered AS its header and
     // exists nowhere else in the node array, so a search hit on that
@@ -895,657 +724,107 @@ export function findTimelineNodeIndex(nodes: readonly TimelineNode[], itemId: st
   return nodes.findIndex((node) => nodeContainsItem(node, itemId));
 }
 
-/**
- * The id of the top-level timeline row that REPRESENTS `itemId`.
- *
- * Fallback for jump-to-item when `findTimelineNodeIndex` misses outright:
- * every loaded row is reachable in the tree today (children of a launch
- * nest inside its group; a depth-capped descendant flattens into the
- * deepest allowed group as a leaf), but a caller may hold an id whose row
- * is folded, evicted, or otherwise absent from the node array it is
- * searching. Walking `parentId` — and, for a launch's background
- * completion sibling, `completionOf` — up to the outermost enclosing
- * launch names the row the reader can actually be scrolled to.
- *
- * Provider-neutral: the ancestor only has to BE a launch, whichever kind.
- * Returns `itemId` unchanged when nothing above it is one (a row parented
- * under a non-launch renders flat, so it is already its own row).
- */
+/** A result can be outside the reveal window while its launch is visible. */
 export function visibleTimelineItemIdForItem(items: readonly Item[], itemId: string): string {
-  const byID = new Map<string, Item>();
-  for (const item of items) byID.set(item.id, item);
-  const item = byID.get(itemId);
-  if (!item) return itemId;
-  const ctx = subagentLaunchContextFrom(items);
+  const launchId = items.find(item => item.id === itemId)?.completionOf;
+  if (!launchId) return itemId;
+  const launch = items.find(item => item.id === launchId);
+  return launch && subagentLaunchInfo(launch, NO_LOADED_SUBAGENT_CHILDREN) ? launchId : itemId;
+}
 
-  let current = item;
-  let visible = itemId;
-  // `byID.size` bounds the walk: a parentId cycle in provider data must not
-  // spin here (the same guard the depth-cap flatten carries).
-  for (let hops = 0; hops < byID.size; hops++) {
-    // In an agent transcript the outer launch is outside the window.
-    // Its direct rows can still name a launch in this window.
-    const parent = current.parentId ? byID.get(current.parentId) : undefined;
-    const next = parent ?? (current.completionOf ? byID.get(current.completionOf) : undefined);
-    if (!next) break;
-    // A completionOf hop only counts when it lands on a launch — an
-    // ordinary tool's completion is its own row, not a folded header.
-    const isLaunch = subagentLaunchInfo(next, ctx) !== null;
-    if (!parent && !isLaunch) break;
-    if (isLaunch) visible = next.id;
-    current = next;
-  }
-  return visible;
+// The activity run cache compares its rows by identity. A wait can gain
+// a header or a result independently of its carrier.
+function waitNode(next: WaitGroupNode): WaitGroupNode {
+  const prior = waitByCarrier.get(next.parent);
+  if (prior && prior.completion === next.completion
+    && prior.children.length === next.children.length
+    && prior.children.every((child, i) => child === next.children[i])) return prior;
+  waitByCarrier.set(next.parent, next);
+  return next;
 }
 
 /**
- * Group by parentage relative to the transcript. An agent's direct
- * children are roots in its own window and keep their stored parentId.
+ * Project one transcript. Its window already owns scope admission. A
+ * completion can carry a launch from another page or scope for lookup,
+ * but only rows in this window have positions here.
  */
-export function groupItemsBySubagent(
-  items: readonly Item[],
-  scopeRootId?: string,
-): TimelineNode[] {
-  if (items.length === 0) return [];
-
-  // Resolve card identity without mounting a launch outside this page.
-  // Context participates in relationship lookup, never positional output.
-  let context: Map<string, Item> | undefined;
-  let loadedIds: Set<string> | undefined;
-  for (const item of items) {
-    const launch = item.completionLaunch;
-    if (item.kind === 'tool_completion' && launch && launch.id === item.completionOf
-      && launch.threadId === item.threadId && isPotentialSubagentLaunch(launch)) {
-      loadedIds ??= new Set(items.map(row => row.id));
-      if (!loadedIds.has(launch.id)) (context ??= new Map()).set(launch.id, launch);
-    }
-  }
-  if (context) items = [...items, ...context.values()];
-
-  // Fast path: if every item is a root, no item could be a subagent
-  // launch, AND the input is already in canonical order, there is nothing
-  // to group. Skip the sort, id-set build, and grouping walk entirely —
-  // just wrap each item as a leaf. ThreadPane.upsertItem maintains
-  // canonical order on insertion, so MessageTimeline (the hot caller) hits
-  // this path for the common no-subagent thread.
-  //
-  // The launch test here is the cheap tool-name PREFILTER, not the real
-  // predicate: it parses no meta, and being a superset it can only cost an
-  // unnecessary grouping walk, never miss a launch.
-  //
-  // The monotonic check preserves the documented contract that callers
-  // need not pre-sort: if items arrive out of order we fall through to
-  // the slow path which sorts defensively.
-  //
-  // Measured (N=500 items, common no-subagent case): 25us -> 3us per call,
-  // a ~9x win. Threads with subagents are the minority; the grouping logic
-  // below is still exercised for them.
-  // `completionOf` alone is deliberately NOT a signal: every ordinary tool
-  // completion carries it, and it only affects grouping when its
-  // counterpart is loaded — a launch (its own signal via the prefilter) or
-  // a wait carrier (terminal_interaction / wait_agent). With no counterpart
-  // in the window the slow path renders the completion as a plain leaf,
-  // which is exactly what the fast path produces. Disqualifying on it sent
-  // every plain tool-call thread through the full grouping walk per
-  // structural beat (part of the 64MB/min streaming allocation rate,
-  // 2026-08-27).
-  let hasGroupingSignals = false;
-  let alreadySorted = true;
+export function groupItemsBySubagent(items: readonly Item[]): ActivityRunChild[] {
+  let groups = false;
+  let sorted = true;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (!inTimelineScope(item, scopeRootId) || item.kind === 'terminal_interaction' || item.toolName === 'wait_agent' || isPotentialSubagentLaunch(item)) {
-      hasGroupingSignals = true;
-    }
-    if (i > 0) {
-      const prev = items[i - 1];
-      if (compareTimelinePositions(prev, item) > 0) {
-        alreadySorted = false;
-      }
-    }
+    if (!groups && (item.kind === 'terminal_interaction' || item.toolName === 'wait_agent'
+      || isPotentialSubagentLaunch(item)
+      || (item.completionLaunch && isPotentialSubagentLaunch(item.completionLaunch)))) groups = true;
+    if (i && sorted && compareTimelinePositions(items[i - 1], item) > 0) sorted = false;
   }
-  if (!hasGroupingSignals && alreadySorted) {
-    return items.map((item) => leafNode(item));
-  }
+  const ordered = sorted ? items : [...items].sort(compareTimelinePositions);
+  if (!groups) return ordered.map(leafNode);
 
-  // Work on a shallow copy sorted in canonical order so callers may pass
-  // any collection (e.g., a subset) without needing to pre-sort.
-  const sortedWithCarriers = alreadySorted ? items : [...items].sort(compareTimelinePositions);
-  const itemByID = new Map<string, Item>();
-  const waitCompletionPayloadCarrierByPayloadID = new Map<string, string>();
-  const waitChildrenByCarrierID = new Map<string, Item[]>();
-  const waitChildIDs = new Set<string>();
-  const waitCompletionByCarrierID = new Map<string, Item>();
-
-  // Every launch in the window, provider-neutral. The context is built over
-  // the same list, so forked-Skill detection sees exactly the rows this pass
-  // is about to place.
-  const launchContext = subagentLaunchContextFrom(sortedWithCarriers);
-  const subagentLaunchIDs = new Set<string>();
-  // Launches that run detached from the main turn (`launchRunsDetached`),
-  // every provider. Their launch row is the pre-card leaf and never a
-  // group; their card sits at their completion sibling wherever that
-  // sibling renders — top level, inside a parent card, or under the
-  // `wait_agent` group that claimed it (user ruling 2026-08-23). See
-  // `SubagentGroupNode.anchor`.
-  const detachedLaunchIDs = new Set<string>();
-
-  /** Returns whether the child was linked under the carrier. */
-  function addWaitChild(carrierID: string, child: Item): boolean {
-    const carrier = itemByID.get(carrierID);
-    if (!carrier || !isWaitCarrier(carrier)) return false;
-    if (isTerminalWaitCarrier(carrier) && child.toolName === 'command_execution') return false;
-    if (waitChildIDs.has(child.id)) return false;
-    const bucket = waitChildrenByCarrierID.get(carrierID);
-    if (bucket) {
-      bucket.push(child);
-    } else {
-      waitChildrenByCarrierID.set(carrierID, [child]);
-    }
-    waitChildIDs.add(child.id);
-    return true;
-  }
-
-  // A wait_agent tool_completion folds into its wait_group (rendered AS the
-  // header) exactly when its carrier is a loaded Codex wait_agent carrier. The
-  // capture into waitCompletionByCarrierID and the drop from the top-level leaf
-  // list MUST agree on this predicate: folding without dropping double-renders
-  // the completion, dropping without folding makes it vanish. One named check
-  // keeps the two sites in lockstep. Terminal wait carriers and foreign
-  // wait_agent-named tools fail the gate and are left untouched. itemByID is
-  // fully populated by the pass below before either caller runs.
-  function carrierIsLoadedCodexWait(completionOf: string): boolean {
-    const carrier = itemByID.get(completionOf);
-    return carrier !== undefined && isCodexWaitAgentCarrier(carrier);
-  }
-
-  // §E6 resume carriers, grouped by the launch they resumed. Null until
-  // one is seen: a thread with no resumed agent pays one string compare
-  // per row for the whole feature.
-  let resumeCarriersByRoot: Map<string, Item[]> | null = null;
-
-  for (const item of sortedWithCarriers) {
-    itemByID.set(item.id, item);
-    const launchInfo = subagentLaunchInfo(item, launchContext);
-    if (launchInfo !== null) {
-      subagentLaunchIDs.add(item.id);
-      if (launchRunsDetached(launchInfo, parseJsonObject(item.meta))) {
-        detachedLaunchIDs.add(item.id);
-      }
-      const transcriptRootID = claudeResumeTranscriptRootId(item);
-      if (transcriptRootID) {
-        resumeCarriersByRoot ??= new Map();
-        const carriers = resumeCarriersByRoot.get(transcriptRootID);
-        if (carriers) carriers.push(item);
-        else resumeCarriersByRoot.set(transcriptRootID, [item]);
-      }
-    }
-  }
-
-  // A LAUNCH's background completion sibling folds into its launch's group
-  // node as the status source. For a detached launch the sibling is ALSO
-  // where that card renders (`cardLaunchByCompletionID` below): the
-  // sibling's position becomes the card's, so nothing is dropped and
-  // nothing renders twice.
-  const launchCompletionByLaunchID = new Map<string, Item>();
-
-  for (const item of sortedWithCarriers) {
-    if (isTerminalWaitCarrier(item)) {
-      continue;
-    }
-    if (item.kind === 'tool_completion' && item.toolName === 'wait_agent' && item.completionOf) {
-      if (item.payloadId) {
-        waitCompletionPayloadCarrierByPayloadID.set(item.payloadId, item.completionOf);
-      }
-      // Fold this standalone completion into its wait_group as the header
-      // (see buildNode and carrierIsLoadedCodexWait).
-      if (carrierIsLoadedCodexWait(item.completionOf)) {
-        waitCompletionByCarrierID.set(item.completionOf, item);
-      }
-      continue;
-    }
-    if (item.kind !== 'tool_completion' || !item.completionOf || item.toolName === 'wait_agent') {
-      continue;
-    }
-    // Wait correlation is tried FIRST and wins: a Codex spawn's completion
-    // carries `wait_carrier_id` (or shares the wait's payload), and its home
-    // is the wait group that observed it — that is what "Finished waiting"
-    // renders under. Only a completion no wait claimed falls through to its
-    // own launch's card, which is the Claude `complete:<launchID>` shape.
-    let linkedToWait = false;
-    const explicitCarrierID = itemWaitCarrierID(item);
-    if (explicitCarrierID) {
-      linkedToWait = addWaitChild(explicitCarrierID, item);
-    } else if (item.payloadId) {
-      const carrierID = waitCompletionPayloadCarrierByPayloadID.get(item.payloadId);
-      if (carrierID) linkedToWait = addWaitChild(carrierID, item);
-    }
-    if (!linkedToWait && subagentLaunchIDs.has(item.completionOf)) {
-      launchCompletionByLaunchID.set(item.completionOf, item);
-    }
-  }
-  // A detached launch's completion sibling: the position at which that
-  // launch's card renders (see `SubagentGroupNode.anchor`). Keyed by the
-  // sibling's id so `buildNode`, visiting the sibling at its own place —
-  // its bucket, or the wait group that claimed it — builds the card
-  // there. Every completion of a detached launch qualifies, wait-claimed
-  // or not; an awaited launch that somehow carries a sibling keeps the
-  // sibling as a leaf of its own.
-  //
-  // A completion owns its card. Reusing a launch never changes an earlier
-  // card's status, children, expansion identity, or timeline position.
-  const cardLaunchByCompletionID = new Map<string, Item>();
-  const previousCompletionByID = new Map<string, Item>();
-  const lastCompletion = new Map<string, Item>();
-  for (const item of sortedWithCarriers) {
-    if (item.kind !== 'tool_completion' || !item.completionOf || item.toolName === 'wait_agent') continue;
-    const launch = itemByID.get(item.completionOf);
-    if (!launch || !detachedLaunchIDs.has(launch.id)) continue;
-    cardLaunchByCompletionID.set(item.id, launch);
-    const previous = lastCompletion.get(launch.id);
-    if (previous) previousCompletionByID.set(item.id, previous);
-    lastCompletion.set(launch.id, item);
-  }
-
-  // A launch's background completion sibling is NOT filtered here: it is
-  // the row the card is built AT — see `SubagentGroupNode.completion` for
-  // why dropping it erased the completion from the timeline.
-  const sorted = sortedWithCarriers.filter((item) => {
-    if (waitChildIDs.has(item.id)) return false;
-    if (item.kind === 'tool_completion' && item.completionOf && item.toolName === 'wait_agent') {
-      // Drop the standalone wait_agent completion when its Codex carrier is
-      // loaded — the wait_group folds it in as the header (it used to render as
-      // a top-level "Finished waiting" leaf that flashed before children linked,
-      // then vanished when they did). At a page boundary where the carrier is
-      // outside the loaded window, keep it as a leaf so a finished wait still
-      // renders something rather than disappearing.
-      if (carrierIsLoadedCodexWait(item.completionOf)) return false;
-    }
-    return true;
-  });
-
-  const idSet = new Set(sorted.map((it) => it.id));
-
-  // Bucket every row under the LAUNCH it belongs to. The bucket key is the
-  // nearest launch ANCESTOR, not the immediate parent: a row parented under
-  // an ordinary tool call that is itself inside an agent still belongs in
-  // that agent's card, and letting it fall through to the top level is the
-  // orphan-leak this projection is built to prevent. Only launches ever get
-  // a bucket, so no ordinary row can flip from leaf to container.
-  //
-  // One forward pass suffices: a parent always precedes its children after
-  // the canonical sort (invariants #10/#11), so `anchorByID` already holds
-  // the answer for `pid` by the time a child is visited. A parentId cycle
-  // therefore resolves to no anchor rather than looping.
-  const childrenByParent = new Map<string, Item[]>();
-  const anchorByID = new Map<string, string>();
-  const orphanIds = new Set<string>();
-
-  for (const item of sorted) {
-    if (inTimelineScope(item, scopeRootId)) continue;
-    const pid = item.parentId ?? '';
-    if (!idSet.has(pid)) {
-      orphanIds.add(item.id);
-      continue;
-    }
-    const anchorID = subagentLaunchIDs.has(pid) ? pid : anchorByID.get(pid);
-    if (anchorID === undefined) continue;
-    anchorByID.set(item.id, anchorID);
-    const bucket = childrenByParent.get(anchorID);
-    if (bucket) {
-      bucket.push(item);
-    } else {
-      childrenByParent.set(anchorID, [item]);
-    }
-  }
-
-  // Stable chronological order within each bucket.
-  for (const bucket of childrenByParent.values()) {
-    bucket.sort(compareTimelinePositions);
-  }
-
-  // ---- §E6 resume rounds: slice the root's bucket per round -----------
-  // Claude parents EVERY round of a resumed async agent to the ORIGINAL
-  // launch, so one bucket holds them all and the round-2 card would render
-  // round 1's rows (or nothing). Each carrier's card owns the rows from
-  // its resume onward: split the root's bucket at the resume prompt row
-  // (`user:subagent-prompt:<carrierId>`, which triage writes at the root)
-  // and hand each slice to its carrier. Nested launches inside a round keep
-  // their own buckets — they are launch anchors of their own, and only the
-  // root's direct bucket is sliced.
-  if (resumeCarriersByRoot !== null) {
-    for (const [rootID, carriers] of resumeCarriersByRoot) {
-      const bucket = childrenByParent.get(rootID);
-      if (bucket === undefined || bucket.length === 0) continue;
-      if (carriers.length > 1) carriers.sort(compareTimelinePositions);
-      const indexByID = new Map<string, number>();
-      for (let i = 0; i < bucket.length; i += 1) indexByID.set(bucket[i].id, i);
-      // One forward scan across every carrier (the fallback cursor never
-      // rewinds), so the whole slice costs O(rows in the root's bucket).
-      let cursor = 0;
-      const splits: { carrier: Item; start: number }[] = [];
-      for (const carrier of carriers) {
-        // The prompt row is the round's first row. Without it — a window
-        // that has not loaded it, or a resume that carried no message —
-        // the round starts at the first row written at or after the
-        // carrier itself.
-        const promptIndex = indexByID.get(`user:subagent-prompt:${carrier.id}`);
-        if (promptIndex !== undefined) {
-          cursor = Math.max(cursor, promptIndex);
-        } else {
-          while (cursor < bucket.length && bucket[cursor].createdAt < carrier.createdAt) {
-            cursor += 1;
-          }
-        }
-        splits.push({ carrier, start: cursor });
-      }
-      // Back to front: each carrier takes [start, end), `end` being the
-      // next carrier's start, and the root keeps everything before the
-      // first split.
-      let end = bucket.length;
-      for (let s = splits.length - 1; s >= 0; s -= 1) {
-        const { carrier, start } = splits[s];
-        if (start >= end) {
-          end = start;
-          continue;
-        }
-        const round = bucket.slice(start, end);
-        for (const row of round) anchorByID.set(row.id, carrier.id);
-        const existing = childrenByParent.get(carrier.id);
-        if (existing === undefined) {
-          childrenByParent.set(carrier.id, round);
-        } else {
-          // Nothing is ever PARENTED to a carrier, so this is defensive
-          // only — and iterative, because a spread-apply push throws
-          // RangeError on a wide enough round.
-          for (const row of round) existing.push(row);
-          existing.sort(compareTimelinePositions);
-        }
-        end = start;
-      }
-      bucket.length = end;
-    }
-  }
-
-  function buildNode(item: Item, depth: number): TimelineNode {
+  const launches = new Map<string, Item>();
+  const waits = new Map<string, WaitGroupNode>();
+  // The loaded launch wins. Otherwise use the last result's context
+  // across pages that may have read the same launch at different times.
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const item = ordered[i];
     if (isWaitCarrier(item)) {
-      const cachedWait = waitGroupBuildByCarrier.get(item);
-      if (cachedWait !== undefined && waitGroupEntryValid(cachedWait, item, depth)) {
-        return cachedWait.node;
+      waits.set(item.id, { kind: 'wait_group', parent: item, groupKey: waitGroupKey(item.id), children: [] });
+    } else if (isPotentialSubagentLaunch(item)) {
+      launches.set(item.id, item);
+    }
+    const launch = item.completionLaunch;
+    if (item.kind === 'tool_completion' && launch && launch.id === item.completionOf
+      && launch.threadId === item.threadId && !launches.has(launch.id) && isPotentialSubagentLaunch(launch)) {
+      launches.set(launch.id, launch);
+    }
+  }
+
+  const awaited = new Map<string, Item | undefined>();
+  const detached = new Map<string, Item>();
+  for (const launch of launches.values()) {
+    const info = subagentLaunchInfo(launch, NO_LOADED_SUBAGENT_CHILDREN);
+    if (!info) continue;
+    if (launchRunsDetached(info, parseJsonObject(launch.meta))) detached.set(launch.id, launch);
+    else awaited.set(launch.id, undefined);
+  }
+
+  // Only a Codex wait_agent result supplies a shared payload. Terminal
+  // waits link by carrier id. A command's own completion stays a sibling.
+  const waitByPayload = new Map<string, WaitGroupNode>();
+  const folded = new Set<Item>();
+  for (const item of ordered) {
+    if (item.kind !== 'tool_completion' || !item.completionOf) continue;
+    if (item.toolName === 'wait_agent') {
+      const wait = waits.get(item.completionOf);
+      if (wait && wait.parent.kind === 'tool_call') {
+        wait.completion = item;
+        folded.add(item);
+        if (item.payloadId) waitByPayload.set(item.payloadId, wait);
       }
-      // An observed completion is a leaf — unless it is a detached
-      // spawn's completion sibling, in which case it is where that
-      // spawn's card renders (`cardLaunchByCompletionID`, via buildNode).
-      const children = (waitChildrenByCarrierID.get(item.id) ?? [])
-        .map((child) => buildNode(child, depth + 1));
-      const node: WaitGroupNode = {
-        kind: 'wait_group',
-        parent: item,
-        groupKey: waitGroupKey(item.id),
-        completion: waitCompletionByCarrierID.get(item.id),
-        children,
-        descendantCount: children.length,
-      };
-      waitGroupBuildByCarrier.set(item, { node, depth });
-      return node;
-    }
-
-    // A detached launch's completion sibling is where that launch's card
-    // renders (`SubagentGroupNode.anchor`): the sibling's slot, the
-    // launch's identity and subtree.
-    const cardLaunch = cardLaunchByCompletionID.get(item.id);
-    if (cardLaunch) return buildLaunchGroup(cardLaunch, item, depth);
-
-    const isLaunch = subagentLaunchIDs.has(item.id);
-    // A detached launch keeps its pre-card launch row: a leaf, whatever
-    // sits under it. Its subtree renders under its card once the
-    // completion sibling loads; until then the agent's live transcript is
-    // the pane's and the tray's, never the launch row's.
-    if (isLaunch && detachedLaunchIDs.has(item.id)) return leafNode(item);
-
-    const childItems = childrenByParent.get(item.id);
-    if ((!childItems || childItems.length === 0) && !isLaunch) {
-      return leafNode(item);
-    }
-    return buildLaunchGroup(item, item, depth);
-  }
-
-  /**
-   * The rows of launch `item` that the card at `anchor` shows: all of them
-   * at the launch itself (an awaited launch). At a completion sibling, a
-   * Codex card shows its execution's saved bounds, or without them the rows
-   * since its previous completion; a Claude card is a snapshot of the agent
-   * as of its stop, every row up to it.
-   */
-  function executionChildren(children: Item[] | undefined, item: Item, anchor: Item): Item[] | undefined {
-    if (!children || anchor.id === item.id) return children;
-    const meta = parseJsonObject(anchor.meta);
-    const lower = meta?.codex_execution_child_start_index;
-    const upper = meta?.codex_execution_child_end_index;
-    if (typeof lower === 'number' && typeof upper === 'number') {
-      return children.filter(child => child.itemIndex > lower && child.itemIndex <= upper);
-    }
-    const previous = isCodexSubagentLaunchItem(item) ? previousCompletionByID.get(anchor.id) : undefined;
-    return children.filter(child => child.createdAt <= anchor.createdAt && (!previous || child.createdAt > previous.createdAt));
-  }
-
-  function cardChildren(item: Item, anchor: Item): Item[] | undefined {
-    return executionChildren(childrenByParent.get(item.id), item, anchor);
-  }
-
-  function buildLaunchGroup(item: Item, anchor: Item, depth: number): SubagentGroupNode {
-    const childItems = cardChildren(item, anchor);
-    if (depth >= MAX_DEPTH) {
-      // Cap depth: render the deeper descendants as flat leaf siblings of
-      // this node's parent instead of nesting further. The group still
-      // reports the full descendant count so the collapsed card is honest.
-      const flatChildren: TimelineNode[] = [];
-      // `childrenByParent` is built from provider-supplied `parentId`s and
-      // keyed by item id, neither of which this pass owns. A cycle in those
-      // links is a synchronous allocate-until-dead loop (the queue grows
-      // forever, one core pegged, nothing reported); a duplicate item id —
-      // which a transport-gap replay can produce — re-walks a whole subtree
-      // and renders it twice. A visited set closes both, and is the same
-      // guard `threadTimelineWindow.svelte.ts`'s parent walk carries.
-      //
-      // EVERY enqueue goes through `enqueue`, the initial bucket included.
-      // Seeding `visited` from that bucket instead would leave its own
-      // duplicates un-deduped and unreported — and two leaves with the same
-      // id are a duplicate key in the row `{#each}` downstream, which throws.
-      // The append is iterative for a second reason: `push(...children)` is a
-      // spread-apply, so a wide enough bucket throws RangeError instead of
-      // flattening.
-      const queue: Item[] = [];
-      const visited = new Set<string>();
-      let revisits = 0;
-      const enqueue = (children: readonly Item[] | undefined): void => {
-        if (!children) return;
-        for (const child of children) {
-          if (visited.has(child.id)) {
-            revisits += 1;
-            continue;
-          }
-          visited.add(child.id);
-          queue.push(child);
-        }
-      };
-
-      enqueue(childItems);
-      for (let head = 0; head < queue.length; head++) {
-        const next = queue[head];
-        // A flattened launch renders as a LEAF with no card to build at
-        // its completion sibling; the sibling is a leaf of its own in this
-        // same bucket (it carries the launch's parentId), so it arrives
-        // through `enqueue` like any other descendant.
-        flatChildren.push(leafNode(next));
-        enqueue(executionChildren(childrenByParent.get(next.id), item, anchor));
-      }
-      if (revisits > 0) {
-        // Surviving the corruption silently would leave it in place and the
-        // transcript quietly short; only the report says why. Constant
-        // message, variables in `detail` — an id in the message would mint a
-        // fresh signature per launch and walk straight past the per-signature
-        // cap. Console too: a remote session cannot persist (the reporter is
-        // host-scoped), and there the console line is the only evidence.
-        const detail = `launch ${item.id}, ${revisits} skipped`;
-        console.warn(`[subagentGrouping] corrupt parent links while flattening (${detail})`);
-        reportFrontendDiagnostic(
-          'subagentGrouping: corrupt parent links under a subagent launch — already-visited ' +
-            'descendant(s) skipped while flattening at the depth cap (a parentId cycle, or a ' +
-            'duplicate item id)',
-          detail,
-        );
-      }
-      return subagentGroupNode(
-        item,
-        anchor,
-        flatChildren,
-        flatChildren.length,
-        cardCompletion(item, anchor),
-      );
-    }
-
-    // Below the depth cap the build is cacheable: a hit returns the same
-    // node object as the previous pass (validated against this pass's
-    // inputs), so downstream reference-equality caches hold. Capped builds
-    // (above) are never cached — their flatten walks arbitrarily many
-    // nested buckets and validating that dependency set is not worth the
-    // rarity of depth-3 nests.
-    const cached = launchGroupBuildByAnchor.get(anchor);
-    if (cached !== undefined && launchGroupEntryValid(cached, anchor, depth)) {
-      return cached.node;
-    }
-
-    // `childItems` is this launch's whole subtree in timeline order, so a
-    // child that is itself a launch recurses into its own nested card and
-    // everything else stays a sibling leaf right here.
-    const children = (childItems ?? []).map((child) => buildNode(child, depth + 1));
-    const node = subagentGroupNode(
-      item,
-      anchor,
-      children,
-      countDescendants(children),
-      cardCompletion(item, anchor),
-    );
-    launchGroupBuildByAnchor.set(anchor, { node, depth });
-    return node;
-  }
-
-  // Completed cards read only their own immutable completion.
-  function cardCompletion(item: Item, anchor: Item): Item | undefined {
-    if (anchor.id === item.id) return launchCompletionByLaunchID.get(item.id);
-    return anchor;
-  }
-
-  /**
-   * Whether a cached card/wait node is still exactly what `buildNode(item,
-   * depth)` would produce this pass. Item-local verdicts (wait-carrier
-   * meta, a launch's own detachment flags) need no re-check — an Item
-   * reference IS a content version, so the same reference means the same
-   * meta and the same verdict. What must be validated is everything
-   * CROSS-item: this pass's link maps, the bucket contents, and the whole
-   * subtree by recursion (a grandchild lives in its own launch's bucket,
-   * so comparing the direct bucket alone would miss it).
-   */
-  function childNodeStillValid(node: TimelineNode, item: Item, depth: number): boolean {
-    switch (node.kind) {
-      case 'leaf': {
-        if (node.item !== item) return false;
-        // Still a leaf: not the render point of a detached launch's card,
-        // and either a detached launch's pre-card row or a bucketless
-        // non-launch. (Forked-Skill detection is cross-item, so a row can
-        // become — or stop being — a launch with its own Item unchanged.)
-        // Every completion of a detached launch is a card anchor, so a
-        // completion sits in this map whenever its launch is loaded; a
-        // completion whose launch pages OUT loses its anchor, and this same
-        // check rebuilds it as the leaf it has become.
-        if (cardLaunchByCompletionID.has(item.id)) return false;
-        if (detachedLaunchIDs.has(item.id)) return true;
-        const bucket = childrenByParent.get(item.id);
-        return (bucket === undefined || bucket.length === 0)
-          && !subagentLaunchIDs.has(item.id);
-      }
-      case 'group': {
-        const cached = launchGroupBuildByAnchor.get(node.anchor);
-        if (cached === undefined || cached.node !== node) return false;
-        if (node.parent === item) {
-          // Awaited card at its launch. A launch backgrounded mid-flight
-          // becomes detached and renders its pre-card leaf instead.
-          if (detachedLaunchIDs.has(item.id)) return false;
-        } else {
-          // Detached card at its completion sibling.
-          if (node.anchor !== item) return false;
-          if (cardLaunchByCompletionID.get(item.id) !== node.parent) return false;
-        }
-        return launchGroupEntryValid(cached, node.anchor, depth);
-      }
-      case 'wait_group': {
-        if (node.parent !== item) return false;
-        const cached = waitGroupBuildByCarrier.get(item);
-        if (cached === undefined || cached.node !== node) return false;
-        return waitGroupEntryValid(cached, item, depth);
-      }
-      default:
-        return false;
-    }
-  }
-
-  function launchGroupEntryValid(
-    entry: CachedCardBuild<SubagentGroupNode>,
-    anchor: Item,
-    depth: number,
-  ): boolean {
-    const node = entry.node;
-    // The anchor pins WHERE the card sits: it moves only when an earlier
-    // delivery pages in, and the cached node is then rebuilt at the new
-    // one. The completion compare is the other half — a NEW delivery
-    // leaves the anchor alone but changes the card's status source, so it
-    // has to re-resolve through `cardCompletion` (2026-08-29).
-    if (entry.depth !== depth || node.anchor !== anchor) return false;
-    if (cardCompletion(node.parent, anchor) !== node.completion) return false;
-    const bucket = cardChildren(node.parent, anchor) ?? EMPTY_ITEMS;
-    if (bucket.length !== node.children.length) return false;
-    // A bucketless launch only renders a card while it still IS a launch —
-    // forked-Skill status can revert when the window moves.
-    if (bucket.length === 0 && !subagentLaunchIDs.has(node.parent.id)) return false;
-    for (let i = 0; i < bucket.length; i += 1) {
-      if (!childNodeStillValid(node.children[i], bucket[i], depth + 1)) return false;
-    }
-    return true;
-  }
-
-  function waitGroupEntryValid(
-    entry: CachedCardBuild<WaitGroupNode>,
-    carrier: Item,
-    depth: number,
-  ): boolean {
-    const node = entry.node;
-    if (entry.depth !== depth) return false;
-    if (waitCompletionByCarrierID.get(carrier.id) !== node.completion) return false;
-    const children = waitChildrenByCarrierID.get(carrier.id) ?? EMPTY_ITEMS;
-    if (children.length !== node.children.length) return false;
-    for (let i = 0; i < children.length; i += 1) {
-      if (!childNodeStillValid(node.children[i], children[i], depth + 1)) return false;
-    }
-    return true;
-  }
-
-  const roots: TimelineNode[] = [];
-  for (const item of sorted) {
-    if (context?.has(item.id)) continue;
-    // Anything a launch claimed renders inside that launch's card.
-    if (anchorByID.has(item.id)) continue;
-    if (inTimelineScope(item, scopeRootId)) {
-      roots.push(buildNode(item, 0));
       continue;
     }
-    if (orphanIds.has(item.id)) {
-      roots.push(leafNode(item, true));
-      continue;
+    const explicit = itemWaitCarrierID(item);
+    const wait = explicit ? waits.get(explicit) : item.payloadId ? waitByPayload.get(item.payloadId) : undefined;
+    if (wait && !(wait.parent.kind === 'terminal_interaction' && item.toolName === 'command_execution')) {
+      const launch = detached.get(item.completionOf);
+      wait.children.push(launch ? agentCard(launch, item, item) : leafNode(item));
+      folded.add(item);
+    } else if (awaited.has(item.completionOf)) {
+      awaited.set(item.completionOf, item);
     }
-    // A declared parent that exists but sits outside every launch: the row
-    // stays a flat top-level leaf, unflagged.
-    roots.push(leafNode(item));
   }
 
-  return roots;
+  const rows: ActivityRunChild[] = [];
+  for (const item of ordered) {
+    if (folded.has(item)) continue;
+    const wait = waits.get(item.id);
+    if (wait) rows.push(waitNode(wait));
+    else if (awaited.has(item.id)) rows.push(agentCard(item, item, awaited.get(item.id)));
+    else {
+      const launch = item.kind === 'tool_completion' && item.toolName !== 'wait_agent' && item.completionOf
+        ? detached.get(item.completionOf) : undefined;
+      rows.push(launch ? agentCard(launch, item, item) : leafNode(item));
+    }
+  }
+  return rows;
 }

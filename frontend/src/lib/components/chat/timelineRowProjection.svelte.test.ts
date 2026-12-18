@@ -424,13 +424,18 @@ it('forms a detached completion card before expanding or loading the old launch'
 });
 
 it('updates a run node from the authoritative run stub without an item change', async () => {
+  const meta = JSON.stringify({ task_id: 'earlier' });
   const pane = await buildPane(undefined, [
-    makeItem({ id: 'report', kind: 'notification', itemIndex: 50, summary: 'Agent report' }),
+    makeItem({ id: 'earlier', kind: 'tool_call', toolName: 'Bash', status: 'completed', itemIndex: 0, meta }),
+    makeItem({ id: 'report', kind: 'notification', toolName: 'Bash', itemIndex: 50, meta }),
     makeItem({ id: 'bash', kind: 'tool_call', toolName: 'Bash', itemIndex: 51 }),
     makeItem({ id: 'prose', itemIndex: 52 }),
   ]);
   const projection = mountProjection(pane);
   try {
+    expect(projection.nodes.map(runOrLeafId)).toEqual(['run:earlier,bash', 'prose']);
+    // The completed command stays in memory, but once outside the
+    // loaded span it can no longer stand in for its notification.
     pane.activityRuns.syncRunSpans(pane.items, [new ActivityRunStub({
       firstItemId: 'earlier', firstTurnIndex: 0, firstItemIndex: 0,
       lastItemId: 'bash', lastTurnIndex: 0, lastItemIndex: 51,
@@ -438,10 +443,9 @@ it('updates a run node from the authoritative run stub without an item change', 
       unshippedBefore: 50, unshippedAfter: 0, unshippedDigest: '0000000000000000',
     })]);
     await tick();
-    expect(projection.nodes.map(node => node.kind)).toEqual(['activity_run', 'leaf']);
+    expect(projection.nodes.map(runOrLeafId)).toEqual(['run:report,bash', 'prose']);
     const run = projection.nodes[0];
     expect(run.kind === 'activity_run' && run.unshippedBefore === 50).toBe(true);
-    expect(run.kind === 'activity_run' && run.children.some(node => node.kind === 'leaf' && node.item.id === 'report')).toBe(true);
   } finally {
     projection.dispose();
     pane.clear();

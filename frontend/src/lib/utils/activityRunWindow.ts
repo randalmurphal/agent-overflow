@@ -61,10 +61,7 @@ export interface ActivityRunFocusRequest {
   relocated: boolean;
 }
 
-/**
- * Index of the run row that carries `itemId`, or -1. Recursive through group
- * cards, so a hit on a subagent's own tool call resolves to the card's row.
- */
+// A result can live inside a wait, and a file inside a Read group.
 export function activityRunRowIndexOfItem(run: ActivityRunNode, itemId: string): number {
   return run.children.findIndex((child) => nodeContainsItem(child, itemId));
 }

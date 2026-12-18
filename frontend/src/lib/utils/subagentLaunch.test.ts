@@ -10,7 +10,6 @@ import {
   completionAnswerPreview,
   isPotentialSubagentLaunch,
   subagentDisplayLabels,
-  subagentLaunchContextFrom,
   subagentLaunchInfo,
 } from './subagentLaunch';
 import type { Item } from '../types/models';
@@ -126,10 +125,7 @@ describe('subagentLaunchInfo — forked Skill (claude-wire.md §E9)', () => {
     });
 
   it('detects the fork from an attributed child row', () => {
-    // Signal 1 — "did this Skill fork" is answered by the first row
-    // attributed to its tool_use, never by a skill-name list.
-    const items = [skill(), mkItem({ id: 'child', parentId: 'skill-1', kind: 'assistant_text' })];
-    const info = subagentLaunchInfo(items[0], subagentLaunchContextFrom(items));
+    const info = subagentLaunchInfo(skill(), { hasChildren: id => id === 'skill-1' });
 
     expect(info).toEqual({
       kind: 'skill',
@@ -209,9 +205,7 @@ describe('subagentLaunchInfo — forked Skill (claude-wire.md §E9)', () => {
   it('is NOT a launch for an inline skill with none of the three signals', () => {
     // A skill that did not fork gets zero attributed rows and an immediate
     // `Launching skill: <name>` result. It stays an ordinary tool row.
-    const items = [skill(), mkItem({ id: 'unrelated', kind: 'assistant_text' })];
 
-    expect(subagentLaunchInfo(items[0], subagentLaunchContextFrom(items))).toBeNull();
     expect(subagentLaunchInfo(skill(), NO_CHILDREN)).toBeNull();
   });
 
@@ -581,20 +575,8 @@ describe('subagentLaunchInfo — Codex built-in review', () => {
   });
 });
 
-describe('subagentLaunchContextFrom', () => {
-  it('answers hasChildren from any row that names the id as parent', () => {
-    const ctx = subagentLaunchContextFrom([
-      mkItem({ id: 'a' }),
-      mkItem({ id: 'b', parentId: 'a' }),
-    ]);
-
-    expect(ctx.hasChildren('a')).toBe(true);
-    expect(ctx.hasChildren('b')).toBe(false);
-  });
-
-  it('is consulted only for Skill rows, so an Agent-only window builds no index', () => {
-    // The index build is what costs; the predicate must not trigger it for
-    // any row whose kind it can settle from the tool name alone.
+describe('launch classification', () => {
+  it('checks for child rows only on Skill launches', () => {
     let reads = 0;
     const ctx = {
       hasChildren(): boolean {

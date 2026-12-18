@@ -10,14 +10,14 @@ import type {
   TimelineSource,
   TimelineWindow,
 } from '../../stores/threadPaneRoles';
-import { inTimelineScope } from '../../utils/timelineSelection';
 import { formatElapsedSeconds } from '../../utils/format';
 import {
   enforceUniqueTimelineNodeKeys,
-  timelineNodeItemId,
+  timelineNodeRepresentativeItem,
   groupItemsBySubagent,
   sliceRevealedNodes,
   type TimelineNode,
+  type ActivityRunChild,
 } from '../../utils/subagentGrouping';
 import { groupConsecutiveReads } from '../../utils/readGrouping';
 import { groupActivityRuns } from '../../utils/activityRunGrouping';
@@ -33,20 +33,19 @@ import {
 } from '../../utils/subagentLaunch';
 import { filterRedundantNotifications } from '../../utils/notificationFilter';
 import { isPendingFlushRow } from '../../utils/userMessageMeta';
-import { itemsWithinLoadedWindow } from '../../stores/threadItems';
 import { getFlushedForThread } from '../../stores/sendQueue.svelte';
 
 /** Shared, so the common "gate is holding nothing" case allocates nothing. */
-const NO_WITHHELD_NODES: readonly TimelineNode[] = [];
+const NO_WITHHELD_NODES: readonly ActivityRunChild[] = [];
 
 export interface TimelineRowProjectionOptions {
   getPane(): PaneSession & TimelineSource & RowUiRegistry & RevealRead
-    & Pick<TimelineWindow, 'hasMoreNewer' | 'oldestLoadedCursor' | 'newestLoadedCursor'>;
+    & Pick<TimelineWindow, 'hasMoreNewer'>;
 }
 
 export interface TimelineRowProjection {
   /** Reactive — the structural snapshot, before the reveal gate. */
-  readonly groupedNodes: TimelineNode[];
+  readonly groupedNodes: ActivityRunChild[];
   /** Reactive — the reveal-gated set the virtualizer renders. */
   readonly revealedNodes: TimelineNode[];
   readonly codexReceiverLabels: ReadonlyMap<string, string>;
@@ -71,38 +70,24 @@ export function createTimelineRowProjection(
     return lastPendingIds;
   });
   let groupedNodes = $derived.by(() => {
-    void options.getPane().timelineRevision;
-    // The live snapshot owns pending delivery. A quiet SQLite reservation
-    // must not become history merely because navigation loaded its row.
-    // After session loss the registry is empty; retained history continues
-    // to follow the provider's normal recovery path.
-    const pendingIds = pendingFlushIds;
-    // The transcript is the loaded window and nothing else: rows a held
-    // agent scope keeps outside its edges (see `itemsWithinLoadedWindow`)
-    // render only on that scope's surface. The edges move with the
-    // window, so a cursor change alone re-derives here.
-    void options.getPane().activityRuns.windowRevision;
-    const scopeRootId = options.getPane().agentScopeRootId;
-    const oldest = options.getPane().oldestLoadedCursor;
-    const newest = options.getPane().newestLoadedCursor;
-    return untrack(() => {
-      const pane = options.getPane();
-      const items = itemsWithinLoadedWindow(pane.items, oldest, newest);
-      const visibleItems = pendingIds.size === 0 ? items : items.filter(
-        (item) => !pendingIds.has(item.id) || !isPendingFlushRow(item),
-      );
-      const loadedIds = new Set(pane.activityRuns.loadedItems(visibleItems).map(item => item.id));
-      // Relationship lookup sees retained agent context and children; only
-      // positional roots are constrained by the history window.
-      // A hidden bell is a physical run member that never reaches a run
-      // row, so the registry is told it will not open one.
-      const graph = groupItemsBySubagent(filterRedundantNotifications(
-        pane.items,
-        item => !inTimelineScope(item, scopeRootId) || loadedIds.has(item.id),
-        bell => pane.activityRuns.noteMemberHidden(bell.id),
-      ), scopeRootId);
-      return groupConsecutiveReads(graph.filter(node => loadedIds.has(timelineNodeItemId(node))));
-    });
+    const pane = options.getPane();
+    const items = pane.structuralItems;
+    // A queued prompt stays in the preview until its provider echo.
+    const pending = pendingFlushIds;
+    const loaded = pane.activityRuns.loadedItems(pending.size === 0 ? items : items.filter(
+      item => !pending.has(item.id) || !isPendingFlushRow(item),
+    ));
+    // A retained launch or wait can supply context outside the loaded
+    // span. Only loaded rows can hide a bell or occupy a position.
+    const positions = loaded === items ? undefined : new Set(loaded);
+    const graph = groupItemsBySubagent(filterRedundantNotifications(
+      items,
+      positions && (item => positions.has(item)),
+      bell => pane.activityRuns.noteMemberHidden(bell.id),
+    ));
+    return groupConsecutiveReads(positions
+      ? graph.filter(node => positions.has(timelineNodeRepresentativeItem(node)))
+      : graph);
   });
   // Reveal gate: while a turn streams, the pane's sequencer holds the next
   // top-level row back until the current item's smoother drains
@@ -113,23 +98,10 @@ export function createTimelineRowProjection(
   // scroll-to-index) must read `revealedNodes`, not `groupedNodes`, so the
   // indices line up with what the virtualizer actually renders.
   let gatedNodes = $derived(sliceRevealedNodes(groupedNodes, options.getPane().revealBoundary));
-  // Run wrapping is the LAST pass, so `revealedNodes` is what it produces.
-  // It stays untracked for the same reason `groupedNodes` does: it walks
-  // every node in the window, so running it per streaming delta would
-  // rebuild the virtualizer's whole data array on every chunk. The reads in
-  // the tracked prelude are the complete set of things that can change its
-  // output — structure (`gatedNodes` identity, which carries run membership
-  // because rail participation is part of `itemTimelineStructureKey`), the
-  // registry's own state (a collapse toggle, an older chunk mounted), and the
-  // two settings the registry consults for runs with no explicit override. The
-  // settings have to be read HERE: the registry reads them inside `resolve`,
-  // which runs untracked, so on a settled thread nothing else would notice the
-  // change and the new default would not apply until an unrelated structural
-  // pass.
-  // What the gate is holding, for the one consumer that needs it: run liveness
-  // is a claim about the items, and the gated list cannot answer it (see
-  // `GroupActivityRunsOptions.withheld`). Allocates only inside a withhold
-  // window — outside one the two arrays are the same reference.
+  // Grouping walks the whole window. Track the structural inputs,
+  // including defaults for runs without overrides, then resolve content
+  // untracked so a text delta does not rebuild the virtualizer's input.
+  // Withheld items can keep a run live without being rendered.
   let withheldNodes = $derived(
     gatedNodes === groupedNodes ? NO_WITHHELD_NODES : groupedNodes.slice(gatedNodes.length),
   );
@@ -170,12 +142,8 @@ export function createTimelineRowProjection(
   });
   let prevReceiverLabels: ReadonlyMap<string, string> = EMPTY_SUBAGENT_LABELS;
   let codexReceiverLabels = $derived.by(() => {
-    const provider = options.getPane().thread?.provider;
-    // Subagent labels come from launch-row metadata. Summary-only streaming
-    // deltas do not change that metadata and do not bump timelineRevision.
-    void options.getPane().timelineRevision;
-
-    const next = untrack(() => subagentDisplayLabels(options.getPane().items, provider));
+    const pane = options.getPane();
+    const next = subagentDisplayLabels(pane.structuralItems, pane.thread?.provider);
     if (!sameStringMap(prevReceiverLabels, next)) {
       prevReceiverLabels = next;
     }

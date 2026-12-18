@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Item } from '../../types/models';
 import { makeItem } from '../../../test/helpers/chat';
-import type { ActivityRunNode, TimelineNode } from '../../utils/subagentGrouping';
+import type { ActivityRunNode, ActivityRunChild } from '../../utils/subagentGrouping';
 import { timelineRowDecorations } from './timelineRows';
 
-function leaf(overrides: Partial<Item>): TimelineNode {
+function leaf(overrides: Partial<Item>): ActivityRunChild {
   return { kind: 'leaf', item: makeItem(overrides) };
 }
 
 // The pane's projection wraps every rail row in a run; the decorations see
 // runs, not bare tool rows.
 let runSeq = 0;
-function run(...children: TimelineNode[]): ActivityRunNode {
+function run(...children: ActivityRunChild[]): ActivityRunNode {
   runSeq += 1;
   return {
     kind: 'activity_run',

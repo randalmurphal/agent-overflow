@@ -893,7 +893,6 @@
                   <TimelineNodeView
                     {pane}
                     {node}
-                    depth={1}
                     {userMessageActions}
                     codexSubagentReceiverLabels={rows.codexReceiverLabels}
                   />

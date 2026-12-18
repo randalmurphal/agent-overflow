@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { groupConsecutiveReads } from './readGrouping';
-import type { ReadGroupNode, TimelineLeaf, TimelineNode } from './subagentGrouping';
+import type { ReadGroupNode, TimelineLeaf, ActivityRunChild } from './subagentGrouping';
 import type { Item } from '../types/models';
 
 function mkItem(overrides: Partial<Item> & { id: string }): Item {
@@ -36,14 +36,14 @@ function leaf(id: string, partial: Partial<Item>): TimelineLeaf {
   return { kind: 'leaf', item: mkItem({ id, ...partial }) };
 }
 
-function asReadGroup(node: TimelineNode): ReadGroupNode {
+function asReadGroup(node: ActivityRunChild): ReadGroupNode {
   if (node.kind !== 'read_group') throw new Error(`expected read_group, got ${node.kind}`);
   return node;
 }
 
 describe('groupConsecutiveReads', () => {
   it('folds adjacent Read leaves into a single read_group node', () => {
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       read('r1', 'Read: a.go'),
       read('r2', 'Read: b.go'),
       read('r3', 'Read: c.go'),
@@ -59,7 +59,7 @@ describe('groupConsecutiveReads', () => {
   it('projects a single Read leaf into a stable read_group node', () => {
     // A one-item read group gives the first Read the same structural
     // key it will keep if more adjacent reads arrive later.
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       read('r1', 'Read: a.go'),
       leaf('a1', { kind: 'assistant_text', summary: 'hi' }),
     ];
@@ -75,7 +75,7 @@ describe('groupConsecutiveReads', () => {
     // splits the run. Without the split, the row would have to claim
     // ownership of the assistant text in the middle, which would
     // misrepresent the timeline.
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       read('r1', 'Read: a.go'),
       read('r2', 'Read: b.go'),
       leaf('a1', { kind: 'assistant_text', summary: 'looking…' }),
@@ -90,7 +90,7 @@ describe('groupConsecutiveReads', () => {
   });
 
   it('keeps a single Read between non-Read nodes as its own read_group', () => {
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       leaf('a1', { kind: 'assistant_text', summary: 'a' }),
       read('r1', 'Read: a.go'),
       leaf('a2', { kind: 'assistant_text', summary: 'b' }),
@@ -106,17 +106,15 @@ describe('groupConsecutiveReads', () => {
     // row would otherwise pretend to own activity that lives inside
     // an entirely different container.
     const groupParent = mkItem({ id: 'p1', kind: 'tool_call', toolName: 'Agent', summary: 'Agent: x' });
-    const group: TimelineNode = {
+    const group: ActivityRunChild = {
       kind: 'group',
       parent: groupParent,
       anchor: groupParent,
       groupKey: 'g:p1',
-      children: [],
       descendantCount: 0,
-      loadedDescendantCount: 0,
       latestChildSummary: '',
     };
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       read('r1', 'Read: a.go'),
       read('r2', 'Read: b.go'),
       group,
@@ -128,7 +126,7 @@ describe('groupConsecutiveReads', () => {
   });
 
   it('skips backgrounded Read launches (defense against an unexpected tray flow)', () => {
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       read('r1', 'Read: a.go'),
       read('r2', 'Read: b.go', { isBackground: true }),
       read('r3', 'Read: c.go'),
@@ -144,7 +142,7 @@ describe('groupConsecutiveReads', () => {
   it('groups regardless of completion status', () => {
     // Status affects the row's indicator/error projection, but it
     // must not split the stable visual row.
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       read('r1', 'Read: a.go', { status: 'completed' }),
       read('r2', 'Read: b.go', { status: 'errored' }),
       read('r3', 'Read: c.go', { status: 'running' }),
@@ -155,7 +153,7 @@ describe('groupConsecutiveReads', () => {
   });
 
   it('returns the input unchanged when there is nothing to group', () => {
-    const nodes: TimelineNode[] = [
+    const nodes: ActivityRunChild[] = [
       leaf('a1', { kind: 'assistant_text', summary: 'a' }),
       leaf('a2', { kind: 'user_text', summary: 'b' }),
     ];
@@ -164,7 +162,7 @@ describe('groupConsecutiveReads', () => {
   });
 
   it('handles an empty input without allocating a fresh array', () => {
-    const nodes: TimelineNode[] = [];
+    const nodes: ActivityRunChild[] = [];
     expect(groupConsecutiveReads(nodes)).toBe(nodes);
   });
 

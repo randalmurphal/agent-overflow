@@ -53,6 +53,16 @@ it('names a receiver when an in-place update identifies its launch', async () =>
   expect(sent.textContent).toContain('Newton');
 });
 
+it('opens a nested agent from the tray without expanding another digest', async () => {
+  const child = tool('child', 1, { toolName: 'Agent' });
+  const pane = await buildPane(makeThread({ id: threadId }), [launch, child]);
+  const open = vi.spyOn(pane, 'openAgentPane').mockImplementation(() => {});
+  const view = render(AgentDigestTimeline, { props: { pane, scopeId: launch.id, id: 'digest', viewKey: 'tray', live: true } });
+  await fireEvent.click(await view.findByTestId('subagent-group-open-pane'));
+  expect(open).toHaveBeenCalledWith(child.id, expect.any(String));
+  expect(view.getByTestId('subagent-group-toggle')).toHaveAttribute('aria-disabled', 'true');
+});
+
 it('regroups on structural changes only', async () => {
   const rows = [tool('t1', 1), tool('t2', 2), tool('t3', 3)];
   installPaneMocks([launch, ...rows]);
@@ -62,7 +72,6 @@ it('regroups on structural changes only', async () => {
   const view = render(AgentDigestTimeline, { props: { pane, scopeId: launch.id, id: 'digest', viewKey: 'tray', live: true } });
   const body = view.getByTestId('subagent-group-body');
   await waitFor(() => expect(body.querySelectorAll('[data-item-id]')).toHaveLength(3));
-  expect(view.queryByLabelText('Orphan Subagent Item')).toBeNull();
   const grouping = vi.mocked(groupItemsBySubagent);
   expect(grouping.mock.calls.filter(([items]) => items.length)).toHaveLength(1);
   grouping.mockClear();

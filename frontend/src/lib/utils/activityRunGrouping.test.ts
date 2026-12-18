@@ -4,7 +4,7 @@ import {
   createThreadActivityRuns,
   type ThreadActivityRuns,
 } from '../stores/threadActivityRuns.svelte';
-import type { ActivityRunNode, TimelineNode } from './subagentGrouping';
+import type { ActivityRunChild, ActivityRunNode, TimelineNode } from './subagentGrouping';
 import type { Item } from '../../lib/types/models';
 import { makeItem } from '../../test/helpers/chat';
 
@@ -27,7 +27,7 @@ function identity(): ThreadActivityRuns {
 }
 
 let seq = 0;
-function leaf(overrides: Partial<Item> = {}): TimelineNode {
+function leaf(overrides: Partial<Item> = {}): ActivityRunChild {
   seq += 1;
   return {
     kind: 'leaf',
@@ -35,29 +35,27 @@ function leaf(overrides: Partial<Item> = {}): TimelineNode {
   };
 }
 
-function tool(id: string, toolName: string, overrides: Partial<Item> = {}): TimelineNode {
+function tool(id: string, toolName: string, overrides: Partial<Item> = {}): ActivityRunChild {
   return leaf({ id, kind: 'tool_call', toolName, ...overrides });
 }
 
-function prose(id = 'prose'): TimelineNode {
+function prose(id = 'prose'): ActivityRunChild {
   return leaf({ id, kind: 'assistant_text' });
 }
 
-function group(parentId: string, toolName = 'Task'): TimelineNode {
+function group(parentId: string, toolName = 'Task'): ActivityRunChild {
   const parent = makeItem({ id: parentId, kind: 'tool_call', toolName });
   return {
     kind: 'group',
     parent,
     anchor: parent,
     groupKey: parentId,
-    children: [],
     descendantCount: 0,
-    loadedDescendantCount: 0,
     latestChildSummary: '',
   };
 }
 
-function detachedGroup(parentId: string, completionId: string): TimelineNode {
+function detachedGroup(parentId: string, completionId: string): ActivityRunChild {
   const parent = makeItem({
     id: parentId,
     kind: 'tool_call',
@@ -77,9 +75,7 @@ function detachedGroup(parentId: string, completionId: string): TimelineNode {
     anchor: completion,
     completion,
     groupKey: parentId,
-    children: [],
     descendantCount: 0,
-    loadedDescendantCount: 0,
     latestChildSummary: '',
   };
 }
@@ -88,14 +84,13 @@ function detachedGroup(parentId: string, completionId: string): TimelineNode {
  * A Codex wait carrier row, optionally with the standalone `wait_agent`
  * completion that `WaitGroup` folds in as its header once the wait finishes.
  */
-function waitGroup(parentId: string, completionId?: string): TimelineNode {
+function waitGroup(parentId: string, completionId?: string): ActivityRunChild {
   const parent = makeItem({ id: parentId, kind: 'tool_call', toolName: 'wait_agent' });
   return {
     kind: 'wait_group',
     parent,
     groupKey: parentId,
     children: [],
-    descendantCount: 0,
     completion: completionId
       ? makeItem({
         id: completionId,
@@ -107,7 +102,7 @@ function waitGroup(parentId: string, completionId?: string): TimelineNode {
   };
 }
 
-function readGroup(ids: string[]): TimelineNode {
+function readGroup(ids: string[]): ActivityRunChild {
   const members = ids.map((id) => makeItem({ id, kind: 'tool_call', toolName: 'Read' }));
   return {
     kind: 'read_group',
@@ -125,12 +120,12 @@ function run(nodes: TimelineNode[], index: number): ActivityRunNode {
 
 /** Group with a live item map, mirroring the pane's `getItemById`. */
 function project(
-  nodes: TimelineNode[],
+  nodes: ActivityRunChild[],
   options: {
     identity?: ThreadActivityRuns;
     live?: Item[];
     /** Nodes the reveal gate is holding back, which decide tail liveness. */
-    withheld?: TimelineNode[];
+    withheld?: ActivityRunChild[];
     /** Default true; false models a window loaded short of the thread's tail. */
     windowReachesTail?: boolean;
   } = {},

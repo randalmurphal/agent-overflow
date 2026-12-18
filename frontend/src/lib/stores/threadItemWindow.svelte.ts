@@ -89,11 +89,11 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
   // batch that admits, moves or confirms rows, and the wholesale
   // chokepoints); an in-place write (`writeItemAt`, or a batch that only
   // rewrites held rows) is silent at the array and loud at the row's box.
-  let items: Item[] = $state.raw([]);
-  // Structural revision for timeline projections that should skip
-  // summary-only streaming deltas. Bump whenever the item window's array
-  // changes shape or identity; `applyItemDelta` intentionally does not bump.
-  let timelineRevision = $state(0);
+  const empty: Item[] = [];
+  let items = $state.raw(empty);
+  // Grouping can change in place. Publish the same rows to structural
+  // readers after the index and row boxes agree, without copying the array.
+  let timeline = $state.raw({ items: empty, revision: 0 });
   // Snapshot geometry is correction even when live events share its flush.
   let historyRevision = $state(0);
   // Revision of the window's searchable text: every write that changes a
@@ -420,7 +420,7 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
       } catch (error) {
         errors.push(error);
       }
-      timelineRevision++;
+      timeline = { items, revision: timeline.revision + 1 };
       searchRevision += 1;
       // Unconditional: a wholesale replacement can drop an active row, land
       // one, or re-link a payload, and proving otherwise would cost the very
@@ -537,7 +537,7 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
     } catch (error) {
       errors.push(error);
     }
-    if (next.structureChanged) timelineRevision++;
+    if (next.structureChanged) timeline = { items: committed, revision: timeline.revision + 1 };
     if (textChanged) searchRevision += 1;
     if (next.rowUiRetentionChanged) rowUiRetentionRevision += 1;
     for (const id of next.summaryFieldsChangedIds) {
@@ -583,8 +583,11 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
     noteSearchableEvent(): void {
       if (searchWatchers > 0) searchRevision += 1;
     },
+    get structuralItems() {
+      return timeline.items;
+    },
     get timelineRevision() {
-      return timelineRevision;
+      return timeline.revision;
     },
     get discardedItemIds() {
       return discardedIds;

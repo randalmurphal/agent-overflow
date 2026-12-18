@@ -14,14 +14,8 @@ import type { ThreadPane } from './thread.svelte';
  * attachment cache, subagent group flags) should EXTEND this interface with
  * the specific accessors it needs, not widen back to `pane`.
  *
- * The AGENT panel is the one body that legitimately reads timeline state
- * (`items`, `timelineRevision`, …) for breadcrumb identity. The transcript
- * and its lifecycle context are owned by the independent scoped window. That is exactly why they are enumerated
- * here one by one instead of handing the body `pane` — no OTHER panel
- * kind should touch them, and adding one to this list is a decision
- * someone has to make on purpose. (The agent body's TRANSCRIPT does not
- * come through this projection at all: it mounts the real MessageTimeline
- * over the scoped facade in `agentScopeView.svelte.ts`.)
+ * Only the agent panel reads the source timeline, for breadcrumb identity.
+ * Its transcript and lifecycle belong to the independent scoped window.
  */
 export interface PanelContext {
   /** Thread this panel belongs to. May be null when the pane has no thread
@@ -43,11 +37,8 @@ export interface PanelContext {
    * agree on which directory they are looking at.
    */
   workspace: WorkspaceRef | null;
-  /** The source pane's loaded timeline window. Agent panel only. */
-  readonly items: Item[];
-  /** Bumped on every structural timeline change — the cutoff a projection
-   *  over `items` recomputes on. Agent panel only. */
-  readonly timelineRevision: number;
+  /** The source pane's structural rows. Agent panel only. */
+  readonly items: readonly Item[];
   /** Row lookup by id, for resolving a scope/breadcrumb to its launch row.
    *  Agent panel only. */
   getItemById(itemId: string): Item | undefined;
@@ -88,8 +79,7 @@ export function makePanelContext(pane: ThreadPane, close: () => void): PanelCont
     get thread() { return pane.thread; },
     get workspacePath() { return pane.thread?.workspacePath; },
     get workspace() { return pane.workspace; },
-    get items() { return pane.items; },
-    get timelineRevision() { return pane.timelineRevision; },
+    get items() { return pane.structuralItems; },
     getItemById: (itemId) => pane.getItemById(itemId),
     closeAgentPane: () => pane.closeAgentPane(),
     close,

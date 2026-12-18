@@ -7,6 +7,8 @@
 // registry through projection passes and owns run IDENTITY and collapse.
 // This file drives it through the pane's window instead.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushSync } from 'svelte';
+import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 import { createThreadActivityRuns } from './threadActivityRuns.svelte';
 import { windowDigest } from './threadWindowDigest';
 import { activityRunRow, activityRunProse, activityRunStub } from '../../test/helpers/activityRuns';
@@ -42,7 +44,7 @@ function fixture(initial: Item[] = [], bounds = { oldest: null, newest: null } a
       for (const item of incoming) byId.set(item.id, item);
       items = [...byId.values()].sort((a, b) => a.itemIndex - b.itemIndex);
     },
-    windowBounds: () => bounds,
+    windowBounds: () => ({ oldest: bounds.oldest, newest: bounds.newest }),
     reloadWindow: reloads,
     reportFetchFailure: (message, _err, silent) => failures.push({ message, silent }),
   });
@@ -817,9 +819,24 @@ it('keeps a refusal on the merged run when the run it was noted on merges into a
 
 it('does not count retained launch context inside an unshipped interval as loaded history', () => {
   const items = [activityRunRow('a', 1), activityRunRow('b', 2), activityRunRow('c', 3), activityRunRow('d', 4)];
-  const f = fixture(items);
-  f.runs.syncRunSpans(items, [activityRunStub()]);
-  expect(f.runs.loadedItems(items).map(item => item.id)).toEqual(['b', 'c', 'd']);
+  const cursor = (itemIndex: number) => ({ turnIndex: 0, itemIndex, itemId: items[itemIndex - 1].id });
+  const bounds = $state({ oldest: cursor(1), newest: cursor(4) });
+  const f = fixture(items, bounds);
+  const loaded = probeReactivity(() => f.runs.loadedItems(items));
+  try {
+    expect(loaded.latest).toBe(items);
+    f.runs.syncRunSpans(items, [activityRunStub()]);
+    flushSync();
+    expect(loaded.latest.map(item => item.id)).toEqual(['b', 'c', 'd']);
+    bounds.oldest = cursor(3);
+    flushSync();
+    expect(loaded.latest.map(item => item.id)).toEqual(['c', 'd']);
+    bounds.newest = cursor(3);
+    flushSync();
+    expect(loaded.latest.map(item => item.id)).toEqual(['c']);
+  } finally {
+    loaded.dispose();
+  }
   expect(f.runs.snapshotStubs()).toEqual([activityRunStub()]);
   expect(f.runs.heldRunFold()?.count).toBe(2);
 });

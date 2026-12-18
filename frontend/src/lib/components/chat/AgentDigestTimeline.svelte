@@ -3,11 +3,10 @@
   import { SvelteSet } from 'svelte/reactivity';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { createAgentScopeView, type AgentScopeView } from '../../stores/agentScopeView.svelte';
-  import { collectTimelineNodeItemIds, groupItemsBySubagent, timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
+  import { collectTimelineNodeItemIds, groupItemsBySubagent, timelineNodeKey, type ActivityRunChild } from '../../utils/subagentGrouping';
   import { ACTIVITY_RUN_CHUNK_ROWS } from '../../utils/activityRunWindow';
   import { groupActivityRuns } from '../../utils/activityRunGrouping';
   import { subagentDisplayLabels } from '../../utils/subagentLaunch';
-  import { subagentDigestNodes } from '../../utils/subagentDigest';
   import { createLifetime } from '../../utils/lifetime';
   import SubagentBodyClip from './SubagentBodyClip.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -34,34 +33,42 @@
     return () => { current.dispose(); if (view === current) view = null; };
   });
   type Boundary = { kind: 'boundary'; id: string; runId?: string; direction: 'before' | 'after'; count?: number };
-  type DigestNode = TimelineNode | Boundary;
+  type DigestNode = ActivityRunChild | Boundary;
   const fetching = new SvelteSet<string>();
-  // A launch can replace a tool in place. Grouping and receiver labels
-  // follow the same structural change, independent of text updates.
-  const transcript = $derived.by(() => {
-    if (!view) return;
-    void view.pane.timelineRevision;
-    return { pane: view.pane, items: view.items };
-  });
   let nodes = $derived.by<DigestNode[]>(() => {
-    if (!transcript) return [];
-    const scoped = transcript.pane;
+    if (!view) return [];
+    const scoped = view.pane;
     void scoped.activityRuns.revision;
     void scoped.loading;
-    const scopeRootId = scoped.agentScopeRootId;
-    const items = scoped.activityRuns.loadedItems(transcript.items);
-    const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items, scopeRootId), {
+    const items = scoped.activityRuns.loadedItems(scoped.structuralItems);
+    const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items), {
       identity: scoped.activityRuns, getItem: scoped.getItemById, withheld: [],
       windowReachesTail: !scoped.hasMoreNewer, promptedItemIds: scoped.promptedItemIds,
     }));
     const result: DigestNode[] = [];
+    // The scope selects the execution's prompt, activity and answer.
+    // A card can withhold unfinished or separately displayed text, and
+    // nested cards belong in the agent pane. The tray has a tools scope.
+    function append(row: ActivityRunChild) {
+      if (digestItemId) {
+        if (row.kind === 'group') return;
+        if (row.kind === 'leaf' && row.item.kind === 'assistant_text' && !keepFinalText) return;
+        if (row.kind === 'wait_group' && row.children.some(child => child.kind === 'group')) {
+          row = { ...row, children: row.children.filter(child => child.kind === 'leaf') };
+        }
+      }
+      result.push(row);
+    }
     if (scoped.hasMoreHistory) result.push({ kind: 'boundary', id: 'older', direction: 'before' });
     for (const node of groups) {
-      if (node.kind !== 'activity_run') { result.push(...(digestItemId ? subagentDigestNodes([node], keepFinalText) : [node])); continue; }
+      if (node.kind !== 'activity_run') {
+        append(node);
+        continue;
+      }
       // A boundary belongs to its loaded edge. When that edge moves, the
       // virtualizer anchors the surviving tool row through the prepend.
       if (node.unshippedBefore) result.push({ kind: 'boundary', id: `${node.runId}:before:${node.loadedFirstItemId}`, runId: node.runId, direction: 'before', count: node.unshippedBefore });
-      result.push(...(digestItemId ? subagentDigestNodes(node.children, keepFinalText) : node.children));
+      for (const row of node.children) append(row);
       if (node.unshippedAfter) result.push({ kind: 'boundary', id: `${node.runId}:after:${node.loadedLastItemId}`, runId: node.runId, direction: 'after', count: node.unshippedAfter });
     }
     if (scoped.hasMoreNewer) result.push({ kind: 'boundary', id: 'newer', direction: 'after' });
@@ -99,7 +106,7 @@
     }, { root: element.closest('[data-testid="subagent-group-scroll"]') }), element);
     return { destroy: life.dispose };
   }
-  const receiverLabels = $derived(subagentDisplayLabels(transcript?.items ?? [], view?.pane.thread?.provider));
+  const receiverLabels = $derived(subagentDisplayLabels(view?.pane.structuralItems ?? [], view?.pane.thread?.provider));
   let windowOwner = $derived(view ? {
     get lastLiveContentAt() { return live ? view?.pane.lastLiveContentAt : undefined; },
     attach: view.pane.attachScrollController,
@@ -112,7 +119,7 @@
   } : undefined);
 </script>
 
-{#snippet renderNode(node: DigestNode, depth: number)}
+{#snippet renderNode(node: DigestNode)}
   {#if node.kind === 'boundary'}
     <button class="block w-full py-1 text-left text-xs text-accent" use:observeBoundary={() => node}
       disabled={fetching.has(node.id)} onclick={() => loadBoundary(node)}>
@@ -123,7 +130,7 @@
       {/if}
     </button>
   {:else if view}
-    <TimelineNodeView pane={view.pane} {node} {depth} codexSubagentReceiverLabels={receiverLabels} />
+    <TimelineNodeView pane={view.pane} {node} codexSubagentReceiverLabels={receiverLabels} />
   {/if}
 {/snippet}
 
@@ -135,7 +142,7 @@
       <button class="text-xs text-accent" onclick={() => view?.pane.retryHistoryLoad()}>Retry</button>
     {/if}
     {#if !view?.gone && nodes.length > 0}
-      <SubagentBodyClip getKey={node => node.kind === 'boundary' ? `boundary:${node.id}` : timelineNodeKey(node)} {nodes} depth={1} {maxHeight} {renderNode} {windowOwner} />
+      <SubagentBodyClip getKey={node => node.kind === 'boundary' ? `boundary:${node.id}` : timelineNodeKey(node)} {nodes} {maxHeight} {renderNode} {windowOwner} />
     {:else if !view?.gone && !view?.error}
       <p class="text-xs text-text-secondary italic">{view?.pane.loading ? 'Loading activity…' : digestItemId ? 'No activity yet.' : 'No tool activity yet.'}</p>
     {/if}

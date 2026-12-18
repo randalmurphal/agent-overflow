@@ -26,7 +26,7 @@ import {
   type SubagentGroupNode,
   type TimelineNode,
 } from '../../utils/subagentGrouping';
-import SubagentGroupTestHarness from './SubagentGroupTestHarness.svelte';
+import SubagentGroup from './SubagentGroup.svelte';
 import {
   applySubagentProgress,
 } from '../../stores/subagentProgress.svelte';
@@ -88,7 +88,7 @@ describe('<SubagentGroup> live resolution against the pane', () => {
       agentLaunch(),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'running', summary: 'reading' }),
     ]);
-    const { container } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { container } = render(SubagentGroup, { props: { group, pane } });
     expect(indicatorState(container)).toBe('running');
 
     pane.applyItemPatch({
@@ -104,7 +104,7 @@ describe('<SubagentGroup> live resolution against the pane', () => {
   it('shows the preview each anchor re-upsert decorates, never a streamed child', async () => {
     const launch = agentLaunch();
     const { pane, group } = await setup([launch]);
-    const { queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(queryByTestId('subagent-group-preview')).toBeNull();
 
     // A streamed child is another scope's row: the main window drops it
@@ -134,7 +134,7 @@ describe('<SubagentGroup> live resolution against the pane', () => {
     const { pane, group } = await setup([
       agentLaunch({ status: 'completed', meta: decorated(2, 'reading alpha.ts') }),
     ]);
-    const { queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(group.latestChildSummary).toBe('reading alpha.ts');
     expect(queryByTestId('subagent-group-preview')?.textContent).toContain('reading alpha.ts');
 
@@ -159,7 +159,7 @@ describe('<SubagentGroup> live resolution against the pane', () => {
   // card with rows and no preview says it is initializing.
   it('picks up a descendant-count decoration that lands without a structural rebuild', async () => {
     const { pane, group } = await setup([agentLaunch()]);
-    const { queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(group.descendantCount).toBe(0);
     expect(queryByTestId('subagent-group-preview')).toBeNull();
 
@@ -184,7 +184,7 @@ describe('<SubagentGroup> live resolution against the pane', () => {
       agentLaunch({ meta: JSON.stringify({ subagentDescendantCount: 7 }) }),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'running', summary: 'one' }),
     ]);
-    const { getByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(group.descendantCount).toBe(7);
     expect(getByTestId('subagent-group-preview').textContent?.trim()).toBe('Initializing...');
 
@@ -208,7 +208,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       agentLaunch(),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'running', summary: 'reading' }),
     ]);
-    const { getByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId } = render(SubagentGroup, { props: { group, pane } });
 
     applySubagentProgress({
       threadId: 'thread-1',
@@ -240,7 +240,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       progress: { toolUses: 3, totalTokens: 1_000, activity: 'stale tick' },
       updatedAt: 50,
     });
-    const { getByTestId, queryByTestId } = render(SubagentGroupTestHarness, {
+    const { getByTestId, queryByTestId } = render(SubagentGroup, {
       props: { group, pane },
     });
 
@@ -272,7 +272,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
         summary: 'Agent: done',
       }),
     ]);
-    const { getByTestId, queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId, queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(getByTestId('subagent-group').getAttribute('data-background')).toBe('true');
     expect(queryByTestId('subagent-group-background-pill')).toBeNull();
     expect(getByTestId('subagent-group-kind').textContent?.trim()).toBe('agent');
@@ -293,7 +293,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       }),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'skill:1', status: 'running', summary: 'w' }),
     ]);
-    const { getByTestId, queryByTestId } = render(SubagentGroupTestHarness, {
+    const { getByTestId, queryByTestId } = render(SubagentGroup, {
       props: { group, pane },
     });
     expect(getByTestId('subagent-group-kind').textContent?.trim()).toBe('skill');
@@ -311,7 +311,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       agentLaunch(),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'running', summary: 'w' }),
     ]);
-    const { getByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId } = render(SubagentGroup, { props: { group, pane } });
 
     await fireEvent.click(getByTestId('subagent-group-background-button'));
     await tick();
@@ -326,7 +326,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
         agentLaunch(),
         makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'running', summary: 'w' }),
       ]);
-      const { queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+      const { queryByTestId } = render(SubagentGroup, { props: { group, pane } });
       expect(queryByTestId('subagent-group-background-button')).toBeNull();
     } finally {
       resetToLocalPage();
@@ -341,7 +341,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       agentLaunch(),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'running', summary: 'w' }),
     ]);
-    const { getByTestId, findByTestId } = render(SubagentGroupTestHarness, {
+    const { getByTestId, findByTestId } = render(SubagentGroup, {
       props: { group, pane },
     });
 
@@ -368,7 +368,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
         return Reflect.get(target, prop, target);
       },
     });
-    const { getByTestId } = render(SubagentGroupTestHarness, {
+    const { getByTestId } = render(SubagentGroup, {
       props: { group, pane: spied },
     });
 
@@ -392,7 +392,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       }),
       makeItem({ id: 'child:1', itemIndex: 1, parentId: 'agent:1', status: 'completed', summary: 'done' }),
     ]);
-    const { getByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(getByTestId('subagent-group-output-error').textContent).toContain(
       'output file vanished before read',
     );
@@ -438,7 +438,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
       }),
     ]);
     expect(group.anchor.id).toBe('complete:agent:1');
-    const { getByTestId, getAllByText, queryByTestId } = render(SubagentGroupTestHarness, {
+    const { getByTestId, getAllByText, queryByTestId } = render(SubagentGroup, {
       props: { group, pane },
     });
     expect(getByTestId('subagent-group-preview').textContent).toContain('Final verdict: LGTM');
@@ -479,7 +479,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
         completionOf: 'agent:1',
       }),
     ]);
-    const { getByTestId, queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId, queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(getByTestId('subagent-group-label').textContent).toContain('audit_internal_tail');
     expect(queryByTestId('subagent-group-description')).toBeNull();
   });
@@ -510,7 +510,7 @@ describe('<SubagentGroup> card affordances (agent-visibility)', () => {
         completionOf: 'agent:1',
       }),
     ]);
-    const { getByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId } = render(SubagentGroup, { props: { group, pane } });
     const shown = getByTestId('subagent-group-description').textContent?.trim() ?? '';
     expect(shown).toContain('Audit Audit');
     expect(shown.length).toBeLessThanOrEqual(81);
@@ -554,7 +554,7 @@ describe('<SubagentGroup> settled background agent counters', () => {
       }),
     ]);
     expect(group.anchor.id).toBe('complete:agent:1');
-    const { getByTestId, queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId, queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(getByTestId('subagent-group-tools').textContent?.trim()).toBe('9 tools');
     expect(getByTestId('subagent-group-tokens').textContent?.trim()).toBe('61.0k tokens');
     expect(queryByTestId('subagent-group-count')).toBeNull();
@@ -590,7 +590,7 @@ describe('<SubagentGroup> settled background agent counters', () => {
       }),
     ]);
     expect(group.anchor.id).toBe('complete:agent:1:turn:A');
-    const { getByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { getByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(getByTestId('subagent-group-tools').textContent?.trim()).toBe('3 tools');
     expect(getByTestId('subagent-group-tokens').textContent?.trim()).toBe('3.4k tokens');
   });
@@ -615,7 +615,7 @@ describe('<SubagentGroup> settled background agent counters', () => {
         summary: 'Agent: done',
       }),
     ]);
-    const { queryByTestId } = render(SubagentGroupTestHarness, { props: { group, pane } });
+    const { queryByTestId } = render(SubagentGroup, { props: { group, pane } });
     expect(queryByTestId('subagent-group-tools')).toBeNull();
     expect(queryByTestId('subagent-group-tokens')).toBeNull();
   });
@@ -626,7 +626,7 @@ it('resolves updated launch context from a completion when the launch is not loa
   const completion = makeItem({ id: 'done', kind: 'tool_completion', toolName: 'Agent', itemIndex: 10,
     completionOf: launch.id, completionLaunch: launch, status: 'completed' });
   const { pane, group } = await setup([completion]);
-  const { container } = render(SubagentGroupTestHarness, { props: { group, pane } });
+  const { container } = render(SubagentGroup, { props: { group, pane } });
   expect(container.textContent).toContain('Find the bell icon');
   pane.upsertItem({ ...completion, rev: 2, completionLaunch: { ...launch,
     payloadMeta: JSON.stringify({ toolName: 'Agent', input: { description: 'Updated context description', subagent_type: 'Explore' } }),

@@ -137,25 +137,10 @@ describe('timelineScroll', () => {
     });
   });
 
-  it('resolves hidden Codex child rows back to their visible timeline row', () => {
-    const spawn = makeItem({
-      id: 'codex-agent',
-      kind: 'tool_call',
-      toolName: 'collab_agent',
-      meta: JSON.stringify({ toolName: 'collab_agent', input: { tool: 'spawn_agent' } }),
-    });
-    const child = makeItem({
-      id: 'child-answer',
-      itemIndex: 1,
-      kind: 'assistant_text',
-      parentId: spawn.id,
-      summary: 'hidden child',
-    });
-    const items = [spawn, child];
-    const nodes = groupItemsBySubagent(items);
-
-    expect(resolveVisibleTimelineNode(nodes, items, 'child-answer')).toEqual({ index: 0, itemId: 'codex-agent' });
-    expect(resolveVisibleTimelineNode(nodes, items, 'missing')).toBeNull();
+  it('does not turn an absent child into a jump to its parent', () => {
+    const spawn = makeItem({ id: 'spawn', kind: 'tool_call', toolName: 'collab_agent' });
+    const nodes = groupItemsBySubagent([spawn]);
+    expect(resolveVisibleTimelineNode(nodes, [spawn], 'missing')).toBeNull();
   });
 
   it('lands on the scoped launch until its result card is revealed', () => {
@@ -165,7 +150,7 @@ describe('timelineScroll', () => {
       id: 'done', parentId, itemIndex: 1, kind: 'tool_completion', toolName: 'Agent', completionOf: launch.id,
     });
     const items = [launch, result];
-    const nodes = groupItemsBySubagent(items, parentId);
+    const nodes = groupItemsBySubagent(items);
     expect(resolveVisibleTimelineNode(nodes.slice(0, 1), items, result.id)).toEqual({ index: 0, itemId: launch.id });
     expect(resolveVisibleTimelineNode(nodes, items, result.id)).toEqual({ index: 1, itemId: result.id });
   });

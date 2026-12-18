@@ -143,30 +143,21 @@ export function recordTimelineRenderTrace(
   recordUiTrace('timeline.state', {
     ...state,
     groupedNodeCount: groupedNodes.length,
-    // Per-node thread ids are redundant with the top-level `threadId`
-    // and omitting them shaves ~60 bytes per node (`itemThreadId` is a
-    // 38-char UUID repeated for every leaf). Cross-thread inline rows
-    // are the only case where the per-node thread id would differ — we
-    // accept losing that distinction in the trace to keep the
-    // post-shrink retention budget intact. `orphan` is omitted when
-    // false (the common case) for the same reason.
     nodes: groupedNodes.slice(0, MAX_TRACE_NODES).map((node) => {
       if (node.kind === 'leaf') {
-        const out: Record<string, unknown> = {
+        return {
           kind: 'leaf',
           itemId: node.item.id,
           itemKind: node.item.kind,
           turnIndex: node.item.turnIndex,
         };
-        if (node.orphan === true) out.orphan = true;
-        return out;
       }
       if (node.kind === 'group') {
         return {
           kind: 'group',
           parentId: node.parent.id,
-          childCount: node.children.length,
-          turnIndex: node.parent.turnIndex,
+          anchorId: node.anchor.id,
+          turnIndex: node.anchor.turnIndex,
         };
       }
       if (node.kind === 'wait_group') {

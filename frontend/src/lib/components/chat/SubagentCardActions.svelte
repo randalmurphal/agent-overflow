@@ -18,7 +18,7 @@
     navigationOnly,
     backgroundError = $bindable(''),
   }: {
-    pane?: ThreadPane;
+    pane: ThreadPane;
     parent: Item;
     agentTitle: string;
     canBackground: boolean;
@@ -54,7 +54,7 @@
     event.stopPropagation();
     // Scope = transcript root (a resume carrier's rows live under the
     // original launch); the crumb label stays this card's agent name.
-    pane?.openAgentPane(agentScopeRootId(parent), agentTitle);
+    pane.openAgentPane(agentScopeRootId(parent), agentTitle);
   }
 </script>
 
@@ -71,15 +71,13 @@
     <Icon icon={SendToBack} size={12} />
   </button>
 {/if}
-{#if pane}
-  <button
-    type="button"
-    onclick={openInPane}
-    title="Open in agent pane"
-    aria-label="Open {agentTitle} in agent pane"
-    data-testid="subagent-group-open-pane"
-    class={[navigationOnly ? 'opacity-100' : 'ao-hover-reveal opacity-0 focus-visible:opacity-100 compact:opacity-100', 'rounded p-0.5 text-text-secondary hover:text-text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50'].join(' ')}
-  >
-    <Icon icon={PanelRightOpen} size={12} />
-  </button>
-{/if}
+<button
+  type="button"
+  onclick={openInPane}
+  title="Open in agent pane"
+  aria-label="Open {agentTitle} in agent pane"
+  data-testid="subagent-group-open-pane"
+  class={[navigationOnly ? 'opacity-100' : 'ao-hover-reveal opacity-0 focus-visible:opacity-100 compact:opacity-100', 'rounded p-0.5 text-text-secondary hover:text-text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50'].join(' ')}
+>
+  <Icon icon={PanelRightOpen} size={12} />
+</button>

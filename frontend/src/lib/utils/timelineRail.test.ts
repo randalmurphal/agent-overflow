@@ -6,12 +6,13 @@ import type {
   ActivityRunNode,
   ReadGroupNode,
   SubagentGroupNode,
+  TimelineLeaf,
   TimelineNode,
   WaitGroupNode,
 } from './subagentGrouping';
 import { timelineNodeHasRail } from './timelineRail';
 
-function leaf(overrides: Partial<Item> = {}): TimelineNode {
+function leaf(overrides: Partial<Item> = {}): TimelineLeaf {
   return { kind: 'leaf', item: makeItem(overrides) };
 }
 
@@ -21,9 +22,7 @@ const group: SubagentGroupNode = {
   parent: groupParent,
   anchor: groupParent,
   groupKey: 'group:parent',
-  children: [],
   descendantCount: 0,
-  loadedDescendantCount: 0,
   latestChildSummary: '',
 };
 
@@ -32,7 +31,6 @@ const waitGroup: WaitGroupNode = {
   parent: makeItem({ id: 'wait-parent' }),
   groupKey: 'wait:wait-parent',
   children: [],
-  descendantCount: 0,
 };
 
 const readGroup: ReadGroupNode = {

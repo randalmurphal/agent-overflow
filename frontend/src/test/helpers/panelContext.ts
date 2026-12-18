@@ -21,7 +21,6 @@ export function makeStubPanelContext(overrides: Partial<PanelContext> = {}): Pan
     workspacePath: '/repo',
     workspace: { projectId: 'project-1', workspacePath: '/repo' },
     items: [],
-    timelineRevision: 0,
     getItemById: () => undefined,
     closeAgentPane() {},
     close() {},

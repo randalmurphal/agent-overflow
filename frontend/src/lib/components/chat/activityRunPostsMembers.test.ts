@@ -8,7 +8,7 @@ import { wholeRunNodeFields } from '../../../test/helpers/activityRuns';
 import {
   itemTurnIndexKey,
   type ActivityRunNode,
-  type TimelineNode,
+  type ActivityRunChild,
 } from '../../utils/subagentGrouping';
 import { timelineRowDecorations } from './timelineRows';
 import { planRowPromotion } from './rowPromotionPlan';
@@ -18,11 +18,11 @@ function item(id: string, itemIndex: number, fields: Partial<Item>): Item {
   return makeItem({ id, turnIndex: 1, itemIndex, summary: id, ...fields });
 }
 
-function leaf(id: string, itemIndex: number, fields: Partial<Item>): TimelineNode {
+function leaf(id: string, itemIndex: number, fields: Partial<Item>): ActivityRunChild {
   return { kind: 'leaf', item: item(id, itemIndex, fields) };
 }
 
-function run(children: TimelineNode[], fields: Partial<ActivityRunNode> = {}): ActivityRunNode {
+function run(children: ActivityRunChild[], fields: Partial<ActivityRunNode> = {}): ActivityRunNode {
   const ids = children.map((child) => (child.kind === 'leaf' ? child.item.id : ''));
   return {
     kind: 'activity_run',

@@ -34,6 +34,7 @@ import { fileChangeDisplayRowCount } from './fileChangeRows';
 import {
   timelineNodeRepresentativeItem,
   type ActivityRunNode,
+  type ActivityRunChild,
   type TimelineNode,
 } from './subagentGrouping';
 import { completionEndsLaunch } from './parkedStop';
@@ -207,7 +208,7 @@ export interface GroupActivityRunsOptions {
    *
    * Empty when the gate is holding nothing, which is the common case.
    */
-  withheld: readonly TimelineNode[];
+  withheld: readonly ActivityRunChild[];
   /**
    * Whether the loaded window ends at the thread's newest item (false while
    * the pane reports `hasMoreNewer`). Tail-ness and liveness are claims
@@ -225,15 +226,12 @@ export interface GroupActivityRunsOptions {
   promptedItemIds: ReadonlySet<string>;
 }
 
-function currentLeafItem(node: TimelineNode, getItem: (id: string) => Item | undefined): Item | null {
+function currentLeafItem(node: ActivityRunChild, getItem: (id: string) => Item | undefined): Item | null {
   if (node.kind !== 'leaf') return null;
   return getItem(node.item.id) ?? node.item;
 }
 
-function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boolean {
-  // A run can never contain another run: this pass runs once, last, over a
-  // node list that has none.
-  if (node.kind === 'activity_run') return false;
+function isRunMember(node: ActivityRunChild, options: GroupActivityRunsOptions): boolean {
   const item = currentLeafItem(node, options.getItem);
   // A group container sits on the rail; a leaf is a member by its row
   // (`isActivityRunMemberRow`: a rail row, an agent message, or a
@@ -243,7 +241,7 @@ function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boo
 }
 
 /** Every positional identity item one run row represents. */
-function* activityRunMemberItems(node: TimelineNode): Generator<Item> {
+function* activityRunMemberItems(node: ActivityRunChild): Generator<Item> {
   switch (node.kind) {
     case 'leaf':
       yield node.item;
@@ -257,9 +255,6 @@ function* activityRunMemberItems(node: TimelineNode): Generator<Item> {
       // makes the launch leaf and later completion card claim the same
       // identity member when prose separates them, so every collapse pass
       // transfers the id between the two runs and remounts the clicked row.
-      // Nested children are deliberately not walked: they are inside the
-      // group's own card, and counting them would double-count what the
-      // card already summarizes.
       yield node.anchor;
       break;
     case 'wait_group':
@@ -272,12 +267,6 @@ function* activityRunMemberItems(node: TimelineNode): Generator<Item> {
       // `activityRunSummary` counts a paired completion zero times.
       if (node.completion) yield node.completion;
       break;
-    case 'activity_run':
-      // Unreachable by construction: this pass runs once, over the
-      // pre-run node array, so no run can contain another. Loud rather
-      // than a silent empty yield, which would drop a whole run's
-      // membership and quietly break identity migration.
-      throw new Error('activityRunMemberItems: activity runs cannot nest');
   }
 }
 
@@ -288,7 +277,7 @@ function* activityRunMemberItems(node: TimelineNode): Generator<Item> {
  * completion lands and rebuilds its run.
  */
 function indexCompletions(
-  nodes: readonly TimelineNode[],
+  nodes: readonly ActivityRunChild[],
   getItem: (id: string) => Item | undefined,
   completions = new Map<string, Item>(),
 ): Map<string, Item> {
@@ -314,8 +303,6 @@ function indexCompletions(
       case 'wait_group':
         index(node.completion);
         break;
-      case 'activity_run':
-        throw new Error('indexCompletions: activity runs cannot nest');
     }
   }
   return completions;
@@ -348,7 +335,7 @@ function indexCompletions(
  * previous pass's array.
  */
 interface CachedRunBuild {
-  children: TimelineNode[];
+  children: ActivityRunChild[];
   rowMemberIds: (readonly string[])[];
   memberItemIds: string[];
   /**
@@ -375,7 +362,7 @@ interface CachedRunBuild {
   marked: boolean;
 }
 
-const runBuildByFirstChild = new WeakMap<TimelineNode, CachedRunBuild>();
+const runBuildByFirstChild = new WeakMap<ActivityRunChild, CachedRunBuild>();
 
 /** What a run reads of one of its rows: identity ids and its posts turn. */
 interface RunRowFacts {
@@ -395,9 +382,9 @@ interface RunRowFacts {
  * (`itemTimelineStructureChanged`), so a row whose value changes is a new
  * node.
  */
-const rowFactsByNode = new WeakMap<TimelineNode, RunRowFacts>();
+const rowFactsByNode = new WeakMap<ActivityRunChild, RunRowFacts>();
 
-function rowFactsOf(node: TimelineNode): RunRowFacts {
+function rowFactsOf(node: ActivityRunChild): RunRowFacts {
   let facts = rowFactsByNode.get(node);
   if (facts === undefined) {
     const ids: string[] = [];
@@ -421,7 +408,7 @@ function rowFactsOf(node: TimelineNode): RunRowFacts {
  * dedupe set, and the pending list entirely — the common case for every
  * plain tool-call thread.
  */
-function nodeMayHaveOutOfBandCompletion(node: TimelineNode): boolean {
+function nodeMayHaveOutOfBandCompletion(node: ActivityRunChild): boolean {
   switch (node.kind) {
     case 'group':
     case 'wait_group':
@@ -434,8 +421,6 @@ function nodeMayHaveOutOfBandCompletion(node: TimelineNode): boolean {
       return item.kind === 'tool_call'
         && (isPotentialSubagentLaunch(item) || item.toolName === 'wait_agent');
     }
-    case 'activity_run':
-      throw new Error('nodeMayHaveOutOfBandCompletion: activity runs cannot nest');
   }
 }
 
@@ -443,7 +428,7 @@ const EMPTY_IDS: readonly string[] = [];
 
 function runBuildStillValid(
   build: CachedRunBuild,
-  nodes: TimelineNode[],
+  nodes: ActivityRunChild[],
   start: number,
   end: number,
   getCompletionIndex: () => ReadonlyMap<string, Item>,
@@ -497,7 +482,7 @@ function mintRunNode(
 }
 
 function buildRun(
-  members: TimelineNode[],
+  members: ActivityRunChild[],
   getCompletionIndex: () => ReadonlyMap<string, Item>,
 ): CachedRunBuild {
   // The projected member ids are enough for identity, the mount window, and
@@ -584,7 +569,7 @@ function namesAny(ids: readonly string[], named: ReadonlySet<string>): boolean {
 }
 
 export function groupActivityRuns(
-  nodes: TimelineNode[],
+  nodes: ActivityRunChild[],
   options: GroupActivityRunsOptions,
 ): TimelineNode[] {
   options.identity.beginPass();

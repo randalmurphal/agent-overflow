@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { flushSync } from 'svelte';
+import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 import { makePanelContext } from './panelContext.svelte';
 import { createThreadPane } from './thread.svelte';
 import { registerPaneForTest } from './panes.svelte';
@@ -43,7 +45,15 @@ describe('makePanelContext', () => {
     expect(ctx.items.map((item) => item.id)).toEqual(['item-1', 'item-2']);
     expect(ctx.getItemById('item-2')?.id).toBe('item-2');
     expect(ctx.getItemById('missing')).toBeUndefined();
-    expect(ctx.timelineRevision).toBe(pane.timelineRevision);
+    const completion = probeReactivity(() => ctx.items.find(item => item.completionOf === 'item-1'));
+    try {
+      expect(completion.latest).toBeUndefined();
+      pane.upsertItem({ ...pane.items[1], kind: 'tool_completion', completionOf: 'item-1', rev: 2 });
+      flushSync();
+      expect(completion.latest?.id).toBe('item-2');
+    } finally {
+      completion.dispose();
+    }
   });
 
   it('keeps object identity stable while the pane reassigns its thread', async () => {

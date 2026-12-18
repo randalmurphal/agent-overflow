@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { wholeRunNodeFields } from '../../test/helpers/activityRuns';
 import { groupActivityRuns } from './activityRunGrouping';
-import { timelineNodeHasRail } from './timelineRail';
-import { timelineNodeItemId, type ActivityRunNode, type TimelineNode } from './subagentGrouping';
+import { timelineNodeItemId, type ActivityRunNode, type ActivityRunChild } from './subagentGrouping';
 import {
   createThreadActivityRuns,
   type ThreadActivityRuns,
@@ -19,7 +17,7 @@ import { makeItem } from '../../test/helpers/chat';
 //
 // `ActivityRun.svelte`'s escape effect and `activityRunWindow.ts` both write
 // the RIGHT side; `threadActivityRuns.svelte.ts#resolve` looks the anchor up
-// against the LEFT side. Break the contract for any TimelineNode kind and the
+// against the LEFT side. Break the contract for any ActivityRunChild kind and the
 // failure is not a wrong window — it is an infinite rebuild: resolve() nulls
 // the anchor, the effect rewrites it, `revision` bumps, the whole run-node
 // projection rebuilds, every lap, forever, inside one macrotask.
@@ -32,7 +30,7 @@ import { makeItem } from '../../test/helpers/chat';
 // `stores/threadActivityRuns.svelte.test.ts`.
 
 let seq = 0;
-function leafNode(overrides: Partial<Item> = {}): TimelineNode {
+function leafNode(overrides: Partial<Item> = {}): ActivityRunChild {
   seq += 1;
   return {
     kind: 'leaf',
@@ -40,24 +38,19 @@ function leafNode(overrides: Partial<Item> = {}): TimelineNode {
   };
 }
 
-function groupNode(parentId: string): TimelineNode {
+function groupNode(parentId: string): ActivityRunChild {
   const parent = makeItem({ id: parentId, kind: 'tool_call', toolName: 'Task' });
   return {
     kind: 'group',
     parent,
     anchor: parent,
     groupKey: parentId,
-    // Deliberately non-empty: a group's children are inside its own card, so
-    // `activityRunMemberItems` must NOT walk them. This awaited card's anchor
-    // is its parent; the detached-card case is pinned separately below.
-    children: [leafNode({ id: `${parentId}-child` })],
     descendantCount: 1,
-    loadedDescendantCount: 1,
     latestChildSummary: '',
   };
 }
 
-function waitGroupNode(parentId: string): TimelineNode {
+function waitGroupNode(parentId: string): ActivityRunChild {
   return {
     kind: 'wait_group',
     parent: makeItem({ id: parentId, kind: 'tool_call', toolName: 'wait_agent' }),
@@ -69,11 +62,10 @@ function waitGroupNode(parentId: string): TimelineNode {
       completionOf: parentId,
     }),
     children: [],
-    descendantCount: 0,
   };
 }
 
-function readGroupNode(ids: string[]): TimelineNode {
+function readGroupNode(ids: string[]): ActivityRunChild {
   return {
     kind: 'read_group',
     groupKey: `reads:${ids[0]}`,
@@ -82,43 +74,14 @@ function readGroupNode(ids: string[]): TimelineNode {
   };
 }
 
-function activityRunNode(): ActivityRunNode {
-  return {
-    kind: 'activity_run',
-    runId: 'nested-run',
-    threadId: 'thread-1',
-    children: [leafNode()],
-    collapsed: false,
-    live: false,
-    atTail: false,
-    mountedFrom: 0,
-    mountedRows: 1,
-    membershipEpoch: 1,
-    memberItemIds: [],
-    summaryItemIds: [],
-    ...wholeRunNodeFields(),
-  };
-}
-
-/**
- * Every `TimelineNode` kind. Keyed off the union itself: adding a kind
- * without adding it here is a `pnpm run check` failure, not a silent gap.
- *
- * `activity_run` has no sample because a run can never be a run's child —
- * `groupActivityRuns` runs ONCE, over the pre-run node array. That is not a
- * comment, it is asserted below.
- */
-const NODE_SAMPLES: Record<TimelineNode['kind'], (() => TimelineNode) | null> = {
+const NODE_SAMPLES: Record<ActivityRunChild['kind'], () => ActivityRunChild> = {
   leaf: () => leafNode(),
   group: () => groupNode('task-1'),
   wait_group: () => waitGroupNode('wait-1'),
   read_group: () => readGroupNode(['read-1', 'read-2', 'read-3']),
-  activity_run: null,
 };
 
-const NESTABLE = Object.entries(NODE_SAMPLES).filter(
-  (entry): entry is [string, () => TimelineNode] => entry[1] !== null,
-);
+const NESTABLE = Object.entries(NODE_SAMPLES);
 
 /**
  * The real registry, wrapped so the suite can see the `rowMemberIds` the pass
@@ -161,7 +124,7 @@ function capturingIdentity(): {
   return { registry, rows: () => captured };
 }
 
-function projectRun(nodes: TimelineNode[], registry: ThreadActivityRuns): ActivityRunNode {
+function projectRun(nodes: ActivityRunChild[], registry: ThreadActivityRuns): ActivityRunNode {
   const grouped = groupActivityRuns(nodes, {
     identity: registry,
     getItem: () => undefined,
@@ -206,15 +169,13 @@ describe('activity run window-anchor contract', () => {
       toolName: 'Agent',
       completionOf: parent.id,
     });
-    const detached: TimelineNode = {
+    const detached: ActivityRunChild = {
       kind: 'group',
       parent,
       anchor: completion,
       completion,
       groupKey: parent.id,
-      children: [],
       descendantCount: 0,
-      loadedDescendantCount: 0,
       latestChildSummary: '',
     };
 
@@ -248,12 +209,4 @@ describe('activity run window-anchor contract', () => {
     expect(registry.revision).toBeGreaterThan(before);
   });
 
-  it('activity_run is off the rail, which is what makes it un-nestable', () => {
-    // The one kind with no contract sample. `groupActivityRuns` uses rail
-    // participation as its membership predicate, so a run can only become
-    // another run's child if someone adds it to `RAIL_GROUP_KINDS` — at which
-    // point `activityRunMemberItems` throws rather than silently dropping the
-    // nested run's membership. Fail here first, with the reason.
-    expect(timelineNodeHasRail(activityRunNode(), null)).toBe(false);
-  });
 });

@@ -20,7 +20,7 @@ import {
   __resetSizePriorsStorageForTest,
   installSizePriorsPersistence,
 } from '../../utils/virtual/priorsStorage';
-import { timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
+import { timelineNodeKey, type TimelineLeaf, type TimelineNode } from '../../utils/subagentGrouping';
 import { nodeSignature } from '../../utils/timelineStructureSignature';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import { createTimelineSizePriors } from './timelineSizePriors.svelte';
@@ -31,7 +31,7 @@ import { createTimelineSizePriors } from './timelineSizePriors.svelte';
 const DEFAULT_TYPOGRAPHY = 'f15/sgeist/mgeist/c1/w1';
 let typography = DEFAULT_TYPOGRAPHY;
 
-function leaf(id: string, overrides: Partial<Parameters<typeof makeItem>[0]> = {}): TimelineNode {
+function leaf(id: string, overrides: Partial<Parameters<typeof makeItem>[0]> = {}): TimelineLeaf {
   return { kind: 'leaf', item: makeItem({ id, ...overrides }) };
 }
 

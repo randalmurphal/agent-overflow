@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { wholeRunNodeFields } from '../../test/helpers/activityRuns';
-import type { TimelineNode } from './subagentGrouping';
+import type { TimelineLeaf, TimelineNode } from './subagentGrouping';
 import { CLOSED_ACTIVITY_RUN_SIGNATURE, nodeSignature as signNode } from './timelineStructureSignature';
 import { makeItem } from '../../test/helpers/chat';
 
-function leaf(overrides = {}): TimelineNode {
+function leaf(overrides = {}): TimelineLeaf {
   return { kind: 'leaf', item: makeItem(overrides) };
 }
 

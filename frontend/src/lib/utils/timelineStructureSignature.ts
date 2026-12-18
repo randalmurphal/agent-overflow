@@ -41,7 +41,7 @@ export function nodeSignature(
       return signature;
     }
     case 'group':
-      return `S:${node.groupKey}:${node.children.length}`;
+      return `S:${node.groupKey}`;
     case 'wait_group':
       return `W:${node.groupKey}:${node.children.length}`;
     case 'read_group': {

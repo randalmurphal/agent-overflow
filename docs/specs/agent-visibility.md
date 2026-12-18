@@ -124,8 +124,8 @@ the task id merges the runs of a launch and its carriers. An agent's stop
 rings no bell, and nothing hides a stop's card later.
 
 A nested agent's stop files under the nearest enclosing agent that still
-runs (parked counts as running), whose next card holds it, and at top
-level when none does. A nested async agent is a task of the main session
+runs (parked counts as running), and at top level when none does.
+A nested async agent is a task of the main session
 and can outlive the agent that launched it, whose last card ends at its
 own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
 `e2e/tests/agent-nested-outlives.spec.ts`).
@@ -136,12 +136,11 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   changes placement and tray membership, not a card pill. Its expanded
   digest is capped, virtualized, and faded at the top.
 - Agent cards and tray rows show name, state indicator, elapsed, tool count,
-  tokens and activity, never a row count; the depth-cap marker shows none
-  either (ruling 2026-09-25). Narrow rows put metrics on a separate line;
-  names and activity truncate. Activity aligns with the name without a
-  tree connector.
-  A tray agent row's header expands its digest in place, the same digest
-  as the card, and its open button opens the agent pane at every width.
+  tokens and activity, never a row count (ruling 2026-09-25). Narrow rows
+  put metrics on a separate line. Names and activity truncate. Activity
+  aligns with the name without a tree connector.
+  A tray agent row's header expands its tool activity in place. Its open
+  button opens the agent pane at every width.
   The tray never scrolls the timeline. Transcript launch rows retain their
   tool gutter and open button.
 - An agent pane's rail has its own Background segment while background
@@ -193,11 +192,12 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   unformatted and cut mid-word.
 - Expanded body is an allowlist (ruling 2026-08-23): the initial prompt
   (first `user_text`), tool call rows, a provider refusal's reason
-  (`permission_denied` notification), error rows, and the final text.
+  (`permission_denied`), transcript mirror warnings, errors and the final text.
   Thinking, intermediate prose, later prompts, progress chatter,
-  compaction, retries, and child launches live in the pane. The digest is a
-  capped virtualized inner timeline with the normal bottom-follow spring and
-  reader escape. It never recursively embeds child agents in the main thread.
+  compaction, retries, and child cards live in the pane. A detached child's
+  launch stays in the digest as a tool row with its open button. The digest
+  is a capped virtualized inner timeline with the normal bottom-follow
+  spring and reader escape.
 - A card's count, preview and tray line are kept in memory while the agent
   writes and reach the stored card at a flush (`internal/store/subagent_card.go`).
   The router flushes a thread's cards on its refresh timer, at most
@@ -304,8 +304,8 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   on the card, awaited or background (user ruling 2026-08-23 reverses
   Q10b).
 - An agent's stops ring no bell at any depth: each is a card at its
-  sibling, in the main timeline for a top-level agent and inside the
-  parent's card for a nested one (Q11). A background command's bell is
+  sibling, in the main timeline or the enclosing agent's pane
+  ([agent runs and stops](#agent-runs-and-stops)). A background command's bell is
   the timeline `notification` row and nothing else (no toast, no OS
   notification); it fires for top-level commands only, and the timeline
   hides it once the command's completion renders
@@ -322,9 +322,8 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   ([§Immutable agent history](#immutable-agent-history)), and neither is
   ever a card. Each execution's card (status, duration, tool count,
   tokens, the expandable transcript, open-in-pane) renders AT its
-  completion sibling (`SubagentGroupNode.anchor`): top-level, inside the
-  parent card for a nested node whose parent still ran at the stop
-  ([§Agent runs and stops](#agent-runs-and-stops)), or under the `wait_agent` group that
+  completion sibling (`SubagentGroupNode.anchor`) in that scope's
+  transcript, or under the `wait_agent` group that
   claimed a Codex completion (`WaitGroupNode.children` are nodes), after
   everything the main thread wrote while the agent ran. A Codex card
   summarizes the completed execution; the answer is a normal message
@@ -376,9 +375,8 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
 
 - [x] A forked `code-review` renders as one `skill` card; none of its
       tool calls appear as the main agent's.
-- [ ] A depth-2 background agent renders as a running card under its
-      parent's card with live tool count and activity line, and in the
-      background section indented under its parent.
+- [ ] A nested background agent has a launch row in its parent's pane
+      and a tray row indented under its parent with live tools and activity.
 - [x] Opening any card shows that node's full transcript in the agent
       pane; opening a child from inside swaps scope with a working
       breadcrumb; reload restores the pane to the same scope.
@@ -397,10 +395,9 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
       cumulative spend (fresh input + cache writes + all output), which
       never goes backwards.
 - [ ] A Codex child's answer appears exactly once, as its own message.
-- [ ] Every stop of a top-level agent is a card in the main timeline and a
-      nested agent's is inside its parent's card, or its own card when its
-      parent had already ended (`agent-nested-outlives.spec.ts`); no agent
-      stop rings a bell.
+- [ ] Stops appear at their completion points in the enclosing agent's
+      pane or in the main timeline when no enclosing agent still runs
+      (`agent-nested-outlives.spec.ts`). No agent stop rings a bell.
 - [x] The scale bar holds at 100 Claude agents: launch, stream and
       settle (`e2e/tests/agent-scale.spec.ts`); a Stop of 100 agents
       with 3 shells each, launched in an earlier turn, settles every row
@@ -429,10 +426,9 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
 - Triage: scope inheritance for approvals (agent_id → launch; fallback
   row lookup), final-progress persistence at terminal, tray listing by
   backgrounded ancestry, Codex child progress scoping.
-- Frontend: `subagentGrouping` tree tests for every launch kind and
-  depth 3; card state tests (pills, breakpoint token hide); pane scope
-  swap + breadcrumb + restore-with-missing-row; background-section
-  ordering.
+- Frontend tests cover each launch kind in a scoped transcript, card
+  state and compact layout, scope changes with breadcrumb navigation,
+  restoration of a missing row, and background task ordering.
 - Harness (e2e): one scenario per success criterion above, driven by the
   mock provider replaying the spike captures; the fan-out scenario
   asserts zero top-level rows from any child.
