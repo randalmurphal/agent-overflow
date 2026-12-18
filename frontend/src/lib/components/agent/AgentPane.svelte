@@ -117,7 +117,6 @@
     );
   });
   let completionItem = $derived.by(() => {
-    void ctx.timelineRevision;
     if (!scopeItemId) return undefined;
     // Membership from the array (structure); the row's live fields from
     // its box — an in-place patch to the row never fires the array signal.

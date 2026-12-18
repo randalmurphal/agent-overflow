@@ -819,6 +819,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     get historyRevision() { return itemWindow.historyRevision; },
     get searchRevision() { return itemWindow.searchRevision; },
     watchSearchableEvents: itemWindow.watchSearchableEvents,
+    get structuralItems() { return itemWindow.structuralItems; },
     get timelineRevision() {
       return itemWindow.timelineRevision;
     },

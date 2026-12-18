@@ -135,6 +135,7 @@ export function createAgentScopeView(
     get historyRevision() { return itemWindow.historyRevision; },
     get searchRevision() { return itemWindow.searchRevision; },
     watchSearchableEvents: itemWindow.watchSearchableEvents,
+    get structuralItems() { return itemWindow.structuralItems; },
     get timelineRevision() { return itemWindow.timelineRevision; },
     get discardedItemIds() { return itemWindow.discardedItemIds; },
     get rowUiRetentionRevision() { return itemWindow.rowUiRetentionRevision; },

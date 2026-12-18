@@ -45,6 +45,7 @@ function harness(selection?: TimelineSelection) {
   }
   function expectConsistent() {
     const items = window.getItems();
+    expect(window.structuralItems).toBe(items);
     for (let index = 1; index < items.length; index += 1) {
       expect(compareTimelinePositions(items[index - 1], items[index])).toBeLessThanOrEqual(0);
     }
@@ -140,15 +141,36 @@ describe('threadItemWindow upsert commit', () => {
     reads.dispose();
   });
 
-  it('bumps the structural revision for a structural rewrite in place', () => {
+  it('publishes committed rows on regrouping but keeps array and text readers independent', () => {
     const h = harness();
-    h.upsert([row('a', 0), row('b', 1)]);
-    const items = h.window.getItems();
-    const revision = h.window.timelineRevision;
-    h.upsert([row('b', 1, { toolName: 'Read', updatedAt: 5 })]);
-    expect(h.window.getItems()).toBe(items);
-    expect(h.window.timelineRevision).toBe(revision + 1);
-    h.expectConsistent();
+    const structure = probeReactivity(() => h.window.structuralItems);
+    const array = probeReactivity(() => h.window.getItems());
+    function check(structureReads: number, arrayReads: number) {
+      flushSync();
+      expect(structure.evaluations).toBe(structureReads);
+      expect(array.evaluations).toBe(arrayReads);
+      expect(structure.latest).toBe(h.window.getItems());
+      h.expectConsistent();
+    }
+    try {
+      h.window.installTimelineItems([row('a', 0)]);
+      check(2, 2);
+      h.upsert([row('b', 1)]);
+      check(3, 3);
+      h.upsert([row('a', 2, { updatedAt: 4 })]);
+      check(4, 4);
+      const revision = h.window.timelineRevision;
+      h.upsert([row('a', 2, { toolName: 'Read', updatedAt: 5 })]);
+      check(5, 4);
+      expect(h.window.timelineRevision).toBe(revision + 1);
+      h.upsert([row('a', 2, { toolName: 'Read', summary: 'later', updatedAt: 6 })]);
+      check(5, 4);
+      h.window.writeItemAt(1, { ...h.window.getItems()[1], summary: 'last' });
+      check(5, 4);
+    } finally {
+      structure.dispose();
+      array.dispose();
+    }
   });
 
   it('places out-of-order rows between held rows and reindexes from the first insertion', () => {

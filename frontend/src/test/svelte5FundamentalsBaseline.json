@@ -1,12 +1,10 @@
 [
-  "lib/components/agent/AgentPane.svelte|completionItem|coarseReactivity|void ctx.timelineRevision",
   "lib/components/browser/BrowserTabStrip.svelte|<top>|coarseReactivity|void activeIndex",
   "lib/components/browser/BrowserTabStrip.svelte|<top>|coarseReactivity|void pageCount",
   "lib/components/browser/browserPaneGeometry.svelte.ts|createBrowserPaneGeometry|coarseReactivity|void item.widthPx",
   "lib/components/chat/ActivityRunHeader.svelte|summary|coarseReactivity|void summaryKey",
   "lib/components/chat/AgentDigestTimeline.svelte|nodes|coarseReactivity|void scoped.activityRuns.revision",
   "lib/components/chat/AgentDigestTimeline.svelte|nodes|coarseReactivity|void scoped.loading",
-  "lib/components/chat/AgentDigestTimeline.svelte|transcript|coarseReactivity|void view.pane.timelineRevision",
   "lib/components/chat/DirectMarkdownDifferentialHarness.svelte|<top>|coarseReactivity|counter presentationRevision",
   "lib/components/chat/DirectMarkdownDifferentialHarness.svelte|directSource|coarseReactivity|void presentationRevision",
   "lib/components/chat/MessageNavRail.svelte|<top>|coarseReactivity|void availableHeightPx",
@@ -21,7 +19,6 @@
   "lib/components/chat/MessageTimeline.svelte|<top>|coarseReactivity|void settings.sansFont",
   "lib/components/chat/RateLimitMeter.svelte|<top>|coarseReactivity|counter countdownGeneration",
   "lib/components/chat/RateLimitMeter.svelte|displayedEntries|coarseReactivity|void countdownGeneration",
-  "lib/components/chat/ThreadPaneFind.svelte|subagentLabels|coarseReactivity|void timeline?.timelineRevision",
   "lib/components/chat/timelineRowProjection.svelte.ts|createTimelineRowProjection.revealedNodes|coarseReactivity|void pane.activityRuns.revision",
   "lib/components/chat/timelineRowProjection.svelte.ts|createTimelineRowProjection.revealedNodes|coarseReactivity|void pane.loading",
   "lib/components/composer/AgentTrayRow.svelte|readAt|coarseReactivity|void row.runtimeMs",
@@ -76,10 +73,8 @@
   "lib/stores/thread.svelte.ts|createThreadPane|coarseReactivity|counter switchGeneration",
   "lib/stores/threadActivityRuns.svelte.ts|createThreadActivityRuns|coarseReactivity|counter revision",
   "lib/stores/threadActivityRuns.svelte.ts|createThreadActivityRuns|coarseReactivity|counter wholesaleGeneration",
-  "lib/stores/threadActivityRuns.svelte.ts|createThreadActivityRuns|coarseReactivity|counter windowRevision",
   "lib/stores/threadAssistantReveal.svelte.ts|createThreadAssistantReveal|coarseReactivity|counter registrationGeneration",
   "lib/stores/threadItemWindow.svelte.ts|createThreadItemWindow|coarseReactivity|counter historyRevision",
   "lib/stores/threadItemWindow.svelte.ts|createThreadItemWindow|coarseReactivity|counter searchRevision",
-  "lib/stores/threadItemWindow.svelte.ts|createThreadItemWindow|coarseReactivity|counter timelineRevision",
   "lib/utils/patchMemory.svelte.ts|<top>|coarseReactivity|counter version"
 ]

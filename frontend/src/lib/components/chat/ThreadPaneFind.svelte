@@ -42,10 +42,7 @@
     return container.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
   }
 
-  let subagentLabels = $derived.by(() => {
-    void timeline?.timelineRevision;
-    return untrack(() => subagentDisplayLabels(timeline?.items ?? [], timeline?.thread?.provider));
-  });
+  const subagentLabels = $derived(subagentDisplayLabels(timeline?.structuralItems ?? [], timeline?.thread?.provider));
 
   let highlighter: FindHighlighter | null = null;
   let highlighterRoot: HTMLElement | null = null;

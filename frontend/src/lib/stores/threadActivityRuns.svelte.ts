@@ -782,17 +782,21 @@ export function createThreadActivityRuns(
   let nextRunId = 1;
 
   // The run records (docs/architecture/timeline-window-pages.md §6), keyed
-  // by the run's first physical member. Plain, not reactive: every value
-  // derived from them reaches a component through the projected node, which
-  // is rebuilt from `revision` like the rest of a run's resolved state.
+  // by the run's first physical member. Publish changes through `spans`.
   const records: ActivityRunRecords = new Map();
-  let windowRevision = $state(0);
   // Loaded member id -> record key, and record key -> the coordinates that
   // bound the run. Both are rebuilt by `syncRunSpans`, which is the one
   // writer: a half-updated index would route a pushed row into a run whose
   // span has already moved.
   const runKeyByMemberId = new Map<string, string>();
   const recordBounds = new Map<string, RunBounds>();
+  // Publish the two indexes together when the loaded spans change.
+  let spans = $state.raw({ records, members: runKeyByMemberId, revision: 0 });
+
+  function publishSpans() {
+    spans = { records, members: runKeyByMemberId, revision: spans.revision + 1 };
+    revision += 1;
+  }
 
   const memberFetch: ActivityRunMemberFetch = createActivityRunMemberFetch({
     selection: options.selection,
@@ -808,9 +812,9 @@ export function createThreadActivityRuns(
     reportFailure: (message, err, silent) =>
       options.reportFetchFailure(message, err, silent),
     onStubApplied: (stub) => {
-      const spans = syncRunSpans(options.items(), [stub]);
+      const byId = syncRunSpans(options.items(), [stub]);
       const record = records.get(stub.firstItemId);
-      const span = record ? spanOfRecord(spans, record) : null;
+      const span = record ? spanOfRecord(byId, record) : null;
       return span ? span.items.map(item => item.id) : [];
     },
   });
@@ -891,8 +895,7 @@ export function createThreadActivityRuns(
       if (runKeyByMemberId.size === 0 && recordBounds.size === 0) return NO_RUN_SPANS;
       runKeyByMemberId.clear();
       recordBounds.clear();
-      windowRevision += 1;
-      revision += 1;
+      publishSpans();
       return NO_RUN_SPANS;
     }
     const { windowed, spansById } = projectRunSpans(items, bounds, stubs ?? undefined);
@@ -1000,10 +1003,7 @@ export function createThreadActivityRuns(
         break;
       }
     }
-    if (changed) {
-      windowRevision += 1;
-      revision += 1;
-    }
+    if (changed) publishSpans();
     return spansById;
   }
 
@@ -1074,8 +1074,7 @@ export function createThreadActivityRuns(
       shedOlderMembers(record, dropped, after.firstItemId, after.lastItemId);
     }
     if (!changed) return;
-    windowRevision += 1;
-    revision += 1;
+    publishSpans();
   }
 
   /**
@@ -1667,12 +1666,12 @@ export function createThreadActivityRuns(
   }
 
   return {
-    get windowRevision() { return windowRevision; },
+    get windowRevision() { return spans.revision; },
     loadedItems: (items) => {
-      void windowRevision;
+      const { records, members } = spans;
       const selection = options.selection?.();
       return activityRunLoadedItems(items, options.windowBounds(), createActivityRunLookup(records, []),
-        runKeyByMemberId, item => isWindowedTimelineRow(item, selection));
+        members, item => isWindowedTimelineRow(item, selection));
     },
     get revision() {
       return revision;
@@ -1861,11 +1860,10 @@ export function createThreadActivityRuns(
       // refresh in flight for a run of the old thread is dropped rather
       // than applied to a window that no longer holds it.
       records.clear();
-      windowRevision += 1;
       recordBounds.clear();
       runKeyByMemberId.clear();
       memberFetch.reset();
-      revision += 1;
+      publishSpans();
     },
   };
 }

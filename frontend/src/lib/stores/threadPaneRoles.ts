@@ -147,6 +147,8 @@ export interface TimelineSource {
   readonly items: Item[];
   /** Per-row signal box; a field patch wakes this and not `items`. */
   readonly getItemById: (itemId: string) => Item | undefined;
+  /** The same rows, also republished on an in-place grouping change. */
+  readonly structuralItems: readonly Item[];
   readonly timelineRevision: number;
   readonly historyRevision: number;
   /** Advances when loaded rows' text may have changed; read only by find. */

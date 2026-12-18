@@ -71,8 +71,7 @@ export function createTimelineRowProjection(
   });
   let groupedNodes = $derived.by(() => {
     const pane = options.getPane();
-    void pane.timelineRevision;
-    const items = untrack(() => pane.items);
+    const items = pane.structuralItems;
     // A queued prompt stays in the preview until its provider echo.
     const pending = pendingFlushIds;
     const loaded = pane.activityRuns.loadedItems(pending.size === 0 ? items : items.filter(
@@ -99,23 +98,10 @@ export function createTimelineRowProjection(
   // scroll-to-index) must read `revealedNodes`, not `groupedNodes`, so the
   // indices line up with what the virtualizer actually renders.
   let gatedNodes = $derived(sliceRevealedNodes(groupedNodes, options.getPane().revealBoundary));
-  // Run wrapping is the LAST pass, so `revealedNodes` is what it produces.
-  // It stays untracked for the same reason `groupedNodes` does: it walks
-  // every node in the window, so running it per streaming delta would
-  // rebuild the virtualizer's whole data array on every chunk. The reads in
-  // the tracked prelude are the complete set of things that can change its
-  // output — structure (`gatedNodes` identity, which carries run membership
-  // because rail participation is part of `itemTimelineStructureKey`), the
-  // registry's own state (a collapse toggle, an older chunk mounted), and the
-  // two settings the registry consults for runs with no explicit override. The
-  // settings have to be read HERE: the registry reads them inside `resolve`,
-  // which runs untracked, so on a settled thread nothing else would notice the
-  // change and the new default would not apply until an unrelated structural
-  // pass.
-  // What the gate is holding, for the one consumer that needs it: run liveness
-  // is a claim about the items, and the gated list cannot answer it (see
-  // `GroupActivityRunsOptions.withheld`). Allocates only inside a withhold
-  // window — outside one the two arrays are the same reference.
+  // Grouping walks the whole window. Track the structural inputs,
+  // including defaults for runs without overrides, then resolve content
+  // untracked so a text delta does not rebuild the virtualizer's input.
+  // Withheld items can keep a run live without being rendered.
   let withheldNodes = $derived(
     gatedNodes === groupedNodes ? NO_WITHHELD_NODES : groupedNodes.slice(gatedNodes.length),
   );
@@ -156,12 +142,8 @@ export function createTimelineRowProjection(
   });
   let prevReceiverLabels: ReadonlyMap<string, string> = EMPTY_SUBAGENT_LABELS;
   let codexReceiverLabels = $derived.by(() => {
-    const provider = options.getPane().thread?.provider;
-    // Subagent labels come from launch-row metadata. Summary-only streaming
-    // deltas do not change that metadata and do not bump timelineRevision.
-    void options.getPane().timelineRevision;
-
-    const next = untrack(() => subagentDisplayLabels(options.getPane().items, provider));
+    const pane = options.getPane();
+    const next = subagentDisplayLabels(pane.structuralItems, pane.thread?.provider);
     if (!sameStringMap(prevReceiverLabels, next)) {
       prevReceiverLabels = next;
     }
