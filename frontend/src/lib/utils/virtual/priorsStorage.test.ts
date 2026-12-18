@@ -12,7 +12,7 @@ import {
 } from './priors';
 import { installSizePriorsPersistence } from './priorsStorage';
 
-const V3_PREFIX = 'agent-overflow.sizePriors.v3.';
+const CURRENT_PREFIX = 'agent-overflow.sizePriors.v4.';
 
 /** Stand-in for `typographySignature()`; storage only round-trips it. */
 const TYPO = 'f15/sgeist/mgeist/c1/w1';
@@ -46,10 +46,10 @@ describe('persistence round-trip', () => {
   it('debounces the write, then hydrates from storage after an in-memory clear (restart simulation)', () => {
     setThreadSizePriors('t1', geom(800), bucket());
     // The write is debounced — nothing durable yet.
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).toBeNull();
 
     vi.advanceTimersByTime(1000);
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).not.toBeNull();
 
     // Simulate an app restart: wipe the in-memory LRU, keep localStorage.
     clearAllThreadSizePriorsForTest();
@@ -92,9 +92,9 @@ describe('persistence round-trip', () => {
     vi.advanceTimersByTime(500);
     setThreadSizePriors('t1', geom(200), bucket());
     vi.advanceTimersByTime(999);
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).toBeNull(); // debounce kept resetting
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).toBeNull(); // debounce kept resetting
     vi.advanceTimersByTime(1);
-    const stored = JSON.parse(localStorage.getItem(`${V3_PREFIX}t1`) as string);
+    const stored = JSON.parse(localStorage.getItem(`${CURRENT_PREFIX}t1`) as string);
     expect(stored.buckets.map((pair: [string, unknown]) => pair[0])).toEqual([key(100), key(200)]);
   });
 });
@@ -144,18 +144,18 @@ describe('malformed storage', () => {
     ['drops a v1-shaped bucket key that escaped the version sweep', 'v1shape',
       JSON.stringify({ buckets: [[800, { expansionSig: '', rows: [['sig', 42]] }]] })],
   ])('%s', (_, threadId, raw) => {
-    localStorage.setItem(`${V3_PREFIX}${threadId}`, raw);
+    localStorage.setItem(`${CURRENT_PREFIX}${threadId}`, raw);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     expect(getThreadSizePriors(threadId)).toBeUndefined();
 
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(`${V3_PREFIX}${threadId}`)).toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}${threadId}`)).toBeNull();
   });
 
   it('caps a stored entry that carries more geometry buckets than the store keeps', () => {
     localStorage.setItem(
-      `${V3_PREFIX}wide`,
+      `${CURRENT_PREFIX}wide`,
       JSON.stringify({
         buckets: [900, 800, 700, 600].map((width) => [
           key(width),
@@ -173,7 +173,7 @@ describe('malformed storage', () => {
   it('keeps a bucket holding exactly the cap', () => {
     const rows = Array.from({ length: MAX_ROWS_PER_BUCKET }, (_, i) => [`sig${i}`, 10]);
     localStorage.setItem(
-      `${V3_PREFIX}at-cap`,
+      `${CURRENT_PREFIX}at-cap`,
       JSON.stringify({ buckets: [[key(800), { expansionSig: '', rows }]] }),
     );
 
@@ -185,22 +185,16 @@ describe('malformed storage', () => {
 
 describe('stale-version sweep', () => {
   it('removes keys under an older schema version on install', () => {
-    // v1 held one width per thread; each shape change ships as a version
-    // bump with no data migration, so the sweep is the migration.
-    localStorage.setItem(
-      'agent-overflow.sizePriors.v2.t1',
-      JSON.stringify({ widths: [[800, { expansionSig: '', rows: [['sig', 42]] }]] }),
-    );
-    localStorage.setItem('agent-overflow.sizePriors.v2.index', '["t1"]');
+    // Earlier versions can have the same shape but stale measurements.
+    const old = 'agent-overflow.sizePriors.v3.';
+    const data = { buckets: [[key(), { expansionSig: '', rows: [['sig', 42]] }]] };
+    localStorage.setItem(old + 't1', JSON.stringify(data));
+    localStorage.setItem(old + 'index', '["t1"]');
     localStorage.setItem('agent-overflow.sizePriors.v1.t1', 'stale');
-    localStorage.setItem('agent-overflow.sizePriors.v1.index', '["t1"]');
-    localStorage.setItem('agent-overflow.sizePriors.v0.t1', 'stale');
     installSizePriorsPersistence();
-    expect(localStorage.getItem('agent-overflow.sizePriors.v2.t1')).toBeNull();
-    expect(localStorage.getItem('agent-overflow.sizePriors.v2.index')).toBeNull();
+    expect(localStorage.getItem(old + 't1')).toBeNull();
+    expect(localStorage.getItem(old + 'index')).toBeNull();
     expect(localStorage.getItem('agent-overflow.sizePriors.v1.t1')).toBeNull();
-    expect(localStorage.getItem('agent-overflow.sizePriors.v1.index')).toBeNull();
-    expect(localStorage.getItem('agent-overflow.sizePriors.v0.t1')).toBeNull();
     expect(getThreadSizePriors('t1')).toBeUndefined();
   });
 
@@ -208,7 +202,7 @@ describe('stale-version sweep', () => {
     setThreadSizePriors('t1', geom(800), bucket());
     vi.advanceTimersByTime(1000);
     installSizePriorsPersistence();
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).not.toBeNull();
   });
 });
 
@@ -218,8 +212,8 @@ describe('index LRU cap', () => {
       setThreadSizePriors(`t${i}`, geom(800), bucket());
       vi.advanceTimersByTime(1000);
     }
-    expect(localStorage.getItem(`${V3_PREFIX}t0`)).toBeNull();
-    expect(localStorage.getItem(`${V3_PREFIX}t50`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t0`)).toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t50`)).not.toBeNull();
   });
 
   it('a load bumps recency, folded into the next flush rather than a synchronous write', () => {
@@ -233,21 +227,21 @@ describe('index LRU cap', () => {
     getThreadSizePriors('t0');
     // No synchronous index write from the load alone.
     const indexBefore = JSON.parse(
-      localStorage.getItem('agent-overflow.sizePriors.v3.index') as string,
+      localStorage.getItem(`${CURRENT_PREFIX}index`) as string,
     );
     expect(indexBefore[indexBefore.length - 1]).not.toBe('t0');
 
     vi.advanceTimersByTime(1000);
     const indexAfter = JSON.parse(
-      localStorage.getItem('agent-overflow.sizePriors.v3.index') as string,
+      localStorage.getItem(`${CURRENT_PREFIX}index`) as string,
     );
     expect(indexAfter[indexAfter.length - 1]).toBe('t0');
 
     // t0 is now most-recent, so the next new thread evicts t1 instead.
     setThreadSizePriors('t51', geom(800), bucket());
     vi.advanceTimersByTime(1000);
-    expect(localStorage.getItem(`${V3_PREFIX}t0`)).not.toBeNull();
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t0`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).toBeNull();
   });
 });
 
@@ -268,7 +262,7 @@ describe('quota exceeded', () => {
     let threw = false;
     vi.spyOn(localStorage, 'setItem')
       .mockImplementation((key: string, value: string) => {
-        if (key === `${V3_PREFIX}index` && !threw) {
+        if (key === `${CURRENT_PREFIX}index` && !threw) {
           threw = true;
           throw quotaError();
         }
@@ -278,8 +272,8 @@ describe('quota exceeded', () => {
     setThreadSizePriors('t3', geom(800), bucket());
     vi.advanceTimersByTime(1000);
 
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).toBeNull();
-    const index = JSON.parse(localStorage.getItem(`${V3_PREFIX}index`) as string);
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).toBeNull();
+    const index = JSON.parse(localStorage.getItem(`${CURRENT_PREFIX}index`) as string);
     expect(index).toEqual(['t2', 't3']);
   });
 
@@ -292,7 +286,7 @@ describe('quota exceeded', () => {
     let threw = false;
     vi.spyOn(localStorage, 'setItem')
       .mockImplementation((key: string, value: string) => {
-        if (key === `${V3_PREFIX}t1` && !threw) {
+        if (key === `${CURRENT_PREFIX}t1` && !threw) {
           threw = true;
           throw quotaError();
         }
@@ -304,9 +298,9 @@ describe('quota exceeded', () => {
 
     // The retried entry write succeeded, so the thread must stay indexed —
     // an unindexed entry escapes the LRU cap forever.
-    const stored = JSON.parse(localStorage.getItem(`${V3_PREFIX}t1`) as string);
+    const stored = JSON.parse(localStorage.getItem(`${CURRENT_PREFIX}t1`) as string);
     expect(stored.buckets.map((pair: [string, unknown]) => pair[0])).toEqual([key(800), key(900)]);
-    const index = JSON.parse(localStorage.getItem(`${V3_PREFIX}index`) as string);
+    const index = JSON.parse(localStorage.getItem(`${CURRENT_PREFIX}index`) as string);
     expect(index).toEqual(['t1']);
   });
 
@@ -326,7 +320,7 @@ describe('quota exceeded', () => {
     let refusals = 0;
     vi.spyOn(localStorage, 'setItem')
       .mockImplementation((k: string, value: string) => {
-        if (k === `${V3_PREFIX}t4` && refusals < 2) {
+        if (k === `${CURRENT_PREFIX}t4` && refusals < 2) {
           refusals += 1;
           throw quotaError();
         }
@@ -337,16 +331,16 @@ describe('quota exceeded', () => {
     vi.advanceTimersByTime(1000);
 
     // Two evictions, then the write landed — and persistence is intact.
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).toBeNull();
-    expect(localStorage.getItem(`${V3_PREFIX}t2`)).toBeNull();
-    expect(localStorage.getItem(`${V3_PREFIX}t3`)).not.toBeNull();
-    expect(localStorage.getItem(`${V3_PREFIX}t4`)).not.toBeNull();
-    expect(JSON.parse(localStorage.getItem(`${V3_PREFIX}index`) as string)).toEqual(['t3', 't4']);
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t2`)).toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t3`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t4`)).not.toBeNull();
+    expect(JSON.parse(localStorage.getItem(`${CURRENT_PREFIX}index`) as string)).toEqual(['t3', 't4']);
     expect(warn).not.toHaveBeenCalled();
 
     setThreadSizePriors('t5', geom(800), bucket());
     vi.advanceTimersByTime(1000);
-    expect(localStorage.getItem(`${V3_PREFIX}t5`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t5`)).not.toBeNull();
     warn.mockRestore();
   });
 
@@ -377,7 +371,7 @@ describe('quota exceeded', () => {
   it('disables persistence without evicting when the failure is not a quota error', () => {
     setThreadSizePriors('t1', geom(800), bucket());
     vi.advanceTimersByTime(1000);
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).not.toBeNull();
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
@@ -391,7 +385,7 @@ describe('quota exceeded', () => {
 
     // Only a full store earns an eviction: the stored thread survives a
     // failure that was not about room.
-    expect(localStorage.getItem(`${V3_PREFIX}t1`)).not.toBeNull();
+    expect(localStorage.getItem(`${CURRENT_PREFIX}t1`)).not.toBeNull();
     warn.mockRestore();
   });
 });
