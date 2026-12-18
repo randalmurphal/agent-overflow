@@ -228,9 +228,9 @@ describe('mount + tail seeding', () => {
         ctx.harness.handle()!.scrollToIndex(index);
         await waitForStableGeometry(scroller, 'visit history');
       }
-      const measured = ctx.harness.handle()!.measuredSizes('held');
-      expect(measured.size).toBe(ROW_COUNT);
-      expect([...measured.values()].every((size) => size === ROW_PX)).toBe(true);
+      const handle = ctx.harness.handle()!;
+      expect(ctx.harness.getRows()).toHaveLength(ROW_COUNT);
+      for (const row of ctx.harness.getRows()) expect(handle.measuredSize(row.id)).toBe(ROW_PX);
     }
     await pinToBottomAndSettle(scroller, 'initial bottom');
     controller.skipWarmup();
@@ -2575,8 +2575,9 @@ describe('hidden pane guard (display:none RO deliveries)', () => {
     await waitForStableGeometry(scrollEl, 'mount');
     const handle = harness.handle()!;
     const totalBefore = handle.getTotalSize();
-    const snapshotBefore = handle.measuredSizes('held');
-    expect([...snapshotBefore.values()].some((size) => size === 0)).toBe(false);
+    const measurements = () => harness.getRows().map(row => handle.measuredSize(row.id));
+    const before = measurements();
+    expect(before).not.toContain(0);
 
     // Hiding the pane makes the RO deliver 0×0 for the scroller and every
     // mounted row; without the offsetParent guard those would collapse
@@ -2587,7 +2588,7 @@ describe('hidden pane guard (display:none RO deliveries)', () => {
     await raf();
     expect(handle.getTotalSize()).toBe(totalBefore);
     expect(handle.getViewportSize()).toBe(VIEWPORT_PX);
-    expect(handle.measuredSizes('held')).toEqual(snapshotBefore);
+    expect(measurements()).toEqual(before);
 
     host.style.display = '';
     await raf();
@@ -2723,26 +2724,36 @@ describe('handle reads across a data change the virtualizer has not rendered', (
   });
 
   it('keyed reads describe the rows it holds and apply nothing', async () => {
-    const { harness, scrollEl } = mountHarness({ initialRows: makeRows(ROW_COUNT), renderAll: true });
+    // A multi-row append must index each new key at its own position.
+    const rows = makeRows(ROW_COUNT);
+    rows[ROW_COUNT - 2].heightPx -= 20;
+    rows[ROW_COUNT - 1].heightPx += 20;
+    const { harness, scrollEl } = mountHarness({ initialRows: rows.slice(0, -3), renderAll: true });
     await waitForStableGeometry(scrollEl, 'mount');
+    harness.setRows(rows);
+    await waitForStableGeometry(scrollEl, 'append');
     await pinToBottomAndSettle(scrollEl, 'bottom');
     const handle = harness.handle()!;
     // Pinned: the viewport top is exactly the top of row 54.
     const offset = handle.getScrollOffset();
     expect(offset).toBe((ROW_COUNT - VIEWPORT_PX / ROW_PX) * ROW_PX);
     expect(handle.keyAt(offset)).toBe('row-54');
-    const measured = handle.measuredSizes('held');
-    expect(measured.size).toBeGreaterThan(0);
+    const measured = handle.mountedSizes();
+    expect(measured.size).toBe(ROW_COUNT);
+    for (const [id, height] of measured) expect(handle.measuredSize(id)).toBe(height);
 
     harness.setRows([{ id: 'new-head', heightPx: ROW_PX, label: 'New head' }, ...harness.getRows()]);
     expect(handle.keyAt(offset)).toBe('row-54');
-    expect(handle.measuredSizes('held')).toEqual(measured);
+    expect(handle.measuredSize('new-head')).toBeUndefined();
+    for (const [id, height] of measured) expect(handle.measuredSize(id)).toBe(height);
     // An index read takes the new rows. The unmeasured head row moved
     // everything down by its estimate, so row 53 now spans the offset.
     expect(handle.findItemIndex(offset)).toBe(54);
     expect(handle.keyAt(offset)).toBe('row-53');
     // Resize reports still belong to the rendered rows until the flush.
-    expect(handle.measuredSizes('mounted')).toEqual(measured);
+    expect(handle.mountedSizes()).toEqual(measured);
+    expect(handle.measuredSize('new-head')).toBeUndefined();
+    for (const [id, height] of measured) expect(handle.measuredSize(id)).toBe(height);
   });
 
   it('keeps rendering after reads past the end of the rendered rows', async () => {

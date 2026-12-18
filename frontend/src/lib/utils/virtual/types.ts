@@ -165,7 +165,7 @@ export type VirtualizerScrollHost =
  * geometry queries.
  *
  * Indices are indices of the current `data`: a call first applies a data
- * change the virtualizer has not rendered yet. `measuredSizes` and `keyAt`
+ * change the virtualizer has not rendered yet. `measuredSize` and `keyAt`
  * describe the rows the virtualizer holds by key and apply nothing, so a
  * derivation that produces `data` can call them.
  */
@@ -180,9 +180,10 @@ export interface TimelineVirtualizerHandle {
   getItemOffset(index: number): number;
   sizeAt(index: number): number;
   isMeasuredAt(index: number): boolean;
-  /** Heights by key. Mounted requires a report from the current element.
-   * Held includes earlier mounts whose heights the engine still uses. */
-  measuredSizes(range: 'mounted' | 'held'): Map<unknown, number>;
+  /** Actual heights by key, including earlier mounts still held by the engine. */
+  measuredSize(key: unknown): number | undefined;
+  /** Only reports from the currently mounted elements. */
+  mountedSizes(): Map<unknown, number>;
   /** Key of the held row at a scroll offset; undefined with no rows. */
   keyAt(offset: number): unknown;
 }

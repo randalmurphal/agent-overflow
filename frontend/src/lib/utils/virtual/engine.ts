@@ -22,7 +22,6 @@ import {
   remapSizes,
   setItemSize,
   spliceHead,
-  takeSizeSnapshot,
   updateLength,
 } from './sizes';
 import { computeWindow, EMPTY_WINDOW, fullWindow, rangesEqual, seedTailWindow } from './window';
@@ -95,8 +94,8 @@ export interface VirtualEngine {
   /** Effective row height: measured px, or the estimate until measured. */
   sizeAt(index: number): number;
   isMeasuredAt(index: number): boolean;
-  /** Measured sizes for priors persistence (UNMEASURED where unmeasured). */
-  takeSnapshot(): number[];
+  /** Actual measurement. Exact estimates still come from the current order. */
+  measuredSizeAt(index: number): number | undefined;
   /** Pure scrollToIndex target math; the WRITE goes through the scroll
    * controller's chokepoint, never through the engine. */
   targetOffsetFor(index: number, align?: ScrollToIndexAlign, extraOffset?: number): number;
@@ -344,7 +343,7 @@ export function createEngine(options: EngineOptions): VirtualEngine {
     isMeasuredAt: (index) =>
       isMeasured(store, index) ||
       (index >= 0 && index < store.length && (estimate.isExact?.(index) ?? false)),
-    takeSnapshot: () => takeSizeSnapshot(store),
+    measuredSizeAt: (index) => isMeasured(store, index) ? store.sizes[index] : undefined,
 
     targetOffsetFor(index, align = 'start', extraOffset = 0) {
       if (!store.length) return 0;

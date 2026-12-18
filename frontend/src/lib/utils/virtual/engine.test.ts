@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEngine, mergeCompensations, type EngineOptions } from './engine';
 import { createRowEstimate } from './priors';
-import { UNMEASURED } from './sizes';
 import type { RowEstimate } from './types';
 
 const flatEstimate = (size: number): RowEstimate => ({
@@ -545,8 +544,7 @@ describe('exact-height rows', () => {
     expect(engine.isMeasuredAt(9)).toBe(true);
     expect(engine.sizeAt(4)).toBe(100);
     expect(engine.getItemOffset(7)).toBe(700);
-    // Snapshots stay honest: exactness is not a measurement.
-    expect(engine.takeSnapshot()).toEqual(Array.from({ length: 10 }, () => UNMEASURED));
+    expect(engine.measuredSizeAt(4)).toBeUndefined();
   });
 
   it('a mixed estimate reports exactness per row', () => {
@@ -633,12 +631,15 @@ describe('queries', () => {
     expect(start).toBeGreaterThan(0);
   });
 
-  it('takes a measured-only snapshot for priors persistence', () => {
+  it('returns only measured heights at their current index', () => {
     const engine = mountedEngine();
     engine.applyMeasurements([[0, 110]]);
-    const snapshot = engine.takeSnapshot();
-    expect(snapshot[0]).toBe(110);
-    expect(snapshot.slice(1)).toEqual(Array.from({ length: 9 }, () => UNMEASURED));
+    expect(engine.measuredSizeAt(0)).toBe(110);
+    expect(engine.measuredSizeAt(1)).toBeUndefined();
+    engine.applyKeyedReorder([1, 0, -1]);
+    expect(engine.measuredSizeAt(0)).toBeUndefined();
+    expect(engine.measuredSizeAt(1)).toBe(110);
+    expect(engine.measuredSizeAt(2)).toBeUndefined();
   });
 
   describe('targetOffsetFor', () => {

@@ -4,17 +4,13 @@
   import { createLifetime } from '../../utils/lifetime';
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import { createEngine } from '../../utils/virtual/engine';
-  import {
-    classifyKeyedSequenceMutation,
-    keyedReorderPermutation,
-  } from '../../utils/virtual/keys';
+  import { classifyKeyedSequenceMutation } from '../../utils/virtual/keys';
   import {
     projectVirtualPlane,
     type GlobalPlaneRow,
     type VirtualPlaneState,
   } from '../../utils/virtual/plane';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import { UNMEASURED } from '../../utils/virtual/sizes';
   import { createReadingTracker } from '../../utils/virtual/readingAnchor';
   import type {
     ContentGeometryListener,
@@ -192,7 +188,8 @@
     get scroller() { return observedScroller; },
     get header() { return renderHeaderSize; },
     get footer() { return renderFooterSize; },
-    keys: () => keyIndex.keys,
+    get keys() { return keyIndex.keys; },
+    heldPosition,
     reconcile,
     invalidate() { geometryVersion++; },
     onPlacement: () => reading.clear(),
@@ -436,18 +433,18 @@
   // ------------------------------------------------------------------
   // Data changes (tail append/trim, load-older head splice, reorders)
   // ------------------------------------------------------------------
-  function keysFor(items: readonly T[], start = 0, existing?: ReadonlySet<unknown>) {
+  function keysFor(items: readonly T[], start = 0, existing?: ReadonlyMap<unknown, number>) {
     const keys: unknown[] = [];
-    const unique = new Set<unknown>();
+    const positions = new Map<unknown, number>();
     for (let index = start; index < items.length; index++) {
       const key = getKey(items[index], index);
-      if (unique.has(key) || existing?.has(key)) {
+      if (positions.has(key) || existing?.has(key)) {
         throw new Error('TimelineVirtualizer requires a unique key for every row');
       }
-      unique.add(key);
+      positions.set(key, index);
       keys.push(key);
     }
-    return { keys, unique };
+    return { keys, positions };
   }
 
   // A new index identity publishes a structural change even if a handle
@@ -456,22 +453,22 @@
   let keyIndex = untrack(() => keysFor(data));
 
   function appendKeys(items: readonly T[]) {
-    const { keys, unique } = keyIndex;
+    const { keys, positions } = keyIndex;
     const start = keys.length;
     if (items.length === start + 1) {
       const key = getKey(items[start], start);
-      if (unique.has(key)) throw new Error('TimelineVirtualizer requires a unique key for every row');
+      if (positions.has(key)) throw new Error('TimelineVirtualizer requires a unique key for every row');
+      positions.set(key, start);
       keys.push(key);
-      unique.add(key);
     } else {
       // Validate the whole suffix before publishing any of it.
-      const added = keysFor(items, start, unique);
+      const added = keysFor(items, start, positions);
       for (const key of added.keys) {
+        positions.set(key, keys.length);
         keys.push(key);
-        unique.add(key);
       }
     }
-    return { keys, unique };
+    return { keys, positions };
   }
 
   // The template and synchronous handle reads reconcile through one
@@ -485,7 +482,7 @@
 
     // Fast path for the two dominant streaming shapes (unchanged key sequence
     // and pure tail append): `prev` is already verified unique, so matching
-    // its prefix skips rebuilding a full key array and full uniqueness Set on
+    // its prefix skips rebuilding a full key array and position map on
     // every reveal beat.
     if (nextLen >= prevLen) {
       let prefixMatches = true;
@@ -504,6 +501,7 @@
       }
     }
 
+    const previous = keyIndex.positions;
     keyIndex = keysFor(items);
     const nextKeys = keyIndex.keys;
     const mutation = classifyKeyedSequenceMutation(prev, nextKeys);
@@ -513,7 +511,7 @@
     }
     if (mutation.kind !== 'unchanged') {
       position.queueUpdate(mutation.kind === 'keyed'
-        ? engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys))
+        ? engine.applyKeyedReorder(nextKeys.map(key => previous.get(key) ?? -1))
         : engine.applyLength(nextKeys.length, mutation.headSplice));
     }
     return keyIndex;
@@ -1018,21 +1016,24 @@
     return engine.isMeasuredAt(index);
   }
 
-  // Keyed reads of the rows the engine holds. They never reconcile, so code
-  // that computes `data` can call them without reading its own result.
-  export function measuredSizes(range: 'mounted' | 'held'): Map<unknown, number> {
+  // These reads describe the rows the engine holds. They never reconcile,
+  // so code that computes the next data can call them during planning.
+  export function heldHeight(): number {
+    return engine.getTotalSize();
+  }
+  export function heldPosition(key: unknown): number | undefined {
+    return keyIndex.positions.get(key);
+  }
+  export function measuredSize(key: unknown): number | undefined {
+    const index = heldPosition(key);
+    return index === undefined ? undefined : engine.measuredSizeAt(index);
+  }
+  export function mountedSizes(): Map<unknown, number> {
     const measured = new Map<unknown, number>();
-    if (range === 'mounted') {
-      for (const { row } of mounted) {
-        const element = rowElementByIndex.get(row.index);
-        const height = element && mountedHeights.get(element);
-        if (height !== undefined) measured.set(row.key, height);
-      }
-      return measured;
-    }
-    const sizes = engine.takeSnapshot();
-    for (let index = 0; index < sizes.length; index++) {
-      if (sizes[index] !== UNMEASURED) measured.set(keyIndex.keys[index], sizes[index]);
+    for (const { row } of mounted) {
+      const element = rowElementByIndex.get(row.index);
+      const height = element && mountedHeights.get(element);
+      if (height !== undefined) measured.set(row.key, height);
     }
     return measured;
   }

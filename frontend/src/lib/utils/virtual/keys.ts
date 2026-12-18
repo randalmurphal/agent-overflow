@@ -11,25 +11,6 @@
 // arrangement — rows below the move point rendered at wrong offsets
 // (overlapping) until an unrelated remeasure.
 
-/**
- * Builds `prevIndexByNewIndex` for engine.applyKeyedReorder:
- * `result[i]` = the index `next[i]`'s key had in `prev`, or -1 for a key
- * not present before (its row starts unmeasured). The adapter rejects
- * duplicate keys before this function, so every match is unambiguous.
- */
-export function keyedReorderPermutation(
-  prev: readonly unknown[],
-  next: readonly unknown[],
-): number[] {
-  const prevIndexByKey = new Map<unknown, number>();
-  for (let i = 0; i < prev.length; i++) prevIndexByKey.set(prev[i], i);
-  const permutation = Array<number>(next.length);
-  for (let i = 0; i < next.length; i++) {
-    permutation[i] = prevIndexByKey.get(next[i]) ?? -1;
-  }
-  return permutation;
-}
-
 export interface KeyedSequenceMutation {
   kind: 'unchanged' | 'tail' | 'head' | 'keyed';
   /** Positive for a prepend, negative for a head removal. */

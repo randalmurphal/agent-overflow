@@ -29,7 +29,10 @@ function setup() {
   const maxTop = () => Math.max(0, engine.getTotalSize() - VIEWPORT_PX);
   const convergence = createIndexScrollConvergence({
     engine,
-    keys: () => state.keys,
+    heldPosition(key) {
+      const index = state.keys.indexOf(key);
+      return index < 0 ? undefined : index;
+    },
     headerSize: () => 0,
     scroller: () => ({ scrollHeight: engine.getTotalSize(), clientHeight: VIEWPORT_PX }),
     viewportTop: () => state.top,
@@ -63,7 +66,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('writes the destination once when the readback reaches it', () => {
     const { state, convergence } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     expect(state.writes).toEqual([30 * ROW_PX]);
     expect(state.top).toBe(30 * ROW_PX);
     expect(convergence.isActive()).toBe(true);
@@ -76,7 +79,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('re-converges when a compensated row above the destination remeasures', () => {
     const { state, convergence, resizeAbove } = setup();
-    convergence.start('row-30', 30, { align: 'start' });
+    convergence.start('row-30', { align: 'start' });
     resizeAbove(10, ROW_PX + 50);
     convergence.converge();
     expect(state.writes).toEqual([30 * ROW_PX, 30 * ROW_PX + 50]);
@@ -86,7 +89,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('dies on motion it did not cause instead of fighting it', () => {
     const { engine, state, convergence } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     engine.applyMeasurements([[10, ROW_PX + 50]]);
     state.top += 200; // a reader gesture or follow write
     convergence.converge();
@@ -96,7 +99,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('cancels mid-convergence when the reader-input revision changes', () => {
     const { state, convergence, resizeAbove } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     state.revision = 1;
     resizeAbove(10, ROW_PX + 50);
     convergence.converge();
@@ -106,7 +109,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('follows its destination row by key across a head splice and dies when it is removed', () => {
     const { engine, state, convergence } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     state.keys = ['new-0', 'new-1', ...state.keys];
     engine.applyLength(ROWS + 2, 2);
     engine.applyMeasurements([[0, ROW_PX], [1, ROW_PX]]);
@@ -122,7 +125,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('waits out the settle floor and then rendered frames before ending', () => {
     const { convergence } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     vi.advanceTimersByTime(INDEX_SCROLL_SETTLE_MS - 1);
     expect(convergence.isActive()).toBe(true);
     vi.advanceTimersByTime(1);
@@ -137,7 +140,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('renews the settle window on each writing pass', () => {
     const { convergence, resizeAbove } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     vi.advanceTimersByTime(INDEX_SCROLL_SETTLE_MS - 1);
     resizeAbove(10, ROW_PX + 50);
     convergence.converge();
@@ -149,7 +152,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('stops after the pass budget', () => {
     const { state, convergence, resizeAbove } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     for (let pass = 1; pass < INDEX_SCROLL_MAX_PASSES; pass++) {
       resizeAbove(10, ROW_PX + pass * 10);
       convergence.converge();
@@ -164,7 +167,7 @@ describe('createIndexScrollConvergence', () => {
 
   it('clear drops the navigation and its settle timers', () => {
     const { state, convergence, resizeAbove } = setup();
-    convergence.start('row-30', 30);
+    convergence.start('row-30');
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     convergence.clear();
     expect(convergence.isActive()).toBe(false);

@@ -90,11 +90,7 @@
     if (shown && scrollRef && scrollHost.kind === 'standalone' && list) untrack(() => list?.revalidate());
   });
 
-  // The range of the last plan. The virtualizer's engine can still hold
-  // the previous range until it reads `held`, so a plan reads the
-  // virtualizer's rows by key, never by these indices.
-  let heldStart = 0;
-  let heldKeys: readonly unknown[] = [];
+  let range: HeldRange = { start: 0, end: 0 };
   let heldCount = 0;
 
   // A request to hold the rows around a key: a scroll near an end, rows
@@ -111,27 +107,23 @@
   // Stable identities for the virtualizer's constructor, reading the
   // range its engine holds.
   const localEstimate: RowEstimate = {
-    at: (index) => estimate.at(index + heldStart),
-    isExact: (index) => estimate.isExact?.(index + heldStart) ?? false,
+    at: (index) => estimate.at(index + range.start),
+    isExact: (index) => estimate.isExact?.(index + range.start) ?? false,
   };
-  const localKey = (item: T, index: number) => getKey(item, index + heldStart);
+  const localKey = (item: T, index: number) => getKey(item, index + range.start);
 
   const held = $derived.by(() => {
     const items = data;
     const move = request;
     return untrack(() => {
-      const keys = items.map((item, index) => getKey(item, index));
-      const range = plan(keys, move);
-      const whole = range.start === 0 && range.end === items.length;
-      heldStart = range.start;
-      heldKeys = whole ? keys : keys.slice(range.start, range.end);
+      range = plan(items, move);
       heldCount = items.length;
-      return whole ? items : items.slice(range.start, range.end);
+      return range.start === 0 && range.end === items.length ? items : items.slice(range.start, range.end);
     });
   });
 
   function plan(
-    keys: readonly unknown[],
+    items: readonly T[],
     move: { key: unknown; jumpInputRevision?: number } | null,
   ): HeldRange {
     const cancelledJump =
@@ -140,64 +132,53 @@
       && scrollHost.readerInputRevision() !== move.jumpInputRevision;
     const fresh = move !== null && move !== planned && !cancelledJump;
     planned = move;
-    const count = keys.length;
-    const sizeAt = sizesFor(keys);
-    if (fitsWhole(count, sizeAt, limits.limit)) return { start: 0, end: count };
+    const count = items.length;
+    // The inner list applies each plan as it reads its data. Its held
+    // positions still describe the previous range throughout this call.
+    const inner = list;
+    const measured = inner?.measuredSize;
+    const sizeAt = (i: number) => measured?.(getKey(items[i], i)) ?? estimate.at(i);
+    // The new range uses a subset of the previous heights and the new
+    // estimates. Far below the limit this bound needs no key lookups.
+    if (fitsWhole(count, i => estimate.at(i), limits.limit - (inner?.heldHeight() ?? 0))
+      || (inner && fitsWhole(count, sizeAt, limits.limit))) return { start: 0, end: count };
     if (fresh) {
-      const focus = keys.indexOf(move.key);
+      const focus = items.findIndex((item, i) => getKey(item, i) === move.key);
       if (focus >= 0) return rangeAround(count, sizeAt, focus, limits.span);
     }
-    // Keep the held rows; an end shared with the list follows the list.
-    const indexOf = new Map<unknown, number>();
-    for (let index = 0; index < count; index += 1) indexOf.set(keys[index], index);
+    if (!inner || range.start === range.end) return rangeAround(count, sizeAt, 0, limits.span);
+
+    // Locate the first and last surviving keys in their old order, and
+    // the first survivor at or below the old viewport top.
+    const previousCount = range.end - range.start;
+    const oldTop = inner.heldPosition(inner.keyAt(inner.getScrollOffset()));
     let first = -1;
     let last = -1;
-    for (const key of heldKeys) {
-      const index = indexOf.get(key);
-      if (index === undefined) continue;
-      if (first < 0) first = index;
-      last = index;
+    let top = -1;
+    let min = previousCount;
+    let max = -1;
+    let nearest = previousCount;
+    for (let i = 0; i < count; i += 1) {
+      const old = inner.heldPosition(getKey(items[i], i));
+      if (old === undefined) continue;
+      if (old < min) { min = old; first = i; }
+      if (old > max) { max = old; last = i; }
+      if (oldTop !== undefined && old >= oldTop && old < nearest) { nearest = old; top = i; }
+      if (min === 0 && max === previousCount - 1 && nearest === oldTop) break;
     }
-    const top = topRow(indexOf);
     if (first >= 0) {
-      const start = heldStart === 0 ? 0 : first;
-      const end = heldStart + heldKeys.length === heldCount ? count : last + 1;
+      const start = range.start === 0 ? 0 : first;
+      const end = range.end === heldCount ? count : last + 1;
       const holdsTop = top < 0 || (top >= start && top < end);
       if (start < end && holdsTop && heldHeight(sizeAt, start, end) <= limits.limit) return { start, end };
     }
     return rangeAround(count, sizeAt, Math.max(0, top >= 0 ? top : first), limits.span);
   }
 
-  // A plan runs while the virtualizer reads `held`, so it uses only the
-  // virtualizer's keyed reads: its index reads would read `held` again.
-
-  /** Row heights for a plan: what the virtualizer measured for the rows
-   * it holds, by key, else the estimate. */
-  function sizesFor(keys: readonly unknown[]): (index: number) => number {
-    const measured = list?.measuredSizes('held');
-    if (!measured?.size) return (index) => estimate.at(index);
-    return (index) => measured.get(keys[index]) ?? estimate.at(index);
-  }
-
-  /** The new index of the row under the viewport top, else of the first
-   * held row below it that survived, else -1. */
-  function topRow(indexOf: ReadonlyMap<unknown, number>): number {
-    const inner = list;
-    if (!inner) return -1;
-    const top = inner.keyAt(inner.getScrollOffset());
-    const index = indexOf.get(top);
-    if (index !== undefined) return index;
-    for (let local = heldKeys.indexOf(top) + 1; local > 0 && local < heldKeys.length; local += 1) {
-      const below = indexOf.get(heldKeys[local]);
-      if (below !== undefined) return below;
-    }
-    return -1;
-  }
-
   /** The virtualizer, after it and `held` have taken the current data. */
   function current(): TimelineVirtualizerHandle | undefined {
     // Reading the inner data also runs the range plan. Translate an
-    // index only after the engine and heldStart refer to the same rows.
+    // index only after the engine and range.start refer to the same rows.
     list?.reconcile();
     return list;
   }
@@ -205,11 +186,10 @@
   function handleScroll(offset: number): void {
     onscroll?.(offset);
     const inner = current();
-    if (!inner || heldKeys.length === 0) return;
-    const range = { start: heldStart, end: heldStart + heldKeys.length };
+    if (!inner || range.start === range.end) return;
     const view = { offset, viewport: inner.getViewportSize(), total: inner.getTotalSize() };
     if (!shouldMoveHeld(range, heldCount, view, limits)) return;
-    const key = heldKeys[inner.findItemIndex(offset + view.viewport / 2)];
+    const key = inner.keyAt(offset + view.viewport / 2);
     if (lastAsked && key === lastAsked.key && view.total === lastAsked.total) return;
     lastAsked = { key, total: view.total };
     request = { key };
@@ -224,7 +204,7 @@
     const target = Math.max(0, Math.min(data.length - 1, index));
     // A move still pending could leave the target behind.
     if (inRange(target) && request === planned) {
-      inner.scrollToIndex(target - heldStart, opts);
+      inner.scrollToIndex(target - range.start, opts);
       return;
     }
     const key = getKey(data[target], target);
@@ -233,8 +213,8 @@
     void tick().then(() => {
       if (seq !== jumpSeq) return;
       if (scrollHost.readerInputRevision() !== startInputRevision) return;
-      const local = heldKeys.indexOf(key);
-      if (local >= 0) list?.scrollToIndex(local, opts);
+      const local = list?.heldPosition(key);
+      if (local !== undefined) list?.scrollToIndex(local, opts);
     });
   }
 
@@ -252,32 +232,32 @@
 
   export function findItemIndex(offset: number): number {
     const local = current()?.findItemIndex(offset) ?? 0;
-    return local + heldStart;
+    return local + range.start;
   }
 
   function inRange(index: number): boolean {
-    return index >= heldStart && index < heldStart + heldKeys.length;
+    return index >= range.start && index < range.end;
   }
 
   export function rowTop(index: number): number | undefined {
     const inner = current();
-    return inner && inRange(index) ? inner.getItemOffset(index - heldStart) : undefined;
+    return inner && inRange(index) ? inner.getItemOffset(index - range.start) : undefined;
   }
 
   export function rowEnd(index: number): number | undefined {
     const inner = current();
     // The size store includes the edge after its final row.
-    return inner && inRange(index) ? inner.getItemOffset(index - heldStart + 1) : undefined;
+    return inner && inRange(index) ? inner.getItemOffset(index - range.start + 1) : undefined;
   }
 
   export function hitTest(viewportY: number): { index: number; below: boolean } | undefined {
     const inner = current();
-    if (!inner || !scrollRef || !heldKeys.length) return;
+    if (!inner || !scrollRef || range.start === range.end) return;
     // Drag scrolling can precede its scroll event by a frame.
     const y = scrollRef.scrollTop + viewportY;
     const local = inner.findItemIndex(y);
     const middle = inner.getItemOffset(local) + inner.sizeAt(local) / 2;
-    return { index: heldStart + local, below: y > middle };
+    return { index: range.start + local, below: y > middle };
   }
 </script>
 
