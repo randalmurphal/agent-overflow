@@ -353,7 +353,7 @@ describe('pinned retention per owner pane', () => {
 
     // Stepping to #6 again creates a fresh state.
     const sixAgain = pinned(6);
-    expect(sixAgain).not.toBe(six);
+    expect(sixAgain === six).toBe(false);
     await waitLoaded(sixAgain);
     expect(subscribe).toHaveBeenCalledTimes(4);
   });
@@ -705,7 +705,7 @@ describe('pinned comments and actions', () => {
     await commentOn(five, anchor, 'keep me');
     await waitLoaded(pinned(6));
     await waitLoaded(pinned(7));
-    expect(__pinnedReviewStatesForTest(OWNER)).not.toContain(five);
+    expect(__pinnedReviewStatesForTest(OWNER).includes(five)).toBe(false);
     const back = pinned(5);
     await waitLoaded(back);
     expect(back.drafts.map((comment) => comment.body)).toEqual(['keep me']);

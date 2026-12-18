@@ -994,6 +994,22 @@ export function createReviewPaneState(
   // Whether a person opened the pane, which the first load carries.
   initialUserInitiated = false,
 ): ReviewPaneState {
+  // A registry can keep this review across multiple component mounts.
+  // Its derived values and watchers must live until the registry releases it.
+  let state!: ReviewPaneState;
+  const stop = $effect.root(() => {
+    state = initializeReview(sourcePaneId, subject, deferInitialLoad, initialUserInitiated, () => stop());
+  });
+  return state;
+}
+
+function initializeReview(
+  sourcePaneId: string,
+  subject: ReviewSubject,
+  deferInitialLoad: boolean,
+  initialUserInitiated: boolean,
+  stopEffects: () => void,
+): ReviewPaneState {
   installHeldPRObservers();
   const { identity, threadId, rowId, workspace } = subject;
   // A pinned review's PR and computer are the ones it was opened on; it
@@ -1055,7 +1071,7 @@ export function createReviewPaneState(
   const surfacePanes = new SvelteMap<string, number>();
   let conflictCollapsedPaths: SvelteSet<string> = $state.raw(new SvelteSet<string>());
   // Expanded fold ids per path. Entries are replaced wholesale on expand
-  // so the SvelteMap write re-derives conflictFiles.
+  // so the SvelteMap write rebuilds the conflict files and folds.
   const conflictExpandedFolds = new SvelteMap<string, ReadonlySet<number>>();
   // The CI of the PR on screen, and the job log this pane opened on it
   // (ciSubject.svelte.ts). The log is the PR's, shared by every pane
@@ -1295,7 +1311,7 @@ export function createReviewPaneState(
     }
     return out;
   });
-  const conflictsState = $derived(peekPRConflicts(prEntityKey, workspace));
+  let conflictsState = $derived(peekPRConflicts(prEntityKey, workspace));
   // The loaded head, but only while it still describes the PR on screen.
   // Everything anchored to the diff — the stale banner, span context,
   // draft commitSha, sent-marks — reads this rather than the raw stamp, so
@@ -1371,7 +1387,7 @@ export function createReviewPaneState(
     pr: scope === 'pr' && prRef ? computerPRKey(prRef) : '',
   }));
   // The open editors of the diff on screen, as the rows place them.
-  const shownEditors: readonly ReviewEditor[] = $derived(shown === null ? [] : openEditors
+  let shownEditors: readonly ReviewEditor[] = $derived(shown === null ? [] : openEditors
     .filter((editor) => editor.subject === shown?.subject)
     .map(({ id, filePath, side, state, anchor, suggested, occurrence, repeated, range, rangeRefusal }) => ({
       id, filePath, side, state, anchor, suggested, occurrence, repeated, armed: id === armedEditorId, generation: shown?.generation ?? 0,
@@ -1392,7 +1408,7 @@ export function createReviewPaneState(
   // gating re-run only this overlay, so every unexpanded file keeps its
   // identity and the per-file memos downstream (display rows, span keys)
   // stay warm.
-  const files = $derived.by(() => {
+  let files = $derived.by(() => {
     let parsed = loadedFiles;
     if (scope === 'edits') {
       // Gap arrows are verification-gated (merged files included): a
@@ -1416,7 +1432,7 @@ export function createReviewPaneState(
   });
   // The conflict view's files and, per file with content, the hidden lines
   // of each fold it renders: find reads the folds this one build made.
-  const conflictProjection = $derived.by(() => {
+  let conflictProjection = $derived.by(() => {
     const folds = new Map<string, Map<number, readonly string[]>>();
     const conflicts = conflictsState.state;
     if (!conflicts) return { files: [] as ReviewFile[], folds };
@@ -1441,7 +1457,6 @@ export function createReviewPaneState(
     });
     return { files, folds };
   });
-  const conflictFiles = $derived(conflictProjection.files);
   function conflictFoldLines(path: string): ReadonlyMap<number, readonly string[]> | null {
     return conflictProjection.folds.get(path) ?? null;
   }
@@ -1451,26 +1466,24 @@ export function createReviewPaneState(
   // or a recompute.
   const paintedSpans = new PaintedSpans();
   const conflictPaintedSpans = new PaintedSpans();
-  const disposePaintedRetention = $effect.root(() => {
-    $effect(() => {
-      paintedSpans.retain(files.map((file) => file.path));
-    });
-    $effect(() => {
-      const live = workspacePRRef();
-      if (live) {
-        heldPRRef = live;
-        heldPRByRow.set(rowId, live);
-      } else if (scope !== 'pr') {
-        heldPRRef = null;
-        heldPRByRow.delete(rowId);
-      }
-    });
-    $effect(() => {
-      // A recompute after a push empties the tree until the new one
-      // lands; the painted colors carry across that gap.
-      if (!conflictView) conflictPaintedSpans.clear();
-      else if (conflictsState.state) conflictPaintedSpans.retain(conflictsState.state.paths);
-    });
+  $effect(() => {
+    paintedSpans.retain(files.map((file) => file.path));
+  });
+  $effect(() => {
+    const live = workspacePRRef();
+    if (live) {
+      heldPRRef = live;
+      heldPRByRow.set(rowId, live);
+    } else if (scope !== 'pr') {
+      heldPRRef = null;
+      heldPRByRow.delete(rowId);
+    }
+  });
+  $effect(() => {
+    // A recompute after a push empties the tree until the new one
+    // lands; the painted colors carry across that gap.
+    if (!conflictView) conflictPaintedSpans.clear();
+    else if (conflictsState.state) conflictPaintedSpans.retain(conflictsState.state.paths);
   });
   // Whether every file on the ACTIVE surface (conflict view or diff) is
   // collapsed — drives the toolbar's expand-all/collapse-all toggle.
@@ -1659,58 +1672,56 @@ export function createReviewPaneState(
     if (status !== null) return !status.openPrLookupPending;
     return peekGitStatusError(key) !== null;
   }
-  const disposePRRefWatch = $effect.root(() => {
-    // The screen moving (compact navigation) takes or releases the permit.
-    $effect(() => syncConflictPermit());
-    $effect(() => {
-      // The drafts cache never evicts the comment source the pane shows.
-      const source = sourceKey;
-      if (!source) return;
-      if (pinnedDraftKey !== null) return holdPRDiffReviewComments(pinnedDraftKey, scope, source);
-      if (threadId !== null) return holdDiffReviewComments(threadId, scope, source);
+  // The screen moving (compact navigation) takes or releases the permit.
+  $effect(() => syncConflictPermit());
+  $effect(() => {
+    // The drafts cache never evicts the comment source the pane shows.
+    const source = sourceKey;
+    if (!source) return;
+    if (pinnedDraftKey !== null) return holdPRDiffReviewComments(pinnedDraftKey, scope, source);
+    if (threadId !== null) return holdDiffReviewComments(threadId, scope, source);
+  });
+  $effect(() => {
+    const key = shownHeadRangeKey;
+    untrack(() => {
+      const ref = prRef;
+      const revision = loadedPRRevision;
+      if (key === null || ref === null || revision === null) prLineIndex.close();
+      else prLineIndex.open(key, readWholePRDiff(ref, revision, shown?.ignoreWhitespace ?? false));
     });
-    $effect(() => {
-      const key = shownHeadRangeKey;
-      untrack(() => {
-        const ref = prRef;
-        const revision = loadedPRRevision;
-        if (key === null || ref === null || revision === null) prLineIndex.close();
-        else prLineIndex.open(key, readWholePRDiff(ref, revision, shown?.ignoreWhitespace ?? false));
-      });
-    });
-    $effect(() => {
-      if (!awaitingPRRef || prRef === null) return;
-      awaitingPRRef = false;
-      void reload({ userInitiated: awaitedUserInitiated });
-    });
-    $effect(() => {
-      // Status landed, with or without a PR: the load runs now, so a
-      // workspace with no PR answers "no PR" instead of waiting forever.
-      // A status that names a PR resolves the ref too, and the watcher
-      // above, which runs first, carries the waiting load's intent.
-      if (!awaitingPRStatus || !workspacePRLookupSettled()) return;
-      awaitingPRStatus = false;
-      void reload();
-    });
-    $effect(() => {
-      if (!awaitingPRDetail || !prRevision(prSnapshot?.detail, prSnapshot?.headSHA)) return;
-      awaitingPRDetail = false;
-      void reload({ userInitiated: awaitedUserInitiated });
-    });
-    $effect(() => {
-      // A failed pr-scope load retries on the next frame the pump delivers:
-      // the backend has the pump emit its next successful poll after a
-      // failed read, so this is "once the forge answers again", not a
-      // timer. The retry reads unattended, so its failure arms no further
-      // emit. A diff still on screen of a PR whose head has since moved is
-      // the stale banner's to reload (it measures the head alone).
-      const failed = failedPRLoad;
-      const live = prSnapshot;
-      if (failed === null || live === null || live === failed.snapshot) return;
-      if (live.headSHA !== failed.headSHA && untrack(() => loadedFiles.length > 0)) return;
-      failedPRLoad = null;
-      void reload();
-    });
+  });
+  $effect(() => {
+    if (!awaitingPRRef || prRef === null) return;
+    awaitingPRRef = false;
+    void reload({ userInitiated: awaitedUserInitiated });
+  });
+  $effect(() => {
+    // Status landed, with or without a PR: the load runs now, so a
+    // workspace with no PR answers "no PR" instead of waiting forever.
+    // A status that names a PR resolves the ref too, and the watcher
+    // above, which runs first, carries the waiting load's intent.
+    if (!awaitingPRStatus || !workspacePRLookupSettled()) return;
+    awaitingPRStatus = false;
+    void reload();
+  });
+  $effect(() => {
+    if (!awaitingPRDetail || !prRevision(prSnapshot?.detail, prSnapshot?.headSHA)) return;
+    awaitingPRDetail = false;
+    void reload({ userInitiated: awaitedUserInitiated });
+  });
+  $effect(() => {
+    // A failed pr-scope load retries on the next frame the pump delivers:
+    // the backend has the pump emit its next successful poll after a
+    // failed read, so this is "once the forge answers again", not a
+    // timer. The retry reads unattended, so its failure arms no further
+    // emit. A diff still on screen of a PR whose head has since moved is
+    // the stale banner's to reload (it measures the head alone).
+    const failed = failedPRLoad;
+    const live = prSnapshot;
+    if (failed === null || live === null || live === failed.snapshot) return;
+    if (live.headSHA !== failed.headSHA && untrack(() => loadedFiles.length > 0)) return;
+    failedPRLoad = null;
+    void reload();
   });
 
   /**
@@ -1758,8 +1769,6 @@ export function createReviewPaneState(
     commentActions.dispose();
     extras.dispose();
     showRead(null);
-    disposePRRefWatch();
-    disposePaintedRetention();
     conversation.dispose();
     paintedSpans.clear();
     conflictPaintedSpans.clear();
@@ -1801,6 +1810,13 @@ export function createReviewPaneState(
     resolveErrors.clear();
     resolvingThreadIds.clear();
     surfacePanes.clear();
+    // A stopped derived keeps its last value. Release the shared conflict
+    // view and the projections that own diff rows and editors.
+    files = loadedFiles;
+    conflictsState = peekPRConflicts(null, workspace);
+    conflictProjection = { files: [], folds: new Map() };
+    shownEditors = [];
+    stopEffects();
     // Release review-only primed diff spans unless another open review pane
     // shares this rowId. Pinned PR review states manage their own shared-owner
     // eviction in `disposePinnedState` (`reviewPanePinned.svelte.ts`).
@@ -3814,7 +3830,7 @@ export function createReviewPaneState(
     get conflictsError() { return conflictsState.error; },
     get conflictContentByPath() { return conflictsState.contentByPath; },
     get conflictCollapsedPaths() { return conflictCollapsedPaths; },
-    get conflictFiles() { return conflictFiles; },
+    get conflictFiles() { return conflictProjection.files; },
     conflictFoldLines,
     paintedSpans,
     conflictPaintedSpans,

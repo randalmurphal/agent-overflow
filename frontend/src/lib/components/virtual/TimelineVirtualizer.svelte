@@ -192,6 +192,7 @@
     reconcile,
     invalidate() { geometryVersion++; },
     onPlacement: () => reading.clear(),
+    onScroll: (offset) => onscroll?.(offset),
   });
 
   let deliveredGeometryVersion = -1;
@@ -855,7 +856,7 @@
     if (!scroller || event.target !== scroller) return;
     const offset = position.eventTop(event, scroller);
     refreshReadingAnchor(offset, false);
-    position.observe(offset, onscroll);
+    position.observe(offset);
   }
 
   $effect(() => {

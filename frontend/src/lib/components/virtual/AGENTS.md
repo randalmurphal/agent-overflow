@@ -33,9 +33,8 @@ whole list. Only held rows have scroll offsets.
   the actual scroller offset on their first sized box. Pass `shown` to
   `LongListVirtualizer` for compact screens that cover a mounted list.
   Controller-backed lists seed the tail until placement.
-  `getScrollOffset()` answers from
-  `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
-  offset reads, while the internal mirror stays pre-clamp for shift accounting.
+  `getScrollOffset()` reports the newest list measurement or controller
+  observation. The list keeps its pre-clamp position for shift accounting.
   Follow steps (`kind === 'follow'`) preserve queued corrections. A placement
   clears them and the old reading point. For a relative destination use the
   callback form of `ScrollDestination` so the owner restores the range

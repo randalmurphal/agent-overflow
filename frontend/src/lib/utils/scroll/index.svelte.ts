@@ -763,6 +763,7 @@ export function createUseStickToBottomController(
     applyScrollTarget,
     onCompensation: applyEngineCompensation,
     knownScrollTop: ledger.knownTop,
+    positionRevision: ledger.positionRevision,
     liveScrollTopForMutation,
     captureShiftMark: ledger.captureShiftMark,
     readerInputRevision: () => scrollInputRevision,

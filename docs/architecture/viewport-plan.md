@@ -250,22 +250,8 @@ Subtract actual reader travel separately. At a clamp, use the portion
 that landed. Exclude the mounted plane's local origin from this equation.
 It is an internal rendering transform.
 
-The three existing owners should cease computing `noteTravel` increments
-themselves. Preserve their distinct attribution rules. Move ordering into
-the attachment before trying to retire `eventObservation.ts` or `staleTop`.
+Preserve the distinct attribution rules for lists and measured bodies.
 Remove the event bridge once all consumers use one captured observation.
-A stale read can still exist with only one writer.
-
-To decide whether the stale-value test can go, compare it to recorded
-observation order in a disposable build. Include a new observation equal
-in value to the old one, 20 px travel seen before the event, a shrink
-clamp before commit, a delayed event and an explicit reveal. The ledger's
-`knownTopSeq` tracks **non-clamp** commits. Account for clamp order
-separately. Check each divergence against visible travel, attributed input
-and the actual landing. An old and a new implementation agreeing only
-establishes equivalence for that trace. Remove the field when a single
-observation path makes the stale read unreachable, or keep the necessary
-ordering information locally.
 
 ## Rendering and completion
 

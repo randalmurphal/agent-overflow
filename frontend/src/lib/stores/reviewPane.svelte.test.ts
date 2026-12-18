@@ -581,9 +581,11 @@ describe('reviewPane store', () => {
     await waitLoaded(closed);
     const editorId = closed.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 1, selectedText: 'line 1' });
     expect(editorId).not.toBeNull();
+    expect(closed.openEditors).toHaveLength(1);
     const pendingSave = closed.createComment(editorId!, 'late note');
     await vi.waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
     disposeReviewStateForPane('pane-1', closed);
+    expect(closed.openEditors).toEqual([]);
 
     setReviewDiffMock('OpenWorkspaceDiff', async () => second);
     const replacement = reviewStateForPane('pane-1', subjectFor());
@@ -1140,7 +1142,7 @@ describe('reviewPane store — PR scope', () => {
     disposeReviewStateForPane('pane-1', state);
     expect(unsubscribe).toHaveBeenCalledWith('sub-1');
     // Reopening the same subject builds a fresh state.
-    expect(reviewStateForPane('pane-1', prSubject())).not.toBe(state);
+    expect(reviewStateForPane('pane-1', prSubject()) === state).toBe(false);
   });
 
   it("asks for the PR body's facts in the pane's workspace, and for its commits again at the loaded revision", async () => {
@@ -1575,6 +1577,12 @@ describe('reviewPane store — PR scope', () => {
     await state.toggleConflictCollapsed('main.go');
     expect(getFile).toHaveBeenCalledTimes(1);
     expect(state.conflictCollapsedPaths.has('main.go')).toBe(false);
+
+    disposeReviewStateForPane('pane-1', state);
+    expect(state.conflicts).toBeNull();
+    expect(state.conflictContentByPath.size).toBe(0);
+    expect(state.conflictFiles).toEqual([]);
+    expect(state.conflictFoldLines('main.go')).toBeNull();
   });
 
   it('toggleCollapseAll in conflict view reuses loaded content', async () => {
@@ -5287,9 +5295,10 @@ describe('reviewPane store — open new-comment editors', () => {
     for (let index = 0; index < 40; index += 1) await refreshDiffReviewComments('thread-2', 'workspace', `other-${index}`);
     expect(state.drafts.map((comment) => comment.body)).toEqual(['Kept.']);
     // Closed, the pane no longer holds its source.
+    const { sourceKey } = state;
     disposeReviewStateForPane('pane-1', state);
     for (let index = 0; index < 40; index += 1) await refreshDiffReviewComments('thread-2', 'workspace', `again-${index}`);
-    expect(getDiffReviewComments('thread-1', 'workspace', state.sourceKey)).toEqual([]);
+    expect(getDiffReviewComments('thread-1', 'workspace', sourceKey)).toEqual([]);
   });
 
   it('keeps a failed save\'s editor open with the error, and saves again', async () => {

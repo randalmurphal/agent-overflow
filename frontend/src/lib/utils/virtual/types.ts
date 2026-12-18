@@ -114,6 +114,8 @@ export interface ControlledVirtualizerScrollHost {
   /** Authoritative bounded scroll position from the position ledger, so a
    * pre-commit scroll event never recenters the window to a stale offset. */
   readonly knownScrollTop: () => number | null;
+  /** Changes when the controller accepts a sample, even at the same offset. */
+  readonly positionRevision: () => number;
   /** Live position resolved against any pending unacked `scrollBy` shift,
    * for pre-mutation anchoring and measurement classification. */
   readonly liveScrollTopForMutation: () => number | null;

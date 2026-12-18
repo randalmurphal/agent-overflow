@@ -1,10 +1,8 @@
+// The caller catches each failure. The worker must still fail the test
+// that made the call, the next test, and the file, respectively.
 import { afterAll, describe, it, onTestFinished } from 'vitest';
-import { GitCommit, GitPull, GitPush } from './mocks/bindings-app';
+import { GitCommit, GitPull, GitPush } from '../mocks/bindings-app';
 
-// The file resetRegistryEnforcement.test.ts runs in a child Vitest. Each
-// case makes a binding call with no mock that the code under test catches,
-// at one of the three points the registry checks; the child run fails at
-// each. Skipped in every other run.
 function swallow(call: () => unknown): void {
   try {
     void Promise.resolve(call()).catch(() => {});
@@ -13,7 +11,7 @@ function swallow(call: () => unknown): void {
   }
 }
 
-describe.runIf(process.env.AO_REGISTRY_ENFORCEMENT_FIXTURE === '1')('unanswered calls', () => {
+describe('unanswered calls', () => {
   it('calls GitCommit during the test', () => {
     swallow(() => GitCommit('/w', '', [], '', ''));
   });

@@ -15,8 +15,8 @@ scroll controller (`utils/scroll/`).
     measurements, estimates and offsets. `priors.ts` resolves row estimates
     and `priorsStorage.ts` persists them across app restarts.
   - `listPosition.ts` converts between engine offsets and scroller offsets,
-    tracks the latest observed or authored position and delivers layout
-    corrections. It delegates multi-pass navigation to
+    captures the pre-layout position and delivers corrections. It
+    delegates multi-pass navigation to
     `indexScrollConvergence.ts`. See the
     [virtualizer design](virtualizer-replacement-plan.md).
   - `TimelineVirtualizer.svelte` is the adapter binding the engine to the
@@ -729,8 +729,10 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
   recovery compares the entry sequence with the current one. A
   `ScrollShiftMark` captures the pre-layout top, known position and
   clamp history together. Only clamps since that mark can reduce a
-  negative shift. A displacement already measured after layout has
-  already absorbed any clamp.
+  negative shift. A displacement measured after layout has already
+  absorbed any clamp. For public offset reads, `positionRevision()`
+  counts both kinds of commit. A list measurement stays current until
+  the controller accepts a newer position, even at the same offset.
 - External targets round the content and viewport heights separately
   to match CSSOM integer geometry. The spring verifies against live
   geometry at sentinel entry and final arrival to avoid a fractional
@@ -798,10 +800,13 @@ navigation or detach. The range and scrollbar reflect that layout.
 Near the start, a prepend can put rows above physical zero and a shrink
 can leave space before the first row. Restore the range within one
 viewport once the requested upward pixel-wheel travel has landed. Each
-wheel adds to the distance still outstanding. Only native movement counts
-toward it. A correction can change every absolute offset before the browser
-reports the write. Line-mode wheels and relative
-keys such as Page Up restore at the edge or at native `scrollend`.
+wheel adds to the distance still outstanding. The layout owner compares
+each measurement and scroll event with its last observed position. A
+resize that reaches the new end by clamping contributes no travel.
+Placements update that position without paying down a wheel step. A clip
+also records movement before it arms paging, so an earlier scroll never
+counts toward the next wheel. Line-mode wheels and relative keys such as
+Page Up restore at the edge or at native `scrollend`.
 
 Explicit navigation restores the range before measuring a destination.
 Home targets the start of the loaded list. While that key animation is

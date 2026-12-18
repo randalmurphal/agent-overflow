@@ -126,6 +126,17 @@ it("keeps Svelte's delegated document listener live for the worker's later files
   expectPassed('afterLeavesSvelteRoot.fixture.ts');
 });
 
+it('fails unanswered binding calls during a test, between tests and after the last test', () => {
+  const name = 'unansweredCalls.fixture.ts';
+  const path = `src/test/sharedWorker/${name}`;
+  const { state, tests, errors } = ran(name);
+  expect(state).toBe('fail');
+  expect(tests.map((test) => test.state)).toEqual(['fail', 'pass', 'fail']);
+  expect(tests[0].errors.join('\n')).toContain(`GitCommit, in "unanswered calls > calls GitCommit during the test" (${path})`);
+  expect(tests[2].errors.join('\n')).toContain(`GitPush, after "unanswered calls > calls GitPush after the test ended" (${path}) ended`);
+  expect(errors.join('\n')).toContain(`GitPull, after "unanswered calls > runs after the test that called GitPush" (${path}) ended`);
+});
+
 it('refuses a file whose setup files never installed the between-test hooks', () => {
   expect(runs.noFileHooks.map(({ name, state, errors }) => ({ name, state, errors }))).toEqual([{
     name: 'noFileHooks.fixture.ts',
