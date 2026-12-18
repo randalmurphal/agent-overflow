@@ -2,6 +2,7 @@
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
 	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrimRegistry';
+	import { randomId } from '../../../utils/randomId';
 	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
@@ -49,6 +50,73 @@
 			throw error;
 		});
 		return mermaidLoad;
+	}
+
+	// Mermaid queues render() but initialize() changes settings globally.
+	// Keep them together. The queue holds only mounted targets. An in-flight
+	// request can finish caching its SVG without retaining a detached row.
+	type Mount = {
+		source: string;
+		cacheKey: string;
+		config?: MermaidConfig;
+		target: SVGElement;
+		complete: (result: 'drawn' | 'rejected') => void;
+		release: () => void;
+	};
+	const mounts = store.collection(new Map<string, Mount>());
+	const rendering = store.value(() => false);
+
+	function release(id: string) {
+		mounts.get(id)?.release();
+		mounts.delete(id);
+	}
+
+	function cachedSvg(key: string, id: string): string | undefined {
+		const entry = _mermaidSvgCache.get(key);
+		return entry?.svg.replaceAll(entry.baseId, id);
+	}
+
+	async function renderSvg(api: MermaidApi, id: string, source: string, cacheKey: string, config?: MermaidConfig) {
+		let kind = '';
+		try {
+			kind = api.detectType(source);
+		} catch {
+			// Let render report the invalid diagram.
+		}
+		api.initialize({ ...mermaidRenderConfig(kind), ...config });
+		const { svg } = await api.render(id, source);
+		_mermaidSvgCache.set(cacheKey, { svg, baseId: id });
+		return svg;
+	}
+
+	async function renderDiagrams() {
+		rendering.current = true;
+		try {
+			for (const id of mounts.keys()) {
+				try {
+					const api = await loadMermaid();
+					if (!mounts.has(id)) continue;
+					const { source, cacheKey, config } = mounts.get(id)!;
+					// An earlier request may have drawn this source while we waited.
+					const svg = cachedSvg(cacheKey, id) ?? await renderSvg(api, id, source, cacheKey, config);
+					const mount = mounts.get(id);
+					if (!mount) continue;
+					placeMermaidSvg(mount.target, svg, id);
+					mount.complete('drawn');
+				} catch (error) {
+					const mount = mounts.get(id);
+					if (!mount) continue;
+					console.warn('Mermaid rendering error:', error);
+					mount.complete('rejected');
+				} finally {
+					// A failed render can leave a temporary error diagram on the page.
+					document.getElementById(`d${id}`)?.remove();
+					release(id);
+				}
+			}
+		} finally {
+			rendering.current = false;
+		}
 	}
 
 	const MERMAID_HTML_ENTITIES: Record<string, string> = {
@@ -141,7 +209,8 @@
 </script>
 
 <script lang="ts">
-	import { getAbortSignal, untrack } from 'svelte';
+	import { untrack } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { useStreamdown } from '../context.svelte';
 	import type { Tokens } from '../../parser/engine';
 	import { fullscreenIcon } from './icons';
@@ -151,26 +220,22 @@
 
 	const {
 		token,
-		id
+		id,
+		rendered
 	}: {
 		token: Tokens.Code;
 		id: string;
+		rendered?: Attachment<HTMLDivElement>;
 	} = $props();
 
-	// The source Mermaid last rejected; that source shows as written.
-	let rejected = $state<string | null>(null);
-	const failed = $derived(rejected === token.text ? { [RENDER_FAILED_ATTR]: '' } : {});
+	// The previous SVG stays visible until its replacement arrives. Only the
+	// result of the current source can publish a measurement for that source.
+	let outcome = $derived.by(() => (void token.text, void streamdown.mermaidConfig, 'pending' as 'pending' | 'drawn' | 'rejected'));
+	const failed = $derived(outcome === 'rejected' ? { [RENDER_FAILED_ATTR]: '' } : {});
+
 	function draw(target: SVGElement) {
-		const code = token.text;
-		const sanitizedCode = sanitizeMermaidCode(code);
-
-		let chartHash = 0;
-		for (let i = 0; i < code.length; i++) {
-			chartHash = ((chartHash << 5) - chartHash + code.charCodeAt(i)) | 0;
-		}
-
-		const uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
+		const sanitizedCode = sanitizeMermaidCode(token.text);
+		const uniqueId = `mermaid-${randomId()}`;
 		const mermaidConfig = streamdown.mermaidConfig;
 		const themeKey = (mermaidConfig?.theme as string | undefined) || 'base';
 		const themeVariables = mermaidConfig?.themeVariables as
@@ -185,53 +250,28 @@
 			: '';
 		const cacheKey = `${themeKey}|${paletteKey}:${sanitizedCode}`;
 
-		const cached = _mermaidSvgCache.get(cacheKey);
+		const cached = cachedSvg(cacheKey, uniqueId);
 		if (cached) {
-			placeMermaidSvg(target, cached.svg.split(cached.baseId).join(uniqueId), uniqueId);
+			placeMermaidSvg(target, cached, uniqueId);
+			outcome = 'drawn';
 			return;
 		}
 
-		// The current drawing holds settlement through placement. Changing
-		// source or leaving the window releases it even if Mermaid is busy.
-		const signal = getAbortSignal();
-		const release = untrack(() => streamdown.registerAsyncResource());
-		async function render() {
-			try {
-				const api = await loadMermaid();
-				if (signal.aborted) return;
-				let diagramType = '';
-				try {
-					diagramType = api.detectType(sanitizedCode);
-				} catch {
-					diagramType = '';
-				}
-				const defaultConfig: MermaidConfig = {
-					...mermaidRenderConfig(diagramType),
-					...mermaidConfig
-				};
-
-				api.initialize(defaultConfig);
-
-				const { svg } = await api.render(uniqueId, sanitizedCode);
-				_mermaidSvgCache.set(cacheKey, { svg, baseId: uniqueId });
-				if (!signal.aborted) placeMermaidSvg(target, svg, uniqueId);
-			} catch (err) {
-				if (signal.aborted) return;
-				console.warn('Mermaid rendering error:', err);
-				rejected = code;
-			} finally {
-				// A failed render can leave its temporary error diagram on the page.
-				document.getElementById(`d${uniqueId}`)?.remove();
-				release();
-			}
-		}
-		void render();
-		return release;
+		mounts.set(uniqueId, {
+			source: sanitizedCode,
+			cacheKey,
+			config: mermaidConfig,
+			target,
+			complete: (result) => { outcome = result; },
+			release: untrack(() => streamdown.registerAsyncResource())
+		});
+		if (!rendering.current) void renderDiagrams();
+		return () => release(uniqueId);
 	}
 </script>
 
-<div data-streamdown-mermaid={id} {...failed}>
-	{#if rejected === token.text}
+<div data-streamdown-mermaid={id} {...failed} {@attach outcome !== 'pending' ? rendered : undefined}>
+	{#if outcome === 'rejected'}
 		<SourceText text={token.text} />
 	{:else}
 		<div class={streamdown.theme.mermaid.base}>

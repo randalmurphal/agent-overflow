@@ -169,9 +169,6 @@
   const markSettled = getContext<(() => void) | undefined>(
     CHAT_MARKDOWN_SETTLED_CONTEXT,
   );
-  const handleSettled = (): void => {
-    markSettled?.();
-  };
 
   // Live presence registration for the warm gate: while at least one
   // ChatMarkdown is mounted in the timeline, async typesetting may still
@@ -301,27 +298,8 @@
   const allowedLinkPrefixes = ALLOWED_LINK_PREFIXES;
   const allowedImagePrefixes = ALLOWED_IMAGE_PREFIXES;
 
-  // Diagram palette. Without a `mermaidConfig` the renderer falls back
-  // to mermaid's built-in `'dark'`/`'default'` themes, which
-  // are the only colors in the app that come from nowhere near the token
-  // layer. `markdown/mermaidTokens.ts` resolves our tokens to concrete
-  // sRGB and pins `theme: 'base'` so mermaid derives everything from
-  // them. Streamdown's context exposes this to `Mermaid.svelte`; ChatMarkdown owns it because the CONTEXT is
-  // created here — `StreamdownMermaidHost` is a child of it and has no
-  // door back up.
-  //
-  // Deliberately a `$derived`, not an `$effect`: evaluation is pulled by
-  // the first read, which is mermaid's own render (after its async
-  // `import('mermaid')` resolves). The document class it reads against is
-  // stamped by App.svelte's `$effect.pre`, a root render effect that runs
-  // ahead of every descendant user effect in the flush.
-  //
-  // This invalidates on EVERY settings write (`getResolvedTheme` and the
-  // font read inside the resolver both go through the wholesale-replaced
-  // settings object). That is fine and load-bearing: the resolver's memo
-  // returns the SAME object for an unchanged palette identity, which is
-  // what stops `Mermaid.svelte`'s `{@attach}` from
-  // re-rendering every visible diagram on an unrelated save.
+  // Mermaid's attachment reads the resolved palette. The memo keeps its
+  // identity across unrelated settings writes, so visible SVGs stay put.
   const mermaidConfig = $derived(resolveMermaidThemeConfig(getResolvedTheme()));
 
   const markdownFenceUnwrapper = new MarkdownFenceUnwrapper();
@@ -469,7 +447,7 @@
     {staticRenderers}
     staticWorkScheduler={STREAMDOWN_STATIC_WORK_SCHEDULER}
     {extensions}
-    onsettled={handleSettled}
+    onsettled={markSettled}
     components={streamdownComponents(parseIncompleteMarkdown)}
   >
     {#snippet image({ token, src })}

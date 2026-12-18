@@ -461,8 +461,6 @@ const INLINE_CUSTOM_PROPERTY_SITES: Record<string, { count: number; reason: stri
   'lib/components/chat/DiffFileBlock.svelte': { count: 1, reason: 'diff hunk line-number gutter width' },
   'lib/components/chat/MessageTimeline.svelte': { count: 1, reason: 'empty leaf .scroll-top-fade overlay depth' },
   'lib/components/chat/SubagentBodyClip.svelte': { count: 1, reason: 'empty leaf .scroll-top-fade overlay depth' },
-  'lib/components/chat/markdown/StreamdownMathHost.svelte': { count: 1, reason: 'leaf math placeholder cached min-height' },
-  'lib/components/chat/markdown/StreamdownMermaidHost.svelte': { count: 1, reason: 'leaf mermaid placeholder cached min-height' },
   'lib/components/composer/WorkingSprite.svelte': { count: 2, reason: 'leaf working-sprite aspect ratio and frame count' },
   'lib/components/panes/PaneHeaderLine.svelte': { count: 1, reason: 'empty leaf pane-header status hairline color' },
   'lib/components/panes/PaneTitleHandle.svelte': { count: 2, reason: 'pane-title horizontal overflow left/right fade masks' },

@@ -61,6 +61,29 @@ const DOC_CHUNKS = [
   '[^n2] for the chained hop.\n[^n2]: The chained body text.\n',
 ];
 
+test('a missing diagram chunk shows the source once and releases the loading fallback', async ({ harness, page }) => {
+  const diagram = 'graph TD\n  A[Left] --> B[Right]';
+  await harness.rpc('HarnessSeed', {
+    projects: [{
+      name: 'Diagram', repo: {},
+      threads: [{
+        title: 'Missing diagram', provider: 'claude',
+        turns: [{ userText: 'Show the graph.', items: [{
+          kind: 'assistant_text', summary: ['```mermaid', diagram, '```'].join('\n'),
+        }] }],
+      }],
+    }],
+  });
+  await page.route(/\/mermaid\.core-[\w-]+\.js(?:\?|$)/, (route) => route.abort());
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const chart = page.getByTestId('message-timeline-scroll').locator('.streamdown-mermaid-host');
+  await expect(chart.locator('[data-render-failed]')).toBeVisible();
+  await expect(chart.locator('pre')).toHaveCount(1);
+  await expect(chart.locator('pre')).toHaveText(diagram);
+  await expect(chart.locator('.mermaid-source-fallback')).toHaveCount(0);
+});
+
 test('a multi-delta stream renders math, mermaid, tables, link policy, and footnote chips without a page error', async ({ harness, page }) => {
   await harness.rpc('HarnessSetScenario', {
     scenario: claudeScenario('markdown-rich-doc', [

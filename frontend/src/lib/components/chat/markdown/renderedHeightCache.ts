@@ -1,23 +1,5 @@
-// Module-level rendered-height caches used by `StreamdownMathHost` and
-// `StreamdownMermaidHost` to pin the wrapper at its last observed
-// rendered height during a remount transient (see those hosts'
-// long-form comments for why).
-//
-// Lives in a plain .ts module (not a `.svelte` component file)
-// because vitest's Svelte test transform re-evaluates `.svelte`
-// modules on every fresh mount, which would clear a cache declared
-// inside the component script — defeating both the cache's runtime
-// purpose (survive remount) and any regression test we might write
-// against it. Plain `.ts` modules are imported once per test render
-// root, so the cache survives mount → unmount → remount across
-// `{#if}` toggles inside a single `render()`.
-//
-// Encapsulation mirrors `src/lib/utils/payloadDataCache.ts`: caches and
-// caps stay file-private, and consumers read/write through narrow
-// `read*` / `write*` functions. Tests reset via
-// `__resetRenderedHeightCachesForTest()` so the module-level state
-// can't leak across cases.
-//
+// Reserve the last rendered height during a cold remount. As soon as the
+// block draws or shows its rejected source, its own box takes over.
 // Memory bound. Both caches are capped by entry count (math: 200, mermaid:
 // 100) and keyed by the source's length and 64-bit FNV-1a hash, never the
 // source itself: a key string would keep a diagram's whole source alive

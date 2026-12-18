@@ -1,8 +1,9 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import ChatMarkdown from './ChatMarkdown.svelte';
+import { CHAT_MARKDOWN_SETTLED_CONTEXT } from './markdownSettledContext';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
 import { FORGE_ATTACHMENT_SOURCE_CONTEXT } from './markdown/forgeAttachmentContext';
 import { markdownFindText } from './markdown/markdownFindText';
@@ -36,14 +37,26 @@ async function mounted(source: string, forge: ForgeAttachmentSource | null): Pro
   const host = document.createElement('div');
   host.style.width = '600px';
   document.body.appendChild(host);
+  let drawnAtSettlement: boolean | undefined;
+  function settled() {
+    drawnAtSettlement ??= Boolean(
+      host.querySelector('.mermaid-rendered') &&
+      !host.querySelector('.math-source-fallback, .mermaid-source-fallback'),
+    );
+  }
   const { container } = render(ChatMarkdown, {
     target: host,
     props: forge
       ? { source, pathRefs: EMPTY_PATH_REFS, embeddedHtml: true, class: 'review-prose' }
       : { source, pathRefs: EMPTY_PATH_REFS },
-    context: new Map([[FORGE_ATTACHMENT_SOURCE_CONTEXT, () => forge]]),
+    context: new Map<string, unknown>([
+      [FORGE_ATTACHMENT_SOURCE_CONTEXT, () => forge],
+      [CHAT_MARKDOWN_SETTLED_CONTEXT, settled],
+    ]),
   });
-  await waitFor(() => expect(container.querySelector('.markdown-body')?.textContent).toContain('last line'));
+  await waitFor(() => expect(drawnAtSettlement).toBeDefined(), { timeout: 10_000 });
+  expect(drawnAtSettlement).toBe(true);
+  expect(container.querySelector('.markdown-body')?.textContent).toContain('last line');
   return container.querySelector<HTMLElement>('.markdown-body')!;
 }
 
@@ -56,32 +69,36 @@ const SURFACES = [
   ['agent chat', null, 'Invalid: $$\\frac{1}{$$ and $$\\undefinedmacro$$', '$$\n\\frac{1}{\n$$'],
 ] as const;
 
+it('withdraws a queued settlement when its row leaves before the flush ends', async () => {
+  const settled = vi.fn();
+  const view = render(ChatMarkdown, {
+    props: { source: 'plain', pathRefs: EMPTY_PATH_REFS },
+    context: new Map([[CHAT_MARKDOWN_SETTLED_CONTEXT, settled]]),
+  });
+  view.unmount();
+  await Promise.resolve();
+  expect(settled).not.toHaveBeenCalled();
+});
+
 describe('an island its renderer rejects', () => {
   it.each(SURFACES)('shows its source on %s', async (_name, forge, inline, display) => {
     const source = `${inline}\n\n${display}\n\n\`\`\`mermaid\n${BAD_DIAGRAM}\n\`\`\`\n\nlast line`;
     const root = await mounted(source, forge);
 
-    // Inline: the formulas read where they stand. KaTeX and its stylesheet
-    // load on the first formula, which under a loaded run outlasts
-    // waitFor's one-second default, so the math waits share the diagram's.
-    await waitFor(() => expect(root.querySelectorAll('.math-inline [data-render-failed]')).toHaveLength(2), { timeout: 10_000 });
+    expect(root.querySelectorAll('.math-inline [data-render-failed]')).toHaveLength(2);
     expect(root.querySelector('p')!.innerText).toBe('Invalid: \\frac{1}{ and \\undefinedmacro');
 
     // Display math: the source once, the host settled on it.
     const display_ = root.querySelector<HTMLElement>('.math-display')!;
-    await waitFor(() => {
-      expect(display_.querySelector('[data-render-failed]')).not.toBeNull();
-      expect(display_.classList.contains('math-rendered')).toBe(true);
-    }, { timeout: 10_000 });
+    expect(display_.querySelector('[data-render-failed]')).not.toBeNull();
+    expect(display_.classList.contains('math-rendered')).toBe(true);
     expect(display_.innerText.trim()).toBe('\\frac{1}{');
     expect(display_.querySelectorAll('pre')).toHaveLength(1);
 
     // The diagram: its source once, in a box the size of that text.
     const diagram = root.querySelector<HTMLElement>('.streamdown-mermaid-host')!;
-    await waitFor(() => {
-      expect(diagram.querySelector('[data-render-failed]')).not.toBeNull();
-      expect(diagram.classList.contains('mermaid-rendered')).toBe(true);
-    }, { timeout: 10_000 });
+    expect(diagram.querySelector('[data-render-failed]')).not.toBeNull();
+    expect(diagram.classList.contains('mermaid-rendered')).toBe(true);
     expect(diagram.innerText.trim()).toBe(BAD_DIAGRAM);
     expect(diagram.querySelectorAll('pre')).toHaveLength(1);
     const pre = diagram.querySelector('pre')!;
@@ -98,8 +115,8 @@ describe('an island its renderer rejects', () => {
 
   it('still typesets a valid formula and draws a valid diagram', async () => {
     const root = await mounted('Valid $x^2$ here.\n\n```mermaid\ngraph TD\n  A --> B\n```\n\nlast line', GITHUB);
-    await waitFor(() => expect(root.querySelector('.math-inline .katex')).not.toBeNull());
-    await waitFor(() => expect(root.querySelector('[data-mermaid-svg] *')).not.toBeNull(), { timeout: 10_000 });
+    expect(root.querySelector('.math-inline .katex')).not.toBeNull();
+    expect(root.querySelector('[data-mermaid-svg] svg')).not.toBeNull();
     expect(root.querySelector('[data-render-failed]')).toBeNull();
   });
 });

@@ -350,32 +350,6 @@
 		});
 	}
 
-	// onsettled fires whenever this Streamdown's async resources have all
-	// resolved. Two firing rules, gated by `armed` (true after one
-	// microtask post-onMount so children's $effects/onMounts have run and
-	// registered any work):
-	//
-	// 1. First arming: if pendingAsyncCount is already 0, fire immediately
-	//    — there was no async work to wait for (plain text, fully-cached
-	//    highlighter / katex / mermaid).
-	// 2. After first fire: re-fire on every transition from >0 to 0.
-	//    Streaming chunks can re-introduce pending work (a new code fence
-	//    arrives mid-stream and needs highlighter.load); consumers can
-	//    debounce on their side if they only care about the first.
-	//
-	// The microtask defer protects against a mount-time race where the
-	// parent's $effect would observe pendingAsyncCount === 0 before child
-	// $effects had run and called registerAsyncResource(). In Svelte 5,
-	// child $effects flush before the parent's, so by the next microtask
-	// after onMount all children have registered.
-	let settledArmed = $state(false);
-	let prevPending = 0;
-	let firstFireDone = false;
-	onMount(() => {
-		queueMicrotask(() => {
-			settledArmed = true;
-		});
-	});
 	onMount(() => {
 		if (!diagnostics || !rootEl) return;
 		const root = rootEl as HTMLElement & {
@@ -402,21 +376,14 @@
 			}
 		};
 	});
+	// Child attachments register work on mount and adopt the rendered DOM
+	// when it finishes. Notify after that flush. A new registration or
+	// unmount withdraws this notification before it can reach the caller.
 	$effect(() => {
-		if (!settledArmed) return;
-		const curr = streamdown.pendingAsyncCount;
-		if (!firstFireDone) {
-			if (curr === 0) {
-				firstFireDone = true;
-				onsettled?.();
-			}
-			prevPending = curr;
-			return;
-		}
-		if (prevPending > 0 && curr === 0) {
-			onsettled?.();
-		}
-		prevPending = curr;
+		let notify = onsettled;
+		if (!notify || streamdown.pendingAsyncCount) return;
+		queueMicrotask(() => notify?.());
+		return () => { notify = undefined; };
 	});
 	const staticCompactHtml = $derived(
 		isStatic && compactStaticHtml

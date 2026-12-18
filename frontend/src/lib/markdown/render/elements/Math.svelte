@@ -8,7 +8,7 @@
 	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
-	type KatexModule = typeof import('katex').default;
+	type KatexModule = Pick<typeof import('katex').default, 'renderToString'>;
 	const _KATEX_CACHE_MAX = 500;
 	const _KATEX_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 	const _KATEX_IDLE_KEEP = 64;
@@ -69,6 +69,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { useStreamdown } from '../context.svelte';
 	import SourceText, { RENDER_FAILED_ATTR } from './SourceText.svelte';
 	import type { MathToken } from '../../parser/index';
@@ -76,10 +77,12 @@
 
 	const {
 		token,
-		id
+		id,
+		rendered
 	}: {
 		token: MathToken;
 		id: string;
+		rendered?: Attachment<HTMLDivElement>;
 	} = $props();
 
 	const streamdown = useStreamdown();
@@ -143,7 +146,7 @@
 		{#if html === null}<SourceText text={token.text} inline />{:else}{@html html}{/if}
 	</span>
 {:else}
-	<div data-streamdown-block-math={id} style:height="fit-content" style:width="100%" {...failed}>
+	<div data-streamdown-block-math={id} style:height="fit-content" style:width="100%" {...failed} {@attach html !== '' ? rendered : undefined}>
 		{#if html === null}
 			<SourceText text={token.text} />
 		{:else}

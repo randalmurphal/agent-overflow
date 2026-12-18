@@ -11,7 +11,6 @@
     "src/lib/components/chat/ChatMarkdown.forgeHtmlText.test.ts",
     "src/lib/components/chat/ChatMarkdown.htmlRegion.test.ts",
     "src/lib/components/chat/ChatMarkdown.multilineMath.test.ts",
-    "src/lib/components/chat/ChatMarkdown.remountStability.test.ts",
     "src/lib/components/chat/ChatMarkdown.settleRelex.test.ts",
     "src/lib/components/chat/ChatMarkdown.sourceFallback.test.ts",
     "src/lib/components/chat/DiagramInteractionHost.test.ts",

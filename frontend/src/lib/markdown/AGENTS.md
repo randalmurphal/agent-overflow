@@ -147,8 +147,8 @@ backed tokens such as Mermaid, including when highlight caches are warm.
   remains the code element's text content.
 - A math or Mermaid island whose renderer rejects its source shows that
   source (`render/elements/SourceText.svelte`, as with no renderer) and marks
-  its root `data-render-failed`; a chat host's pending fallback settles on
-  either outcome through `watchIslandSettled`.
+  its root `data-render-failed`. Block renderers attach `rendered` to the
+  result element for either outcome so hosts can replace their fallback.
 
 Do not replace these seams with document-wide observers or structural CSS
 selectors. Scope Markdown styles to Markdown-owned markup.
