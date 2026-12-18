@@ -228,8 +228,8 @@
   let scroller: HTMLElement | undefined;
   function holdScroller(node: HTMLElement): () => void {
     scroller = node;
-    const stop = watchReaderJumps(node, (target) => {
-      scrollHost.scrollToElement(target, REVIEW_FILE_HEADER_BAR_PX);
+    const stop = watchReaderJumps(node, ({ target, align }) => {
+      scrollHost.scrollToElement(target, align === 'nearest' ? 'nearest' : REVIEW_FILE_HEADER_BAR_PX);
     });
     return () => {
       stop();

@@ -129,8 +129,8 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
   if (anchor !== 'row') return host;
   return {
     ...host,
-    scrollToElement(target: HTMLElement, inset: number) {
-      list.current?.scrollToElement(target, inset);
+    scrollToElement(target: HTMLElement, align: number | 'nearest') {
+      list.current?.scrollToElement(target, align);
     },
     preserveScrollAnchor(delta: number) {
       if (delta) list.current?.preserveScrollAnchor(delta);

@@ -249,21 +249,24 @@ export function reportReaderNavigation(scroller: HTMLElement | null | undefined)
   scroller?.dispatchEvent(new Event(NAVIGATION_EVENT, { bubbles: true }));
 }
 
-const JUMP_EVENT = 'reader-jump-to-start';
-
-/** Report the navigation to the pane, but address the jump only to the
- * nearest scroller. Its owner can restore the range before measuring. */
-export function requestReaderJump(scroller: HTMLElement, target: HTMLElement): boolean {
-  reportReaderNavigation(scroller);
-  return !scroller.dispatchEvent(new CustomEvent(JUMP_EVENT, { detail: target, cancelable: true }));
+const JUMP_EVENT = 'reader-jump';
+interface ReaderJump {
+  target: HTMLElement;
+  align: 'start' | 'nearest';
 }
 
-/** Take responsibility for jumps to the start of this viewport. */
-export function watchReaderJumps(scroller: HTMLElement, jump: (target: HTMLElement) => void): () => void {
+/** Report navigation to the pane. Only the addressed scroller may
+ * accept the jump and restore its range before measuring. */
+export function requestReaderJump(scroller: HTMLElement, target: HTMLElement, align: ReaderJump['align'] = 'start'): boolean {
+  reportReaderNavigation(scroller);
+  return !scroller.dispatchEvent(new CustomEvent<ReaderJump>(JUMP_EVENT, { detail: { target, align }, cancelable: true }));
+}
+
+export function watchReaderJumps(scroller: HTMLElement, jump: (request: ReaderJump) => void): () => void {
   const life = createLifetime();
   life.listen(scroller, JUMP_EVENT, (event) => {
     event.preventDefault();
-    jump((event as CustomEvent<HTMLElement>).detail);
+    jump((event as CustomEvent<ReaderJump>).detail);
   });
   return life.dispose;
 }

@@ -530,6 +530,44 @@ describe('the reading place across a remount and the jumps', () => {
     expect(inView('n1')).toBe(true);
   });
 
+  it.each(['short', 'tall', 'clipped'])('reveals a %s thread without moving the pane strip', async (size) => {
+    if (size !== 'clipped') target.style.height = '405px';
+    target.style.overflowX = 'auto';
+    if (size !== 'short') {
+      const card = note('n1', 1);
+      card.comments[0].body = Array.from({ length: 28 }, (_, i) => 'Paragraph ' + i).join('\n\n');
+      threads = [card, ...INITIAL.slice(1)];
+    }
+    const rows = Array.from({ length: 400 }, (_, i) => '+line ' + i);
+    setReviewDiffMock('OpenPRDiff', async () => 'diff --git a/a.ts b/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1,400 @@\n' + rows.join('\n') + '\n');
+    await openConversation();
+    // A neighbouring pane occupies the left of the strip.
+    testid('review-pane')!.style.cssText = 'width:900px;margin-left:480px';
+    const pane = testid('review-scroll')!;
+    pane.scrollTop = pane.scrollHeight;
+    await vi.waitFor(() => expect(testid('review-conversation')).toBeNull());
+    expect(target.scrollLeft).toBe(0);
+    const view = pane.getBoundingClientRect();
+
+    state().jumpToConversationThread('n1');
+    await vi.waitFor(() => expect(testid('review-conversation')).not.toBeNull());
+    await frames(3);
+    const body = scroller().getBoundingClientRect();
+    const card = entry('n1').getBoundingClientRect();
+    expect(card.top).toBeGreaterThanOrEqual(Math.max(view.top, body.top) - 1);
+    expect(card.top).toBeLessThan(Math.min(view.bottom, body.bottom) - 20);
+    if (size === 'short') expect(Math.abs(card.bottom - view.bottom)).toBeLessThanOrEqual(1);
+    if (size === 'tall') expect(Math.abs(body.top - view.top)).toBeLessThanOrEqual(1);
+    if (size === 'clipped') {
+      // The whole section fits. The card extends past its clip, but
+      // moving the diff cannot show more of it.
+      expect(body.height).toBeLessThan(view.height);
+      expect(card.height).toBeGreaterThan(view.height);
+      expect(pane.scrollTop).toBe(0);
+    }
+    expect(target.scrollLeft).toBe(0);
+  });
+
   it('scrolls a jumped-to thread into view and keeps that offset for a remount', async () => {
     await openConversation();
     expect(inView('n1')).toBe(false);

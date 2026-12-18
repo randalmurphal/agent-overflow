@@ -7,7 +7,7 @@
   import ReviewHeldReplies from './ReviewHeldReplies.svelte';
   import ReviewPRCommentField from './ReviewPRCommentField.svelte';
   import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
-  import { watchReaderJumps } from '../../utils/scroll/readerInput';
+  import { requestReaderJump, watchReaderJumps } from '../../utils/scroll/readerInput';
   import { shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { relativeTime } from '../../utils/format';
@@ -163,13 +163,16 @@
     recordPlace(scroller, scroller.scrollTop, travel === 0 ? point : undefined);
   }
 
-  function revealInSection(scroller: HTMLElement, el: HTMLElement, align: 'start' | 'nearest'): void {
+  // Return the part the enclosing diff can expose. A card taller than
+  // the section can only be read by scrolling the section itself.
+  function revealInSection(scroller: HTMLElement, el: HTMLElement, align: 'start' | 'nearest'): HTMLElement {
     layout.settle();
     const view = scroller.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
     if (align === 'start' || rect.top < view.top) scroller.scrollTop += rect.top - view.top;
     else if (rect.bottom > view.bottom) scroller.scrollTop += Math.min(rect.bottom - view.bottom, rect.top - view.top);
     if (layout.top !== null) recordPlace(scroller);
+    return rect.height > view.height ? scroller : el;
   }
 
   // Work that needs the cards laid out: a markdown body reports its
@@ -207,7 +210,7 @@
       recordPlace(scroller);
     }), scroller);
     life.add(layout.attach(scroller));
-    life.add(watchReaderJumps(scroller, (el) => revealInSection(scroller, el, 'start')));
+    life.add(watchReaderJumps(scroller, ({ target, align }) => revealInSection(scroller, target, align)));
     const publish = (top: number, moved: boolean) => {
       if (moved) recordPlace(scroller, top);
       else noteArrivalSeen(scroller);
@@ -309,7 +312,7 @@
   $effect(() => {
     const target = review.pendingConversationThreadId;
     if (!target || !rootEl) return;
-    const el = rootEl.querySelector(`[data-thread-id="${CSS.escape(target)}"]`);
+    const el = rootEl.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(target)}"]`);
     review.consumePendingConversationThreadId();
     if (!el) return;
     // A freshly mounted feed's card bodies lay out a flush after mount, so
@@ -319,12 +322,12 @@
     // remount of the overview row comes back here.
     const scroller = rootEl.parentElement;
     afterLayout(() => {
-      if (!el.isConnected) return;
-      layout.settle();
-      el.scrollIntoView({ block: 'nearest' });
-      // The jump is the reader's new place: held from here, before a
-      // late layout could be taken for growth above the old one.
-      if (scroller && layout.top !== null) recordPlace(scroller);
+      if (!el.isConnected || !scroller) return;
+      // Reveal the card in its section first. Only the diff around
+      // that section can move next, never the horizontal pane strip.
+      const exposed = revealInSection(scroller, el, 'nearest');
+      const pane = scroller.closest<HTMLElement>('[data-pane-scroller]');
+      if (pane) requestReaderJump(pane, exposed, 'nearest');
     });
     untrack(() => {
       pulse = { threadId: target, generation: (pulse?.generation ?? 0) + 1 };
