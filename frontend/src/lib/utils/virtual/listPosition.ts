@@ -140,8 +140,16 @@ export function createListPosition(source: ListPositionSource) {
   // pending correction.
   function noteScrollTopWritten(next: number, kind: ScrollWriteKind): void {
     layout.place(next);
-    if (kind === 'place') update(engine.reconcileScrollOffset(engineOffset(next)));
-    else engine.noteScrollOffset(engineOffset(next));
+    const offset = engineOffset(next);
+    if (kind === 'place') {
+      // Reading at the existing offset produces no event to end tail
+      // seeding. A bottom pin can still be short until the spacer commits.
+      update(ledger()?.followsBottom()
+        ? engine.reconcileScrollOffset(offset)
+        : engine.applyScroll(offset));
+    } else {
+      engine.noteScrollOffset(offset);
+    }
     if (kind === 'shift') return;
     engine.clearAnchorBoundary();
     if (kind !== 'follow') {

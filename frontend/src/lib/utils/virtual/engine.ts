@@ -138,9 +138,8 @@ export function createEngine(options: EngineOptions): VirtualEngine {
   let scrollOffset = 0;
   let viewportSize = 0;
   let window: ItemsRange = options.renderAll ? fullWindow(store) : EMPTY_WINDOW;
-  // Until the controller's first write (pin or restore) produces a scroll
-  // input, the window stays anchored to the TAIL — bottom-anchored mount
-  // seeding, so above-viewport estimate error cannot move the landing.
+  // Seed the tail until a scroll event, a reading placement or an
+  // explicit viewport check supplies the position to render.
   let hasScrollInput = false;
   // Retained reading-row index held across a head-splice measurement cascade.
   // Any row strictly before this index (including a newly prepended row
@@ -188,8 +187,6 @@ export function createEngine(options: EngineOptions): VirtualEngine {
     },
 
     noteScrollOffset(offset) {
-      // Deliberately leaves `hasScrollInput` alone: tail seeding ends on
-      // the first scroll EVENT, as it always has.
       scrollOffset = offset;
     },
 
