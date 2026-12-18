@@ -67,7 +67,7 @@ import { collectPerfSampleForRun, summarizePerfRun } from './perf_summary';
 import { nowMs } from '../utils/clock';
 import { createLifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
-import { beginGlideRun } from '../utils/scroll/glideMeter';
+import { emptyGlideTotals, measureGlides } from '../utils/scroll/glideMeter';
 
 export { perfMeterNames, unknownPerfMeters } from './perf_types';
 export type { PerfSample, PerfStartOptions, PerfSummary, PerfTeardownReceipt } from './perf_types';
@@ -217,7 +217,7 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
     windowMaxMs: 0,
     windowBusyMaxMs: 0,
     windowBusySumMs: 0,
-    glideStart: beginGlideRun(),
+    glide: emptyGlideTotals(),
     domNodes: newSeries(),
     heapBytes: newSeries(),
     panes: new Map(),
@@ -228,6 +228,7 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
   };
   armed.current = state;
   armWatchdog(state);
+  if (meters.has('glide')) state.life.add(measureGlides(state.glide));
 
   // One loop serves two meters. `frames` reads the GAP between callbacks and
   // `busy` reads the WORK inside one, so either alone is enough reason to

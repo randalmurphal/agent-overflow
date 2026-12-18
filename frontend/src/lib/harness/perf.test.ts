@@ -9,6 +9,7 @@
 // the timestamps rather than hope for them.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChaseCadence } from '../utils/scroll/glideMeter';
 import {
   PERF_WATCHDOG_MS,
   collectPerfSample,
@@ -114,6 +115,46 @@ function paint(...timestamps: number[]): void {
     for (const cb of due) cb(timestamp);
   }
 }
+
+describe('glide window', () => {
+  it('counts the part of an existing glide inside each run at its established cadence', () => {
+    const chase = new ChaseCadence();
+    for (let i = 0; i < 8; i++) chase.tick(10, 0, 1, true, false);
+    chase.tick(40, 0, 1, true, false);
+    startPerfRun({ meters: ['glide'] });
+    chase.tick(20, 0, 1, true, false);
+    chase.tick(10, 0, 1, true, false);
+    const first = stopPerfRun()!.glide;
+    expect(first).toMatchObject({ chases: 1, ticks: 2, writes: 2, droppedFrames: 1, maxHoleFrames: 2 });
+    chase.tick(10, 0, 1, true, false);
+    startPerfRun({ meters: ['glide'] });
+    chase.tick(10, 0, 0, false, false);
+    expect(stopPerfRun()!.glide).toMatchObject({ chases: 1, ticks: 1, writes: 0, maxHoleFrames: 0 });
+    expect(first.ticks).toBe(2);
+  });
+
+  it('sums simultaneous glides and reports the worst hole across them', () => {
+    const first = new ChaseCadence();
+    const second = new ChaseCadence();
+    for (const chase of [first, second]) {
+      for (let i = 0; i < 8; i++) chase.tick(10, 0, 1, true, false);
+    }
+    startPerfRun({ meters: ['glide'] });
+    first.tick(30, 6, 3, true, true);
+    second.tick(20, 1, 0, false, false);
+    second.tick(10, 1, 1, true, false);
+    expect(stopPerfRun()!.glide).toEqual({
+      chases: 2, ticks: 3, writes: 2, droppedFrames: 3, maxHoleFrames: 3,
+      lateTicks: 1, unevenWrites: 1, stepJumps: 1, fallbackTicks: 1,
+    });
+  });
+
+  it('ignores glides when measuring something else', () => {
+    startPerfRun({ meters: ['frames'] });
+    new ChaseCadence().tick(10, 0, 1, true, false);
+    expect(stopPerfRun()!.glide.ticks).toBe(0);
+  });
+});
 
 describe('frame window', () => {
   it('distinguishes an explicit empty meter list from the default all-meter set', () => {

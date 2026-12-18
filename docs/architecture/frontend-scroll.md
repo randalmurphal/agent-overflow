@@ -1712,8 +1712,7 @@ Useful trace records:
   cancel; chases under 3 ticks are skipped unless they paused for a
   selection): cadence totals from `glideMeter.ts` (`periodMs`,
   `droppedFrames`, `maxHoleFrames`, `lateTicks`, `unevenWrites`,
-  `stepJumps`, `fallbackTicks`; the harness `glide` perf meter reports the
-  same totals over a run), tick counts (write / sentinel / `selectionPausedTicks`,
+  `stepJumps`, `fallbackTicks`), tick counts (write / sentinel / `selectionPausedTicks`,
   the frames that re-armed without moving because a selection drag
   crossed the element), a frame-gap histogram (`gapBuckets`, bounds
   `[<9, 9–13, 13–18, 18–26, 26–42, >42]` ms, per
@@ -1731,6 +1730,11 @@ Useful trace records:
   spacing, is how to judge whether a chase actually dropped frames; see the
   telemetry footgun note in
   [`settle-flicker-analysis.md`](settle-flicker-analysis.md).
+- A harness session tracks cadence from the start of each chase. Its
+  `glide` meter counts a chase once if it ticks during the run. A tick
+  uses the chase's established frame period, even when the run starts
+  mid-chase. Only ticks during the run contribute to its totals and
+  longest hole. Ordinary sessions collect cadence only for traced chases.
 - `scroll.writeRefusal` records that the spring's write-refusal guard
   latched, healed, or was abandoned (`phase`, where 'abandoned' means the
   chase was cancelled while still latched, so no heal was ever observed), with

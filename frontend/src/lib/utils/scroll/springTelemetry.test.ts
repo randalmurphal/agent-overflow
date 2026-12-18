@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setHarnessSessionFromBootstrap } from '../../transport/harnessMode';
+import { ChaseCadence } from './glideMeter';
 import { frame, makeHarness, installSpringHarness } from './springTestHarness';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
 
@@ -140,7 +142,9 @@ describe('chase telemetry', () => {
     expect(data.catchupClamps).toBe(1);
   });
 
-  it('emits nothing when tracing is disabled', () => {
+  it.each([true, false])('collects untraced cadence only for a harness boot (harness=%s)', (harness) => {
+    setHarnessSessionFromBootstrap(harness);
+    const measured = vi.spyOn(ChaseCadence.prototype, 'tick');
     setUiRenderTraceEnabled(false);
     clearUiRenderTrace();
     const h = makeHarness();
@@ -149,6 +153,8 @@ describe('chase telemetry', () => {
     h.spring.start();
     for (let i = 0; i < 6; i++) frame();
     h.spring.cancel();
+    expect(h.writes.length).toBeGreaterThan(0);
+    expect(measured).toHaveBeenCalledTimes(harness ? 6 : 0);
     setUiRenderTraceEnabled(true); // records() readable either way; just filter
     expect(
       getUiRenderTraceRecords().filter((r) => r.label === 'scroll.spring.chase'),
@@ -198,10 +204,11 @@ describe('per-tick chase records', () => {
     expect(chase).toHaveLength(1);
     const data = chase[0].data as {
       chaseId: number; ticks: number; droppedFrames: number; maxHoleFrames: number; lateTicks: number;
-      fallbackTicks: number; periodMs: number;
+      fallbackTicks: number; periodMs: number; targetChanges: number;
     };
     expect(data.chaseId).toBe(ticks.chaseId);
     expect(data.ticks).toBe(31);
+    expect(data.targetChanges).toBe(1);
     expect(data.droppedFrames).toBe(1);
     expect(data.maxHoleFrames).toBe(2);
     expect(data.lateTicks).toBe(0);
