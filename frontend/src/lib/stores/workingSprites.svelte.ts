@@ -20,7 +20,7 @@ import {
   pngDimensions,
   MAX_LIBRARY_PIXELS,
 } from '../workingIndicator/customs';
-import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
+import { createEntityStore, nothingToRelease, type EntityAttachment } from './entityStore.svelte';
 import { getSettings } from './settings.svelte';
 import { showableSprites } from '../workingIndicator/select';
 import { retainSpriteImages } from '../workingIndicator/retain';
@@ -121,9 +121,7 @@ const library = createEntityStore<CustomWorkingSprites, void>({
   backendForKey: () => usesFrontendAssetLibrary() ? null : '',
   source: async ({ apply, signal }) => {
     apply(await fetchCustomWorkingSprites(signal));
-    // Nothing to release: the watcher lives backend-side and pushes
-    // `spinner:changed`; the subscription below invalidates.
-    return () => {};
+    return nothingToRelease;
   },
 });
 

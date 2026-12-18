@@ -1,4 +1,4 @@
-import { createEntityStore } from './entityStore.svelte';
+import { createEntityStore, nothingToRelease } from './entityStore.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import type { PagedItems, TimelineScopeContext } from '../../../bindings/agent-overflow/internal/store/models';
 import type { Item } from '../types/models';
@@ -39,7 +39,7 @@ const resources = createEntityStore<WindowObservation, AttachedWindow>({
       completed = value !== null;
       if (value) apply(value, { keepValue: true });
     });
-    const work = Promise.race([read, cancelled]).finally(() => owner.endRead(signal, completed));
+    const work = Promise.race([read, cancelled]).finally(() => owner.endRead(signal, completed && !signal.aborted));
     entry.pending = work;
     const backend = owner.backend();
     if (backend !== undefined) holdBackendRecovery(backend, work);
@@ -48,7 +48,7 @@ const resources = createEntityStore<WindowObservation, AttachedWindow>({
       signal.removeEventListener('abort', cancel);
       if (entry.pending === work) entry.pending = undefined;
     }
-    return () => {};
+    return nothingToRelease;
   },
 });
 store.onReset(() => resources.resetForTest());

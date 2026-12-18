@@ -44,7 +44,7 @@ import {
   type MCPAuthInitResult,
   type MCPServerStatus,
 } from './bindings';
-import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
+import { createEntityStore, nothingToRelease, type EntityAttachment } from './entityStore.svelte';
 import { hasScope } from '../transport/scopes';
 import { backendKeyForOrigin, withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
@@ -168,7 +168,7 @@ const entities = createEntityStore<ThreadMCPServer[], MCPCtx>({
       const rows = await listRows(first);
       // apply() from a superseded run is dropped for free; the map write is
       // not, so it takes the same guard or a loser stamps the winner's key.
-      if (signal.aborted) return () => {};
+      if (signal.aborted) return nothingToRelease;
       sourceThreadIds.set(key, first.threadId);
       apply(rows);
       // A config-sourced listing whose status cache is cold or stale can
@@ -182,18 +182,17 @@ const entities = createEntityStore<ThreadMCPServer[], MCPCtx>({
       if (statusFetchHolds.has(key) && needsEphemeralRefresh(rows)) {
         const ctx = ctxSnapshot(getCtx());
         await withBackendTarget(ctx.backend, () => RefreshMcpServerStatus(ctx.provider, ctx.workspacePath));
-        if (signal.aborted) return () => {};
+        if (signal.aborted) return nothingToRelease;
         const again = ctxSnapshot(getCtx());
         const refreshed = await listRows(again);
-        if (signal.aborted) return () => {};
+        if (signal.aborted) return nothingToRelease;
         sourceThreadIds.set(key, again.threadId);
         apply(refreshed);
       }
     } finally {
       bumpLoad(key, -1);
     }
-    // Nothing to release: the listing is a pull, not a subscription.
-    return () => {};
+    return nothingToRelease;
   },
   onDrop: (key) => {
     sourceThreadIds.delete(key);

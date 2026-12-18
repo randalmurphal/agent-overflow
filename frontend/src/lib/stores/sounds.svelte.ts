@@ -21,7 +21,7 @@
 
 import { DeleteSoundFile, GetSoundFiles, PutSoundFile } from './bindings';
 import { wailsEventOn } from './wailsEvents';
-import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
+import { createEntityStore, nothingToRelease, type EntityAttachment } from './entityStore.svelte';
 import { createStore } from '../utils/store.svelte';
 
 const KEY = 'app';
@@ -118,9 +118,7 @@ const library = createEntityStore<CustomSounds, void>({
     // will ever replace them. `apply` is synchronous, so one identity check
     // right here is the whole answer.
     if (current.current !== next) revokeSounds(next);
-    // Nothing to release at the backend; the watcher lives there and pushes
-    // `sound:changed`, which the subscription below turns into a re-list.
-    return () => {};
+    return nothingToRelease;
   },
   onApply: (_key, next, previous) => {
     current.current = next;

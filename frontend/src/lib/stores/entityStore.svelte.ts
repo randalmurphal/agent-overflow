@@ -132,6 +132,10 @@ export interface EntityStore<T, Ctx = void> {
   keys(): string[];
 }
 
+/** A completed read with no backend handle. Returning a closure made
+ * inside the source can retain its locals until the last release. */
+export function nothingToRelease(): void {}
+
 export interface EntitySourceArgs<T, Ctx = void> {
   key: string;
   getCtx: () => Ctx;
@@ -150,10 +154,10 @@ export interface EntityStoreConfig<T, Ctx> {
   /**
    * Acquire backend resources for key. Called on 0→1 refcount and on
    * invalidate / retry / resetAll. Must deliver observations via the
-   * provided apply/fail. Returns a cleanup that releases what the backend
-   * holds for it — it is called on 1→0, suspend, resetAll, and before a
-   * re-source, INCLUDING when the entry was torn down while source() was
-   * still in flight (in which case nothing it applied is kept). What a run
+   * provided apply/fail. Return `nothingToRelease` for a read with no
+   * backend handle. Otherwise return the cleanup that releases the handle.
+   * It runs on 1→0, suspend, resetAll and before re-acquisition, even when
+   * the entry was torn down during source() and kept no value. What a run
    * installs locally (an alias, a handle, a listener) it removes when
    * `signal` aborts, which every teardown does, a test reset included; a
    * test reset runs no cleanup.
