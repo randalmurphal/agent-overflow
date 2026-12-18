@@ -99,6 +99,9 @@ func (s *Store) FoldUserTextRows(threadID, survivorID string, foldedIDs, deferre
 		); err != nil {
 			return fmt.Errorf("store: fold %s/%s: settle the review claims of merged messages: %w", threadID, survivorID, err)
 		}
+		if _, err := tx.Exec(`DELETE FROM flush_queue_items WHERE thread_id=? AND dispatch_item_id<>'' AND dispatch_item_id IN (SELECT value FROM json_each(?))`, threadID, string(merged)); err != nil {
+			return fmt.Errorf("store: retire folded flush rows: %w", err)
+		}
 		if err := w.finish(); err != nil {
 			return err
 		}

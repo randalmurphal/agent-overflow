@@ -121,13 +121,14 @@ func (a *App) restoreDurableFlushQueueAtBoot() {
 // started and no client call is served before Start returns), so the rows
 // read here are the rows that transaction changes.
 func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string) error {
-	rows, err := a.store.ListFlushQueueItems(threadID)
+	rows, err := a.store.ListFlushRecoveryItems(threadID)
 	if err != nil {
 		return fmt.Errorf("list queued messages: %w", err)
 	}
 	parts := make([]composerdraft.Part, 0, len(unconfirmedIDs)+len(rows))
 	var retire []string
 	carried := make(map[string]bool)
+	uncertain := false
 	for _, id := range unconfirmedIDs {
 		item, found, err := a.store.GetThreadItem(threadID, id)
 		if err != nil {
@@ -141,6 +142,7 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 			carried[sendID] = true
 		}
 		if part, restore := a.unconfirmedRowAtBoot(threadID, item); restore && !emptyDraftPart(part) {
+			uncertain = true
 			parts = append(parts, part)
 		}
 	}
@@ -152,7 +154,7 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 			continue
 		}
 		ids = append(ids, row.ID)
-		if row.SendID != "" && carried[row.SendID] {
+		if (row.SendID != "" && carried[row.SendID]) || (row.DispatchItemID != "" && slices.Contains(retire, row.DispatchItemID)) {
 			continue
 		}
 		delivered, err := a.queuedSendDelivered(threadID, row.SendID)
@@ -169,6 +171,7 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 			continue
 		}
 		if part := draftPartFromQueueRow(row); !emptyDraftPart(part) {
+			uncertain = uncertain || row.DispatchItemID != ""
 			parts = append(parts, part)
 		}
 	}
@@ -179,7 +182,7 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 		return nil
 	}
 	if err := a.restoreQueuedDraft(threadID, parts, store.QueueDraftRestore{
-		QueueItemIDs: ids, RetireItemIDs: retire,
+		QueueItemIDs: ids, RetireItemIDs: retire, UnconfirmedSend: uncertain,
 	}); err != nil {
 		// Nothing was written: the next boot tries again, which is the
 		// whole point of the message being durable.

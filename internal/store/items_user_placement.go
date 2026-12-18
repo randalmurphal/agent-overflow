@@ -53,7 +53,7 @@ func (s *Store) CaptureUserPlacementBoundary(threadID string, turnIndex int, mov
 //
 // The first row is the message the provider confirmed it consumed: the
 // review-comment claims it carries settle in the same transaction
-// (settleDiffReviewClaimsTx). The rest of the group moves with it
+// (settleUserMessageTx). The rest of the group moves with it
 // unconfirmed.
 func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boundaryID string, items []Item, transformFirstMeta func(string, int) (string, error), posts int, updatedAt int64) (_ []Item, err error) {
 	if threadID == "" || len(items) == 0 {
@@ -170,7 +170,7 @@ func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boun
 			}
 		}
 	}
-	if err := settleDiffReviewClaimsTx(tx, threadID, group[0].ID); err != nil {
+	if err := settleUserMessageTx(tx, threadID, group[0].ID); err != nil {
 		return nil, err
 	}
 	if err := w.finish(); err != nil {
@@ -223,7 +223,7 @@ func (s *Store) UpdateItemMetaAtBoundary(threadID, itemID, boundaryID string, tr
 				return err
 			}
 		}
-		if err := settleDiffReviewClaimsTx(tx, threadID, itemID); err != nil {
+		if err := settleUserMessageTx(tx, threadID, itemID); err != nil {
 			return err
 		}
 		item, err = readBackItemTx(tx, threadID, itemID)

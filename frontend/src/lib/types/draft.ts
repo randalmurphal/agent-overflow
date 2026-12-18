@@ -10,6 +10,7 @@ export interface TerminalChip {
 }
 
 export interface Draft {
+  unconfirmedSend?: boolean;
   threadId: string;
   content: string;
   attachmentIds: string[];
@@ -18,7 +19,7 @@ export interface Draft {
   updatedAt: number;
 }
 
-export type DraftSnapshot = Omit<Draft, 'threadId' | 'updatedAt'>;
+export type DraftSnapshot = Omit<Draft, 'threadId' | 'updatedAt' | 'unconfirmedSend'>;
 
 /** A composer's draft as the draft store keeps and persists it. */
 export interface ComposerDraftSnapshot {

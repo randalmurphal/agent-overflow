@@ -34,6 +34,7 @@ import (
 // UpsertThreadDraft leaves the stored value as it is, so a save that does
 // not know of it cannot clear it.
 type ThreadDraft struct {
+	UnconfirmedSend           bool                 `json:"unconfirmedSend,omitempty"`
 	ThreadID                  string               `json:"threadId"`
 	Content                   string               `json:"content"`
 	Attachments               string               `json:"attachments"`
@@ -78,13 +79,13 @@ func (s *Store) GetThreadDraft(threadID string) (ThreadDraft, bool, error) {
 
 func getThreadDraft(q sqlQueryer, threadID string) (ThreadDraft, bool, error) {
 	row := q.QueryRow(
-		`SELECT thread_id, content, attachments, terminal_chips, pending_plan_implementation, next_session, updated_at
+		`SELECT thread_id, content, attachments, terminal_chips, pending_plan_implementation, next_session, unconfirmed_send, updated_at
 		 FROM thread_drafts WHERE thread_id = ?`,
 		threadID,
 	)
 	var d ThreadDraft
 	var pendingPlan, nextSession sql.NullString
-	err := row.Scan(&d.ThreadID, &d.Content, &d.Attachments, &d.TerminalChips, &pendingPlan, &nextSession, &d.UpdatedAt)
+	err := row.Scan(&d.ThreadID, &d.Content, &d.Attachments, &d.TerminalChips, &pendingPlan, &nextSession, &d.UnconfirmedSend, &d.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return ThreadDraft{ThreadID: threadID, Attachments: "[]", TerminalChips: "[]"}, false, nil
 	}
@@ -171,21 +172,22 @@ func upsertThreadDraft(q sqlQueryer, d ThreadDraft) (DraftWrite, error) {
 	// predicate would report a plan link appearing or disappearing as a no-op.
 	var written string
 	err = q.QueryRow(
-		`INSERT INTO thread_drafts (thread_id, content, attachments, terminal_chips, pending_plan_implementation, updated_at, has_content)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO thread_drafts (thread_id, content, attachments, terminal_chips, pending_plan_implementation, updated_at, has_content, unconfirmed_send)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(thread_id) DO UPDATE SET
 			content = excluded.content,
 			attachments = excluded.attachments,
 			terminal_chips = excluded.terminal_chips,
 			pending_plan_implementation = excluded.pending_plan_implementation,
 			updated_at = excluded.updated_at,
-			has_content = excluded.has_content
-		 WHERE thread_drafts.content IS NOT excluded.content
+			has_content = excluded.has_content,
+			unconfirmed_send = excluded.unconfirmed_send
+		 WHERE excluded.unconfirmed_send > thread_drafts.unconfirmed_send OR thread_drafts.content IS NOT excluded.content
 		    OR thread_drafts.attachments IS NOT excluded.attachments
 		    OR thread_drafts.terminal_chips IS NOT excluded.terminal_chips
 		    OR thread_drafts.pending_plan_implementation IS NOT excluded.pending_plan_implementation
 		 RETURNING thread_id`,
-		d.ThreadID, d.Content, d.Attachments, d.TerminalChips, pendingPlan, d.UpdatedAt, hasContent,
+		d.ThreadID, d.Content, d.Attachments, d.TerminalChips, pendingPlan, d.UpdatedAt, hasContent, d.UnconfirmedSend,
 	).Scan(&written)
 	if errors.Is(err, sql.ErrNoRows) {
 		// The row already held exactly this draft. A normal outcome, not an

@@ -68,6 +68,17 @@ describe('composerDraft store', () => {
     installMocks({ content: '', attachmentIds: [], terminalChips: [] });
   });
 
+  it('warns when loading uncertain text without putting the warning in the message', async () => {
+    const store = createStore({ debounceMs: 0 });
+    const before = getToasts().length;
+    await store.setThread('thread-1');
+    expect(getToasts()).toHaveLength(before);
+    setBindingMock('GetDraft', async () => ({ content: 'Recovered', unconfirmedSend: true }));
+    await store.reloadFromBackend();
+    expect(store.content).toBe('Recovered');
+    expect(getToasts().at(-1)).toMatchObject({ type: 'warning', message: expect.stringContaining('may already have been sent') });
+  });
+
   it('hydrates content and attachments from the backend on setThread', async () => {
     installMocks({
       content: 'hello',

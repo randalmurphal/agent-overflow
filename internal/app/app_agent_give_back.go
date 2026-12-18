@@ -181,7 +181,7 @@ func (a *App) giveBackUnconfirmedAtBoot() {
 		byThread[w.ThreadID] = append(byThread[w.ThreadID], ownedMessage{sendID: remoteCompletionSendID(w), unconfirmed: true})
 	}
 	for threadID, owned := range byThread {
-		rows, err := a.store.ListFlushQueueItems(threadID)
+		rows, err := a.store.ListFlushRecoveryItems(threadID)
 		if err != nil {
 			logThreadRequestSweep("list the queued messages of "+threadID+" at boot", err)
 			continue

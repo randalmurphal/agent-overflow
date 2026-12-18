@@ -376,6 +376,7 @@ func (a *App) restoreFlushItemsToDraftOwing(threadID string, drained []triage.Un
 func (a *App) writeFlushDraft(threadID string, drained []triage.UnconfirmedFlushItem, retire []string, reason string) (flushRestore, error) {
 	retire = slices.Clone(retire)
 	var queueItemIDs, userItemIDs []string
+	uncertain := false
 	parts := make([]composerdraft.Part, 0, len(drained))
 	settlements := make([]*triage.FlushSettlement, 0, len(drained))
 	var owed []notTakenIn
@@ -387,6 +388,11 @@ func (a *App) writeFlushDraft(threadID string, drained []triage.UnconfirmedFlush
 		}
 		if item.QueueItemID != "" {
 			queueItemIDs = append(queueItemIDs, item.QueueItemID)
+			for _, member := range item.QueueMembers {
+				if member.KeepsRow() && member.QueueItemID != item.QueueItemID {
+					queueItemIDs = append(queueItemIDs, member.QueueItemID)
+				}
+			}
 		}
 		if item.UserItemID != "" {
 			userItemIDs = append(userItemIDs, item.UserItemID)
@@ -404,13 +410,14 @@ func (a *App) writeFlushDraft(threadID string, drained []triage.UnconfirmedFlush
 			continue
 		}
 		if !emptyDraftPart(part) {
+			uncertain = uncertain || (!item.Queued && !item.Discarded && reason != queueRestoredReasonNotDelivered)
 			parts = append(parts, part)
 			settlements = append(settlements, settlement)
 		}
 	}
 	if len(parts) > 0 || len(retire) > 0 || len(queueItemIDs) > 0 {
 		if err := a.restoreQueuedDraft(threadID, parts, store.QueueDraftRestore{
-			QueueItemIDs: queueItemIDs, RetireItemIDs: retire,
+			QueueItemIDs: queueItemIDs, RetireItemIDs: retire, UnconfirmedSend: uncertain,
 		}); err != nil {
 			return flushRestore{}, err
 		}
@@ -489,7 +496,7 @@ func (a *App) withoutWithdrawnQueued(threadID string, drained []triage.Unconfirm
 	if len(ids) == 0 {
 		return drained, nil
 	}
-	present, err := a.store.FlushQueueItemsPresent(threadID, ids)
+	present, err := a.store.FlushRecoveryRowsPresent(threadID, ids)
 	if err != nil {
 		log.Printf("flush queue: read which drained messages of %s are wanted: %v", threadID, err)
 		return drained, nil
@@ -846,7 +853,7 @@ func withoutJoinedTexts(text string, cut []cutText) (string, bool) {
 // requeue that marks a message without one (triage.QueuedFlushItem.NoRow).
 // ok is false when the read failed.
 func (a *App) queueRowsPresent(threadID string, ids []string) (map[string]bool, bool) {
-	present, err := a.store.FlushQueueItemsPresent(threadID, ids)
+	present, err := a.store.FlushRecoveryRowsPresent(threadID, ids)
 	if err != nil {
 		log.Printf("flush queue: read which requeued messages of %s have rows: %v", threadID, err)
 		return nil, false
@@ -1115,7 +1122,13 @@ func (a *App) restoreEagerPersistedFlushesForReason(
 	}
 	if err := a.restoreQueuedDraft(threadID, parts, store.QueueDraftRestore{
 		QueueItemIDs: queueItemIDs, RetireItemIDs: userItemIDs,
+		UnconfirmedSend: reason == queueRestoredReasonSessionDied && len(parts) > 0,
 	}); err != nil {
+		if reason == queueRestoredReasonSessionDied {
+			// The recovery rows remain for boot. Never retry a possible delivery.
+			a.finishFlushRestore(threadID, flushRestore{failed: err})
+			return
+		}
 		// Nothing was written: every row and its review comments are as
 		// they were, so the messages go back on the queue naming their rows.
 		log.Printf("flush queue: restore draft after failed resend for %s: %v — requeueing the messages", threadID, err)
@@ -1165,6 +1178,11 @@ func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.E
 	unlock := func() {}
 	if len(ids) > 0 {
 		unlock = a.threadApplication().LockMutations(threadID)
+	}
+	if err := a.store.SetFlushDispatch(threadID, ids, ""); err != nil {
+		unlock()
+		a.finishRequeue(threadID, requeueOutcome{persist: err})
+		return
 	}
 	present, read := a.queueRowsPresent(threadID, ids)
 	var withdrawnRows []string

@@ -121,6 +121,12 @@ func TestFoldUserTextRowsSettlesTheClaimsOfMergedMembers(t *testing.T) {
 	owner := PRReviewOwner("github:o/r:7")
 	scope, source := string(DiffReviewScopePR), "pr:github:o/r:7"
 	for id, itemID := range map[string]string{"merged": "user:0:flush:0", "folded": "user:0:flush:1", "other": "user:0:flush:7"} {
+		if err := s.InsertFlushQueueItem(FlushQueueItem{ThreadID: "t-fold-claims", ID: id, Message: id}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetFlushDispatch("t-fold-claims", []string{id}, itemID); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.CreateDiffReviewComment(DiffReviewComment{
 			ID: id, PRKey: owner.PRKey, Scope: scope, SourceKey: source, FilePath: "a.go", NewLine: 1, Side: "new", Body: id,
 		}); err != nil {
@@ -140,6 +146,9 @@ func TestFoldUserTextRowsSettlesTheClaimsOfMergedMembers(t *testing.T) {
 	}
 	if items, err := s.ListItems("t-fold-claims"); err != nil || len(items) != 1 {
 		t.Fatalf("items = %+v (%v), want the survivor alone", items, err)
+	}
+	if rows, err := s.ListFlushRecoveryItems("t-fold-claims"); err != nil || len(rows) != 1 || rows[0].ID != "other" {
+		t.Fatalf("surviving recovery rows: %+v %v", rows, err)
 	}
 	released, err := s.ReleaseUnsettledDiffReviewClaims()
 	if err != nil || released != 1 {

@@ -618,11 +618,9 @@ func TestACrashAtAGroupsCommitPointLeavesTheMessageToTheBoot(t *testing.T) {
 	}
 }
 
-// A message the provider was handed and did not confirm goes back on the
-// queue without its row, which went at the write, when a session end cannot
-// put it in the composer, and so does an interrupted Codex message whose
-// resend fails: the next drain sends each.
-func TestAMessageRequeuedAfterItsWriteIsSentAgain(t *testing.T) {
+// Recovery may retry a discarded send. A write that might have
+// reached the provider can only be returned to the composer.
+func TestFailedDraftRecoveryRespectsDelivery(t *testing.T) {
 	t.Parallel()
 	t.Run("a session end's restore", func(t *testing.T) {
 		t.Parallel()
@@ -637,16 +635,9 @@ func TestAMessageRequeuedAfterItsWriteIsSentAgain(t *testing.T) {
 		requeued := q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
 		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_insert`)
 		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_update`)
-		if len(requeued) != 1 || q.sent(id) {
-			t.Fatalf("requeued %+v (still unconfirmed: %v), want the message back on the queue", requeued, q.sent(id))
+		if len(requeued) != 0 || q.app.triageRouter().FlushQueuedItems(q.thread.ID) {
+			t.Fatal("a failed draft restore offered an uncertain write for redispatch")
 		}
-		q.live(t)
-		q.flush(t)
-		if !q.sent(id) {
-			t.Fatal("the next drain did not send the requeued message")
-		}
-		// Written again with no row, and again not confirmed: the next
-		// session end puts it in the composer.
 		q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
 		requireDraft(t, q.app, q.thread.ID, "handed over")
 	})
@@ -683,14 +674,14 @@ func TestAWithdrawalOfAWrittenAnswerAwaitingItsEchoFindsItDispatched(t *testing.
 	if !q.sent(item.ID) {
 		t.Fatal("the answer was not written")
 	}
-	if _, durable := q.queued(t, item.ID); !durable {
+	if row, found, err := q.app.store.FindFlushQueueItemBySendID(q.thread.ID, sendID); err != nil || !found || row.DispatchItemID == "" {
 		t.Fatal("the written answer's row went before its echo")
 	}
 	removal, err := q.withdraw(t, sendID)
 	if err != nil || removal != queueRemovalDispatched {
 		t.Fatalf("the withdrawal = %v, %v; want it dispatched", removal, err)
 	}
-	if _, durable := q.queued(t, item.ID); !durable {
+	if row, found, err := q.app.store.FindFlushQueueItemBySendID(q.thread.ID, sendID); err != nil || !found || row.DispatchItemID == "" {
 		t.Fatal("the withdrawal deleted the written answer's row")
 	}
 }

@@ -2236,9 +2236,8 @@ func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t 
 
 // TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose gates a
 // flush-dispatch worker right after provider acceptance and before durable
-// queue row deletion, expires Shutdown's context, proves store.Close() waits
-// for settlement, releases the gate, and asserts the delivered text does NOT
-// reappear in the composer draft on reopen.
+// settlement. Shutdown waits even after its deadline. Without an echo the
+// next boot must return the text to the composer with a warning.
 func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
@@ -2358,8 +2357,8 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 	if err != nil {
 		t.Fatalf("GetThreadDraft: %v", err)
 	}
-	if found && strings.Contains(draft.Content, deliveredText) {
-		t.Fatalf("already-delivered message %q reappeared in composer draft after reopen: %q", deliveredText, draft.Content)
+	if !found || draft.Content != deliveredText || !draft.UnconfirmedSend {
+		t.Fatalf("write with no echo after shutdown: draft=%+v, found=%t", draft, found)
 	}
 }
 

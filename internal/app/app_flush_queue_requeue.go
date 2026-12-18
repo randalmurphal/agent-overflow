@@ -77,6 +77,25 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 	var untransferred []triage.UnconfirmedFlushItem
 	var whole []triage.UnconfirmedFlushItem
 	for _, item := range items {
+		if !item.Queued && hasQueueRow(item) {
+			// A failed draft write cannot establish that the provider
+			// discarded a prompt. Keep it for restoration, never replay.
+			if item.DeferredItem != nil && !item.Discarded && reason != queueRestoredReasonNotDelivered {
+				untransferred = append(untransferred, item)
+				continue
+			}
+			var bound []string
+			for _, member := range item.QueueMembers {
+				if rows[member.QueueItemID].DispatchItemID != "" {
+					bound = append(bound, member.QueueItemID)
+				}
+			}
+			if err := a.store.SetFlushDispatch(threadID, bound, ""); err != nil {
+				persistFailed = append(persistFailed, err)
+				untransferred = append(untransferred, item)
+				continue
+			}
+		}
 		parts, withdrawnRow, unsplit := requeueParts(threadID, item, rows, read)
 		if unsplit != nil {
 			whole = append(whole, *unsplit)
@@ -221,7 +240,7 @@ func (a *App) queueRowsOf(threadID string, ids []string) (map[string]store.Flush
 	if len(ids) == 0 {
 		return rows, true
 	}
-	listed, err := a.store.ListFlushQueueItems(threadID)
+	listed, err := a.store.ListFlushRecoveryItems(threadID)
 	if err != nil {
 		log.Printf("flush queue: read which requeued messages of %s have rows: %v", threadID, err)
 		return nil, false

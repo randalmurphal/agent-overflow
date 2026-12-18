@@ -1699,6 +1699,19 @@ func (a *App) codexResendAfterInterrupt(
 		return
 	}
 
+	// One echo confirms all the steers resubmitted in this prompt.
+	var queueIDs []string
+	for _, p := range persisted {
+		if p.QueueItemID != "" {
+			queueIDs = append(queueIDs, p.QueueItemID)
+		}
+	}
+	if err := a.store.SetFlushDispatch(threadID, queueIDs, persisted[0].UserItemID); err != nil {
+		log.Printf("app: interrupt re-send for %s: %v", threadID, err)
+		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		return
+	}
+
 	// Register a non-deferred pending send for the first item so the
 	// echo stamps provider_item_id via attachProviderItemIDToUserRow.
 	// Items 2+ are merged into the same turn and share the first
@@ -1719,13 +1732,16 @@ func (a *App) codexResendAfterInterrupt(
 	}
 	endSend()
 	if sendErr != nil {
-		if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
-			// The turn/start was written; the turn — and its echo — may
-			// already be running. Requeueing would re-send content Codex
-			// may have consumed (round-14, D14-2). Keep the pending entry:
-			// a late echo settles it normally, and if the turn truly never
-			// started the session-death drain recovers the rows.
-			log.Printf("app: interrupt re-send for thread %s timed out after write; leaving pending confirmation for provider echo", threadID)
+		if startWriteUnconfirmed(sendErr) {
+			// A live timeout can still echo. On EOF resolve any buffered
+			// echo first, then give the person an explicit choice to retry.
+			first := store.Item{ThreadID: threadID, ID: persisted[0].UserItemID}
+			if err := a.resolveDirectSendError(first, sendErr); err != nil {
+				log.Printf("app: interrupt re-send for %s: %v", threadID, err)
+				if !codex.IsAmbiguousTurnStartTimeout(sendErr) {
+					a.restoreEagerPersistedFlushesForReason(threadID, persisted, queueRestoredReasonSessionDied)
+				}
+			}
 			return
 		}
 		log.Printf("app: interrupt re-send for thread %s: %v", threadID, sendErr)

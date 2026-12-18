@@ -272,3 +272,25 @@ func TestThreadDraftNormalisesEmptyJSONFields(t *testing.T) {
 		t.Fatalf("expected normalised JSON arrays, got %+v", got)
 	}
 }
+
+func TestDraftUnconfirmedUntilEdited(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	thread := makeThread("uncertain", "codex")
+	if err := s.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		text      string
+		set, want bool
+	}{
+		{"original", false, false}, {"original", true, true}, {"original", false, true}, {"edited", false, false},
+	} {
+		if _, err := s.UpsertThreadDraft(ThreadDraft{ThreadID: thread.ID, Content: step.text, UnconfirmedSend: step.set}); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok, err := s.GetThreadDraft(thread.ID); err != nil || !ok || got.UnconfirmedSend != step.want {
+			t.Fatalf("write %+v got %+v %v", step, got, err)
+		}
+	}
+}

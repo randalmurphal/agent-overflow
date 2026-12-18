@@ -11,9 +11,9 @@ import (
 // correlation entries for dispatched input. A pending row that JOINED several
 // queued messages into one provider message answers for every member id it
 // carries, so a retry of any member resolves to the joined row instead of
-// starting a second copy. A successful provider write can
-// remove the durable queue before its echo creates the history row. Hold the
-// same anchor as echo pop+persist so a retry cannot fall between those homes.
+// starting a second copy. A pending write takes precedence over
+// its recovery rows. Hold the echo anchor across lookup so a confirmation
+// cannot move the send to history between reads.
 func (r *Router) FindAcceptedUserMessageBySendID(threadID, sendID string) (store.Item, store.FlushQueueItem, bool, error) {
 	if sendID == "" {
 		return store.Item{}, store.FlushQueueItem{}, false, nil
@@ -26,7 +26,7 @@ func (r *Router) FindAcceptedUserMessageBySendID(threadID, sendID string) (store
 		return item, store.FlushQueueItem{}, found, err
 	}
 	queued, found, err := r.store.FindFlushQueueItemBySendID(threadID, sendID)
-	if err != nil || found {
+	if err != nil || (found && queued.DispatchItemID == "") {
 		return store.Item{}, queued, found, err
 	}
 	r.mu.Lock()
@@ -50,5 +50,7 @@ func (r *Router) FindAcceptedUserMessageBySendID(threadID, sendID string) (store
 			return candidate, store.FlushQueueItem{}, true, nil
 		}
 	}
-	return store.Item{}, store.FlushQueueItem{}, false, nil
+	// A crash or a write still being prepared can leave only the durable
+	// member. Its identity still prevents a second admission.
+	return store.Item{}, queued, found, nil
 }

@@ -28,7 +28,7 @@ import {
   waitForActiveDraftSaves,
 } from './composerDraftSnapshots';
 import { TransportError } from '../transport/wsClient';
-import { addErrorToast } from './toast.svelte';
+import { addErrorToast, addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { ensureImagePlaceholders } from '../utils/imagePlaceholders';
@@ -183,11 +183,12 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
    * Rejects with the underlying error — the callers decide what a failed
    * read means for them.
    */
-  async function fetchPersistedSnapshot(id: string): Promise<ComposerDraftSnapshot> {
+  async function fetchPersistedSnapshot(id: string): Promise<ComposerDraftSnapshot & { unconfirmedSend?: boolean }> {
     const draft = (await GetDraft(id)) as Draft;
     const attachmentIds = draft.attachmentIds ?? [];
     if (attachmentIds.length === 0) {
       return {
+        ...(draft.unconfirmedSend && { unconfirmedSend: true }),
         content: draft.content ?? '',
         attachments: [],
         terminalChips: draft.terminalChips ?? [],
@@ -202,6 +203,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
       return record;
     });
     return {
+      ...(draft.unconfirmedSend && { unconfirmedSend: true }),
       content: ensureImagePlaceholders(draft.content ?? '', attachments),
       attachments,
       terminalChips: draft.terminalChips ?? [],
@@ -338,6 +340,9 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
         return;
       }
       applySnapshot(loaded);
+      if (loaded.unconfirmedSend) {
+        addToast('warning', 'Some text restored to this draft may already have been sent. Check for a reply before sending it again.');
+      }
     } catch (err) {
       if (isPassiveConnectionFailure(err)) return;
       if (threadId === id && switchGeneration === expectedGeneration) {
