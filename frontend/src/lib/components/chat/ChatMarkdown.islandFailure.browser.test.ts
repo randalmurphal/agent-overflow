@@ -113,6 +113,12 @@ describe('an island its renderer rejects', () => {
     expect(projected).toEqual(dom);
   });
 
+  it('settles on the source when Mermaid cannot identify the diagram type', async () => {
+    const source = 'unknownDiagram\n  first --> second';
+    const root = await mounted('```mermaid\n' + source + '\n```\n\nlast line', null);
+    expect(root.querySelector('[data-streamdown-mermaid][data-render-failed]')?.textContent?.trim()).toBe(source);
+  });
+
   it('still typesets a valid formula and draws a valid diagram', async () => {
     const root = await mounted('Valid $x^2$ here.\n\n```mermaid\ngraph TD\n  A --> B\n```\n\nlast line', GITHUB);
     expect(root.querySelector('.math-inline .katex')).not.toBeNull();

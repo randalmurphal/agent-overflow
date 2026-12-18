@@ -77,11 +77,12 @@
 	}
 
 	async function renderSvg(api: MermaidApi, id: string, source: string, cacheKey: string, config?: MermaidConfig) {
-		let kind = '';
+		let kind: string;
 		try {
 			kind = api.detectType(source);
 		} catch {
-			// Let render report the invalid diagram.
+			// Use default connectors and let Mermaid's full parser decide.
+			kind = '';
 		}
 		api.initialize({ ...mermaidRenderConfig(kind), ...config });
 		const { svg } = await api.render(id, source);
