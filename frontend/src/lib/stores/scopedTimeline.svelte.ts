@@ -45,6 +45,9 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
   let gone = $state(false);
   let generation = $state(0);
   let lastLiveContentAt: number | undefined;
+  function stampLiveContent(): void {
+    lastLiveContentAt = nowForLiveContent();
+  }
   let contextVersion = 0;
   let disposed = false;
   let attachment = $state.raw<ReturnType<typeof attachTimelineWindow> | null>(null);
@@ -74,12 +77,12 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
   const rows = createThreadRowUiState({ getItemById, loadedItems: getItems });
   const scroll = createThreadPaneScroll({
     getLoading: () => loading, getSwitchGeneration: () => generation,
-    getItemCount: () => getItems().length, stampLiveContent: () => { lastLiveContentAt = nowForLiveContent(); },
+    getItemCount: () => getItems().length, stampLiveContent,
   });
   const reveal = createThreadStreamingReveal({
     getItems, getItemById, getItemIndex: id => itemIndexById.get(id), setItemAt: writeItemAt,
-    appendDirectAssistantLiteral, stampLiveContent: () => { lastLiveContentAt = nowForLiveContent(); },
-    armStructuralSpring: scroll.armLiveContentAppendSpring,
+    appendDirectAssistantLiteral, stampLiveContent,
+    markLiveAppend: scroll.markLiveAppend,
     appendLivePayloadDeltaForItem: rows.appendLivePayloadDeltaForItem,
     onStreamGap: () => {
       if (reading) streamGapDuringRead = true;
@@ -106,7 +109,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
   });
   const stream = createThreadItemStreamApply({
     getItems, getItemById, itemIndexById, getThread: () => thread, writeItemAt, commitUpsertResult,
-    armLiveContentAppendSpring: scroll.armLiveContentAppendSpring,
+    markLiveAppend: scroll.markLiveAppend,
     // A scoped surface holds child rows only; sends belong to the thread's pane.
     timelineWindow: window, noteSearchableEvent: itemWindow.noteSearchableEvent, streamingReveal: reveal, activityRuns: runs, get selection() { return selection; },
   });
@@ -170,7 +173,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
       if (scope && context && (context.root !== scope.root || context.lifecycle !== scope.lifecycle
         || context.completion !== scope.completion)) scope = { ...scope, ...context };
       remove(moved);
-      if (stream.applyProviderItemUpserts(accepted)?.changedItems.length) lastLiveContentAt = nowForLiveContent();
+      if (stream.applyProviderItemUpserts(accepted)?.changedItems.length) stampLiveContent();
       if (reading && accepted.some(item => !getItemById(item.id))) reading.missedStreamUpdate = true;
       return;
     }

@@ -49,7 +49,8 @@ export interface ThreadPaneScroll {
    */
   withdrawScrollToItem(owner: object): void;
   armInitialSliceWarmup(): boolean;
-  armLiveContentAppendSpring(): void;
+  /** Mark a newly visible row before the list publishes its geometry. */
+  markLiveAppend(): void;
 }
 
 export function createThreadPaneScroll(
@@ -63,9 +64,8 @@ export function createThreadPaneScroll(
   // identity intact so detach only releases its own controller.
   let scrollController: PaneScrollController | null = $state.raw(null);
 
-  // Arm synchronously so the list's first geometry delivery can glide.
   // The live stamp also covers later preview and Markdown measurements.
-  function armLiveContentAppendSpring(): void {
+  function markLiveAppend(): void {
     if (!scrollController || options.getLoading()) return;
     scrollController.markStructuralContentPending();
     options.stampLiveContent();
@@ -124,6 +124,6 @@ export function createThreadPaneScroll(
       return request.switchGeneration === options.getSwitchGeneration() ? request.itemId : null;
     },
     armInitialSliceWarmup,
-    armLiveContentAppendSpring,
+    markLiveAppend,
   };
 }

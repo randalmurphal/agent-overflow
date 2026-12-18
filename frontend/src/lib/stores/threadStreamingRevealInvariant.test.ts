@@ -46,7 +46,7 @@ function makeReveal(initialItems: Item[]) {
       current.updatedAt = Math.max(current.updatedAt, updatedAt);
     },
     stampLiveContent: () => {},
-    armStructuralSpring: () => {},
+    markLiveAppend: () => {},
     appendLivePayloadDeltaForItem: () => {},
     commitPromotedRow: () => { throw new Error('test held no row to promote'); },
   });

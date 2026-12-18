@@ -91,7 +91,7 @@ function harness(initial: Item[]) {
       current.updatedAt = Math.max(current.updatedAt, updatedAt);
     },
     stampLiveContent: () => {},
-    armStructuralSpring: () => { armed += 1; },
+    markLiveAppend: () => { armed += 1; },
     appendLivePayloadDeltaForItem: () => {},
     commitPromotedRow: (row) => {
       installed.push(row);

@@ -2249,8 +2249,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await waitForAnimationFrame();
     notifyWatch.reset();
 
-    // Production path: an update-only provider batch (no appended rows)
-    // must not arm or nudge — the latch may stamp, but no observe fires.
+    // A metadata change can stamp liveness without appending or resizing a row.
     pane.applyProviderItemUpserts([makeItem({
       id: 'text-1',
       threadId: thread.id,

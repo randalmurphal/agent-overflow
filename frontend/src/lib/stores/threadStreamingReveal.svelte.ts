@@ -115,9 +115,7 @@ export interface ThreadStreamingRevealOptions {
   ): void;
   /** Stamp the live-content latch (pane's stampLiveContent). */
   stampLiveContent(item: Item): void;
-  /** Arm the structural-append spring and stamp the live-content latch
-   *  (pane's armLiveContentAppendSpring — pane owns all its gates). */
-  armStructuralSpring(): void;
+  markLiveAppend(): void;
   /**
    * Called at the end of every reveal pass, after the boundary is
    * published — i.e. after every window commit and every smoother
@@ -278,7 +276,7 @@ export function createThreadStreamingReveal(
     registry,
     getItemById: options.getItemById,
     getItems: options.getItems,
-    armStructuralSpring: options.armStructuralSpring,
+    markLiveAppend: options.markLiveAppend,
     heldItemIds: () => promotions.ids(),
     onRevealSettled: () => {
       queuePromotionSettle();
