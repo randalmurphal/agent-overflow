@@ -70,7 +70,11 @@
     const start = line.left - view.left;
     const end = line.right - view.left - viewer.clientWidth;
     // Expose the nearest edge within the file, leaving the pane strip alone.
-    viewer.scrollBy({ top, left: clamp(0, Math.min(start, end), Math.max(start, end)) });
+    viewer.scrollTo({
+      top: viewer.scrollTop + top,
+      left: viewer.scrollLeft + clamp(0, Math.min(start, end), Math.max(start, end)),
+      behavior: 'instant',
+    });
   }
 
   function selectLine(event: MouseEvent): void {
