@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from '../../lib/utils/timelinePosition';
 import { onTestFinished } from 'vitest';
 import { createThreadRowUiState, type PayloadExpansionLease } from '../../lib/stores/threadRowUiState.svelte';
 import { PROTOCOL_VERSION } from '../../lib/generated/transportConstants';
@@ -10,7 +11,6 @@ import type { PaneScrollController } from '../../lib/stores/threadPaneShared';
 import type { ItemDeltaEvent } from '../../lib/types/events';
 import type { Item, Thread } from '../../lib/types/models';
 import type { ActivityRunStub, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
-import { compareCursors } from '../../lib/stores/threadItems';
 import { setBindingMock } from '../mocks/bindings-app';
 import { emitWailsEvent } from '../mocks/wailsio-runtime';
 import { __setTransportHelloForTest } from '../../lib/stores/transportStatus.svelte';
@@ -143,8 +143,8 @@ export function makeTimelinePage(
   for (const run of runs) {
     const first = { turnIndex: run.firstTurnIndex, itemIndex: run.firstItemIndex, itemId: run.firstItemId };
     const end = { turnIndex: run.lastTurnIndex, itemIndex: run.lastItemIndex, itemId: run.lastItemId };
-    if (!oldest || compareCursors(first, oldest) < 0) oldest = first;
-    if (!newest || compareCursors(end, newest) > 0) newest = end;
+    if (!oldest || compareTimelinePositions(first, oldest) < 0) oldest = first;
+    if (!newest || compareTimelinePositions(end, newest) > 0) newest = end;
   }
   const empty = { turnIndex: -1, itemIndex: -1, itemId: '' };
   return {

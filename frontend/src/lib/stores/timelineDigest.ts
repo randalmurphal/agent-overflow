@@ -1,14 +1,14 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { TimelineDigestContext } from '../../../bindings/agent-overflow/internal/store/models';
-import { compareCursors } from './threadItems';
 import { parseJsonObject } from '../utils/parseJsonObject';
 import { notificationKindOf } from '../utils/notificationKind';
 
 /** Mirror the server's execution boundary for live rows on an inline digest. */
 export function withinDigestExecution(item: Item, digest: TimelineDigestContext | null | undefined): boolean {
   if (!digest) return false;
-  if (digest.after && compareCursors(item, digest.after) <= 0) return false;
-  if (digest.before && compareCursors(item, digest.before) >= 0) return false;
+  if (digest.after && compareTimelinePositions(item, digest.after) <= 0) return false;
+  if (digest.before && compareTimelinePositions(item, digest.before) >= 0) return false;
   if (digest.startedAfter != null && item.createdAt <= digest.startedAfter) return false;
   if (digest.completedAt != null && item.createdAt > digest.completedAt) return false;
   // A Codex agent's background command can exit during a later execution;

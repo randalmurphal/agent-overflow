@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import { captureRetainedTimelineWindow, refreshRetainedTimelineWindow } from './threadRetainedTimelineRefresh';
 import { awaitBackendReplay } from './transportRecovery';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
@@ -44,7 +45,6 @@ import {
   type ThreadItemSnapshot,
 } from './threadItemCache';
 import {
-  compareCursors,
   itemsAreEqual,
   itemsForThread,
   reconcileSnapshotPage,
@@ -1657,7 +1657,7 @@ export function createThreadSwitchLoad(
           if (!readIsCurrent()) return stopped();
           const older = await withBackendTarget(backend, () => ListItemsBeforeCursor(currentThread.id, paged.oldestCursor!, Math.min(remaining, SLICE_AROUND_ITEM_BUDGET), shape));
           if (!older.items?.length) break;
-          if (compareCursors(older.oldestCursor, paged.oldestCursor) >= 0) {
+          if (compareTimelinePositions(older.oldestCursor, paged.oldestCursor) >= 0) {
             throw new Error('Conversation recovery did not advance through loaded history');
           }
           paged = { ...paged, items: [...older.items, ...(paged.items ?? [])], oldestCursor: older.oldestCursor,

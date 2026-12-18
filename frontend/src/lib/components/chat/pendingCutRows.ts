@@ -11,15 +11,12 @@
 // children are dimmed one by one otherwise (`ActivityRun`), through this
 // context, which MessageTimeline provides.
 
-import { timelineNodeItemIndex, timelineNodeTurnIndex, type TimelineNode } from '../../utils/subagentGrouping';
-import type { PendingCutPosition } from './editResendFlow.svelte';
+import { compareTimelinePositions, type TimelinePosition } from '../../utils/timelinePosition';
+import { timelineNodeRepresentativeItem, type TimelineNode } from '../../utils/subagentGrouping';
 
 /** Whether `node` sits strictly after the cut, compared by its first item. */
-export function isAfterPendingCut(node: TimelineNode, cut: PendingCutPosition | null): boolean {
-  if (!cut) return false;
-  const turnIndex = timelineNodeTurnIndex(node);
-  if (turnIndex !== cut.turnIndex) return turnIndex > cut.turnIndex;
-  return timelineNodeItemIndex(node) > cut.itemIndex;
+export function isAfterPendingCut(node: TimelineNode, cut: TimelinePosition | null): boolean {
+  return cut !== null && compareTimelinePositions(timelineNodeRepresentativeItem(node), cut) > 0;
 }
 
 /** What a run reads to dim the members a cut destroys inside it. */

@@ -1,3 +1,4 @@
+import type { TimelinePosition } from '../../utils/timelinePosition';
 import { conversationMutationReconciler } from '../../stores/reconcileConversationMutation';
 import type { UserMessageRevertedEvent } from '../../types/messageRevert';
 import { beginThreadInterrupt, finishThreadInterrupt } from '../../stores/threadInterruptState.svelte';
@@ -103,11 +104,6 @@ type EditFlow =
 
 type ExecutingFlow = Extract<EditFlow, { stage: 'executing' }>;
 
-export interface PendingCutPosition {
-  turnIndex: number;
-  itemIndex: number;
-}
-
 // ---------------------------------------------------------------------------
 // Per-thread execution registry.
 //
@@ -179,7 +175,7 @@ export interface EditResendFlowHandle {
    * Claude's item-granular cut can keep anchor-turn rows that PRECEDE the
    * anchor, and those are not doomed.
    */
-  readonly pendingCutAfter: PendingCutPosition | null;
+  readonly pendingCutAfter: TimelinePosition | null;
   readonly confirmOpen: boolean;
   readonly confirmDescription: string;
   /** Open the in-place editor on a past user message. */
@@ -529,7 +525,7 @@ export function createEditResendFlow(opts: EditResendFlowOptions): EditResendFlo
     };
   });
 
-  const pendingCutAfter = $derived.by<PendingCutPosition | null>(() => {
+  const pendingCutAfter = $derived.by<TimelinePosition | null>(() => {
     const current = flow;
     if (current?.stage !== 'executing') return null;
     const granularity = getProviderDefinition(pane.thread?.provider)?.features.rollbackGranularity;

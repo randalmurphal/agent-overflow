@@ -1,8 +1,9 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import { rowUiRetentionChanged } from '../utils/rowUiRetention';
 import { activityRunSummaryFieldsChanged } from '../utils/activityRunGrouping';
 import { itemTimelineStructureChanged } from '../utils/timelineStructure';
-import { adoptRevIfEqual, compareItemsByTimelinePosition, compareItemToCursor, cursorsAfterItemUpserts, isItemStatusRegression, type TimelineCursorLike } from './threadItems';
+import { adoptRevIfEqual, cursorsAfterItemUpserts, isItemStatusRegression, type TimelineCursorLike } from './threadItems';
 import type { RunRefusal } from './activityRunStubs';
 
 export interface ApplyItemUpsertsToWindowOptions {
@@ -106,7 +107,7 @@ function positionUpperBound(rows: readonly Item[], item: Item): number {
   let hi = rows.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (compareItemsByTimelinePosition(rows[mid], item) <= 0) lo = mid + 1;
+    if (compareTimelinePositions(rows[mid], item) <= 0) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -121,8 +122,8 @@ function positionUpperBound(rows: readonly Item[], item: Item): number {
 function placeAdmittedRows(rows: Item[], admitted: readonly Item[]): number {
   let sorted = admitted;
   for (let index = 1; index < admitted.length; index += 1) {
-    if (compareItemsByTimelinePosition(admitted[index - 1], admitted[index]) > 0) {
-      sorted = [...admitted].sort(compareItemsByTimelinePosition);
+    if (compareTimelinePositions(admitted[index - 1], admitted[index]) > 0) {
+      sorted = [...admitted].sort(compareTimelinePositions);
       break;
     }
   }
@@ -136,7 +137,7 @@ function placeAdmittedRows(rows: Item[], admitted: readonly Item[]): number {
   let h = 0;
   let a = 0;
   while (h < held.length && a < sorted.length) {
-    if (compareItemsByTimelinePosition(held[h], sorted[a]) <= 0) rows.push(held[h++]);
+    if (compareTimelinePositions(held[h], sorted[a]) <= 0) rows.push(held[h++]);
     else rows.push(sorted[a++]);
   }
   while (h < held.length) rows.push(held[h++]);
@@ -227,7 +228,7 @@ export function applyItemUpsertsToWindow({
       if (adoptRevIfEqual(previous, item)) continue;
       if (existingIndex < current.length) {
         writes.set(existingIndex, item);
-        if (compareItemsByTimelinePosition(previous, item) !== 0) heldRowMoved = true;
+        if (compareTimelinePositions(previous, item) !== 0) heldRowMoved = true;
       } else {
         admitted[existingIndex - current.length] = item;
       }
@@ -247,7 +248,7 @@ export function applyItemUpsertsToWindow({
 
     if (
       floorCursor
-      && compareItemToCursor(item, floorCursor) < 0
+      && compareTimelinePositions(item, floorCursor) < 0
       && (scopeRootId !== undefined || item.turnIndex < floorCursor.turnIndex || hasMoreHistory === true)
     ) {
       droppedOlderItems = hasMoreHistory !== true;
@@ -257,7 +258,7 @@ export function applyItemUpsertsToWindow({
     if (
       ceilingCursor !== null
       && hasMoreNewer
-      && compareItemToCursor(item, ceilingCursor) > 0
+      && compareTimelinePositions(item, ceilingCursor) > 0
     ) {
       droppedNewerItems = true;
       continue;
@@ -307,7 +308,7 @@ export function applyItemUpsertsToWindow({
       // A held row changed position, which only corrections do: re-sort
       // the whole window rather than track the move.
       for (const item of admitted) items.push(item);
-      items.sort(compareItemsByTimelinePosition);
+      items.sort(compareTimelinePositions);
       reindexFrom = 0;
     } else if (admitted.length > 0) {
       reindexFrom = Math.min(reindexFrom, placeAdmittedRows(items, admitted));

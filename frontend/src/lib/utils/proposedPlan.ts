@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from './timelinePosition';
 import type {
   Item,
   ProposedPlanItemMeta,
@@ -174,9 +175,7 @@ export function latestProposedPlanItem(
 }
 
 export function comparePlanItemPosition(a: Item, b: Item): number {
-  if (a.turnIndex !== b.turnIndex) return a.turnIndex - b.turnIndex;
-  if (a.itemIndex !== b.itemIndex) return a.itemIndex - b.itemIndex;
-  return a.updatedAt - b.updatedAt;
+  return compareTimelinePositions(a, b) || a.updatedAt - b.updatedAt;
 }
 
 export function splitProposedPlanMarkdownBlocks(markdown: string): ProposedPlanMarkdownBlock[] {

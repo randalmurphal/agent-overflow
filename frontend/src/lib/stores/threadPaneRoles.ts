@@ -43,6 +43,7 @@
 // fails to compile the moment `ThreadPane` stops satisfying a role, and
 // the error names the role.
 
+import type { TimelinePosition } from '../utils/timelinePosition';
 import type { Item, Thread } from '../types/models';
 import type { WorkspaceRef } from '../types/git';
 import type { ThreadAssistantReveal } from './threadAssistantReveal.svelte';
@@ -59,7 +60,6 @@ import type {
   UserInputRequest,
 } from '../types/events';
 import type { AttachmentPreviewCache } from './attachmentPreview.svelte';
-import type { RevealBoundary } from '../utils/subagentGrouping';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import type { PaneErrorRow } from './threadPaneErrors.svelte';
 import type { UnsavedThreadRowsEvent } from '../../../bindings/agent-overflow/internal/app/models';
@@ -280,7 +280,7 @@ export interface RowUiRegistry {
  * `chat/ToolCallCard.svelte`, `chat/ActivityRun.svelte`, `App.svelte`.
  */
 export interface RevealRead {
-  readonly revealBoundary: RevealBoundary | null;
+  readonly revealBoundary: TimelinePosition | null;
   readonly liveThinkingTailForItem: (itemId: string) => string | null;
   readonly liveThinkingWindowForItem: (itemId: string) => TextWindow | null;
   readonly isItemSmoothing: (itemId: string) => boolean;

@@ -17,6 +17,7 @@
 // backend aggregates decorated on its anchor row, ratcheted against any rows
 // a scoped window does load.
 
+import { compareTimelinePositions, type TimelinePosition } from './timelinePosition';
 import type { Item } from '../types/models';
 import { userMessageIdentity } from './userMessageIdentity';
 import { parseJsonObject } from './parseJsonObject';
@@ -359,19 +360,6 @@ export interface ActivityRunNode {
 }
 
 /**
- * Compare two items by their (turnIndex, itemIndex) coordinate.
- * Callers usually feed the store's listing in order, but this keeps the
- * grouping deterministic when consumers concatenate from multiple sources.
- * Equal coordinates intentionally return 0 so stable sort preserves the
- * backend/store arrival order used by the transcript.
- */
-function compareItems(a: Item, b: Item): number {
-  if (a.turnIndex !== b.turnIndex) return a.turnIndex - b.turnIndex;
-  if (a.itemIndex !== b.itemIndex) return a.itemIndex - b.itemIndex;
-  return 0;
-}
-
-/**
  * Normalize raw summary text into the collapsed-header preview shape:
  * whitespace collapsed, capped at PREVIEW_MAX_CHARS with an ellipsis.
  */
@@ -464,7 +452,8 @@ function isWaitCarrier(item: Item): boolean {
     || isCodexWaitAgentCarrier(item);
 }
 
-function timelineNodeRootItem(node: TimelineNode): Item {
+/** The item whose position represents `node` (leaf, anchor, or first member). */
+export function timelineNodeRepresentativeItem(node: TimelineNode): Item {
   if (node.kind === 'leaf') return node.item;
   // A card's position is its anchor's: the launch for an awaited card, the
   // completion sibling for a detached launch's card (see
@@ -474,7 +463,7 @@ function timelineNodeRootItem(node: TimelineNode): Item {
   if (node.kind === 'read_group') return node.members[0];
   // A run's position is its first member's position — that is what orders
   // it against prose rows and what the reveal gate compares against.
-  if (node.kind === 'activity_run') return timelineNodeRootItem(node.children[0]);
+  if (node.kind === 'activity_run') return timelineNodeRepresentativeItem(node.children[0]);
   const _exhaustive: never = node;
   return _exhaustive;
 }
@@ -790,27 +779,6 @@ export function collectTimelineNodeItemIds(node: TimelineNode, out: Set<string>)
   for (const child of node.children) collectTimelineNodeItemIds(child, out);
 }
 
-/** Turn index of the leaf or structural node's first represented item. */
-export function timelineNodeTurnIndex(node: TimelineNode): number {
-  return timelineNodeRootItem(node).turnIndex;
-}
-
-/** Item index of the leaf or structural node's first represented item. */
-export function timelineNodeItemIndex(node: TimelineNode): number {
-  return timelineNodeRootItem(node).itemIndex;
-}
-
-/**
- * The last top-level item position the timeline may render while a turn is
- * streaming. Items strictly after it are withheld by `sliceRevealedNodes`
- * until the reveal sequencer advances the boundary. `null` means "no gate —
- * render everything", which is the steady state outside live streaming.
- */
-export interface RevealBoundary {
-  turnIndex: number;
-  itemIndex: number;
-}
-
 /**
  * Returns the prefix of `nodes` whose representative (turnIndex, itemIndex)
  * is at or before `boundary`. `nodes` is already in (turnIndex, itemIndex)
@@ -825,16 +793,11 @@ export interface RevealBoundary {
  */
 export function sliceRevealedNodes(
   nodes: TimelineNode[],
-  boundary: RevealBoundary | null,
+  boundary: TimelinePosition | null,
 ): TimelineNode[] {
   if (!boundary) return nodes;
   for (let i = 0; i < nodes.length; i++) {
-    const turnIndex = timelineNodeTurnIndex(nodes[i]);
-    const itemIndex = timelineNodeItemIndex(nodes[i]);
-    const afterBoundary =
-      turnIndex > boundary.turnIndex ||
-      (turnIndex === boundary.turnIndex && itemIndex > boundary.itemIndex);
-    if (afterBoundary) return nodes.slice(0, i);
+    if (compareTimelinePositions(timelineNodeRepresentativeItem(nodes[i]), boundary) > 0) return nodes.slice(0, i);
   }
   return nodes;
 }
@@ -891,11 +854,6 @@ export function isToolTextBoundary(nodes: readonly TimelineNode[], index: number
  */
 export function itemTurnIndexKey(item: Item): number {
   return item.turnIndex;
-}
-
-/** The item whose position represents `node` (leaf, anchor, or first member). */
-export function timelineNodeRepresentativeItem(node: TimelineNode): Item {
-  return timelineNodeRootItem(node);
 }
 
 /**
@@ -1046,7 +1004,7 @@ export function groupItemsBySubagent(
     }
     if (i > 0) {
       const prev = items[i - 1];
-      if (compareItems(prev, item) > 0) {
+      if (compareTimelinePositions(prev, item) > 0) {
         alreadySorted = false;
       }
     }
@@ -1057,7 +1015,7 @@ export function groupItemsBySubagent(
 
   // Work on a shallow copy sorted in canonical order so callers may pass
   // any collection (e.g., a subset) without needing to pre-sort.
-  const sortedWithCarriers = alreadySorted ? items : [...items].sort(compareItems);
+  const sortedWithCarriers = alreadySorted ? items : [...items].sort(compareTimelinePositions);
   const itemByID = new Map<string, Item>();
   const waitCompletionPayloadCarrierByPayloadID = new Map<string, string>();
   const waitChildrenByCarrierID = new Map<string, Item[]>();
@@ -1248,7 +1206,7 @@ export function groupItemsBySubagent(
 
   // Stable chronological order within each bucket.
   for (const bucket of childrenByParent.values()) {
-    bucket.sort(compareItems);
+    bucket.sort(compareTimelinePositions);
   }
 
   // ---- §E6 resume rounds: slice the root's bucket per round -----------
@@ -1264,7 +1222,7 @@ export function groupItemsBySubagent(
     for (const [rootID, carriers] of resumeCarriersByRoot) {
       const bucket = childrenByParent.get(rootID);
       if (bucket === undefined || bucket.length === 0) continue;
-      if (carriers.length > 1) carriers.sort(compareItems);
+      if (carriers.length > 1) carriers.sort(compareTimelinePositions);
       const indexByID = new Map<string, number>();
       for (let i = 0; i < bucket.length; i += 1) indexByID.set(bucket[i].id, i);
       // One forward scan across every carrier (the fallback cursor never
@@ -1306,7 +1264,7 @@ export function groupItemsBySubagent(
           // only — and iterative, because a spread-apply push throws
           // RangeError on a wide enough round.
           for (const row of round) existing.push(row);
-          existing.sort(compareItems);
+          existing.sort(compareTimelinePositions);
         }
         end = start;
       }

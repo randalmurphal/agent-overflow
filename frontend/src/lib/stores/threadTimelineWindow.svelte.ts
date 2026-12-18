@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import { threadBackend } from '../transport/entityIndex';
 import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import { tick } from 'svelte';
@@ -13,9 +14,6 @@ import {
 } from './bindings';
 import { addErrorToast, addToast } from './toast.svelte';
 import {
-  compareCursors,
-  compareItemsByTimelinePosition,
-  compareItemToCursor,
   cursorFromItem,
   cursorsAfterItemUpserts,
   cursorIsValid,
@@ -203,7 +201,7 @@ function cloneCursor(
 // Same position on the full cursor: item-level movement within one turn
 // counts as movement.
 function sameCursor(a: TimelineCursorLike | null, b: TimelineCursorLike | null): boolean {
-  return a === null || b === null ? a === b : compareCursors(a, b) === 0;
+  return a === null || b === null ? a === b : compareTimelinePositions(a, b) === 0;
 }
 
 function cursorForBinding(cursor: TimelineCursorLike): {
@@ -503,7 +501,7 @@ export function createThreadTimelineWindow(
     newest: TimelineCursorLike,
   ): Item[] {
     return sourceItems.filter((item) =>
-      compareItemToCursor(item, oldest) >= 0 && compareItemToCursor(item, newest) <= 0);
+      compareTimelinePositions(item, oldest) >= 0 && compareTimelinePositions(item, newest) <= 0);
   }
 
   /**
@@ -521,16 +519,16 @@ export function createThreadTimelineWindow(
     let newest: TimelineCursorLike | null = null;
     for (const item of sourceItems) {
       if (!visible.has(item.id)) continue;
-      if (!oldest || compareItemToCursor(item, oldest) < 0) oldest = cursorFromItem(item);
-      if (!newest || compareItemToCursor(item, newest) > 0) newest = cursorFromItem(item);
+      if (!oldest || compareTimelinePositions(item, oldest) < 0) oldest = cursorFromItem(item);
+      if (!newest || compareTimelinePositions(item, newest) > 0) newest = cursorFromItem(item);
     }
     if (!oldest || !newest) return null;
     let first = -1;
     let last = -1;
     for (let index = 0; index < topLevel.length; index += 1) {
       const item = topLevel[index];
-      if (first < 0 && compareItemToCursor(item, oldest) >= 0) first = index;
-      if (compareItemToCursor(item, newest) <= 0) last = index;
+      if (first < 0 && compareTimelinePositions(item, oldest) >= 0) first = index;
+      if (compareTimelinePositions(item, newest) <= 0) last = index;
       else break;
     }
     if (first < 0 || last < first) return null;
@@ -838,8 +836,8 @@ export function createThreadTimelineWindow(
     for (const item of rows) {
       if (!includes(item)) continue;
       const cursor = cursorFromItem(item);
-      if (!oldest || compareCursors(cursor, oldest) < 0) oldest = cursor;
-      if (!newest || compareCursors(cursor, newest) > 0) newest = cursor;
+      if (!oldest || compareTimelinePositions(cursor, oldest) < 0) oldest = cursor;
+      if (!newest || compareTimelinePositions(cursor, newest) > 0) newest = cursor;
     }
     setLoadedCursors(oldest, newest);
   }
@@ -862,8 +860,8 @@ export function createThreadTimelineWindow(
     for (const item of changedItems) {
       if (!includes(item)) continue;
       const cursor = cursorFromItem(item);
-      if (!hasMoreHistory && (!oldest || compareCursors(cursor, oldest) < 0)) oldest = cursor;
-      if (!hasMoreNewer && (!newest || compareCursors(cursor, newest) > 0)) newest = cursor;
+      if (!hasMoreHistory && (!oldest || compareTimelinePositions(cursor, oldest) < 0)) oldest = cursor;
+      if (!hasMoreNewer && (!newest || compareTimelinePositions(cursor, newest) > 0)) newest = cursor;
     }
     if (oldest !== oldestLoadedCursor || newest !== newestLoadedCursor) {
       setLoadedCursors(oldest, newest);
@@ -951,7 +949,7 @@ export function createThreadTimelineWindow(
           : prepend.some(
               (item) =>
                 !currentIds.has(item.id) &&
-                compareItemsByTimelinePosition(item, currentFirst) < 0,
+                compareTimelinePositions(item, currentFirst) < 0,
             );
       const merged = mergeItemsById(prepend, options.getItems());
       const pageBounds = cursorsAfterItemUpserts(
@@ -959,7 +957,7 @@ export function createThreadTimelineWindow(
         prepend, options.getItems(), currentThread.id, includes,
       );
       let nextFloor = pageBounds.oldest ?? cloneCursor(oldestLoadedCursor) ?? floor;
-      if (oldestLoadedCursor && compareCursors(nextFloor, oldestLoadedCursor) > 0) {
+      if (oldestLoadedCursor && compareTimelinePositions(nextFloor, oldestLoadedCursor) > 0) {
         nextFloor = { ...oldestLoadedCursor };
       }
       // Prepend and the opposite-edge cut land in one flush. The cut keeps
@@ -1191,7 +1189,7 @@ export function createThreadTimelineWindow(
           : append.some(
               (item) =>
                 !currentIds.has(item.id) &&
-                compareItemsByTimelinePosition(item, currentLast) > 0,
+                compareTimelinePositions(item, currentLast) > 0,
             );
       const merged = mergeItemsById(append, options.getItems());
       const pageBounds = cursorsAfterItemUpserts(
@@ -1199,7 +1197,7 @@ export function createThreadTimelineWindow(
         append, options.getItems(), currentThread.id, includes,
       );
       let nextCeiling = pageBounds.newest ?? cloneCursor(newestLoadedCursor) ?? ceiling;
-      if (newestLoadedCursor && compareCursors(nextCeiling, newestLoadedCursor) < 0) {
+      if (newestLoadedCursor && compareTimelinePositions(nextCeiling, newestLoadedCursor) < 0) {
         nextCeiling = { ...newestLoadedCursor };
       }
       // Mirror of loadOlder's cut: append and head-drop in one flush, the

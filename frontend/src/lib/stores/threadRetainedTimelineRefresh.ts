@@ -1,8 +1,9 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { PagedItems, TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { ListItemsBeforeCursor, ListItemsAfterCursor } from './bindings';
 import { SLICE_AROUND_ITEM_BUDGET, type TimelinePageShape } from './threadPaneShared';
-import { compareCursors, mergeItemsById } from './threadItems';
+import { mergeItemsById } from './threadItems';
 import { groupActivityRunSpans } from '../utils/activityRunSpans';
 import { refreshRetainedRunWindows } from './threadRetainedRunRefresh';
 import { isWindowedTimelineRow } from '../utils/activityRunSpans';
@@ -61,7 +62,7 @@ export async function refreshRetainedTimelineWindow(options: {
     for (const item of items) if (isWindowedTimelineRow(item, selection)) ids.add(item.id);
   };
   addItems(page.items as Item[]);
-  while (current() && floor && page.hasMoreOlder && compareCursors(page.oldestCursor, floor) > 0
+  while (current() && floor && page.hasMoreOlder && compareTimelinePositions(page.oldestCursor, floor) > 0
     && (!retained.followingTail || ids.size < Math.max(retained.count, SLICE_AROUND_ITEM_BUDGET))) {
     const before = page.oldestCursor;
     const older = await withBackendTarget(backend, () => ListItemsBeforeCursor(threadId, before,
@@ -72,14 +73,14 @@ export async function refreshRetainedTimelineWindow(options: {
       revise({ hasMore: false, hasMoreOlder: false });
       break;
     }
-    if (compareCursors(older.oldestCursor, before) >= 0) throw new Error('History refresh did not advance');
+    if (compareTimelinePositions(older.oldestCursor, before) >= 0) throw new Error('History refresh did not advance');
     addItems(older.items as Item[]);
     for (const run of older.runs ?? []) if (!runs.has(run.firstItemId)) runs.set(run.firstItemId, run);
     revise({ oldestCursor: older.oldestCursor,
       oldestTurnIndex: older.oldestTurnIndex, hasMore: older.hasMoreOlder, hasMoreOlder: older.hasMoreOlder });
   }
   const ceiling = retained.newest;
-  while (current() && !retained.followingTail && ceiling && page.hasMoreNewer && compareCursors(page.newestCursor, ceiling) < 0) {
+  while (current() && !retained.followingTail && ceiling && page.hasMoreNewer && compareTimelinePositions(page.newestCursor, ceiling) < 0) {
     const after = page.newestCursor;
     const newer = await withBackendTarget(backend, () => ListItemsAfterCursor(threadId, after,
       SLICE_AROUND_ITEM_BUDGET, shape, selection));
@@ -89,7 +90,7 @@ export async function refreshRetainedTimelineWindow(options: {
       revise({ hasMoreNewer: false });
       break;
     }
-    if (compareCursors(newer.newestCursor, after) <= 0) throw new Error('History refresh did not advance');
+    if (compareTimelinePositions(newer.newestCursor, after) <= 0) throw new Error('History refresh did not advance');
     addItems(newer.items as Item[]);
     for (const run of newer.runs ?? []) runs.set(run.firstItemId, run);
     revise({ newestCursor: newer.newestCursor,
@@ -98,6 +99,6 @@ export async function refreshRetainedTimelineWindow(options: {
   if (!current()) return options.page;
   if (chunks.length > 1) revise({ items: mergeItemsById(chunks.flat(), []), runs: [...runs.values()] });
   const retainedRuns = retained.runs.filter(span => !retained.followingTail || span.items.some(item =>
-    compareCursors(item, page.oldestCursor) >= 0 && compareCursors(item, page.newestCursor) <= 0));
+    compareTimelinePositions(item, page.oldestCursor) >= 0 && compareTimelinePositions(item, page.newestCursor) <= 0));
   return refreshRetainedRunWindows(threadId, page, retainedRuns, shape, current, selection, retained.followingTail);
 }

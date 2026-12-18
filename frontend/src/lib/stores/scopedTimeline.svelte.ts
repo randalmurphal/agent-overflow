@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import { untrack } from 'svelte';
 import type { Item, Thread } from '../types/models';
 import type { TimelineSelection, TimelineScopeContext } from '../../../bindings/agent-overflow/internal/store/models';
@@ -22,7 +23,7 @@ import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { getThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { includesDigestItem, withinDigestExecution } from './timelineDigest';
 import { isWindowedTimelineRow } from '../utils/activityRunSpans';
-import { appendPositionedDelta, applyItemPatchFields, compareItemsByTimelinePosition, isItemStatusRegression, snapshotRowSupersedesLive } from './threadItems';
+import { appendPositionedDelta, applyItemPatchFields, isItemStatusRegression, snapshotRowSupersedesLive } from './threadItems';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { parseJsonObject } from '../utils/parseJsonObject';
@@ -268,7 +269,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
       else next.delete(id);
     }
     const { items, refusals } = runs.admitCarriedRows(
-      [...next.values()].sort(compareItemsByTimelinePosition), page.items as Item[],
+      [...next.values()].sort(compareTimelinePositions), page.items as Item[],
       page.runs);
     for (const { item } of refusals) next.delete(item.id);
     installTimelineItems(items, {

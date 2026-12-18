@@ -1,3 +1,4 @@
+import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { ItemDeltaEvent, ItemPatchEvent } from '../types/events';
 import { userMessageIdentity } from '../utils/userMessageIdentity';
@@ -86,29 +87,8 @@ export function applyItemPatchFields(item: Item, patch: ItemPatchEvent['patch'])
   };
 }
 
-export interface TimelineCursorLike {
-  turnIndex: number;
-  itemIndex: number;
+export interface TimelineCursorLike extends TimelinePosition {
   itemId?: string;
-}
-
-export function compareItemsByTimelinePosition(a: Item, b: Item): number {
-  if (a.turnIndex !== b.turnIndex) return a.turnIndex - b.turnIndex;
-  if (a.itemIndex !== b.itemIndex) return a.itemIndex - b.itemIndex;
-  return 0;
-}
-
-export function compareCursors(a: TimelineCursorLike, b: TimelineCursorLike): number {
-  if (a.turnIndex !== b.turnIndex) return a.turnIndex - b.turnIndex;
-  if (a.itemIndex !== b.itemIndex) return a.itemIndex - b.itemIndex;
-  return 0;
-}
-
-export function compareItemToCursor(item: Pick<Item, 'id' | 'turnIndex' | 'itemIndex'>, cursor: TimelineCursorLike): number {
-  return compareCursors(
-    { turnIndex: item.turnIndex, itemIndex: item.itemIndex, itemId: item.id },
-    cursor,
-  );
 }
 
 export function cursorFromItem(item: Item): TimelineCursorLike {
@@ -152,7 +132,7 @@ export function itemWithinLoadedWindow(
   newest: TimelineCursorLike | null,
 ): boolean {
   if (!oldest || !newest) return true;
-  return compareItemToCursor(item, oldest) >= 0 && compareItemToCursor(item, newest) <= 0;
+  return compareTimelinePositions(item, oldest) >= 0 && compareTimelinePositions(item, newest) <= 0;
 }
 
 /** Reconcile page cuts before admission; moved outliers must not skip unloaded history. */
@@ -167,8 +147,8 @@ export function cursorsAfterItemUpserts(
   const result = { oldest: oldest ?? null, newest: newest ?? null };
   if (!oldest || !newest) return result;
   if (!incoming.some(item => (threadId === null || item.threadId === threadId)
-    && ((item.id === oldest.itemId && compareItemToCursor(item, oldest) !== 0)
-      || (item.id === newest.itemId && compareItemToCursor(item, newest) !== 0)
+    && ((item.id === oldest.itemId && compareTimelinePositions(item, oldest) !== 0)
+      || (item.id === newest.itemId && compareTimelinePositions(item, newest) !== 0)
       || userMessageIdentity(item) !== null))) return result;
   const updates = new Map(incoming
     .filter((item) => threadId === null || item.threadId === threadId)
@@ -191,11 +171,11 @@ export function cursorsAfterItemUpserts(
   const updateFor = (id: string) => updates.get(id) ?? confirmations.get(id);
   const movesAnchor = [oldest, newest].some((cursor) => {
     const updated = cursor.itemId ? updateFor(cursor.itemId) : undefined;
-    return updated && (updated.id !== cursor.itemId || compareItemToCursor(updated, cursor) !== 0);
+    return updated && (updated.id !== cursor.itemId || compareTimelinePositions(updated, cursor) !== 0);
   });
   if (!movesAnchor) return result;
   const covered = current.filter((item) => includes(item)
-    && compareItemToCursor(item, oldest) >= 0 && compareItemToCursor(item, newest) <= 0);
+    && compareTimelinePositions(item, oldest) >= 0 && compareTimelinePositions(item, newest) <= 0);
   const projected = covered.map((item) => updateFor(item.id) ?? item);
   // A suffix insertion translates the entire loaded span. Check every row,
   // not just the endpoints: an isolated moved prompt proves no such coverage.
@@ -206,14 +186,14 @@ export function cursorsAfterItemUpserts(
     const anchor = cursor.itemId ? updateFor(cursor.itemId) : undefined;
     if (!anchor || !covered.some((item) => item.id === cursor.itemId)) return cursor;
     let next = cursorFromItem(anchor);
-    if (compareCursors(next, cursor) === 0 || translated) return next;
+    if (compareTimelinePositions(next, cursor) === 0 || translated) return next;
     // Keep all surviving covered rows inside the cuts when an anchor moves
     // inward. Rows that moved outside the old span are loaded outliers.
     for (const item of projected) {
-      if (compareItemToCursor(item, oldest!) < 0 || compareItemToCursor(item, newest!) > 0) continue;
-      if (compareItemToCursor(item, next) * direction > 0) next = cursorFromItem(item);
+      if (compareTimelinePositions(item, oldest!) < 0 || compareTimelinePositions(item, newest!) > 0) continue;
+      if (compareTimelinePositions(item, next) * direction > 0) next = cursorFromItem(item);
     }
-    if (compareCursors(next, cursor) * direction <= 0) return next;
+    if (compareTimelinePositions(next, cursor) * direction <= 0) return next;
     // Extending into an unloaded gap needs every intervening coordinate in
     // this batch. Otherwise retain a numeric cut, detached from the outlier.
     const distance = (next.itemIndex - cursor.itemIndex) * direction;
@@ -229,7 +209,7 @@ export function cursorsAfterItemUpserts(
   }
   result.oldest = reconcile(oldest, -1);
   result.newest = reconcile(newest, 1);
-  if (compareCursors(result.oldest, result.newest) > 0) {
+  if (compareTimelinePositions(result.oldest, result.newest) > 0) {
     result.oldest = { turnIndex: oldest.turnIndex, itemIndex: oldest.itemIndex };
     result.newest = { turnIndex: newest.turnIndex, itemIndex: newest.itemIndex };
   }
@@ -403,7 +383,7 @@ export function mergeItemsById(incoming: readonly Item[], current: readonly Item
   }
   if (!changed) return current as Item[];
   const merged = Array.from(byId.values());
-  merged.sort(compareItemsByTimelinePosition);
+  merged.sort(compareTimelinePositions);
   return merged;
 }
 
@@ -513,7 +493,7 @@ export function reconcileSnapshotPage(
   // live arrivals are appended out of position by construction, and the
   // window's order is a property callers rely on rather than something
   // the wire is trusted to have got right.
-  next.sort(compareItemsByTimelinePosition);
+  next.sort(compareTimelinePositions);
 
   if (next.length !== current.length) return next;
   for (let index = 0; index < current.length; index += 1) {
@@ -546,6 +526,6 @@ export function mergeMissingItemsById(incoming: readonly Item[], current: readon
   }
   if (additions.length === 0) return current as Item[];
   const merged = current.concat(additions);
-  merged.sort(compareItemsByTimelinePosition);
+  merged.sort(compareTimelinePositions);
   return merged;
 }

@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import { applyItemUpsertsToWindow } from './threadItemUpserts';
 import { cursorFromItem, itemsWithinLoadedWindow } from './threadItems';
 import { describe, expect, it } from 'vitest';
@@ -8,7 +9,6 @@ import {
   applyItemPatchFields,
   reconcileSnapshotPage,
   snapshotRowSupersedesLive,
-  compareItemsByTimelinePosition,
   cursorIsValid,
   itemsForThread,
   itemsRenderEqual,
@@ -46,7 +46,7 @@ describe('threadItems', () => {
       makeItem({ id: 'b', turnIndex: 1, itemIndex: 2 }),
       makeItem({ id: 'a', turnIndex: 0, itemIndex: 9 }),
       makeItem({ id: 'c', turnIndex: 1, itemIndex: 1 }),
-    ].sort(compareItemsByTimelinePosition);
+    ].sort(compareTimelinePositions);
 
     expect(sorted.map((item) => item.id)).toEqual(['a', 'c', 'b']);
   });

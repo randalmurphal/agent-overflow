@@ -17,10 +17,10 @@
 // edge is history the pane pages back to, so it is in the timeline already:
 // a pane that does not hold it learns its position from `deliveredAt`.
 
+import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
-import type { RevealBoundary } from '../utils/subagentGrouping';
 import type { FlushedItem } from './sendQueue.svelte';
-import { compareCursors, compareItemToCursor, itemWithinLoadedWindow, type TimelineCursorLike } from './threadItems';
+import { itemWithinLoadedWindow, type TimelineCursorLike } from './threadItems';
 import { isPendingFlushRow } from '../utils/userMessageMeta';
 
 /** The pane's loaded-window edges, as the projection reads them. */
@@ -32,11 +32,11 @@ export interface LoadedWindowEdges {
 /** A loaded, confirmed row renders when the reveal gate passes its position. */
 export function itemIsRevealed(
   item: Item,
-  revealBoundary: RevealBoundary | null,
+  revealBoundary: TimelinePosition | null,
 ): boolean {
   if (isPendingFlushRow(item)) return false;
   if (revealBoundary === null) return true;
-  return compareItemToCursor(item, revealBoundary) <= 0;
+  return compareTimelinePositions(item, revealBoundary) <= 0;
 }
 
 /**
@@ -49,7 +49,7 @@ export function itemIsRevealed(
 export function flushedUserItemIdsInTimeline(
   pending: readonly FlushedItem[],
   getItemById: (itemId: string) => Item | undefined,
-  revealBoundary: RevealBoundary | null,
+  revealBoundary: TimelinePosition | null,
   window: LoadedWindowEdges,
 ): string[] {
   if (pending.length === 0) return [];
@@ -57,7 +57,7 @@ export function flushedUserItemIdsInTimeline(
   for (const entry of pending) {
     const item = getItemById(entry.userItemId);
     const delivered = item && !isPendingFlushRow(item) ? item : entry.deliveredAt;
-    if (delivered && window.oldest && compareCursors(delivered, window.oldest) < 0) {
+    if (delivered && window.oldest && compareTimelinePositions(delivered, window.oldest) < 0) {
       inTimeline.push(entry.userItemId);
       continue;
     }

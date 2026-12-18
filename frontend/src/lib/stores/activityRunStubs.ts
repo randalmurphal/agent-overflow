@@ -17,6 +17,7 @@
 // call is then refused as stale, which reloads the window
 // (docs/architecture/timeline-window-pages.md §1).
 
+import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type {
   ActivityRunGroup,
@@ -89,17 +90,6 @@ export function mcpTextOf(item: Item): string {
   return JSON.stringify(mcp);
 }
 
-/** A timeline position: a row's `(turnIndex, itemIndex)`. */
-export interface RunCoordinate {
-  turnIndex: number;
-  itemIndex: number;
-}
-
-export function compareCoordinates(a: RunCoordinate, b: RunCoordinate): number {
-  if (a.turnIndex !== b.turnIndex) return a.turnIndex - b.turnIndex;
-  return a.itemIndex - b.itemIndex;
-}
-
 /**
  * A row the pane refused because it belongs to a part of a held run the
  * pane does not hold (`threadActivityRuns.runCoveringUnshipped`), with the
@@ -163,7 +153,7 @@ export interface ActivityRunRecord {
    * a page stub cannot settle it, because the page may have been read
    * before the row existed.
    */
-  refusedThrough: RunCoordinate | null;
+  refusedThrough: TimelinePosition | null;
 }
 
 /** Records by `runFirstItemId`. */
@@ -334,10 +324,10 @@ export function invalidateActivityRun(record: ActivityRunRecord): void {
  * goes dirty and keeps the newest refused position for the refresh to
  * check (`settleRefusedRows`).
  */
-export function noteRefusedRow(record: ActivityRunRecord, row: RunCoordinate): void {
+export function noteRefusedRow(record: ActivityRunRecord, row: TimelinePosition): void {
   invalidateActivityRun(record);
   const through = record.refusedThrough;
-  if (through && compareCoordinates(row, through) <= 0) return;
+  if (through && compareTimelinePositions(row, through) <= 0) return;
   record.refusedThrough = { turnIndex: row.turnIndex, itemIndex: row.itemIndex };
 }
 
@@ -353,7 +343,7 @@ export function settleRefusedRows(record: ActivityRunRecord, stub: ActivityRunSt
   const through = record.refusedThrough;
   if (!through) return false;
   record.refusedThrough = null;
-  return compareCoordinates({ turnIndex: stub.lastTurnIndex, itemIndex: stub.lastItemIndex }, through) < 0;
+  return compareTimelinePositions({ turnIndex: stub.lastTurnIndex, itemIndex: stub.lastItemIndex }, through) < 0;
 }
 
 /**

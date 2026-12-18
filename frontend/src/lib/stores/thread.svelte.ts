@@ -24,6 +24,7 @@
 // Add per-thread runtime state to one of those (or a new one composed here),
 // never to a store beside the pane.
 
+import type { TimelinePosition } from '../utils/timelinePosition';
 import { untrack } from 'svelte';
 import type { Item, Thread } from '../types/models';
 import { parseUserMessageMeta } from '../utils/userMessageMeta';
@@ -47,7 +48,6 @@ import { leaseDuringSettle } from '../utils/scrollLeaseDuringTransition';
 import { createGitStatusView, type GitStatusView } from './gitStatusStore.svelte';
 import { workspaceRefForThread } from '../utils/workspaceKey';
 import type { WorkspaceRef } from '../types/git';
-import type { RevealBoundary } from '../utils/subagentGrouping';
 import type { ApplyItemUpsertsToWindowResult } from './threadItemUpserts';
 import { createLiveTodoState } from './liveTodoState.svelte';
 import { createThreadUnsavedRows } from './threadUnsavedRows.svelte';
@@ -1359,7 +1359,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
      * outside live streaming — render everything. See
      * threadRevealGate.svelte.ts `recomputeReveal`.
      */
-    get revealBoundary(): RevealBoundary | null {
+    get revealBoundary(): TimelinePosition | null {
       return streamingReveal.revealBoundary;
     },
 

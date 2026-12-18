@@ -2,6 +2,7 @@
 // rewrites held rows keeps the window's identity, admitted rows are placed
 // by position, and the id index and windowed-row count stay exact through
 // every chokepoint without a rebuild per batch.
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import { flushSync } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import { makeItem } from '../../test/helpers/chat';
@@ -11,7 +12,6 @@ import type { Item } from '../types/models';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { createThreadItemWindow } from './threadItemWindow.svelte';
 import { applyItemUpsertsToWindow } from './threadItemUpserts';
-import { compareItemsByTimelinePosition } from './threadItems';
 import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 
 const threadId = 't';
@@ -45,7 +45,7 @@ function harness(selection?: TimelineSelection) {
   function expectConsistent() {
     const items = window.getItems();
     for (let index = 1; index < items.length; index += 1) {
-      expect(compareItemsByTimelinePosition(items[index - 1], items[index])).toBeLessThanOrEqual(0);
+      expect(compareTimelinePositions(items[index - 1], items[index])).toBeLessThanOrEqual(0);
     }
     expect(window.itemIndexById.size).toBe(items.length);
     items.forEach((item, index) => {
@@ -201,7 +201,7 @@ describe('threadItemWindow upsert commit', () => {
           if (result && result.items !== held) {
             const written = new Map(result.rowWrites.map((write) => [write.index, write.item]));
             const expected = [...before.map((item, index) => written.get(index) ?? item), ...result.appendedItems]
-              .sort(compareItemsByTimelinePosition);
+              .sort(compareTimelinePositions);
             expect(h.window.getItems().map((item) => item.id)).toEqual(expected.map((item) => item.id));
           }
         }

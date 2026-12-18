@@ -10,7 +10,7 @@ import {
   nodeContainsItem,
   sliceRevealedNodes,
   timelineNodeItemId,
-  timelineNodeItemIndex,
+  timelineNodeRepresentativeItem,
   timelineNodeKey,
   visibleTimelineItemIdForItem,
   type SubagentGroupNode,
@@ -2230,10 +2230,10 @@ describe('sliceRevealedNodes', () => {
     expect(revealed.map(timelineNodeItemId)).toEqual(['a', 'b']);
   });
 
-  it('timelineNodeItemIndex reads the root item index for groups', () => {
+  it('orders groups by the position of their anchor', () => {
     const nodes = buildTimeline();
-    expect(timelineNodeItemIndex(nodes[0])).toBe(0); // think leaf
-    expect(timelineNodeItemIndex(nodes[1])).toBe(1); // Agent group → parent
+    expect(timelineNodeRepresentativeItem(nodes[0]).itemIndex).toBe(0); // think leaf
+    expect(timelineNodeRepresentativeItem(nodes[1]).itemIndex).toBe(1); // Agent group → parent
   });
 });
 
