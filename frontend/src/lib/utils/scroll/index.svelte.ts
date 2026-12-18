@@ -476,6 +476,9 @@ export function createUseStickToBottomController(
       return anchor.getBoundingClientRect().top + (sample.kind === 'moved' ? sample.delta : 0);
     }
     const before = intent.owner === 'following' ? null : anchorTop();
+    // A reader opening a disclosure has chosen a new anchor. Let the
+    // row grow without steering back to an earlier jump's destination.
+    if (before !== null) scrollInputRevision += 1;
     const release = pauseAutoScroll();
     try {
       // Only the synchronous change owns this layout flush. A later payload
