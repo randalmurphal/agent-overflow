@@ -361,23 +361,20 @@ func TestTryFlushQueue_NilDispatcher_DoesNotConsume(t *testing.T) {
 	}
 }
 
-func TestMaybeFlushQueueAtBoundary_BlocksOnLiveCodexSubagent(t *testing.T) {
+func TestMaybeFlushQueueAtBoundary_DispatchesDuringLiveCodexSubagent(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	seedCodexThreadWithLiveSubagent(t, st, "t-codex")
 	resumeChild(t, router, "t-codex", "spawn-active", "child-1")
 
 	rec := &recordingDispatcher{}
 	router.SetFlushDispatcher(rec.dispatch)
-	router.RegisterQueueItem("t-codex", makeQueueItem("queue:0", "wait for subagent"))
+	router.RegisterQueueItem("t-codex", makeQueueItem("queue:0", "during subagent"))
 
-	if router.maybeFlushQueueAtBoundary("t-codex", "") {
-		t.Fatal("maybeFlushQueueAtBoundary flushed despite live Codex subagent")
+	if !router.tryFlushQueue("t-codex", "") || len(rec.snapshot()) != 1 {
+		t.Fatal("live subagent blocked dispatch")
 	}
-	if !router.HasQueuedFlushItems("t-codex") {
-		t.Fatal("queue should remain while Codex subagent is live")
-	}
-	if calls := rec.snapshot(); len(calls) != 0 {
-		t.Fatalf("dispatcher calls: got %+v, want none", calls)
+	if len(router.ListLiveCodexAgentTasks("t-codex")) == 0 {
+		t.Fatal("dispatch retired the subagent")
 	}
 }
 

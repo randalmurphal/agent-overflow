@@ -3,7 +3,6 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -665,66 +664,6 @@ func releaseClaimedFlushItems(claimed, released []QueuedFlushItem) []QueuedFlush
 		return nil
 	}
 	return kept
-}
-
-func (r *Router) maybeFlushQueueAtBoundary(threadID, sessionToken string) bool {
-	if threadID == "" || !r.HasQueuedFlushItems(threadID) {
-		return false
-	}
-	active, err := r.hasQueueBlockingWork(threadID)
-	if err != nil {
-		// Failing closed avoids racing a message into provider context on
-		// incomplete lifecycle knowledge.
-		log.Printf("triage: queue boundary check failed for thread %s: %v", threadID, err)
-		return false
-	}
-	if active {
-		return false
-	}
-	return r.tryFlushQueue(threadID, sessionToken)
-}
-
-func (r *Router) hasQueueBlockingWork(threadID string) (bool, error) {
-	if r.store == nil {
-		return false, nil
-	}
-	if r.hasActiveCodexUnifiedExec(threadID) {
-		return true, nil
-	}
-	active, err := r.store.HasRunningTopLevelForegroundToolCall(threadID)
-	if err != nil {
-		return false, err
-	}
-	if active {
-		return true, nil
-	}
-	// The watch-task-excluding variant: a running Monitor observes
-	// rather than works, and a persistent one runs until session end;
-	// it must not starve a queued user send (claude-wire.md §E7).
-	active, err = r.store.HasQueueBlockingBackgroundToolCall(threadID)
-	if err != nil {
-		return false, err
-	}
-	if active {
-		return true, nil
-	}
-	return len(r.ListLiveCodexAgentTasks(threadID)) > 0, nil
-}
-
-func (r *Router) hasActiveCodexUnifiedExec(threadID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	st := r.threadStateIfPresent(threadID)
-	if st == nil || st.codexBackground == nil {
-		return false
-	}
-	state := st.codexBackground
-	for _, tracker := range state.unifiedExec {
-		if tracker != nil && !tracker.ended {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushItem {

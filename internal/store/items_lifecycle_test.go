@@ -2436,7 +2436,7 @@ func TestListIncompleteCodexSubagentOwnershipsIsCompactOrderedAndUnresolved(t *t
 // and seconds slower per call on a large thread.
 //
 // So the plan is asserted rather than the SQL. Each case is one of the outer
-// query SHAPES items_lifecycle.go splices the fragment into (a bare EXISTS, an
+// query SHAPES items_lifecycle.go splices the fragment into (an
 // INDEXED BY count, a JOIN through threads, a payload LEFT JOIN, an UPDATE,
 // and the one unscoped boot query), built from the same consts the shipped
 // accessors use. TestCompletionSiblingProbesAreNotSpelledInline is the other
@@ -2450,18 +2450,6 @@ func TestCompletionSiblingProbesUseIndex(t *testing.T) {
 		query string
 		args  []any
 	}{
-		{
-			// HasQueueBlockingBackgroundToolCall.
-			name: "thread-scoped EXISTS",
-			query: `SELECT EXISTS(
-			    SELECT 1 FROM items
-			     WHERE thread_id = ?
-			       AND ` + liveBackgroundLaunchSQL + `
-			       AND ` + noCompletionSiblingSQL + `
-			     LIMIT 1
-			)`,
-			args: []any{"thread-plan"},
-		},
 		{
 			// CountLiveRunningBackgroundToolCalls.
 			name:  "INDEXED BY count",

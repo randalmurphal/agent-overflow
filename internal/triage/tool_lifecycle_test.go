@@ -514,14 +514,7 @@ func TestToolCompleteOnBackgroundedPromotesMissingFlag(t *testing.T) {
 	}
 }
 
-// TestToolCompleteWatchTaskKeepsRunningButNotQueueBlocking pins the
-// Monitor watch-task flow end to end at the triage/store seam: the
-// completion's `watch_task` marker must land on the launch row's meta
-// (the keep-running flip does a selective one-key merge), the row still
-// counts as live background work (reaper / revert / context-repair
-// consumers), but the flush-queue predicate ignores it; a persistent
-// watch must not starve a queued user send until session end.
-func TestToolCompleteWatchTaskKeepsRunningButNotQueueBlocking(t *testing.T) {
+func TestToolCompleteWatchTaskKeepsRunning(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
@@ -565,48 +558,6 @@ func TestToolCompleteWatchTaskKeepsRunningButNotQueueBlocking(t *testing.T) {
 	}
 	if running != 1 {
 		t.Fatalf("a running watch IS live background work (reaper view); running = %d, want 1", running)
-	}
-	blocking, err := st.HasQueueBlockingBackgroundToolCall("t1")
-	if err != nil {
-		t.Fatalf("HasQueueBlockingBackgroundToolCall: %v", err)
-	}
-	if blocking {
-		t.Fatal("a watch task must not block the flush-queue drain")
-	}
-}
-
-// TestToolCompleteBackgroundStaysQueueBlocking is the negative guard
-// for the watch-task carve-out: an ordinary backgrounded launch (no
-// watch_task marker) must block the flush-queue drain exactly as
-// before.
-func TestToolCompleteBackgroundStaysQueueBlocking(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	startMeta, _ := json.Marshal(map[string]any{
-		"toolName": "Bash",
-		"input":    map[string]any{"command": "make check", "run_in_background": true},
-	})
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "bg-tool",
-		ItemType: "Bash", Meta: startMeta, Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	completeMeta, _ := json.Marshal(map[string]any{"is_background": true})
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventToolComplete, ThreadID: "t1", ItemID: "bg-tool",
-		Meta: completeMeta, Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("complete: %v", err)
-	}
-
-	blocking, err := st.HasQueueBlockingBackgroundToolCall("t1")
-	if err != nil {
-		t.Fatalf("HasQueueBlockingBackgroundToolCall: %v", err)
-	}
-	if !blocking {
-		t.Fatal("an ordinary backgrounded launch must still block the flush-queue drain")
 	}
 }
 
@@ -3183,15 +3134,6 @@ func TestSameScopeBackgroundCompletionStillDefersBehindOwnSubagentStream(t *test
 	}
 }
 
-// TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch: the
-// keep-running flip's first arm (promote foreground→background) merged
-// `watch_task`, but a launch that was ALREADY background at start took
-// the second arm, whose early return silently lost the marker. §E7's
-// real Monitor launch carries no run_in_background today (the ack is
-// what backgrounds it), so this is a tripwire for the future CLI that
-// marks the launch up front: watch-ness feeds the flush-queue predicate
-// (HasQueueBlockingBackgroundToolCall), and losing it would let a
-// queued user send starve behind a persistent watch until session end.
 func TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -3245,7 +3187,7 @@ func TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch(t *testing.T) {
 // completion the parser did NOT classify as a backgrounding ack (a hook
 // deny, a permission denial) settles the row in place and clears the
 // flag. Otherwise the row stays `running` forever with no task_id, and a
-// top-level one blocks the idle reaper and the flush queue for the life of
+// top-level one blocks the idle reaper for the life of
 // the session.
 func TestToolCompleteUnflaggedSettlesFlaggedClaudeLaunch(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -3262,7 +3204,7 @@ func TestToolCompleteUnflaggedSettlesFlaggedClaudeLaunch(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if live, err := st.HasQueueBlockingBackgroundToolCall("t1"); err != nil || !live {
+	if live, err := st.CountLiveRunningBackgroundToolCalls("t1"); err != nil || live != 1 {
 		t.Fatalf("precondition: flagged launch counts as live background work (live=%v err=%v)", live, err)
 	}
 
@@ -3290,9 +3232,6 @@ func TestToolCompleteUnflaggedSettlesFlaggedClaudeLaunch(t *testing.T) {
 	}
 	if meta["is_background"] != false {
 		t.Errorf("stored meta is_background = %v, want false", meta["is_background"])
-	}
-	if live, err := st.HasQueueBlockingBackgroundToolCall("t1"); err != nil || live {
-		t.Fatalf("a refused launch must not count as live background work (live=%v err=%v)", live, err)
 	}
 	running, err := st.CountLiveRunningBackgroundToolCalls("t1")
 	if err != nil {

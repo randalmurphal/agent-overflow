@@ -421,7 +421,7 @@ func (r *Router) EndCodexCommands(threadID string, launchIDs ...string) {
 	r.mu.Unlock()
 	if ended {
 		r.emitCodexBackgroundChanged(threadID)
-		r.maybeFlushQueueAtBoundary(threadID, "")
+		r.tryFlushQueue(threadID, "")
 	}
 }
 

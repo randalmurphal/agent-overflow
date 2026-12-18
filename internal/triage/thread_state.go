@@ -338,14 +338,8 @@ type threadState struct {
 // keeps this part (dropThreadStateLocked) is complete by construction for
 // the session too.
 type threadOwned struct {
-	// queuedFlushItems is the "queued user message awaiting provider
-	// boundary" state. Populated when the user types into the composer
-	// mid-turn and submits; drained when no top-level foreground tool or
-	// queue-blocking background task remains (watch tasks such as Monitor
-	// or meta.watch_task never block the drain; see
-	// HasQueueBlockingBackgroundToolCall). Lifecycle: spans turn
-	// boundaries by design, so NOT swept by clearOpenTurn, only at
-	// session teardown. See flush_queue.go.
+	// Items waiting for admission or a completion boundary survive turn
+	// changes and leave on dispatch or teardown.
 	queuedFlushItems []QueuedFlushItem
 	// undeliveredSends holds sends the provider retired without running
 	// (command_lifecycle terminal with no `started`), in retirement order,

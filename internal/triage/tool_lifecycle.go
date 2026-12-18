@@ -560,7 +560,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 	// CLI refused (hook deny, permission denial) answers with an error
 	// result and no task. Honouring the launch flag here would keep such
 	// rows `running` forever with nothing to stop them by, and a top-level
-	// one would block the idle reaper and the flush queue for as long as
+	// one would block the idle reaper for as long as
 	// the session lived. A Codex row's flag is stamped by the
 	// projector from wire-typed signals (codex_background.go, invariant
 	// 25), not by its completion, so there the launch flag stays the
@@ -576,13 +576,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 			}
 			changed = true
 		}
-		// Selective one-key merges: the full completion meta (tool_result
-		// echo, tool_use_result) must NOT bloat the launch row. The watch
-		// marker can be new in either arm: §E7's real Monitor launch
-		// carries no run_in_background (the ack is what backgrounds it),
-		// and a future CLI that marks the launch up front would otherwise
-		// silently lose watch-ness, which the flush-queue drain reads
-		// (HasQueueBlockingBackgroundToolCall).
+		// Copy the Monitor marker even if the launch was already backgrounded.
 		if meta.WatchTask && !launchIsWatchTask(launch) {
 			launch.Meta = mergeItemMetaJSON(launch.Meta, []byte(`{"watch_task":true}`))
 			changed = true
@@ -1154,12 +1148,8 @@ func (r *Router) handleBackgroundTaskTerminal(evt provider.ProviderEvent) error 
 }
 
 // stashBackgroundTaskTerminal records the host-side process exit
-// without writing a chat row. The flush-queue gate in items_lifecycle.go
-// (HasQueueBlockingBackgroundToolCall) joins against the stash so an
-// exited-but-unobserved shell stops blocking the flush queue; the tray
-// learns of the exit through the
-// `provider:background_task_state{exited}` emit below (Tray-A: tray
-// reflects process state, not agent state).
+// without writing a chat row. The tray learns of the exit through
+// provider:background_task_state.
 //
 // Launch resolution is best-effort. A missing launch is acceptable:
 // observation may still arrive later (carrying its own task_id), the

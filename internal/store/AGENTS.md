@@ -218,8 +218,8 @@ an atomic persistence decision; they must not become a business-logic layer.
   `TestImportedLookupsDoNotEnumerateChunks`.
 - Background tool launches remain `running`; a sibling identified by
   `completion_of` carries completion. Use the schema-maintained
-  `live_background_active` projection and preserve the distinction between tray
-  visibility and queue-blocking top-level work.
+  `live_background_active` projection. Count nested launches when deciding
+  whether the session can end.
 
 ## Query and connection rules
 

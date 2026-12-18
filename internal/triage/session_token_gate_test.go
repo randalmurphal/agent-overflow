@@ -326,7 +326,7 @@ func TestProcessStateWritersRefuseARetiredSessionsFrame(t *testing.T) {
 		{"queued sends dispatch", "boundary queue flush", func(t *testing.T, r *Router, token string) {
 			r.SetFlushDispatcher((&recordingDispatcher{}).dispatch)
 			r.RegisterQueueItem(threadID, makeQueueItem("queue:0", "for the live session"))
-			r.maybeFlushQueueAtBoundary(threadID, token)
+			r.tryFlushQueue(threadID, token)
 		}, func(r *Router) bool { return !r.HasQueuedFlushItems(threadID) }},
 		{"approvals", "approval request", func(t *testing.T, r *Router, token string) {
 			request := provider.ApprovalRequest{RequestID: "req-1", ThreadID: threadID, ToolUseID: "tool-1", ToolName: "Bash", Kind: "command", Input: []byte(`{"command":"make"}`)}

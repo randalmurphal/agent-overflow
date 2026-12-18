@@ -481,11 +481,8 @@ Implementation:
 
 1. **`task_updated`** with status in `{completed, failed}` writes a
    row to `pending_background_task_terminals` (PK
-   `(thread_id, task_id)`). The flush-queue gate in
-   `items_lifecycle.go` (`HasQueueBlockingBackgroundToolCall`) joins
-   against this table with `NOT EXISTS` on `tool_use_id`, so an
-   exited-but-unobserved shell stops blocking the flush queue. **No
-   chat row is written yet.** The tray query does not join the stash; the
+   `(thread_id, task_id)`). No chat row is written yet.
+   The tray query does not join the stash; the
    frontend learns of the exit through the
    `provider:background_task_state{state:"exited"}` emit.
 2. **Agent observation**, either `system/task_notification` (the model
@@ -1019,12 +1016,12 @@ queue and every dispatch decision live in the backend
 (`internal/triage/flush_queue.go`); the frontend keeps a mirror it renders
 and nothing else.
 
-**Drain.** Triage drains at provider boundaries it already classifies —
-turn, tool and background-task completion — through
-`maybeFlushQueueAtBoundary`, which refuses while queue-blocking work is
-running, and immediately from `RegisterQueueItem`.
-`tryFlushQueue` hands the batch to the App dispatcher outside `r.mu`; the
-App worker serializes dispatch per thread behind the thread lock. A thread
+**Drain.** Admission and each applicable turn, tool or background-task
+completion offer waiting messages to the provider. Other live tools and
+agents do not delay the offer. A refusal waits for the next opportunity.
+Neither a tool start nor a truncated turn completion triggers a retry.
+`tryFlushQueue` checks the session token and hands the batch to the App
+dispatcher outside `r.mu`. The App worker serializes dispatch per thread behind the thread lock. A thread
 with no session gets one started by the worker
 (`ensureSessionForFlushLocked`), as a direct send does; when the start
 fails, the batch returns to the composer with the reason on the thread. A

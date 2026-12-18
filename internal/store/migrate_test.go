@@ -3077,7 +3077,7 @@ func TestMigrationV42AddsRunningForegroundToolCallIndex(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("index membership = %d, want 1", count)
 	}
-	// HasRunningTopLevelForegroundToolCall's probe must qualify for the index.
+	// The top-level foreground predicate must qualify for the index.
 	assertPlanUses(t, db, "idx_items_running_fg_tool_calls",
 		`EXPLAIN QUERY PLAN SELECT 1 FROM items
 		 WHERE thread_id = ? AND kind = 'tool_call' AND status = 'running'

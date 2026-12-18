@@ -522,11 +522,7 @@ func TestListLiveBackgroundTasks_CrossThreadIsolation(t *testing.T) {
 // commands from background tray"). The tray now lists by backgrounded
 // ancestry (docs/specs/agent-visibility.md Q8): a background Bash the
 // review agent started is still backgrounded work, so it and its recent
-// completion sibling are tray rows at depth 1. What 0a285f77 was
-// actually protecting — a subagent's FOREGROUND tool calls flooding the
-// tray, and a subagent-scoped row blocking the flush queue — is still
-// protected: see the foreground-exclusion assertion below and
-// TestHasQueueBlockingBackgroundToolCall_ExcludesSubagentScopedBackgroundRows.
+// completion sibling are tray rows at depth 1.
 func TestListLiveBackgroundTasks_IncludesSubagentScopedBackgroundRows(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.CreateThread(makeThread("t", "claude")); err != nil {
@@ -656,15 +652,6 @@ func TestListLiveBackgroundTasks_NestedAgentUnderBackgroundLaunch(t *testing.T) 
 		t.Fatalf("ids: got %v, want %v", collectIDs(got), want)
 	}
 
-	// The nested launches are foreground: none of this blocks the flush
-	// queue or counts as background work a stop would kill.
-	blocking, err := s.HasQueueBlockingBackgroundToolCall("t")
-	if err != nil {
-		t.Fatalf("has live background: %v", err)
-	}
-	if !blocking {
-		t.Fatal("the top-level background agent should still block the queue")
-	}
 	count, err := s.CountLiveRunningBackgroundToolCalls("t")
 	if err != nil {
 		t.Fatalf("count live background: %v", err)
@@ -701,65 +688,6 @@ func seedChildToolCall(
 		UpdatedAt: createdAt,
 	}); err != nil {
 		t.Fatalf("seed child tool call %s: %v", id, err)
-	}
-}
-
-func TestHasQueueBlockingBackgroundToolCall_ExcludesSubagentScopedBackgroundRows(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.CreateThread(makeThread("t", "claude")); err != nil {
-		t.Fatalf("create thread: %v", err)
-	}
-
-	parent := Item{
-		ID:        "spawn-parent",
-		ThreadID:  "t",
-		TurnIndex: 0,
-		ItemIndex: 0,
-		Kind:      "tool_call",
-		Role:      "assistant",
-		Status:    "running",
-		Summary:   "Agent",
-		ToolName:  "Agent",
-		CreatedAt: 100,
-		UpdatedAt: 100,
-	}
-	if err := insertCarded(s, parent); err != nil {
-		t.Fatalf("seed parent: %v", err)
-	}
-	scopedLaunch := Item{
-		ID:           "child-bash",
-		ThreadID:     "t",
-		TurnIndex:    0,
-		ItemIndex:    1,
-		Kind:         "tool_call",
-		Role:         "assistant",
-		Status:       "running",
-		Summary:      "Bash: sleep 60",
-		ParentID:     "spawn-parent",
-		IsBackground: true,
-		ToolName:     "Bash",
-		CreatedAt:    200,
-		UpdatedAt:    200,
-	}
-	if err := insertCarded(s, scopedLaunch); err != nil {
-		t.Fatalf("seed scoped launch: %v", err)
-	}
-
-	active, err := s.HasQueueBlockingBackgroundToolCall("t")
-	if err != nil {
-		t.Fatalf("has live background: %v", err)
-	}
-	if active {
-		t.Fatal("subagent-scoped background row should not block the top-level queue")
-	}
-
-	seedBackgroundItem(t, s, "t", "top-level-bash", 0, 2, "running", "", 300)
-	active, err = s.HasQueueBlockingBackgroundToolCall("t")
-	if err != nil {
-		t.Fatalf("has live background after top-level seed: %v", err)
-	}
-	if !active {
-		t.Fatal("top-level background row should block the queue")
 	}
 }
 

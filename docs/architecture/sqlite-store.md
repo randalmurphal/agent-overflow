@@ -679,7 +679,7 @@ allows partial indexes to select genuinely live launches without a correlated
 subquery. A launch that left the live set without an ending sibling (a revert's
 cleanup, a parked run a resume retired) keeps `status = 'running'`, so every
 liveness read includes the flag. Tray display includes nested work by background
-ancestry, while the queue gate intentionally considers top-level work. The count
+ancestry. The count
 of what ending the session would lose (`CountLiveRunningBackgroundToolCalls`,
 the stored half of the count a stop confirms and the idle reaper gates on)
 includes nested launches,

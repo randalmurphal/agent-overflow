@@ -144,7 +144,7 @@ func TestUpsertAgentEndSettlesTheAgentsOpenRowsInItsTransaction(t *testing.T) {
 // TestAgentsEndLeavesItsBackgroundLaunchesLiveForTheStopCount: an agent's
 // end settles none of the background launches inside it, so they stay
 // live under an ended agent. The count a stop confirms (a revert, a
-// session restart) holds them; the flush queue's gate stays top-level.
+// session restart) holds them.
 func TestAgentsEndLeavesItsBackgroundLaunchesLiveForTheStopCount(t *testing.T) {
 	s := agentRowsFixture(t)
 	count := func() int {
@@ -168,9 +168,6 @@ func TestAgentsEndLeavesItsBackgroundLaunchesLiveForTheStopCount(t *testing.T) {
 	assertLive(t, s, "T", "B")
 	if n := count(); n != 2 {
 		t.Fatalf("live background launches after A's end = %d, want A-shell and B", n)
-	}
-	if blocking, err := s.HasQueueBlockingBackgroundToolCall("T"); err != nil || blocking {
-		t.Fatalf("HasQueueBlockingBackgroundToolCall = %v, %v; want false: only top-level work blocks the queue", blocking, err)
 	}
 	recoverable, err := s.ListRecoverableClaudeBackgroundLaunchesForThread("T")
 	if err != nil {
