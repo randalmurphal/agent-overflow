@@ -180,20 +180,13 @@ describe('createTimelineSizePriors', () => {
     expect(priors.rowEstimate!.at(2)).toBe(200);
   });
 
-  it('captures a settled row under the signature the reopen looks up, not the stale node item', () => {
-    // A streaming row settling (status, summary, updatedAt) is not a
-    // structural change, so the projection keeps the node minted for the
-    // streaming-era Item while the store, and the row on screen, hold the
-    // settled one. The switch-away capture must store the settled height
-    // under the settled signature: the reopen rebuilds its nodes from the
-    // store and would otherwise look up a key that was never written and
-    // estimate from the kind floor.
-    const threadId = 'thread-settle';
-    const streaming = makeItem({ id: 'a', summary: '', status: 'streaming', updatedAt: 1 });
-    const settled = makeItem({ id: 'a', summary: 'a settled answer', status: 'completed', updatedAt: 2 });
-    let nodes: TimelineNode[] = [{ kind: 'leaf', item: streaming }];
-    let listRef = fakeListRef(nodes, [121]);
-    let pane = fakePane(threadId, '', new Map([['a', settled]]));
+  it.each(['settle', 'literal append'])('replays a capture after a %s without a structural change', (change) => {
+    const threadId = `thread-${change}`;
+    const original = makeItem({ id: 'a', kind: 'assistant_text', summary: 'start', status: 'streaming', updatedAt: 1 });
+    const current = new Map([['a', original]]);
+    let nodes: TimelineNode[] = [{ kind: 'leaf', item: original }];
+    let listRef = fakeListRef(nodes, [48]);
+    const pane = fakePane(threadId, '', current);
     const priors = createTimelineSizePriors({
       getPane: () => pane,
       getListRef: () => listRef,
@@ -202,12 +195,20 @@ describe('createTimelineSizePriors', () => {
       getTypographySignature: () => typography,
       getRestoredThreadId: () => threadId,
     });
+    priors.maybePersistSizePriors();
+
+    // A direct reveal grows the same Item. A settle replaces it. Neither
+    // replaces the node, and a literal append can share its timestamp.
+    if (change === 'literal append') original.summary += ' and more';
+    else current.set('a', { ...original, summary: 'finished', status: 'completed', updatedAt: 2 });
+    listRef = fakeListRef(nodes, [121]);
     priors.persistSizePriorsFinal();
 
-    // Reopen: a fresh projection from the store, nothing measured yet.
-    nodes = [{ kind: 'leaf', item: settled }];
+    // A reopen has a fresh object for the same content.
+    const reopened = { ...current.get('a')! };
+    current.set('a', reopened);
+    nodes = [{ kind: 'leaf', item: reopened }];
     listRef = fakeListRef(nodes, [-1]);
-    pane = fakePane(threadId);
     priors.resolveRowEstimateOnThreadEdge(threadId);
     expect(priors.rowEstimate!.at(0)).toBe(121);
   });
