@@ -2,6 +2,7 @@ import { ScrollGrid, type SampledPosition } from './position';
 import { createStore } from '../store.svelte';
 
 const TRANSITIONS = 16;
+// Resolve the boundary span precisely enough to recover the float32 scale.
 const SEARCH_STEPS = 24;
 
 /** Pure calibration seam; read steps an isolated scroller from `from` to `requested` and returns its readback. */

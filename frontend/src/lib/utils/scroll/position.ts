@@ -54,8 +54,9 @@ export class ScrollGrid {
     if (from === to) return 0;
     const q = this.quantum;
     const low = to * q - before;
-    // Stay clear of float32 boundaries without reversing small steps.
-    const margin = Math.min((q - 1) / 2, Math.abs(to * q) * 2 ** -22 + q * 1e-5);
+    // A request exactly on the lower edge can round down a step.
+    // The margin is in steps, independent of document length.
+    const margin = q * 1e-5;
     return clamp(to - from, low + margin, low + q - margin);
   }
 
