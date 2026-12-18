@@ -101,6 +101,32 @@ afterEach(() => {
 });
 
 describe('terminal WebGL2 release and restore (real Chromium)', () => {
+  it.each(['cursor blinking', 'context lost'])('cancels WebGL timers on release (%s)', async (state) => {
+    const mount = createMount();
+    const built = buildTerminal(mount, { onInput: () => {} });
+    builtTerminals.push(built);
+    await frames();
+    const { canvas, gl } = findWebglCanvas(mount)!;
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      if (state === 'cursor blinking') {
+        built.term.focus();
+        vi.advanceTimersByTime(600);
+        expect(document.activeElement === built.term.textarea).toBe(true);
+      } else {
+        const lost = new Promise<void>((resolve) => canvas.addEventListener('webglcontextlost', () => resolve(), { once: true }));
+        gl.getExtension('WEBGL_lose_context')!.loseContext();
+        await lost;
+      }
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      built.releaseWebgl();
+      expect(vi.getTimerCount()).toBe(0);
+      if (state === 'cursor blinking') expect(document.activeElement === built.term.textarea).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('releases WebGL2 on park and restores a painted canvas on warm reattach across repeated cycles', async () => {
     const handle = {};
     let mount = createMount();
