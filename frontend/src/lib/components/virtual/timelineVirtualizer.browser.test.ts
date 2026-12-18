@@ -1,8 +1,6 @@
-// Real-Chromium suite for TimelineVirtualizer + VirtualRow: real
-// ResizeObserver timing, real scroll events, real layout. Exercises the
-// adapter against a synthetic fixture (TimelineVirtualizerHarness) — the
-// MessageTimeline integration is covered by the engine-agnostic outcome
-// suites at cutover (plan §4 V1/V2).
+// Exercise the DOM adapter against a controlled row set with real
+// measurement and scroll events. Chat integration lives in the
+// MessageTimeline browser suites.
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';

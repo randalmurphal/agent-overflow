@@ -358,12 +358,18 @@ enough ownership evidence to reject stale replies.
 
 ## The ThreadPane modules
 
-Keep `thread.svelte.ts` as the pane facade. Put timeline windows and pagination
-in `threadTimelineWindow.svelte.ts`, item merging in `threadItems.ts` and
-`threadItemUpserts.ts`, stream application in `threadItemStreamApply.ts`, turn projection in `threadPaneTurns.svelte.ts`, and scrolling
-in `threadPaneScroll.svelte.ts`. Do not add another reactive copy of timeline
-items. Detailed scroll contracts live in
-[frontend-scroll.md](../../../../docs/architecture/frontend-scroll.md).
+Keep `thread.svelte.ts` as the pane facade and the pane's item window
+as the only reactive copy. Route changes by ownership.
+
+- `threadSwitchLoad.svelte.ts` verifies incoming history.
+  `threadTimelineWindow.svelte.ts` owns bounds and paging.
+- `threadItems.ts` and `threadItemUpserts.ts` merge items.
+  `threadItemStreamApply.ts` applies the stream and
+  `threadPaneTurns.svelte.ts` projects turns.
+- `threadPaneScroll.svelte.ts` connects the store to the mounted
+  [timeline viewport](../../../../docs/architecture/timeline-viewport.md).
+  `threadRowUiState.svelte.ts` owns [row state](../../../../docs/architecture/timeline-rendering.md#row-identity-and-lifetime)
+  across remounts.
 
 ## The reveal invariant
 

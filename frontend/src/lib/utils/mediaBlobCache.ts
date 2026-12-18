@@ -6,10 +6,8 @@
 // own RPC and its own copy of the bytes. So the promise is the cache entry:
 // the second mount awaits the first one's, and a mount that arrives after
 // the fetch settled reads `settled` and paints in the same frame. That is
-// the bridge the scroll contract asks of async-short content
-// (docs/architecture/frontend-scroll.md, "Async-short remount content"):
-// a row that shrank to a loading placeholder and grew back by an image's
-// height would clamp the viewport and glide it.
+// important on remount. Even a short substitution of a loading chip
+// could shrink the scroll range and move the reader.
 //
 // Bytes, not entries, are the real bound: one 40 MiB screen recording
 // outweighs two hundred avatars. A raster image a host displays counts its

@@ -390,21 +390,13 @@
     getRestoredThreadId: () => restore.restoredThreadId,
   });
 
-  // Deferred structural work — the recent-window prune retry, the
-  // activity-run auto-collapse releases, and the row-UI prune — runs on
-  // ONE cadence owned by the quiet scheduler: structural triggers +
-  // scroll end, debounced, with geometry-mutating passes gated on
-  // "no glide running or armed" and spread one per callback. See
-  // timelineQuietWork.ts and docs/architecture/scroll-arbitration-plan.md.
+  // Keep the passes together so a geometry change can settle before
+  // another pass measures the list. See timeline-viewport.md#quiet-work.
   const quietWork = createTimelineQuietWork({
     isTest: IS_TEST,
     autoScrollInFlight: () => stick.autoScrollInFlight(),
     readerScrollActive: () => stick.readerScrollActive(),
     passes: [
-      // The settle-deferred recent-window prune. The store records the
-      // debt (`hasDeferredRecentWindowPrune`); running it here — never
-      // at wire settle — is what keeps the head-drop's flush (the most
-      // expensive in the app) out of the reveal drain's glide.
       {
         key: 'recent-window-prune',
         when: 'quiet',

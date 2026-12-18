@@ -1,147 +1,116 @@
-# Scroll system behavioral contracts
+# Scroll behavior
 
-These user-observable behaviors apply to changes in the scroll controller,
-timeline virtualizer and their consumers, regardless of implementation.
-Contracts C1 through C27 provide stable review references. See
-[frontend scrolling](frontend-scroll.md) for current ownership and mechanisms.
+Use these stable references when changing a scroller or checking a regression.
+[Frontend scrolling](frontend-scroll.md) maps each operation to its owner and
+the tests that exercise it.
 
 ## Intent
 
-- **C1.** At-bottom threads auto-follow; growth pins same-frame, no lag.
-- **C2.** Any upward user input (1px/sub-pixel/zero-movement wheel, keys,
-  touch, scrollbar grab, middle-button, selection-while-scrolling) breaks
-  follow synchronously. Same-frame growth must not pin.
-- **C3.** While escaped, nothing layout-driven moves the viewport (no snap,
-  pin, shrink re-pin, clamp, composer/live nudge).
-- **C4.** Resume follow on a jump to the bottom or an input-backed
-  arrival. A down gesture requesting more than 4px or a scrollbar drag
-  may land within 4px of the end. Smaller gestures must reach the clamp.
-  A downward input at the clamp works without a scroll event. A small
-  rebound cannot undo upward travel still in flight.
-- **C5.** Down-intent is fresh: expires (~250ms), cancelled by any up input,
-  and judged by distance seen at event time (Bug A: the bottom moves mid-window
-  during streaming). Inside the live 250ms window, downward motion landing at
-  the true bottom re-sticks (accommodating OS/browser scroll acceleration);
-  late landings past that window and `shownEnd` landings enforce gesture
-  travel bounds, and coordinate-frame shifts translate the aimed-at end rather
-  than spending gesture travel.
-- **C6.** Intent mutates only on explicit signals, never inferred from
-  geometry or untagged scrollTop direction (R4; applies to engine
-  compensation observations, native clamps, elastic rubber-band overscroll,
-  and per-row resizes).
-- **C7.** Scrollend is inert; pinch-zoom (wheel+ctrl) is not intent; a
-  wheel or touch gesture belongs to the scroller that consumes it.
-  A registered nested scroller with room to move in that direction owns
-  the gesture session (including elastic rubber-band past its own edge
-  while the outer scroller stays stationary) and the outer machine ignores
-  it; if the outer scroller actually moves in that direction, or a fresh
-  gesture starts at the nested scroller's edge, ownership transfers to
-  the outer machine.
-  Attribution is a registry walk (`utils/scroll/wheelAttribution.ts`,
-  opted into by the `nestedScroll` action), never a computed-style probe:
-  wheel handling runs while layout is dirty mid-stream, so geometry reads
-  stay confined to explicitly marked elements.
-- **C8.** After re-stick/chip-click, every subsequent chunk follows, with
-  no leaked one-shot state ("stops following until refresh").
+- **C1.** A following view tracks new content. Start the correction when the
+  geometry arrives. Live output can glide to the end. Restoration, reduced
+  motion and reflow can require an immediate placement.
+- **C2.** Upward input on a scrollable surface stops follow before same-frame
+  growth can pin it. This includes fractional wheel input that produces no
+  travel, touch and navigation keys. Grabbing the scrollbar or pressing the
+  middle button takes control. Preserve a selection during a drag.
+- **C3.** While reading, preserve the reading position through growth, shrink,
+  reflow, paging and composer changes. A coordinate correction or an unavoidable
+  range clamp never authorizes a jump to the end.
+- **C4.** Resume on an explicit bottom jump or a reader's arrival. A gesture
+  requesting more than 4 px, or a scrollbar drag, may land within 4 px of the
+  end. Smaller gestures must reach the clamp. A downward request at the clamp
+  works even without a scroll event. A rebound must account for upward input
+  still in flight.
+- **C5.** Remember the end the reader could see at input time. Downward travel
+  can reach the current bottom during the 250 ms input window even with
+  acceleration. A delayed landing or a landing at the earlier end needs travel
+  attributable to the gesture. Coordinate shifts translate that end without
+  spending the gesture. Upward input cancels the pending arrival.
+- **C6.** Geometry, a programmatic write, an elastic overscroll or an
+  unattributed change in `scrollTop` cannot establish reader intent. If
+  travel reaches the browser before its input event, yield until classified.
+- **C7.** Control-wheel zoom and `scrollend` cannot change intent. A nested
+  scroller with room owns its gesture, including elastic movement at the edge.
+  If travel chains to the outer scroller, or a fresh gesture starts at the
+  inner limit, the outer scroller can take it.
+- **C8.** After follow resumes, later chunks keep following without a second
+  jump, including after a quiet interval.
 
-## Programmatic writes / virtualizer arbitration
+## Placement and correction
 
-- **C9.** Programmatic writes never establish reader intent. Without
-  input or clamping, each frame displays the sampled spring position. A step already in
-  flight when a gesture begins preserves all outstanding reader travel
-  and momentum. Follow yields once upward movement is visible, including
-  when the wheel arrives in a later render. Only an
-  explicit reader action or consented restore may replace reader travel.
-  Coordinate shifts preserve the reading position through content changes.
-  The [WKWebView check](frontend-scroll.md#diagnostics) exercises both
-  displayed motion and concurrent reader input.
-  A programmatic write must never trigger windowing buffer-drop remount
-  churn: the streaming settle flicker, `./settle-flicker-analysis.md`
-  2026-07-01 (`streamingOutcome.browser.test.ts` pins the outcome).
-- **C10.** During active animated follow the controller is the sole
-  scrollTop writer; escaped / paused / mount-cascade / post-restore /
-  dormant / instant / viewport-scale corrections pass through untouched;
-  brief wire-round gaps must not flip the arbitration (distills five
-  shipped regressions: bug-reports 20260524T183128Z, 20260524T200233Z,
-  20260622T041049Z, revert-puts-you-at-top, wire-round gap).
-- **C11.** Settled-at-bottom: stale below-bottom anchor writes never paint
-  even one frame short of the bottom.
+- **C9.** Preserve native travel and momentum through a concurrent app write.
+  Only an explicit takeover or an authorized restore may replace the position.
+  With no input or clamp, follow the sampled path on the browser's grid.
+  Account for [Safari page zoom](scroll-motion.md#browser-zoom) when comparing
+  native and DOM readings.
+- **C10.** One controller coordinates the glide and the list's corrections.
+  Preserve the row through a head splice. A late measurement must neither
+  cancel a live glide nor start a second one. Brief gaps between replies do
+  not transfer control.
+- **C11.** A settled bottom stays there through stale anchor corrections.
+  A jump to the end or a drag to the end shows the actual last line, even
+  with independently rounded dimensions and smooth CSS scrolling.
 
-## Thread switch / restore
+## Switch and restore
 
-- **C12.** Thread restore owns the initial landing until it completes,
-  the reader intervenes or a new destination supersedes it. A late
-  response cannot overwrite that choice. One writer lands the restore.
-  Subsequent geometry changes obey current ownership.
-- **C13.** Per-thread position survives switch (anchor → same item, loading
-  it into the window if needed; bottom → sticky, chip hidden); A→B→A reuses
-  cached row geometry with a content-derived validity key (never a
-  monotonic counter), keyed by width AND user expansion state (a
-  force-collapsed override differs from force-expanded).
-- **C14.** Cold loads: the measurement cascade stays hidden until it
-  actually settles (evidence-based, never a bare timer while data loads);
-  warm state doesn't leak across switches; a renderer settled-signal may
-  shorten the reveal only when geometry holds still.
-- **C15.** Switching INTO a streaming thread must not arm an append-follow
-  animation over the restore backlog (bug-report-20260622T041049Z:
-  multi-hundred-px scroll on switch).
+- **C12.** One restore owns the initial landing. Reader input, a new
+  destination or a new session supersedes it. A late answer cannot reclaim
+  the viewport. After placement, normal geometry rules apply.
+- **C13.** On return, load and place the saved item when necessary. A
+  following thread returns at the end. Reuse measured sizes only for matching
+  content, geometry and expansion state, including explicit collapse.
+- **C14.** Hide cold measurement corrections while the first rows settle.
+  Wait for the current surface's evidence. A renderer finishing can shorten
+  the wait only when layout is stable. A slow initial read gets its own
+  measurement period.
+- **C15.** Opening a streaming thread restores its history without playing
+  the backlog as a live append.
 
-## Streaming motion quality
+## Streaming motion
 
-- **C16.** Follow reads as continuous motion: frame-rate independent,
-  bounded catch-up after stalls, no per-chunk restarts, never moving away
-  from the bottom; total visual travel equals real content growth
-  (estimate→measure pairs, phantom nudges, net-zero oscillations add zero);
-  a net-zero oscillation whose low point browser-clamped scrollTop recovers
-  synchronously (no one-frame strand, bug-report-20260615T182227Z).
-- **C17.** Small mid-stream shrinks (~22px streamdown fence rebalance)
-  cause no downward jitter; viewport-scale corrections land instantly;
-  >350ms inter-chunk gaps don't degrade into snaps; width-reflow height
-  changes pin instantly rather than animating; prefers-reduced-motion
-  disables all animation.
+- **C16.** During growth a following glide never reverses away from the
+  end. Follow continuously across chunks and refresh rates with bounded
+  catch-up after stalls. Replacing an estimate with a measurement must
+  not add apparent travel. If a shrink clamps the view and the range
+  returns to its parked target, recover in the same frame. Keep mounted
+  rows stable at settlement.
+- **C17.** Absorb small corrections during a glide. Settle large collapses
+  and width reflow immediately. Real growth after a pause can glide again.
+  Honor reduced motion.
 
-## Rows / geometry
+## Row geometry
 
-- **C18.** Row vertical margins are contained inside the measured row box;
-  markdown first-children render flush-top (the rule is portable; the
-  `[data-row-geometry-content]` + `flow-root` pairing is the current
-  mechanism).
-- **C19.** Height reservations (while they exist): exact fractional heights
-  (rounding = ±0.5px settle-flicker amplifier); keyed to the measured
-  width, not a laggy prop width; cold-mount bridge only, never re-floor a
-  settled visible row (2-6px twitch); hold through transient short remount
-  measurements; self-expire (no permanent wrong floor); invalidated
-  synchronously on deliberate user height changes; pruned with the row
-  window.
-- **C20.** Row-geometry width has exactly one source (RO content-box) with
-  no sync layout reads. Mixing sources recreates the idle
-  width-oscillation loop (incident 2026-06-26, `a5a5d032`).
-- **C21.** Collapsed reasoning tail keeps the newest glyph visible through
-  width-only re-wraps with no text delta.
-- **C22.** Idle at bottom under fractional DPR: sub-pixel geometry
-  oscillation never sustains a write feedback loop (no shimmer,
-  bug-report-20260701T012813Z), while genuine line-height growth still
-  pins exactly.
+- **C18.** Contain vertical margins inside the measured row. The first
+  Markdown child starts flush with its container.
+- **C19.** Reserve space in the content that needs it. Keep fractional
+  heights through a transient short remount. Release a reservation on
+  completion or a deliberate size change. A streaming message can hold
+  a small dip briefly at a fixed width. A real contraction must be able
+  to shrink, and settled history needs no per-row minimum.
+- **C20.** Use one content-box width signal for row-size reuse. Polling a
+  second width or switching box models must not create an idle resize loop.
+- **C21.** A collapsed reasoning tail keeps the newest glyph visible across
+  a width-only rewrap.
+- **C22.** At the bottom, fractional geometry oscillation cannot sustain a
+  write loop. A real line of growth still moves the view.
 
-## Host / UX invariants
+## Hosts and history
 
-- **C23.** Composer growth re-pins in the same frame (no 200-400px flash);
-  the live-capable path lets active output spring through activity-rail
-  height changes while idle composer geometry sync-pins.
-- **C24.** The jump button lives outside the scroller. Show it while
-  reading or following an older window that has newer pages. Hide it
-  during restoration and on empty drafts.
-- **C25.** The timeline disables browser scroll anchoring. Its overlay
-  scrollbar takes no layout width. Desktop transport banners overlay the
-  timeline. Compact warnings occupy a row to keep navigation reachable.
-  Resizing the viewport preserves scroll intent.
-- **C26.** Auto-paging respects both edge gates. No request loops on
-  missing, in-flight or exhausted cursors. Fetching leaves scrolling
-  responsive. Window pruning keeps the visible anchor or declines the
-  cut. Ordinary disclosures preserve the clicked element for a reader
-  in history. Activity-run toggles keep the lower edge. Overlapping
-  layout changes preserve follow and release their pauses when the
-  affected geometry settles. Reader input always takes precedence.
-- **C27.** Items stay `(turnIndex, itemIndex)`-ordered under late/out-of-
-  order arrivals so anchor resolution and last-index auto-follow stay
-  correct.
+- **C23.** An idle following view accounts for composer growth in the same
+  frame. During live output, a change in the space available to the timeline
+  must allow an active glide to continue.
+- **C24.** Keep the jump button outside the scroller. Show it while reading
+  or when a following window has newer pages. Hide it during restoration and
+  on empty drafts.
+- **C25.** Disable browser anchoring on the managed timeline. Its scrollbar
+  takes no layout width. Desktop transport warnings overlay the view. Compact
+  warnings leave navigation reachable. Resize and temporary cover preserve
+  the reader's place.
+- **C26.** Paging stays responsive and respects both edge gates. Do not loop
+  on missing, busy or exhausted cursors. Keep the visible anchor or decline a
+  cut. In history, ordinary disclosures hold the control and activity-run
+  toggles hold the lower edge. Release each layout pause when its work ends.
+  Reader input takes precedence.
+- **C27.** Keep items ordered by `turnIndex` then `itemIndex` through late
+  arrivals. Equal positions keep arrival order. An item id identifies the
+  anchor when positions coincide.

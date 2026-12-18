@@ -96,23 +96,23 @@ Source: `docs/specs/workflows-system.md` unless noted.
 
 ## Frontend scroll and timeline
 
-Source: `docs/architecture/frontend-scroll.md`, `docs/architecture/scroll-contracts.md`, `frontend/src/lib/utils/scroll/`.
+See [frontend scrolling](architecture/frontend-scroll.md) for the owners
+and [scroll behavior](architecture/scroll-contracts.md) for the observable rules.
 
 | Term | Definition |
 |---|---|
 | **stick / escape / re-stick** | The sticky-bottom intent model. An upward gesture on the scroller escapes synchronously. An input-backed arrival or an explicit jump to the bottom resumes follow. See [scroll intent](architecture/scroll-contracts.md#intent). |
-| **spring chase** | The velocity-spring animation the viewport uses to follow a moving bottom. All autonomous growth while pinned takes this one route. |
+| **spring chase** | The controller's animation that follows a moving target. Some changes require an immediate pin. |
 | **glide** | A spring chase in flight, as the user sees it. |
-| **warm gate** | Quiescence gate over content deliveries: growth stays sync-pinned until the content observer has been quiet or a failsafe trips. Stops a thread restore from chasing its own mount cascade. |
-| **write caller** | Every programmatic `scrollTop` write names its origin from a closed union, classified `program` (bounded continuous motion) vs `placement` (one-shot). |
-| **activity run** | One maximal stretch of consecutive rail rows rendered as one timeline row that scrolls in place and collapses to a line. The one nested scroller running the pane's physics (`docs/architecture/activity-runs.md`). |
+| **warm gate** | [Initial measurement and rendering](architecture/timeline-viewport.md#warm-up-and-restore) before showing a restored timeline. |
+| **write caller** | The operation that requested a controlled scroll write, recorded in the trace. |
+| **activity run** | A stretch of consecutive activity rows grouped into [one timeline row](architecture/activity-runs.md) with its own scrolling clip. |
 | **rail** | The continuous left border marking activity-row membership. Rail continuity and run continuity are the same property. |
 | **reveal gate** | The position in the item window past which nothing renders yet, driven by the per-item smoother. |
-| **smoother** | `PerItemSmoother`: word-aligned reveal controller holding `received` (wire accumulator) vs `revealed` (animated cursor). Nothing is skipped or rushed; bursty streams make the backlog self-correcting. |
-| **size priors** | Per-thread, per-row measured-size persistence feeding the virtualizer's estimate resolver. |
-| **engine compensation** | The windowing engine never writes `scrollTop`; geometry changes surface as observations routed to the scroll controller. |
-| **the Print Doctrine** | The transcript renders like print: exactly two motion owners inside the timeline scroller (scroll glide, streaming line-slide). Everything else is still ink, enforced by tripwire tests. |
-| **chip** | The scroll-to-bottom affordance. Its 70px visibility band is chip-visibility only, deliberately not the re-stick tolerance. |
+| **smoother** | `PerItemSmoother` paces the visible prefix of received text. |
+| **size priors** | [Previously measured heights](architecture/timeline-rendering.md#size-priors) used as estimates when rows remount. |
+| **engine compensation** | A correction requested by the list when layout moves a row. The host applies it. |
+| **jump to latest** | The control outside the timeline for returning from a reading position or a window with newer pages. |
 
 ## Frontend state
 

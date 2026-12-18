@@ -1,16 +1,6 @@
-// Pure logic behind MessageNavRail.svelte — the left-edge column of tick
-// pills, one per user message, that mirrors a chat thread's shape and
-// jumps on click. Everything here is plain math over the projection's
-// node array and the virtualizer's memoized geometry, so the component
-// stays a thin renderer and the hot-path pieces are unit-testable.
-//
-// Perf contract (the renderer-hang rules, frontend-scroll.md):
-// - `deriveNavTicks` runs once per STRUCTURAL pass (revealedNodes
-//   identity), never per streaming delta.
-// - The per-scroll-frame work is `tickRangeInView` + `railGapLow` +
-//   `railClipOffsetPx`: a handful of binary searches over the tick
-//   array plus a few engine offset lookups. No O(items) walk rides the
-//   60Hz scroll callback.
+// Build message ticks on structural changes. A scroll frame needs only
+// binary searches over the ticks and cached list offsets. Do not walk
+// the whole thread when the scroll position or a text suffix changes.
 
 import type { Item } from '../../types/models';
 import type { TimelineNode } from '../../utils/subagentGrouping';

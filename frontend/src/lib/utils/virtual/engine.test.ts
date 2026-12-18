@@ -333,10 +333,6 @@ describe('applyLength', () => {
   });
 
   it('a prepend consults the estimate at the NEW post-splice head indices', () => {
-    // The estimate carries no index-keyed state to remap (unlike the
-    // deleted snapshot+shiftBase design) — it is simply called fresh for
-    // whatever index the store asks about. This test double records the
-    // indices to pin which ones prependHead actually consults.
     const seen: number[] = [];
     const indexedEstimate: RowEstimate = {
       at(index) {

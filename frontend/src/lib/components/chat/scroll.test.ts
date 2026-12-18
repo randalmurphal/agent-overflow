@@ -1112,7 +1112,7 @@ describe('scroll integration — composer height + layout invariance', () => {
     // With no bar, a `scrollbar-gutter` reservation would inset the column
     // for nothing, so its ABSENCE is asserted too. happy-dom has zero
     // geometry, so this guards the class, the directive's absence, and the
-    // overlay's presence. See docs/architecture/frontend-scroll.md.
+    // overlay's presence. See docs/architecture/timeline-rendering.md#composer-and-row-layout.
     expect(scroll.classList.contains('pane-scroll-surface')).toBe(true);
     expect(scroll.style.getPropertyValue('scrollbar-gutter')).toBe('');
     expect(getByTestId('overlay-scrollbar')).toBeTruthy();

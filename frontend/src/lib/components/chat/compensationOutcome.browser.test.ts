@@ -1,35 +1,8 @@
-// Above-viewport compensation outcome regression — Stage 3 of
-// docs/architecture/scroll-rearchitecture-plan.md.
-//
-// virtua compensated for above-viewport row remeasurements via
-// $fixScrollJump. Those writes were arbitrated by the controller's scrollTop
-// descriptor gate until Stage 3 routed them through the patched applier seam
-// (resolveVirtuaCompensation) and deleted the gate. The gate's decision tiers
-// encoded five shipped regression histories (bug-reports 20260524T200233Z,
-// 20260524T183128Z, 20260622T041049Z, revert-to-top, seq-509 — see
-// scroll-contracts.md C10). This suite pins those histories at the OUTCOME
-// level — what the user sees on screen — with no controller internals and no
-// mechanism spies, so the same assertions held before the applier patch,
-// after it, and after the gate deletion:
-//
-//  1. pinned + above-viewport growth → the visible tail never moves
-//     (20260524T200233Z dormant compensation, 20260524T183128Z instant-mode
-//     race, and the anchor-redirect cold-switch flicker);
-//  2. escaped reading + above-viewport growth → the reading anchor holds
-//     (the revert-to-top / right→wrong→right desync family: suppressed
-//     compensation diverges virtua's model from the DOM);
-//  3. huge above-viewport correction mid-stream → snaps in one paint instead
-//     of a visible ~1s spring chase (20260622T041049Z's +2276px write).
-//
-// (seq-509 — restore-consent — is pane/controller choreography with no
-// virtualizer writer involved; it stays covered by the jumpToBottom consent-gate
-// unit tests in utils/scroll/index.svelte.test.ts. Every mount here also
-// exercises the mount-cascade compensation window: mountTimeline fails
-// unless the post-cascade settle lands at the bottom.)
-//
-// Thresholds are calibrated from healthy runs with ~2x headroom (same method
-// as streamingOutcome.browser.test.ts); healthy-run numbers are recorded
-// next to each constant.
+// Measure the visible effect of a remeasurement above the viewport.
+// A follower stays at the end, a reader keeps the same line, and a large
+// correction during streaming must land without a long chase. Observe
+// the DOM so the test exercises the list and the controller together.
+// See docs/architecture/scroll-contracts.md, C10.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // Real production cascade: row margins, markdown typography, and the
 // [data-row-geometry-content] flow-root rule all participate in the geometry

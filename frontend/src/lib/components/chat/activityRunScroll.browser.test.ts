@@ -404,11 +404,8 @@ describe('activity run: an earlier chunk fetched from the server', () => {
     const { pane, clip, boundary, answerFetch } = await mountFetchable();
     const bottomGap = () => clip.scrollHeight - clip.scrollTop - clip.clientHeight;
 
-    // Keyboard focus scrolls the boundary into view with no wheel, which is
-    // not a gesture, so the reader is still following the tail by intent
-    // (docs/architecture/frontend-scroll.md, "Intent And Programmatic
-    // Writes"). A prepend leaves them following, so the run's newest row is
-    // where they belong once the chunk mounts.
+    // Focus exposes the boundary without a reading gesture. The prepend
+    // must keep following the newest row when the chunk mounts.
     boundary.focus();
     await raf();
     await raf();

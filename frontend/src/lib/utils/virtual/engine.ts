@@ -1,16 +1,8 @@
 import { clamp } from '../math';
-// The virtualizer engine reducer: data-length changes, row measurements,
-// viewport resizes, and scroll positions in → mount window + totalSize +
-// at most one compensation observation out (plan §2 "The engine ↔
-// controller seam").
-//
-// Ownership: the engine NEVER writes scrollTop and never touches the DOM.
-// It answers geometry questions from its own model; when geometry changes
-// in a way that would move content above the viewport, it reports the
-// fact as an EngineCompensation and the scroll controller's resolver
-// decides. There is no scroll-direction latch and no scroll-mode protocol
-// here — user-vs-programmatic knowledge lives in the controller's intent
-// machine, which arbitrates what the engine reports.
+
+// The engine updates the window and total height and reports at most
+// one correction. The host resolves it against input and follow state.
+// See docs/architecture/virtual-lists.md#data-geometry-and-rendering.
 
 import {
   findIndex,

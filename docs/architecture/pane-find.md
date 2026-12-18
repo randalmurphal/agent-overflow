@@ -34,8 +34,10 @@ the pane leaves the layout.
   `paneFindReads(paneId)`: one in flight and at most one waiting per layout
   pane, across body remounts. Such a provider applies an answer only for
   the query and owner it asked, updates in place on a content change
-  without moving the view, and withdraws any jump it requested when its
-  query changes or it closes.
+  without moving the view, and withdraws a pending reveal when the
+  query changes or the bar closes. Once a review match has landed, the
+  [list](virtual-lists.md#navigation-and-focus) keeps it in place through
+  measurement until the reader takes over.
 - Review panes use `review/ReviewPaneFind.svelte` over
   `stores/reviewFind.svelte.ts`. The host passes `ReviewPane` the find key
   for the companion's review region, the Pull requests detail or a ticket's
@@ -48,6 +50,36 @@ the pane leaves the layout.
 - A provider that cannot count reports `count: null`, and one with
   `openNative` opens its engine's own find UI instead of the bar, which
   never reads as open, so its Escape stays the engine's.
+
+## Timeline matches
+
+Browser Find sees only mounted rows. `find.in-pane` searches the
+transcript the pane shows, including rows outside its loaded window.
+`search.messages` opens `MessageSearch` across threads. For a result
+inside an agent, `navigateToThreadItem` follows its launch trail and
+opens that scope. Check the thread, backend and switch generation again
+after each lookup.
+
+`SearchThreadItems` selects candidates in document order, using
+`SearchTimelineItems` for an agent scope. A candidate may have no match.
+The store must include every row whose rendered text can match. Check
+[candidate fixtures](../../frontend/src/test/fixtures/findCandidateVectors.json)
+and the [row projection](../../frontend/src/lib/components/chat/AGENTS.md#markdown)
+together when changing that text.
+
+While the bar is open, `watchSearchableEvents` tracks changes even to
+rows outside the window. `searchRevision` schedules a refresh.
+`threadFind.svelte.ts` passes the previous answer's `since` value and
+replaces changed candidates on an incremental answer. A full answer
+replaces the set.
+
+Start at the first match at or below the reading position, or the last
+match if all are above it. Without a reading position, start at the first
+match. Reveal it only if its row is offscreen. Stepping wraps and always
+requests a reveal.
+The request belongs to that Find session. Closing it while a row loads
+must [free the paging edges](timeline-viewport.md#jumping-to-an-item)
+even if the lookup is still in flight.
 
 ## Regions and nested surfaces
 

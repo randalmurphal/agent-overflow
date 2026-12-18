@@ -36,30 +36,21 @@ PR stores; components own presentation and interaction.
 
 - Keep raw patch and comment content canonical. Derive file rows, hunks,
   comments, syntax spans, and display metadata locally.
-- Virtualized review lists use `LongListVirtualizer` from
-  [`components/virtual/`](../virtual/AGENTS.md), so a diff or log of any
-  height stays reachable. Row indices are indices of the whole list; a
-  row outside the held range has no scroll offset, so reach it through
-  `scrollToIndex`. Review-specific anchoring and selection stay here.
-  The file tree's rows share one height and mount through
-  `shared/VirtualList`: its scroll height, rows times row height, stays
-  under every engine's element height limit past 400,000 files.
-- Remember and restore reading positions as reading anchors (file, line,
-  pixel delta; `utils/reviewAnchor.ts`), never as pixel offsets: a pixel
-  names a different line once the held range moves.
+- Use [`LongListVirtualizer`](../virtual/AGENTS.md) for the diff and CI
+  log. The file tree has fixed-height rows and uses `shared/VirtualList`.
+- Capture and restore a diff position by file, line and displacement
+  (`utils/reviewAnchor.ts`). A raw offset names a different line when
+  the held range changes.
 - Preserve line identity across refreshes so open threads, selections, and
   measured rows do not move unnecessarily.
-- The PR overview (`ReviewOverview`: Merge, Details, Description and Conversation)
-  is the diff list's first row (`kind: 'overview'`, key
-  `REVIEW_OVERVIEW_ROW_KEY`) for every PR, measured like any row and
-  unmounted when far below, so section open state, section scroll offsets
-  and the Conversation feed's order, arrivals and reading anchor live in
-  the review store (`stores/reviewConversationFeed.svelte.ts`). The feed
-  never gates an arrival: it joins at its place, and `ReviewConversation`
-  holds the reader's top card to the pixel by compensating `scrollTop`
-  (the section body has `overflow-anchor: none`, as WebKit has none); the
-  contract is in
-  [pull requests](../../../../../docs/specs/pull-requests.md#the-conversation-feed). The Merge section
+- `ReviewOverview` is the first virtual row of a PR diff. Keep section
+  state, offsets and the [conversation feed](../../../../../docs/specs/pull-requests.md#the-conversation-feed)
+  in the review store so they survive unmount. `ReviewConversation`
+  holds the reader's card through arrivals. For a thread jump, expose
+  the card in its section before asking the diff to expose it. Respect
+  [scroll ownership](../../../../../docs/architecture/frontend-scroll.md#choose-a-scroller)
+  at both levels.
+- The Merge section
   (`ReviewMergeSection`) is the one home of approve, merge and auto-merge
   on every surface: the title bar's refs line carries only the readiness
   pill, which jumps to it, and both read `utils/reviewReadiness.ts` so
@@ -123,8 +114,8 @@ PR stores; components own presentation and interaction.
   default and an open picker applies on any close, the pane's included.
   The contract is in
   [pull requests](../../../../../docs/specs/pull-requests.md#managing-a-pr).
-- A jump to a row inside a file lands under the sticky file bar: scroll it
-  with `offset: -REVIEW_FILE_HEADER_BAR_PX`.
+- Leave `REVIEW_FILE_HEADER_BAR_PX` above a jump inside a file so the
+  sticky header cannot cover the destination.
 - A jump to a thread pulses the destination card once and leaves nothing
   lit: the jump's owner (`ReviewDiffBody` for rows, `ReviewConversation`
   for cards) holds the target and a generation for `REVIEW_JUMP_PULSE_MS`

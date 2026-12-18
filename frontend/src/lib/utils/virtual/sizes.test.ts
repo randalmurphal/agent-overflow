@@ -1,12 +1,6 @@
-// Ported from virtua's src/core/cache.spec.ts at 0.49.1 (MIT — see
-// VIRTUA_LICENSE) and adapted to the sizes.ts surgery:
-//   - a per-index `estimate` function replaces the flat default size;
-//   - `updateLength` (tail) and `spliceHead` (head) replace
-//     updateCacheLength(_, _, isShift), and the shift block's
-//     expectations change because spliceHead REBUILDS the offsets memo
-//     watermark-preservingly instead of discarding it;
-//   - the estimateDefaultItemSize (median estimator) block is dropped —
-//     priors replace the median estimator (plan §8 D2).
+// Ported from virtua's src/core/cache.spec.ts at 0.49.1 (MIT, see
+// VIRTUA_LICENSE). Use per-row estimates and separate tail and head
+// splices. A head splice preserves the cached range of known offsets.
 
 import { describe, expect, it } from 'vitest';
 import {

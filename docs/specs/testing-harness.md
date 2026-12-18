@@ -526,6 +526,28 @@ WebView2): scripts/perfprobe is untouched and the harness's CDP port
 story on Windows is unchanged. The bridge meters are the portable
 baseline; perfprobe is the allocator-level microscope.
 
+### Checking native scroll behavior
+
+Use the [native scroll check](../architecture/frontend-scroll.md#diagnostics)
+when a change can affect how a DOM write reaches the macOS scrolling
+layer. Compare a gesture through changing content with the same gesture
+on stable content. Native acceleration can change the distance traveled.
+
+- For paging, follow the same text through several cold pages. Check for
+  gaps, reversals, leftover margins and the final scroll range.
+- For input ordering, place a wheel between a write and its echo. Delay
+  the first scroll event and resize before it arrives. Include a nested
+  clip that moved before the gesture and a resize across a row boundary.
+- For takeover, compare a reader at rest with one interrupting live follow.
+  Check the first step as well as momentum.
+
+A test marker can get its own layer. Check ordinary text too. DOM geometry
+can establish where layout put a line. Presentation samples can establish
+what the native scrolling layer reported at those instants. Neither proves
+physical scanout, and a missing sample gives no evidence about that frame.
+Keep fractional-input coverage when a native event source rounds to whole
+pixels.
+
 ## 6. Health: the generalized soak-check
 
 `ao-harness health` rolls up, per instance: process liveness + uptime,

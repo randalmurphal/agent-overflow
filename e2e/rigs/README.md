@@ -12,6 +12,28 @@ tools, not tests — nothing here runs in any gate.
 | `churn.mjs` | Active-use heap dose-response: looping replay rounds for hours, heap/LoAF/DOM samples per round, forced-GC live-vs-garbage split at the end. |
 | `heapsoak.mjs` | Passive uptime curve: heap + LoAF every 2 minutes against a `make soak --autopilot` instance. |
 | `coldload.mjs` | Thread-switch cold-load cost: sequential opens of heavy threads in one pane, profiled. |
+| `glide.mjs` | Do frame gaps or position jumps coincide with tool completion during a glide? |
+| `sendlag.mjs` | How much time does a composer send spend on the main thread with and without reordering? |
+| `gcsplit.mjs` | How does a fresh page's heap and DOM census compare with the long-running page? |
+
+## Comparing viewport changes
+
+Pair runs on the same machine, browser, fixture and viewport. Alternate
+the order of the builds. Separate cold and warm runs and keep individual
+samples with the spread. Compare uninstrumented runs for elapsed time
+and capture profiles separately to explain the cost.
+
+For streaming, hold the visible work constant as history grows. Include
+a long open block and several concurrent panes. Wait for reveal to drain
+before ending a visible-work measurement. Count rows visited, commits,
+layout reads and allocations alongside frame gaps and input latency.
+Check the [movement of visible text](../../docs/specs/testing-harness.md#checking-native-scroll-behavior)
+before comparing speeds.
+
+For retention, compare active, idle, closed and reopened panes. Count
+mounted nodes, listeners, leases and cache entries. Inspect retaining
+paths separately from native graphics memory. Forced collection helps
+identify live objects. Measure ordinary peaks without forcing collection.
 
 ## Standing up an instance
 

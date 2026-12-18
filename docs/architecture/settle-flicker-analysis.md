@@ -79,8 +79,7 @@
 > are gone; `remountReturn.browser.test.ts` pins the remount-path outcomes.
 > Margin containment (`[data-row-geometry-content]` flow-root) and the
 > width-observer single-source invariant (`scrollSurfaceWidth.ts`) survive
-> the deletion. See
-> [`scroll-rearchitecture-plan.md`](scroll-rearchitecture-plan.md) §3.
+> the deletion. See [size priors](timeline-rendering.md#size-priors).
 
 ---
 

@@ -354,10 +354,6 @@ describe('createRowEstimate', () => {
   });
 
   it('is index-free: rowPrior and kindOf are consulted per call with no positional remap', () => {
-    // The deleted snapshot+shiftBase design carried index-keyed bias
-    // state across head splices; a signature-based rowPrior has nothing
-    // to remap — every call resolves fresh against whatever the caller
-    // reports for that index right now.
     const rowSeen: number[] = [];
     const kindSeen: number[] = [];
     const estimate = createRowEstimate({

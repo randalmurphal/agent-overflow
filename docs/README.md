@@ -75,18 +75,18 @@ How the app works today. Under [`architecture/`](architecture/).
 
 | File | 1-line summary |
 |---|---|
-| [`frontend-scroll.md`](architecture/frontend-scroll.md) | The durable scroll contract for chat panes. Read before touching `ThreadPane`, `MessageTimeline`, or the virtualizer. |
-| [Viewport plan](architecture/viewport-plan.md) and [investigation](architecture/viewport-investigation.md) | Proposed ownership, migration, cost and proof strategy for changes spanning scrolling, virtualization and row rendering. |
-| [`scroll-contracts.md`](architecture/scroll-contracts.md) | C1–C27: the user-observable scroll behaviors, each with regression provenance and the test that pins it. |
+| [Frontend scrolling](architecture/frontend-scroll.md) | Choose the owner, diagnostic or test for a scrolling change. |
+| [Scroll behavior](architecture/scroll-contracts.md) | Observable requirements C1 through C27 for input, motion, geometry and restoration. |
+| [Scroll motion](architecture/scroll-motion.md) | Follow and reading intent, native travel, layout corrections, display grids and page zoom. |
+| [Virtual lists](architecture/virtual-lists.md) | Choose a host, measure rows, preserve a reading point or navigate and focus by key. |
+| [Timeline viewport](architecture/timeline-viewport.md) | Thread switching, warm-up, live output, history bounds, recovery and deferred work. |
+| [Rendering timeline rows](architecture/timeline-rendering.md) | Row identity, expansion lifetimes, height estimates, asynchronous content and layout. |
 | [`activity-runs.md`](architecture/activity-runs.md) | One maximal stretch of activity rows as a single timeline row: the nested scroller, its expansion lease, and collapse. |
 | [`timeline-window-pages.md`](architecture/timeline-window-pages.md) | History pages as prose rows plus per-run stubs and the loaded member span; on-demand members, the composable held-window digest, and screen-height fill. |
 | [`subagent-scope-windows-plan.md`](architecture/subagent-scope-windows-plan.md) | Subagent pane and tools-only tray windows using the main timeline’s page, run-member and recovery infrastructure. |
 | [`theme-system.md`](architecture/theme-system.md) | The token vocabulary, the two independent appearance axes, and the client-side `themes/` directory. |
 | [`chat-rewrite.md`](architecture/chat-rewrite.md) | The item-model spec of record: item ID schemas, channels, the background tray. Cited by invariants and the event types. |
 | [`settle-flicker-analysis.md`](architecture/settle-flicker-analysis.md) | Root-cause record for the settle-flicker class; the standing-oracle tests cite it. |
-| [`scroll-arbitration-plan.md`](architecture/scroll-arbitration-plan.md) | Historical rationale for deferring work during motion. See [frontend scrolling](architecture/frontend-scroll.md) for the current API. |
-| [`scroll-rearchitecture-plan.md`](architecture/scroll-rearchitecture-plan.md) | Historical design of the scroll resolver. |
-| [`virtualizer-replacement-plan.md`](architecture/virtualizer-replacement-plan.md) | Design behind `utils/virtual/`. |
 | [`agent-thread-tools-plan.md`](architecture/agent-thread-tools-plan.md) | Data model, ownership, edge cases and build record for the `ao-thread-tools` spec; amendments it makes to the spec are listed at its top. Implemented 2026-09-19. |
 | [`review-pane-design.md`](architecture/review-pane-design.md) | The review-pane surface `internal/gitdiff` feeds. |
 | [`review-diff-streaming.md`](architecture/review-diff-streaming.md) | Review diffs of any size: chunked reads over open handles, compact patch storage within a memory budget, and held rows for diffs taller than the browser. |

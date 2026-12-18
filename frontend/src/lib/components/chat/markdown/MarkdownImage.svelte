@@ -7,8 +7,7 @@
   // Box: the <img> carries the ORIGINAL's pixel size as width and height
   // whatever variant is painted, so its box is min(original, container)
   // from the first frame and a sharper variant swaps pixels inside an
-  // unchanged box. The scroll contract depends on that
-  // (docs/architecture/frontend-scroll.md, "Async-short remount content").
+  // unchanged box. See docs/architecture/timeline-rendering.md#markdown-and-media.
   // An authored size (`size`, render/imageSize.ts) sets the width, or a
   // share of the line on the wrapper, and at most the ratio; the height
   // stays derived from a ratio, so the box is still known in the first

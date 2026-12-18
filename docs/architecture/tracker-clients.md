@@ -588,7 +588,7 @@ file a variable names. No test run includes them. What they measured is in
 ## Tests
 
 Each package is tested against an `httptest` server on loopback, inside the
-[isolated network](../specs/testing-harness.md#network-isolation). No test
+[isolated network](../specs/testing-harness.md#isolation-network-temp-directory-and-priority). No test
 reaches a tracker. A test server asserts the method, path, query and body
 it expects and fails the test on a request it does not know, so a client
 cannot pass by sending something else. A test that fails every read on

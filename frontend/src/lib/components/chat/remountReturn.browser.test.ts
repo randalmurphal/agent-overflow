@@ -1,25 +1,7 @@
-// Scroll-away/return remount outcome regression — the permanent successor to
-// the Stage-1 floor capture experiment (docs/architecture/
-// scroll-rearchitecture-plan.md). The experiment measured that on the stock
-// build (virtua marking patch + fractional heights, NO per-row min-height
-// floors) an emulated user scrolling away from the bottom and back gets:
-// zero scrollHeight dips, zero scrollTop reversals on the return/parked legs,
-// bounded unmount batches (plain windowing), and a clean bottom
-// landing. The floor system was deleted on that evidence; this test pins
-// those outcomes through the remaining rewrite stages.
-//
-// Built on the shared timelineBrowserHarness (src/test/helpers/): real
-// MessageTimeline, real pane, real engine windowing, real Chromium layout.
-// Markdown-only seed — deliberately NO mermaid, so vite's dep optimizer never
-// discovers a lazy `import('mermaid')` mid-run (the cold-cache re-optimize
-// reload documented by the experiment).
-//
-// A wheel supplies direction and intent. Stepped scrollTop changes
-// supply the travel a native gesture would deliver afterwards.
-//
-// Thresholds are calibrated from healthy runs with ~2x headroom (same method
-// as streamingOutcome.browser.test.ts); the healthy-run numbers are recorded
-// next to each constant.
+// Scroll away and back through a real windowed transcript. Check for
+// height dips, reversals on return, excessive remounts and a missed end.
+// The wheel supplies intent. Stepped changes to scrollTop supply the
+// travel a native gesture would deliver afterwards.
 import { describe, expect, it } from 'vitest';
 // Real production cascade: row margins and the [data-row-geometry-content]
 // flow-root rule participate in the geometry under test.

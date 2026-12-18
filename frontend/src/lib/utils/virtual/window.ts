@@ -1,10 +1,5 @@
-// Pure windowing policy: which rows to mount for a scroll position.
-//
-// The overscan is direction-independent and symmetric — deliberately NOT
-// virtua's directional buffer trim (drop the backward overscan while
-// scrolling down). That trim is the failure class the old pnpm-patch
-// marking existed to suppress; keeping the buffer symmetric deletes the
-// class by construction (plan §2 Ownership model).
+// Keep the buffer symmetric. An automatic write can change direction
+// during a correction without a reader leaving the current rows.
 
 import { computeRange, getTotalSize, type SizeStore } from './sizes';
 import type { ItemsRange } from './types';
@@ -41,12 +36,7 @@ export function computeWindow(
   return [Math.max(0, start), Math.min(end, store.length - 1)];
 }
 
-/**
- * First mount of a bottom-anchored timeline: mount the TAIL window (the
- * last viewport + buffer px) so the rows that determine the user-visible
- * landing measure first and above-viewport estimate error cannot move the
- * initial viewport (plan §2 "Mount seeding").
- */
+/** Measure the last viewport and its buffer first for a bottom landing. */
 export function seedTailWindow(
   store: SizeStore,
   viewportSize: number,

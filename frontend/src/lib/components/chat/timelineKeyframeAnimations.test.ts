@@ -1,61 +1,11 @@
-// Structural enforcement for two rules that CSS keyframe animations can
-// break quietly, reached either through a class app.css or Tailwind arms
-// or through an `animation:` shorthand written straight into a component.
-// Neither the app.css transition kill rule nor the Svelte directive walk
-// (`timelineAnimationDirectives.test.ts`) can see that door.
-//
-// RULE 1 — a standing animation is stepped. A smoothly interpolated
-// animation that repeats forever pins GPU frame production to panel
-// refresh for as long as it is on screen: on a 165Hz panel one 6px
-// smoothly pulsing dot was a standing 165 presents/sec client that
-// stuttered OTHER APPLICATIONS (2026-07-04; re-measured 2026-08-23 at
-// 63/s smooth vs 7.3/s stepped). Stepping the waveform fixes it and
-// costs nothing visually — the ambient indicators all read as the same
-// motion. This is checked over app.css itself, exhaustively, because the
-// hazard is document-wide and has nothing to do with the timeline.
-// Tailwind's own `animate-spin` is out of that scope on purpose: app.css
-// does not declare it, and it is legitimate for TRANSIENT spinners,
-// which this file cannot tell apart from standing ones. A standing
-// spinner uses `primitives/SteppedSpinner.svelte` by convention.
-//
-// RULE 2 — inside the timeline scroller, an animation may move light,
-// never geometry. The transcript renders like print: the scroll glide
-// and `TailClampedText`'s line-slide are the only two motion owners
-// (docs/architecture/frontend-scroll.md § The Print Doctrine). An
-// animation on a row that changes transform, size or position is a third
-// owner, it fights the scroll controller's compensated moves, and it
-// invalidates fresh tiles inside the very commit those moves are already
-// racing. `opacity` is the one property that does none of that, so it is
-// the one property allowed.
-//
-// What this file does NOT claim any more, corrected 2026-08-24 against
-// measurement (`scripts/perfprobe/present-policy-arms.mjs`): that the
-// mere EXISTENCE of an Animation object in the scroller is the hazard.
-// An active animation does drive a begin-frame every vsync, which lets
-// the compositor draw before raster lands — but that exposure is BINARY
-// (one animation and thirty measure the same) and DOCUMENT-wide (an
-// animation outside the scroller scores the same as one inside). The
-// working sprite, the LED chase and the line-slide hold it open through
-// every working turn, so counting animation objects in this directory
-// bought nothing. It cost a real regression in the other direction:
-// `1633dcea` disarmed `--animate-pulse` on that theory and put ~28
-// whole-document repaints/sec back on the main thread.
-//
-// The armed-class set is DERIVED from app.css, so a new animation
-// utility is caught without anyone remembering to update this file.
-//
-// The allowlist is keyed by FILE AND ANIMATION, never by file alone: a
-// file exempted wholesale would silently cover the next animation added
-// to it. It is SHRINK-ONLY in both directions — a new animation fails,
-// and so does an entry that no longer applies.
-//
-// Scope caveat, identical to the directive guard: the walk covers this
-// DIRECTORY, but the hazard is the scroller's DOM SUBTREE. Components
-// rendered into rows from elsewhere — `primitives/Button`'s
-// `animate-spin` loading ring on load-older/newer, and anything
-// `lib/markdown/render/` grows — carry animations this test cannot see.
-// The known exceptions are recorded in the Print Doctrine; a new external
-// dependency rendered inside rows needs the same check by hand.
+// The transition and Svelte directive checks do not cover keyframes.
+// Keep continuously running indicators stepped to limit idle work. In
+// chat rows, restrict animations to opacity so they cannot move content
+// during a scroll correction. See docs/architecture/timeline-rendering.md#motion-inside-a-row.
+// Check CSS utilities and inline animation declarations. Exceptions are
+// specific to the file and animation and must still be in use.
+// The component scan covers chat. Also inspect imported controls such
+// as the shared button's spinner and rendered Markdown when changing them.
 
 import { describe, expect, it } from 'vitest';
 import appCss from '../../../app.css?raw';
@@ -240,11 +190,9 @@ describe('timeline keyframe animations', () => {
 
     expect(
       offenders,
-      'Inside the timeline scroller an animation may move light, never geometry: the scroll glide and ' +
-        "TailClampedText's line-slide are the only two motion owners, and anything else fights the " +
-        'compensated moves the controller makes (docs/architecture/frontend-scroll.md § The Print ' +
-        'Doctrine). Animate opacity, or — only for a component verified to mount outside the scroller — ' +
-        'add it to the allowlist with where it mounts and what it animates.',
+      'Animate only opacity in timeline rows. For an animation outside the scroller, ' +
+        'record where it mounts and what it animates in the allowlist. ' +
+        'See docs/architecture/timeline-rendering.md#motion-inside-a-row.',
     ).toEqual([]);
   });
 

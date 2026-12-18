@@ -110,6 +110,9 @@ backed tokens such as Mermaid, including when highlight caches are warm.
 
 ## Host seams
 
+For async resources, media and row measurements, follow the
+[completion and remount contract](../../../../docs/architecture/timeline-rendering.md#markdown-and-media).
+
 - `LiteralHost` has one imperative owner. An app host may adopt it during
   streaming; visible text extends until a real divergence replaces it once.
 - `CompactBlocks` preserves reference-identical prefix DOM and rebuilds only a

@@ -1,32 +1,8 @@
-// Interleaving invariants for the scroll system
-// (docs/architecture/scroll-arbitration-plan.md §4).
-//
-// The 2026-07/08 incident cluster was all TRANSITIONS: every state was
-// individually fine, and each bug lived in the frame where one
-// mechanism's write landed inside another mechanism's position program.
-// So this suite does not encode scenarios — it runs the cartesian
-// product of viewport operations × starting states and holds
-// frame-level physics invariants across the drain that follows, so the
-// next pairwise interaction becomes a failing test instead of a bug
-// report.
-//
-// Per drained frame (op-time writes are exempt — an op may legitimately
-// snap; the drain is where only programs may move the viewport):
-//   1. Escaped viewports do not move. Nothing in the system may write
-//      while the user has scrolled away.
-//   2. Bounded motion: no frame moves the
-//      viewport more than the spring's bounded step
-//      (velocity cap × catch-up steps).
-//   3. Direction: while sticky, motion never runs opposite the chase
-//      direction (toward the bottom target only).
-//   4. Quiet convergence: a sticky viewport reaches the bottom target;
-//      then liveness dies, the sentinel exits, and NOTHING moves the
-//      viewport again — residual writers show up here.
-//
-// Write attribution comes from the uiRenderTrace chokepoint records:
-// every programmatic write is traced with its caller (spring.tick is
-// sampled ~1/12, but spring.tick is a bounded caller — only snap
-// callers need to be seen, and those are always recorded).
+// Combine viewport operations with each starting state. The operation
+// itself may snap. During the following frames a reader must stay put
+// and a follower must approach the target in bounded steps, then stop.
+// Use the writer trace to distinguish an immediate placement from sampled
+// spring steps. See docs/architecture/scroll-motion.md.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installFakeRafClock, type FakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { SEEDS, seededFraction } from '../../../test/helpers/seededRandom';
