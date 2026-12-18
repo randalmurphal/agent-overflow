@@ -97,6 +97,7 @@ export interface PayloadExpansionOptions {
    * keep their explicit expand-on-click contract.
    */
   loadOnMount?: boolean;
+  onExpandedChange?: () => void;
 }
 
 export function createPayloadExpansion(
@@ -119,6 +120,7 @@ export function createPayloadExpansion(
   function setExpandedFlag(next: boolean): void {
     if (expanded === next) return;
     expanded = next;
+    options.onExpandedChange?.();
   }
   let loadingPreview = $state(false);
   let loadingFull = $state(false);
