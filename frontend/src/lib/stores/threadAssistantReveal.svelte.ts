@@ -2,7 +2,6 @@ import type { Item } from '../types/models';
 import {
   createProvenAppend,
   markdownText,
-  matchesProvenAppend,
   type MarkdownSource,
   type ProvenAppend,
 } from '../markdown';
@@ -47,12 +46,6 @@ export interface ThreadAssistantReveal {
       append: ProvenAppend,
     ) => void,
   ): boolean;
-  commitAuthoritativeAppend(
-    itemId: string,
-    previousSource: string,
-    delta: string,
-    commit: (nextSource: string) => void,
-  ): void;
   reconcileItemWrite(previous: Item, next: Item): void;
   clearPresentation(itemId: string): void;
   discardItem(itemId: string): void;
@@ -95,44 +88,19 @@ export function createThreadAssistantReveal(
     record.pendingParserDeltas.length = 0;
   }
 
-  function stageAppend(itemId: string, append: ProvenAppend): void {
-    const { previous: previousSource, next: nextSource } = append;
-    let record = appendByItem.get(itemId);
-    if (!record || record.currentSource !== previousSource) {
-      record = {
-        currentSource: previousSource,
-        parserSource: previousSource,
-        pendingParserDeltas: [],
-      };
-      appendByItem.set(itemId, record);
+  // A failed restore and the end of a direct run both hand the complete
+  // source to the parser. A fresh row identity wakes every mounted view.
+  function requestAuthoritativeRender(itemId: string): void {
+    const index = options.getItemIndex(itemId);
+    const current = index === undefined ? undefined : options.getItems()[index];
+    if (index === undefined || current?.id !== itemId) {
+      throw new Error(`streaming assistant reveal cannot render missing item ${itemId}`);
     }
-    if (record.currentSource !== nextSource) {
-      if (!matchesProvenAppend(append, previousSource, nextSource)) {
-        appendByItem.delete(itemId);
-        throw new Error(`assistant append lineage mismatch for ${itemId}`);
-      }
-      record.pendingParserDeltas.push(append.delta);
-      record.currentSource = nextSource;
-    }
+    options.setItemAt(index, { ...current });
   }
 
-  function register(
-    itemId: string,
-    sink: StreamingAssistantRevealSink,
-  ): () => void {
-    return router.register(itemId, sink, () => {
-      const index = options.getItemIndex(itemId);
-      if (index === undefined) {
-        throw new Error(`streaming assistant reveal cannot restore missing item ${itemId}`);
-      }
-      const current = options.getItems()[index];
-      if (!current || current.id !== itemId) {
-        throw new Error(`streaming assistant reveal cannot restore missing item ${itemId}`);
-      }
-      // The router dropped its checkpoint. An equivalent row replacement
-      // makes every mounted projection read the canonical source again.
-      options.setItemAt(index, { ...current });
-    });
+  function register(itemId: string, sink: StreamingAssistantRevealSink): () => void {
+    return router.register(itemId, sink, () => requestAuthoritativeRender(itemId));
   }
 
   function parserSource(
@@ -154,6 +122,24 @@ export function createThreadAssistantReveal(
       return record.parserSource;
     }
     return source;
+  }
+
+  function stageAppend(itemId: string, append: ProvenAppend): void {
+    let record = appendByItem.get(itemId);
+    // After a sink failure the router republishes the same quiet write
+    // through Svelte. The parser still needs the whole pending suffix once.
+    if (record?.currentSource === append.next) return;
+    if (!record || record.currentSource !== append.previous) {
+      record = {
+        currentSource: append.next,
+        parserSource: append.previous,
+        pendingParserDeltas: [append.delta],
+      };
+      appendByItem.set(itemId, record);
+      return;
+    }
+    record.pendingParserDeltas.push(append.delta);
+    record.currentSource = append.next;
   }
 
   function publish(
@@ -184,22 +170,6 @@ export function createThreadAssistantReveal(
     );
   }
 
-  function commitAuthoritativeAppend(
-    itemId: string,
-    previousSource: string,
-    delta: string,
-    commit: (nextSource: string) => void,
-  ): void {
-    const append = createProvenAppend(previousSource, delta);
-    stageAppend(itemId, append);
-    try {
-      commit(append.next);
-    } catch (error) {
-      appendByItem.delete(itemId);
-      throw error;
-    }
-  }
-
   function reconcileItemWrite(previous: Item, next: Item): void {
     router.reconcileItemWrite(previous, next);
     const record = appendByItem.get(next.id);
@@ -223,19 +193,7 @@ export function createThreadAssistantReveal(
     // The last parser proof belongs to the live reveal. A caught-up
     // smoother can settle long after either projection last read it.
     appendByItem.delete(itemId);
-    router.retireItem(itemId, () => {
-      const index = options.getItemIndex(itemId);
-      if (index === undefined) {
-        throw new Error(`streaming assistant reveal cannot retire missing item ${itemId}`);
-      }
-      const current = options.getItems()[index];
-      if (!current || current.id !== itemId) {
-        throw new Error(`streaming assistant reveal cannot retire missing item ${itemId}`);
-      }
-      // A fresh row identity is the reactive handoff from sink-owned Text
-      // nodes back to the markdown parser's complete canonical source.
-      options.setItemAt(index, { ...current });
-    });
+    router.retireItem(itemId, () => requestAuthoritativeRender(itemId));
   }
 
   function disposeAll(): void {
@@ -254,7 +212,6 @@ export function createThreadAssistantReveal(
     register,
     parserSource,
     publish,
-    commitAuthoritativeAppend,
     reconcileItemWrite,
     clearPresentation,
     discardItem,
