@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Item } from '../types/models';
-import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import { makeItem } from '../../test/helpers/chat';
 import { __setSmoothingClockForTest } from './threadPaneShared';
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
@@ -9,35 +9,6 @@ import {
   createThreadRowPromotions,
 } from './threadRowPromotions.svelte';
 import { getSettings } from './settings.svelte';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private nextHandle = 1;
-  private readonly pending = new Map<number, () => void>();
-  private current = 0;
-
-  now(): number {
-    return this.current;
-  }
-
-  schedule(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, callback);
-    return handle;
-  }
-
-  cancel(handle: number): void {
-    this.pending.delete(handle);
-  }
-
-  tick(ms: number): void {
-    for (let left = ms; left > 0; left -= 16) {
-      this.current += Math.min(16, left);
-      const pending = [...this.pending.values()];
-      this.pending.clear();
-      for (const callback of pending) callback();
-    }
-  }
-}
 
 /** Fakes the timers the hold store's ceilings run on. */
 function fakeTimers() {
@@ -161,7 +132,7 @@ async function settle(): Promise<void> {
 function drainThinking(h: ReturnType<typeof harness>, clock: FakeSmoothingClock, text = NARRATION): void {
   for (let frame = 0; frame < 4_000; frame++) {
     if (h.reveal.liveThinkingTailFor('think') === text) return;
-    clock.tick(16);
+    clock.tickFrame(16);
   }
   throw new Error('thinking reveal did not drain');
 }
@@ -172,7 +143,7 @@ function startHeldNarration() {
   const h = harness([thinkingRow(), toolRow()]);
   h.upsert([thinkingRow()]);
   h.delta(NARRATION);
-  clock.tick(48);
+  clock.advanceFrames(48);
   expect(h.reveal.liveThinkingTailFor('think')!.length).toBeLessThan(NARRATION.length);
   h.upsert([proseRow()]);
   return { clock, h };
@@ -361,7 +332,7 @@ describe('streaming reveal narration promotion', () => {
     expect(h.reveal.smootherCount()).toBe(1);
     expect(h.armedCount()).toBe(0);
 
-    clock.tick(500);
+    clock.advanceFrames(500);
     await settle();
     expect(h.installed).toEqual([]);
 
@@ -480,7 +451,7 @@ describe('streaming reveal narration promotion', () => {
     const { clock, h } = startHeldNarration();
     h.remove('think');
     expect(h.reveal.revealBoundary).toBeNull();
-    clock.tick(2_000);
+    clock.advanceFrames(2_000);
     await settle();
     expect(h.installed).toEqual([]);
     expect(h.reveal.smootherCount()).toBe(0);
@@ -526,7 +497,7 @@ describe('streaming reveal narration promotion', () => {
     const h = harness([thinkingRow(), toolRow()]);
     h.upsert([thinkingRow()]);
     h.delta(text);
-    for (let frame = 0; frame < 40_000 && h.reveal.liveThinkingTailFor('think') !== text; frame++) clock.tick(16);
+    for (let frame = 0; frame < 40_000 && h.reveal.liveThinkingTailFor('think') !== text; frame++) clock.tickFrame(16);
     expect(h.reveal.liveThinkingTailFor('think')).toBe(text);
     expect(h.row().summary.length).toBeLessThan(text.length);
     expect(text.startsWith(h.row().summary)).toBe(true);
@@ -538,7 +509,7 @@ describe('streaming reveal narration promotion', () => {
     const { clock, h } = startHeldNarration();
     h.replaceWindow([toolRow()]);
     await settle();
-    clock.tick(2_000);
+    clock.advanceFrames(2_000);
     await settle();
     expect(h.installed).toEqual([]);
     expect(h.reveal.smootherCount()).toBe(0);
@@ -589,7 +560,7 @@ describe('streaming reveal narration promotion', () => {
     const h = harness([thinkingRow(), toolRow()]);
     h.upsert([thinkingRow()]);
     h.delta(NARRATION);
-    clock.tick(16);
+    clock.tickFrame(16);
     h.upsert([proseRow()]);
     expect(h.row().kind).toBe('thinking');
     await settle();
@@ -614,7 +585,7 @@ describe('streaming reveal narration promotion', () => {
 
     h.upsert([{ ...h.row('text'), status: 'completed', summary: NARRATION, rev: 3 }]);
     for (let frame = 0; frame < 4_000 && h.row('think').kind === 'thinking'; frame++) {
-      clock.tick(16);
+      clock.tickFrame(16);
       await settle();
     }
     expect(h.row('think')).toEqual(proseRow({ itemIndex: 1 }));

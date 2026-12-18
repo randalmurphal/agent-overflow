@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { frame, makeHarness, velocities, displacements, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from './springTestHarness';
 
-installSpringHarness();
+const { frame, velocities, displacements } = installSpringHarness();
 
 describe('onset, acceleration continuity, and parked decay', () => {
   it('ramps a standstill onset geometrically from the motion floor instead of jumping to the envelope peak', () => {

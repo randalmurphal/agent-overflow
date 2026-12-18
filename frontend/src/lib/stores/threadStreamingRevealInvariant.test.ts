@@ -16,40 +16,13 @@
 // wrong.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Item } from '../types/models';
-import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import { makeItem } from '../../test/helpers/chat';
 import { __setSmoothingClockForTest } from './threadPaneShared';
 import {
   assertRevealCursorNotRewound,
   createThreadStreamingReveal,
 } from './threadStreamingReveal.svelte';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private nextHandle = 1;
-  private readonly pending = new Map<number, () => void>();
-  private current = 0;
-
-  now(): number {
-    return this.current;
-  }
-
-  schedule(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, callback);
-    return handle;
-  }
-
-  cancel(handle: number): void {
-    this.pending.delete(handle);
-  }
-
-  tick(ms: number): void {
-    this.current += ms;
-    const pending = [...this.pending.values()];
-    this.pending.clear();
-    for (const callback of pending) callback();
-  }
-}
 
 function makeReveal(initialItems: Item[]) {
   let items = initialItems;
@@ -105,7 +78,7 @@ function drainTo(
   length: number,
 ): void {
   for (let frame = 0; frame < 500 && read().length < length; frame++) {
-    clock.tick(16);
+    clock.tickFrame(16);
   }
   expect(read()).toHaveLength(length);
 }
@@ -186,7 +159,7 @@ describe('reveal invariant at the reconciliation chokepoint', () => {
     // And the drain still reaches the full text, monotonically.
     let previousLength = CURSOR_46.length;
     for (let frame = 0; frame < 500 && reveal.smootherCount() > 0; frame++) {
-      clock.tick(16);
+      clock.tickFrame(16);
       const length = getItems()[0].summary.length;
       expect(length).toBeGreaterThanOrEqual(previousLength);
       previousLength = length;

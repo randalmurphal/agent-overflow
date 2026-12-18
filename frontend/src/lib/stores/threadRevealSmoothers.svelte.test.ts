@@ -8,7 +8,8 @@ import { beforeEach, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import { __setSmoothingClockForTest } from './thread.svelte';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
-import { FakeSmoothingClock, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
+import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 
 beforeEach(installThreadPaneTestEnv);
 

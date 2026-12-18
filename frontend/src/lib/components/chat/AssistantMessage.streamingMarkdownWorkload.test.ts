@@ -1,43 +1,12 @@
 import { render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tick } from 'svelte';
-import type { SmoothingClock } from '../../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
 import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 import { expectedStreamingFenceTexts } from '../../../test/helpers/streamingFenceOracle';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import TimelineLeaf from './TimelineLeaf.svelte';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, () => void>();
-
-  now(): number {
-    return this.current;
-  }
-
-  schedule(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, callback);
-    return handle;
-  }
-
-  cancel(handle: number): void {
-    this.pending.delete(handle);
-  }
-
-  tickFrame(milliseconds: number): void {
-    this.current += milliseconds;
-    const callbacks = [...this.pending.values()];
-    this.pending.clear();
-    for (const callback of callbacks) callback();
-  }
-
-  hasPendingFrame(): boolean {
-    return this.pending.size > 0;
-  }
-}
 
 // Two panes share every module-level cache the reveal and the Markdown
 // pipeline hold; more panes stream the same text on the same clock and add
@@ -135,7 +104,7 @@ describe('assistant streaming Markdown sustained workload', () => {
     let elapsed = 0;
     let completionSent = false;
 
-    for (let frame = 0; wireIndex < wireDeltas.length || clock.hasPendingFrame(); frame++) {
+    for (let frame = 0; wireIndex < wireDeltas.length || clock.pendingCount() > 0; frame++) {
       if (frame >= 20_000) throw new Error('sustained Markdown reveal did not drain');
       const frameMs = frameInterval(frame);
       elapsed += frameMs;

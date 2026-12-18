@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Item } from '../types/models';
-import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import { makeItem } from '../../test/helpers/chat';
 import { expectCleanTransitions } from '../../test/helpers/transitions';
 import { __setSmoothingClockForTest } from './threadPaneShared';
@@ -8,6 +8,7 @@ import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { StreamingAssistantRevealSink } from './streamingAssistantReveal';
 import { getSettings } from './settings.svelte';
 import { markdownText, matchesProvenAppend } from '../markdown';
+import { MAX_ADVANCE_PER_TICK_CHARS } from '../markdown/smoothing/PerItemSmoother';
 
 const renderContext = {
   streaming: true,
@@ -16,38 +17,6 @@ const renderContext = {
   workspacePath: '/workspace',
   previewKey: '',
 };
-
-class FakeSmoothingClock implements SmoothingClock {
-  private nextHandle = 1;
-  private readonly pending = new Map<number, () => void>();
-  private current = 0;
-
-  now(): number {
-    return this.current;
-  }
-
-  schedule(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, callback);
-    return handle;
-  }
-
-  cancel(handle: number): void {
-    this.pending.delete(handle);
-  }
-
-  // Advances in painted frames: a tick accrues at most one paint period of
-  // reveal budget (MAX_REVEAL_TICK_DT_MS), so `tick(100)` is six frames
-  // of draining, not one frame worth a hundred milliseconds.
-  tick(ms: number): void {
-    for (let left = ms; left > 0; left -= 16) {
-      this.current += Math.min(16, left);
-      const pending = [...this.pending.values()];
-      this.pending.clear();
-      for (const callback of pending) callback();
-    }
-  }
-}
 
 function sink(
   reset: () => void,
@@ -147,7 +116,7 @@ describe('streaming reveal live-updates toggle transitions', () => {
     const drain = (): void => {
       for (let frame = 0; frame < 2_000; frame++) {
         if (getItems()[0].summary === received) return;
-        clock.tick(16);
+        clock.tickFrame(16);
       }
       throw new Error('reveal did not drain');
     };
@@ -167,7 +136,7 @@ describe('streaming reveal live-updates toggle transitions', () => {
       whileOn: () => {
         // Live updates off means the whole backlog lands in one tick.
         append(BACKLOG);
-        clock.tick(16);
+        clock.tickFrame(16);
         expect(getItems()[0].summary).toBe(received);
       },
       inFlight: () => { append(BACKLOG); },
@@ -194,9 +163,10 @@ describe('thread streaming reveal cleanup', () => {
       (_, index) => `word${String(index).padStart(3, '0')} `,
     ).join('');
     reveal.appendStreamingDelta({ ...item, summary: '' }, received, undefined, 2);
-    clock.tick(100);
+    // Complete after several frames, with the cursor beyond one frame's advance.
+    clock.advanceFrames(100);
     const revealedAtCompletion = getItems()[0].summary;
-    expect(revealedAtCompletion.length).toBeGreaterThan(0);
+    expect(revealedAtCompletion.length).toBeGreaterThan(MAX_ADVANCE_PER_TICK_CHARS);
     expect(revealedAtCompletion.length).toBeLessThan(received.length);
 
     const [prepared] = reveal.withReconciledItems([{
@@ -214,10 +184,10 @@ describe('thread streaming reveal cleanup', () => {
     let previousLength = prepared.summary.length;
     let frames = 0;
     while (reveal.smootherCount() > 0 && frames++ < 1_000) {
-      clock.tick(16);
+      clock.tickFrame(16);
       const length = getItems()[0].summary.length;
       expect(length).toBeGreaterThanOrEqual(previousLength);
-      expect(length - previousLength).toBeLessThanOrEqual(128);
+      expect(length - previousLength).toBeLessThanOrEqual(MAX_ADVANCE_PER_TICK_CHARS);
       previousLength = length;
     }
     expect(frames).toBeLessThan(1_000);
@@ -232,7 +202,7 @@ describe('thread streaming reveal cleanup', () => {
     const { reveal, getItems } = makeReveal([item]);
     const received = 'word '.repeat(120);
     reveal.appendStreamingDelta({ ...item, summary: '' }, received, undefined, 2);
-    clock.tick(100);
+    clock.advanceFrames(100);
     expect(getItems()[0].summary.length).toBeLessThan(received.length);
 
     const incoming = {
@@ -260,7 +230,7 @@ describe('thread streaming reveal cleanup', () => {
     expect(reveal.revealBoundary).toEqual({ turnIndex: 0, itemIndex: 0 });
     failNextItemWrite(new Error('row commit failed'));
 
-    expect(() => clock.tick(100)).toThrow('row commit failed');
+    expect(() => clock.advanceFrames(100)).toThrow('row commit failed');
     expect(reveal.smootherCount()).toBe(0);
     expect(reveal.revealBoundary).toBeNull();
   });
@@ -271,14 +241,14 @@ describe('thread streaming reveal cleanup', () => {
     const item = makeItem({ id: 'text', status: 'streaming', summary: '' });
     const { reveal, getItems } = makeReveal([item]);
     reveal.appendStreamingDelta({ ...item, summary: '' }, 'alpha ', undefined, 1);
-    clock.tick(100);
+    clock.advanceFrames(100);
 
     const previous = getItems()[0];
     const rewritten = { ...previous, summary: 'bravo ' };
     reveal.reconcileItemWrite(previous, rewritten);
     getItems()[0] = rewritten;
     reveal.appendStreamingDelta({ ...item, summary: rewritten.summary }, 'tail ', undefined, 2);
-    clock.tick(100);
+    clock.advanceFrames(100);
 
     const finalSource = getItems()[0].summary;
     expect(finalSource).toBe('alpha tail ');
@@ -297,11 +267,11 @@ describe('thread streaming reveal cleanup', () => {
     ));
 
     reveal.appendStreamingDelta({ ...item, summary: '' }, 'first ', undefined, 1);
-    clock.tick(100);
+    clock.advanceFrames(100);
     const source = reveal.assistantParserSource(item.id, getItems()[0].summary, renderContext);
     expect(markdownText(source)).toBe('first ');
     reveal.appendStreamingDelta({ ...item, summary: 'first ' }, 'second ', undefined, 2);
-    expect(() => clock.tick(100)).not.toThrow();
+    expect(() => clock.advanceFrames(100)).not.toThrow();
 
     expect(getItems()[0].summary).toBe('first second ');
     expect(reveal.revealBoundary).toEqual({ turnIndex: 0, itemIndex: 0 });
@@ -371,7 +341,7 @@ describe('thread streaming reveal cleanup', () => {
     // The reveal accrues at most one paint period per tick; the settle that runs
     // the failing cleanup comes on the frame the backlog empties.
     expect(() => {
-      for (let frame = 0; frame < 20; frame += 1) clock.tick(16);
+      for (let frame = 0; frame < 20; frame += 1) clock.tickFrame(16);
     }).toThrow(/smoother settle failed/);
     expect(reveal.smootherCount()).toBe(0);
     expect(reveal.revealBoundary).toBeNull();
@@ -389,12 +359,12 @@ describe('thread streaming reveal cleanup', () => {
     reveal.registerAssistantRevealSink(item.id, sink(reset));
 
     reveal.appendStreamingDelta({ ...item, summary: '' }, 'first ', undefined, 1);
-    clock.tick(100);
+    clock.advanceFrames(100);
     expect(getItemWriteCount()).toBe(1);
 
     reveal.appendStreamingDelta({ ...item, summary: 'first ' }, 'second ', undefined, 2);
     getItems()[0] = { ...getItems()[0], status: 'completed' };
-    clock.tick(100);
+    clock.advanceFrames(100);
 
     expect(getItems()[0].summary).toBe('first second ');
     expect(writesAtReset).toBeGreaterThanOrEqual(1);
@@ -414,7 +384,7 @@ describe('thread streaming reveal cleanup', () => {
       statusAtRelease = getItems()[0].status;
     });
     reveal.appendStreamingDelta({ ...item, summary: '' }, 'hello ', undefined, 1);
-    for (let frame = 0; frame < 60; frame++) clock.tick(16);
+    for (let frame = 0; frame < 60; frame++) clock.tickFrame(16);
     expect(reveal.revealBoundary).not.toBeNull();
     expect(statusAtRelease).toBeUndefined();
 
@@ -594,7 +564,7 @@ describe('reasoning-tail rows through the wholesale-commit chokepoint', () => {
     const { reveal, getItems } = makeReveal([item]);
     const received = longThinking();
     reveal.appendStreamingDelta({ ...item, summary: '' }, received, undefined, 2);
-    for (let frame = 0; frame < 120; frame++) clock.tick(16);
+    for (let frame = 0; frame < 120; frame++) clock.tickFrame(16);
     const row = getItems()[0];
     expect(row.summary.length).toBe(400);
     expect(received.startsWith(row.summary)).toBe(false);
@@ -613,7 +583,7 @@ describe('reasoning-tail rows through the wholesale-commit chokepoint', () => {
   ): void {
     let frames = 0;
     while (reveal.liveThinkingTailFor(itemId) !== expected && frames++ < 5_000) {
-      clock.tick(16);
+      clock.tickFrame(16);
     }
     expect(reveal.liveThinkingTailFor(itemId)).toBe(expected);
   }

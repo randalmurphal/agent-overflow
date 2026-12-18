@@ -10,7 +10,7 @@ import type { ActivityRunStub } from '../../../../bindings/agent-overflow/intern
 import { makeSettings } from '../../../test/helpers/settings';
 import { ACTIVITY_RUN_CAP_CSS } from '../../utils/activityRunClip';
 import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
-import type { SmoothingClock } from '../../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import type { Item, Thread } from '../../types/models';
 import MessageTimeline from './MessageTimeline.svelte';
 
@@ -1171,25 +1171,6 @@ describe('<ActivityRun>', () => {
   });
 
   describe('controller lifetime', () => {
-    class FakeSmoothingClock implements SmoothingClock {
-      private current = 0;
-      private nextHandle = 1;
-      private pending = new Map<number, () => void>();
-      now(): number { return this.current; }
-      schedule(cb: () => void): number {
-        const h = this.nextHandle++;
-        this.pending.set(h, cb);
-        return h;
-      }
-      cancel(h: number): void { this.pending.delete(h); }
-      tickFrame(ms: number): void {
-        this.current += ms;
-        const toFire = [...this.pending.values()];
-        this.pending.clear();
-        for (const cb of toFire) cb();
-      }
-    }
-
     it('keeps the controller while closing prose is still behind the reveal gate', async () => {
       // THE 2026-08-19 in-run jump. `live` ends the moment closing prose
       // exists on the wire — mid-stream from where the reader sits — and the

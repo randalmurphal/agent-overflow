@@ -15,8 +15,8 @@ import type { ItemPatchEvent } from '../types/events';
 import type { Item } from '../types/models';
 import { getSettings } from './settings.svelte';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import {
-  FakeSmoothingClock,
   installThreadPaneTestEnv,
   nextFrame,
 } from '../../test/helpers/threadPane';

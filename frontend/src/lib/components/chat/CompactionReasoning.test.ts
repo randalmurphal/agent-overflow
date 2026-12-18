@@ -3,35 +3,9 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import CompactionReasoning from './CompactionReasoning.svelte';
 import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
-import type { SmoothingClock } from '../../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, () => void>();
-  now(): number {
-    return this.current;
-  }
-  schedule(cb: () => void): number {
-    const h = this.nextHandle++;
-    this.pending.set(h, cb);
-    return h;
-  }
-  cancel(h: number): void {
-    this.pending.delete(h);
-  }
-  tickFrame(ms: number): void {
-    this.current += ms;
-    const toFire = [...this.pending.values()];
-    this.pending.clear();
-    for (const cb of toFire) cb();
-  }
-  pendingCount(): number {
-    return this.pending.size;
-  }
-}
 
 function reasoningItem(overrides = {}) {
   return makeItem({

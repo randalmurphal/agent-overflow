@@ -12,35 +12,6 @@ import {
 } from '../uiRenderTrace';
 import { installFakeRafClock, type FakeRafClock } from '../../../test/helpers/fakeRafClock';
 
-// Deterministic clock + rAF queue. Tests can supply a separate animation
-// timestamp to model browser timing on displays with different refresh rates.
-export let now = 0;
-let rafClock: FakeRafClock | null = null;
-
-export function advanceClock(ms: number): void {
-  rafClock?.advance(ms);
-  now = rafClock ? rafClock.now() : now + ms;
-}
-
-export function pendingRafCount(): number {
-  return rafClock ? rafClock.pendingCount() : 0;
-}
-
-export function resetSpringClockForTest(): void {
-  rafClock?.clearPending();
-  __resetSpringFrameBatcherForTest();
-}
-
-export function frame(ms = 16.67, animationTimestamp?: number): void {
-  if (!rafClock) {
-    now += ms;
-    return;
-  }
-  rafClock.advance(ms);
-  now = rafClock.now();
-  rafClock.tick(0, animationTimestamp ?? now);
-}
-
 export interface Harness {
   spring: ReturnType<typeof createSpringChase>;
   writes: { caller: string; value: number }[];
@@ -223,50 +194,57 @@ export function makeHarness(
   };
 }
 
-/** Per-frame scrollTop displacements over `frames` ticks. */
-export function displacements(h: Harness, frames: number): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < frames; i++) {
-    const before = h.getScrollTop();
-    frame();
-    out.push(h.getScrollTop() - before);
-  }
-  return out;
-}
-
-/**
- * The model's velocity after each of `frames` ticks. The kinematic
- * suites (onset, acceleration continuity, parked decay) pin the
- * MODEL: what reaches scrollTop is whole device pixels, which cannot
- * show a 10% per-frame ratio (see SpringChase.velocityForTest).
- */
-export function velocities(h: Harness, frames: number, ms = 16.67): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < frames; i++) {
-    frame(ms);
-    out.push(h.velocity());
-  }
-  return out;
-}
-
-/** Gives each test of the calling file a fresh fake clock and trace. A
- * test file calls it at its top level: this module is evaluated once per
- * worker, so hooks registered as it loads would reach only the first file. */
-export function installSpringHarness(): void {
+/** One clock per test. Shared workers evaluate this module once, so
+ * each suite installs its own hooks and owns the clock they advance. */
+export function installSpringHarness() {
+  let clock: FakeRafClock;
   beforeEach(() => {
-    now = 0;
-    rafClock = installFakeRafClock();
+    clock = installFakeRafClock();
     __resetSpringFrameBatcherForTest();
   });
 
   afterEach(() => {
-    rafClock?.restore();
-    rafClock = null;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    // Clear BEFORE disabling: setUiRenderTraceEnabled(false) force-flushes
-    // pending lines through the (unavailable-in-unit-tests) file binding.
+    // Disabling flushes any pending lines to the file binding.
     clearUiRenderTrace();
     setUiRenderTraceEnabled(false);
   });
+
+  function frame(ms?: number, animationTimestamp?: number): void {
+    clock.tick(ms, animationTimestamp);
+  }
+
+  /** Per-frame scrollTop displacements over `frames` ticks. */
+  function displacements(h: Harness, frames: number): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < frames; i++) {
+      const before = h.getScrollTop();
+      frame();
+      out.push(h.getScrollTop() - before);
+    }
+    return out;
+  }
+
+  /**
+   * The model's velocity after each of `frames` ticks. The kinematic
+   * suites (onset, acceleration continuity, parked decay) pin the
+   * MODEL: what reaches scrollTop is whole device pixels, which cannot
+   * show a 10% per-frame ratio (see SpringChase.velocityForTest).
+   */
+  function velocities(h: Harness, frames: number, ms = 16.67): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < frames; i++) {
+      frame(ms);
+      out.push(h.velocity());
+    }
+    return out;
+  }
+
+  return {
+    frame, velocities, displacements,
+    now: () => clock.now(),
+    advanceClock: (ms: number) => clock.advance(ms),
+    pendingRafCount: () => clock.pendingCount(),
+  };
 }

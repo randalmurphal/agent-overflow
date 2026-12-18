@@ -193,7 +193,6 @@ describe('<TailClampedText>', () => {
       }
       expect(repeatedTicksObserved).toBeGreaterThanOrEqual(3);
     } finally {
-      clock.restore();
       vi.unstubAllGlobals();
     }
   });
@@ -245,7 +244,6 @@ describe('<TailClampedText>', () => {
       // never a 49ms teleport down to 5.25px (dy -14.25px).
       expect(inlineTranslateY(inner)).toBeGreaterThanOrEqual(12);
     } finally {
-      clock.restore();
       vi.unstubAllGlobals();
     }
   });

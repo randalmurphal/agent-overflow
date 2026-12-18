@@ -4,6 +4,7 @@
 // (utils/liveText.ts). This counts the characters each summary trim reads
 // while a long row streams.
 import { expect, it, vi } from 'vitest';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 
 const trims = vi.hoisted(() => ({ inputLengths: [] as number[] }));
 
@@ -29,9 +30,7 @@ it('trims a streaming reasoning summary from its previous summary and the delta'
   });
   (await import('../transport/scopes')).setPageGrantsFromBootstrap(false);
   const { buildPane, makeItem, makeThread } = await import('../../test/helpers/chat');
-  const { FakeSmoothingClock, installThreadPaneTestEnv } = await import(
-    '../../test/helpers/threadPane'
-  );
+  const { installThreadPaneTestEnv } = await import('../../test/helpers/threadPane');
   const { getSettings } = await import('./settings.svelte');
   const { __setSmoothingClockForTest, trimToTailRunes } = await import('./threadPaneShared');
   installThreadPaneTestEnv();

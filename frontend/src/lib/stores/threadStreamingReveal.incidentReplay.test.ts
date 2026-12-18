@@ -11,7 +11,7 @@ import {
   __setSmoothingClockForTest,
   createThreadPane,
 } from './thread.svelte';
-import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import { makeItem } from '../../test/helpers/chat';
 import type { Item } from '../types/models';
 import {
@@ -20,32 +20,6 @@ import {
   INCIDENT_THINK_DELTAS,
   INCIDENT_THINK_FULL,
 } from './__incidentReplayFixture';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, () => void>();
-  now(): number {
-    return this.current;
-  }
-  schedule(cb: () => void): number {
-    const h = this.nextHandle++;
-    this.pending.set(h, cb);
-    return h;
-  }
-  cancel(h: number): void {
-    this.pending.delete(h);
-  }
-  tickFrame(ms: number): void {
-    this.current += ms;
-    const toFire = [...this.pending.values()];
-    this.pending.clear();
-    for (const cb of toFire) cb();
-  }
-  pendingCount(): number {
-    return this.pending.size;
-  }
-}
 
 const TID = 'thread-1';
 const AGENT_1 = 'toolu_01SJkLxjhKvMGzVd2ezoBsyp';

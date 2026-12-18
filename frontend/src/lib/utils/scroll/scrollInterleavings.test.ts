@@ -175,7 +175,6 @@ describe('scroll interleavings — ops × states frame invariants', () => {
       (globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver =
         originalRO;
     }
-    clock.restore();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });

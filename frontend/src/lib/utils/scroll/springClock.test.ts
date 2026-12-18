@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import { frame, makeHarness, now, resetSpringClockForTest, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from './springTestHarness';
+import { __resetSpringFrameBatcherForTest } from './spring';
 import { getObservedDisplayFramePeriodMs } from './cadence';
 
-installSpringHarness();
+const { frame, now } = installSpringHarness();
 
 it.each([[144, 165], [165, 144]])(
   'keeps cruise steps even at %iHz when animation timestamps follow a %iHz clock',
@@ -15,7 +16,7 @@ it.each([[144, 165], [165, 144]])(
     const steps: number[] = [];
     for (let tick = 0; tick < displayHz * 3; tick++) {
       const before = h.getScrollTop();
-      frame(interval, Math.floor((now + interval) / timestampInterval) * timestampInterval);
+      frame(interval, Math.floor((now() + interval) / timestampInterval) * timestampInterval);
       if (tick >= displayHz * 2) steps.push(h.getScrollTop() - before);
     }
     // The steady 1620 px/s trajectory needs only the two adjacent grid steps.
@@ -36,18 +37,18 @@ it.each([[144, 165], [165, 144]])(
     restarted.spring.markTargetChanged();
     restarted.spring.start();
     const beforeRestart = restarted.getScrollTop();
-    frame(interval, Math.floor((now + interval) / timestampInterval) * timestampInterval);
+    frame(interval, Math.floor((now() + interval) / timestampInterval) * timestampInterval);
     const restartedFrame1 = restarted.getScrollTop() - beforeRestart;
     restarted.spring.cancel();
 
     // Reference: frame 1 on a matching displayHz/displayHz clock.
-    resetSpringClockForTest();
+    __resetSpringFrameBatcherForTest();
     const native = makeHarness();
     native.setTarget(40);
     native.spring.markTargetChanged();
     native.spring.start();
     const beforeNative = native.getScrollTop();
-    frame(interval, now + interval);
+    frame(interval, now() + interval);
     const nativeFrame1 = native.getScrollTop() - beforeNative;
     native.spring.cancel();
 
@@ -58,7 +59,7 @@ it.each([[144, 165], [165, 144]])(
 it('learns 240Hz cadence under a 60Hz foreign timestamp clock for cold frames and restarted springs', () => {
   const interval = 1000 / 240;
   const timestampInterval = 1000 / 60;
-  const nextForeignTs = () => Math.floor((now + interval) / timestampInterval) * timestampInterval;
+  const nextForeignTs = () => Math.floor((now() + interval) / timestampInterval) * timestampInterval;
 
   // Cold start (frames 1..8) must NOT double-count elapsed time when the
   // foreign 60Hz presentation timestamp jumps after repeated frames.
@@ -69,7 +70,7 @@ it('learns 240Hz cadence under a 60Hz foreign timestamp clock for cold frames an
     h.spring.start();
     const positions: number[] = [];
     for (let tick = 0; tick < 8; tick++) {
-      const ts = foreign ? nextForeignTs() : now + interval;
+      const ts = foreign ? nextForeignTs() : now() + interval;
       frame(interval, ts);
       positions.push(h.getScrollTop());
     }
@@ -77,13 +78,13 @@ it('learns 240Hz cadence under a 60Hz foreign timestamp clock for cold frames an
     return positions;
   };
   const coldForeign = runCold8(true);
-  resetSpringClockForTest();
+  __resetSpringFrameBatcherForTest();
   const coldNative = runCold8(false);
   expect(coldForeign).toEqual(coldNative);
   expect(getObservedDisplayFramePeriodMs()).toBeCloseTo(interval, 1);
 
   // Reset and train under 240Hz delivery with 60Hz timestamps, then park.
-  resetSpringClockForTest();
+  __resetSpringFrameBatcherForTest();
   const trainer = makeHarness({ quantize: true });
   trainer.setTarget(100_000);
   trainer.spring.start();
@@ -116,7 +117,7 @@ it.each([60, 120, 165])(
       h.spring.markTargetChanged();
       h.spring.start();
       let seed = 7;
-      let timestamp = now;
+      let timestamp = now();
       let target = 1000;
       const steps: number[] = [];
       for (let tick = 0; tick < displayHz * 3; tick++) {
@@ -131,11 +132,11 @@ it.each([60, 120, 165])(
         const skew = jitter ? (seed / 2147483648 - 0.5) * 0.6 * interval : 0;
         timestamp += interval;
         const before = h.getScrollTop();
-        frame(timestamp + skew - now, timestamp);
+        frame(timestamp + skew - now(), timestamp);
         steps.push(Math.round((h.getScrollTop() - before) * 2.625));
       }
       h.spring.cancel();
-      resetSpringClockForTest();
+      __resetSpringFrameBatcherForTest();
       return steps;
     };
     const steady = run(false);

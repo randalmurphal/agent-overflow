@@ -1,15 +1,11 @@
 import { render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tick } from 'svelte';
-import type { SmoothingClock } from '../../markdown/smoothing/PerItemSmoother';
-import {
-  __setSmoothingClockForTest,
-} from '../../stores/thread.svelte';
+import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
+import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
 import { getSettings } from '../../stores/settings.svelte';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
-import {
-  setHarnessSessionFromBootstrap,
-} from '../../transport/harnessMode';
+import { setHarnessSessionFromBootstrap } from '../../transport/harnessMode';
 import {
   buildPane,
   installThreadSwitchMocks,
@@ -17,37 +13,6 @@ import {
   makeThread,
 } from '../../../test/helpers/chat';
 import TimelineLeaf from './TimelineLeaf.svelte';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, () => void>();
-
-  now(): number {
-    return this.current;
-  }
-
-  schedule(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, callback);
-    return handle;
-  }
-
-  cancel(handle: number): void {
-    this.pending.delete(handle);
-  }
-
-  tickFrame(milliseconds: number): void {
-    this.current += milliseconds;
-    const callbacks = [...this.pending.values()];
-    this.pending.clear();
-    for (const callback of callbacks) callback();
-  }
-
-  hasPendingFrame(): boolean {
-    return this.pending.size > 0;
-  }
-}
 
 afterEach(() => {
   __setSmoothingClockForTest(undefined);
@@ -61,6 +26,41 @@ afterEach(() => {
 // the same shape.
 const filler = (words: number): string =>
   Array.from({ length: words }, (_, word) => `ordinary streamed words${word} `).join('');
+
+async function streamingAnswer() {
+  const clock = new FakeSmoothingClock();
+  __setSmoothingClockForTest(clock);
+  const thread = makeThread({ id: 'streaming-thread' });
+  const item = makeItem({
+    id: 'streaming-answer',
+    threadId: thread.id,
+    kind: 'assistant_text',
+    role: 'assistant',
+    status: 'streaming',
+    summary: '',
+    updatedAt: 1,
+  });
+  const pane = await buildPane(thread, [item], 'streaming-pane');
+
+  function mount() {
+    return render(TimelineLeaf, { props: { pane, item } });
+  }
+
+  async function drain() {
+    for (let frame = 0; clock.pendingCount() > 0 && frame < 1_000; frame++) {
+      clock.tickFrame(100);
+      await tick();
+    }
+    expect(clock.pendingCount()).toBe(0);
+  }
+
+  async function appendAndDrain(delta: string, updatedAt: number) {
+    pane.applyItemDelta({ threadId: thread.id, itemId: item.id, kind: 'assistant_text', delta, updatedAt });
+    await drain();
+  }
+
+  return { thread, item, pane, clock, mount, appendAndDrain, drain };
+}
 
 describe('assistant streaming reveal integration', () => {
   it('does not expose Markdown source state in an ordinary session', async () => {
@@ -87,39 +87,9 @@ describe('assistant streaming reveal integration', () => {
 
   it('exposes source-owning Markdown diagnostics only in a harness session', async () => {
     setHarnessSessionFromBootstrap(true);
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const item = makeItem({
-      id: 'diagnostic-streaming-answer',
-      threadId: 'diagnostic-streaming-thread',
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(
-      makeThread({ id: item.threadId }),
-      [item],
-      'diagnostic-streaming-pane',
-    );
-    const view = render(TimelineLeaf, { props: { pane, item } });
+    const { item, mount, appendAndDrain } = await streamingAnswer();
+    const view = mount();
     await tick();
-
-    const appendAndDrain = async (delta: string, updatedAt: number) => {
-      pane.applyItemDelta({
-        threadId: item.threadId,
-        itemId: item.id,
-        kind: 'assistant_text',
-        delta,
-        updatedAt,
-      });
-      for (let frame = 0; clock.hasPendingFrame() && frame < 1_000; frame++) {
-        clock.tickFrame(100);
-        await tick();
-      }
-      if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
-    };
 
     // A tick accrues at most one paint period of budget (`MAX_REVEAL_TICK_DT_MS`),
     // which at the base rate lands the first word; every reveal after that
@@ -225,40 +195,10 @@ describe('assistant streaming reveal integration', () => {
   });
 
   it('restores a remounted representation while another view keeps streaming', async () => {
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const item = makeItem({
-      id: 'shared-streaming-answer',
-      threadId: 'shared-streaming-thread',
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(
-      makeThread({ id: item.threadId }),
-      [item],
-      'shared-streaming-pane',
-    );
-    const keeper = render(TimelineLeaf, { props: { pane, item } });
-    const firstMount = render(TimelineLeaf, { props: { pane, item } });
+    const { mount, appendAndDrain } = await streamingAnswer();
+    const keeper = mount();
+    const firstMount = mount();
     await tick();
-
-    const appendAndDrain = async (delta: string, updatedAt: number) => {
-      pane.applyItemDelta({
-        threadId: item.threadId,
-        itemId: item.id,
-        kind: 'assistant_text',
-        delta,
-        updatedAt,
-      });
-      for (let frame = 0; clock.hasPendingFrame() && frame < 1_000; frame++) {
-        clock.tickFrame(100);
-        await tick();
-      }
-      if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
-    };
 
     await appendAndDrain('first words ', 2);
     await appendAndDrain('paint directly ', 3);
@@ -266,7 +206,7 @@ describe('assistant streaming reveal integration', () => {
 
     firstMount.unmount();
     await tick();
-    const remounted = render(TimelineLeaf, { props: { pane, item } });
+    const remounted = mount();
     await tick();
     expect(remounted.container.textContent).toContain('first words paint directly');
 
@@ -280,36 +220,9 @@ describe('assistant streaming reveal integration', () => {
   });
 
   it('re-registers a mounted representation after a same-thread reload', async () => {
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const thread = makeThread({ id: 'same-thread-reload' });
-    const item = makeItem({
-      id: 'same-thread-answer',
-      threadId: thread.id,
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(thread, [item], 'same-thread-reload-pane');
-    const view = render(TimelineLeaf, { props: { pane, item } });
+    const { thread, pane, item, mount, appendAndDrain } = await streamingAnswer();
+    const view = mount();
     await tick();
-
-    const appendAndDrain = async (delta: string, updatedAt: number) => {
-      pane.applyItemDelta({
-        threadId: thread.id,
-        itemId: item.id,
-        kind: 'assistant_text',
-        delta,
-        updatedAt,
-      });
-      for (let frame = 0; clock.hasPendingFrame() && frame < 1_000; frame++) {
-        clock.tickFrame(100);
-        await tick();
-      }
-      if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
-    };
 
     await appendAndDrain('before reload ', 2);
     await appendAndDrain('paints directly ', 3);
@@ -331,40 +244,10 @@ describe('assistant streaming reveal integration', () => {
   });
 
   it('keeps the full direct suffix visible when a terminal patch settles mid-drain', async () => {
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const item = makeItem({
-      id: 'terminal-direct-answer',
-      threadId: 'terminal-direct-thread',
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(
-      makeThread({ id: item.threadId }),
-      [item],
-      'terminal-direct-pane',
-    );
-    const view = render(TimelineLeaf, { props: { pane, item } });
+    const { pane, item, mount, appendAndDrain, drain } = await streamingAnswer();
+    const view = mount();
     await tick();
-
-    const drain = async () => {
-      for (let frame = 0; clock.hasPendingFrame() && frame < 1_000; frame++) {
-        clock.tickFrame(100);
-        await tick();
-      }
-      if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
-    };
-    pane.applyItemDelta({
-      threadId: item.threadId,
-      itemId: item.id,
-      kind: 'assistant_text',
-      delta: 'first words ',
-      updatedAt: 2,
-    });
-    await drain();
+    await appendAndDrain('first words ', 2);
 
     pane.applyItemDelta({
       threadId: item.threadId,
@@ -393,39 +276,9 @@ describe('assistant streaming reveal integration', () => {
   });
 
   it('restores the full canonical tail after live updates are hidden and shown', async () => {
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const item = makeItem({
-      id: 'toggle-streaming-answer',
-      threadId: 'toggle-streaming-thread',
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(
-      makeThread({ id: item.threadId }),
-      [item],
-      'toggle-streaming-pane',
-    );
-    const view = render(TimelineLeaf, { props: { pane, item } });
+    const { mount, appendAndDrain } = await streamingAnswer();
+    const view = mount();
     await tick();
-
-    const appendAndDrain = async (delta: string, updatedAt: number) => {
-      pane.applyItemDelta({
-        threadId: item.threadId,
-        itemId: item.id,
-        kind: 'assistant_text',
-        delta,
-        updatedAt,
-      });
-      for (let frame = 0; clock.hasPendingFrame() && frame < 1_000; frame++) {
-        clock.tickFrame(100);
-        await tick();
-      }
-      if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
-    };
 
     await appendAndDrain('first words ', 2);
     await appendAndDrain('paint directly ', 3);
@@ -441,39 +294,9 @@ describe('assistant streaming reveal integration', () => {
 
   it('renders the full canonical tail before view-only linkification changes', async () => {
     setPageGrantsFromBootstrap(false);
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const item = makeItem({
-      id: 'view-only-streaming-answer',
-      threadId: 'view-only-streaming-thread',
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(
-      makeThread({ id: item.threadId }),
-      [item],
-      'view-only-streaming-pane',
-    );
-    const view = render(TimelineLeaf, { props: { pane, item } });
+    const { mount, appendAndDrain } = await streamingAnswer();
+    const view = mount();
     await tick();
-
-    const appendAndDrain = async (delta: string, updatedAt: number) => {
-      pane.applyItemDelta({
-        threadId: item.threadId,
-        itemId: item.id,
-        kind: 'assistant_text',
-        delta,
-        updatedAt,
-      });
-      for (let frame = 0; clock.hasPendingFrame() && frame < 1_000; frame++) {
-        clock.tickFrame(100);
-        await tick();
-      }
-      if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
-    };
 
     await appendAndDrain('first words ', 2);
     await appendAndDrain('paint directly ', 3);
@@ -500,23 +323,8 @@ describe('assistant streaming reveal integration', () => {
   });
 
   it('keeps the volatile markdown tree bounded across direct literal runs', async () => {
-    const clock = new FakeSmoothingClock();
-    __setSmoothingClockForTest(clock);
-    const item = makeItem({
-      id: 'streaming-answer',
-      threadId: 'streaming-thread',
-      kind: 'assistant_text',
-      role: 'assistant',
-      status: 'streaming',
-      summary: '',
-      updatedAt: 1,
-    });
-    const pane = await buildPane(
-      makeThread({ id: 'streaming-thread' }),
-      [item],
-      'streaming-pane',
-    );
-    const view = render(TimelineLeaf, { props: { pane, item } });
+    const { pane, item, clock, mount } = await streamingAnswer();
+    const view = mount();
     await tick();
 
     const paragraphs = Array.from({ length: 24 }, (_, paragraph) =>
@@ -524,7 +332,7 @@ describe('assistant streaming reveal integration', () => {
     );
     const source = paragraphs.join('\n\n');
     pane.applyItemDelta({
-      threadId: 'streaming-thread',
+      threadId: item.threadId,
       itemId: item.id,
       kind: 'assistant_text',
       delta: source,
@@ -532,7 +340,7 @@ describe('assistant streaming reveal integration', () => {
     });
 
     let maxVolatileCharacters = 0;
-    for (let frame = 0; clock.hasPendingFrame() && frame < 10_000; frame++) {
+    for (let frame = 0; clock.pendingCount() > 0 && frame < 10_000; frame++) {
       clock.tickFrame(100);
       await tick();
       maxVolatileCharacters = Math.max(
@@ -541,7 +349,7 @@ describe('assistant streaming reveal integration', () => {
       );
     }
 
-    expect(clock.hasPendingFrame()).toBe(false);
+    expect(clock.pendingCount()).toBe(0);
     expect(pane.getItemById(item.id)?.summary).toEqualWithFirstDivergence(source);
     const body = view.getByTestId('assistant-message-body');
     const committed = body.querySelector('.md-committed');
@@ -591,7 +399,7 @@ describe('assistant streaming reveal integration', () => {
     const maxVolatileCharacters = [0, 0, 0, 0];
     let chunkIndex = 0;
     let elapsed = 0;
-    for (let frame = 0; chunkIndex < chunks.length || clock.hasPendingFrame(); frame++) {
+    for (let frame = 0; chunkIndex < chunks.length || clock.pendingCount() > 0; frame++) {
       if (frame >= 10_000) throw new Error('shared-frame reveal did not drain');
       elapsed += 16;
       while (chunkIndex < chunks.length && chunkIndex * 45 <= elapsed) {

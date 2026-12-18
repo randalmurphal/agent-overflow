@@ -1,25 +1,20 @@
 import type { SmoothingClock } from '../../lib/markdown/smoothing/PerItemSmoother';
+import { FrameClock } from './frameClock';
 
-/**
- * A reveal clock a test advances by hand (`__setSmoothingClockForTest`).
- * `tickFrame` fires every callback scheduled so far, so a loop over it
- * drains a smoother deterministically, independent of the reveal rate.
- */
-export class FakeSmoothingClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, () => void>();
-  now(): number { return this.current; }
-  schedule(cb: () => void): number {
-    const h = this.nextHandle++;
-    this.pending.set(h, cb);
-    return h;
-  }
-  cancel(h: number): void { this.pending.delete(h); }
+export class FakeSmoothingClock extends FrameClock<number | undefined> implements SmoothingClock {
+  /** One delivery after the full delay, using only the wall clock. */
   tickFrame(ms: number): void {
-    this.current += ms;
-    const toFire = [...this.pending.values()];
-    this.pending.clear();
-    for (const cb of toFire) cb();
+    this.tickAt(this.now() + ms, undefined);
+  }
+
+  /** Ordinary deliveries over the interval, with a final partial frame. */
+  advanceFrames(ms: number): void {
+    for (let left = ms; left > 0; left -= 16) this.tickFrame(Math.min(16, left));
+  }
+
+  /** A display timestamp lets the smoother apply its frame pacing rules. */
+  paint(ms: number): void {
+    const time = this.now() + ms;
+    this.tickAt(time, time);
   }
 }

@@ -13,13 +13,11 @@
 //
 // MUST NOT grow pane-construction helpers. `buildPane` / `makeThread` /
 // `makeItem` live in `chat.ts` and are shared with the component suites;
-// this module is only the store suites' environment and their smoothing /
-// design-fence fixtures.
+// this module is only the store suites' environment and design-fence fixtures.
 
 import { vi } from 'vitest';
 import { getQueueForThread } from '../../lib/stores/sendQueue.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
-import type { SmoothingClock } from '../../lib/markdown/smoothing/PerItemSmoother';
 import type { Item } from '../../lib/types/models';
 import { resetBindingMocks, setBindingMock } from '../mocks/bindings-app';
 import { makeThread } from './chat';
@@ -38,34 +36,6 @@ export function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
-}
-
-// FakeClock for smoothing reveal tests. Mirrors the same shape as
-// PerItemSmoother.test.ts so per-tick assertions are deterministic.
-export class FakeSmoothingClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, () => void>();
-  now(): number {
-    return this.current;
-  }
-  schedule(cb: () => void): number {
-    const h = this.nextHandle++;
-    this.pending.set(h, cb);
-    return h;
-  }
-  cancel(h: number): void {
-    this.pending.delete(h);
-  }
-  tickFrame(ms: number): void {
-    this.current += ms;
-    const toFire = [...this.pending.values()];
-    this.pending.clear();
-    for (const cb of toFire) cb();
-  }
-  pendingCount(): number {
-    return this.pending.size;
-  }
 }
 
 // Helper: how much *new content* appeared at the end of `cur` that

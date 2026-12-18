@@ -16,8 +16,8 @@ import { revealTickBound } from '../../test/helpers/revealUnits';
 import { LIVE_WINDOW_RECUT_CHARS } from '../utils/liveText';
 import { getSettings } from './settings.svelte';
 import { trimToTailRunes } from './threadPaneShared';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import {
-  FakeSmoothingClock,
   installThreadPaneTestEnv,
   smoothingNewTailChars,
 } from '../../test/helpers/threadPane';
