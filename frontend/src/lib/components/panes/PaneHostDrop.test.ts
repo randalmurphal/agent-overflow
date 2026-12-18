@@ -172,6 +172,7 @@ describe('PaneHost drag and drop', () => {
   });
 
   it('auto-scrolls near the row edge during thread drag and cancels on drag end', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
     const dragged = makeThread({ id: 'drag-autoscroll', title: 'Dragged Auto' });
     prependThread(dragged);
     registerPaneForTest('left', createThreadPane({ paneId: 'left' }));
@@ -189,25 +190,15 @@ describe('PaneHost drag and drop', () => {
         hostScrollLeft = value;
       },
     });
-    let nextFrame = 1;
-    let frameCallback: FrameRequestCallback = () => {
-      throw new Error('requestAnimationFrame callback was not installed');
-    };
-    const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      frameCallback = callback;
-      return nextFrame++;
-    });
-    const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
 
+    // Finish the host's opening layout before the drag owns the next frame.
+    vi.runAllTimers();
     await dispatchDrag(host, 'dragover', threadDataTransfer(dragged.id), 390);
-    expect(requestFrame).toHaveBeenCalled();
-
-    frameCallback(0);
+    vi.advanceTimersToNextFrame();
     expect(hostScrollLeft).toBeGreaterThan(0);
-
-    const latestFrameHandle = nextFrame - 1;
+    expect(vi.getTimerCount()).toBe(1);
     await fireEvent.dragEnd(host);
-    expect(cancelFrame).toHaveBeenCalledWith(latestFrameHandle);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   // Two thread panes, 0..500 and 500..1000.
