@@ -628,6 +628,10 @@ describe('a Backlog section scrolled past its header', () => {
     pointer('pointermove', window, x + 10, r.top + 14);
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') !== null, 'the carried copy');
     expect(bar()).toBeNull();
+    const before = scroller.scrollTop;
+    pointer('pointermove', window, x, box.top + 2);
+    await waitFor(() => scroller.scrollTop < before - 37, 'scrolling past one row at the upper edge');
+    expect(bar()).toBeNull();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the carry cancelled');
     await waitFor(() => bar() !== null, 'the bar back');

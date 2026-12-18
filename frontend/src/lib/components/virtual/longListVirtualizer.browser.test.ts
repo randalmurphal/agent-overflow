@@ -188,13 +188,13 @@ describe('LongListVirtualizer', () => {
       } else {
         expect(topRow(scrollEl)).toEqual({ id: `r${target}`, index: target, into: 0 });
       }
-      expect(harness.handle()!.holds(target)).toBe(true);
+      expect(harness.handle()!.rowTop(target)).toBeDefined();
     }
   });
 
   it('lands a jump made while a move is pending, even to a row the move would drop', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(1000));
-    expect(harness.handle()!.holds(5)).toBe(true);
+    expect(harness.handle()!.rowTop(5)).toBeDefined();
     // The first jump leaves a move around row 900 pending; the second
     // targets a row held now that the move would drop.
     harness.handle()!.scrollToIndex(900);
@@ -245,18 +245,34 @@ describe('LongListVirtualizer', () => {
     handle.scrollToIndex(500);
     await settle(scrollEl);
     let last = 500;
-    while (handle.holds(last + 1)) last += 1;
-    const lastOffset = handle.getItemOffset(last);
+    while (handle.rowTop(last + 1) !== undefined) last += 1;
+    const lastOffset = handle.rowTop(last);
+    expect(handle.rowEnd(last)).toBe(scrollEl.scrollHeight);
     const top = handle.findItemIndex(scrollEl.scrollTop);
 
     // Rows arrive above the held range; the held rows keep their offsets.
     harness.setRows([...makeRows(50, 100, 100, 'new'), ...makeRows(1000)]);
-    expect(handle.holds(last + 50)).toBe(true);
-    expect(handle.holds(last + 51)).toBe(false);
-    expect(handle.getItemOffset(last + 50)).toBe(lastOffset);
+    expect(handle.rowTop(last + 50)).toBe(lastOffset);
+    expect(handle.rowEnd(last + 50)).toBe(scrollEl.scrollHeight);
+    expect(handle.rowTop(last + 51)).toBeUndefined();
+    expect(handle.rowEnd(last + 51)).toBeUndefined();
     expect(handle.findItemIndex(scrollEl.scrollTop)).toBe(top + 50);
     await settle(scrollEl);
     expect(topRow(scrollEl).id).toBe(`r${top}`);
+  });
+
+  it('hits both halves of a row in a shifted range before native scroll delivery', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(1000));
+    const handle = harness.handle()!;
+    handle.scrollToIndex(500);
+    await settle(scrollEl);
+    const row = scrollEl.querySelector<HTMLElement>('[data-row-id="r501"]')!;
+    scrollEl.scrollTop += 17;
+    const middle = row.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + 50;
+    expect(handle.hitTest(middle)).toEqual({ index: 501, below: false });
+    expect(handle.hitTest(middle + 1)).toEqual({ index: 501, below: true });
+    harness.setRows([]);
+    expect(handle.hitTest(middle)).toBeUndefined();
   });
 
   it('keeps the row being read when a list that fit grows past the limit', async () => {
@@ -269,7 +285,7 @@ describe('LongListVirtualizer', () => {
     await settle(scrollEl);
     expect(topRow(scrollEl)).toEqual(before);
     expect(scrollEl.scrollHeight).toBeLessThanOrEqual(LIMITS.limit);
-    expect(harness.handle()!.holds(0)).toBe(false);
+    expect(harness.handle()!.rowTop(0)).toBeUndefined();
   });
 
   it('moves the held range when rows measure taller than estimated', async () => {
@@ -313,10 +329,22 @@ describe('LongListVirtualizer', () => {
     await raf();
   });
 
+  it('a row drag cancels a pending jump and publishes its position before the scroll event', async () => {
+    const { harness, scrollEl } = await mountHarness(makeRows(1000), LIMITS, { anchor: 'offset' });
+    const handle = harness.handle()!;
+    handle.scrollToIndex(900);
+    harness.dragBy(137);
+    expect(handle.getScrollOffset()).toBe(137);
+    expect(handle.hitTest(14)).toEqual({ index: 1, below: true });
+    await settle(scrollEl);
+    expect(handle.rowTop(900)).toBeUndefined();
+    expect(topRow(scrollEl)).toEqual({ id: 'r1', index: 1, into: 37 });
+  });
+
   it('cancels a deferred off-range scrollToIndex on a wheel before the list renders', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(1000));
     const before = topRow(scrollEl);
-    expect(harness.handle()!.holds(900)).toBe(false);
+    expect(harness.handle()!.rowTop(900)).toBeUndefined();
 
     // Only input after the request can revoke it.
     const wheel = () => scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
@@ -325,7 +353,7 @@ describe('LongListVirtualizer', () => {
     wheel();
     await settle(scrollEl);
 
-    expect(harness.handle()!.holds(900)).toBe(false);
+    expect(harness.handle()!.rowTop(900)).toBeUndefined();
     expect(topRow(scrollEl)).toEqual(before);
     expect(scrollEl.scrollTop).toBe(0);
 

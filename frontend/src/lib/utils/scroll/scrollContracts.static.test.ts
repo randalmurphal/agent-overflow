@@ -33,7 +33,9 @@ function stripComments(source: string): string {
 
 describe('scroll architecture static contracts', () => {
   it('routes scroll and virtualizer writes through the ledger and grid', () => {
-    const adapters = components.filter(({ path }) => path.startsWith('../../components/virtual/'));
+    const adapters = components.filter(({ path, code }) =>
+      path.startsWith('../../components/virtual/') || /\bstandaloneScrollHost\s*\(/.test(code),
+    );
     expect(adapters.length).toBeGreaterThan(0);
     expect(virtual.length).toBeGreaterThan(0);
     for (const { path, code } of [...scroll, ...virtual, ...adapters]) {

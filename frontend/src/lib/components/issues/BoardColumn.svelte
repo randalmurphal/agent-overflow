@@ -114,16 +114,10 @@
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
 
-
-  /** The scroll offset of the gap before row `index` (`rows.length`: after
-   * the last), from the virtualizer's geometry, or null when it does not
-   * hold that row. */
-  function slotOffset(index: number): number | null {
-    const ref = listRef;
-    if (!ref || rows.length === 0) return null;
-    if (index < rows.length) return ref.holds(index) ? ref.getItemOffset(index) : null;
-    const last = rows.length - 1;
-    return ref.holds(last) ? ref.getItemOffset(last) + ref.getItemSize(last) : null;
+  // Unread places are not drop targets. The last slot follows the last
+  // loaded card even if the list holds further rows.
+  function slotOffset(index: number): number | undefined {
+    return index < rows.length ? listRef?.rowTop(index) : listRef?.rowEnd(rows.length - 1);
   }
 
   /** The column as a carry tests it, read once at pick-up. */
@@ -133,23 +127,16 @@
       list,
       cardsRect,
       slotAt(clientY) {
-        const ref = listRef;
-        if (!ref || !scrollEl || rows.length === 0) return null;
-        const y = clientY - cardsRect.top + scrollEl.scrollTop;
-        const i = Math.min(ref.findItemIndex(y), rows.length - 1);
-        const top = slotOffset(i);
-        const bottom = slotOffset(i + 1);
-        if (top === null || bottom === null) return i;
-        return y > (top + bottom) / 2 ? i + 1 : i;
+        const hit = listRef?.hitTest(clientY - cardsRect.top);
+        if (!hit || !rows.length) return null;
+        return Math.min(rows.length, hit.index + Number(hit.below));
       },
-      scrollBy(dy) {
-        if (scrollEl) scrollEl.scrollTop += dy;
-      },
+      scrollBy: scrollHost.dragBy,
     };
   }
 
   // The slot's line, placed in the gap above the card it goes before.
-  const slotY = $derived(slot === null ? null : slotOffset(slot));
+  const slotY = $derived(slot === null ? undefined : slotOffset(slot));
 
   const scrollHost = standaloneScrollHost(() => scrollEl, 'offset');
 
@@ -239,7 +226,7 @@
         {/snippet}
       </LongListVirtualizer>
     {/if}
-    {#if slotY !== null}
+    {#if slotY !== undefined}
       <div class="pointer-events-none absolute left-1 right-1 top-0 h-0.5 rounded-full bg-accent" style:transform="translateY({Math.max(0, slotY - 4)}px)" data-testid="issues-column-slot"></div>
     {/if}
     {#snippet after()}

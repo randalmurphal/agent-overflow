@@ -55,6 +55,11 @@
     return scrollHost.attachViewport(({ height }) => report(height));
   }
 
+  export function dragBy(delta: number): void {
+    if (!('dragBy' in scrollHost)) throw new Error('Expected an offset anchor');
+    scrollHost.dragBy(delta);
+  }
+
   export function place(top: number): void {
     scrollHost.applyScrollTarget(top);
   }

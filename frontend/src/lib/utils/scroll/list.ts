@@ -64,23 +64,25 @@ export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
   attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release): Release;
   restoreRange(): void;
 }
+type OffsetHost = StandaloneListHost & { dragBy(delta: number): void };
 type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
 
-/** Only a list that holds rows can refine its anchor after layout. */
+// Dragging a row moves an offset list. A review diff can refine its row
+// anchor after layout. Neither capability belongs to the other host.
+export function standaloneScrollHost(scroller: Scroller, anchor: 'offset'): OffsetHost;
 export function standaloneScrollHost(scroller: Scroller, anchor: 'row', options?: Options): RowHost;
-export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options?: Options): StandaloneListHost | RowHost;
-export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options: Options = {}): StandaloneListHost | RowHost {
+export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options?: Options): StandaloneListHost | RowHost | OffsetHost;
+export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, options: Options = {}): StandaloneListHost | RowHost | OffsetHost {
   let revision = 0;
   const list = createListBinding<StandaloneListConnection>();
   const geometry = new ScrollbarGeometry();
+  function move(el: HTMLElement, delta: number, kind: 'place' | 'reader') {
+    shiftWithContent(el, delta);
+    list.current?.noteScrollTopWritten(el.scrollTop, kind);
+  }
   function applyScrollTarget(to: ScrollDestination) {
     const el = scroller();
-    if (!el) return;
-    const target = list.resolve(to);
-    // A scrollbar drag and an index placement are both authored writes.
-    // Publish the readback before the scroll event can look like travel.
-    shiftWithContent(el, target - el.scrollTop);
-    list.current?.noteScrollTopWritten(el.scrollTop, 'place');
+    if (el) move(el, list.resolve(to) - el.scrollTop, 'place');
   }
   const host = {
     kind: 'standalone',
@@ -112,6 +114,18 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
       return 'shift';
     },
   } satisfies StandaloneListHost;
+  if (anchor === 'offset') {
+    return {
+      ...host,
+      dragBy(delta: number) {
+        if (!delta) return;
+        const el = scroller();
+        if (!el) return;
+        revision++;
+        move(el, delta, 'reader');
+      },
+    };
+  }
   if (anchor !== 'row') return host;
   return {
     ...host,

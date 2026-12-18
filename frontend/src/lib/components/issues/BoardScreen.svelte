@@ -288,8 +288,8 @@
   });
 
   let columnsEl: HTMLElement | undefined = $state();
-  // Read only when a card is picked up, never by the template.
-  const columnRefs: ({ carryColumn(): CarryColumn } | undefined)[] = [];
+  // Only mounted columns supply drop targets. Read once at pickup.
+  const columnRefs = new Map<number, { carryColumn(): CarryColumn }>();
 
   // A press on a card (listPress.ts), until it picks the card up or ends
   // as the click that opens the ticket.
@@ -311,8 +311,8 @@
 
   function pickUp(mod: typeof import('./listCarry'), p: ListPress<{ readonly row: RowView; readonly from: number }>): Carry | null {
     const scroller = columnsEl;
-    const geometry = columnRefs.map((ref) => ref?.carryColumn());
-    if (!scroller || geometry.some((g) => !g)) return null;
+    if (!scroller) return null;
+    const geometry = Array.from(columnRefs.values(), (ref) => ref.carryColumn());
     const { row, from: fromColumn } = p.item;
     editing = null;
     menu = null;
@@ -323,7 +323,7 @@
     const from = columnList(fromColumn);
     const columnOf = (spot: CarrySpot | null) => (spot ? lists.indexOf(spot.list) : -1);
     const host: CarryHost = {
-      layout: mod.columnsLayout(scroller, geometry as CarryColumn[], from),
+      layout: mod.columnsLayout(scroller, geometry, from),
       from,
       over(spot) {
         const c = carrying;
@@ -521,7 +521,7 @@
     <div bind:this={columnsEl} {@attach revealFirstMatch} class="flex min-h-0 flex-1 gap-3 overflow-x-auto px-3 pt-3" data-testid="issues-columns" onpointerdown={press.down}>
       {#each columns as col, i (i)}
         <BoardColumn
-          bind:this={columnRefs[i]}
+          bind:this={() => columnRefs.get(i), (ref) => { if (ref) columnRefs.set(i, ref); else columnRefs.delete(i); }}
           column={col}
           list={lists[i]}
           rows={drawn[i].rows}

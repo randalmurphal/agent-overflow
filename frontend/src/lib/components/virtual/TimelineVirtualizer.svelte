@@ -539,7 +539,7 @@
   // animation-frame owners share one native frame, so a nav-rail sync runs
   // right after the reveal that grew the rows. Answered from the previous
   // rows, its indices address rows the engine does not hold.
-  function reconcile(): void {
+  export function reconcile(): void {
     untrack(() => reconciledData);
   }
 

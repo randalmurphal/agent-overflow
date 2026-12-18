@@ -30,8 +30,7 @@ export interface ReadingAnchor {
  * exist only for held rows (LongListVirtualizer). */
 export interface RowGeometry {
   findItemIndex(offset: number): number;
-  getItemOffset(index: number): number;
-  holds(index: number): boolean;
+  rowTop(index: number): number | undefined;
 }
 
 /** A row and the pixels from its top to the viewport top. */
@@ -96,8 +95,8 @@ export function captureReadingAnchor(
   if (built.rows.length === 0 || offset <= 0) return null;
   const rowIndex = geometry.findItemIndex(offset);
   const row = built.rows[rowIndex];
-  if (!row || !geometry.holds(rowIndex)) return null;
-  const rowTop = geometry.getItemOffset(rowIndex);
+  const rowTop = geometry.rowTop(rowIndex);
+  if (!row || rowTop === undefined) return null;
   if (row.kind === 'overview') return { path: '', line: 0, side: 'new', delta: offset - rowTop };
   const file = files[row.fileIndex];
   if (!file) return null;
@@ -109,20 +108,23 @@ export function captureReadingAnchor(
   }
   // No line at or below the viewport top in this row (a comment, a gap):
   // the nearest line above it in the file.
-  for (let index = rowIndex; index >= 0 && geometry.holds(index); index -= 1) {
+  for (let index = rowIndex; index >= 0; index -= 1) {
     const above = built.rows[index];
     if (!above || above.fileIndex !== row.fileIndex || above.kind === 'file-header') break;
     if (above.kind !== 'line-block') continue;
+    const top = index === rowIndex ? rowTop : geometry.rowTop(index);
+    if (top === undefined) return null;
     const from = index === rowIndex ? inner - 1 : (above.splitCount ?? above.count) - 1;
     const lineAnchor = blockLineAnchor(blocks, file, above, from, -1);
     if (!lineAnchor) continue;
-    const lineTop = geometry.getItemOffset(index) + lineAnchor.top;
+    const lineTop = top + lineAnchor.top;
     return { path: file.path, line: lineAnchor.line, side: lineAnchor.side, delta: offset - lineTop };
   }
   // The header, or rows above the file's first line: anchor the file.
   const headerRow = built.firstRowOfFile[row.fileIndex] ?? -1;
-  if (headerRow < 0 || !geometry.holds(headerRow)) return null;
-  return { path: file.path, line: 0, side: 'new', delta: offset - geometry.getItemOffset(headerRow) };
+  const headerTop = headerRow === rowIndex ? rowTop : geometry.rowTop(headerRow);
+  if (headerTop === undefined) return null;
+  return { path: file.path, line: 0, side: 'new', delta: offset - headerTop };
 }
 
 /**
