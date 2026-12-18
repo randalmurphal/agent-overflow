@@ -361,7 +361,7 @@ func TestTryFlushQueue_NilDispatcher_DoesNotConsume(t *testing.T) {
 	}
 }
 
-func TestMaybeFlushQueueAtBoundary_DispatchesDuringLiveCodexSubagent(t *testing.T) {
+func TestTryFlushQueue_DispatchesDuringLiveCodexSubagent(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	seedCodexThreadWithLiveSubagent(t, st, "t-codex")
 	resumeChild(t, router, "t-codex", "spawn-active", "child-1")

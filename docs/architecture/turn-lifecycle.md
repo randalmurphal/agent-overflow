@@ -142,8 +142,8 @@ in the tray and counted by every gate on ending the session, is one rule
 (`codexCommandLiveLocked`): a top-level command, and an agent's command once
 the agent yielded it to the background or stopped running after starting
 it. An agent's command whose thread closed stays tracked for a late
-completion but is no longer live work, and a queued message that waited on
-it is sent then
+completion but leaves the live set. Closing a thread with running commands
+also triggers a queue retry
 ([one process table per thread](../references/codex-wire.md#one-process-table-per-thread)).
 Raw `exec_command` output may enrich live process metadata,
 but it does not create, delay, or reorder command history. Empty `write_stdin`
@@ -1021,7 +1021,8 @@ completion offer waiting messages to the provider. Other live tools and
 agents do not delay the offer. A refusal waits for the next opportunity.
 Neither a tool start nor a truncated turn completion triggers a retry.
 `tryFlushQueue` checks the session token and hands the batch to the App
-dispatcher outside `r.mu`. The App worker serializes dispatch per thread behind the thread lock. A thread
+dispatcher outside `r.mu`. The App worker serializes dispatch under the thread lock.
+A thread
 with no session gets one started by the worker
 (`ensureSessionForFlushLocked`), as a direct send does; when the start
 fails, the batch returns to the composer with the reason on the thread. A

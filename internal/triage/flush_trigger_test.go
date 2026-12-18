@@ -218,6 +218,7 @@ func TestHandleToolComplete_FlushesDuringActiveCodexUnifiedExec(t *testing.T) {
 	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
 		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
 
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventToolComplete,
@@ -229,8 +230,8 @@ func TestHandleToolComplete_FlushesDuringActiveCodexUnifiedExec(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle unified exec complete: %v", err)
 	}
-	if calls := rec.waitForAtLeastCalls(t, 1); len(calls) != 1 {
-		t.Fatalf("unexpected repeat dispatch, got calls=%+v", calls)
+	if calls := rec.snapshot(); len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("expected only the later message at the second completion, got %+v", calls)
 	}
 }
 
@@ -254,13 +255,13 @@ func TestHandleToolComplete_FlushesDuringOtherTopLevelTools(t *testing.T) {
 	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
 		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
 
 	if err := router.Handle(makeToolCompleteEvent("t1", "tool-2")); err != nil {
 		t.Fatalf("handle second tool complete: %v", err)
 	}
-	calls := rec.waitForAtLeastCalls(t, 1)
-	if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
-		t.Fatalf("dispatcher calls = %+v, want one queue:0 drain in total", calls)
+	if calls := rec.snapshot(); len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("expected only the later message at the second completion, got %+v", calls)
 	}
 }
 
@@ -289,12 +290,13 @@ func TestHandleSubagentToolComplete_FlushesDuringParentTool(t *testing.T) {
 	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
 		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
 
 	if err := router.Handle(makeToolCompleteEvent("t1", "parent-task")); err != nil {
 		t.Fatalf("handle parent complete: %v", err)
 	}
-	if calls := rec.waitForAtLeastCalls(t, 1); len(calls) != 1 {
-		t.Fatalf("unexpected repeat dispatch, got calls=%+v", calls)
+	if calls := rec.snapshot(); len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("expected only the later message at the second completion, got %+v", calls)
 	}
 }
 

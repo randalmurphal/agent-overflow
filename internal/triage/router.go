@@ -1459,9 +1459,7 @@ func (r *Router) handleSubagentNotification(evt provider.ProviderEvent) error {
 	return r.observeCodexSubagentNotification(evt)
 }
 
-// A thread Codex unloaded ended its commands. A queued message that waited
-// on the last of them is rechecked once the agent's own status is settled;
-// a status that ended no command is no boundary.
+// An unload that ended commands triggers one retry after the agent status settles.
 func (r *Router) handleSubagentStatus(evt provider.ProviderEvent) error {
 	signal := decodeCodexSubagentSignalMeta(evt.Meta)
 	endedCommands := strings.TrimSpace(signal.Status) == "notLoaded" &&
