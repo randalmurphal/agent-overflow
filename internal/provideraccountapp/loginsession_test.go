@@ -302,11 +302,6 @@ func TestTwoSignInsStartedAtOnceLeaveOneRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// beginLogin takes the reconcile lock after the start registers its run,
-	// so holding it holds the first start there and the second waiting for
-	// the first to end.
-	reconcile := manager.reconcileMutex(string(provider.Claude))
-	reconcile.Lock()
 	type start struct {
 		state LoginState
 		err   error
@@ -318,9 +313,9 @@ func TestTwoSignInsStartedAtOnceLeaveOneRun(t *testing.T) {
 			starts <- start{state, err}
 		}()
 	}
-	waitfor.Until(t, "both starts to register", func() bool { return manager.work.Members() == 2 })
-	reconcile.Unlock()
 
+	// Replacement can cancel the first run before it enters beginLogin.
+	// The silent provider keeps the surviving start open either way.
 	first := await(t, "the displaced start to return", starts)
 	if first.err == nil {
 		t.Fatalf("the displaced start = %+v, want the cancelled sign-in's error", first.state)
@@ -331,9 +326,18 @@ func TestTwoSignInsStartedAtOnceLeaveOneRun(t *testing.T) {
 	if registered != 1 {
 		t.Fatalf("%d sign-ins registered, want the one that registered last", registered)
 	}
-	manager.CancelProviderLogin(string(provider.Claude))
-	await(t, "the remaining start to return once cancelled", starts)
-	waitfor.Until(t, "every sign-in to leave the manager's work", func() bool { return manager.work.Members() == 0 })
+	if n := manager.work.Members(); n != 1 {
+		t.Fatalf("%d sign-ins still running after replacement, want one", n)
+	}
+	if state := manager.CancelProviderLogin(string(provider.Claude)); state.Phase != LoginPhaseIdle {
+		t.Fatalf("cancelling the last sign-in left phase %q, want idle", state.Phase)
+	}
+	if last := await(t, "the remaining start to return once cancelled", starts); last.err == nil {
+		t.Fatalf("the cancelled sign-in returned %+v without an error", last.state)
+	}
+	if n := manager.work.Members(); n != 0 {
+		t.Fatalf("%d sign-ins still running after cancel, want none", n)
+	}
 }
 
 // A sign-in that a racing start's run replaces while it waits at its commit
