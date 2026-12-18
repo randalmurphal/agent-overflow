@@ -25,10 +25,7 @@
     ACTIVITY_RUN_CAP_CSS,
     activityRunChildElement,
     activityRunAtBottom,
-    captureActivityRunHead,
-    type ActivityRunHead,
     activityRunRowFullyVisible,
-    activityRunHeadShift,
     activityRunShouldMountEarlier,
     observeActivityRunExpansion,
   } from '../../utils/activityRunClip';
@@ -589,34 +586,32 @@
   // A sliding window can replace its first row with an equally tall last
   // row. Hold the new head across the flush, then let the spring follow
   // the append even though the total height stayed constant.
-  let headAdvance: ActivityRunHead | null = null;
-  let headSeen: string | null = null;
+  let headAdvance: { row: HTMLElement; offset: number } | undefined;
+
+  function offsetInClip(clip: HTMLElement, row: HTMLElement): number {
+    return row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
+  }
 
   $effect.pre(() => {
     const key = mountedHeadKey;
-    const previous = headSeen;
-    headSeen = key;
-    headAdvance = null;
     const clip = measuredClip;
-    if (!clip || previous === null || key === null || key === previous) return;
-    headAdvance = captureActivityRunHead(clip, key);
+    const row = clip && key ? clip.querySelector<HTMLElement>(`[data-run-key="${CSS.escape(key)}"]`) : null;
+    headAdvance = clip && row ? { row, offset: offsetInClip(clip, row) } : undefined;
   });
 
-  // The markup passes the head row's key, not the node: a new key re-creates
-  // this attachment, so it runs on the same flush as the measurement above
-  // and on no other.
+  // Keep both reads in the same flush. WebKit can clamp to the range
+  // after removing the old head but before laying out the new tail.
+  // The surviving row already reflects that movement.
   function holdHeadRow(_headKey: string | null): Attachment<HTMLElement> {
     return (clip) => holdAdvancedHead(clip);
   }
 
   function holdAdvancedHead(clip: HTMLElement): void {
     const advance = headAdvance;
-    headAdvance = null;
-    if (!advance) return;
-    const metrics = readScrollMetrics(clip);
-    const shift = activityRunHeadShift(clip, advance, metrics);
-    if (shift === null) return;
-    shiftRows(clip, metrics, shift);
+    headAdvance = undefined;
+    if (!advance || !clip.contains(advance.row)) return;
+    const shift = offsetInClip(clip, advance.row) - advance.offset;
+    shiftRows(clip, readScrollMetrics(clip), shift);
     stick?.markStructuralContentPending();
     stick?.observe('live-content');
   }

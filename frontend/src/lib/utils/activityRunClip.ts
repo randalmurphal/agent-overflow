@@ -32,7 +32,6 @@
 // is what collapsing would show), else from the height last measured while
 // the disclosure was collapsed (the content-dependent previews), else 0.
 
-import { travelSinceLayout } from './scroll/ledger';
 import type { ScrollMetrics } from './scroll/overlayScrollbar';
 import { createAnimationFrameBatcher } from './animationFrameBatcher';
 import { createLifetime, type Lifetime } from './lifetime';
@@ -420,29 +419,6 @@ export function activityRunAtBottom(metrics: ScrollMetrics): boolean {
 export function activityRunChildElement(clip: Element, index: number): HTMLElement | null {
   const found = clip.querySelector(`[data-run-child="${index}"]`);
   return found instanceof HTMLElement ? found : null;
-}
-
-export interface ActivityRunHead {
-  row: HTMLElement;
-  offset: number;
-  scrollTop: number;
-}
-
-// Fetching earlier pages changes indices. Only the keyed row that survives
-// the window slide can measure how much content moved above the reader.
-export function captureActivityRunHead(clip: HTMLElement, key: string): ActivityRunHead | null {
-  const row = clip.querySelector(`[data-run-key="${CSS.escape(key)}"]`);
-  if (!(row instanceof HTMLElement)) return null;
-  const offset = row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
-  return { row, offset, scrollTop: clip.scrollTop };
-}
-
-export function activityRunHeadShift(
-  clip: HTMLElement, head: ActivityRunHead, metrics: ScrollMetrics,
-): number | null {
-  if (!clip.contains(head.row)) return null;
-  const offset = head.row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
-  return offset - head.offset + travelSinceLayout(metrics, head.scrollTop, metrics.scrollTop);
 }
 
 /**

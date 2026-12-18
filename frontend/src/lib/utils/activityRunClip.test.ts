@@ -9,8 +9,6 @@ import {
   activityRunDisclosureBodies,
   activityRunExpandedHeight,
   activityRunRecordCollapsedHeights,
-  captureActivityRunHead,
-  activityRunHeadShift,
   activityRunShouldMountEarlier,
   observeActivityRunExpansion,
 } from './activityRunClip';
@@ -48,33 +46,6 @@ describe('the cap', () => {
 
   it('keeps its px mirror in step, so placement estimates cannot drift', () => {
     expect(ACTIVITY_RUN_CAP_REM_PX).toBe(ACTIVITY_RUN_CAP_REM * 16);
-  });
-});
-
-describe('holding a row across a window slide', () => {
-  it('discards a row outside the window before or after the slide', () => {
-    const clip = clipWith('<div data-run-key="l:t:a12"></div>');
-    expect(captureActivityRunHead(clip, 'l:t:a40')).toBeNull();
-    const head = captureActivityRunHead(clip, 'l:t:a12')!;
-    head.row.remove();
-    expect(activityRunHeadShift(clip, head, clip)).toBeNull();
-  });
-
-  it.each([
-    ['native travel', 220, 800, -50],
-    ['an absorbed clamp', 250, 550, 0],
-    ['no travel', 300, 800, -50],
-  ] as const)('keeps the row through %s while the head advances', (_kind, scrollTop, scrollHeight, expected) => {
-    const clip = clipWith('<div data-run-key="l:t:a12"></div>');
-    const row = clip.firstElementChild!;
-    let rowTop = 400;
-    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, rowTop - clip.scrollTop, 80, 24));
-    clip.scrollTop = 300;
-    const head = captureActivityRunHead(clip, 'l:t:a12')!;
-    rowTop -= 50;
-    clip.scrollTop = scrollTop;
-    const metrics = { scrollTop, scrollHeight, clientHeight: 300 };
-    expect(activityRunHeadShift(clip, head, metrics)).toBe(expected);
   });
 });
 
