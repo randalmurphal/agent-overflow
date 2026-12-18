@@ -80,11 +80,19 @@ func TestAFailedCreationShowsOnTheUsersTabOnly(t *testing.T) {
 	if got := tabIDs(manager, access); len(got) != 0 {
 		t.Fatalf("an agent's failed creation left tabs %v", got)
 	}
+	checkNoPendingPages(t, manager)
+	if n := registeredScopes(manager); n != 0 {
+		t.Fatalf("%d scopes after the failures", n)
+	}
+}
+
+// A closed creation can leave the tab list before it releases its slot.
+func checkNoPendingPages(t *testing.T, manager *Manager) {
+	t.Helper()
 	manager.mu.Lock()
-	pending := len(manager.pending)
-	manager.mu.Unlock()
-	if pending != 0 || registeredScopes(manager) != 0 {
-		t.Fatalf("%d pending entries and %d scopes after the failures", pending, registeredScopes(manager))
+	defer manager.mu.Unlock()
+	if n := len(manager.pending); n != 0 {
+		t.Fatalf("%d pending entries still hold thread slots", n)
 	}
 }
 
@@ -158,6 +166,7 @@ func TestClosingATabWhileItIsCreated(t *testing.T) {
 					t.Fatalf("a teardown report for a clean cleanup: %+v", event)
 				}
 			}
+			checkNoPendingPages(t, manager)
 			if got := engine.closed.Load(); got != tc.wantClosedByEngine {
 				t.Fatalf("the late engine page was closed %d times", got)
 			}
@@ -208,6 +217,7 @@ func TestAFailedTabClosedBeforeItIsShownReportsItsCleanup(t *testing.T) {
 	if err := pending.wait(t.Context()); !errors.Is(err, engine.disposeErr) {
 		t.Fatalf("the close of the failed tab = %v, want the cleanup failure", err)
 	}
+	checkNoPendingPages(t, manager)
 	select {
 	case event := <-teardown:
 		if !strings.Contains(event.Error, "would not stop") {
@@ -253,11 +263,9 @@ func TestCloseThreadClosesCreatingAndFailedTabs(t *testing.T) {
 	if got := tabIDs(manager, access); len(got) != 0 {
 		t.Fatalf("a page registered after the thread closed: %v", got)
 	}
-	manager.mu.Lock()
-	pending := len(manager.pending)
-	manager.mu.Unlock()
-	if pending != 0 || registeredScopes(manager) != 0 {
-		t.Fatalf("%d pending entries and %d scopes after the thread closed", pending, registeredScopes(manager))
+	checkNoPendingPages(t, manager)
+	if n := registeredScopes(manager); n != 0 {
+		t.Fatalf("%d scopes after the thread closed", n)
 	}
 }
 
