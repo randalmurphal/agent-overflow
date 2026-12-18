@@ -1,9 +1,10 @@
 # Frontend Scroll Architecture
 
-This is the durable contract for chat scrolling. It keeps the operational
-rules out of `AGENTS.md` while preserving the invariants that matter when
-changing `ThreadPane`, `MessageTimeline`, the timeline virtualizer, or the
-scroll controller (`utils/scroll/`).
+Use this guide when changing chat scrolling, the virtualizer or a shared
+scroll controller. For a new list, start with the
+[virtual component guide](../../frontend/src/lib/components/virtual/AGENTS.md).
+For the visible behavior each change must preserve, see
+[scroll contracts](scroll-contracts.md).
 
 ## Owners
 
@@ -632,6 +633,22 @@ scroll behavior on it.
 
 ## Intent And Programmatic Writes
 
+Keep the observations below separate even when their values usually agree.
+
+| What the owner needs to know | When the distinction matters |
+|---|---|
+| Requested distance and actual travel | Two wheel notches can overlap. A placement and its scroll event can arrive between them. |
+| Latest position and movement credited to a gesture | A clip can scroll before it arms paging. The next wheel starts from that position. |
+| Live position, last accepted position and pre-layout mark | A resize can observe travel before the scroll listener. A shrink can then clamp the browser between planning and writing a correction. |
+| Depth inside a row and physical offset | Releasing space held for a prepend changes the offset while the same line stays in place. |
+| Follow ownership, permission to write and an armed animation | A selection or layout pause can inhibit writes. A live animation can be at rest with no frame scheduled. |
+
+The 180 ms reader idle period lets quiet work resume and retires pending
+shifts in the ledger. A held finger or scrollbar postpones that work.
+Silence cannot finish a wheel step or release a layout margin. The
+[append and correction windows](#live-content-animation) apply to layout
+deliveries independently of reader activity.
+
 Bottom geometry and user intent are separate. The viewport can be near
 the bottom while the user has escaped bottom-follow. Upward wheel, key,
 touch, middle-button autoscroll, or scrollbar-gutter pointer intent
@@ -798,12 +815,15 @@ until the gesture ends. For example, if 200 px
 of history arrive above the reader, a margin of −200 px keeps the same
 line in place while the browser finishes the gesture.
 
-The engine measures from row zero. Public list offsets include the header
-and the current margin. The scrollable extent includes the margin, while
-an intrinsic viewport sizes itself from the actual content box. On native
-`scrollend`, the layout owner removes the margin and passes the distance
-to the writer in the same call. The writer accounts for travel already
-visible in the DOM and any clamp caused by the new range.
+The engine measures from row zero. The top of a row relative to the
+viewport is `header height + signed margin + row offset - scrollTop`.
+The mounted plane's local origin cancels out. The scrollable extent
+includes the margin, while an intrinsic viewport sizes itself from the
+content box. On native `scrollend`, the layout owner removes the margin
+and passes the distance to the writer in the same call. The writer
+accounts for travel already visible in the DOM and any clamp caused by
+the new range. If the reader scrolled up 20 px during the prepend above,
+`scrollTop` finishes 180 px higher and the line moves down 20 px.
 
 A pause in event delivery cannot release a correction. The browser may
 still have travel queued. If input produces no `scrollend`, the margin
@@ -838,6 +858,9 @@ browser's own uninterrupted wheel and Page Up distances.
 last reading point in a measured layout. Changes above the line count
 in full. Within its row the tracker measures movement relative to the
 row top, so earlier rows are counted only once.
+The engine bounds this correction by the row's change in height. Growth
+above the line offset by equal shrinkage below it in the same row gives
+no height change to correct.
 
 When control passes to the reader, sample the center of the visible row
 one pixel inside the top of the scroller. On touch, take the sample at

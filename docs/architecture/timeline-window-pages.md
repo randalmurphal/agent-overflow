@@ -21,6 +21,20 @@ The run's rendering contract is [activity-runs.md](activity-runs.md); the
 pane's window bounds are in [frontend-scroll.md](frontend-scroll.md); the
 held-window sync is [thread-replica-sync.md](thread-replica-sync.md) §5.
 
+## Which rows to count
+
+| Question | Source of truth |
+|---|---|
+| What history did a page cover? | The server's turn and item coordinates. An edge can cover members absent from the response. |
+| What data can the pane use? | Its accepted snapshot and live updates in the current scope. Check both page edges independently. An item can exist before its text arrives. |
+| What can the reader navigate to? | The current projection resolves item IDs to rows. Reveal can withhold an item, a group can own several, and promotion can change the row that displays one. |
+| Where can the list place a row? | A long list holds a contiguous range within a pixel budget. A key outside it can be a destination even though it has no local offset yet. |
+| What is on screen? | The mounted window includes overscan and can contain hidden rows awaiting measurement. Check the visible text inside the row when a block can move independently. |
+
+Moving the mounted window or the held range does not release loaded
+history. The [timeline's retention rules](frontend-scroll.md#live-window-bounds)
+govern when a pane may drop items.
+
 ## 1. Run membership, on the server
 
 The server groups visible rows selected by `TimelineSelection` into
