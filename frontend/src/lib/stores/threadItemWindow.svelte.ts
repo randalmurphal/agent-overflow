@@ -23,13 +23,12 @@ import type { Item } from '../types/models';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { rowUiRetentionChanged } from '../utils/rowUiRetention';
 import { activityRunSummaryFieldsChanged } from '../utils/activityRunGrouping';
-import { rowsInScope } from './threadItems';
 import type { ApplyItemUpsertsToWindowResult } from './threadItemUpserts';
 import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ThreadRowUiState } from './threadRowUiState.svelte';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow, rowsInScope } from '../utils/timelineSelection';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { abandonedItemIds } from '../utils/discardedItems';
 
@@ -392,7 +391,7 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
       }
       return;
     }
-    const admitted = rowsInScope(nextItems, options.selection?.().scopeRootId);
+    const admitted = rowsInScope(nextItems, options.selection?.());
     if (admitted !== nextItems) {
       reportFrontendDiagnostic(
         'timeline window: refused rows outside the window scope',

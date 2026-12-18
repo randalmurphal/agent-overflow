@@ -22,7 +22,7 @@ import { requireEntityBackend } from '../transport/backends';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { getThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { includesDigestItem, withinDigestExecution } from './timelineDigest';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import { appendPositionedDelta, applyItemPatchFields, isItemStatusRegression, snapshotRowSupersedesLive } from './threadItems';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
@@ -108,7 +108,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     getItems, getItemById, itemIndexById, getThread: () => thread, writeItemAt, commitUpsertResult,
     armLiveContentAppendSpring: scroll.armLiveContentAppendSpring,
     // A scoped surface holds child rows only; sends belong to the thread's pane.
-    timelineWindow: window, noteSearchableEvent: itemWindow.noteSearchableEvent, streamingReveal: reveal, activityRuns: runs, get scopeRootId() { return selection.scopeRootId; },
+    timelineWindow: window, noteSearchableEvent: itemWindow.noteSearchableEvent, streamingReveal: reveal, activityRuns: runs, get selection() { return selection; },
   });
   const contextRefresh = createRefreshScheduler({
     name: 'agent scope context', delayMs: 100, maxWaitMs: 500,

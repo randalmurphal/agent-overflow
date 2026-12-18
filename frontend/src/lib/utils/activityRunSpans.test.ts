@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 import {
   groupActivityRunSpans,
   isActivityRailRow,
-  isWindowedTimelineRow,
 } from './activityRunSpans';
+import { isWindowedTimelineRow } from './timelineSelection';
 import { makeItem } from '../../test/helpers/chat';
 import type { Item } from '../types/models';
 

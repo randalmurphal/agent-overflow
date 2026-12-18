@@ -12,18 +12,11 @@
 // (`src/test/fixtures/activityRunVectors.json`) run without one.
 
 import type { Item } from '../types/models';
-import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
+import { isWindowedTimelineRow } from './timelineSelection';
 import { RAIL_EXEMPT_PAYLOAD_KINDS, RAIL_LEAF_KINDS } from './timelineRail';
 import { isAgentMessageItem } from './agentMessage';
 import { isPostsFoldedMember } from './postsRows';
 import { isStandingWarningRow } from './notificationKind';
-
-/** Eligible direct rows of the selected transcript; mirrors the store filter. */
-export function isWindowedTimelineRow(item: Item, selection: TimelineSelection = {}): boolean {
-  if ((item.parentId ?? '') !== (selection.scopeRootId ?? '')) return false;
-  if (selection.tools && !['tool_call', 'tool_completion', 'terminal_interaction'].includes(item.kind)) return false;
-  return !(item.kind === 'notification' && item.toolName === 'plan_update');
-}
 
 /**
  * A rail row: the kinds that sit on the activity rail, minus the payload

@@ -46,9 +46,9 @@ import type {
 import {
   groupActivityRunSpans,
   isActivityRunMemberRow,
-  isWindowedTimelineRow,
   type ActivityRunSpan,
 } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import type { HeldRunFold } from './threadWindowDigest';
 import {
   foldedStub,

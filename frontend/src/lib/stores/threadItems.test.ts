@@ -586,7 +586,7 @@ describe('applyItemUpsertsToWindow scope admission', () => {
       ],
       itemIndexById: new Map(),
       currentThreadId: 'thread-1',
-      scopeRootId: 'anchor',
+      selection: { scopeRootId: 'anchor' },
       oldestLoadedTurnIndex: null,
     });
     expect(next?.items.map((item) => item.id)).toEqual(['child']);

@@ -1,4 +1,6 @@
-import { appendPositionedDelta, isItemStatusRegression, rowsInScope } from './threadItems';
+import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
+import { inTimelineScope, rowsInScope } from '../utils/timelineSelection';
+import { appendPositionedDelta, isItemStatusRegression } from './threadItems';
 import type { Item, Thread } from '../types/models';
 import type {
   ItemDeltaEvent,
@@ -48,11 +50,7 @@ export interface ThreadItemStreamApplyOptions {
    * window holds its row; see `noteSearchableEvent` in threadItemWindow.svelte.ts.
    */
   noteSearchableEvent(): void;
-  /**
-   * The transcript root of a scoped surface; omitted for a thread's main
-   * window, whose scope is the top level.
-   */
-  scopeRootId?: string;
+  readonly selection?: TimelineSelection;
   streamingReveal: ThreadStreamingReveal;
   activityRuns: ThreadActivityRuns;
 }
@@ -151,7 +149,8 @@ export function createThreadItemStreamApply(
     incoming: Item[],
     opensStreams = false,
   ): ApplyItemUpsertsToWindowResult | null {
-    const rows = rowsInScope(incoming, options.scopeRootId);
+    const { selection } = options;
+    const rows = rowsInScope(incoming, selection);
     if (rows.length === 0) return null;
     if (opensStreams) options.noteSearchableEvent();
     const thread = options.getThread();
@@ -162,7 +161,7 @@ export function createThreadItemStreamApply(
         incoming,
         itemIndexById,
         currentThreadId: thread?.id ?? null,
-        scopeRootId: options.scopeRootId,
+        selection,
         oldestLoadedCursor: timelineWindow.oldestLoadedCursor,
         newestLoadedCursor: timelineWindow.newestLoadedCursor,
         oldestLoadedTurnIndex: timelineWindow.oldestLoadedTurnIndex,
@@ -210,12 +209,12 @@ export function createThreadItemStreamApply(
     if (!evt.itemId || !evt.delta) return;
     const thread = options.getThread();
     if (thread && evt.threadId !== thread.id) return;
-    const inScope = (evt.parentId ?? '') === (options.scopeRootId ?? '');
+    const inScope = inTimelineScope(evt, options.selection);
     if (inScope) options.noteSearchableEvent();
     const index = itemIndexById.get(evt.itemId);
     if (index === undefined) {
       // Expected miss: the surface of that scope applies the same event.
-      if (!inScope || options.scopeRootId !== undefined) return;
+      if (!inScope || options.selection?.scopeRootId !== undefined) return;
       // The wire contract from triage is: the upsert that creates a
       // streaming row ALWAYS precedes any delta for that row
       // (handleTextDelta in internal/triage/stream_items.go inserts
@@ -295,7 +294,7 @@ export function createThreadItemStreamApply(
     if (!evt.itemId) return;
     const thread = options.getThread();
     if (thread && evt.threadId !== thread.id) return;
-    const inScope = (evt.parentId ?? '') === (options.scopeRootId ?? '');
+    const inScope = inTimelineScope(evt, options.selection);
     if (inScope) options.noteSearchableEvent();
     const index = itemIndexById.get(evt.itemId);
     // Another scope's row has no window row and no smoother here.

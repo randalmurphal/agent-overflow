@@ -62,7 +62,7 @@ describe('page coverage when a send’s row moves or arrives under another id', 
   it.each([-1, 11, 20])('moves the floor to %s without hiding unloaded history', (position) => {
     const current = [send('user:earlier', 10), makeItem({ id: 'middle', turnIndex: 2, itemIndex: 11 }), makeItem({ id: 'tail', turnIndex: 2, itemIndex: 12 })];
     const renamed = send('user:canonical', position);
-    const cursors = cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[2]), current, [renamed], 'thread-1');
+    const cursors = cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[2]), current, [renamed], 'thread-1', undefined);
     expect(cursors.oldest?.itemIndex).toBe(position < 10 ? 10 : 11);
     expect(cursors.newest?.itemIndex).toBe(12);
 
@@ -71,7 +71,7 @@ describe('page coverage when a send’s row moves or arrives under another id', 
     expect(next.appendedItems).toEqual([]);
     expect(next.items).toContain(moved);
     expect(next.items.map(item => item.itemIndex)).toEqual([position, 11, 12].sort((a, b) => a - b));
-    const movedCursors = cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[2]), current, [moved], 'thread-1');
+    const movedCursors = cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[2]), current, [moved], 'thread-1', undefined);
     expect(movedCursors.oldest?.itemIndex).toBe(cursors.oldest?.itemIndex);
     expect(movedCursors.newest?.itemIndex).toBe(12);
   });
@@ -84,15 +84,15 @@ describe('page coverage when a send’s row moves or arrives under another id', 
     const result = apply(current, order(moved))!;
     expect(result.items.map(item => item.id)).toEqual(['head', 'inserted', moved.id]);
     expect(result.appendedItems).toEqual([inserted]);
-    expect(cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[1]), current, order(moved), 'thread-1').newest).toEqual(cursorFromItem(moved));
+    expect(cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[1]), current, order(moved), 'thread-1', undefined).newest).toEqual(cursorFromItem(moved));
     const renamed = send('user:canonical', 14);
-    expect(cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[1]), current, order(renamed), 'thread-1').newest).toEqual(cursorFromItem(renamed));
+    expect(cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[1]), current, order(renamed), 'thread-1', undefined).newest).toEqual(cursorFromItem(renamed));
   });
 
   it('proves a translated span using renamed interior sends as well as endpoints', () => {
     const current = [10, 11, 12].map(i => send(`user:earlier:${i}`, i, { meta: JSON.stringify({ sendId: `send-${i}` }) }));
     const incoming = current.map(item => ({ ...item, id: `user:${item.itemIndex}`, itemIndex: item.itemIndex + 5 }));
-    expect(cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[2]), current, incoming, 'thread-1'))
+    expect(cursorsAfterItemUpserts(cursorFromItem(current[0]), cursorFromItem(current[2]), current, incoming, 'thread-1', undefined))
       .toEqual({ oldest: cursorFromItem(incoming[0]), newest: cursorFromItem(incoming[2]) });
     const translated = current.map(item => ({ ...item, itemIndex: item.itemIndex + 5 }));
     expect(apply(current, translated)?.items).toEqual(translated);
@@ -112,6 +112,12 @@ describe('page coverage when a send’s row moves or arrives under another id', 
     expect(apply([before], [send('user:other-thread', 0, { threadId: 'other' })])).toBeNull();
     const parented = send('user:agent', 0, { parentId: 'absent' });
     expect(apply([before], [parented])).toBeNull();
+
+    // A refused move must not widen the cut for another row in the batch.
+    const first = makeItem({ id: 'head', turnIndex: 2, itemIndex: -1 });
+    const outside = makeItem({ id: 'outside', turnIndex: 2, itemIndex: 1 });
+    const moved = { ...parented, id: before.id, itemIndex: 2 };
+    expect(apply([first, before], [moved, outside])?.appendedItems).toEqual([]);
   });
 });
 

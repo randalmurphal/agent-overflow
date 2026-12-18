@@ -689,7 +689,7 @@ describe('threadItemStreamApply: rows of another scope', () => {
       getThread: () => null,
       streamingReveal: { applyPatch, withReconciledItems } as unknown as ThreadStreamingReveal,
       noteSearchableEvent,
-      ...(scopeRootId === undefined ? {} : { scopeRootId }),
+      selection: scopeRootId ? { scopeRootId } : undefined,
     } as unknown as ThreadItemStreamApplyOptions);
     return { apply, applyPatch, noteSearchableEvent, reconciled };
   }

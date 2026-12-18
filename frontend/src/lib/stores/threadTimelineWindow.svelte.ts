@@ -1,6 +1,6 @@
 import { compareTimelinePositions } from '../utils/timelinePosition';
 import { threadBackend } from '../transport/entityIndex';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import { tick } from 'svelte';
 import type { Item, Thread } from '../types/models';
 import type { TimelineSelection, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
@@ -846,7 +846,7 @@ export function createThreadTimelineWindow(
     const thread = options.getThread();
     if (!thread) return;
     let { oldest, newest } = cursorsAfterItemUpserts(
-      oldestLoadedCursor, newestLoadedCursor, previousItems, changedItems, thread.id, includes,
+      oldestLoadedCursor, newestLoadedCursor, previousItems, changedItems, thread.id, options.selection?.(),
     );
     // An edge the window holds the end of (no more history, no more newer)
     // follows every row that lands past it: an append, or a held row the
@@ -954,7 +954,7 @@ export function createThreadTimelineWindow(
       const merged = mergeItemsById(prepend, options.getItems());
       const pageBounds = cursorsAfterItemUpserts(
         pagedOldestCursor(paged, prepend), pagedNewestCursor(paged, prepend),
-        prepend, options.getItems(), currentThread.id, includes,
+        prepend, options.getItems(), currentThread.id, options.selection?.(),
       );
       let nextFloor = pageBounds.oldest ?? cloneCursor(oldestLoadedCursor) ?? floor;
       if (oldestLoadedCursor && compareTimelinePositions(nextFloor, oldestLoadedCursor) > 0) {
@@ -1194,7 +1194,7 @@ export function createThreadTimelineWindow(
       const merged = mergeItemsById(append, options.getItems());
       const pageBounds = cursorsAfterItemUpserts(
         pagedOldestCursor(paged, append), pagedNewestCursor(paged, append),
-        append, options.getItems(), currentThread.id, includes,
+        append, options.getItems(), currentThread.id, options.selection?.(),
       );
       let nextCeiling = pageBounds.newest ?? cloneCursor(newestLoadedCursor) ?? ceiling;
       if (newestLoadedCursor && compareTimelinePositions(nextCeiling, newestLoadedCursor) < 0) {

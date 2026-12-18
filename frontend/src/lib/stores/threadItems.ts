@@ -1,22 +1,12 @@
 import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
+import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
+import { inTimelineScope, isWindowedTimelineRow } from '../utils/timelineSelection';
 import type { Item } from '../types/models';
 import type { ItemDeltaEvent, ItemPatchEvent } from '../types/events';
 import { userMessageIdentity } from '../utils/userMessageIdentity';
 import { streamedTextPast, utf8Length } from '../utils/utf8Offsets';
 
 const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
-
-// Scope admission precedes reveal preparation on both snapshot and
-// stream paths. Keep the original array when the whole batch belongs.
-export function rowsInScope(items: Item[], scopeRootId = ''): Item[] {
-  let admitted: Item[] | undefined;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if ((item.parentId ?? '') === scopeRootId) admitted?.push(item);
-    else admitted ??= items.slice(0, i);
-  }
-  return admitted ?? items;
-}
 
 /** An older live observation cannot reopen an item already settled by a snapshot. */
 export function isItemStatusRegression(previous: Item, incoming: Pick<Item, 'status'> & Partial<Pick<Item, 'updatedAt'>>): boolean {
@@ -142,7 +132,7 @@ export function cursorsAfterItemUpserts(
   current: readonly Item[],
   incoming: readonly Item[],
   threadId: string | null,
-  includes: (item: Item) => boolean = (item) => !item.parentId,
+  selection: TimelineSelection | undefined,
 ): { oldest: TimelineCursorLike | null; newest: TimelineCursorLike | null } {
   const result = { oldest: oldest ?? null, newest: newest ?? null };
   if (!oldest || !newest) return result;
@@ -150,9 +140,12 @@ export function cursorsAfterItemUpserts(
     && ((item.id === oldest.itemId && compareTimelinePositions(item, oldest) !== 0)
       || (item.id === newest.itemId && compareTimelinePositions(item, newest) !== 0)
       || userMessageIdentity(item) !== null))) return result;
-  const updates = new Map(incoming
-    .filter((item) => threadId === null || item.threadId === threadId)
-    .map((item) => [item.id, item]));
+  const updates = new Map<string, Item>();
+  for (const item of incoming) {
+    if ((threadId === null || item.threadId === threadId) && inTimelineScope(item, selection)) {
+      updates.set(item.id, item);
+    }
+  }
   const sendUpdates = new Map<string, Item>();
   for (const item of updates.values()) {
     const identity = userMessageIdentity(item);
@@ -174,8 +167,10 @@ export function cursorsAfterItemUpserts(
     return updated && (updated.id !== cursor.itemId || compareTimelinePositions(updated, cursor) !== 0);
   });
   if (!movesAnchor) return result;
-  const covered = current.filter((item) => includes(item)
-    && compareTimelinePositions(item, oldest) >= 0 && compareTimelinePositions(item, newest) <= 0);
+  // Only paged rows define the span. A live plan notification left
+  // behind when the page moves cannot anchor it to the old coordinates.
+  const covered = current.filter((item) => isWindowedTimelineRow(item, selection)
+    && itemWithinLoadedWindow(item, oldest, newest));
   const projected = covered.map((item) => updateFor(item.id) ?? item);
   // A suffix insertion translates the entire loaded span. Check every row,
   // not just the endpoints: an isolated moved prompt proves no such coverage.
@@ -198,9 +193,12 @@ export function cursorsAfterItemUpserts(
     // this batch. Otherwise retain a numeric cut, detached from the outlier.
     const distance = (next.itemIndex - cursor.itemIndex) * direction;
     if (next.turnIndex === cursor.turnIndex && distance <= updates.size) {
-      const positions = new Set([...updates.values()]
-        .filter((item) => includes(item) && item.turnIndex === cursor.turnIndex)
-        .map((item) => item.itemIndex));
+      // Every position in a thread is unique. A live plan update can
+      // account for a slot even though the page omits the notification.
+      const positions = new Set<number>();
+      for (const item of updates.values()) {
+        if (item.turnIndex === cursor.turnIndex) positions.add(item.itemIndex);
+      }
       let step = 1;
       while (step <= distance && positions.has(cursor.itemIndex + step * direction)) step++;
       if (step > distance) return next;

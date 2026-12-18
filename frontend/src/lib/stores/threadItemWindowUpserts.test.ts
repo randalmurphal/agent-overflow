@@ -12,7 +12,7 @@ import type { Item } from '../types/models';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { createThreadItemWindow } from './threadItemWindow.svelte';
 import { applyItemUpsertsToWindow } from './threadItemUpserts';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
 
 const threadId = 't';
 
@@ -34,7 +34,7 @@ function harness(selection?: TimelineSelection) {
       incoming,
       itemIndexById: window.itemIndexById,
       currentThreadId: threadId,
-      scopeRootId: selection?.scopeRootId,
+      selection,
       hasMoreNewer: false,
     });
     if (next && (next.structureChanged || next.changedItems.length > 0)) {
