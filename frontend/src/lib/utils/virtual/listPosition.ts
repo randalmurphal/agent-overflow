@@ -135,11 +135,13 @@ export function createListPosition(source: ListPositionSource) {
     layout.handleScroll(next, publishScroll);
   }
 
-  // A placement replaces the view. A spring frame can land between a
-  // prepend and its DOM commit and still needs the pending correction.
+  // Mount a placement's window before the scroll event. A spring frame
+  // can land between a prepend and its DOM commit and still needs the
+  // pending correction.
   function noteScrollTopWritten(next: number, kind: ScrollWriteKind): void {
     layout.place(next);
-    engine.noteScrollOffset(engineOffset(next));
+    if (kind === 'place') update(engine.reconcileScrollOffset(engineOffset(next)));
+    else engine.noteScrollOffset(engineOffset(next));
     if (kind === 'shift') return;
     engine.clearAnchorBoundary();
     if (kind !== 'follow') {

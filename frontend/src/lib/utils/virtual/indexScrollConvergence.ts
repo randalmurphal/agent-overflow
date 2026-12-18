@@ -12,12 +12,9 @@ import type { ScrollToIndexAlign } from './types';
 // Each pass renews a 150ms settle window (upstream timing), which then
 // also waits out INDEX_SCROLL_SETTLE_FRAMES rendered frames.
 export const INDEX_SCROLL_SETTLE_MS = 150;
-// The measurement a pass's write causes lands in the first frame rendered
-// after it: the write's scroll event mounts rows, and their ResizeObserver
-// delivery follows that frame's rAF callbacks. The second rAF is the first
-// point where that delivery has run. A main thread too busy to render for
-// 150ms otherwise ended the navigation before the measurement that moved
-// its destination, which then stayed off screen.
+// A placement can mount rows whose measurements arrive after the first
+// animation frame callback. Wait through the second callback so a busy
+// thread cannot expire navigation before that first delivery.
 export const INDEX_SCROLL_SETTLE_FRAMES = 2;
 export const INDEX_SCROLL_MAX_PASSES = 8;
 // How far a write may land from the target the adapter asked for (a

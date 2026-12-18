@@ -1141,7 +1141,7 @@ describe('review find over the real list', () => {
         const out = body.revealFindPlace(at);
         const hook = onAsk;
         onAsk = null;
-        if (hook) queueMicrotask(hook);
+        hook?.();
         return out;
       },
       scrollFindBy: (delta: number) => (body as unknown as { scrollFindBy(delta: number): void }).scrollFindBy(delta),
@@ -1171,7 +1171,6 @@ describe('review find over the real list', () => {
         files = b();
         props.files = files;
         findProps.files = files;
-        flushSync();
       };
       find.next();
       expect(find.wants(find.selected!)).toBe(true);

@@ -1,12 +1,15 @@
 <script lang="ts" module>
   import type { ScrollToIndexAlign } from '../../utils/virtual/types';
 
+  type JumpOptions = { align?: ScrollToIndexAlign; offset?: number };
+
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
   export interface LongListHandle {
-    /** Open at the start without following the current first row by key. */
+    /** Place at the start without tracking the first row by key. A
+     * controlled surface ends bottom follow through its controller. */
     scrollToStart(): void;
-    scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
+    scrollToIndex(index: number, opts?: JumpOptions): void;
     /** Jump to the chosen row and wait for its first measurement. Aborting
      * withdraws the wait. The caller checks focus ownership before focusing. */
     scrollToRowForFocus(index: number, signal: AbortSignal): Promise<void>;
@@ -206,7 +209,11 @@
     current()?.scrollToStart();
   }
 
-  export function scrollToIndex(index: number, opts: { align?: ScrollToIndexAlign; offset?: number } = {}): void {
+  export function scrollToIndex(index: number, opts: JumpOptions = {}): void {
+    void placeRow(index, opts);
+  }
+
+  function placeRow(index: number, opts: JumpOptions): void | Promise<void> {
     const inner = current();
     if (!inner || data.length === 0) return;
     const seq = ++jumpSeq;
@@ -219,7 +226,7 @@
     const key = getKey(data[target], target);
     const startInputRevision = scrollHost.readerInputRevision();
     request = { key, jumpInputRevision: startInputRevision };
-    void tick().then(() => {
+    return tick().then(() => {
       if (seq !== jumpSeq) return;
       if (scrollHost.readerInputRevision() !== startInputRevision) return;
       const local = list?.heldPosition(key);
@@ -230,18 +237,12 @@
   export async function scrollToRowForFocus(index: number, signal: AbortSignal): Promise<void> {
     if (signal.aborted || index < 0 || index >= data.length) return;
     const key = getKey(data[index], index);
-    scrollToIndex(index);
-    // A jump outside the held range places its row after the range
-    // commits. Take that placement before its scroll event, then wait
-    // for the destination window to mount.
+    // A jump outside the held range defers placement until the range
+    // commits. The placement itself mounts the destination on flush.
+    const placement = placeRow(index, {});
+    if (placement) await placement;
     await tick();
-    if (signal.aborted) return;
-    list?.revalidate();
-    await tick();
-    if (signal.aborted) return;
-    const inner = current();
-    const local = inner?.heldPosition(key);
-    if (inner && local !== undefined) await inner.waitForRowMeasurement(local, signal);
+    if (!signal.aborted) await list?.waitForRowMeasurement(key, signal);
   }
 
   export function revalidate(): void {

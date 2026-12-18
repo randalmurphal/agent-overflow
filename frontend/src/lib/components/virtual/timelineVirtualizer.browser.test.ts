@@ -2093,6 +2093,24 @@ describe('content geometry samples (engine-sourced contentRO replacement)', () =
 });
 
 describe('row registration across head splices', () => {
+  it('joins the mounted row by key when a prepend has reconciled but not rendered', async () => {
+    const [first, target] = makeRows(2);
+    const { harness, scrollEl } = mountHarness({ initialRows: [] });
+    await waitFor(() => Boolean(harness.handle()?.getViewportSize()), 'viewport measured');
+    const list = harness.handle()!;
+    harness.setRows([target]);
+    await tick();
+    const node = rowEl(scrollEl, target.id)!;
+    harness.setRows([first, target]);
+    expect(list.heldPosition(target.id)).toBe(0);
+    expect(list.isMeasuredAt(1)).toBe(false);
+    expect(list.heldPosition(target.id)).toBe(1);
+    expect(node.dataset.rowIndex).toBe('0');
+    await list.waitForRowMeasurement(target.id, new AbortController().signal);
+    expect(node.dataset.rowIndex).toBe('1');
+    expect(list.isMeasuredAt(1)).toBe(true);
+  });
+
   it('re-indexes mounted rows without re-observing them', async () => {
     const { harness, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');

@@ -764,10 +764,14 @@
 
   /** Join the first measurement already scheduled for a mounted row.
    * A removal or cancellation also ends the wait. */
-  export function waitForRowMeasurement(index: number, signal: AbortSignal): Promise<void> {
-    const row = rowElementByIndex.get(index);
-    if (!row || engine.isMeasuredAt(index)) return Promise.resolve();
-    return measurementBarrier.request(new Set([row]), signal);
+  export function waitForRowMeasurement(key: unknown, signal: AbortSignal): Promise<void> {
+    // A handle read can move the engine ahead of the DOM. Join the
+    // mounted row and its own measurement, even during a reorder.
+    const row = mounted.find(entry => entry.row.key === key)?.row;
+    if (!row || row.measured) return Promise.resolve();
+    const element = rowElementByIndex.get(row.index);
+    if (!element) return Promise.resolve();
+    return measurementBarrier.request(new Set([element]), signal);
   }
 
   /** Request fresh row measurements, including unchanged retained rows. */

@@ -4,7 +4,7 @@
 // all keep the reader exactly where they were.
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
 import LongListVirtualizerHarness, { type LongListRow } from './LongListVirtualizerHarness.svelte';
 import type { ListAnchor } from '../../utils/scroll/list';
 import { HELD_LIMITS, type HeldLimits } from '../../utils/virtual/heldRows';
@@ -82,7 +82,7 @@ function contentPosition(scrollEl: HTMLElement, rowPx: number): number {
 describe('LongListVirtualizer', () => {
   it('publishes the held extent and renders its rows before the wheel moves', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(200));
-    harness.place(2000);
+    harness.moveThumb(2000);
     await settle(scrollEl);
     const oldHeights: number[] = [];
     const detachOld = harness.observeHeight(height => oldHeights.push(height));
@@ -131,8 +131,14 @@ describe('LongListVirtualizer', () => {
   it('accounts for scrollbar placements through unmeasured rows before their scroll events', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(200, 100, 60));
     const list = harness.handle()!;
+    // Pointer moves can outnumber scroll events. Publish each position
+    // without replacing the mounted rows for an intermediate position.
+    harness.moveThumb(3100);
+    await tick();
+    expect(list.getScrollOffset()).toBe(3100);
+    expect(scrollEl.querySelector('[data-row-id="r0"]')).not.toBeNull();
     for (const top of [4800, 8200]) {
-      harness.place(top);
+      harness.moveThumb(top);
       expect(list.getScrollOffset()).toBe(top);
       scrollEl.dispatchEvent(new Event('scroll'));
       await settle(scrollEl);
@@ -185,7 +191,7 @@ describe('LongListVirtualizer', () => {
     await list.scrollToRowForFocus(1000, signal);
     expect(list.rowTop(900)).toBeUndefined();
     expect(topRow(scrollEl).index).toBe(0);
-    for (const target of [900, 5, 640, 999]) {
+    for (const target of [120, 900, 5, 640, 999]) {
       await list.scrollToRowForFocus(target, signal);
       const shown = scrollEl.querySelector<HTMLElement>(`[data-row-id="r${target}"]`);
       expect(shown, `row ${target} mounted before focus`).toBeTruthy();
@@ -211,6 +217,9 @@ describe('LongListVirtualizer', () => {
     list.scrollToStart();
     expect(list.rowTop(0)).toBe(0);
     expect(scrollEl.scrollTop).toBe(0);
+    // No scroll event yet. The window must already cover the landing.
+    await tick();
+    expect(topRow(scrollEl).id).toBe('r0');
     await settle(scrollEl);
     expect(topRow(scrollEl).id).toBe('r0');
 
