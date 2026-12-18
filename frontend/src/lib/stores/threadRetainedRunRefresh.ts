@@ -1,10 +1,11 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { TimelinePageShape } from './threadPaneShared';
 import { ACTIVITY_RUN_WINDOW_ROWS_MAX } from '../utils/activityRunWindow';
 import type { ActivityRunStub, PagedItems, TimelineCursor, TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import type { ActivityRunSpan } from '../utils/activityRunSpans';
 import { ListActivityRunMembers, ListItemsBeforeCursor } from './bindings';
-import { compareCursors, compareItemToCursor, mergeItemsById } from './threadItems';
+import { mergeItemsById } from './threadItems';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { threadBackend } from '../transport/entityIndex';
 
@@ -43,9 +44,9 @@ export async function refreshRetainedRunWindows(
     // a "later" boundary and reread history the reader did not ask for.
     return !page.runs.some(run => {
       const range = bounds(run);
-      return compareCursors(oldLast, range.first) >= 0
-        && compareCursors(oldLast, range.last) <= 0
-        && pageItems.some(item => item.id === run.loadedFirstItemId && compareItemToCursor(item, oldLast) > 0);
+      return compareTimelinePositions(oldLast, range.first) >= 0
+        && compareTimelinePositions(oldLast, range.last) <= 0
+        && pageItems.some(item => item.id === run.loadedFirstItemId && compareTimelinePositions(item, oldLast) > 0);
     });
   });
   if (retained.length === 0) return page;
@@ -65,11 +66,11 @@ export async function refreshRetainedRunWindows(
     if (!span.readerPinned) {
       for (const run of page.runs) {
         const range = bounds(run);
-        if (compareCursors(ceiling, range.first) < 0 || compareCursors(ceiling, range.last) > 0) continue;
+        if (compareTimelinePositions(ceiling, range.first) < 0 || compareTimelinePositions(ceiling, range.last) > 0) continue;
         const freshFirst = pageItems.find(item => item.id === run.loadedFirstItemId);
         const freshLast = pageItems.find(item => item.id === run.loadedLastItemId);
-        if (freshFirst && freshLast && compareItemToCursor(freshFirst, ceiling) <= 0
-          && compareItemToCursor(freshLast, ceiling) > 0) {
+        if (freshFirst && freshLast && compareTimelinePositions(freshFirst, ceiling) <= 0
+          && compareTimelinePositions(freshLast, ceiling) > 0) {
           ceiling = cursor(freshLast);
         }
         break;
@@ -91,33 +92,33 @@ export async function refreshRetainedRunWindows(
       const incoming = chunk.items as Item[];
       if (incoming.length === 0) break;
       const first = cursor(incoming[0]);
-      if (compareCursors(first, before) >= 0) throw new Error('Activity history refresh did not advance');
+      if (compareTimelinePositions(first, before) >= 0) throw new Error('Activity history refresh did not advance');
       for (const run of chunk.runs) {
         const range = bounds(run);
         for (let index = pending.length - 1; index >= 0; index -= 1) {
           const other = pending[index];
-          if (compareItemToCursor(other.items[other.items.length - 1], range.first) < 0
-            || compareItemToCursor(other.items[0], range.last) > 0) continue;
+          if (compareTimelinePositions(other.items[other.items.length - 1], range.first) < 0
+            || compareTimelinePositions(other.items[0], range.last) > 0) continue;
           const otherFloor = cursor(other.items[0]);
-          if (compareCursors(otherFloor, floor) < 0) floor = otherFloor;
+          if (compareTimelinePositions(otherFloor, floor) < 0) floor = otherFloor;
           pending.splice(index, 1);
         }
       }
-      const selected = incoming.filter(item => compareItemToCursor(item, floor) >= 0 && compareItemToCursor(item, ceiling) <= 0);
+      const selected = incoming.filter(item => compareTimelinePositions(item, floor) >= 0 && compareTimelinePositions(item, ceiling) <= 0);
       if (selected.length > 0) {
         for (const item of selected) incomingRows.push(item);
         replaced.push({ first: chunk.oldestCursor, last: chunk.newestCursor });
         for (const run of chunk.runs) runs.set(run.firstItemId, run);
-        if (compareCursors(chunk.oldestCursor, oldest) <= 0) {
+        if (compareTimelinePositions(chunk.oldestCursor, oldest) <= 0) {
           oldest = chunk.oldestCursor;
           hasMoreOlder = chunk.hasMoreOlder;
         }
-        if (compareCursors(chunk.newestCursor, newest) >= 0) {
+        if (compareTimelinePositions(chunk.newestCursor, newest) >= 0) {
           newest = chunk.newestCursor;
           hasMoreNewer = chunk.hasMoreNewer;
         }
       }
-      if (compareCursors(first, floor) <= 0) break;
+      if (compareTimelinePositions(first, floor) <= 0) break;
       before = first;
     }
     if (!isCurrent()) return page;
@@ -125,7 +126,7 @@ export async function refreshRetainedRunWindows(
     const refreshed: ActivityRunStub[] = [];
     for (const run of runs.values()) {
       const { first, last } = bounds(run);
-      const members = rows.filter(item => compareItemToCursor(item, first) >= 0 && compareItemToCursor(item, last) <= 0);
+      const members = rows.filter(item => compareTimelinePositions(item, first) >= 0 && compareTimelinePositions(item, last) <= 0);
       if (members.length === 0) continue;
       const answer = await withBackendTarget(backend, () => ListActivityRunMembers(threadId,
         { selection, runFirstItemId: run.firstItemId, loadedFirstItemId: members[0].id,
@@ -137,7 +138,7 @@ export async function refreshRetainedRunWindows(
       refreshed.push(answer.stub);
     }
     const overlaps = (first: TimelineCursor, last: TimelineCursor) => replaced.some(range =>
-      compareCursors(first, range.last) <= 0 && compareCursors(last, range.first) >= 0);
+      compareTimelinePositions(first, range.last) <= 0 && compareTimelinePositions(last, range.first) >= 0);
     Object.assign(result, {
       items: mergeItemsById(rows, result.items.filter(item => !overlaps(cursor(item), cursor(item))) as Item[]),
       runs: [...result.runs.filter(run => { const range = bounds(run); return !overlaps(range.first, range.last); }), ...refreshed],

@@ -1,6 +1,7 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { ActivityRunLookup } from './activityRunLookup';
-import { compareItemsByTimelinePosition, itemsWithinLoadedWindow, type TimelineCursorLike } from './threadItems';
+import { itemsWithinLoadedWindow, type TimelineCursorLike } from './threadItems';
 
 export interface RunWindowBounds {
   oldest: TimelineCursorLike | null;
@@ -29,8 +30,8 @@ export function activityRunLoadedItems(
       const first = byId.get(stub.loadedFirstItemId);
       const last = byId.get(stub.loadedLastItemId);
       keep = (!!first || !!last)
-        && (!first || compareItemsByTimelinePosition(item, first) >= 0)
-        && (!last || compareItemsByTimelinePosition(item, last) <= 0);
+        && (!first || compareTimelinePositions(item, first) >= 0)
+        && (!last || compareTimelinePositions(item, last) <= 0);
     }
     if (!keep) filtered ??= window.slice(0, index);
     else filtered?.push(item);

@@ -28,7 +28,7 @@
 // open automatically. A posts run is collapsed wherever it sits and opens
 // while a pending prompt names one of its members.
 
-import { compareItemsByTimelinePosition } from './threadItems';
+import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import { createActivityRunLookup } from './activityRunLookup';
 import { activityRunLoadedItems, type RunWindowBounds } from './activityRunLoadedItems';
 export type { RunWindowBounds } from './activityRunLoadedItems';
@@ -46,12 +46,11 @@ import type {
 import {
   groupActivityRunSpans,
   isActivityRunMemberRow,
-  isWindowedTimelineRow,
   type ActivityRunSpan,
 } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import type { HeldRunFold } from './threadWindowDigest';
 import {
-  compareCoordinates,
   foldedStub,
   foldPageStub,
   heldRunsFold,
@@ -65,7 +64,6 @@ import {
   type ActivityRunStubFacts,
   type ActivityRunRecord,
   type ActivityRunRecords,
-  type RunCoordinate,
   type RunRefusal,
 } from './activityRunStubs';
 import {
@@ -83,26 +81,26 @@ import { withViewportBottomHeld } from './threadPaneShared';
 import type { PaneScrollController } from './threadPaneShared';
 
 /** The first index of `rows`, in timeline order, whose row sorts after `cursor`. */
-function firstIndexAfter(rows: readonly Item[], cursor: RunCoordinate): number {
+function firstIndexAfter(rows: readonly Item[], cursor: TimelinePosition): number {
   let lo = 0;
   let hi = rows.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (compareCoordinates(rows[mid], cursor) <= 0) lo = mid + 1;
+    if (compareTimelinePositions(rows[mid], cursor) <= 0) lo = mid + 1;
     else hi = mid;
   }
   return lo;
 }
 
 /** Where a record's run starts: its stub's first member. */
-function runStart(record: ActivityRunRecord): RunCoordinate {
+function runStart(record: ActivityRunRecord): TimelinePosition {
   return { turnIndex: record.stub.firstTurnIndex, itemIndex: record.stub.firstItemIndex };
 }
 
 /** Where one run's loaded members sit in the pane's window. */
 interface RunBounds {
-  first: RunCoordinate;
-  last: RunCoordinate;
+  first: TimelinePosition;
+  last: TimelinePosition;
 }
 
 /**
@@ -119,18 +117,18 @@ function coversUnshipped(
   stub: ActivityRunStub,
   shedCount: number,
   bounds: RunBounds,
-  cursor: RunCoordinate,
+  cursor: TimelinePosition,
 ): boolean {
-  if (compareCoordinates(cursor, bounds.first) < 0) {
+  if (compareTimelinePositions(cursor, bounds.first) < 0) {
     if (stub.unshippedBefore + shedCount === 0) return false;
-    return compareCoordinates(cursor, {
+    return compareTimelinePositions(cursor, {
       turnIndex: stub.firstTurnIndex,
       itemIndex: stub.firstItemIndex,
     }) >= 0;
   }
-  if (compareCoordinates(cursor, bounds.last) > 0) {
+  if (compareTimelinePositions(cursor, bounds.last) > 0) {
     if (stub.unshippedAfter === 0) return false;
-    return compareCoordinates(cursor, {
+    return compareTimelinePositions(cursor, {
       turnIndex: stub.lastTurnIndex,
       itemIndex: stub.lastItemIndex,
     }) <= 0;
@@ -157,15 +155,15 @@ function continuesUnshippedEnd(
 ): boolean {
   if (stub.unshippedAfter === 0 || !isActivityRunMemberRow(item)) return false;
   const edge = { turnIndex: stub.lastTurnIndex, itemIndex: stub.lastItemIndex };
-  if (compareCoordinates(item, edge) <= 0) return false;
+  if (compareTimelinePositions(item, edge) <= 0) return false;
   const endsRunBefore = (row: Item) => row.threadId === item.threadId
-    && compareCoordinates(row, edge) > 0
-    && compareCoordinates(row, item) < 0
+    && compareTimelinePositions(row, edge) > 0
+    && compareTimelinePositions(row, item) < 0
     && isWindowedTimelineRow(row, selection)
     && !isActivityRunMemberRow(row);
   if (batch.some(endsRunBefore)) return false;
   for (let index = firstIndexAfter(held, edge); index < held.length; index += 1) {
-    if (compareCoordinates(held[index], item) >= 0) break;
+    if (compareTimelinePositions(held[index], item) >= 0) break;
     if (endsRunBefore(held[index])) return false;
   }
   return true;
@@ -941,7 +939,7 @@ export function createThreadActivityRuns(
         claimed.set(span.firstItemId, claim);
         continue;
       }
-      const [winner, loser] = compareCoordinates(runStart(record), runStart(owner.record)) < 0
+      const [winner, loser] = compareTimelinePositions(runStart(record), runStart(owner.record)) < 0
         ? [claim, owner]
         : [owner, claim];
       claimed.set(span.firstItemId, winner);
@@ -969,8 +967,8 @@ export function createThreadActivityRuns(
       };
       const previous = recordBounds.get(key);
       if (!previous
-        || compareCoordinates(previous.first, next.first) !== 0
-        || compareCoordinates(previous.last, next.last) !== 0) {
+        || compareTimelinePositions(previous.first, next.first) !== 0
+        || compareTimelinePositions(previous.last, next.last) !== 0) {
         recordBounds.set(key, next);
         changed = true;
       }
@@ -1008,7 +1006,7 @@ export function createThreadActivityRuns(
     return spansById;
   }
 
-  function coordinateOf(item: Item): RunCoordinate {
+  function coordinateOf(item: Item): TimelinePosition {
     return { turnIndex: item.turnIndex, itemIndex: item.itemIndex };
   }
 
@@ -1532,7 +1530,7 @@ export function createThreadActivityRuns(
     let changed = false;
     for (const item of items) {
       if (item.threadId !== options.threadId()
-        || (previousTail && compareItemsByTimelinePosition(item, previousTail) <= 0)
+        || (previousTail && compareTimelinePositions(item, previousTail) <= 0)
         || !isActivityRunMemberRow(item)) continue;
       pendingLiveMembers.add(item.id);
       changed = true;

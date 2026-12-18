@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mount, unmount, tick } from 'svelte';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import '../../../app.css';
 import TimelineLeaf from './TimelineLeaf.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/markdownFind';
 import agentMessages from '../../../../../internal/app/testdata/agent_message_labels.json';
 import { AGENT_MESSAGE_ROW, FIND_CANDIDATE_ROWS, FIND_TEXT_ROWS, FIND_TEXT_WORKSPACE, type FindTextRow } from '../../../test/fixtures/findTextRows';
 import { paneWorkspacePath } from '../../stores/threadPaneShared';
@@ -16,24 +18,16 @@ import { FIND_TEXT_SELECTOR, rowFindRuns } from './threadFindText';
 // renderer marks as its find text, which the highlighter paints, is held
 // to rowFindRuns, which the bar counts.
 
-let host: HTMLDivElement;
-const mounted: ReturnType<typeof mount>[] = [];
+const expanded = new Map(FIND_TEXT_ROWS.filter((row) => row.expanded).map((row) => [row.item.payloadId, row.expanded!]));
 
 beforeEach(() => {
-  host = document.createElement('div');
-  host.style.width = '720px';
-  document.body.append(host);
-  setBindingMock('AppendUIRenderTraceBatch', async () => {});  const expanded = new Map(FIND_TEXT_ROWS.filter((row) => row.expanded).map((row) => [row.item.payloadId, row.expanded!]));
+  setBindingMock('AppendUIRenderTraceBatch', async () => {});
+  mockPlainCodeHighlighting();
   setBindingMock('GetPayloadData', async (_thread: unknown, payloadId: unknown) => ({ data: expanded.get(String(payloadId)) ?? '' }));
   setBindingMock('GetPayloadChunk', async (_thread: unknown, payloadId: unknown) => {
     const data = expanded.get(String(payloadId)) ?? '';
     return { data, offset: 0, nextOffset: data.length, totalSize: data.length, isComplete: true };
   });
-});
-
-afterEach(async () => {
-  for (const app of mounted.splice(0)) await unmount(app);
-  host.remove();
 });
 
 function projected(pane: ThreadPane, row: FindTextRow): readonly string[] {
@@ -46,15 +40,6 @@ function projected(pane: ThreadPane, row: FindTextRow): readonly string[] {
   });
 }
 
-async function render(row: FindTextRow): Promise<{ pane: ThreadPane; target: HTMLElement }> {
-  const pane = await buildPane(makeThread({ workspacePath: FIND_TEXT_WORKSPACE }), [row.item]);
-  const target = document.createElement('div');
-  host.append(target);
-  mounted.push(mount(TimelineLeaf, { target, props: { pane, item: row.item } }));
-  await tick();
-  return { pane, target };
-}
-
 // Runs as find matches them: folded, a run of whitespace one space.
 const text = (run: string) => foldFindText(run).replace(/\s+/g, ' ').trim();
 const painted = (target: HTMLElement) => findTextSegments(target, true, FIND_TEXT_SELECTOR).map(text).filter(Boolean);
@@ -62,7 +47,16 @@ const counted = (runs: readonly string[]) => runs.map(text).filter(Boolean);
 
 describe('thread find text', () => {
   it.each(FIND_TEXT_ROWS.map((row) => [row.name, row] as const))('%s paints the runs it counts', async (_name, row) => {
-    const { pane, target } = await render(row);
+    const pane = await buildPane(makeThread({ workspacePath: FIND_TEXT_WORKSPACE }), [row.item]);
+    const target = document.createElement('div');
+    target.style.width = '720px';
+    document.body.append(target);
+    render(TimelineLeaf, { target, props: { pane, item: row.item } });
+    await tick();
+    // A lone diagram and its loading placeholder both have empty find text.
+    for (const diagram of target.querySelectorAll('[data-streamdown-mermaid]')) {
+      await expect.poll(() => diagram.querySelector('[data-mermaid-svg] svg'), { timeout: 10_000 }).not.toBeNull();
+    }
     if (row.expanded) {
       const toggle = target.querySelector<HTMLElement>('[data-testid$="-toggle"]');
       expect(toggle).not.toBeNull();
@@ -73,20 +67,6 @@ describe('thread find text', () => {
       await expect.poll(() => counted(projected(pane, row))).not.toEqual([]);
     }
     await expect.poll(() => painted(target), { timeout: 3_000 }).toEqual(counted(projected(pane, row)));
-  });
-
-  it("counts and paints a command block's command line", async () => {
-    const want: Record<string, string[]> = {
-      'user with a command alone': ['ls -la needle-dir'],
-      'user with a failed command whose text changed': ['make needle-target', 'run it again'],
-      'user with a command between messages': ['ls -la', 'first needle part --- second needle part'],
-    };
-    for (const [name, runs] of Object.entries(want)) {
-      const row = FIND_TEXT_ROWS.find((each) => each.name === name)!;
-      const { pane, target } = await render(row);
-      expect(counted(projected(pane, row)), name).toEqual(runs);
-      await expect.poll(() => painted(target), { timeout: 3_000 }).toEqual(runs);
-    }
   });
 
   // The store's candidate test (internal/store/find_candidate_test.go) reads
@@ -109,6 +89,16 @@ describe('thread find text', () => {
         isItemSmoothing: () => false,
       }).filter((run) => run.trim()),
     }));
+    // The command line remains findable even when the bubble omits it.
+    const want: Record<string, string[]> = {
+      'user with a command alone': ['ls -la needle-dir'],
+      'user with a failed command whose text changed': ['make needle-target', 'run it again'],
+      'user with a command between messages': ['ls -la', 'first needle part --- second needle part'],
+    };
+    for (const [name, runs] of Object.entries(want)) {
+      expect(counted(rows.find((row) => row.name === name)!.runs), name).toEqual(runs);
+    }
+
     // An agent message's find text is its header's first line: the headline
     // Go's label for it names (internal/app/agent_message_label.go), none
     // when the label is the sender alone.
@@ -136,10 +126,10 @@ describe('thread find text', () => {
   });
 
   it('holds find text for every row kind that shows some', async () => {
+    const pane = await buildPane(makeThread({ workspacePath: FIND_TEXT_WORKSPACE }));
     const withText = new Set<string>();
     for (const row of FIND_TEXT_ROWS) {
       if (row.expanded) continue;
-      const { pane } = await render(row);
       if (counted(projected(pane, row)).length) withText.add(row.item.kind);
     }
     expect([...withText].sort()).toEqual(['assistant_text', 'error', 'tool_call', 'user_text']);

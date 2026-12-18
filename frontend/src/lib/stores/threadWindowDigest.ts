@@ -28,7 +28,7 @@ import {
   type Fnv1a64,
 } from '../utils/fnv1a';
 import type { Item } from '../types/models';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import type { TimelineSelection, HeldWindow } from '../../../bindings/agent-overflow/internal/store/models';
 
 /**

@@ -7,7 +7,7 @@ import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineSource } from '../../stores/threadPaneRoles';
 import { transformTranslateY } from '../../utils/tailSlide';
 import { createLifetime, type Lifetime } from '../../utils/lifetime';
-import { timelineNodeTurnIndex, type TimelineNode } from '../../utils/subagentGrouping';
+import { timelineNodeRepresentativeItem, type TimelineNode } from '../../utils/subagentGrouping';
 import {
   isUiOracleTraceEnabled,
   isUiRenderTraceEnabled,
@@ -208,7 +208,7 @@ export function recordTimelineRenderTrace(
           // jump was diagnosed from a bookmark that could not.
           live: node.live,
           atTail: node.atTail,
-          turnIndex: timelineNodeTurnIndex(node),
+          turnIndex: timelineNodeRepresentativeItem(node).turnIndex,
         };
       }
       const _exhaustive: never = node;

@@ -28,12 +28,10 @@ import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ThreadRowUiState } from './threadRowUiState.svelte';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
+import { isWindowedTimelineRow, rowsInScope } from '../utils/timelineSelection';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { abandonedItemIds } from '../utils/discardedItems';
 
-/** Shared "nothing was dropped" list, so the common replacement allocates none. */
-const NO_ITEMS: readonly Item[] = Object.freeze([]);
 /** Shared empty error list for the successful commit path. */
 const NO_ERRORS: readonly unknown[] = Object.freeze([]);
 const EMPTY_DISCARDED_IDS: ReadonlySet<string> = Object.freeze(new Set<string>());
@@ -174,12 +172,17 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
     return itemBoxes.get(itemId);
   }
 
-  /** Wholesale replacement: box every surviving row, drop every lost one. */
-  function syncItemBoxes(previous: readonly Item[], nextItems: readonly Item[]): void {
-    for (const item of nextItems) itemBoxes.set(item.id, item);
+  // Reuse the committed index for both box removal and disposal. A
+  // refused row can have the same id as a row this window just lost.
+  function syncItemBoxes(previous: readonly Item[], disposeDropped: boolean): Item[] | undefined {
+    let dropped: Item[] | undefined;
+    for (const item of items) itemBoxes.set(item.id, item);
     for (const item of previous) {
-      if (!itemIndexById.has(item.id)) itemBoxes.drop(item.id);
+      if (itemIndexById.has(item.id)) continue;
+      itemBoxes.drop(item.id);
+      if (disposeDropped) (dropped ??= []).push(item);
     }
+    return dropped;
   }
 
   /**
@@ -330,7 +333,6 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
   function disposeDroppedItemState(
     droppedItems: readonly Item[],
   ): void {
-    if (droppedItems.length === 0) return;
     const errors: unknown[] = [];
     try {
       options.streamingReveal().disposeSmoothersForItems(droppedItems);
@@ -373,68 +375,35 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
     }
   }
 
-  /** Set difference, for the callers that hand over a finished array. */
-  function droppedItemsBetween(
-    previous: readonly Item[],
-    nextItems: readonly Item[],
-  ): readonly Item[] {
-    if (previous.length === 0) return NO_ITEMS;
-    const keptIds = new Set<string>();
-    for (const item of nextItems) keptIds.add(item.id);
-    const dropped: Item[] = [];
-    for (const item of previous) {
-      if (!keptIds.has(item.id)) dropped.push(item);
-    }
-    return dropped;
-  }
-
-  /**
-   * The window-replacement chokepoint. `droppedItems` must be exactly the
-   * rows `nextItems` lost, which is why this is private: the two public
-   * entry points below each derive it, so no caller can supply a pair
-   * that disagrees (a short list leaks row UI state; a long one releases
-   * state a surviving row still reads).
-   */
-  interface TimelineItemsCommitOptions {
-    recordLiveReplacement?: boolean;
-    afterCommit?: () => void;
-  }
-
-  /**
-   * Wholesale installs come from pages, snapshots and caches, all built
-   * from rows of this window's scope. A row parented elsewhere is refused
-   * here too, so no install path can put a subagent child in the window.
-   */
-  function rowsInScope(nextItems: Item[]): Item[] {
-    const scope = options.selection?.().scopeRootId ?? '';
-    let admitted: Item[] | null = null;
-    for (let index = 0; index < nextItems.length; index += 1) {
-      const item = nextItems[index];
-      if ((item.parentId ?? '') === scope) {
-        admitted?.push(item);
-        continue;
-      }
-      admitted ??= nextItems.slice(0, index);
-    }
-    if (admitted === null) return nextItems;
-    reportFrontendDiagnostic(
-      'timeline window: refused rows outside the window scope',
-      `${nextItems.length - admitted.length} of ${nextItems.length} rows`,
-    );
-    return admitted;
-  }
-
   function commitTimelineItems(
     nextItems: Item[],
-    droppedItems: readonly Item[],
-    commitOptions: TimelineItemsCommitOptions = {},
-  ): boolean {
-    return options.streamingReveal().withReconciledItems(rowsInScope(nextItems), (nextItems) => {
+    source: 'live' | 'history',
+    commitOptions: TimelineCommitOptions = {},
+  ): Item[] | undefined {
+    if (source === 'history') historyRevision++;
+    if (items === nextItems) {
+      if (commitOptions.afterCommit) {
+        options.streamingReveal().withReconciledItems([], () => finalizeItemsCommit(
+          source === 'live' ? 'timeline window replacement' : 'timeline window installation',
+          commitOptions.afterCommit,
+          undefined,
+        ));
+      }
+      return;
+    }
+    const admitted = rowsInScope(nextItems, options.selection?.());
+    if (admitted !== nextItems) {
+      reportFrontendDiagnostic(
+        'timeline window: refused rows outside the window scope',
+        `${nextItems.length - admitted.length} of ${nextItems.length} rows`,
+      );
+    }
+    return options.streamingReveal().withReconciledItems(admitted, (nextItems) => {
       const previous = items;
       reconcileItemReplacements(previous, nextItems);
       items = nextItems;
       const errors: unknown[] = [];
-      if (commitOptions.recordLiveReplacement) {
+      if (source === 'live') {
         try {
           options.switchLoad().noteItemWindowReplacement(previous, nextItems);
         } catch (error) {
@@ -445,9 +414,9 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
       // `itemIndexById` no longer knows it.
       rebuildItemIndexes(items);
       recomputeDiscardedIds(items);
-      syncItemBoxes(previous, items);
+      const dropped = syncItemBoxes(previous, commitOptions.disposeDropped === true);
       try {
-        disposeDroppedItemState(droppedItems);
+        if (dropped) disposeDroppedItemState(dropped);
       } catch (error) {
         errors.push(error);
       }
@@ -481,88 +450,23 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
         undefined,
         errors,
       );
-      return true;
+      return dropped;
     });
   }
 
-  function replaceTimelineItems(
-    nextItems: Item[],
-    commitOptions: TimelineCommitOptions = {},
-  ): boolean {
-    if (items === nextItems) {
-      if (commitOptions.afterCommit) {
-        options.streamingReveal().withReconciledItems([], () => finalizeItemsCommit(
-          'timeline window replacement',
-          commitOptions.afterCommit,
-          undefined,
-        ));
-      }
-      return false;
-    }
-    return commitTimelineItems(
-      nextItems,
-      commitOptions.disposeDropped
-        ? droppedItemsBetween(items, nextItems)
-        : NO_ITEMS,
-      {
-        recordLiveReplacement: true,
-        afterCommit: commitOptions.afterCommit,
-      },
-    );
+  function replaceTimelineItems(next: Item[], options?: TimelineCommitOptions): void {
+    commitTimelineItems(next, 'live', options);
   }
 
-  /**
-   * Install a cache/backend snapshot without reporting the snapshot's own
-   * changes as mutations that raced it. Only the switch/load pipeline gets
-   * this handle. Every external replacement uses replaceTimelineItems above.
-   */
-  function installTimelineItems(
-    nextItems: Item[],
-    commitOptions: TimelineCommitOptions = {},
-  ): boolean {
-    historyRevision++;
-    if (items === nextItems) {
-      if (commitOptions.afterCommit) {
-        options.streamingReveal().withReconciledItems([], () => finalizeItemsCommit(
-          'timeline window installation',
-          commitOptions.afterCommit,
-          undefined,
-        ));
-      }
-      return false;
-    }
-    return commitTimelineItems(
-      nextItems,
-      commitOptions.disposeDropped
-        ? droppedItemsBetween(items, nextItems)
-        : NO_ITEMS,
-      {
-        afterCommit: commitOptions.afterCommit,
-      },
-    );
+  /** A snapshot cannot race its own installation. */
+  function installTimelineItems(next: Item[], options?: TimelineCommitOptions): void {
+    commitTimelineItems(next, 'history', options);
   }
 
-  /**
-   * Replace the window by dropping the rows `shouldDrop` selects. ONE
-   * pass yields both the surviving array and the dropped rows, where
-   * `replaceTimelineItems` has to diff the two arrays afterwards. Returns
-   * the dropped rows in their previous order; a no-op drop leaves the
-   * window untouched, so it costs no revision bump.
-   */
-  function dropTimelineItems(
-    shouldDrop: (item: Item) => boolean,
-  ): Item[] {
-    const kept: Item[] = [];
-    const dropped: Item[] = [];
-    for (const item of items) {
-      if (shouldDrop(item)) dropped.push(item);
-      else kept.push(item);
-    }
-    if (dropped.length === 0) return dropped;
-    commitTimelineItems(kept, dropped, {
-      recordLiveReplacement: true,
-    });
-    return dropped;
+  function dropTimelineItems(shouldDrop: (item: Item) => boolean): Item[] {
+    const kept = items.filter(item => !shouldDrop(item));
+    if (kept.length === items.length) return [];
+    return commitTimelineItems(kept, 'live', { disposeDropped: true }) ?? [];
   }
 
   /** Commit the merge. */

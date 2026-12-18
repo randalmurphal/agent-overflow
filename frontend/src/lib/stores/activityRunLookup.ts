@@ -1,7 +1,8 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
 import type { ActivityRunRecords } from './activityRunStubs';
-import { compareCursors, type TimelineCursorLike } from './threadItems';
+import { type TimelineCursorLike } from './threadItems';
 
 interface RunRange {
   stub: ActivityRunStub;
@@ -23,9 +24,9 @@ export function createActivityRunLookup(records: ActivityRunRecords, stubs: read
     ranges.push({ stub, priority: ranges.length, last, latestEnd: last,
       first: { turnIndex: stub.firstTurnIndex, itemIndex: stub.firstItemIndex } });
   }
-  ranges.sort((a, b) => compareCursors(a.first, b.first));
+  ranges.sort((a, b) => compareTimelinePositions(a.first, b.first));
   for (let i = 1; i < ranges.length; i += 1) {
-    if (compareCursors(ranges[i - 1].latestEnd, ranges[i].last) > 0) {
+    if (compareTimelinePositions(ranges[i - 1].latestEnd, ranges[i].last) > 0) {
       ranges[i].latestEnd = ranges[i - 1].latestEnd;
     }
   }
@@ -36,13 +37,13 @@ export function createActivityRunLookup(records: ActivityRunRecords, stubs: read
       let hi = ranges.length;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        if (compareCursors(ranges[mid].first, item) <= 0) lo = mid + 1;
+        if (compareTimelinePositions(ranges[mid].first, item) <= 0) lo = mid + 1;
         else hi = mid;
       }
       let match: RunRange | undefined;
-      for (let i = lo - 1; i >= 0 && compareCursors(ranges[i].latestEnd, item) >= 0; i -= 1) {
+      for (let i = lo - 1; i >= 0 && compareTimelinePositions(ranges[i].latestEnd, item) >= 0; i -= 1) {
         const range = ranges[i];
-        if (compareCursors(range.last, item) >= 0 && (!match || range.priority < match.priority)) match = range;
+        if (compareTimelinePositions(range.last, item) >= 0 && (!match || range.priority < match.priority)) match = range;
       }
       return match?.stub;
     },

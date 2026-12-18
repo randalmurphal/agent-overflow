@@ -22,12 +22,12 @@
 // (page hide and show, hidden-page event flushes, reconnect), thread-switch
 // disposal, and the test flush.
 
+import type { TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import type { ItemPatchEvent } from '../types/events';
 import type { LiveRevealStream } from './payloadExpansion.svelte';
 import type { TextWindow } from '../utils/liveText';
 import { classifyRevealText, classifyStreamedText } from './threadRevealText';
-import type { RevealBoundary } from '../utils/subagentGrouping';
 import { isSmoothLiveContentKind, isReasoningTailKind } from './threadPaneShared';
 import type { ThreadAssistantReveal } from './threadAssistantReveal.svelte';
 import type { ProvenAppend } from '../markdown';
@@ -93,7 +93,6 @@ export function assertRevealCursorNotRewound(
 }
 
 export interface ThreadStreamingRevealOptions {
-  scopeRootId?: string;
   /** Current item for an id, or undefined when not loaded. */
   getItemById(itemId: string): Item | undefined;
   /** Index of an id in the current window, or undefined. */
@@ -151,7 +150,7 @@ export interface ThreadStreamingRevealOptions {
 
 export interface ThreadStreamingReveal {
   /** Reveal gate position; null = render everything. */
-  readonly revealBoundary: RevealBoundary | null;
+  readonly revealBoundary: TimelinePosition | null;
   /** applyItemDelta's smooth-kind path: place the delta at `offset` in the
    *  row's stream, get-or-create the smoother seeded with the row, append,
    *  recompute the gate (`threadRevealRouting.ts`). */
@@ -276,7 +275,6 @@ export function createThreadStreamingReveal(
   const assistantReveal = registry.assistantReveal;
   const promotions = createThreadRowPromotions({ commit: installHeldRow });
   const gate = createRevealGate({
-    get scopeRootId() { return options.scopeRootId; },
     registry,
     getItemById: options.getItemById,
     getItems: options.getItems,

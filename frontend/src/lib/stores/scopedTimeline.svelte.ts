@@ -1,3 +1,4 @@
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import { untrack } from 'svelte';
 import type { Item, Thread } from '../types/models';
 import type { TimelineSelection, TimelineScopeContext } from '../../../bindings/agent-overflow/internal/store/models';
@@ -21,8 +22,8 @@ import { requireEntityBackend } from '../transport/backends';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { getThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { includesDigestItem, withinDigestExecution } from './timelineDigest';
-import { isWindowedTimelineRow } from '../utils/activityRunSpans';
-import { appendPositionedDelta, applyItemPatchFields, compareItemsByTimelinePosition, isItemStatusRegression, snapshotRowSupersedesLive } from './threadItems';
+import { isWindowedTimelineRow } from '../utils/timelineSelection';
+import { appendPositionedDelta, applyItemPatchFields, isItemStatusRegression, snapshotRowSupersedesLive } from './threadItems';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { parseJsonObject } from '../utils/parseJsonObject';
@@ -76,7 +77,6 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     getItemCount: () => getItems().length, stampLiveContent: () => { lastLiveContentAt = nowForLiveContent(); },
   });
   const reveal = createThreadStreamingReveal({
-    get scopeRootId() { return selection.scopeRootId; },
     getItems, getItemById, getItemIndex: id => itemIndexById.get(id), setItemAt: writeItemAt,
     appendDirectAssistantLiteral, stampLiveContent: () => { lastLiveContentAt = nowForLiveContent(); },
     armStructuralSpring: scroll.armLiveContentAppendSpring,
@@ -108,7 +108,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     getItems, getItemById, itemIndexById, getThread: () => thread, writeItemAt, commitUpsertResult,
     armLiveContentAppendSpring: scroll.armLiveContentAppendSpring,
     // A scoped surface holds child rows only; sends belong to the thread's pane.
-    timelineWindow: window, noteSearchableEvent: itemWindow.noteSearchableEvent, streamingReveal: reveal, activityRuns: runs, get scopeRootId() { return selection.scopeRootId; },
+    timelineWindow: window, noteSearchableEvent: itemWindow.noteSearchableEvent, streamingReveal: reveal, activityRuns: runs, get selection() { return selection; },
   });
   const contextRefresh = createRefreshScheduler({
     name: 'agent scope context', delayMs: 100, maxWaitMs: 500,
@@ -269,7 +269,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
       else next.delete(id);
     }
     const { items, refusals } = runs.admitCarriedRows(
-      [...next.values()].sort(compareItemsByTimelinePosition), page.items as Item[],
+      [...next.values()].sort(compareTimelinePositions), page.items as Item[],
       page.runs);
     for (const { item } of refusals) next.delete(item.id);
     installTimelineItems(items, {

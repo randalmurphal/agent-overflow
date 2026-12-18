@@ -78,6 +78,40 @@ describe('threadTimelineWindow', () => {
       expect(pane.newestLoadedCursor).toEqual({ turnIndex: 2, itemIndex: 6, itemId: 'ceiling' });
     });
 
+    it('admits a row in a translated page even when a live plan notification stayed behind', async () => {
+      const pane = await pagedPane();
+      pane.applyProviderItemUpserts([
+        makeItem({ id: 'plan', turnIndex: 2, itemIndex: 3, kind: 'notification', toolName: 'plan_update' }),
+      ]);
+      pane.applyProviderItemUpserts([
+        makeItem({ id: 'floor', turnIndex: 2, itemIndex: 6 }),
+        makeItem({ id: 'inserted', turnIndex: 2, itemIndex: 7 }),
+        makeItem({ id: 'ceiling', turnIndex: 2, itemIndex: 8 }),
+      ]);
+      expect(pane.oldestLoadedCursor?.itemIndex).toBe(6);
+      expect(pane.newestLoadedCursor?.itemIndex).toBe(8);
+      expect(pane.getItemById('inserted')).toBeDefined();
+    });
+
+    it.each([false, true])('a plan update accounts for its own slot when the ceiling moves, gap=%s', async (gap) => {
+      const pane = await pagedPane();
+      pane.applyProviderItemUpserts([
+        makeItem({ id: 'middle', turnIndex: 2, itemIndex: 3 }),
+        makeItem({ id: 'plan', turnIndex: 2, itemIndex: 5, kind: 'notification', toolName: 'plan_update' }),
+        makeItem({ id: 'inserted', turnIndex: 2, itemIndex: 6 }),
+        makeItem({ id: 'ceiling', turnIndex: 2, itemIndex: gap ? 8 : 7 }),
+      ]);
+      const cursor = gap
+        ? { turnIndex: 2, itemIndex: 4, itemId: '' }
+        : { turnIndex: 2, itemIndex: 7, itemId: 'ceiling' };
+      expect(pane.getItemById('middle')).toBeDefined();
+      expect(pane.getItemById('inserted') !== undefined).toBe(!gap);
+      expect(pane.newestLoadedCursor).toEqual(cursor);
+      const newer = setBindingMock('ListItemsAfterCursor', async () => makeTimelinePage([]));
+      await pane.loadNewer();
+      expect(newer.mock.calls[0]?.[1]).toEqual(cursor);
+    });
+
     // A queued message confirmed after later output: its held row is
     // rewritten in place past the ceiling, with nothing appended in the
     // batch. An edge with no unloaded history beyond it follows the row,

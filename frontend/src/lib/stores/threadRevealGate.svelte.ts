@@ -12,9 +12,8 @@
 // `threadStreamingReveal.svelte.ts` owns the row-text chokepoint. The gate
 // keys off item lifecycle, smoother backlog and (turnIndex, itemIndex) order.
 
+import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
-import type { RevealBoundary } from '../utils/subagentGrouping';
-import { compareItemsByTimelinePosition } from './threadItems';
 import { createReentrantTrampoline } from '../utils/reentrantTrampoline';
 import {
   throwCollectedErrors,
@@ -22,7 +21,6 @@ import {
 } from './threadRevealSmoothers';
 
 export interface RevealGateOptions {
-  scopeRootId?: string;
   registry: RevealSmootherRegistry;
   /** Current item for an id, or undefined when not loaded. */
   getItemById(itemId: string): Item | undefined;
@@ -49,7 +47,7 @@ export interface RevealGateOptions {
 
 export interface RevealGate {
   /** Reveal gate position; null = render everything. */
-  readonly revealBoundary: RevealBoundary | null;
+  readonly revealBoundary: TimelinePosition | null;
   recomputeReveal(): void;
   /**
    * A smoother mutation and its gate derivation are one operation. Cleanup
@@ -64,7 +62,7 @@ export interface RevealGate {
 
 /** Earliest position wins; a tie goes to the later candidate. */
 function earlierItem(frontier: Item | null, item: Item): Item {
-  return frontier === null || compareItemsByTimelinePosition(item, frontier) <= 0
+  return frontier === null || compareTimelinePositions(item, frontier) <= 0
     ? item
     : frontier;
 }
@@ -75,54 +73,28 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
   // Show this scope's rows through its earliest open or draining item.
   // The thread and each agent advance independently. Between rounds the
   // active turn can disappear while the row is still revealing.
-  let revealBoundary: RevealBoundary | null = $state.raw(null);
+  let revealBoundary: TimelinePosition | null = $state.raw(null);
 
   // Replacement reconciliation encloses its required commit callback and
   // finalizes this gate even on failure. Field patches commit lifecycle and
   // text before finalization too. Thread switch and clear dispose the outgoing
   // smoothers. There is no parallel reactive watcher over the timeline.
 
-  // Two reveal boundaries are equal when both are null or share a position.
-  // Mirrors the `sameActiveTurn` / `sameRhsPanel` equality helpers; the
-  // change-guard in `recomputeReveal` uses it so `revealBoundary` is only
-  // reassigned when the gate actually moves, not on every streaming chunk
-  // (MessageTimeline's `rowDecorations` relies on that via `untrack`).
   function sameBoundary(
-    a: RevealBoundary | null,
-    b: RevealBoundary | null,
+    a: TimelinePosition | null,
+    b: TimelinePosition | null,
   ): boolean {
     if (a === null || b === null) return a === b;
-    return a.turnIndex === b.turnIndex && a.itemIndex === b.itemIndex;
+    return compareTimelinePositions(a, b) === 0;
   }
 
-  // A boundary change RELEASES rows only when it moves forward past rows
-  // that still exist. An advance to a later frontier always newly reveals
-  // that frontier row. A gate drop releases whatever top-level rows sit
-  // after the old frontier — nothing, when the drop came from the lone
-  // streaming row draining, or from a removal that truncated the tail
-  // (a conversation revert drops both frontier and withheld successor in
-  // one call), where arming would open a phantom spring window over a
-  // SHRINKING timeline. A retreat (a replay delta re-creating a smoother
-  // for an earlier row) only withholds and never releases. Evaluated
-  // against CURRENT items, not previous-pass state, so removal-driven
-  // recomputes can't arm off a stale successor observation.
+  // On release, arm only when the window still holds a later row.
   function boundaryChangeReleasesRows(
-    prev: RevealBoundary,
-    next: RevealBoundary | null,
+    prev: TimelinePosition,
+    next: TimelinePosition | null,
   ): boolean {
-    if (next !== null) {
-      return next.turnIndex > prev.turnIndex
-        || (next.turnIndex === prev.turnIndex && next.itemIndex > prev.itemIndex);
-    }
-    // A dropped gate releases content only if this scope has a later row.
-    const items = options.getItems();
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i];
-      if ((item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
-      return item.turnIndex > prev.turnIndex
-        || (item.turnIndex === prev.turnIndex && item.itemIndex > prev.itemIndex);
-    }
-    return false;
+    const successor = next ?? options.getItems().at(-1);
+    return !!successor && compareTimelinePositions(successor, prev) > 0;
   }
 
   /**
@@ -228,7 +200,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     let frontier: Item | null = null;
     for (const [id, entry] of itemSmoothers) {
       const item = options.getItemById(id);
-      if (!item || (item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
+      if (!item) continue;
       // An empty buffer is only a pause until this specific message ends.
       if (entry.smoother.isCaughtUp() && item.status !== 'streaming') continue;
       frontier = earlierItem(frontier, item);
@@ -236,7 +208,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     if (options.heldItemIds) {
       for (const id of options.heldItemIds()) {
         const item = options.getItemById(id);
-        if (!item || (item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
+        if (!item) continue;
         frontier = earlierItem(frontier, item);
       }
     }
@@ -245,12 +217,12 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
       const f = frontier;
       for (const [id, entry] of itemSmoothers) {
         const item = options.getItemById(id);
-        if (!item || (item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
+        if (!item) continue;
         // Withheld successors pause; the frontier (and any earlier top-level
         // smoother, though none should outrank it) resumes. Nothing else
         // happens here — the frontier drains at its own cadence whether or
         // not rows are queued behind it (see the header comment).
-        if (compareItemsByTimelinePosition(item, f) > 0) entry.smoother.pause();
+        if (compareTimelinePositions(item, f) > 0) entry.smoother.pause();
         else entry.smoother.resume();
       }
     } else {
@@ -259,7 +231,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
       for (const entry of itemSmoothers.values()) entry.smoother.resume();
     }
 
-    const next: RevealBoundary | null = frontier
+    const next: TimelinePosition | null = frontier
       ? { turnIndex: frontier.turnIndex, itemIndex: frontier.itemIndex }
       : null;
     const prev = revealBoundary;

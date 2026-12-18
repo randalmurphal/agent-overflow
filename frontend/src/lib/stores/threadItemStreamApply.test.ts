@@ -689,7 +689,7 @@ describe('threadItemStreamApply: rows of another scope', () => {
       getThread: () => null,
       streamingReveal: { applyPatch, withReconciledItems } as unknown as ThreadStreamingReveal,
       noteSearchableEvent,
-      ...(scopeRootId === undefined ? {} : { scopeRootId }),
+      selection: scopeRootId ? { scopeRootId } : undefined,
     } as unknown as ThreadItemStreamApplyOptions);
     return { apply, applyPatch, noteSearchableEvent, reconciled };
   }
@@ -704,11 +704,14 @@ describe('threadItemStreamApply: rows of another scope', () => {
     expect(main.reconciled).toEqual([]);
     main.apply.upsertItemsBatch([child, top, grandchild]);
     expect(main.reconciled).toEqual([['top']]);
+    expect(main.noteSearchableEvent).not.toHaveBeenCalled();
 
     const scoped = streamApply('agent');
-    expect(scoped.apply.upsertItemsBatch([top, grandchild])).toBeNull();
+    expect(scoped.apply.applyProviderItemUpserts([top, grandchild])).toBeNull();
+    expect(scoped.noteSearchableEvent).not.toHaveBeenCalled();
     expect(scoped.reconciled).toEqual([]);
-    scoped.apply.upsertItemsBatch([top, child, grandchild]);
+    scoped.apply.applyProviderItemUpserts([top, child, grandchild]);
+    expect(scoped.noteSearchableEvent).toHaveBeenCalledOnce();
     expect(scoped.reconciled).toEqual([['child']]);
   });
 

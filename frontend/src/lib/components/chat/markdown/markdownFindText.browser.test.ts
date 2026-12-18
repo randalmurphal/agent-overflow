@@ -2,6 +2,7 @@ import { render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import '../../../../app.css';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../../test/helpers/markdownFind';
 import ChatMarkdown from '../ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../../utils/pathLinkify';
 import { countFindMatches, findNeedle, foldFindText } from '../../../utils/findMatch';
@@ -77,10 +78,7 @@ for (const [outer, wrapOuter] of Object.entries(CONTAINERS)) {
 }
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({ lang, lines: [], truncated: false }));
+  mockPlainCodeHighlighting();
   // The attachments these sources name are uploads the forge does not hold,
   // so each fetch fails and its chip shows the failed state. A test about a
   // loading chip answers with a fetch that never settles.

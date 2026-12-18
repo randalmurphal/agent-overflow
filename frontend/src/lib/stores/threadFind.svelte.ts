@@ -1,3 +1,4 @@
+import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import { debounce } from '../utils/debounce';
 // The find provider of every pane that renders a thread timeline: a thread
 // pane, a side chat, and an agent pane over a scoped transcript.
@@ -41,15 +42,8 @@ export const THREAD_FIND_LIMIT = 1000;
 const REFRESH_DELAY_MS = 500;
 const REFRESH_MAX_WAIT_MS = 2000;
 
-export interface TimelineCoordinate {
-  turnIndex: number;
-  itemIndex: number;
-}
-
-interface Hit {
+interface Hit extends TimelinePosition {
   itemId: string;
-  turnIndex: number;
-  itemIndex: number;
 }
 
 export interface ThreadFindScope {
@@ -73,7 +67,7 @@ export interface ThreadFindHost {
     withdrawScrollToItem(owner: object): void;
   } | null;
   /** The coordinate of the first row at or below the viewport top. */
-  readingPosition(): TimelineCoordinate | null;
+  readingPosition(): TimelinePosition | null;
   /** True when the item's row is mounted and in the viewport. */
   isOnScreen(itemId: string): boolean;
   /** The runs of text a row's find text shows (threadFindText.ts). */
@@ -98,15 +92,11 @@ export interface ThreadFind extends PaneFindProvider {
   rescope(): void;
 }
 
-function compare(a: TimelineCoordinate, b: TimelineCoordinate): number {
-  return a.turnIndex - b.turnIndex || a.itemIndex - b.itemIndex;
-}
-
 /** First hit at or below `position`, else the last; -1 with no hits. */
-export function currentHitIndex(hits: readonly TimelineCoordinate[], position: TimelineCoordinate | null): number {
+export function currentHitIndex(hits: readonly TimelinePosition[], position: TimelinePosition | null): number {
   if (hits.length === 0) return -1;
   if (!position) return 0;
-  const below = hits.findIndex((h) => compare(h, position) >= 0);
+  const below = hits.findIndex((h) => compareTimelinePositions(h, position) >= 0);
   return below >= 0 ? below : hits.length - 1;
 }
 
@@ -195,11 +185,11 @@ export function createThreadFind(host: ThreadFindHost, noun: () => string = () =
     for (const item of candidates.values()) {
       if (matches(item, needle)) out.push({ itemId: item.id, turnIndex: item.turnIndex, itemIndex: item.itemIndex });
     }
-    return out.sort(compare);
+    return out.sort(compareTimelinePositions);
   }
 
   /** Re-decides the hits and keeps the current one where it can. */
-  function settle(fallback: TimelineCoordinate | null): boolean {
+  function settle(fallback: TimelinePosition | null): boolean {
     const previous = hits[current];
     const next = decide();
     if (next.length === hits.length && next.every((hit, at) => hit.itemId === hits[at].itemId)) return false;

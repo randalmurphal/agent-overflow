@@ -497,6 +497,26 @@ describe('independent agent timeline', () => {
     await view.pane.retryHistoryLoad();
     expect(view.error).toBeNull(); expect(view.items[0]?.id).toBe('recovered');
   });
+
+  it('releases a group when its replacement belongs to another scope', async () => {
+    const child = row('child', 1, { kind: 'tool_call', toolName: 'Agent' });
+    const kept = row('kept', 2, { kind: 'tool_call', toolName: 'Agent' });
+    const view = await open(await setup([root, child, kept]));
+    for (const item of [child, kept]) {
+      expect(view.pane.getItemById(item.id)).toBeDefined();
+      view.pane.toggleSubagentGroupExpanded(item.id);
+      expect(view.pane.isSubagentGroupExpanded(item.id)).toBe(true);
+    }
+    setBindingMock('SyncThreadWindow', async () => ({
+      status: 'stale', page: page([{ ...child, parentId: 'other' }, kept]),
+    }));
+    await view.pane.refreshFromBackend();
+    expect(view.pane.getItemById(child.id)).toBeUndefined();
+    expect(view.pane.isSubagentGroupExpanded(child.id)).toBe(false);
+    expect(view.pane.getItemById(kept.id)).toBeDefined();
+    expect(view.pane.isSubagentGroupExpanded(kept.id)).toBe(true);
+  });
+
   it('does not restore a deleted root from an in-flight response', async () => {
     const pane = await setup(); const view = await open(pane);
     let resolve!: (value: unknown) => void;
