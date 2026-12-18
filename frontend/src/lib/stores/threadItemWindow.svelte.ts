@@ -23,6 +23,7 @@ import type { Item } from '../types/models';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { rowUiRetentionChanged } from '../utils/rowUiRetention';
 import { activityRunSummaryFieldsChanged } from '../utils/activityRunGrouping';
+import { rowsInScope } from './threadItems';
 import type { ApplyItemUpsertsToWindowResult } from './threadItemUpserts';
 import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ThreadRowUiState } from './threadRowUiState.svelte';
@@ -375,30 +376,6 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
     }
   }
 
-  /**
-   * Wholesale installs come from pages, snapshots and caches, all built
-   * from rows of this window's scope. A row parented elsewhere is refused
-   * here too, so no install path can put a subagent child in the window.
-   */
-  function rowsInScope(nextItems: Item[]): Item[] {
-    const scope = options.selection?.().scopeRootId ?? '';
-    let admitted: Item[] | null = null;
-    for (let index = 0; index < nextItems.length; index += 1) {
-      const item = nextItems[index];
-      if ((item.parentId ?? '') === scope) {
-        admitted?.push(item);
-        continue;
-      }
-      admitted ??= nextItems.slice(0, index);
-    }
-    if (admitted === null) return nextItems;
-    reportFrontendDiagnostic(
-      'timeline window: refused rows outside the window scope',
-      `${nextItems.length - admitted.length} of ${nextItems.length} rows`,
-    );
-    return admitted;
-  }
-
   function commitTimelineItems(
     nextItems: Item[],
     source: 'live' | 'history',
@@ -415,7 +392,14 @@ export function createThreadItemWindow(options: ThreadItemWindowOptions) {
       }
       return;
     }
-    return options.streamingReveal().withReconciledItems(rowsInScope(nextItems), (nextItems) => {
+    const admitted = rowsInScope(nextItems, options.selection?.().scopeRootId);
+    if (admitted !== nextItems) {
+      reportFrontendDiagnostic(
+        'timeline window: refused rows outside the window scope',
+        `${nextItems.length - admitted.length} of ${nextItems.length} rows`,
+      );
+    }
+    return options.streamingReveal().withReconciledItems(admitted, (nextItems) => {
       const previous = items;
       reconcileItemReplacements(previous, nextItems);
       items = nextItems;

@@ -76,7 +76,6 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     getItemCount: () => getItems().length, stampLiveContent: () => { lastLiveContentAt = nowForLiveContent(); },
   });
   const reveal = createThreadStreamingReveal({
-    get scopeRootId() { return selection.scopeRootId; },
     getItems, getItemById, getItemIndex: id => itemIndexById.get(id), setItemAt: writeItemAt,
     appendDirectAssistantLiteral, stampLiveContent: () => { lastLiveContentAt = nowForLiveContent(); },
     armStructuralSpring: scroll.armLiveContentAppendSpring,

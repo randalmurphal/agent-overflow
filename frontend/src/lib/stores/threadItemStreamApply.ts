@@ -1,4 +1,4 @@
-import { appendPositionedDelta, isItemStatusRegression } from './threadItems';
+import { appendPositionedDelta, isItemStatusRegression, rowsInScope } from './threadItems';
 import type { Item, Thread } from '../types/models';
 import type {
   ItemDeltaEvent,
@@ -145,42 +145,17 @@ export function createThreadItemStreamApply(
     }
   }
 
-  /**
-   * The admission chokepoint. Only rows of this surface's scope merge
-   * into the window. Every other row belongs to another scope (a subagent
-   * child, on the main window) and is dropped here: the surface of that
-   * scope receives it through the timeline mutation fan-out, and a
-   * collapsed card reads its launch row's backend aggregate.
-   */
+  // The stream fans out across scopes. Only this window's rows can
+  // change its search results or reach its reveal state.
   function upsertItemsBatch(
     incoming: Item[],
     opensStreams = false,
   ): ApplyItemUpsertsToWindowResult | null {
-    const scope = options.scopeRootId ?? '';
-    let rows = incoming;
-    for (let index = 0; index < incoming.length; index += 1) {
-      if ((incoming[index].parentId ?? '') === scope) continue;
-      rows = incoming.slice(0, index);
-      for (let rest = index + 1; rest < incoming.length; rest += 1) {
-        const item = incoming[rest];
-        if ((item.parentId ?? '') === scope) rows.push(item);
-      }
-      break;
-    }
-    return rows.length > 0 ? upsertWindowRows(rows, opensStreams) : null;
-  }
-
-  /** The event names a row of another scope, which this window never holds. */
-  function belongsToAnotherScope(parentId: string | undefined): boolean {
-    return (parentId ?? '') !== (options.scopeRootId ?? '');
-  }
-
-  function upsertWindowRows(
-    incoming: Item[],
-    opensStreams: boolean,
-  ): ApplyItemUpsertsToWindowResult | null {
+    const rows = rowsInScope(incoming, options.scopeRootId);
+    if (rows.length === 0) return null;
+    if (opensStreams) options.noteSearchableEvent();
     const thread = options.getThread();
-    return streamingReveal.withReconciledItems(incoming, (incoming) => {
+    return streamingReveal.withReconciledItems(rows, (incoming) => {
       const previousItems = options.getItems();
       const next = applyItemUpsertsToWindow({
         current: previousItems,
@@ -195,23 +170,23 @@ export function createThreadItemStreamApply(
         hasMoreHistory: timelineWindow.hasMoreHistory,
         hasMoreNewer: timelineWindow.hasMoreNewer,
         runCoveringUnshipped: (item, batch) => activityRuns.runCoveringUnshipped(item, batch),
-    });
-    if (!next) return null;
-    // Refused because the row belongs to a part of a held run the pane
-    // does not hold: the debounced stub refresh restates the run (see
-    // `ApplyItemUpsertsToWindowOptions`).
-    activityRuns.noteRefusals(next.refusals);
-    if (next.droppedOlderItems) timelineWindow.noteDroppedOlderItems();
-    if (next.droppedNewerItems) {
-      timelineWindow.noteDroppedNewerItems();
-    }
-    if (!next.structureChanged && next.changedItems.length === 0) {
-      // A merge that only refused rows reads as "nothing reached the
-      // window" to callers, except a refusal past the newer edge.
-      return next.droppedNewerItems ? next : null;
-    }
-    options.commitUpsertResult(next, (committed) => finishCommittedUpsert(committed, previousItems));
-    return next;
+      });
+      if (!next) return null;
+      // Refused because the row belongs to a part of a held run the pane
+      // does not hold: the debounced stub refresh restates the run (see
+      // `ApplyItemUpsertsToWindowOptions`).
+      activityRuns.noteRefusals(next.refusals);
+      if (next.droppedOlderItems) timelineWindow.noteDroppedOlderItems();
+      if (next.droppedNewerItems) {
+        timelineWindow.noteDroppedNewerItems();
+      }
+      if (!next.structureChanged && next.changedItems.length === 0) {
+        // A merge that only refused rows reads as "nothing reached the
+        // window" to callers, except a refusal past the newer edge.
+        return next.droppedNewerItems ? next : null;
+      }
+      options.commitUpsertResult(next, (committed) => finishCommittedUpsert(committed, previousItems));
+      return next;
     }, opensStreams);
   }
 
@@ -219,7 +194,6 @@ export function createThreadItemStreamApply(
     incoming: Item[],
   ): ApplyItemUpsertsToWindowResult | null {
     const previousTail = options.getItems().at(-1);
-    if (incoming.some((item) => !belongsToAnotherScope(item.parentId))) options.noteSearchableEvent();
     const applied = upsertItemsBatch(incoming, true);
     if (applied && applied.appendedItems.length > 0 && !timelineWindow.hasMoreNewer) {
       activityRuns.noteLiveAppend(applied.appendedItems, previousTail);
@@ -236,12 +210,12 @@ export function createThreadItemStreamApply(
     if (!evt.itemId || !evt.delta) return;
     const thread = options.getThread();
     if (thread && evt.threadId !== thread.id) return;
-    if (!belongsToAnotherScope(evt.parentId)) options.noteSearchableEvent();
+    const inScope = (evt.parentId ?? '') === (options.scopeRootId ?? '');
+    if (inScope) options.noteSearchableEvent();
     const index = itemIndexById.get(evt.itemId);
     if (index === undefined) {
       // Expected miss: the surface of that scope applies the same event.
-      if (belongsToAnotherScope(evt.parentId)) return;
-      if (options.scopeRootId !== undefined) return;
+      if (!inScope || options.scopeRootId !== undefined) return;
       // The wire contract from triage is: the upsert that creates a
       // streaming row ALWAYS precedes any delta for that row
       // (handleTextDelta in internal/triage/stream_items.go inserts
@@ -321,10 +295,11 @@ export function createThreadItemStreamApply(
     if (!evt.itemId) return;
     const thread = options.getThread();
     if (thread && evt.threadId !== thread.id) return;
-    if (!belongsToAnotherScope(evt.parentId)) options.noteSearchableEvent();
+    const inScope = (evt.parentId ?? '') === (options.scopeRootId ?? '');
+    if (inScope) options.noteSearchableEvent();
     const index = itemIndexById.get(evt.itemId);
     // Another scope's row has no window row and no smoother here.
-    if (index === undefined && belongsToAnotherScope(evt.parentId)) return;
+    if (index === undefined && !inScope) return;
     const current = index === undefined ? undefined : options.getItems()[index];
     if (current && evt.patch.status && isItemStatusRegression(current, { status: evt.patch.status, updatedAt: evt.patch.updatedAt })) return;
     streamingReveal.applyPatch(evt.itemId, evt.patch);

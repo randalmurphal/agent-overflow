@@ -22,7 +22,6 @@ import {
 } from './threadRevealSmoothers';
 
 export interface RevealGateOptions {
-  scopeRootId?: string;
   registry: RevealSmootherRegistry;
   /** Current item for an id, or undefined when not loaded. */
   getItemById(itemId: string): Item | undefined;
@@ -110,19 +109,9 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     prev: RevealBoundary,
     next: RevealBoundary | null,
   ): boolean {
-    if (next !== null) {
-      return next.turnIndex > prev.turnIndex
-        || (next.turnIndex === prev.turnIndex && next.itemIndex > prev.itemIndex);
-    }
-    // A dropped gate releases content only if this scope has a later row.
-    const items = options.getItems();
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i];
-      if ((item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
-      return item.turnIndex > prev.turnIndex
-        || (item.turnIndex === prev.turnIndex && item.itemIndex > prev.itemIndex);
-    }
-    return false;
+    const successor = next ?? options.getItems().at(-1);
+    return !!successor && (successor.turnIndex > prev.turnIndex
+      || (successor.turnIndex === prev.turnIndex && successor.itemIndex > prev.itemIndex));
   }
 
   /**
@@ -228,7 +217,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     let frontier: Item | null = null;
     for (const [id, entry] of itemSmoothers) {
       const item = options.getItemById(id);
-      if (!item || (item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
+      if (!item) continue;
       // An empty buffer is only a pause until this specific message ends.
       if (entry.smoother.isCaughtUp() && item.status !== 'streaming') continue;
       frontier = earlierItem(frontier, item);
@@ -236,7 +225,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     if (options.heldItemIds) {
       for (const id of options.heldItemIds()) {
         const item = options.getItemById(id);
-        if (!item || (item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
+        if (!item) continue;
         frontier = earlierItem(frontier, item);
       }
     }
@@ -245,7 +234,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
       const f = frontier;
       for (const [id, entry] of itemSmoothers) {
         const item = options.getItemById(id);
-        if (!item || (item.parentId ?? '') !== (options.scopeRootId ?? '')) continue;
+        if (!item) continue;
         // Withheld successors pause; the frontier (and any earlier top-level
         // smoother, though none should outrank it) resumes. Nothing else
         // happens here — the frontier drains at its own cadence whether or

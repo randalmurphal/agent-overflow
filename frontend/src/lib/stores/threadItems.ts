@@ -5,6 +5,18 @@ import { streamedTextPast, utf8Length } from '../utils/utf8Offsets';
 
 const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
+// Scope admission precedes reveal preparation on both snapshot and
+// stream paths. Keep the original array when the whole batch belongs.
+export function rowsInScope(items: Item[], scopeRootId = ''): Item[] {
+  let admitted: Item[] | undefined;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if ((item.parentId ?? '') === scopeRootId) admitted?.push(item);
+    else admitted ??= items.slice(0, i);
+  }
+  return admitted ?? items;
+}
+
 /** An older live observation cannot reopen an item already settled by a snapshot. */
 export function isItemStatusRegression(previous: Item, incoming: Pick<Item, 'status'> & Partial<Pick<Item, 'updatedAt'>>): boolean {
   return (previous.status === 'completed' || previous.status === 'errored'
