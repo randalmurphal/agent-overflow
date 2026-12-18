@@ -1055,12 +1055,9 @@
   }
 </script>
 
-<!-- Container style contract (ported from virtua, each line a shipped
-     upstream fix): `contain: size style` decouples container layout from
-     row churn; `overflow-anchor: none` opts out of native scroll anchoring
-     (it fights the controller's anchoring); `flex: none` because flex
-     sizing breaks the explicit height. No pointer-events toggling — that
-     upstream behavior is deliberately dropped (plan §2 DOM contracts). -->
+<!-- Container style adapted from virtua (utils/virtual/VIRTUA_LICENSE).
+     Keep the explicit height independent of row churn and flex sizing.
+     Disable native anchoring because the host accounts for corrections. -->
 <div
   class="ao-virtual-container"
   {@attach holdContainer}

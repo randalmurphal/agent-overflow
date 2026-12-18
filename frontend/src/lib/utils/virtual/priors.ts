@@ -1,95 +1,9 @@
-// Per-thread row-height priors: persistence of measured sizes across
-// thread switches AND app restarts, and the live per-row estimate
-// resolver the engine uses for unmeasured rows.
+// Reuse a measurement by thread, layout and row signature. The caller
+// supplies only current signatures when replacing a bucket. Replacing
+// the whole bucket drops obsolete entries as a streaming row changes.
+// See docs/architecture/timeline-rendering.md#size-priors.
 //
-// MODEL: per-row signature → measured px, not a positional whole-window
-// snapshot. The prior generation of this module kept ONE `sizes:
-// number[]` array per thread, keyed against a whole-window
-// `structureSig` — the newline-join of every loaded row's signature
-// (utils/timelineStructureSignature.ts). That whole-window key made
-// replay brittle exactly where it mattered most: a thread's loaded
-// window grows to hundreds of rows over a session (streaming appends,
-// loadOlder, prunes), but a fresh app boot always starts from a small
-// initial slice — so the whole-window signature captured before restart
-// almost never equals the signature computed after, and the persisted
-// snapshot never replayed except on tiny threads. Keying each row
-// independently by its OWN signature
-// (utils/timelineStructureSignature.ts's `nodeSignature`) fixes both
-// problems at once: the boot window's rows are a SUFFIX subset of a
-// larger session window's rows, and each one resolves independently
-// against the shared per-row map — window composition no longer has to
-// match, only the individual rows that are still present.
-//
-// VALIDITY: a thread's entry is a set of per-GEOMETRY BUCKETS, not one
-// measurement set. A bucket's geometry is the two inputs that rescale
-// every row at constant content: the scroll-surface content WIDTH (the
-// wrap point, so a narrower/wider pane changes every multi-line row's
-// height) and the TYPOGRAPHY signature (the display settings that change
-// a row's height at a fixed wrap point — see
-// `stores/settings.svelte.ts#typographySignature`). The same thread read
-// full-pane, in a split, with the sidebar toggled, and at two font sizes
-// replays at each of those geometries instead of refusing whichever one
-// it was not last captured at. A geometry with no bucket is a miss, and
-// so is a bucket whose remaining dimension disagrees. Either one refuses
-// every row it would have supplied, degrading that mount to the kind/flat
-// estimate chain:
-//
-//   - expansionSig : non-default row-UI expansion state
-//                    (`pane.expansionSignature()`), per bucket.
-//
-// The structure/content dimension is NOT a top-level key anymore — it is
-// folded into the per-row map key itself (`nodeSignature` encodes id,
-// status, summary length, updatedAt / group membership), so a row whose
-// content changed simply has a different map key and misses on its own,
-// without invalidating its still-valid siblings.
-//
-// PERSISTENCE: entries survive an app restart through the storage
-// adapter seam below (`SizePriorsStorageAdapter`). This module stays
-// DOM-free — no `localStorage` import here — so it has no opinion about
-// where entries live at rest; `utils/virtual/priorsStorage.ts`
-// implements the real localStorage-backed adapter and wires itself in
-// via `setSizePriorsStorageAdapter`, installed at module scope of
-// `components/chat/timelineSizePriors.svelte.ts` so it is active before
-// any pane mounts. The in-memory `entries` Map here is an LRU WORKING SET
-// over that persistent store, not the store itself:
-//
-//   - A memory miss in `getThreadSizePriors` falls through to
-//     `adapter.load()`; a hit there is installed back into the LRU.
-//   - A memory eviction past `MAX_SIZE_PRIORS_THREADS` never calls `adapter.remove()`
-//     — eviction is memory housekeeping (the thread's priors are still
-//     on disk and rehydrate on its next visit), not a deletion.
-//   - Only `clearThreadSizePriors` (a real thread deletion — see
-//     `threads.svelte.ts removeThread` / `thread.svelte.ts` reswitch
-//     eviction) calls `adapter.remove()`.
-//
-// `setThreadSizePriors` REPLACES the captured geometry's BUCKET wholesale
-// on every capture rather than merging row-by-row; the thread's other
-// geometry buckets are left alone. The wholesale part is deliberate:
-// streaming rows carry `updatedAt`/`summary.length` in their signature,
-// so a row's key changes on every append — merging would accumulate an
-// ever-growing tail of dead signatures from rows that no longer exist in
-// that exact form. A wholesale replace self-cleans that churn for free.
-// The consumer (timelineSizePriors.svelte.ts `maybePersistSizePriors`)
-// builds each replacement by carrying forward that same geometry bucket's
-// sizes for signatures still live in the current window — so an early
-// capture with few (or no) measured rows cannot destroy a settled one —
-// but the store contract here stays a plain per-bucket replace.
-//
-// Consumption is unchanged in spirit from the prior generation: the
-// engine reads priors lazily per row through `RowEstimate` whenever a row
-// is unmeasured. Estimates only ever PREDICT placement for unmeasured
-// rows — they never decide what a row renders, and a measurement always
-// overrides them in the size store (plan §2 Priors, §8 D2). Because
-// per-row lookup is index-free (no positional snapshot to keep in sync
-// with the row it describes), head splices need no remap step — contrast
-// the deleted `RowEstimate.shiftBase`, which remapped the old positional
-// snapshot's base index across a load-older prepend/removal.
-//
-// The display settings that rescale rows are ONE dimension of the
-// geometry key, never a subset: `typographySignature` in
-// `stores/settings.svelte.ts` is the single place that names them, so a
-// new height-affecting setting is added there and both the capture and
-// the replay pick it up without a second list to keep in step.
+// Keep storage behind the adapter so the estimate resolver stays DOM-free.
 
 import type { RowEstimate } from './types';
 
@@ -354,16 +268,8 @@ export interface RowEstimateOptions {
 }
 
 /**
- * The live estimate resolver: per-row prior → structural size → kind
- * height → flat default.
- * Estimates only ever predict placement for unmeasured rows — they never
- * decide what a row renders, and a measurement always overrides them in
- * the size store.
- *
- * `rowPrior` and `kindOf` both resolve against the row currently at
- * `index` (live data), so there is nothing positional to remap across a
- * head splice — unlike the deleted snapshot+`shiftBase` design, this
- * resolver carries no index-keyed state at all.
+ * Predict placement until the first measurement. Resolve the current row
+ * on each lookup so a head splice requires no positional remapping.
  */
 export function createRowEstimate(options: RowEstimateOptions): RowEstimate {
   return {
