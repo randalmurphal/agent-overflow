@@ -385,7 +385,7 @@
   // shown: the answer is false, and it stays owed.
   async function openDiffHit(hit: ReviewFindHit): Promise<boolean> {
     const first = await presentDiff(hit);
-    if (first.kind !== 'present') return false;
+    if (first.kind !== 'present' || !find.wants(hit.identity)) return false;
     const conflicts = untrack(() => view) === 'conflicts';
     if (conflicts && review.conflictCollapsedPaths.has(hit.path)) await review.toggleConflictCollapsed(hit.path);
     else if (!conflicts && review.collapsedPaths.has(hit.path)) review.toggleCollapsed(hit.path);

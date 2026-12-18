@@ -249,6 +249,28 @@ export function reportReaderNavigation(scroller: HTMLElement | null | undefined)
   scroller?.dispatchEvent(new Event(NAVIGATION_EVENT, { bubbles: true }));
 }
 
+const JUMP_EVENT = 'reader-jump';
+interface ReaderJump {
+  target: HTMLElement;
+  align: 'start' | 'nearest';
+}
+
+/** Report navigation to the pane. Only the addressed scroller may
+ * accept the jump and restore its range before measuring. */
+export function requestReaderJump(scroller: HTMLElement, target: HTMLElement, align: ReaderJump['align'] = 'start'): boolean {
+  reportReaderNavigation(scroller);
+  return !scroller.dispatchEvent(new CustomEvent<ReaderJump>(JUMP_EVENT, { detail: { target, align }, cancelable: true }));
+}
+
+export function watchReaderJumps(scroller: HTMLElement, jump: (request: ReaderJump) => void): () => void {
+  const life = createLifetime();
+  life.listen(scroller, JUMP_EVENT, (event) => {
+    event.preventDefault();
+    jump((event as CustomEvent<ReaderJump>).detail);
+  });
+  return life.dispose;
+}
+
 /** Calls `onInput` at each scroll input of the reader, and each navigation
  * reported for them, inside the scroller
  * `scroller()` names, read from events that reach `host`, which holds it

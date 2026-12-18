@@ -1200,7 +1200,7 @@ describe('review find over the real list', () => {
     }
   });
 
-  it('a file picked while a reveal waits on its evicted text ends the reveal: the read lands and the view stays on the picked file', async () => {
+  it('withdraws a reveal waiting for evicted text before it can open the file or move the reader', async () => {
     // B's text past the budget is evicted once read; the step's read of it
     // waits on a gate.
     const bLines = Array.from({ length: 4000 }, (_, i) => (i === 1500 ? 'zq in b' : `${'b'.repeat(200)} ${i}`));
@@ -1223,12 +1223,18 @@ describe('review find over the real list', () => {
     const { props, scrollEl, body } = await mountBody(onePatch('x', '@@ -1 +1 @@', ['x']));
     const files = streamed.files;
     props.files = files;
+    props.collapsedPaths = new Set(['src/b.ts']);
     await settle(scrollEl);
     const finder = mount(ReviewPaneFind, {
       target: document.body,
       props: {
         findKey: 'pane-pick', title: 'Review', view: 'diff', files, root: mounted.at(-1)!.host,
-        review: { mediaHost: NO_MEDIA_HOST, drafts: [], prThreads: [], commentIndex: indexReviewComments([], []), shownCommentIndex: indexReviewComments([], []), collapsedPaths: new Set<string>(), expandedPRThreadIds: new Set<string>() } as unknown as ReviewPaneState,
+        review: {
+          mediaHost: NO_MEDIA_HOST, drafts: [], prThreads: [], commentIndex: indexReviewComments([], []),
+          shownCommentIndex: indexReviewComments([], []), expandedPRThreadIds: new Set<string>(),
+          get collapsedPaths() { return props.collapsedPaths; },
+          toggleCollapsed() { props.collapsedPaths = new Set(); },
+        } as unknown as ReviewPaneState,
         diff: () => body as never, log: () => undefined,
       },
     });
@@ -1252,11 +1258,17 @@ describe('review find over the real list', () => {
       expect(find.wants(find.selected!)).toBe(false);
       gate = null;
       release();
-      for (let i = 0; i < 30; i += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
       await settle(scrollEl);
       expect(find.wants(find.selected!)).toBe(false);
+      expect(props.collapsedPaths.has('src/b.ts')).toBe(true);
       expect(onScreen(scrollEl, 'zq in a')).toBe(true);
       expect(onScreen(scrollEl, 'zq in b')).toBe(false);
+
+      // A fresh request for B can open it and land on the same line.
+      find.previous();
+      find.next();
+      await waitFor(() => !find.wants(find.selected!) && onScreen(scrollEl, 'zq in b'), 'B revealed');
+      expect(props.collapsedPaths.has('src/b.ts')).toBe(false);
     } finally {
       release();
       unmount(finder);

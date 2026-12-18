@@ -916,6 +916,27 @@
       handleScroll,
       beginReading,
       restoreRange: position.restoreRange,
+      scrollToElement(target: HTMLElement, align: number | 'nearest') {
+        const row = target.closest('[data-virtual-row]');
+        if (!row) return;
+        const index = rowIndexes.get(row);
+        if (index === undefined) return;
+        // A disclosure opened by the jump may have grown this row. Use
+        // the same box for the offset and the range before navigation
+        // treats a previously measured end as the limit of this jump.
+        const box = target.getBoundingClientRect();
+        let inset = align;
+        if (inset === 'nearest') {
+          const view = scrollRef?.getBoundingClientRect();
+          if (!view || (box.top >= view.top && box.bottom <= view.bottom)) return;
+          inset = box.top < view.top ? 0 : Math.max(0, view.height - box.height);
+        }
+        const rect = row.getBoundingClientRect();
+        const offset = box.top - rect.top - inset;
+        // The immediate placement supersedes any reading compensation.
+        position.update(engine.applyMeasurements([[index, rect.height]]));
+        position.scrollToIndex(index, { offset });
+      },
       preserveScrollAnchor(delta: number) {
         position.preserveScrollAnchor(delta, container);
         beginReading();

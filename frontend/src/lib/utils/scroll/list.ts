@@ -65,7 +65,7 @@ export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
   restoreRange(): void;
 }
 type OffsetHost = StandaloneListHost & { dragBy(delta: number): void };
-type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor'>;
+type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor' | 'scrollToElement'>;
 
 // Dragging a row moves an offset list. A review diff can refine its row
 // anchor after layout. Neither capability belongs to the other host.
@@ -129,6 +129,9 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
   if (anchor !== 'row') return host;
   return {
     ...host,
+    scrollToElement(target: HTMLElement, align: number | 'nearest') {
+      list.current?.scrollToElement(target, align);
+    },
     preserveScrollAnchor(delta: number) {
       if (delta) list.current?.preserveScrollAnchor(delta);
     },

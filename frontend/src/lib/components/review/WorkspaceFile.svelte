@@ -8,6 +8,7 @@
   import type { PanelContext } from '../../stores/panelContext.svelte';
   import type { FileLocation } from '../../types/fileLocation';
   import type { WorkspaceRef } from '../../types/git';
+  import { clamp } from '../../utils/math';
   import { normalizePathSegments } from '../../utils/path';
   import { errString } from '../../utils/errors';
   import EditorLink from '../common/EditorLink.svelte';
@@ -60,8 +61,16 @@
     return () => { active = false; };
   });
 
+  let viewer: HTMLElement;
   function centerLocation(marker: HTMLElement): void {
-    if (file.line > 0) marker.scrollIntoView({ block: 'center', inline: 'nearest' });
+    if (file.line <= 0) return;
+    const view = viewer.getBoundingClientRect();
+    const line = marker.getBoundingClientRect();
+    const top = line.top - view.top + (line.height - viewer.clientHeight) / 2;
+    const start = line.left - view.left;
+    const end = line.right - view.left - viewer.clientWidth;
+    // Expose the nearest edge within the file, leaving the pane strip alone.
+    viewer.scrollBy({ top, left: clamp(0, Math.min(start, end), Math.max(start, end)) });
   }
 
   function selectLine(event: MouseEvent): void {
@@ -95,7 +104,7 @@
   <EditorLink backend={file.backend} path={absolute} workspacePath={root} line={rendered ? 0 : line} col={line === file.line ? file.col : 0} asIcon />
   <button type="button" class="p-1 text-fg-muted hover:text-fg" aria-label="Close file" onclick={onClose}><Icon icon={X} size={15}/></button>
 </header>
-<div class="min-h-0 flex-1 overflow-auto" data-thread-id={ctx.threadId} data-testid="workspace-file">
+<div bind:this={viewer} class="min-h-0 flex-1 overflow-auto" data-thread-id={ctx.threadId} data-testid="workspace-file">
   {#if error}
     <p role="alert" class="p-4 text-sm text-error">{error}</p>
   {:else if !loaded}

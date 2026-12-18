@@ -129,6 +129,8 @@ export interface ControlledVirtualizerScrollHost {
 }
 
 export interface StandaloneListConnection extends VirtualizerConnection {
+  /** Align a mounted descendant as its row finishes measuring. */
+  scrollToElement(target: HTMLElement, align: number | 'nearest'): void;
   /** Residual movement of a more specific reading point after row layout. */
   preserveScrollAnchor(delta: number): void;
 }
