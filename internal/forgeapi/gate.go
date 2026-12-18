@@ -41,7 +41,7 @@ type gate struct {
 
 // gates holds every pool's gate, shared by every caller of a Service.
 // Entries exist only for hosts with a live credential: a token change
-// drops the host's gates for other tokens, and Close drops them all.
+// drops the host's gates for other tokens. Close and harness reset drop all.
 type gates struct {
 	mu    sync.Mutex
 	byKey map[gateKey]*gate
