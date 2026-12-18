@@ -13,7 +13,7 @@ import type {
 import { formatElapsedSeconds } from '../../utils/format';
 import {
   enforceUniqueTimelineNodeKeys,
-  timelineNodeItemId,
+  timelineNodeRepresentativeItem,
   groupItemsBySubagent,
   sliceRevealedNodes,
   type TimelineNode,
@@ -33,7 +33,6 @@ import {
 } from '../../utils/subagentLaunch';
 import { filterRedundantNotifications } from '../../utils/notificationFilter';
 import { isPendingFlushRow } from '../../utils/userMessageMeta';
-import { itemsWithinLoadedWindow } from '../../stores/threadItems';
 import { getFlushedForThread } from '../../stores/sendQueue.svelte';
 
 /** Shared, so the common "gate is holding nothing" case allocates nothing. */
@@ -41,7 +40,7 @@ const NO_WITHHELD_NODES: readonly ActivityRunChild[] = [];
 
 export interface TimelineRowProjectionOptions {
   getPane(): PaneSession & TimelineSource & RowUiRegistry & RevealRead
-    & Pick<TimelineWindow, 'hasMoreNewer' | 'oldestLoadedCursor' | 'newestLoadedCursor'>;
+    & Pick<TimelineWindow, 'hasMoreNewer'>;
 }
 
 export interface TimelineRowProjection {
@@ -71,37 +70,25 @@ export function createTimelineRowProjection(
     return lastPendingIds;
   });
   let groupedNodes = $derived.by(() => {
-    void options.getPane().timelineRevision;
-    // The live snapshot owns pending delivery. A quiet SQLite reservation
-    // must not become history merely because navigation loaded its row.
-    // After session loss the registry is empty; retained history continues
-    // to follow the provider's normal recovery path.
-    const pendingIds = pendingFlushIds;
-    // The transcript is the loaded window and nothing else: rows a held
-    // agent scope keeps outside its edges (see `itemsWithinLoadedWindow`)
-    // render only on that scope's surface. The edges move with the
-    // window, so a cursor change alone re-derives here.
-    void options.getPane().activityRuns.windowRevision;
-    const oldest = options.getPane().oldestLoadedCursor;
-    const newest = options.getPane().newestLoadedCursor;
-    return untrack(() => {
-      const pane = options.getPane();
-      const items = itemsWithinLoadedWindow(pane.items, oldest, newest);
-      const visibleItems = pendingIds.size === 0 ? items : items.filter(
-        (item) => !pendingIds.has(item.id) || !isPendingFlushRow(item),
-      );
-      const loadedIds = new Set(pane.activityRuns.loadedItems(visibleItems).map(item => item.id));
-      // A retained row outside the visible span can still supply a launch
-      // or a wait header. Only loaded positions reach the virtualizer.
-      // A hidden bell is a physical run member that never reaches a run
-      // row, so the registry is told it will not open one.
-      const graph = groupItemsBySubagent(filterRedundantNotifications(
-        pane.items,
-        item => loadedIds.has(item.id),
-        bell => pane.activityRuns.noteMemberHidden(bell.id),
-      ));
-      return groupConsecutiveReads(graph.filter(node => loadedIds.has(timelineNodeItemId(node))));
-    });
+    const pane = options.getPane();
+    void pane.timelineRevision;
+    const items = untrack(() => pane.items);
+    // A queued prompt stays in the preview until its provider echo.
+    const pending = pendingFlushIds;
+    const loaded = pane.activityRuns.loadedItems(pending.size === 0 ? items : items.filter(
+      item => !pending.has(item.id) || !isPendingFlushRow(item),
+    ));
+    // A retained launch or wait can supply context outside the loaded
+    // span. Only loaded rows can hide a bell or occupy a position.
+    const positions = loaded === items ? undefined : new Set(loaded);
+    const graph = groupItemsBySubagent(filterRedundantNotifications(
+      items,
+      positions && (item => positions.has(item)),
+      bell => pane.activityRuns.noteMemberHidden(bell.id),
+    ));
+    return groupConsecutiveReads(positions
+      ? graph.filter(node => positions.has(timelineNodeRepresentativeItem(node)))
+      : graph);
   });
   // Reveal gate: while a turn streams, the pane's sequencer holds the next
   // top-level row back until the current item's smoother drains

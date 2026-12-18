@@ -33,9 +33,7 @@
 // time so the decision does not depend on the launch row being in the
 // rendered window.
 //
-// Operates on the flat `pane.items` array before subagent grouping so a
-// hidden notification never enters the rendered tree, including when the
-// notification's `parentId` would have placed it inside a SubagentGroup.
+// Filter before grouping so a hidden bell never enters a run.
 
 import type { Item } from '../types/models';
 import { extractClaudeTaskID, isClaudeWatchTaskNotification } from './claudeTaskMeta';

@@ -818,8 +818,10 @@ it('keeps a refusal on the merged run when the run it was noted on merges into a
 it('does not count retained launch context inside an unshipped interval as loaded history', () => {
   const items = [activityRunRow('a', 1), activityRunRow('b', 2), activityRunRow('c', 3), activityRunRow('d', 4)];
   const f = fixture(items);
+  const loaded = $derived(f.runs.loadedItems(items));
+  expect(loaded).toBe(items);
   f.runs.syncRunSpans(items, [activityRunStub()]);
-  expect(f.runs.loadedItems(items).map(item => item.id)).toEqual(['b', 'c', 'd']);
+  expect(loaded.map(item => item.id)).toEqual(['b', 'c', 'd']);
   expect(f.runs.snapshotStubs()).toEqual([activityRunStub()]);
   expect(f.runs.heldRunFold()?.count).toBe(2);
 });

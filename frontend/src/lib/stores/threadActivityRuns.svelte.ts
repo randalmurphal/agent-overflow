@@ -243,6 +243,7 @@ export interface ThreadActivityRunsOptions {
 
 export interface ThreadActivityRuns extends ActivityRunIdentity {
   readonly windowRevision: number;
+  /** Reactive page and run bounds. Returns the input when every row is loaded. */
   loadedItems(items: readonly Item[]): readonly Item[];
 
   /**
@@ -1668,6 +1669,7 @@ export function createThreadActivityRuns(
   return {
     get windowRevision() { return windowRevision; },
     loadedItems: (items) => {
+      void windowRevision;
       const selection = options.selection?.();
       return activityRunLoadedItems(items, options.windowBounds(), createActivityRunLookup(records, []),
         runKeyByMemberId, item => isWindowedTimelineRow(item, selection));
