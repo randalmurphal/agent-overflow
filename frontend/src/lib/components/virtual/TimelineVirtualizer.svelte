@@ -762,6 +762,14 @@
 
   const measurementBarrier = createMeasurementBarrier<HTMLElement>();
 
+  /** Join the first measurement already scheduled for a mounted row.
+   * A removal or cancellation also ends the wait. */
+  export function waitForRowMeasurement(index: number, signal: AbortSignal): Promise<void> {
+    const row = rowElementByIndex.get(index);
+    if (!row || engine.isMeasuredAt(index)) return Promise.resolve();
+    return measurementBarrier.request(new Set([row]), signal);
+  }
+
   /** Request fresh row measurements, including unchanged retained rows. */
   export function holdForRowMeasurements(
     signal: AbortSignal,

@@ -5,6 +5,8 @@
    * offsets are scroll offsets of the rows the DOM holds. */
   export interface LongListHandle {
     scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
+    /** After a jump, wait for the destination row's first measurement or withdrawal. */
+    waitForRowMeasurement(index: number, signal: AbortSignal): Promise<void>;
     revalidate(): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
@@ -32,11 +34,7 @@
     type HeldLimits,
     type HeldRange,
   } from '../../utils/virtual/heldRows';
-  import type {
-    RowEstimate,
-    TimelineVirtualizerHandle,
-    VirtualizerScrollHost,
-  } from '../../utils/virtual/types';
+  import type { RowEstimate, VirtualizerScrollHost } from '../../utils/virtual/types';
 
   // A TimelineVirtualizer over a list that may be taller than a browser
   // can lay out. The virtualizer holds a contiguous range of rows that
@@ -176,7 +174,7 @@
   }
 
   /** The virtualizer, after it and `held` have taken the current data. */
-  function current(): TimelineVirtualizerHandle | undefined {
+  function current(): typeof list {
     // Reading the inner data also runs the range plan. Translate an
     // index only after the engine and range.start refer to the same rows.
     list?.reconcile();
@@ -216,6 +214,19 @@
       const local = list?.heldPosition(key);
       if (local !== undefined) list?.scrollToIndex(local, opts);
     });
+  }
+
+  export async function waitForRowMeasurement(index: number, signal: AbortSignal): Promise<void> {
+    // A jump outside the held range places its row after the range
+    // commits. Take that placement before its scroll event, then wait
+    // for the destination window to mount.
+    await tick();
+    if (signal.aborted) return;
+    list?.revalidate();
+    await tick();
+    if (signal.aborted) return;
+    const inner = current();
+    if (inner && inRange(index)) await inner.waitForRowMeasurement(index - range.start, signal);
   }
 
   export function revalidate(): void {

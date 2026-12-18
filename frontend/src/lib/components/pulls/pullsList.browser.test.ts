@@ -13,7 +13,7 @@ import PullsList from './PullsList.svelte';
 import PipelinesList from './PipelinesList.svelte';
 import type { PullRowView } from '../../stores/pullRowView';
 import type { PipelineRowView } from '../../stores/pipelineRowView';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 
@@ -96,7 +96,7 @@ function mountPulls() {
   const app = mount(PullsList, { target: host, props });
   mounted.push({ app, host });
   const scrollEl = host.querySelector<HTMLElement>('[data-testid="pulls-list"]')!;
-  return { host, props, scrollEl };
+  return { app, host, props, scrollEl };
 }
 
 function mountPipelines(rows: PipelineRowView[], projectErrors: { projectId: string; name: string; message: string; failure: null; forge: string }[] = []) {
@@ -120,7 +120,7 @@ function mountPipelines(rows: PipelineRowView[], projectErrors: { projectId: str
   const app = mount(PipelinesList, { target: host, props });
   mounted.push({ app, host });
   const scrollEl = host.querySelector<HTMLElement>('[data-testid="pipelines-list"]')!;
-  return { host, props, reports, scrollEl };
+  return { app, host, props, reports, scrollEl };
 }
 
 /** Geometry stable for three frames: moves, measurements and their
@@ -160,6 +160,51 @@ function stuckHeading(host: HTMLElement): string | null {
 }
 
 describe('PullsList', () => {
+  it('focuses the first result from the end of a long list', async () => {
+    const { app, scrollEl } = mountPulls();
+    await settle(scrollEl);
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+    await settle(scrollEl);
+    const key = pullRow(0, 'needs_you').key;
+    expect(mountedKeys(scrollEl, 'data-pr-key')).not.toContain(key);
+    expect(await app.focusFirstRow()).toBe(true);
+    await settle(scrollEl);
+    expect(document.activeElement?.closest('[data-pr-key]')?.getAttribute('data-pr-key')).toBe(key);
+    expect(onScreenKeys(scrollEl, 'data-pr-key')[0]).toBe(key);
+  });
+
+  it('leaves a control focused when the reader has moved on', async () => {
+    const { app, scrollEl, host } = mountPulls();
+    await settle(scrollEl);
+    scrollEl.focus();
+    expect(document.activeElement).toBe(scrollEl);
+    const pending = app.focusFirstRow();
+    host.tabIndex = -1;
+    host.focus();
+    expect(await pending).toBe(false);
+    expect(document.activeElement).toBe(host);
+  });
+
+  it('focuses the first result when its new row can be shown', async () => {
+    const { app, scrollEl, props } = mountPulls();
+    await settle(scrollEl);
+    const first = pullRow(9000, 'needs_you');
+    props.groups = [{ group: 'needs_you', rows: [first] }];
+    flushSync();
+    const row = scrollEl.querySelector<HTMLElement>('[data-pr-key]')!;
+    expect(row.dataset.prKey).toBe(first.key);
+    const wrapper = row.closest<HTMLElement>('[data-virtual-row]')!;
+    expect(getComputedStyle(row).visibility).toBe('hidden');
+    wrapper.style.display = 'none';
+    const pending = app.focusFirstRow();
+    // A foreground tab can wait several frames for its first layout.
+    for (let frame = 0; frame < 5; frame++) await raf();
+    wrapper.style.removeProperty('display');
+    expect(await pending).toBe(true);
+    expect(document.activeElement).toBe(row.querySelector('button'));
+    await raf();
+  });
+
   it('leaves the full row menu clear of the overlay scrollbar', async () => {
     const { scrollEl } = mountPulls();
     await settle(scrollEl);
@@ -317,6 +362,39 @@ function pipelineRow(index: number): PipelineRowView {
 }
 
 describe('PipelinesList', () => {
+  it('lets a wheel or another focus request take over before a new result is measured', async () => {
+    const { app, scrollEl, props } = mountPipelines([pipelineRow(0)]);
+    await settle(scrollEl);
+    props.rows = [pipelineRow(1)];
+    flushSync();
+    const cancelled = app.focusFirstRow();
+    wheelIntent(scrollEl, 60);
+    expect(await cancelled).toBe(false);
+    const superseded = app.focusFirstRow();
+    const latest = app.focusFirstRow();
+    expect(await superseded).toBe(false);
+    expect(await latest).toBe(true);
+    expect(document.activeElement).toBe(scrollEl.querySelector('[data-pipeline-key] button'));
+    await raf();
+  });
+
+  it('withdraws the wait when the tab hides before a measurement', async () => {
+    const { app, scrollEl, props } = mountPipelines([pipelineRow(0)]);
+    await settle(scrollEl);
+    props.rows = [pipelineRow(1)];
+    flushSync();
+    const row = scrollEl.querySelector<HTMLElement>('[data-virtual-row]')!;
+    row.style.display = 'none';
+    const pending = app.focusFirstRow();
+    await raf();
+    props.shown = false;
+    flushSync();
+    props.shown = true;
+    row.style.removeProperty('display');
+    expect(await pending).toBe(false);
+    await raf();
+  });
+
   it('keeps the scrollbar accurate when the status below the rows changes', async () => {
     const { props, host, scrollEl } = mountPipelines([]);
     const bar = host.querySelector<HTMLElement>('[role="scrollbar"]')!;

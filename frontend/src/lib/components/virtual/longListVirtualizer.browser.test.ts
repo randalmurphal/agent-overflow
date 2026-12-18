@@ -178,9 +178,14 @@ describe('LongListVirtualizer', () => {
   });
 
   it('jumps to rows outside the held range and back', async () => {
-    const { harness, scrollEl } = await mountHarness(makeRows(1000));
+    const { harness, scrollEl } = await mountHarness(makeRows(1000, 100, 90));
     for (const target of [900, 5, 640, 999]) {
-      harness.handle()!.scrollToIndex(target);
+      const list = harness.handle()!;
+      list.scrollToIndex(target);
+      await list.waitForRowMeasurement(target, new AbortController().signal);
+      const shown = scrollEl.querySelector<HTMLElement>(`[data-row-id="r${target}"]`);
+      expect(shown, `row ${target} mounted before focus`).toBeTruthy();
+      expect(getComputedStyle(shown!).visibility).toBe('visible');
       await settle(scrollEl);
       if (target === 999) {
         const last = scrollEl.querySelector('[data-row-id="r999"]')!.getBoundingClientRect();

@@ -1,5 +1,5 @@
 <script lang="ts" generics="R extends { key: string }">
-  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import ListViewport from '../virtual/ListViewport.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import PullsGroupHeader from './PullsGroupHeader.svelte';
@@ -111,31 +111,38 @@
       update();
     });
   });
-  const FOCUS_FRAMES = 4;
+
+  let focus: AbortController | undefined;
+  $effect(() => {
+    if (shown) return () => focus?.abort();
+  });
 
   /** The scroller, focusable by script: the list find's focus fallback. */
   export function scroller(): HTMLElement | null {
     return scrollEl ?? null;
   }
 
-  /** Focuses the first row's button, scrolling it into view; false when
-   * the list has no row or the row did not mount. */
+  /** Keep focus with its owner until the first row is measured. A newer
+   * request, a hidden tab or further navigation withdraws the handoff. */
   export async function focusFirstRow(): Promise<boolean> {
+    focus?.abort();
     const index = items.findIndex((item) => item.kind === 'row');
     const item = items[index];
-    if (!item || item.kind !== 'row' || !listRef) return false;
+    if (!shown || !item || item.kind !== 'row' || !listRef) return false;
+    const request = new AbortController();
+    focus = request;
+    const owner = document.activeElement;
+    const revision = scrollHost.readerInputRevision();
     listRef.scrollToIndex(index, { align: 'start' });
+    await listRef.waitForRowMeasurement(index, request.signal);
+    if (request.signal.aborted) return false;
+    focus = undefined;
+    if (document.activeElement !== owner || scrollHost.readerInputRevision() !== revision) return false;
     const selector = `[data-list-row-key="${CSS.escape(item.row.key)}"] button`;
-    for (let frame = 0; frame < FOCUS_FRAMES; frame += 1) {
-      await tick();
-      const button = scrollEl?.querySelector<HTMLElement>(selector);
-      if (button) {
-        button.focus({ preventScroll: true });
-        return document.activeElement === button;
-      }
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    }
-    return false;
+    const button = scrollEl?.querySelector<HTMLElement>(selector);
+    if (!button) return false;
+    button.focus({ preventScroll: true });
+    return document.activeElement === button;
   }
 
   // A list that goes (the tab switches) leaves no row on screen: the
