@@ -357,8 +357,12 @@
   data-testid="provider-accounts-{provider}"
   data-settings-field={providerFieldId(provider, 'accounts')}
   data-settings-label={multiAccount ? 'Accounts' : 'Account'}
-  bind:contentRect={accountsBox}
 >
+  <!-- The measuring line spans the column. Switching the action changes
+       the header's height and leaves both measured boxes alone. -->
+  <span class="pointer-events-none invisible relative block h-0 overflow-hidden" aria-hidden="true" bind:contentRect={accountsBox}>
+    <span class="{PRIMARY_BUTTON_CLASS} absolute" bind:borderBoxSize={loginLabelBox}>{loginLabel}</span>
+  </span>
   <SettingsHeader
     title={multiAccount ? 'Accounts' : 'Account'}
     description={multiAccount
@@ -394,11 +398,6 @@
       {/if}
     {/snippet}
   </SettingsHeader>
-  <!-- The labeled button's one-line width, measured where nothing sees it
-       (hidden, clipped to no size) so it is known while the icon shows. -->
-  <span class="pointer-events-none invisible absolute h-0 w-0 overflow-hidden" aria-hidden="true">
-    <span class="{PRIMARY_BUTTON_CLASS} absolute" bind:borderBoxSize={loginLabelBox}>{loginLabel}</span>
-  </span>
 
   {#if showLoginFlow}
     <ProviderLoginFlow {backend} {provider} {login} />

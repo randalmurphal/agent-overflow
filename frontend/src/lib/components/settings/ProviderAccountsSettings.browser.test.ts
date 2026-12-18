@@ -2,11 +2,12 @@
 // text size and font the settings offer. On a phone the name takes the
 // card's width and the controls a row beneath it, wrapping within the card
 // with each label whole; on desktop the controls sit beside the name.
-import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/svelte';
 import '../../../app.css';
 import SettingsView from './SettingsView.svelte';
 import { seedSettingsPages } from '../../../test/helpers/settingsPages';
+import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { hideSettingsRail } from '../../stores/settingsOverlay.svelte';
@@ -321,6 +322,8 @@ it.each([
     started += 1;
     return new Promise<never>(() => {});
   });
+  const errors = captureResizeObserverLoopErrors();
+  onTestFinished(errors.stop);
   const view = await renderAccounts(320, { rows: [{ needsLogin: true }] }, size, 'hack-nerd');
   expectLoginAction(view, 'codex');
   view.getByTestId(testId).click();
@@ -330,6 +333,7 @@ it.each([
     expect(action.getAttribute('aria-label') ?? action.textContent?.trim()).toBe('Signing in…');
     expect((action as HTMLButtonElement).disabled).toBe(true);
   });
+  expect(errors.messages).toEqual([]);
 });
 
 // Desktop keeps one row: the name column on the left, the controls beside it
