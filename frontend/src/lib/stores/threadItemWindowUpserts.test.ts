@@ -4,7 +4,8 @@
 // every chokepoint without a rebuild per batch.
 import { compareTimelinePositions } from '../utils/timelinePosition';
 import { flushSync } from 'svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 import { makeItem } from '../../test/helpers/chat';
 import { seededRandom } from '../../test/helpers/seededRandom';
 import { probeReactivity } from '../../test/helpers/reactivity.svelte';
@@ -63,6 +64,29 @@ function row(id: string, itemIndex: number, overrides: Partial<Item> = {}): Item
 
 
 describe('threadItemWindow upsert commit', () => {
+  it.each([undefined, 'agent'])('exposes only direct rows of scope %s across all deliveries', (parentId) => {
+    const h = harness(parentId ? { scopeRootId: parentId } : undefined);
+    const report = vi.fn();
+    setFrontendDiagnosticObserverForTest(report);
+    const own = (id: string, index: number) => row(id, index, { parentId });
+    const child = row('child', 1, { parentId: 'launch' });
+    const outside = row('outside', 3, { parentId: parentId ? undefined : 'other' });
+
+    h.window.installTimelineItems([own('launch', 0), child]);
+    expect(h.window.getItems().map(item => item.id)).toEqual(['launch']);
+    h.expectConsistent();
+    h.window.replaceTimelineItems([own('next', 2), outside]);
+    expect(h.window.getItems().map(item => item.id)).toEqual(['next']);
+    h.expectConsistent();
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenCalledWith('timeline window: refused rows outside the window scope', '1 of 2 rows');
+
+    h.upsert([own('launch', 0), child, outside]);
+    expect(h.window.getItems().map(item => item.id)).toEqual(['launch', 'next']);
+    h.expectConsistent();
+    expect(report).toHaveBeenCalledTimes(2);
+  });
+
   it('rewrites held rows in place when a batch admits nothing', () => {
     const h = harness();
     h.upsert([row('a', 0), row('b', 1), row('c', 2)]);
