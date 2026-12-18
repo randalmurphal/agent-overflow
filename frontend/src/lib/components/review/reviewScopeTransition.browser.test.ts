@@ -4,9 +4,10 @@ import '../../../app.css';
 import ReviewPane from './ReviewPane.svelte';
 import ReviewCompanion from './ReviewCompanion.svelte';
 import { restoreCompanion, setReviewFile } from '../../stores/companionPanes.svelte';
+import { getPaneFindProvider, isPaneFindOpen, openPaneFind, paneFindTarget } from '../../stores/paneFind.svelte';
 import { companionSubjectKey } from '../../stores/companionSubject';
 import { HOME_BACKEND } from '../../transport/backendKey';
-import { virtualRowsPlaced, waitFor } from '../../../test/helpers/browserFrames';
+import { virtualRowsPlaced, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 
@@ -44,7 +45,21 @@ afterEach(async () => {
   target.remove();
 });
 
-it('keeps the same line when a reload removes a file above a review covered by a source file', async () => {
+it('offers no review search when a file opens on its own', async () => {
+  const ctx = makeStubPanelContext();
+  const companion = restoreCompanion(ctx.paneId, 'review', 'review-companion');
+  setReviewFile(companion, {
+    backend: HOME_BACKEND, path: 'main.ts', workspacePath: '/repo', line: 1, col: 1,
+    subject: companionSubjectKey(ctx), returnToReview: false,
+  });
+  setBindingMock('ReadWorkspaceText', async () => 'source');
+  app = mount(ReviewCompanion, { target, props: { ctx } });
+  await waitFor(() => !!target.querySelector('[data-testid="workspace-file"]'), 'the source file');
+  expect(target.querySelector('[data-testid="review-scroll"]')).toBeNull();
+  expect(openPaneFind(paneFindTarget(companion.paneId)!)).toBe(false);
+});
+
+it('keeps the reading line and Find query when the diff reloads behind a file', async () => {
   const ctx = makeStubPanelContext();
   const companion = restoreCompanion(ctx.paneId, 'review', 'review-companion');
   const body = 'diff --git a/main.ts b/main.ts\nnew file mode 100644\n--- /dev/null\n+++ b/main.ts\n@@ -0,0 +1,300 @@\n'
@@ -60,7 +75,11 @@ it('keeps the same line when a reload removes a file above a review covered by a
     const box = list.getBoundingClientRect();
     return document.elementFromPoint(box.left + 180, box.top + 80)?.closest<HTMLElement>('[data-testid="review-line-block"] > *');
   };
+  const find = () => paneFindTarget(companion.paneId)!;
+  expect(openPaneFind(find(), { seed: 'line 250' })).toBe(true);
+  await waitFor(() => !!getPaneFindProvider(find())?.result.count && list.scrollTop > 4_000, 'the first match');
   await virtualRowsPlaced(list);
+  wheelIntent(list, -500);
   list.scrollTop = 3_000;
   await waitFor(() => !!line(), 'a line in the second file');
   const before = line()!;
@@ -76,9 +95,13 @@ it('keeps the same line when a reload removes a file above a review covered by a
   flushSync();
   await waitFor(() => !!stats()?.includes('1 file'), 'the reload while reading the file');
   expect(getComputedStyle(list).visibility).toBe('hidden');
+  expect(isPaneFindOpen(find())).toBe(false);
+  expect(openPaneFind(find(), { seed: 'line 280' })).toBe(false);
   target.querySelector<HTMLButtonElement>('[aria-label="Close file"]')!.click();
   flushSync();
   await virtualRowsPlaced(list);
+  expect(isPaneFindOpen(find())).toBe(true);
+  expect(target.querySelector<HTMLInputElement>('[data-testid="pane-find-input"]')?.value).toBe('line 250');
   expect(line()?.textContent).toBe(text);
   expect(Math.abs(line()!.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
 });

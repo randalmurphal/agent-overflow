@@ -62,13 +62,11 @@
     /** Pinned: whether a person opened this PR, which a new state's first
      * read carries (a restored page's does not). */
     userInitiated?: boolean;
-    /** The key of this review's find (state, provider, bar, highlights).
-     * A companion defaults to its layout pane id; a pinned review has no
-     * find unless its host passes one. */
+    /** The key the host assigns to this review's find, bar and highlights. */
     findKey?: string;
   }
 
-  let { ctx, pr, userInitiated = false, findKey: findKeyProp }: Props = $props();
+  let { ctx, pr, userInitiated = false, findKey }: Props = $props();
   // File-filter state (type chips, hide tests) is owned here, not in the
   // tree, so it narrows the diff body too, and the selection survives the
   // rail hiding. The dropdown's "Apply filter to diff" item is the switch
@@ -132,7 +130,6 @@
     else return false;
     return true;
   }));
-  const findKey = $derived(findKeyProp ?? companionPaneId);
   // Forge attachments in every ChatMarkdown under this pane — the PR body,
   // the conversation, each thread's comments, the comments list. A reader
   // rather than a value: the PR reference and its web URL arrive after
