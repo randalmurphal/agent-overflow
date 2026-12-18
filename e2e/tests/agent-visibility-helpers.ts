@@ -18,8 +18,19 @@
 //     session id, and a hard-coded one from a capture would make the app's
 //     own session bookkeeping disagree with the process it is talking to.
 
+import type { Locator } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import type { SeedResult } from './fixtures.js';
+
+// Following can move the timeline between two boundingBox calls.
+export function completionGap(launch: Locator, card: Locator): Promise<number> {
+  return launch.or(card).evaluateAll(nodes => {
+    const result = nodes.find(node => node.getAttribute('data-testid') === 'subagent-group');
+    const row = nodes.find(node => node !== result);
+    if (nodes.length !== 2 || !row || !result) throw new Error('Expected one launch and its completion card');
+    return result.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+  });
+}
 
 // ---------------------------------------------------------------------
 // Wire-line builders
