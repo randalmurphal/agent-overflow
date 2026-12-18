@@ -88,6 +88,13 @@ export async function withinFrames(
   throw new Error(`not within ${frames} frames: ${label}`);
 }
 
+// These cases supply the travel themselves. WebKit scrolls even on a
+// synthetic wheel, so cancel the default after the app has seen the input.
+export function wheelIntent(target: Element, deltaY: number): void {
+  target.addEventListener('wheel', (event) => event.preventDefault(), { once: true });
+  target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY }));
+}
+
 /**
  * A real wheel at a point in this frame (CDP `Input.dispatchMouseEvent`), so
  * the compositor scrolls and events arrive in the browser's own order.

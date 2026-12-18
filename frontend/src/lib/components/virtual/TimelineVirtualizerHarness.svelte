@@ -29,7 +29,7 @@
     type ScrollWriteListener,
     type ScrollCorrection,
     type RowEstimate,
-    type TimelineVirtualizerHandle,
+    type MeasuredTimeline,
   } from '../../utils/virtual/types';
   import type { ScrollDestination, ScrollWriteKind } from '../../utils/scroll/types';
 
@@ -83,7 +83,7 @@
   // fixture owns the rows after mount (setRows/resizeRow).
   let rows = $state.raw<HarnessRow[]>(initialRows);
   let scrollEl: HTMLElement | undefined = $state();
-  let listRef: TimelineVirtualizerHandle | undefined = $state();
+  let listRef: MeasuredTimeline | undefined = $state();
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
   let currentHeaderSize = $state(headerSize);
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
@@ -121,7 +121,7 @@
     );
   }
 
-  export function handle(): TimelineVirtualizerHandle | undefined {
+  export function handle(): MeasuredTimeline | undefined {
     return listRef;
   }
 
@@ -198,6 +198,7 @@
 >
 <div
   bind:this={scrollEl}
+  class:pane-scroll-surface={currentIntrinsicViewportMaxHeight !== undefined}
   data-testid="virt-scroll"
   style:height={currentIntrinsicViewportMaxHeight === undefined ? '100%' : 'auto'}
   style="box-sizing: border-box; overflow-y: auto; overflow-anchor: none;"

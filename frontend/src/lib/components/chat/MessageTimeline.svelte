@@ -40,7 +40,7 @@
     CHAT_MARKDOWN_PRESENCE_CONTEXT,
     CHAT_MARKDOWN_SETTLED_CONTEXT,
   } from './markdownSettledContext';
-  import type { ContentGeometrySample, TimelineVirtualizerHandle } from '../../utils/virtual/types';
+  import type { ContentGeometrySample, MeasuredTimeline } from '../../utils/virtual/types';
   import TimelineVirtualizer from '../virtual/TimelineVirtualizer.svelte';
   import {
     timelineNodeKey,
@@ -221,7 +221,7 @@
     return life.dispose;
   });
   // Imperative handle into the virtualizer. Set once it mounts.
-  let listRef: TimelineVirtualizerHandle | undefined = $state(undefined);
+  let listRef: MeasuredTimeline | undefined = $state(undefined);
   const visibilityGeometry = createTimelineVisibilityGeometry();
   let scrollSurfaceContentWidth = $state(0);
   // True while the virtualized timeline content is below WebKit's 2048px

@@ -25,10 +25,7 @@
     ACTIVITY_RUN_CAP_CSS,
     activityRunChildElement,
     activityRunAtBottom,
-    captureActivityRunHead,
-    type ActivityRunHead,
     activityRunRowFullyVisible,
-    activityRunHeadShift,
     activityRunShouldMountEarlier,
     observeActivityRunExpansion,
   } from '../../utils/activityRunClip';
@@ -160,15 +157,6 @@
   let hiddenLater = $derived(
     run.children.length - run.mountedFrom - run.mountedRows + run.unshippedAfter,
   );
-  // The mounted SET as a primitive (same rule as `runId` above):
-  // `mountedChildren` slices a fresh array on every projection pass, and a
-  // fresh array never compares equal, so an effect reading it re-ran per
-  // streamed row for every mounted run in the buffer. The expansion
-  // observer keyed on it tore down and rebuilt its MutationObserver +
-  // ResizeObserver and re-walked the clip subtree (forced layout per
-  // disclosure body) each time. The joined node keys change exactly when
-  // the mounted set does.
-  let mountedWindowKey = $derived(mountedChildren.map(timelineNodeKey).join('|'));
 
   // Run ids are minted per REGISTRY, so this one needs the pane scope more
   // than the item-keyed ids do: every pane's first run is `r1`, so two panes
@@ -316,17 +304,6 @@
       measuredClip = undefined;
       scrollbarGeometry.update(null);
     };
-  }
-
-  // Expanded payloads lift the cap by their own height; the observer owns
-  // the clip's `max-height` from here (see utils/activityRunClip.ts for why
-  // the write is imperative and same-flush). The markup passes
-  // `mountedWindowKey`, so a change to the mounted set re-creates this
-  // attachment and re-targets the observers: a row can remount already
-  // expanded from its lease, which mutates no attribute for the observer
-  // inside to see.
-  function observeExpansion(_windowKey: string): Attachment<HTMLElement> {
-    return (clip) => observeActivityRunExpansion(clip);
   }
 
   const FADE_EPSILON_PX = 1;
@@ -589,34 +566,32 @@
   // A sliding window can replace its first row with an equally tall last
   // row. Hold the new head across the flush, then let the spring follow
   // the append even though the total height stayed constant.
-  let headAdvance: ActivityRunHead | null = null;
-  let headSeen: string | null = null;
+  let headAdvance: { row: HTMLElement; offset: number } | undefined;
+
+  function offsetInClip(clip: HTMLElement, row: HTMLElement): number {
+    return row.getBoundingClientRect().top - clip.getBoundingClientRect().top;
+  }
 
   $effect.pre(() => {
     const key = mountedHeadKey;
-    const previous = headSeen;
-    headSeen = key;
-    headAdvance = null;
     const clip = measuredClip;
-    if (!clip || previous === null || key === null || key === previous) return;
-    headAdvance = captureActivityRunHead(clip, key);
+    const row = clip && key ? clip.querySelector<HTMLElement>(`[data-run-key="${CSS.escape(key)}"]`) : null;
+    headAdvance = clip && row ? { row, offset: offsetInClip(clip, row) } : undefined;
   });
 
-  // The markup passes the head row's key, not the node: a new key re-creates
-  // this attachment, so it runs on the same flush as the measurement above
-  // and on no other.
+  // Keep both reads in the same flush. WebKit can clamp to the range
+  // after removing the old head but before laying out the new tail.
+  // The surviving row already reflects that movement.
   function holdHeadRow(_headKey: string | null): Attachment<HTMLElement> {
     return (clip) => holdAdvancedHead(clip);
   }
 
   function holdAdvancedHead(clip: HTMLElement): void {
     const advance = headAdvance;
-    headAdvance = null;
-    if (!advance) return;
-    const metrics = readScrollMetrics(clip);
-    const shift = activityRunHeadShift(clip, advance, metrics);
-    if (shift === null) return;
-    shiftRows(clip, metrics, shift);
+    headAdvance = undefined;
+    if (!advance || !clip.contains(advance.row)) return;
+    const shift = offsetInClip(clip, advance.row) - advance.offset;
+    shiftRows(clip, readScrollMetrics(clip), shift);
     stick?.markStructuralContentPending();
     stick?.observe('live-content');
   }
@@ -768,50 +743,54 @@
           style={`max-height:${ACTIVITY_RUN_CAP_CSS}`}
           use:nestedScroll
           {@attach mountClip}
-          {@attach observeExpansion(mountedWindowKey)}
+          {@attach observeActivityRunExpansion}
           {@attach attachClip}
           {@attach holdHeadRow(mountedHeadKey)}
           {@attach focusRequestedRow(pane.activityRuns.revision)}
           data-testid="activity-run-clip"
           data-scroll-owner={stick ? 'controller' : 'settle'}
         >
+          <!-- The outer box owns the range. The inner box measures the
+               natural height including the first and last row margins. -->
           <div>
-            {#if hiddenEarlier > 0}
-              <ActivityRunBoundary
-                count={hiddenEarlier}
-                edge="earlier"
-                pending={fetchingEarlier}
-                onclick={() => {
-                  stick?.beginReaderLayout();
-                  void mountEarlier();
-                }}
-              />
-            {/if}
-            <!-- The wrapper carries the row's index because that is the only
-                 handle a jump has on a non-leaf row: only leaves emit
-                 `data-item-id`, and a hit inside a subagent card resolves to
-                 the card. It carries the node key for the head compensation,
-                 which needs the row across a flush that re-indexes it. A
-                 plain div, so row margins keep collapsing exactly as they
-                 did when these rows were the virtualizer's own. -->
-            {#each mountedChildren as child, i (timelineNodeKey(child))}
-              <div
-                data-run-child={mountedFrom + i}
-                data-run-key={timelineNodeKey(child)}
-                class={cutThrough && pendingCut?.isCut(child) ? PENDING_CUT_DIM_CLASS : undefined}
-                data-pending-cut={cutThrough && pendingCut?.isCut(child) ? 'true' : undefined}
-              >
-                {@render renderNode(child, depth)}
-              </div>
-            {/each}
-            {#if hiddenLater > 0}
-              <ActivityRunBoundary
-                count={hiddenLater}
-                edge="later"
-                pending={fetchingLater}
-                onclick={mountLater}
-              />
-            {/if}
+            <div class="flow-root">
+              {#if hiddenEarlier > 0}
+                <ActivityRunBoundary
+                  count={hiddenEarlier}
+                  edge="earlier"
+                  pending={fetchingEarlier}
+                  onclick={() => {
+                    stick?.beginReaderLayout();
+                    void mountEarlier();
+                  }}
+                />
+              {/if}
+              <!-- The wrapper carries the row's index because that is the only
+                   handle a jump has on a non-leaf row: only leaves emit
+                   `data-item-id`, and a hit inside a subagent card resolves to
+                   the card. It carries the node key for the head compensation,
+                   which needs the row across a flush that re-indexes it. A
+                   plain div, so row margins keep collapsing exactly as they
+                   did when these rows were the virtualizer's own. -->
+              {#each mountedChildren as child, i (timelineNodeKey(child))}
+                <div
+                  data-run-child={mountedFrom + i}
+                  data-run-key={timelineNodeKey(child)}
+                  class={cutThrough && pendingCut?.isCut(child) ? PENDING_CUT_DIM_CLASS : undefined}
+                  data-pending-cut={cutThrough && pendingCut?.isCut(child) ? 'true' : undefined}
+                >
+                  {@render renderNode(child, depth)}
+                </div>
+              {/each}
+              {#if hiddenLater > 0}
+                <ActivityRunBoundary
+                  count={hiddenLater}
+                  edge="later"
+                  pending={fetchingLater}
+                  onclick={mountLater}
+                />
+              {/if}
+            </div>
           </div>
         </div>
         <!-- Top fade, the run's own copy of the conversation's: rows dissolve

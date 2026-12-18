@@ -17,6 +17,7 @@ import { reviewStateForPane, type ReviewPaneState } from '../../stores/reviewPan
 import { reviewSubjectForPane } from '../../stores/reviewOpenIntent';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import type { DiffReviewComment } from '../../types/models';
+import { wheelIntent } from '../../../test/helpers/browserFrames';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 
@@ -155,10 +156,7 @@ describe.each(['desktop', 'compact'] as const)('a comment whose file changed, %s
     const start = el.scrollTop;
 
     // Input arrived, but the browser has yet to deliver any of its travel.
-    // WebKit also scrolls on synthetic wheels. Suppress that default after
-    // the app sees this event so the step below supplies all the travel.
-    el.addEventListener('wheel', (event) => event.preventDefault(), { once: true });
-    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }));
+    wheelIntent(el, 120);
     current = patch(5);
     await reload(review);
     expect(document.activeElement).toBe(area);

@@ -14,7 +14,7 @@ import type {
   RowEstimate,
   TimelineVirtualizerHandle,
 } from '../../utils/virtual/types';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import {
@@ -734,7 +734,7 @@ describe('exact leading header', () => {
   it('releases a change when measurement saw the travel before the scroll event', async () => {
     const { scrollEl, harness, shifts } = await readingThroughHeaderResize(60, 60, 1250);
     await waitForStableGeometry(scrollEl, 'reader away from both edges');
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    wheelIntent(scrollEl, -40);
     scrollEl.scrollTop -= 40;
     harness.setHeaderSize(220);
     await tick();
@@ -754,7 +754,7 @@ describe('exact leading header', () => {
 
     // Input reaches the new range before WebKit reports the +200 write.
     // A subpixel readback difference on that write is not reader travel.
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
+    wheelIntent(scrollEl, -15);
     const echo = vi.spyOn(scrollEl, 'scrollTop', 'get').mockReturnValueOnce(620.0001);
     try {
       scrollEl.dispatchEvent(new Event('scroll'));
@@ -762,7 +762,7 @@ describe('exact leading header', () => {
       echo.mockRestore();
     }
     scrollEl.dispatchEvent(new Event('scrollend'));
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -15 }));
+    wheelIntent(scrollEl, -15);
 
     // A host resize and a header measurement see 10 px each before
     // the next scroll event. Its echo contributes no further movement.
@@ -784,7 +784,7 @@ describe('exact leading header', () => {
 
   it.each(['host', 'event'])('excludes a resize clamp from a wheel step seen first by the %s', async (first) => {
     const { scrollEl, list, shifts } = await readingThroughHeaderResize(60, 220, 700);
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+    wheelIntent(scrollEl, -100);
     scrollEl.style.height = '1500px';
     expect(scrollEl.scrollTop).toBe(600);
     if (first === 'host') list.revalidate();
@@ -889,7 +889,7 @@ describe('exact leading header', () => {
       scrollEl.dispatchEvent(new Event('scroll'));
     };
     stick.readAt(end - 120);
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 330 }));
+    wheelIntent(scrollEl, 330);
     step(end - 100);
     harness.setHeaderSize(220);
     await tick();
@@ -1564,7 +1564,7 @@ describe('straddling-row attribution (reading anchor)', () => {
     // hands it to the reader. Resize before the first scroll event.
     await raf();
     scrollEl.scrollTop -= lead;
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -90 }));
+    wheelIntent(scrollEl, -90);
     expect(stick.isSticky).toBe(false);
     // An end queued by the previous follow write can arrive before
     // this gesture has moved the viewport.

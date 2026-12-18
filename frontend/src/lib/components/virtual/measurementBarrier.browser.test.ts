@@ -18,16 +18,25 @@ it('commits fresh geometry for retained rows and expanded mount windows before c
   try {
     await waitFor(() => Boolean(app.handle()), 'virtualizer handle');
     const list = app.handle()!;
-    await list.measureMountedRows(new AbortController().signal);
+    await list.holdForRowMeasurements(new AbortController().signal);
     const before = list.sizeAt(59);
     await raf();
     app.resizeRow('row-59', 20);
     await tick();
-    await list.measureMountedRows(new AbortController().signal);
+    await list.holdForRowMeasurements(new AbortController().signal);
     expect(list.sizeAt(59)).toBe(20);
     expect(before).toBe(100);
+    // A replacement can redistribute height without changing the total.
+    await raf();
+    const total = list.getTotalSize();
+    app.resizeRow('row-59', 60);
+    app.resizeRow('row-58', 60);
+    await tick();
+    await list.holdForRowMeasurements(new AbortController().signal);
+    expect([list.sizeAt(58), list.sizeAt(59)]).toEqual([60, 60]);
+    expect(list.getTotalSize()).toBe(total);
     // Unchanged rows still produce a fresh measurement and complete.
-    await list.measureMountedRows(new AbortController().signal);
+    await list.holdForRowMeasurements(new AbortController().signal);
     await raf();
     expect(errors.messages).toEqual([]);
   } finally {
@@ -54,7 +63,7 @@ it('remeasures just the retained row affected by a disclosure and skips an offsc
   try {
     await waitFor(() => Boolean(app.handle()), 'virtualizer handle');
     const list = app.handle()!;
-    await list.measureMountedRows(signal);
+    await list.holdForRowMeasurements(signal);
     await raf();
     const mounted = Array.from(host.querySelectorAll<HTMLElement>('[data-row-index]'));
     expect(mounted.length).toBeGreaterThan(2);
@@ -64,12 +73,12 @@ it('remeasures just the retained row affected by a disclosure and skips an offsc
     const offscreen = mounted[0]!.dataset.rowIndex === '0' ? 99 : 0;
 
     observe.mockClear();
-    await list.measureMountedRows(signal, (i) => i === offscreen);
+    await list.holdForRowMeasurements(signal, (i) => i === offscreen);
     expect(observe).not.toHaveBeenCalled();
 
     app.resizeRow(String(index), 140);
     await tick();
-    await list.measureMountedRows(signal, (i) => i === index);
+    await list.holdForRowMeasurements(signal, (i) => i === index);
     expect(list.sizeAt(index)).toBe(140);
     const retained = new Set(mounted.map((el) => el.closest('[data-virtual-row]')));
     const observed = observe.mock.calls.map(([element]) => element).filter((element) => retained.has(element));
@@ -95,18 +104,18 @@ it('cancels a hidden measurement and completes an overlapping replacement and un
   try {
     await waitFor(() => Boolean(app.handle()), 'virtualizer handle');
     const list = app.handle()!;
-    await list.measureMountedRows(new AbortController().signal);
+    await list.holdForRowMeasurements(new AbortController().signal);
     await raf();
     host.style.display = 'none';
     const abort = new AbortController();
-    const cancelled = list.measureMountedRows(abort.signal);
-    const next = list.measureMountedRows(new AbortController().signal);
+    const cancelled = list.holdForRowMeasurements(abort.signal);
+    const next = list.holdForRowMeasurements(new AbortController().signal);
     abort.abort();
     await cancelled;
     host.style.display = '';
     await next;
     await raf();
-    const pending = list.measureMountedRows(new AbortController().signal);
+    const pending = list.holdForRowMeasurements(new AbortController().signal);
     await unmount(app);
     mounted = false;
     await pending;

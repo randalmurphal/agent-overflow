@@ -555,49 +555,26 @@ An expanded payload is not activity. It is content the reader explicitly
 asked for, so the cap grows by exactly what expansion added and reading a
 diff inside a run never means scroll-within-scroll.
 
-`observeActivityRunExpansion` (`utils/activityRunClip.ts`) owns the clip's
-`max-height` after mount. It pairs a MutationObserver on `aria-expanded`
-(which bodies count) with a ResizeObserver on those bodies (what each
-contributes) and a MutationObserver on the expanded bodies' content (a
-payload or streamed text landing). A body change and its cap must reach one
-paint together: the clip pins or clamps its inner `scrollTop` against the
-cap current at layout time, so a cap landing a frame late moved the clicked
-row by the body's height and back. Mutation-announced changes are measured
-and written on the microtask after their flush, before layout and before the
-toggle's anchor hold reads geometry. Only a resize with no mutation (width
-reflow, a font or image load) takes the ResizeObserver path, which measures
-on the next frame because writing an observed ancestor from inside a
-delivery is the loop Chromium reports. Retargeting from the mounted-set
-effect reads no geometry. Bodies are found
-through the disclosure contract (`aria-expanded` + `aria-controls` on a
-`TranscriptDisclosureHeader`) rather than a marker attribute rows have to
-remember: a body that skipped the query would be an accessibility defect
-first, so a new expandable body cannot silently opt out of the cap while
-staying correct for a screen reader. Ids resolve **within the clip**, so one
-run's open diff cannot lift another's cap, and a nested body inside an
-expanded ancestor is dropped because the ancestor's height already includes
-it.
+The clip owns one `observeActivityRunExpansion` attachment for its
+lifetime. It watches changes to the mounted rows, `aria-expanded` on
+disclosure controls and the content of open bodies. The control's
+`aria-controls` identifies the body within the clip. Only the outermost
+open bodies count, since their height includes any nested expansions.
 
-"What expansion added" is the body's height **minus its collapsed
-baseline**, because two body kinds exist. Mount-on-expand bodies (tool
-payloads, subagent cards) are absent while collapsed: baseline zero, whole
-height counts. Always-mounted bodies (the tail-clamped reasoning rows, a
-command result's output pane) show a clamped preview while collapsed; that
-preview is activity already inside the base cap's budget, and counting the
-whole expanded height grew the run by the preview's height on top of what
-the reader's expansion actually revealed. Visibly, expanding a short think
-block added no height to the row while the run grew by three lines. The
-baseline comes from `data-collapsed-lines` when the body declares a fixed
-line clamp (exact at any moment: `min(height, N lines)` is what collapsing
-would show, so it cannot go stale while an expanded body keeps streaming),
-else from the height last measured while the body's disclosure was
-collapsed (the content-dependent previews, recorded per body *element* in
-a module-level WeakMap, because the run recreates its observers on every
-mounted-set change and the baseline must survive that for a body that can
-no longer be re-measured). Collapsed bodies are resize-observed too: their
-current size is tomorrow's baseline, and for a body whose trigger remounts
-on toggle (a command result swapping its load control) the content swap's
-resize is the only signal the toggle emits.
+A body that mounts on expansion contributes its full height. A preview
+that was already visible contributes only the growth beyond its collapsed
+height. For fixed line clamps, `data-collapsed-lines` and the current
+line height give that baseline even as content arrives. Other previews
+use the last collapsed height measured for that element in this clip.
+
+Both scroll drivers observe the range box. Its inner flow root measures
+the natural row height including margins. While the cap is raised, the
+range box keeps that height as a minimum. WebKit can otherwise clamp
+the position after removing content but before applying the lower cap.
+A mutation updates the minimum and cap together before the toggle's
+anchor hold reads geometry. On a resize alone, such as a font change,
+reserve any growth that already fits. Defer changes to the actual size
+of an observed ancestor until the next frame.
 
 ### Scrollbar width: hard constraint
 
@@ -808,34 +785,18 @@ window governs DOM only.
 
 ### An appended row glides, even where the window slid under it
 
-The implicit head trim above has a second victim: the reader who **is**
-following. A tail-following window starts at `children.length - rows`, so an
-appended row drops one off the head in the same flush: the clip's content
-shrinks by the dropped row and grows by the new one.
+When the window advances, an append removes a row at the head. If both
+rows have equal height, the content observer sees no change in total
+height. The clip still needs to glide over the new row.
 
-That is worse than a stationary-content problem. With the two rows roughly the
-same height the content's TOTAL barely changes, so the controller's geometry
-observer reports a delta near zero, no spring has anything to chase, and the
-rows on screen are instead displaced upward by a row height in one frame. A run
-glides through its first `mountedRows` rows and starts teleporting from the next
-one on: streaming tool calls jumped while thinking text growing 1→2→3 lines
-(growth with no slide) glided throughout, which is exactly how it was reported.
-
-`ActivityRun.svelte` compensates the head advance in one flush.
-
-- Before the DOM update, `captureActivityRunHead` records the surviving
-  row's position within the clip and the clip's scroll offset.
-- After the update, `activityRunHeadShift` separates the change in layout
-  from the reader's travel. The shift accounts for any shrink the browser
-  already absorbed. `markStructuralContentPending()` and
-  `observe('live-content')` let the spring follow the new tail even when
-  the total mounted height stayed constant.
-
-The head is tracked by row identity (`timelineNodeKey`, carried on the wrapper
-as `data-run-key`), not by `mountedFrom`. Members fetched above the loaded span
-shift every index without moving a mounted row, so an index read against the
-previous flush's DOM names a different row, and the hold would apply a bogus
-splice and start a follow glide.
+`ActivityRun.svelte` measures the new head's position relative to the
+clip before and after the same synchronous flush. It locates the surviving
+row by `data-run-key` because loading earlier history can move every
+index without moving a row. The change in its position already includes
+any clamp the browser applied while removing the old head. The clip
+corrects only the remaining displacement, then calls
+`markStructuralContentPending()` and `observe('live-content')` to follow
+the new tail.
 
 During [native scrolling](frontend-scroll.md#native-travel-during-layout)
 the clip holds a correction in layout and saves the reading position in

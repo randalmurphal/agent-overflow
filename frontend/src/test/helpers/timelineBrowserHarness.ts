@@ -19,7 +19,7 @@ import type { Item } from '../../lib/types/models';
 import type { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
 import { setBindingMock } from '../mocks/bindings-app';
 import { buildPane, makeItem, makeThread } from './chat';
-import { raf, waitFor } from './browserFrames';
+import { raf, waitFor, wheelIntent } from './browserFrames';
 import { makeSettings } from './settings';
 
 // ~44 markdown rows at 100-200px rendered height each ≈ 6-8k px of scrollback
@@ -282,7 +282,7 @@ export async function userScrollTo(
   const start = scrollEl.scrollTop;
   const deltaY = targetTop < start ? -120 : 120;
   for (let i = 1; i <= steps; i += 1) {
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+    wheelIntent(scrollEl, deltaY);
     scrollEl.scrollTop = start + ((targetTop - start) * i) / steps;
     await raf();
     await raf();

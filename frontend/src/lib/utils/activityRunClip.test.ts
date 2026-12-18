@@ -7,10 +7,7 @@ import {
   ACTIVITY_RUN_ROW_REM,
   activityRunClipMaxHeight,
   activityRunDisclosureBodies,
-  activityRunExpandedHeight,
-  activityRunRecordCollapsedHeights,
-  captureActivityRunHead,
-  activityRunHeadShift,
+  ActivityRunLift,
   activityRunShouldMountEarlier,
   observeActivityRunExpansion,
 } from './activityRunClip';
@@ -48,33 +45,6 @@ describe('the cap', () => {
 
   it('keeps its px mirror in step, so placement estimates cannot drift', () => {
     expect(ACTIVITY_RUN_CAP_REM_PX).toBe(ACTIVITY_RUN_CAP_REM * 16);
-  });
-});
-
-describe('holding a row across a window slide', () => {
-  it('discards a row outside the window before or after the slide', () => {
-    const clip = clipWith('<div data-run-key="l:t:a12"></div>');
-    expect(captureActivityRunHead(clip, 'l:t:a40')).toBeNull();
-    const head = captureActivityRunHead(clip, 'l:t:a12')!;
-    head.row.remove();
-    expect(activityRunHeadShift(clip, head, clip)).toBeNull();
-  });
-
-  it.each([
-    ['native travel', 220, 800, -50],
-    ['an absorbed clamp', 250, 550, 0],
-    ['no travel', 300, 800, -50],
-  ] as const)('keeps the row through %s while the head advances', (_kind, scrollTop, scrollHeight, expected) => {
-    const clip = clipWith('<div data-run-key="l:t:a12"></div>');
-    const row = clip.firstElementChild!;
-    let rowTop = 400;
-    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, rowTop - clip.scrollTop, 80, 24));
-    clip.scrollTop = 300;
-    const head = captureActivityRunHead(clip, 'l:t:a12')!;
-    rowTop -= 50;
-    clip.scrollTop = scrollTop;
-    const metrics = { scrollTop, scrollHeight, clientHeight: 300 };
-    expect(activityRunHeadShift(clip, head, metrics)).toBe(expected);
   });
 });
 
@@ -212,52 +182,57 @@ describe('activityRunDisclosureBodies', () => {
   });
 });
 
-describe('activityRunExpandedHeight', () => {
+describe('ActivityRunLift', () => {
   it('sums whole heights for mount-on-expand bodies', () => {
+    const lift = new ActivityRunLift();
     // Nothing was on screen while collapsed, so the whole height is what
     // expansion added.
     const first = stampHeight(document.createElement('div'), 120);
     const second = stampHeight(document.createElement('div'), 80);
 
-    expect(activityRunExpandedHeight([first, second])).toBe(200);
+    expect(lift.expandedHeight([first, second])).toBe(200);
   });
 
   it('is zero with nothing expanded', () => {
-    expect(activityRunExpandedHeight([])).toBe(0);
+    const lift = new ActivityRunLift();
+    expect(lift.expandedHeight([])).toBe(0);
   });
 
   it('subtracts the height a body already had while collapsed', () => {
+    const lift = new ActivityRunLift();
     // The always-mounted kind: its preview was on screen inside the base
     // cap's budget before the reader expanded it, so only the growth lifts
     // the cap.
     const body = stampHeight(document.createElement('div'), 60);
-    activityRunRecordCollapsedHeights([body]);
+    lift.recordPreviews([body]);
     stampHeight(body, 200);
 
-    expect(activityRunExpandedHeight([body])).toBe(140);
+    expect(lift.expandedHeight([body])).toBe(140);
   });
 
   it('never contributes negatively', () => {
+    const lift = new ActivityRunLift();
     // An expanded body can measure SHORTER than its recorded collapsed
     // height for a frame (content swapped before layout settles); the cap
     // must not shrink below its base for it.
     const body = stampHeight(document.createElement('div'), 60);
-    activityRunRecordCollapsedHeights([body]);
+    lift.recordPreviews([body]);
     stampHeight(body, 40);
 
-    expect(activityRunExpandedHeight([body])).toBe(0);
+    expect(lift.expandedHeight([body])).toBe(0);
   });
 
   it('re-records a collapsed preview that grew before expansion', () => {
+    const lift = new ActivityRunLift();
     // A reasoning tail fills its clamp while collapsed; only the latest
     // collapsed height is what expansion replaces.
     const body = stampHeight(document.createElement('div'), 20);
-    activityRunRecordCollapsedHeights([body]);
+    lift.recordPreviews([body]);
     stampHeight(body, 58);
-    activityRunRecordCollapsedHeights([body]);
+    lift.recordPreviews([body]);
     stampHeight(body, 200);
 
-    expect(activityRunExpandedHeight([body])).toBe(142);
+    expect(lift.expandedHeight([body])).toBe(142);
   });
 });
 
@@ -266,7 +241,7 @@ describe('observeActivityRunExpansion', () => {
   class RecordingObserver {
     static made: RecordingObserver[] = [];
     readonly targets = new Set<Node>();
-    constructor(readonly callback: () => void) {
+    constructor(readonly callback: (entries: { type: string }[]) => void) {
       RecordingObserver.made.push(this);
     }
     observe(target: Node): void {
@@ -285,7 +260,7 @@ describe('observeActivityRunExpansion', () => {
     RecordingObserver.made = [];
     vi.stubGlobal('ResizeObserver', RecordingObserver);
     vi.stubGlobal('MutationObserver', RecordingObserver);
-    const clip = clipWith(`${disclosure('a', true)}<div id="a"></div>${disclosure('b', false)}<div id="b"></div>`);
+    const clip = clipWith(`<div><div>${disclosure('a', true)}<div id="a"></div>${disclosure('b', false)}<div id="b"></div></div></div>`);
     const a = clip.querySelector<HTMLElement>('#a')!;
     const b = clip.querySelector<HTMLElement>('#b')!;
     const stop = observeActivityRunExpansion(clip);
@@ -294,9 +269,10 @@ describe('observeActivityRunExpansion', () => {
 
     clip.querySelector('[aria-controls="a"]')!.setAttribute('aria-expanded', 'false');
     clip.querySelector('[aria-controls="b"]')!.setAttribute('aria-expanded', 'true');
-    RecordingObserver.made.find((observer) => observer.targets.has(clip))!.callback();
+    RecordingObserver.made.find((observer) => observer.targets.has(clip))!.callback([{ type: 'attributes' }]);
     expect([watching(clip), watching(a), watching(b)]).toEqual([1, 1, 2]);
 
+    expect(RecordingObserver.made).toHaveLength(2);
     stop();
     expect(RecordingObserver.made.every((observer) => observer.targets.size === 0)).toBe(true);
   });

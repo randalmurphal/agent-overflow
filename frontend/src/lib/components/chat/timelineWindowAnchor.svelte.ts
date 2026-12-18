@@ -1,21 +1,26 @@
 // Window retention and activity-run layout use the same mounted row geometry.
 
 import { tick } from 'svelte';
+import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
 import type { RunLayoutChange } from '../../stores/threadPaneShared';
 import type { PaneSession, TimelineWindow } from '../../stores/threadPaneRoles';
 import type { UseStickToBottomController } from '../../utils/scroll/index.svelte';
-import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
+import type { MeasuredTimeline } from '../../utils/virtual/types';
 import { collectTimelineNodeItemIds, type TimelineNode } from '../../utils/subagentGrouping';
 import {
   captureTimelineAnchor,
   captureTimelineTailAnchor,
   type TimelineTailAnchor,
+  type TimelineTailGeometry,
 } from './timelineScroll';
+
+type WindowList = TimelineTailGeometry &
+  Pick<MeasuredTimeline, 'getScrollOffset' | 'scrollToIndex' | 'holdForRowMeasurements'>;
 
 export interface TimelineWindowAnchorOptions {
   getPane(): PaneSession & TimelineWindow;
   stick: UseStickToBottomController;
-  getListRef(): TimelineVirtualizerHandle | undefined;
+  getListRef(): WindowList | undefined;
   getScrollEl(): HTMLDivElement | undefined;
   getRevealedNodes(): TimelineNode[];
   findTimelineNodeIndex(itemId: string): number;
@@ -112,7 +117,9 @@ export function createTimelineWindowAnchor(
       release();
       throw error;
     }
-    void settleLayout(signal, layout, follow, anchor).finally(release);
+    void settleLayout(signal, layout, follow, anchor).finally(release).catch(error => {
+      reportFrontendDiagnostic('timeline: activity layout failed', String(error));
+    });
   }
 
   async function settleLayout(
@@ -140,7 +147,7 @@ export function createTimelineWindowAnchor(
     // virtualizer's measurement and index correction, including unchanged
     // sizes. An offscreen automatic collapse needs no forced measurements.
     const nodes = options.getRevealedNodes();
-    await list.measureMountedRows(signal, (index) => {
+    await list.holdForRowMeasurements(signal, (index) => {
       const node = nodes[index];
       if (node?.kind !== 'activity_run') return false;
       return layout.source === 'reader'

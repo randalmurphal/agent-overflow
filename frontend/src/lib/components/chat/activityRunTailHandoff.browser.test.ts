@@ -27,7 +27,7 @@ import '../../../app.css';
 import { tick } from 'svelte';
 import { registerNestedScroller } from '../../utils/scroll/wheelAttribution';
 import { makeItem } from '../../../test/helpers/chat';
-import { holdGestureClock, raf, waitFor } from '../../../test/helpers/browserFrames';
+import { holdGestureClock, raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { expectReaderThumb } from '../../../test/helpers/listScrollbar';
 import {
   mountTimeline,
@@ -193,7 +193,7 @@ describe('tail handoff', () => {
         expect(clip.dataset.scrollOwner).toBe('controller');
         expect(clip.scrollTop).toBe(parked);
       } else if (finish === 'escape') {
-        clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+        wheelIntent(clip, -120);
         clip.scrollTop = parked - 20;
         const escaped = clip.scrollTop;
         await waitFor(() => clip.dataset.scrollOwner === 'settle', 'retirement after user escape');
@@ -361,7 +361,7 @@ describe('tail handoff', () => {
     const driver = phase === 'live' ? 'controller' : 'settle';
     await waitFor(() => clip.dataset.scrollOwner === driver, driver);
     expect(clip.scrollTop).toBeGreaterThan(120);
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    wheelIntent(clip, -120);
     clip.scrollTop -= 120;
     await raf();
     await expectReaderThumb(clip);
@@ -393,12 +393,13 @@ describe('tail handoff', () => {
     output.scrollTop = 80;
     const release = registerNestedScroller(output);
     const touch = (type: string, y: number) => {
-      output.dispatchEvent(new TouchEvent(type, {
-        bubbles: true, touches: [new Touch({ identifier: 1, target: output, clientY: y })],
-      }));
+      // WebKit exposes TouchEvent but does not allow constructing Touch.
+      const event = new TouchEvent(type, { bubbles: true });
+      Object.defineProperty(event, 'touches', { value: [{ identifier: 1, target: output, clientY: y }] });
+      output.dispatchEvent(event);
     };
     const up = (y: number) => {
-      if (source === 'wheel') output.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+      if (source === 'wheel') wheelIntent(output, -80);
       else touch('touchmove', y);
     };
     try {
@@ -434,7 +435,7 @@ describe('tail handoff', () => {
   it.each(['live', 'settled', 'closing'])('yields to wheel input before native travel in a %s run', async (phase) => {
     const { pane, threadId, clip, close } = await mountInputRun(phase);
     const before = clip.scrollTop;
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    wheelIntent(clip, -80);
     if (phase === 'closing') await close();
     await burstGrowth(pane, threadId, 21, 1);
     await raf();
@@ -465,7 +466,7 @@ describe('tail handoff', () => {
     expect(Number(bar.getAttribute('aria-valuenow'))).toBe(
       Math.round(100 * parked / (clip.scrollHeight - clip.clientHeight)),
     );
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    wheelIntent(clip, -80);
     clock.release();
     await tick();
     await raf();

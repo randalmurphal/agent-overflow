@@ -169,9 +169,6 @@ export type VirtualizerScrollHost =
 export interface TimelineVirtualizerHandle {
   scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
   revalidate(): void;
-  /** Resolve after the selected mounted rows have remeasured and the
-   * resulting window has committed. Omit select for a full replacement. */
-  measureMountedRows(signal: AbortSignal, select?: (index: number) => boolean): Promise<void>;
   getScrollOffset(): number;
   getViewportSize(): number;
   getScrollSize(): number;
@@ -184,4 +181,11 @@ export interface TimelineVirtualizerHandle {
   measuredSizes(): Map<unknown, number>;
   /** Key of the held row at a scroll offset; undefined with no rows. */
   keyAt(offset: number): unknown;
+}
+
+/** Activity disclosures and history installs hold a scroll policy through
+ * fresh measurement, including unchanged heights. The wait ends at commit,
+ * abort or list destruction. Its end only authorizes releasing the hold. */
+export interface MeasuredTimeline extends TimelineVirtualizerHandle {
+  holdForRowMeasurements(signal: AbortSignal, select?: (index: number) => boolean): Promise<void>;
 }

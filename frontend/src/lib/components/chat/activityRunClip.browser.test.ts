@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 // The REAL production stylesheet: every assertion here is coupled to the
 // `.pane-scroll-surface` rules in app.css (zero-width native bar — the clip
 // carries that class alongside `.activity-run-clip`) and to the
@@ -82,7 +83,10 @@ function mountColumn(): { prose: HTMLElement; clip: HTMLElement; content: HTMLEl
   clip.className = 'activity-run-clip pane-scroll-surface overflow-y-auto overflow-x-hidden';
   clip.style.maxHeight = activityRunClipMaxHeight(0);
   const content = document.createElement('div');
-  clip.appendChild(content);
+  content.className = 'flow-root';
+  const range = document.createElement('div');
+  range.appendChild(content);
+  clip.appendChild(range);
   run.appendChild(clip);
   column.append(prose, run);
   host.appendChild(column);
@@ -303,12 +307,9 @@ describe('activity run clip — the cap', () => {
     stop();
   });
 
-  it('keeps a sibling lift applied while one of two open bodies collapses', async () => {
-    // The collapse is announced by a mutation, and the measurement it needs
-    // forces a layout. Taken with the sibling's lift dropped, that layout
-    // would clamp the clip's scrollTop by the sibling's height. The last
-    // measured lift of the bodies still open is written first, so the read
-    // happens against a cap that already excludes only the collapsed body.
+  it.each(['steady', 'just grown'])('keeps the end when one of two open bodies collapses (%s)', async (state) => {
+    const errors = captureResizeObserverLoopErrors();
+    onTestFinished(errors.stop);
     const { clip, content } = mountColumn();
     rows(content, 40);
     const bodies = [1, 2].map((n) => {
@@ -322,31 +323,54 @@ describe('activity run clip — the cap', () => {
       return { trigger, body };
     });
     const stop = observeActivityRunExpansion(clip);
+    onTestFinished(stop);
     await afterDelivery();
     expect(activityRunClipLiftPx(clip)).toBe(200);
+    if (state === 'just grown') {
+      // Enter the next frame after resize delivery and before its
+      // deferred measurement.
+      (content.firstElementChild as HTMLElement).style.height = '140px';
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
     clip.scrollTop = clip.scrollHeight;
     const bottomGap = () => clip.scrollHeight - clip.scrollTop - clip.clientHeight;
     expect(bottomGap()).toBeLessThanOrEqual(ROUND_PX);
 
-    const seen: number[] = [];
-    // Every geometry read the collapse takes must see the sibling's cap.
-    const origGBCR = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = function (this: Element) {
-      seen.push(activityRunClipLiftPx(clip));
-      return origGBCR.call(this);
-    };
-    try {
-      bodies[0].trigger.setAttribute('aria-expanded', 'false');
-      bodies[0].body.remove();
-      await afterMutationObservers();
-    } finally {
-      Element.prototype.getBoundingClientRect = origGBCR;
-    }
-    expect(seen.length).toBeGreaterThan(0);
-    for (const lift of seen) expect(lift).toBe(100);
+    // Change text elsewhere in the same flush. WebKit can lay out the
+    // removed body against the old cap before applying the new style.
+    content.firstElementChild!.firstChild!.nodeValue = 'updated row';
+    bodies[0].trigger.setAttribute('aria-expanded', 'false');
+    bodies[0].body.remove();
+    await afterMutationObservers();
     expect(activityRunClipLiftPx(clip)).toBe(100);
     // The clip lost exactly the collapsed body: still resting on its last row.
     expect(bottomGap()).toBeLessThanOrEqual(ROUND_PX);
+    await afterDelivery();
+    expect(errors.messages).toEqual([]);
+  });
+
+  it('keeps the range current across a window change and a collapse before the next frame', async () => {
+    const { clip, content } = mountColumn();
+    rows(content, 40);
+    const stop = observeActivityRunExpansion(clip);
+    const row = document.createElement('div');
+    row.innerHTML = '<button aria-expanded="true" aria-controls="body-1"></button><div id="body-1" style="height:220px"></div>';
+    content.append(row);
+    await afterMutationObservers();
+    expect(activityRunClipLiftPx(clip)).toBe(220);
+    clip.scrollTop = clip.scrollHeight;
+    const top = clip.scrollTop;
+
+    content.firstElementChild!.remove();
+    await afterMutationObservers();
+    expectHeightNear(clip.scrollHeight, content.offsetHeight);
+    expectHeightNear(clip.scrollTop, top - 40);
+    content.firstElementChild!.firstChild!.nodeValue = 'updated row';
+    row.firstElementChild!.setAttribute('aria-expanded', 'false');
+    row.lastElementChild!.remove();
+    await afterMutationObservers();
+    expect(activityRunClipLiftPx(clip)).toBe(0);
+    expectHeightNear(clip.scrollTop, top - 40);
     stop();
   });
 
@@ -401,6 +425,14 @@ describe('activity run clip — the cap', () => {
     body.style.height = '160.5px';
     await afterDelivery();
     expect(activityRunClipLiftPx(clip)).toBe(160.5);
+
+    clip.scrollTop = clip.scrollHeight;
+    const top = clip.scrollTop;
+    body.style.height = '60.5px';
+    await afterDelivery();
+    expect(activityRunClipLiftPx(clip)).toBe(60.5);
+    expectHeightNear(clip.scrollTop, top);
+    expectHeightNear(clip.scrollHeight, content.offsetHeight);
     stop();
   });
 });
@@ -420,11 +452,6 @@ describe('activity run clip — margins', () => {
     expect(row.offsetHeight).toBe(100);
     expect(clip.clientHeight).toBe(120);
     expect(clip.scrollHeight).toBe(120);
-    // The margin does collapse through the plain content wrapper, so the
-    // inner controller's contentEl geometry runs a constant under the clip's
-    // scrollHeight. Harmless — it reads content height as a GROWTH signal,
-    // and a fixed offset cannot change a delta — but pinned so a future
-    // reader does not chase the discrepancy.
-    expect(content.offsetHeight).toBe(100);
+    expect(content.offsetHeight).toBe(120);
   });
 });
