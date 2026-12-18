@@ -23,9 +23,10 @@
     limits?: HeldLimits;
     viewportPx?: number;
     anchor?: ListAnchor;
+    onRowLeave?: (id: string) => void;
   }
 
-  let { initialRows, limits, viewportPx = 600, anchor = 'row' }: Props = $props();
+  let { initialRows, limits, viewportPx = 600, anchor = 'row', onRowLeave }: Props = $props();
 
   // svelte-ignore state_referenced_locally -- seed copy by design; the
   // fixture owns the rows after mount (setRows).
@@ -85,7 +86,7 @@
       {scrollHost}
     >
       {#snippet children(row: LongListRow)}
-        <div data-row-id={row.id} data-row-index={row.index} style="height: {row.heightPx}px;">{row.id}</div>
+        <div {@attach () => () => onRowLeave?.(row.id)} data-row-id={row.id} data-row-index={row.index} style="height: {row.heightPx}px;">{row.id}</div>
       {/snippet}
     </LongListVirtualizer>
   </div>

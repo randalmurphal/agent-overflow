@@ -60,6 +60,7 @@ function mountHarness(
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
+    onRowRender: (id: string) => void;
     onCompensation: (compensation: ScrollCorrection) => void;
     applyScrollTarget: (top: number) => void;
     onContentGeometry: (sample: ContentGeometrySample) => void;
@@ -273,6 +274,34 @@ describe('mount + tail seeding', () => {
     } finally {
       hit.mockRestore();
     }
+  });
+
+  it('renders an offscreen edit only when that row slides into the window', async () => {
+    const rendered: string[] = [];
+    const isExact = vi.fn(() => true);
+    const { harness, scrollEl } = mountHarness({
+      estimate: { at: () => ROW_PX, isExact },
+      onRowRender: (id) => rendered.push(id),
+    });
+    await waitForStableGeometry(scrollEl, 'mount');
+    scrollEl.scrollTop = 10 * ROW_PX + 10;
+    await waitForStableGeometry(scrollEl, 'mid-list');
+    const before = mountedRowIndexes(scrollEl);
+    const entering = before[before.length - 1] + 1;
+    const rows = harness.getRows().slice();
+    rows[entering] = { ...rows[entering], label: 'Edited while away' };
+    rendered.length = 0;
+    isExact.mockClear();
+    harness.setRows(rows);
+    await tick();
+    expect(isExact).not.toHaveBeenCalled();
+    expect(rendered).toEqual([]);
+
+    scrollEl.scrollTop += ROW_PX;
+    await waitForStableGeometry(scrollEl, 'one row later');
+    expect(mountedRowIndexes(scrollEl)).toEqual([...before.slice(1), entering]);
+    expect(rendered).toEqual([rows[entering].id]);
+    expect(rowEl(scrollEl, rows[entering].id)?.textContent).toContain('Edited while away');
   });
 
   it('delivers one event-time position to the controller, list and thumb', async () => {
@@ -2571,6 +2600,39 @@ describe('handle reads across a data change the virtualizer has not rendered', (
 
     harness.setRows([{ id: 'new-head', heightPx: ROW_PX, label: 'New head' }, ...harness.getRows()]);
     expect(read(handle, top)).toBe(expected(total, top));
+  });
+
+  it('publishes an offscreen append even when a handle read and a text update precede the flush', async () => {
+    const samples: ContentGeometrySample[] = [];
+    const { harness, scrollEl } = mountHarness({ onContentGeometry: (sample) => samples.push(sample) });
+    await waitForStableGeometry(scrollEl, 'mount');
+    const handle = harness.handle()!;
+    const before = handle.getTotalSize();
+    samples.length = 0;
+    const rows = harness.getRows();
+    const added = { id: 'added', heightPx: ROW_PX, label: 'Starting' };
+    harness.setRows([...rows, added]);
+    expect(handle.getTotalSize()).toBe(before + ESTIMATE_PX);
+    harness.setRows([...rows, { ...added, label: 'Done' }]);
+    await tick();
+    expect(rowEl(scrollEl, added.id)).toBeNull();
+    expect(samples.map(({ height }) => height)).toEqual([before + ESTIMATE_PX]);
+    expect(scrollEl.scrollHeight).toBe(before + ESTIMATE_PX);
+  });
+
+  it('retains a moved row’s local position across a handle read then an append', async () => {
+    const { harness, scrollEl } = mountHarness({ initialRows: makeRows(6), renderAll: true });
+    await waitForStableGeometry(scrollEl, 'mount');
+    const wrapper = rowEl(scrollEl, 'row-4')!.parentElement!;
+    const local = wrapper.style.top;
+    const rows = harness.getRows();
+    const reordered = [...rows.slice(0, 4), rows[5], rows[4]];
+    harness.setRows(reordered);
+    expect(harness.handle()!.getItemOffset(5)).toBe(5 * ROW_PX);
+    harness.setRows([...reordered, { id: 'added', heightPx: ROW_PX, label: 'Added' }]);
+    await tick();
+    expect(rowEl(scrollEl, 'row-4')!.parentElement).toBe(wrapper);
+    expect(wrapper.style.top).toBe(local);
   });
 
   it('navigates to a row the virtualizer has not rendered yet', async () => {

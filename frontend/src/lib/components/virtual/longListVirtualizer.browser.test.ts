@@ -8,7 +8,7 @@ import { mount, unmount } from 'svelte';
 import LongListVirtualizerHarness, { type LongListRow } from './LongListVirtualizerHarness.svelte';
 import type { ListAnchor } from '../../utils/scroll/list';
 import { HELD_LIMIT_PX, type HeldLimits } from '../../utils/virtual/heldRows';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 
 const VIEWPORT_PX = 600;
 const LIMITS: HeldLimits = { span: 20_000, limit: 30_000, edge: 5_000 };
@@ -29,7 +29,7 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
 async function mountHarness(
   rows: LongListRow[],
   limits: HeldLimits | undefined = LIMITS,
-  opts: { anchor?: ListAnchor } = {},
+  opts: { anchor?: ListAnchor; onRowLeave?: (id: string) => void } = {},
 ) {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -89,7 +89,7 @@ describe('LongListVirtualizer', () => {
     const heights: number[] = [];
     const off = harness.observeHeight(height => heights.push(height));
     detachOld();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    wheelIntent(scrollEl, 120);
     harness.preserveScrollAnchor(5000);
     await raf();
     expect(scrollEl.scrollTop).toBe(2000);
@@ -239,6 +239,25 @@ describe('LongListVirtualizer', () => {
     expect(topRow(scrollEl).id).toBe('new0');
   });
 
+  it('keeps the new range when a leaving row reads its item', async () => {
+    const left: string[] = [];
+    const rows = makeRows(1000);
+    const { harness, scrollEl } = await mountHarness(rows, LIMITS, { onRowLeave: (id) => left.push(id) });
+    const list = harness.handle()!;
+    list.scrollToIndex(500);
+    await settle(scrollEl);
+    left.length = 0;
+    const top = list.findItemIndex(scrollEl.scrollTop);
+    expect(topRow(scrollEl).id).toBe(`r${top}`);
+    const next = rows.slice();
+    next[top + 1] = { ...rows[top + 1], id: 'replacement' };
+    harness.setRows([...makeRows(50, 100, 100, 'new'), ...next]);
+    await settle(scrollEl);
+    expect(left).toEqual([`r${top + 1}`]);
+    expect(topRow(scrollEl).id).toBe(`r${top}`);
+    expect(list.findItemIndex(scrollEl.scrollTop)).toBe(top + 50);
+  });
+
   it('answers reads made before a data change renders against the new rows', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(1000));
     const handle = harness.handle()!;
@@ -347,10 +366,9 @@ describe('LongListVirtualizer', () => {
     expect(harness.handle()!.rowTop(900)).toBeUndefined();
 
     // Only input after the request can revoke it.
-    const wheel = () => scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
-    wheel();
+    wheelIntent(scrollEl, -1);
     harness.handle()!.scrollToIndex(900);
-    wheel();
+    wheelIntent(scrollEl, -1);
     await settle(scrollEl);
 
     expect(harness.handle()!.rowTop(900)).toBeUndefined();

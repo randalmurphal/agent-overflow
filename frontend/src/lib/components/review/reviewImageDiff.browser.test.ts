@@ -213,5 +213,8 @@ describe('a review diff\'s image row', () => {
     expect(read).toHaveBeenCalledTimes(1);
     expect(read.mock.calls[0][1]).toBe('files-1');
     media.setTarget(null);
+    flushSync();
+    expect(host.querySelector('[data-testid="review-image-over-cap"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid="review-image-side"]')).toHaveLength(2);
   });
 });

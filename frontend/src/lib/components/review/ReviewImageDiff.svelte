@@ -37,7 +37,7 @@
   let { file, image, heightPx, split, media, newSideOnly, onReload }: Props = $props();
 
   const sides = $derived(imageSides(file, newSideOnly));
-  let handle = $state<ImageHandle | null>(null);
+  let handle = $state.raw<ImageHandle | null>(null);
   $effect(() => {
     // One handle per file (and side set) while mounted, under the open
     // the media has attached: none yet reads nothing, and a new one (the
@@ -54,7 +54,7 @@
     handle = next;
     return () => {
       next.release();
-      if (handle === next) handle = null;
+      handle = null;
     };
   });
 

@@ -57,6 +57,7 @@
      * tripwire counts these: a projection pass that reuses an unchanged
      * row's object must not re-fire mounted rows. */
     onRowRender?: (id: string) => void;
+    onRowLeave?: (id: string) => void;
     controlledHost?: ControlledVirtualizerScrollHost;
   }
 
@@ -76,6 +77,7 @@
     onContentGeometry,
     trackReadingAnchor,
     onRowRender,
+    onRowLeave,
     controlledHost,
   }: Props = $props();
 
@@ -225,7 +227,7 @@
         <div data-testid="virtual-owned-footer" style="height: 100%;">Footer</div>
       {/snippet}
       {#snippet children(row: HarnessRow, index: number)}
-        <div data-row-index={index} data-row-id={row.id} style="height: {row.heightPx}px;">{tapRowRender(row.id)}
+        <div {@attach () => () => onRowLeave?.(row.id)} data-row-index={index} data-row-id={row.id} style="height: {row.heightPx}px;">{tapRowRender(row.id)}
           {#if row.headPx}
             <div data-row-head style="height: {row.headPx}px;">{row.label}</div>
             {#if row.clipContentPx}
