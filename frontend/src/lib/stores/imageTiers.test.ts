@@ -124,6 +124,13 @@ describe('the tier ladder', () => {
 });
 
 describe('the shared box observer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('uses one observer for every image and dispatches each element to its own callbacks', () => {
     const paragraph = document.createElement('p');
     const cell = document.createElement('td');
@@ -138,17 +145,36 @@ describe('the shared box observer', () => {
     // One observation per element, however many images sit in it.
     expect(shared.observeCalls).toEqual([paragraph, cell]);
     shared.report([paragraph, 640], [cell, 200]);
+    vi.advanceTimersToNextFrame();
     expect(first).toHaveBeenCalledWith(640);
     expect(second).toHaveBeenCalledWith(640);
     expect(third).toHaveBeenCalledWith(200);
     expect(first).toHaveBeenCalledTimes(1);
     expect(third).toHaveBeenCalledTimes(1);
+    shared.report([paragraph, 640]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('publishes only the latest width to the images still sharing the box at paint', () => {
+    const paragraph = document.createElement('p');
+    const first = vi.fn();
+    const next = vi.fn();
+    const stopFirst = observeImageBox(paragraph, first);
+    observer().report([paragraph, 320]);
+    observeImageBox(paragraph, next);
+    stopFirst();
+    observer().report([paragraph, 440]);
+    expect(next).not.toHaveBeenCalled();
+    vi.advanceTimersToNextFrame();
+    expect(first).not.toHaveBeenCalled();
+    expect(next.mock.calls).toEqual([[440]]);
   });
 
   it('gives a callback added to a measured element that width at once', () => {
     const paragraph = document.createElement('p');
     observeImageBox(paragraph, () => {});
     observer().report([paragraph, 512]);
+    vi.advanceTimersToNextFrame();
     const late = vi.fn();
     observeImageBox(paragraph, late);
     expect(late).toHaveBeenCalledWith(512);
@@ -170,10 +196,13 @@ describe('the shared box observer', () => {
     stopFirst();
     expect(shared.unobserveCalls).toEqual([]);
     shared.report([paragraph, 300]);
+    vi.advanceTimersToNextFrame();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith(300);
 
+    shared.report([paragraph, 450]);
     stopSecond();
+    expect(vi.getTimerCount()).toBe(0);
     expect(shared.unobserveCalls).toEqual([paragraph]);
     shared.report([paragraph, 900]);
     expect(second).toHaveBeenCalledTimes(1);
@@ -190,6 +219,7 @@ describe('the shared box observer', () => {
     observeImageBox(cell, inCell);
     observeImageBox(unmeasured, inList);
     observer().report([paragraph, 640], [cell, 200]);
+    vi.advanceTimersToNextFrame();
     expect(liveQuery().media).toBe('(resolution: 1dppx)');
 
     changeDevicePixelRatio(2);

@@ -24,6 +24,12 @@ import { describe, expect, it } from 'vitest';
 // Real production cascade: row margins and the [data-row-geometry-content]
 // flow-root rule participate in the geometry under test.
 import '../../../app.css';
+import { mockLocalImage } from '../../../test/mocks/attachmentTransfer';
+import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
+import { acquireLocalImage } from '../../stores/localImageCache';
+import { imageTierFor } from '../../stores/imageTiers';
+import { HOME_BACKEND } from '../../transport/backendKey';
+import { makeItem } from '../../../test/helpers/chat';
 import { raf } from '../../../test/helpers/browserFrames';
 import {
   SEED_COUNT,
@@ -222,6 +228,28 @@ function createPhaseMonitor(scrollEl: HTMLElement): PhaseMonitor {
 // Scroll choreography
 // ---------------------------------------------------------------------------
 describe('scroll-away/return remount outcomes (real MessageTimeline × Chromium)', () => {
+  it('measures a row when a first width selects already cached image bytes', async () => {
+    const threadId = 'cached-image';
+    const path = '/tmp/workspace/shot.png';
+    const blob = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>'], { type: 'image/svg+xml' });
+    const fetchImage = mockLocalImage(() => ({ blob, width: 400, height: 300 }));
+    const held = acquireLocalImage(HOME_BACKEND, path, '', imageTierFor(800, devicePixelRatio));
+    const errors = captureResizeObserverLoopErrors();
+    try {
+      const image = await held.value;
+      const items = seedTimelineItems(threadId, SEED_PROSE);
+      const { pane, scrollEl } = await mountTimeline(threadId, items, QUIET_BOTTOM);
+      pane.upsertItem(makeItem({ threadId, turnIndex: items.length, summary: `![shot](${path})` }));
+      await waitForQuietBottom(scrollEl, 'image row', QUIET_BOTTOM);
+      expect(fetchImage).toHaveBeenCalledTimes(1);
+      expect(scrollEl.querySelector<HTMLImageElement>('img[alt="shot"]')?.src).toBe(image.url);
+      expect(errors.messages).toEqual([]);
+    } finally {
+      errors.stop();
+      held.release();
+    }
+  });
+
   it('returns to the bottom with no dips, no reversals, and bounded unmount batches', async () => {
     const threadId = 'thread-remount-return';
     const { scrollEl, entry } = await mountTimeline(

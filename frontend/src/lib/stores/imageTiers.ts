@@ -17,6 +17,7 @@
 // (docs/architecture/frontend-scroll.md).
 
 import { isCompactLayout } from './layoutMode.svelte';
+import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';
 import { createStore } from '../utils/store.svelte';
 import { IMAGE_TIER_WIDTHS as DERIVE_WIDTHS } from '../generated/storeConstants';
 
@@ -95,13 +96,24 @@ const observer = store.value<ResizeObserver | null>(() => null);
 // Removes the ratio query's listener; set while any element is observed.
 const stopRatioWatch = store.value<(() => void) | null>(() => null);
 
+// A cache hit can replace the chip immediately. Doing that during resize
+// delivery would resize the paragraph and its enclosing virtual row after
+// the browser has measured them. Publish width changes in the DOM phase.
+const frames = createAnimationFrameBatcher('markdown image widths');
+const pending = store.collection(new Set<ObservedBox>());
+const frame = store.value<number | undefined>(() => undefined);
+
+function cancelFrame(): void {
+  if (frame.current === undefined) return;
+  frames.cancel(frame.current);
+  frame.current = undefined;
+}
+store.onReset(cancelFrame);
+
 /**
- * Calls `callback` with `element`'s content-box width in CSS pixels each
- * time the shared observer reports it, and again for every observed element
- * when the device pixel ratio changes. Several hosts may observe one
- * element (two images in one paragraph); one added to an element that has
- * already been measured is called with that width before this returns,
- * since the observer reports an element only once until it resizes.
+ * Reports changes to the content width in CSS pixels and device pixel ratio.
+ * Images in the same paragraph share one measurement. A later subscriber
+ * joins the pending frame or gets the last published width immediately.
  *
  * Returns the function that stops this callback.
  */
@@ -115,10 +127,11 @@ export function observeImageBox(element: Element, callback: BoxCallback): () => 
     if (!stopRatioWatch.current) watchDevicePixelRatio();
   }
   box.callbacks.add(callback);
-  if (box.width !== null) callback(box.width);
+  if (box.width !== null && !pending.has(box)) callback(box.width);
   const held = box;
   return () => {
     if (!held.callbacks.delete(callback) || held.callbacks.size > 0) return;
+    if (pending.delete(held) && pending.size === 0) cancelFrame();
     boxes.delete(element);
     observer.current?.unobserve(element);
     if (boxes.size === 0) unwatchDevicePixelRatio();
@@ -128,10 +141,25 @@ export function observeImageBox(element: Element, callback: BoxCallback): () => 
 function dispatchResize(entries: ResizeObserverEntry[]): void {
   for (const entry of entries) {
     const box = boxes.get(entry.target);
-    if (!box) continue;
+    if (!box || box.width === entry.contentRect.width) continue;
     box.width = entry.contentRect.width;
-    for (const callback of box.callbacks) callback(box.width);
+    pending.add(box);
   }
+  if (pending.size) frame.current ??= frames.request(publishWidths);
+}
+
+function publishWidths(): void {
+  frame.current = undefined;
+  try {
+    for (const box of pending) publish(box);
+  } finally {
+    pending.clear();
+  }
+}
+
+function publish(box: ObservedBox): void {
+  if (box.width === null) return;
+  for (const callback of box.callbacks) callback(box.width);
 }
 
 // A resolution query matches one ratio, so it fires once when the ratio
@@ -152,8 +180,7 @@ function handleRatioChange(): void {
   if (boxes.size === 0) return;
   watchDevicePixelRatio();
   for (const box of boxes.values()) {
-    if (box.width === null) continue;
-    for (const callback of box.callbacks) callback(box.width);
+    if (!pending.has(box)) publish(box);
   }
 }
 
@@ -187,6 +214,6 @@ export function __reportImageBoxForTest(cssWidth: number, element?: Element): vo
   for (const [target, box] of boxes) {
     if (element && target !== element) continue;
     box.width = cssWidth;
-    for (const callback of box.callbacks) callback(cssWidth);
+    publish(box);
   }
 }
