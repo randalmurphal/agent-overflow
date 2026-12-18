@@ -88,14 +88,14 @@ export function filePreviewFlow(): void {
       const report = page.getByRole('link', { name: 'Open report', exact: true });
       async function openPage(trigger: typeof report) {
         const [popup] = await Promise.all([page.waitForEvent('popup'), trigger.click()]);
-        await popup.waitForURL(/^https:/);
+        // The cross-site ticket exchange loads an HTTPS document of its own.
+        // Inspect the opener only after the preview replaces it.
+        await popup.waitForURL(url => url.protocol === 'https:' && url.search === '');
         expect(await popup.evaluate(() => window.opener === null)).toBe(true);
-        expect(new URL(popup.url()).search).toBe('');
         return popup;
       }
       const remotePage = await openPage(report);
       const remoteURL = new URL(remotePage.url());
-      expect(remoteURL.protocol).toBe('https:');
       expect(remoteURL.hostname).not.toBe('127.0.0.1');
       expect(remoteURL.origin).not.toBe(new URL(page.url()).origin);
       await expect(remotePage.getByText('Script ready', { exact: true })).toBeVisible();
