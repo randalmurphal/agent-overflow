@@ -1,9 +1,15 @@
 import { reportReaderNavigation, watchReaderJumps, watchReaderScrollInput } from './readerInput';
 import { revealDelta } from './reveal';
 import { ScrollbarGeometry } from './overlayScrollbar';
-import { shiftWithContent } from './ledger';
-import type { OverlayScrollbarControl, ScrollDestination } from './types';
-import type { ContentGeometryListener, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
+import { placeScrollTop, shiftWithContent } from './ledger';
+import type {
+  ContentGeometryListener,
+  OverlayScrollbarControl,
+  ScrollDestination,
+  StandaloneListConnection,
+  StandaloneVirtualizerScrollHost,
+  VirtualizerConnection,
+} from './types';
 
 type Release = () => void;
 
@@ -83,22 +89,26 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
     shiftWithContent(el, delta);
     list.current?.noteScrollTopWritten(el.scrollTop, kind);
   }
-  function moveTo(to: ScrollDestination, kind: 'place' | 'reader') {
-    const el = scroller();
-    if (el) move(el, list.resolve(to) - el.scrollTop, kind);
-  }
   const host = {
     kind: 'standalone',
     connect: list.connect,
     attachViewport: list.attachViewport,
     restoreRange: list.restoreRange,
-    applyScrollTarget(to) { moveTo(to, 'place'); },
+    applyScrollTarget(to) {
+      const el = scroller();
+      if (el) move(el, list.resolve(to) - el.scrollTop, 'place');
+    },
     scrollbar: {
       geometry,
       following: false,
       restoreRange: list.restoreRange,
       begin() { reportReaderNavigation(scroller()); },
-      scrollTo(top) { moveTo(top, 'reader'); },
+      scrollTo(top) {
+        const el = scroller();
+        if (!el) return;
+        const after = placeScrollTop(el, list.resolve(top));
+        list.current?.noteScrollTopWritten(after, 'reader');
+      },
       end() {},
     },
     publishScroll(top) {

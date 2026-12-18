@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createScrollLedger as createLedger, readbackEpsilon } from './ledger';
-import { sampleScrollPosition } from './position';
+import { sampleScrollPosition, ScrollGrid } from './position';
 import { SpringMotion } from './motion';
 import { createWriteChokepoint } from './chokepoint';
-import { measureScrollGrid, ScrollGrid } from './grid';
+import { measureScrollGrid } from './grid';
 
 const UNIT_GRID = new ScrollGrid(1);
 
@@ -1453,7 +1453,9 @@ function webKitSurface(top: number) {
   let nativeTop = top;
   Object.defineProperty(el, 'scrollTop', {
     get: () => state.scrollTop,
-    set: (value: number) => { nativeTop = state.scrollTop = Math.floor(value); },
+    set: (value: number) => {
+      nativeTop = state.scrollTop = Math.max(0, Math.min(Math.floor(value), state.scrollHeight - state.clientHeight));
+    },
   });
   Object.defineProperty(el, 'scrollBy', {
     value: (arg: ScrollToOptions | number, y?: number) => {

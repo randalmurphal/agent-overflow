@@ -3,7 +3,13 @@
 // and no ledger state. ledger.ts owns the state and every DOM access, and
 // passes an explicit snapshot in.
 
-import type { ScrollShiftMark } from './types';
+/** One pre-layout sample. Its offset and clamp history belong to the same mutation. */
+export interface ScrollShiftMark {
+  readonly preTop: number;
+  readonly clampDelta: number;
+  readonly knownTopSeq: number;
+  readonly knownAtMark: number | null;
+}
 
 // Ledger-owned geometric tolerances (decoupled from resolver UX bands):
 // - `LEDGER_CLAMP_TOLERANCE_PX`: proximity to the new `maxScroll` required to

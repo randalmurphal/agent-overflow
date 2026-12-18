@@ -6,13 +6,13 @@
 
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import type { LedgerFollowWriteResult, LedgerShiftResult, LedgerWriteResult, ScrollLedger } from './ledger';
-import type { ScrollGrid } from './grid';
-import type { SampledPosition } from './position';
+import type { SampledPosition, ScrollGrid } from './position';
 import { ARRIVAL_DISTANCE_PX } from './resolver';
 import type { ArrivalReadback, SpringChaseDeps } from './springTypes';
 import { trace } from './trace';
+import type { ScrollShiftMark } from './ledgerMath';
 import type {
-  ArrivalCaller, BottomClaimCaller, FollowBlock, FollowWriteCaller, FrameCaller, PinCaller, ScrollShiftMark,
+  ArrivalCaller, BottomClaimCaller, FollowBlock, FollowWriteCaller, FrameCaller, PinCaller,
   ScrollOwner, ScrollWriteCaller, ScrollWriteKind, ScrollWriteOutcome, ShiftWriteCaller,
 } from './types';
 

@@ -659,10 +659,12 @@ test('leaving a run returns home at the top, not where the run was scrolled', as
   await body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
-  // Back to a home that is still long enough to hold the run detail's offset.
+  // Home is tall enough to keep the detail's offset. Navigation must
+  // reset the shared viewport before the first paint.
+  await body.evaluate((el) => { el.style.scrollBehavior = 'smooth'; });
   await page.getByTestId('workflows-back').click();
   await expect(page.getByTestId('workflow-project-group')).toBeVisible();
-  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('discard previews exactly what it would destroy before it destroys it', async ({

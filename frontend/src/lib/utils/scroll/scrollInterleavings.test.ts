@@ -35,7 +35,7 @@ import {
   type UseStickToBottomController,
 } from './index.svelte';
 import { GESTURE_SESSION_GAP_MS } from './readerInput';
-import { sampleScrollPosition } from './position';
+import { sampleScrollPosition, ScrollGrid } from './position';
 import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import {
   clearUiRenderTrace,
@@ -44,7 +44,6 @@ import {
 } from '../uiRenderTrace';
 import { MockResizeObserver, stubGeometry, type Geometry } from './testGeometry';
 import { createScrollLedger } from './ledger';
-import { ScrollGrid } from './grid';
 
 // One 60 Hz step at the tuned speed limit plus 2 px for rounding and arrival.
 // No write classification exempts a drain frame from this bound.

@@ -147,7 +147,9 @@ describe('<ReviewFileTree> windowing in a real browser', () => {
     const list = viewport(root);
     const path = FILES[2].path;
     const button = root.querySelector<HTMLElement>(`[data-file-path="${path}"]`)!;
-    button.focus();
+    // Focus sets up the case. WebKit can otherwise reveal the button
+    // after the test has already scrolled to the other end.
+    button.focus({ preventScroll: true });
     expect(document.activeElement).toBe(button);
 
     list.scrollTop = list.scrollHeight;
@@ -178,16 +180,19 @@ describe('<ReviewFileTree> windowing in a real browser', () => {
       list.scrollTop = list.scrollHeight;
       await waitFor(() => filePaths(root).at(-1) === FILES[FILE_COUNT - 1].path, 'the last file to mount');
     };
-    const focusedPath = () => (document.activeElement as HTMLElement | null)?.dataset.filePath;
-    root.querySelector<HTMLElement>(`[data-file-path="${FILES[2].path}"]`)!.focus();
+    const expectFocusAtStart = async (path: string) => {
+      expect((document.activeElement as HTMLElement).dataset.filePath).toBe(path);
+      await waitFor(() => filePaths(root)[0] === FILES[0].path, 'Tab to reveal the focused row');
+    };
+    root.querySelector<HTMLElement>(`[data-file-path="${FILES[2].path}"]`)!.focus({ preventScroll: true });
 
     await scrollToEnd();
     await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
-    expect(focusedPath()).toBe(FILES[1].path);
+    await expectFocusAtStart(FILES[1].path);
 
     await scrollToEnd();
     await userEvent.keyboard('{Tab}');
-    expect(focusedPath()).toBe(FILES[2].path);
+    await expectFocusAtStart(FILES[2].path);
 
     // The kept rows are the focused row and its two neighbors.
     await scrollToEnd();

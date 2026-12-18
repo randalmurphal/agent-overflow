@@ -21,8 +21,9 @@ it.each(['short', 'wide'])('centers a %s line inside the file without moving the
     ctx, file, workspace: ctx.workspace!, onClose() {}, onReview() {},
   } });
   try {
-    await vi.waitFor(() => expect(target.querySelector('mark[data-line="70"]')).not.toBeNull());
     const scroller = target.querySelector<HTMLElement>('[data-testid="workspace-file"]')!;
+    scroller.style.scrollBehavior = 'smooth';
+    await vi.waitFor(() => expect(target.querySelector('mark[data-line="70"]')).not.toBeNull());
     const view = scroller.getBoundingClientRect();
     const line = target.querySelector('mark')!.getBoundingClientRect();
     expect(Math.abs(line.top + line.height / 2 - view.top - scroller.clientHeight / 2)).toBeLessThan(1);

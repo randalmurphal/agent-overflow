@@ -1,7 +1,6 @@
-import { ScrollGrid } from './grid';
 import { expect, it } from 'vitest';
 import { SpringMotion } from './motion';
-import { sampleScrollPosition } from './position';
+import { sampleScrollPosition, ScrollGrid } from './position';
 
 const grid = new ScrollGrid(1);
 const accept = (_: number, position: number) => position;

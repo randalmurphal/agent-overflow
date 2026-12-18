@@ -4,7 +4,7 @@
 
 import { flushSync } from 'svelte';
 import { createLifetime, type Lifetime } from '../../utils/lifetime';
-import { shiftWithContent, travelSinceLayout } from '../../utils/scroll/ledger';
+import { placeScrollTop, shiftWithContent, travelSinceLayout } from '../../utils/scroll/ledger';
 import { TouchDrag } from '../../utils/scroll/readerInput';
 import { motionReduced } from '../../utils/reducedMotion';
 import {
@@ -96,7 +96,7 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
     const goal = typeof motion === 'string' ? target : before + (target - motion.position);
     const next = Math.max(0, Math.min(maxScrollTop(el), goal));
     if (!Number.isFinite(next)) return;
-    if (motion === 'place') el.scrollTop = next;
+    if (motion === 'place') placeScrollTop(el, next);
     else shiftWithContent(el, next - before);
     if (typeof motion !== 'string') motion.position += el.scrollTop - before;
     deps.onWrite?.({ top: next, cause: typeof motion === 'string' ? motion : motion.cause });

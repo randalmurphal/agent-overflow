@@ -8,10 +8,11 @@
 
 import type {
   ContentGeometrySample,
-  ControlledVirtualizerScrollHost,
+  EngineCompensation,
   TimelineVirtualizerHandle,
   ScrollToIndexAlign,
 } from '../virtual/types';
+import type { ScrollShiftMark } from './ledgerMath';
 import type { ScrollbarGeometry } from './overlayScrollbar';
 import type { ContentWriteCaller } from './resolver';
 
@@ -24,14 +25,6 @@ export interface ScrollMetrics {
   readonly scrollTop: number;
   readonly scrollHeight: number;
   readonly clientHeight: number;
-}
-
-/** One pre-layout sample. Its offset and clamp history belong to the same mutation. */
-export interface ScrollShiftMark {
-  readonly preTop: number;
-  readonly clampDelta: number;
-  readonly knownTopSeq: number;
-  readonly knownAtMark: number | null;
 }
 
 export type ScrollOwner = 'following' | 'reading' | 'restoring';
@@ -98,6 +91,79 @@ export interface VirtualEnd {
 // Numbers name absolute offsets in the full range. A placement based
 // on the current viewport must measure after any held shift is applied.
 export type ScrollDestination = number | (() => number);
+
+export interface ScrollCorrection extends EngineCompensation {
+  /** Current scrollTop destination, including header and intervening travel. */
+  target: number;
+}
+
+export type ScrollWriteListener = (top: number, kind: ScrollWriteKind) => void;
+
+/** A correction can move the viewport with or without a change in measured geometry. */
+export type ContentGeometryListener = (sample: ContentGeometrySample, shift?: 'only' | 'also') => void;
+
+export interface VirtualizerConnection {
+  /** Current viewport in the frame the host accepted for this event. */
+  readonly handleScroll: (top: number) => void;
+  /** Sample the reading line before a resize can precede the first scroll. */
+  readonly beginReading: () => void;
+  /** Restore the full range before computing a navigation target. */
+  readonly restoreRange: () => void;
+  readonly noteScrollTopWritten: ScrollWriteListener;
+  /** Replay the current complete sample, then report changes after flush. */
+  readonly subscribeContentGeometry: (onSample: ContentGeometryListener) => () => void;
+}
+
+// Function properties keep compensation parameters contravariant. The
+// controller must accept every kind of geometry change from the adapter.
+export interface ControlledVirtualizerScrollHost {
+  readonly kind: 'controlled';
+  /** One list lifetime. Register the write listener before replaying geometry. */
+  readonly connect: (list: VirtualizerConnection) => () => void;
+  /** Resolve a range-dependent target after releasing any held correction. */
+  readonly applyScrollTarget: (to: ScrollDestination) => void;
+  /** Use the first pre-layout sample for all changes in the same flush. */
+  readonly captureShiftMark: (preTop: number) => ScrollShiftMark;
+  readonly onCompensation: (change: ScrollCorrection, mark: ScrollShiftMark) => ScrollWriteOutcome;
+  /** Authoritative bounded scroll position from the position ledger, so a
+   * pre-commit scroll event never recenters the window to a stale offset. */
+  readonly knownScrollTop: () => number | null;
+  /** Changes when the controller accepts a sample, even at the same offset. */
+  readonly positionRevision: () => number;
+  /** Live position resolved against any pending unacked `scrollBy` shift,
+   * for pre-mutation anchoring and measurement classification. */
+  readonly liveScrollTopForMutation: () => number | null;
+  /** Monotonic reader-input revision; a change cancels an in-flight
+   * `scrollToIndex` convergence. */
+  readonly readerInputRevision: () => number;
+  /** The owner pins the bottom and handles growth there. */
+  readonly followsBottom: () => boolean;
+}
+
+export interface StandaloneListConnection extends VirtualizerConnection {
+  /** Align a mounted descendant as its row finishes measuring. */
+  scrollToElement(target: HTMLElement, align: number | 'nearest'): void;
+  /** Residual movement of a more specific reading point after row layout. */
+  preserveScrollAnchor(delta: number): void;
+}
+
+// Standalone documents use DOM offsets. Only the controller has a ledger,
+// with a pre-layout clamp mark and a separate live position.
+export interface StandaloneVirtualizerScrollHost {
+  readonly kind: 'standalone';
+  readonly applyScrollTarget: ControlledVirtualizerScrollHost['applyScrollTarget'];
+  readonly connect: (list: StandaloneListConnection) => () => void;
+  readonly trackReadingAnchor?: (offset?: number) => boolean;
+  readonly readerInputRevision: ControlledVirtualizerScrollHost['readerInputRevision'];
+  readonly watchReaderInput: (scroller: HTMLElement) => () => void;
+  readonly publishScroll: (top: number) => void;
+  /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
+  readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => void;
+}
+
+export type VirtualizerScrollHost =
+  | ControlledVirtualizerScrollHost
+  | StandaloneVirtualizerScrollHost;
 
 export type ReadingPosition = ScrollDestination | {
   list: Pick<TimelineVirtualizerHandle, 'scrollToIndex'>;

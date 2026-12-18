@@ -10,6 +10,7 @@ import '../../../app.css';
 import type { WorkItem, WorkflowItemDetail } from '../../types/workflow';
 import WorkflowRunMapWave from './WorkflowRunMapWave.svelte';
 import WorkflowActionRow from './WorkflowActionRow.svelte';
+import { createRunMapFollow } from './runMapFollow.svelte';
 import { WORKFLOWS_SCROLLER_KEY } from './workflowsScroller';
 import { buildRunMap } from '../../utils/workflowRunMap';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
@@ -76,6 +77,25 @@ function mountPlaced(name: string) {
     context: new Map<symbol, () => HTMLElement | null>([[WORKFLOWS_SCROLLER_KEY, () => scroller]]),
   });
 }
+
+it('places a new run before paint even if the scroller uses smooth scrolling', () => {
+  const map = mountPlaced(LONG_NAME);
+  const scroller = host!;
+  scroller.style.height = '100px';
+  scroller.style.scrollBehavior = 'smooth';
+  const target = map.getAllByTestId('workflow-map-node-computer').at(-1)!;
+  const follow = createRunMapFollow({ followDefault: () => true, followTargetEl: () => target });
+  const detach = follow.attach(scroller);
+  try {
+    const bottom = scroller.getBoundingClientRect().bottom;
+    expect(target.getBoundingClientRect().top).toBeGreaterThan(bottom);
+    follow.placeOnOpen();
+    expect(target.getBoundingClientRect().top).toBeLessThan(bottom);
+  } finally {
+    detach();
+    map.unmount();
+  }
+});
 
 it.each([
   ['a hyphenated name', LONG_NAME],

@@ -2535,27 +2535,22 @@ describe('scroll integration — activity run inner controller', () => {
     const { getByTestId } = render(MessageTimeline, { props: { pane } });
     await tick();
 
-    const outer = getByTestId('message-timeline-scroll') as HTMLElement;
-    const clip = getByTestId('activity-run-clip') as HTMLElement;
-    let outerScrollTop = 0;
-    let clipScrollTop = 0;
-    // Real geometry on both, so a stick actually has somewhere to go: with
-    // happy-dom's zeros every target resolves to 0 and the assertion would
-    // pass without proving anything.
-    Object.defineProperty(outer, 'scrollHeight', { configurable: true, get: () => 4000 });
-    Object.defineProperty(outer, 'clientHeight', { configurable: true, get: () => 600 });
-    Object.defineProperty(outer, 'scrollTop', {
-      configurable: true,
-      get: () => outerScrollTop,
-      set: (next: number) => { outerScrollTop = next; },
-    });
-    Object.defineProperty(clip, 'scrollHeight', { configurable: true, get: () => 1000 });
-    Object.defineProperty(clip, 'clientHeight', { configurable: true, get: () => 300 });
-    Object.defineProperty(clip, 'scrollTop', {
-      configurable: true,
-      get: () => clipScrollTop,
-      set: (next: number) => { clipScrollTop = next; },
-    });
+    // Give both controllers a real range. Happy DOM neither measures
+    // the boxes nor clamps an end jump to the last scrollable position.
+    function scroller(id: string, height: number, viewport: number) {
+      let top = 0;
+      return Object.defineProperties(getByTestId(id), {
+        scrollHeight: { configurable: true, value: height },
+        clientHeight: { configurable: true, value: viewport },
+        scrollTop: {
+          configurable: true,
+          get: () => top,
+          set: (next: number) => { top = Math.min(height - viewport, Math.max(0, next)); },
+        },
+      });
+    }
+    const outer = scroller('message-timeline-scroll', 4000, 600);
+    const clip = scroller('activity-run-clip', 1000, 300);
 
     // Detach the timeline's controller so the outer element has exactly one
     // possible writer left. Without this the timeline legitimately pins to
@@ -2566,8 +2561,8 @@ describe('scroll integration — activity run inner controller', () => {
     inner.jumpToBottom();
     await waitForAnimationFrame();
 
-    expect(clipScrollTop).toBe(700);
-    expect(outerScrollTop).toBe(0);
+    expect(clip.scrollTop).toBe(700);
+    expect(outer.scrollTop).toBe(0);
   });
 
   it('restores a run inner scroll offset across a remount', async () => {

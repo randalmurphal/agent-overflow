@@ -40,7 +40,8 @@
     type HeldLimits,
     type HeldRange,
   } from '../../utils/virtual/heldRows';
-  import type { RowEstimate, VirtualizerScrollHost } from '../../utils/virtual/types';
+  import type { VirtualizerScrollHost } from '../../utils/scroll/types';
+  import type { RowEstimate } from '../../utils/virtual/types';
 
   // A TimelineVirtualizer over a list that may be taller than a browser
   // can lay out. The virtualizer holds a contiguous range of rows that

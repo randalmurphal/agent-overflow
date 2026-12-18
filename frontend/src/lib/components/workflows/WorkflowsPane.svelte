@@ -67,29 +67,11 @@
   // svelte-ignore state_referenced_locally
   const listFindKey = attachWorkflowsPaneFind({ paneId, homeListed: () => homeListed, body: () => bodyEl });
 
-  // RUN-MAP §9.9 — one scroller serves every level, so where a level swap
-  // leaves the reader is this component's contract, not an emergent property.
-  //
-  // Two other things happen to land the same answer: swapping the `{#if}`
-  // branch below empties the scroller for a moment, which makes the browser
-  // clamp `scrollTop` to 0, and the run map's `placeOnOpen` writes 0 for a
-  // parked or terminal run. Neither is a promise. The first is Svelte's
-  // insertion order plus a browser clamp; the second only exists on levels that
-  // mount a map, and only once its view has landed. A stated scroll contract
-  // that depends on transient DOM emptiness is one refactor from breaking with
-  // nothing to catch it, so it is stated here instead.
-  //
-  // A PRE effect, and only a pre effect: it runs before the new level's DOM
-  // exists, so the reset is never a visible jump, and it is strictly earlier
-  // than the map's mount-time placement (§9.5), which must have the last word
-  // about where a RUNNING run opens. The scroller is read untracked because
-  // the reset is caused by NAVIGATION, never by the element binding.
+  // Reset the shared viewport on navigation, before the new level
+  // mounts. A running map places its target after this reset.
   $effect.pre(() => {
     void levelKey;
-    untrack(() => {
-      const body = scroller();
-      if (body !== null) body.scrollTop = 0;
-    });
+    untrack(() => scroller()?.scrollTo({ top: 0, behavior: 'instant' }));
   });
 
   // Project MEMBERSHIP as a $derived key: the projects array is replaced

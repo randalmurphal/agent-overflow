@@ -30,7 +30,7 @@
     observeActivityRunExpansion,
   } from '../../utils/activityRunClip';
   import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
-  import { shiftWithContent } from '../../utils/scroll/ledger';
+  import { placeScrollTop, shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
@@ -374,7 +374,7 @@
     else if (stick) stick.readAt(top);
     else {
       settledFollowing = false;
-      clip.scrollTop = top;
+      placeScrollTop(clip, top);
     }
   }
 
@@ -502,7 +502,7 @@
     },
     scrollTo(top) {
       if (stick) stick.overlayScrollbarControl.scrollTo(top);
-      else if (clipEl) clipEl.scrollTop = top;
+      else if (clipEl) placeScrollTop(clipEl, top);
     },
     end(atBottom) {
       dragOwner = null;

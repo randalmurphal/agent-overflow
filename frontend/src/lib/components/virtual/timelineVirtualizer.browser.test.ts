@@ -7,13 +7,8 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import TimelineVirtualizerHarness, { type HarnessRow } from './TimelineVirtualizerHarness.svelte';
-import type {
-  ContentGeometrySample,
-  ControlledVirtualizerScrollHost,
-  ScrollCorrection,
-  RowEstimate,
-  TimelineVirtualizerHandle,
-} from '../../utils/virtual/types';
+import type { ControlledVirtualizerScrollHost, ScrollCorrection } from '../../utils/scroll/types';
+import type { ContentGeometrySample, RowEstimate, TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';

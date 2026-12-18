@@ -4,7 +4,7 @@ import {
   type UseStickToBottomController,
   type UseStickToBottomOptions,
 } from './index.svelte';
-import type { ScrollCorrection } from '../virtual/types';
+import type { ScrollCorrection } from './types';
 import { registerNestedScroller } from './wheelAttribution';
 import { GESTURE_SESSION_GAP_MS } from './readerInput';
 import { RETAIN_ANIMATION_DURATION_MS } from './spring';

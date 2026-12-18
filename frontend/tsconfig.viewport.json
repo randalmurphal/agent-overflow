@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": [],
+  "files": [
+    "src/lib/utils/virtual/engine.ts",
+    "src/lib/utils/virtual/heldRows.ts",
+    "src/lib/utils/virtual/keys.ts",
+    "src/lib/utils/virtual/plane.ts",
+    "src/lib/utils/scroll/ledgerMath.ts",
+    "src/lib/utils/scroll/motion.ts",
+    "src/lib/utils/scroll/resolver.ts"
+  ]
+}

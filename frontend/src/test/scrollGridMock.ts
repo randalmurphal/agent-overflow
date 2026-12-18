@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 
 vi.mock('../lib/utils/scroll/grid', async (importOriginal) => {
   const original = await importOriginal<typeof import('../lib/utils/scroll/grid')>();
-  const grid = new original.ScrollGrid(1);
+  const { ScrollGrid } = await import('../lib/utils/scroll/position');
+  const grid = new ScrollGrid(1);
   return { ...original, documentScrollGrid: () => grid };
 });

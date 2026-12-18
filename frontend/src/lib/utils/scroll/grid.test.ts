@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.unmock('./grid');
-import { sampleScrollPosition } from './position';
-import { documentScrollGrid, measureScrollGrid, ScrollGrid } from './grid';
+import { sampleScrollPosition, ScrollGrid } from './position';
+import { applyRelativePosition, documentScrollGrid, measureScrollGrid } from './grid';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 
 describe('scroll grid measurement', () => {
@@ -27,7 +27,7 @@ describe('scroll grid measurement', () => {
               el.scrollTop = current;
               const target = direction > 0 ? 20000 : -20000;
               const sample = sampleScrollPosition(current + direction * grid.quantum, current, target, grid);
-              const next = grid.applyRelativePosition(el, current, target, sample);
+              const next = applyRelativePosition(el, grid, current, target, sample);
               expect((next - current) * direction).toBeGreaterThan(0);
               expect(Math.abs(next - current) - quantum).toBeCloseTo(0, precision ? 1 : 6);
               current = next;

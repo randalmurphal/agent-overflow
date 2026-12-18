@@ -21,7 +21,7 @@ whole list. Only held rows have scroll offsets.
   adapter, never back into chat or review.
 - The adapter never writes `scrollTop` or calls `scrollBy` directly (enforced
   by `scrollContracts.static.test.ts`). Both virtualizers take one required
-  `scrollHost: VirtualizerScrollHost` (`utils/virtual/types.ts`), whose
+  `scrollHost: VirtualizerScrollHost` (`utils/scroll/types.ts`), whose
   `applyScrollTarget` places index targets and `onCompensation` handles
   layout shifts.
 - Controller-backed surfaces use `stick.attach(scroller, 'virtualizer')` and

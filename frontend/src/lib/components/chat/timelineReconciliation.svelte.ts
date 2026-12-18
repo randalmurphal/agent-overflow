@@ -1,6 +1,6 @@
 import { untrack } from 'svelte';
 import type { UseStickToBottomController } from '../../utils/scroll/types';
-import type { MeasuredTimeline } from '../../utils/virtual/types';
+import type { MeasuredTimeline } from '../../utils/virtual/measurementBarrier';
 import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
 import { createLifetime } from '../../utils/lifetime';
 
