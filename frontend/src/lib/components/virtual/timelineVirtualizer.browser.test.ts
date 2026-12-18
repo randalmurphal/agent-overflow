@@ -2741,6 +2741,8 @@ describe('handle reads across a data change the virtualizer has not rendered', (
     // everything down by its estimate, so row 53 now spans the offset.
     expect(handle.findItemIndex(offset)).toBe(54);
     expect(handle.keyAt(offset)).toBe('row-53');
+    // Resize reports still belong to the rendered rows until the flush.
+    expect(handle.measuredSizes('mounted')).toEqual(measured);
   });
 
   it('keeps rendering after reads past the end of the rendered rows', async () => {
