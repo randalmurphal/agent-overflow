@@ -622,29 +622,38 @@ func TestACrashAtAGroupsCommitPointLeavesTheMessageToTheBoot(t *testing.T) {
 // reached the provider can only be returned to the composer.
 func TestFailedDraftRecoveryRespectsDelivery(t *testing.T) {
 	t.Parallel()
-	t.Run("a session end's restore", func(t *testing.T) {
-		t.Parallel()
-		q := newCodexQueue(t)
-		id, _ := queueHeldPersonMessage(t, q.app, q.thread.ID, "handed over")
-		q.flush(t)
-		if !q.sent(id) {
-			t.Fatal("the message was not written")
-		}
-		execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_insert BEFORE INSERT ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
-		execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_update BEFORE UPDATE ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
-		requeued := q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
-		q.app.restoreUndeliveredSends(q.thread.ID)
-		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_insert`)
-		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_update`)
-		if len(requeued) != 0 || q.app.triageRouter().FlushQueuedItems(q.thread.ID) {
-			t.Fatal("a failed draft restore offered an uncertain write for redispatch")
-		}
-		q.app.restoreUndeliveredSends(q.thread.ID)
-		requireDraft(t, q.app, q.thread.ID, "handed over")
-		if draft, err := q.app.GetDraft(q.thread.ID); err != nil || !draft.UnconfirmedSend {
-			t.Fatalf("retry lost the warning: %+v %v", draft, err)
-		}
-	})
+	for _, placement := range []string{"deferred", "promoted"} {
+		t.Run(placement, func(t *testing.T) {
+			t.Parallel()
+			q := newCodexQueue(t)
+			id, _ := queueHeldPersonMessage(t, q.app, q.thread.ID, "handed over")
+			q.flush(t)
+			if !q.sent(id) {
+				t.Fatal("the message was not written")
+			}
+			if placement == "promoted" {
+				router := q.app.triageRouter()
+				tok := router.MarkFlushSendsInterrupted(q.thread.ID, 3)
+				if len(router.EagerPersistDeferredFlushSends(q.thread.ID, 3, tok)) != 1 {
+					t.Fatal("no promoted write")
+				}
+			}
+			execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_insert BEFORE INSERT ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
+			execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_update BEFORE UPDATE ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
+			requeued := q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
+			q.app.restoreUndeliveredSends(q.thread.ID)
+			execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_insert`)
+			execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_update`)
+			if len(requeued) != 0 || q.app.triageRouter().FlushQueuedItems(q.thread.ID) {
+				t.Fatal("a failed draft restore offered an uncertain write for redispatch")
+			}
+			q.app.restoreUndeliveredSends(q.thread.ID)
+			requireDraft(t, q.app, q.thread.ID, "handed over")
+			if draft, err := q.app.GetDraft(q.thread.ID); err != nil || !draft.UnconfirmedSend {
+				t.Fatalf("retry lost the warning: %+v %v", draft, err)
+			}
+		})
+	}
 	t.Run("a failed resend", func(t *testing.T) {
 		t.Parallel()
 		q := newCodexQueue(t)

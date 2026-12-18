@@ -78,20 +78,18 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 	var whole []triage.UnconfirmedFlushItem
 	for _, item := range items {
 		if !item.Queued && hasQueueRow(item) {
-			// Only an unread request has its own receipt authorizing
-			// redelivery. Keep uncertain person text for restoration.
-			if item.Uncertain {
-				ids, joined := unconfirmedSendIDs(item)
-				if joined || len(ids) != 1 || threadRequestSendIDToken(ids[0]) == "" {
-					untransferred = append(untransferred, item)
-					continue
-				}
-			}
 			var bound []string
 			for _, member := range item.QueueMembers {
 				if rows[member.QueueItemID].DispatchItemID != "" {
 					bound = append(bound, member.QueueItemID)
 				}
+			}
+			// Only deferred writes bind recovery rows. An interrupt can
+			// already have promoted one to the timeline. A quiet Claude
+			// answer keeps an unbound row for independent withdrawal.
+			if item.Uncertain && (item.DeferredItem != nil || len(bound) > 0) {
+				untransferred = append(untransferred, item)
+				continue
 			}
 			if err := a.store.SetFlushDispatch(threadID, bound, ""); err != nil {
 				persistFailed = append(persistFailed, err)
