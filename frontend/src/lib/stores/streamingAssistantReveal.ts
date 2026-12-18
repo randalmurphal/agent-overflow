@@ -394,12 +394,15 @@ export class StreamingAssistantRevealRouter {
 
     try {
       for (const sink of sinks) {
-        if (!sink.canAppendLiteral(
+        // A sink can read a dirty parser input here. A changed render
+        // context returns every view to the parser during that read.
+        const ready = sink.canAppendLiteral(
           source,
           presentation.parserCheckpoint,
           nextSource,
           delta,
-        )) {
+        );
+        if (!ready || this.presentationByItem.get(itemId) !== presentation) {
           return this.commitAuthoritativeAfterReset(
             itemId,
             nextSource,

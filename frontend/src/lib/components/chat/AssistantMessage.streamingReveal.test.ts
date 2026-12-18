@@ -163,7 +163,7 @@ describe('assistant streaming reveal integration', () => {
     expect(Object.keys(streamdown ?? {})).not.toContain('__aoStreamdownDiagnostics');
   });
 
-  it('keeps both paragraphs when two hidden-page reveals precede one render', async () => {
+  async function catchUpAnswer() {
     const item = makeItem({
       id: 'catch-up-answer',
       threadId: 'catch-up-thread',
@@ -174,8 +174,7 @@ describe('assistant streaming reveal integration', () => {
       summary: '',
     });
     const pane = await buildPane(makeThread({ id: item.threadId }), [item], 'catch-up');
-    const view = render(TimelineLeaf, { props: { pane, item } });
-    await tick();
+    const mount = () => render(TimelineLeaf, { props: { pane, item } });
 
     function append(delta: string, updatedAt: number) {
       pane.applyItemDelta({
@@ -187,6 +186,13 @@ describe('assistant streaming reveal integration', () => {
       });
       pane.snapSmoothersToReceived();
     }
+    return { mount, append };
+  }
+
+  it('keeps both paragraphs when two hidden-page reveals precede one render', async () => {
+    const { mount, append } = await catchUpAnswer();
+    const view = mount();
+    await tick();
     append('First Beat ', 2);
     await tick();
     // Both leaves end in "Beat". Appending "eleven" to the old leaf
@@ -197,6 +203,25 @@ describe('assistant streaming reveal integration', () => {
 
     expect(Array.from(view.container.querySelectorAll('p'), p => p.textContent?.trim()))
       .toEqual(['First Beat one.', 'Beat eleven']);
+  });
+
+  it('keeps the next word in every view when link permissions change before the render', async () => {
+    setPageGrantsFromBootstrap(false);
+    const { mount, append } = await catchUpAnswer();
+    const first = mount();
+    const second = mount();
+    await tick();
+    append('First words ', 2);
+    await tick();
+
+    setPageGrantsFromBootstrap(true);
+    append('onwards ', 3);
+    await tick();
+    const fresh = mount();
+    await tick();
+    for (const view of [first, second, fresh]) {
+      expect(view.container.querySelector('p')?.textContent?.trim()).toBe('First words onwards');
+    }
   });
 
   it('restores a remounted representation while another view keeps streaming', async () => {
