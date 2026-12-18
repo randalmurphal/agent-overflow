@@ -278,12 +278,6 @@ has its own eligibility and distance policy. A clamp that returns to a
 parked target needs evidence of that clamp. A matching distance alone
 can also be a prepend.
 
-### What can disappear
-
-| Candidate | First experiment | Keep if the experiment fails |
-|---|---|---|
-| Browser tiling control in `MessageTimeline` | Isolate the existing 2049 px WebKit rule with its clip and true row width. Compare short streaming, threshold crossings, terminal release, hit testing and graphics footprint with and without it. | A local renderer optimization where the measured cost justifies it. Other surfaces should not inherit a width override. |
-
 Keep bounded queue delivery, intent freshness, animation integration and
 visual feedback on their own clocks. The 180 ms reader idle path also
 retires unacknowledged writes. Removing that clock requires an answer
@@ -291,25 +285,7 @@ for writes with no echo. Do not reintroduce a clock to end native motion.
 
 ## Migration order
 
-Each numbered change can ship with current behavior intact. Carry the
-specific proof and delete the displaced code in the same change. Keep
-one writer throughout. Do not run two controllers against a live element.
-
-### 5. Replace inferred completion one producer at a time
-
-Use the list's committed geometry and position, including corrections
-that leave the total unchanged. Keep the binding responsible for
-measurement holds, reader input, navigation and placement. An inner
-reveal must stay local unless the action also asks the enclosing owner
-to reveal it. Check selection, IME and focus across changes of owner.
-
-Take the remaining [experiments](#what-can-disappear)
-one at a time. A change that alters an animation, opening visibility or
-the choice of landing is a product decision. Keep renderer-specific work
-behind its adapter. Preserve the earlier delivery path until its replacement
-is proven in an isolated comparison, then remove it in the shipping change.
-
-### 6. Simplify the leaves independently
+### Simplify the leaves independently
 
 These changes can proceed independently after establishing their own
 baselines. They do not require migrating every scroller.

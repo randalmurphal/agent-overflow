@@ -1,20 +1,3 @@
-<script module lang="ts">
-  let webKitEngineOverride: boolean | null = null;
-
-  // Only WebKit (macOS WKWebView, Safari, iOS WebKit, Playwright WebKit) has
-  // the 2048px cMaxPixelDimension untiled IOSurface cliff; Blink and Gecko
-  // tile scrollers unconditionally and must not widen to 2049px.
-  export function isWebKitEngine(
-    userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
-  ): boolean {
-    return /AppleWebKit\//.test(userAgent) && !/(?:Chrome|Chromium|Edg|OPR|HappyDOM)\//.test(userAgent);
-  }
-
-  export function __setWebKitEngineForTest(override: boolean | null): void {
-    webKitEngineOverride = override;
-  }
-</script>
-
 <script lang="ts">
   import { onDestroy, setContext, untrack } from 'svelte';
   import type {
@@ -32,8 +15,7 @@
     createUserMessageOverflowCoordinator,
     USER_MESSAGE_OVERFLOW_COORDINATOR_CONTEXT,
   } from './userMessageOverflowMeasurement';
-  import { isLiveContentActive } from '../../utils/liveContentActivity';
-  import { nowMs } from '../../utils/clock';
+  import { createTimelineTiling } from './timelineTiling.svelte';
   import { createLifetime } from '../../utils/lifetime';
   import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
   import {
@@ -91,16 +73,6 @@
   const TIMELINE_TOP_SPACER_PX = 24;
   const TIMELINE_LOAD_OLDER_HEADER_PX = 60;
   const TIMELINE_LOAD_NEWER_FOOTER_PX = 72;
-  // WebKit's GraphicsLayerCA::requiresTiledLayer tiles a composited scroller
-  // only when width or height exceeds cMaxPixelDimension (2048 CSS px). While
-  // a short thread streams line-by-line below that threshold, an untiled full-
-  // scrollHeight IOSurface reallocates at a unique size on every chunk (430+ MB
-  // peak). Widening only the scroller box to 2049px behind an overflow-x-clip
-  // inline-size container (inner content pinned to 100cqw) forces the tiled
-  // path during short-thread growth without bloating long or settled panes.
-  const WEBKIT_TILING_WIDTH_PX = 2049;
-  const WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX = 2200;
-  const SHORT_STREAM_TILE_HOLD_MS = 2000;
   // Soft fade at the top of the scroll viewport: content dissolves under
   // the chat header instead of meeting a hard gap. Implemented as a
   // gradient OVERLAY (surface color -> transparent, painted over the
@@ -224,54 +196,8 @@
   let listRef: MeasuredTimeline | undefined = $state(undefined);
   const visibilityGeometry = createTimelineVisibilityGeometry();
   let scrollSurfaceContentWidth = $state(0);
-  // True while the virtualized timeline content is below WebKit's 2048px
-  // vertical tiling threshold (plus hysteresis). Flips only on threshold
-  // crossings, never on every streaming chunk.
-  let contentUnderTilingCeiling = $state(true);
-  // Stays true across the wire turn and the post-turn word-by-word reveal
-  // drain so short threads stay tiled until height settles or crosses 2200px.
-  const activeTurnNow = $derived(getActiveTurn(pane.threadId) !== null);
-  let recentStreamDrain = $derived.by(() => (void pane.threadId, false));
-  const shortStreamTileLife = createLifetime();
-  onDestroy(shortStreamTileLife.dispose);
-  let shortStreamTilePending = false;
-  let shortStreamTileDeadline = 0;
-  const needsWebKitShortStreamTiling = webKitEngineOverride ?? isWebKitEngine();
-  let wantShortStreamTiling = $derived(
-    needsWebKitShortStreamTiling && contentUnderTilingCeiling && (activeTurnNow || recentStreamDrain),
-  );
-  // The scroller takes the tiling width on the next frame, never inside the
-  // ResizeObserver delivery whose geometry sample decided it: resizing the
-  // scroller there, above the rows just delivered, leaves its own
-  // notification undelivered and the engine reports a ResizeObserver loop.
-  // Frame callbacks run before the next frame's observations are gathered.
-  let forceShortStreamTiling = $state(false);
   const layoutFrames = createAnimationFrameBatcher('message-timeline-layout');
-  $effect(() => {
-    const want = wantShortStreamTiling;
-    if (want === untrack(() => forceShortStreamTiling)) return;
-    const frame = layoutFrames.request(() => { forceShortStreamTiling = want; });
-    return () => layoutFrames.cancel(frame);
-  });
-  function scheduleShortStreamTileRelease(): void {
-    if (shortStreamTilePending) return;
-    const remaining = Math.max(0, shortStreamTileDeadline - nowMs());
-    shortStreamTilePending = true;
-    shortStreamTileLife.timeout(() => {
-      shortStreamTilePending = false;
-      const left = shortStreamTileDeadline - nowMs();
-      if (left > 1) {
-        scheduleShortStreamTileRelease();
-        return;
-      }
-      recentStreamDrain = false;
-    }, remaining);
-  }
-  function extendShortStreamTileHold(): void {
-    recentStreamDrain = true;
-    shortStreamTileDeadline = nowMs() + SHORT_STREAM_TILE_HOLD_MS;
-    scheduleShortStreamTileRelease();
-  }
+  const tiling = createTimelineTiling(() => pane, layoutFrames);
   // Message-nav rail instance — its viewport sync (in-view ticks +
   // position marker) is driven imperatively from the scroll callbacks
   // below, never by a listener of its own.
@@ -599,14 +525,7 @@
     clearance.update(sample);
     const fillDue = paging.noteMeasurement(sample?.windowMeasured ?? false);
     if (!sample) return;
-    const underCeiling = sample.height <= WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX;
-    if (underCeiling !== contentUnderTilingCeiling) {
-      contentUnderTilingCeiling = underCeiling;
-    }
-    const stamp = pane.lastLiveContentAt;
-    if (underCeiling && stamp !== undefined && isLiveContentActive(nowMs(), stamp)) {
-      extendShortStreamTileHold();
-    }
+    tiling?.measure(sample.height);
     // A hidden document invalidates the collapse gate's cached viewport.
     // This existing post-flush geometry delivery is the first trustworthy
     // point after resume; schedule exactly once when it clears the barrier.
@@ -838,9 +757,7 @@
     onscrollend={quietWork.schedule}
     {@attach compact ? keyboardPull.attach : undefined}
     class="pane-scroll-surface flex-1 min-h-0 w-full overflow-y-auto focus-visible:outline-none"
-    style={forceShortStreamTiling
-      ? `width:max(100%, ${WEBKIT_TILING_WIDTH_PX}px);overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`
-      : `overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`}
+    style={`${tiling?.widthRule ?? ''}overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`}
     tabindex="-1"
     data-pane-scroller
     data-testid="message-timeline-scroll"
