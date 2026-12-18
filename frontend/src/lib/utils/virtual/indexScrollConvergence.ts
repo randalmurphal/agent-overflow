@@ -31,12 +31,12 @@ export interface IndexScrollConvergenceDeps {
     | 'targetOffsetFor'
     | 'sizeAt'
     | 'getTotalSize'
+    | 'getItemCount'
     | 'getViewportSize'
     | 'getItemOffset'
     | 'isMeasuredAt'
   >;
-  /** Row keys of the data the engine holds. */
-  keys(): readonly unknown[];
+  heldPosition(key: unknown): number | undefined;
   headerSize(): number;
   /** The observed scroller, or undefined before one attaches. */
   scroller(): Pick<HTMLElement, 'scrollHeight' | 'clientHeight'> | undefined;
@@ -48,9 +48,8 @@ export interface IndexScrollConvergenceDeps {
 }
 
 export interface IndexScrollConvergence {
-  /** Begin a navigation to the row `key` (currently at `index`) and run
-   * its first pass. Replaces any pending navigation. */
-  start(key: unknown, index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
+  /** Replace any pending navigation and run the first pass for this row. */
+  start(key: unknown, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
   /** Run one pass against the current layout. No-op with nothing pending. */
   converge(): void;
   /** A compensation of `delta` moved the viewport on the navigation's
@@ -69,8 +68,6 @@ interface PendingIndexScroll {
    * pass, so a head splice moves the navigation with its row instead of
    * redirecting it to whichever row now sits at the old index. */
   key: unknown;
-  /** The key's index as of the last pass; a cache, never the truth. */
-  index: number;
   align: ScrollToIndexAlign;
   extraOffset: number;
   lastTarget: number;
@@ -147,7 +144,7 @@ export function createIndexScrollConvergence(
   }
 
   function measuredFrom(index: number): boolean {
-    const count = deps.keys().length;
+    const count = engine.getItemCount();
     for (let at = index; at < count; at++) {
       if (!engine.isMeasuredAt(at)) return false;
     }
@@ -175,16 +172,14 @@ export function createIndexScrollConvergence(
     // dropped it (a prune, a window replaced under a stale navigation):
     // nothing to land on, and no row that happens to share its old index
     // is a substitute.
-    const keys = deps.keys();
-    const index = keys.indexOf(navigation.key);
-    if (index < 0) {
+    const index = deps.heldPosition(navigation.key);
+    if (index === undefined) {
       clear();
       return;
     }
-    navigation.index = index;
     const headerSize = deps.headerSize();
     const clampedTarget =
-      engine.targetOffsetFor(navigation.index, navigation.align, navigation.extraOffset) +
+      engine.targetOffsetFor(index, navigation.align, navigation.extraOffset) +
       headerSize;
     let target = clampedTarget;
     // An align-end target decomposes as offset(index) + size(index) −
@@ -203,7 +198,7 @@ export function createIndexScrollConvergence(
     // must converge. Estimate-to-measured hops stay live too: the baseline
     // only exists once a write was computed from a measured destination.
     if (navigation.align === 'end' && Number.isFinite(navigation.destinationSizeBaseline)) {
-      const growth = engine.sizeAt(navigation.index) - navigation.destinationSizeBaseline;
+      const growth = engine.sizeAt(index) - navigation.destinationSizeBaseline;
       if (growth > 0) target -= growth;
     }
     // The end of the rows clamps a target that lies past it, so that
@@ -215,7 +210,7 @@ export function createIndexScrollConvergence(
     // Growth past the first fully measured extent stays out of the clamp.
     const total = engine.getTotalSize();
     const viewport = engine.getViewportSize();
-    const tailExtent = total - engine.getItemOffset(navigation.index);
+    const tailExtent = total - engine.getItemOffset(index);
     if (Number.isFinite(navigation.tailExtentBaseline)) {
       // Whatever the growth: enough of it brings the target into reach.
       const growth = tailExtent - navigation.tailExtentBaseline;
@@ -224,7 +219,7 @@ export function createIndexScrollConvergence(
       }
     } else if (
       clampedTarget >= Math.max(0, total - viewport) + headerSize &&
-      measuredFrom(navigation.index)
+      measuredFrom(index)
     ) {
       navigation.tailExtentBaseline = tailExtent;
     }
@@ -272,20 +267,19 @@ export function createIndexScrollConvergence(
     if (
       navigation.align === 'end' &&
       !Number.isFinite(navigation.destinationSizeBaseline) &&
-      engine.isMeasuredAt(navigation.index)
+      engine.isMeasuredAt(index)
     ) {
-      navigation.destinationSizeBaseline = engine.sizeAt(navigation.index);
+      navigation.destinationSizeBaseline = engine.sizeAt(index);
     }
     navigation.expectedPosition = landed;
     navigation.reached = Math.abs(landed - Math.max(0, target)) <= SCROLL_TAKEOVER_TOLERANCE_PX;
   }
 
   return {
-    start(key, index, opts = {}) {
+    start(key, opts = {}) {
       clear();
       pending = {
         key,
-        index,
         align: opts.align ?? 'start',
         extraOffset: opts.offset ?? 0,
         lastTarget: Number.NaN,

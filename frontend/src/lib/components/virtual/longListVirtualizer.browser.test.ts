@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, unmount } from 'svelte';
 import LongListVirtualizerHarness, { type LongListRow } from './LongListVirtualizerHarness.svelte';
 import type { ListAnchor } from '../../utils/scroll/list';
-import { HELD_LIMIT_PX, type HeldLimits } from '../../utils/virtual/heldRows';
+import { HELD_LIMITS, type HeldLimits } from '../../utils/virtual/heldRows';
 import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 
 const VIEWPORT_PX = 600;
@@ -28,7 +28,7 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
 
 async function mountHarness(
   rows: LongListRow[],
-  limits: HeldLimits | undefined = LIMITS,
+  limits: HeldLimits = LIMITS,
   opts: { anchor?: ListAnchor; onRowLeave?: (id: string) => void } = {},
 ) {
   const host = document.createElement('div');
@@ -239,6 +239,73 @@ describe('LongListVirtualizer', () => {
     expect(topRow(scrollEl).id).toBe('new0');
   });
 
+  it('uses the inner key pass alone when the list is far below the limit', async () => {
+    const rows = makeRows(100);
+    let reads = 0;
+    rows[99] = { ...rows[99], get id() { reads += 1; return 'r99'; } };
+    const { harness, scrollEl } = await mountHarness(rows);
+    reads = 0;
+    harness.setRows([{ ...rows[0] }, ...rows.slice(1)]);
+    expect(harness.handle()!.rowEnd(99)).toBe(10_000);
+    await settle(scrollEl);
+    expect(reads).toBe(1);
+  });
+
+  it('follows measured keys through a reorder and a cut before and after render', async () => {
+    const rows = makeRows(299);
+    rows[2].heightPx = 200;
+    rows[3].heightPx = 50;
+    const { harness, scrollEl } = await mountHarness(rows);
+    const list = harness.handle()!;
+    expect(scrollEl.scrollHeight).toBe(29_950);
+    const next = rows.slice();
+    [next[2], next[7]] = [next[7], next[2]];
+    [next[3], next[8]] = [next[8], next[3]];
+    harness.setRows(next);
+
+    function checkOrder() {
+      expect(list.rowEnd(7)! - list.rowTop(7)!).toBe(200);
+      expect(list.rowEnd(8)! - list.rowTop(8)!).toBe(50);
+      expect(list.rowEnd(298)).toBe(29_950);
+    }
+    checkOrder();
+    await settle(scrollEl);
+    checkOrder();
+
+    // Estimates alone fit exactly. The tall row puts the list over
+    // the limit but leaves the new range. The short row stays held.
+    const longer = [...next, ...makeRows(1, 100, 100, 'tail')];
+    [longer[7], longer[250]] = [longer[250], longer[7]];
+    [longer[8], longer[80]] = [longer[80], longer[8]];
+    harness.setRows(longer);
+    function checkRange() {
+      expect(list.rowEnd(80)! - list.rowTop(80)!).toBe(50);
+      expect(list.rowEnd(199)).toBe(19_950);
+      expect(list.rowTop(200)).toBeUndefined();
+    }
+    checkRange();
+    await settle(scrollEl);
+    checkRange();
+    expect(scrollEl.scrollHeight).toBe(19_950);
+  });
+
+  it('keeps the first surviving row below a removed top in the new range', async () => {
+    const rows = makeRows(1000);
+    const { harness, scrollEl } = await mountHarness(rows);
+    const list = harness.handle()!;
+    list.scrollToIndex(500);
+    await settle(scrollEl);
+    expect(topRow(scrollEl).id).toBe('r500');
+    const next = rows.slice();
+    next.splice(500, 2);
+    next.splice(800, 0, rows[501]);
+    harness.setRows(next);
+    expect(list.rowTop(800)).toBe(10_000);
+    await settle(scrollEl);
+    expect(list.rowTop(800)).toBe(10_000);
+    expect(list.rowTop(499)).toBeUndefined();
+  });
+
   it('keeps the new range when a leaving row reads its item', async () => {
     const left: string[] = [];
     const rows = makeRows(1000);
@@ -330,8 +397,8 @@ describe('LongListVirtualizer', () => {
   it('reaches every row of a list taller than the browser can lay out', async () => {
     // 40M px, past Chromium's ~33.5M px element height limit.
     const count = 400_000;
-    const { harness, scrollEl } = await mountHarness(makeRows(count), undefined);
-    expect(scrollEl.scrollHeight).toBeLessThanOrEqual(HELD_LIMIT_PX);
+    const { harness, scrollEl } = await mountHarness(makeRows(count), HELD_LIMITS);
+    expect(scrollEl.scrollHeight).toBe(HELD_LIMITS.span);
 
     harness.handle()!.scrollToIndex(count - 1);
     await settle(scrollEl);

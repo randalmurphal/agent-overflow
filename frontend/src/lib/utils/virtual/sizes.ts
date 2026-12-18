@@ -177,14 +177,6 @@ export function computeRange(
 }
 
 /**
- * Measured sizes only (UNMEASURED where the row never measured) — the
- * per-thread priors persistence payload (utils/virtual/priors.ts).
- */
-export function takeSizeSnapshot(store: SizeStore): number[] {
-  return store.sizes.slice();
-}
-
-/**
  * Tail growth/shrink to `length`. Returns the total-size delta (estimates
  * for unmeasured rows). Head changes go through spliceHead instead.
  */

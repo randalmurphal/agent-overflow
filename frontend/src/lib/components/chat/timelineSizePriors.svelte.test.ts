@@ -67,7 +67,8 @@ function fakeListRef(nodes: readonly TimelineNode[], sizes: number[]): TimelineV
     getItemOffset: () => 0,
     sizeAt: (index) => sizes[index],
     isMeasuredAt: (index) => sizes[index] >= 0,
-    measuredSizes: () =>
+    measuredSize: () => undefined,
+    mountedSizes: () =>
       new Map(nodes.flatMap((node, index) => (sizes[index] >= 0 ? [[timelineNodeKey(node), sizes[index]]] : []))),
     keyAt: () => undefined,
   };

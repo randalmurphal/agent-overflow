@@ -20,7 +20,6 @@ import {
   remapSizes,
   setItemSize,
   spliceHead,
-  takeSizeSnapshot,
   UNMEASURED,
   updateLength,
   type SizeStore,
@@ -396,18 +395,6 @@ describe('initSizeStore', () => {
   });
 });
 
-describe('takeSizeSnapshot', () => {
-  it('should copy measured sizes without sharing the array', () => {
-    const store = storeWithSizes([10, UNMEASURED, 30], flat(40));
-    const snapshot = takeSizeSnapshot(store);
-    expect(snapshot).toEqual([10, UNMEASURED, 30]);
-
-    snapshot[0] = 999;
-    expect(store.sizes[0]).toBe(10);
-    expect(takeSizeSnapshot(store)).toEqual([10, UNMEASURED, 30]);
-  });
-});
-
 describe('updateLength', () => {
   it('should recover store length from 0', () => {
     const estimate = flat(40);
@@ -660,16 +647,16 @@ describe('estimate latch', () => {
     let prior = 3000;
     const store = initSizeStore(3, (i) => (i === 0 ? prior : 100));
     expect(getItemOffset(store, 1)).toBe(3000);
-    expect(takeSizeSnapshot(store)[0]).toBe(UNMEASURED);
+    expect(store.sizes[0]).toBe(UNMEASURED);
 
     prior = 44;
     expect(getItemSize(store, 0)).toBe(3000);
     expect(getItemOffset(store, 1)).toBe(3000);
-    expect(takeSizeSnapshot(store)[0]).toBe(UNMEASURED);
+    expect(store.sizes[0]).toBe(UNMEASURED);
 
     setItemSize(store, 0, 3050);
     expect(getItemSize(store, 0)).toBe(3050);
     expect(getItemOffset(store, 1)).toBe(3050);
-    expect(takeSizeSnapshot(store)[0]).toBe(3050);
+    expect(store.sizes[0]).toBe(3050);
   });
 });

@@ -23,7 +23,8 @@ interface ListPositionSource {
   readonly scroller: HTMLElement | undefined;
   readonly header: number;
   readonly footer: number;
-  keys(): readonly unknown[];
+  readonly keys: readonly unknown[];
+  heldPosition(key: unknown): number | undefined;
   reconcile(): void;
   invalidate(): void;
   onPlacement(): void;
@@ -249,7 +250,7 @@ export function createListPosition(source: ListPositionSource) {
 
   const navigation = createIndexScrollConvergence({
     engine,
-    keys: source.keys,
+    heldPosition: source.heldPosition,
     headerSize: rowStart,
     scroller: () => source.scroller,
     viewportTop: liveTop,
@@ -264,10 +265,10 @@ export function createListPosition(source: ListPositionSource) {
     navigation.clear();
     layout.settle();
     source.reconcile();
-    const keys = source.keys();
+    const keys = source.keys;
     if (!keys.length) return;
     const clamped = Math.min(Math.max(0, index), keys.length - 1);
-    navigation.start(keys[clamped], clamped, opts);
+    navigation.start(keys[clamped], opts);
   }
 
   return {

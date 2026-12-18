@@ -1,24 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  classifyKeyedSequenceMutation,
-  keyedReorderPermutation,
-} from './keys';
-
-describe('keyedReorderPermutation', () => {
-  it('maps each new index to the key’s previous index', () => {
-    expect(keyedReorderPermutation(['stop', 'user', 'think'], ['stop', 'think', 'user'])).toEqual([
-      0, 2, 1,
-    ]);
-  });
-
-  it('maps unknown keys to -1', () => {
-    expect(keyedReorderPermutation(['a', 'b'], ['a', 'new', 'b'])).toEqual([0, -1, 1]);
-  });
-
-  it('handles removals implicitly (dropped keys just do not appear)', () => {
-    expect(keyedReorderPermutation(['a', 'b', 'c'], ['c', 'a'])).toEqual([2, 0]);
-  });
-});
+import { classifyKeyedSequenceMutation } from './keys';
 
 describe('classifyKeyedSequenceMutation', () => {
   it.each([

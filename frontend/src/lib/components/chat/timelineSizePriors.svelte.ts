@@ -320,7 +320,7 @@ export function createTimelineSizePriors(
       previousBucket && previousBucket.expansionSig === expansionSig
         ? previousBucket.rows
         : undefined;
-    const mounted = listRef.measuredSizes('mounted');
+    const mounted = listRef.mountedSizes();
     const rows = new Map<string, number>();
     for (const node of options.getRevealedNodes()) {
       const signature = nodeSignature(node, currentItem);
