@@ -479,8 +479,8 @@ const FLUID_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"
 const svgBlob = (doc = FLUID_SVG) => new Blob([doc], { type: 'image/svg+xml' });
 const svgFact = (key: string, extra: Partial<ForgeFact> = {}): ForgeFact => ({ key, status: 'found', oid: OID, width: 16, height: 9, fluid: true, mime: 'image/svg+xml', size: FLUID_SVG.length, ...extra });
 
-/** The element a known box reserves: the fluid ratio's `<img>`, or the sized fill. */
-const reservedOf = (root: ParentNode) => root.querySelector('[data-streamdown-image-box] > img, [data-streamdown-image-box] > [role="img"]');
+/** The element that reserves the image's place before the bytes arrive. */
+const reservedOf = (root: ParentNode) => root.querySelector('[data-streamdown-image-box] > [role="img"]');
 
 /** The painted svg, decoded: its bytes are a base64 `data:` URL (objectOrDataUrl). */
 async function paintedSvg(root: Element): Promise<HTMLImageElement> {
@@ -611,8 +611,7 @@ describe('a fluid svg', () => {
     for (const className of ['review-prose', '']) {
       it.each(contextsOf(kind))(`${kind}: in %s fills its line as a bare <img>, reserved from the box's first frame (class "${className}")`, async (name, write, style) => {
         const { root, land } = await mountImage(kind, write, className, { width: 16, height: 9, fluid: true });
-        await waitFor(() => expect(reservedOf(root)?.tagName).toBe('IMG'));
-        // Measured in the frame the box mounts: the ratio's svg is parsed by then.
+        await waitFor(() => expect(reservedOf(root)?.localName).toBe('svg'));
         const atMount = rectOf(reservedOf(root)!);
         await frame();
         const reserved = rectOf(reservedOf(root)!);
