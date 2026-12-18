@@ -29,7 +29,6 @@
     type ScrollWriteListener,
     type ScrollCorrection,
     type RowEstimate,
-    type MeasuredTimeline,
   } from '../../utils/virtual/types';
   import type { ScrollDestination, ScrollWriteKind } from '../../utils/scroll/types';
 
@@ -85,7 +84,7 @@
   // fixture owns the rows after mount (setRows/resizeRow).
   let rows = $state.raw<HarnessRow[]>(initialRows);
   let scrollEl: HTMLElement | undefined = $state();
-  let listRef: MeasuredTimeline | undefined = $state();
+  let listRef: ReturnType<typeof TimelineVirtualizer> | undefined = $state();
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
   let currentHeaderSize = $state(headerSize);
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
@@ -123,7 +122,7 @@
     );
   }
 
-  export function handle(): MeasuredTimeline | undefined {
+  export function handle() {
     return listRef;
   }
 
@@ -170,10 +169,7 @@
           publishWrite = undefined;
         };
       },
-      onCompensation: onCompensation && ((change) => {
-        onCompensation?.(change);
-        return 'shift';
-      }),
+      onCompensation,
       trackReadingAnchor,
     },
   );

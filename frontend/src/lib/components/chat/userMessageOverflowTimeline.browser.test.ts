@@ -30,6 +30,33 @@ afterEach(() => {
 });
 
 describe('timeline user-message overflow measurement', () => {
+  it('keeps the message in place when opened just after jumping to its reply', async () => {
+    const threadId = 'user-overflow-jump';
+    const items = seedTimelineItems(threadId, PROSE);
+    const question = items[items.length - 10];
+    const reply = items[items.length - 9];
+    question.summary = 'one line of a long message\n'.repeat(40);
+    const { scrollEl, pane } = await mountTimeline(threadId, items, QUIET_BOTTOM);
+    const row = (id: string) => scrollEl.querySelector<HTMLElement>(`[data-item-id="${id}"]`)!;
+    const start = scrollEl.scrollTop;
+    pane.requestScrollToItem(reply.id);
+    await waitFor(() => scrollEl.scrollTop < start, 'jump to the reply');
+
+    const text = row(question.id).querySelector<HTMLElement>('[data-testid="user-message-summary"]')!;
+    const toggle = row(question.id).querySelector<HTMLButtonElement>('[data-testid="user-message-clamp-toggle"]')!;
+    const view = scrollEl.getBoundingClientRect();
+    expect(toggle.getBoundingClientRect().top).toBeGreaterThanOrEqual(view.top);
+    expect(toggle.getBoundingClientRect().bottom).toBeLessThanOrEqual(view.bottom);
+
+    const before = text.getBoundingClientRect();
+    toggle.click();
+    await waitFor(() => {
+      const after = text.getBoundingClientRect();
+      return after.height > before.height && row(reply.id).getBoundingClientRect().top >= after.bottom;
+    }, 'reply below the expanded message');
+    expect(Math.abs(text.getBoundingClientRect().top - before.top)).toBeLessThan(1);
+  });
+
   it('remeasures a mounted message when the root font size changes', async () => {
     const threadId = 'user-overflow-typography';
     const items = seedTimelineItems(threadId, PROSE);

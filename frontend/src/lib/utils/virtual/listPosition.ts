@@ -135,11 +135,21 @@ export function createListPosition(source: ListPositionSource) {
     layout.handleScroll(next, publishScroll);
   }
 
-  // A placement replaces the view. A spring frame can land between a
-  // prepend and its DOM commit and still needs the pending correction.
+  // Mount a placement's window before the scroll event. A spring frame
+  // can land between a prepend and its DOM commit and still needs the
+  // pending correction.
   function noteScrollTopWritten(next: number, kind: ScrollWriteKind): void {
     layout.place(next);
-    engine.noteScrollOffset(engineOffset(next));
+    const offset = engineOffset(next);
+    if (kind === 'place') {
+      // Reading at the existing offset produces no event to end tail
+      // seeding. A bottom pin can still be short until the spacer commits.
+      update(ledger()?.followsBottom()
+        ? engine.reconcileScrollOffset(offset)
+        : engine.applyScroll(offset));
+    } else {
+      engine.noteScrollOffset(offset);
+    }
     if (kind === 'shift') return;
     engine.clearAnchorBoundary();
     if (kind !== 'follow') {
@@ -237,10 +247,9 @@ export function createListPosition(source: ListPositionSource) {
         landed = el?.scrollTop;
       }
     } else {
-      const kind = host.onCompensation?.(effective, live);
+      host.onCompensation?.(effective, live);
       landed = el?.scrollTop;
-      if (kind === 'place') navigation.clear();
-      if (kind === 'shift' && landed !== undefined) navigation.noteCompensation(landed - base);
+      if (host.onCompensation && landed !== undefined) navigation.noteCompensation(landed - base);
     }
     if (landed === undefined) return;
     // A clamp or redirect can change the window without a new scroll event.
@@ -251,7 +260,8 @@ export function createListPosition(source: ListPositionSource) {
   const navigation = createIndexScrollConvergence({
     engine,
     heldPosition: source.heldPosition,
-    headerSize: rowStart,
+    rowStart,
+    contentHeight,
     scroller: () => source.scroller,
     viewportTop: liveTop,
     readerInputRevision: () => source.host.readerInputRevision(),

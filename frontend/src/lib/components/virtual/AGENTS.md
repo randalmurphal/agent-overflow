@@ -32,7 +32,10 @@ whole list. Only held rows have scroll offsets.
   `standaloneScrollHost` (`utils/scroll/list.ts`). Standalone lists open at
   the actual scroller offset on their first sized box. Pass `shown` to
   `LongListVirtualizer` for compact screens that cover a mounted list.
-  Controller-backed lists seed the tail until placement.
+  Controller-backed lists seed the tail until a scroll event, a reading
+  placement or an explicit viewport check supplies the position. A bottom
+  pin can land before the spacer reaches its full height, so it keeps
+  seeding the tail.
   `getScrollOffset()` reports the newest list measurement or controller
   observation. The list keeps its pre-clamp position for shift accounting.
   Follow steps (`kind === 'follow'`) preserve queued corrections. A placement
@@ -45,12 +48,15 @@ whole list. Only held rows have scroll offsets.
   `data-reading-anchor-unstable` (`READING_ANCHOR_UNSTABLE_ATTR`) so sampling
   rejects hits inside them. Mark a stable host that replaces its entire
   contents, such as a diagram, with `data-reading-anchor-reflow`.
-- A pending `scrollToIndex` may converge through later measurement passes only
-  while the viewport remains where that journey last placed it and
-  `readerInputRevision` is unchanged. Cancel immediately on reader input or
-  unrelated motion rather than overriding the reader (including before slicing
-  `held` on deferred off-range jumps in `LongListVirtualizer`). It follows its
-  destination row by key across data changes. Resolve the index on each pass.
+- Use `scrollToIndex` to follow a row by key. On a long list use
+  `scrollToStart` for a sort that should stay at zero across prepends.
+  For a keyboard handoff await `scrollToRowForFocus`, then check the
+  request and focus owner before calling `focus({ preventScroll: true })`.
+- Resolve a pending jump's key on each measurement pass. Stop if the
+  viewport moved independently or `readerInputRevision` changed. Check
+  before slicing `held` for a deferred jump in `LongListVirtualizer`.
+  Starting to read and choosing a reading anchor both advance the revision
+  even when the scroll offset stays the same.
 - Handle reads in index space answer for the `data` the caller last passed:
   each first applies a change not yet rendered, since frame owners sharing
   one native frame read between a change and its flush. Code that computes

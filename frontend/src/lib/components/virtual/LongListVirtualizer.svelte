@@ -1,10 +1,18 @@
 <script lang="ts" module>
   import type { ScrollToIndexAlign } from '../../utils/virtual/types';
 
+  type JumpOptions = { align?: ScrollToIndexAlign; offset?: number };
+
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
   export interface LongListHandle {
-    scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
+    /** Place at the start without tracking the first row by key. A
+     * controlled surface ends bottom follow through its controller. */
+    scrollToStart(): void;
+    scrollToIndex(index: number, opts?: JumpOptions): void;
+    /** Jump to the chosen row and wait for its first measurement. Aborting
+     * withdraws the wait. The caller checks focus ownership before focusing. */
+    scrollToRowForFocus(index: number, signal: AbortSignal): Promise<void>;
     revalidate(): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
@@ -32,11 +40,7 @@
     type HeldLimits,
     type HeldRange,
   } from '../../utils/virtual/heldRows';
-  import type {
-    RowEstimate,
-    TimelineVirtualizerHandle,
-    VirtualizerScrollHost,
-  } from '../../utils/virtual/types';
+  import type { RowEstimate, VirtualizerScrollHost } from '../../utils/virtual/types';
 
   // A TimelineVirtualizer over a list that may be taller than a browser
   // can lay out. The virtualizer holds a contiguous range of rows that
@@ -176,7 +180,7 @@
   }
 
   /** The virtualizer, after it and `held` have taken the current data. */
-  function current(): TimelineVirtualizerHandle | undefined {
+  function current(): typeof list {
     // Reading the inner data also runs the range plan. Translate an
     // index only after the engine and range.start refer to the same rows.
     list?.reconcile();
@@ -197,7 +201,19 @@
 
   let jumpSeq = 0;
 
-  export function scrollToIndex(index: number, opts: { align?: ScrollToIndexAlign; offset?: number } = {}): void {
+  export function scrollToStart(): void {
+    jumpSeq++;
+    // Hold the beginning now. Zero is reachable even before the new
+    // rows mount, and a later prepend must leave the list at zero.
+    if (data.length) request = { key: getKey(data[0], 0) };
+    current()?.scrollToStart();
+  }
+
+  export function scrollToIndex(index: number, opts: JumpOptions = {}): void {
+    void placeRow(index, opts);
+  }
+
+  function placeRow(index: number, opts: JumpOptions): void | Promise<void> {
     const inner = current();
     if (!inner || data.length === 0) return;
     const seq = ++jumpSeq;
@@ -210,12 +226,23 @@
     const key = getKey(data[target], target);
     const startInputRevision = scrollHost.readerInputRevision();
     request = { key, jumpInputRevision: startInputRevision };
-    void tick().then(() => {
+    return tick().then(() => {
       if (seq !== jumpSeq) return;
       if (scrollHost.readerInputRevision() !== startInputRevision) return;
       const local = list?.heldPosition(key);
       if (local !== undefined) list?.scrollToIndex(local, opts);
     });
+  }
+
+  export async function scrollToRowForFocus(index: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || index < 0 || index >= data.length) return;
+    const key = getKey(data[index], index);
+    // A jump outside the held range defers placement until the range
+    // commits. The placement itself mounts the destination on flush.
+    const placement = placeRow(index, {});
+    if (placement) await placement;
+    await tick();
+    if (!signal.aborted) await list?.waitForRowMeasurement(key, signal);
   }
 
   export function revalidate(): void {

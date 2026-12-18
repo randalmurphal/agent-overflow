@@ -6,18 +6,16 @@
 // engine, and `noteCompensation()` for each compensation it delivered.
 
 import { createLifetime } from '../lifetime';
+import { clamp } from '../math';
 import type { VirtualEngine } from './engine';
 import type { ScrollToIndexAlign } from './types';
 
 // Each pass renews a 150ms settle window (upstream timing), which then
 // also waits out INDEX_SCROLL_SETTLE_FRAMES rendered frames.
 export const INDEX_SCROLL_SETTLE_MS = 150;
-// The measurement a pass's write causes lands in the first frame rendered
-// after it: the write's scroll event mounts rows, and their ResizeObserver
-// delivery follows that frame's rAF callbacks. The second rAF is the first
-// point where that delivery has run. A main thread too busy to render for
-// 150ms otherwise ended the navigation before the measurement that moved
-// its destination, which then stayed off screen.
+// A placement can mount rows whose measurements arrive after the first
+// animation frame callback. Wait through the second callback so a busy
+// thread cannot expire navigation before that first delivery.
 export const INDEX_SCROLL_SETTLE_FRAMES = 2;
 export const INDEX_SCROLL_MAX_PASSES = 8;
 // How far a write may land from the target the adapter asked for (a
@@ -28,16 +26,15 @@ export const SCROLL_TAKEOVER_TOLERANCE_PX = 2;
 export interface IndexScrollConvergenceDeps {
   engine: Pick<
     VirtualEngine,
-    | 'targetOffsetFor'
     | 'sizeAt'
-    | 'getTotalSize'
     | 'getItemCount'
     | 'getViewportSize'
     | 'getItemOffset'
     | 'isMeasuredAt'
   >;
   heldPosition(key: unknown): number | undefined;
-  headerSize(): number;
+  rowStart(): number;
+  contentHeight(): number;
   /** The observed scroller, or undefined before one attaches. */
   scroller(): Pick<HTMLElement, 'scrollHeight' | 'clientHeight'> | undefined;
   /** Bounded, ledger-aware viewport top. */
@@ -79,16 +76,11 @@ interface PendingIndexScroll {
    * clamped it because the DOM had not caught up with the engine's rows
    * yet. */
   reached: boolean;
-  /** The destination row's size at the first pass that wrote against a
-   * MEASURED destination; NaN until such a pass. Align-end only: the
-   * baseline that lets convergence exclude the destination's own GROWTH
-   * from later targets. */
-  destinationSizeBaseline: number;
-  /** The height from the destination's top to the end of the rows, at the
-   * first pass that found the target clamped by that end with every row in
-   * between measured; NaN until such a pass. The baseline that keeps later
-   * growth there out of the clamp. */
-  tailExtentBaseline: number;
+  /** First measured landing size for end alignment. */
+  destinationSize?: number;
+  /** Measured distance from this row to the end, including the footer,
+   * if the end limited the jump. */
+  tailExtent?: number;
   passesLeft: number;
   inputRevision: number;
   /** Cancels the settle window's timer. */
@@ -151,6 +143,20 @@ export function createIndexScrollConvergence(
     return true;
   }
 
+  function alignedTop({ align, extraOffset }: PendingIndexScroll, top: number, size: number, viewport: number): number {
+    switch (align) {
+      case 'start': return top + extraOffset;
+      case 'end': return top + size - viewport + extraOffset;
+      case 'center': return top + (size - viewport) / 2 + extraOffset;
+      case 'nearest': {
+        const current = deps.viewportTop();
+        if (top < current) return top + extraOffset;
+        if (top + size > current + viewport) return top + size - viewport + extraOffset;
+        return current;
+      }
+    }
+  }
+
   // A pass may only continue a journey nobody else has redirected. The
   // pending scroll survives across real time (settle windows, up to 8
   // passes), and an engine update inside that window would otherwise
@@ -177,52 +183,24 @@ export function createIndexScrollConvergence(
       clear();
       return;
     }
-    const headerSize = deps.headerSize();
-    const clampedTarget =
-      engine.targetOffsetFor(index, navigation.align, navigation.extraOffset) +
-      headerSize;
-    let target = clampedTarget;
-    // An align-end target decomposes as offset(index) + size(index) −
-    // viewport, so it moves for two reasons with different owners. Rows
-    // ABOVE moving (ΔOffset: a fold's RO landing, an estimate correcting)
-    // is exactly what the passes exist to hold the anchor across. The
-    // destination's OWN size growing past what the first measured write
-    // saw (ΔSize > 0: a streaming tail regrowing under a bottom restore)
-    // is live content, and chasing it re-fired the stale navigation as
-    // tagged instant writes. Excluding the growth makes a growth-only pass
-    // compute the target it already wrote, so the early return below
-    // keeps the navigation quiet while the controller's spring glides the
-    // growth, without giving up the ΔOffset holds. A destination SHRINK is
-    // deliberately not excluded: it is either the measurement correction
-    // the passes exist for or the destination itself folding, and both
-    // must converge. Estimate-to-measured hops stay live too: the baseline
-    // only exists once a write was computed from a measured destination.
-    if (navigation.align === 'end' && Number.isFinite(navigation.destinationSizeBaseline)) {
-      const growth = engine.sizeAt(index) - navigation.destinationSizeBaseline;
-      if (growth > 0) target -= growth;
-    }
-    // The end of the rows clamps a target that lies past it, so that
-    // target also moves when the rows from the destination on grow. While
-    // one of them is an estimate, that is the correction the passes exist
-    // for. Once all are measured it is live content (a log's next line, a
-    // row appended), no more the navigation's to follow than the align-end
-    // growth above: a view that had landed at the end moved with it.
-    // Growth past the first fully measured extent stays out of the clamp.
-    const total = engine.getTotalSize();
+    // Align and bound in scroller coordinates. A saved position can
+    // show space before the first row or content after the last one.
+    const top = deps.rowStart() + engine.getItemOffset(index);
+    const size = engine.sizeAt(index);
     const viewport = engine.getViewportSize();
-    const tailExtent = total - engine.getItemOffset(index);
-    if (Number.isFinite(navigation.tailExtentBaseline)) {
-      // Whatever the growth: enough of it brings the target into reach.
-      const growth = tailExtent - navigation.tailExtentBaseline;
-      if (growth > 0) {
-        target = Math.min(target, Math.max(0, total - viewport - growth) + headerSize);
-      }
-    } else if (
-      clampedTarget >= Math.max(0, total - viewport) + headerSize &&
-      measuredFrom(index)
-    ) {
-      navigation.tailExtentBaseline = tailExtent;
+    const height = deps.contentHeight();
+    const end = navigation.tailExtent === undefined ? height : Math.min(height, top + navigation.tailExtent);
+    const limit = Math.max(0, end - viewport);
+
+    // Measurements above the destination still move it. Once measured,
+    // its own growth and growth of a tail that limited the jump belong
+    // to follow. A shrink still corrects the landing.
+    const alignedSize = Math.min(size, navigation.destinationSize ?? size);
+    const target = clamp(alignedTop(navigation, top, alignedSize, viewport), 0, limit);
+    if (navigation.tailExtent === undefined && target === limit && measuredFrom(index)) {
+      navigation.tailExtent = height - top;
     }
+
     // An unchanged target needs no write once the last one landed. Check
     // before reading scroller layout so no-op convergence passes skip
     // forced scrollHeight/clientHeight/scrollTop reads on dirty frames.
@@ -264,15 +242,11 @@ export function createIndexScrollConvergence(
     navigation.lastTarget = target;
     armSettle(navigation);
     const landed = deps.applyScrollTarget(target);
-    if (
-      navigation.align === 'end' &&
-      !Number.isFinite(navigation.destinationSizeBaseline) &&
-      engine.isMeasuredAt(index)
-    ) {
-      navigation.destinationSizeBaseline = engine.sizeAt(index);
+    if (navigation.align === 'end' && navigation.destinationSize === undefined && engine.isMeasuredAt(index)) {
+      navigation.destinationSize = size;
     }
     navigation.expectedPosition = landed;
-    navigation.reached = Math.abs(landed - Math.max(0, target)) <= SCROLL_TAKEOVER_TOLERANCE_PX;
+    navigation.reached = Math.abs(landed - target) <= SCROLL_TAKEOVER_TOLERANCE_PX;
   }
 
   return {
@@ -285,8 +259,6 @@ export function createIndexScrollConvergence(
         lastTarget: Number.NaN,
         expectedPosition: Number.NaN,
         reached: false,
-        destinationSizeBaseline: Number.NaN,
-        tailExtentBaseline: Number.NaN,
         passesLeft: INDEX_SCROLL_MAX_PASSES,
         inputRevision: deps.readerInputRevision(),
         settleTimer: undefined,

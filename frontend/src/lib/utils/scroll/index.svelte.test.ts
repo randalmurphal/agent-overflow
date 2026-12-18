@@ -1827,6 +1827,7 @@ describe('createUseStickToBottomController', () => {
       } as DOMRect));
 
       const ro = getRO();
+      const input = controller.readerInputRevision;
       await controller.preserveScrollAnchor(anchor, () => {
         geom.scrollHeight = 1200;
         geom.contentHeight = 1000;
@@ -1834,6 +1835,7 @@ describe('createUseStickToBottomController', () => {
         ro.fire(contentEl, 1000);
       });
 
+      expect(controller.readerInputRevision).toBe(input);
       expect(geom.scrollTop).toBe(600);
       expect(controller.owner).toBe('following');
       expect(controller.isSticky).toBe(true);
@@ -1874,6 +1876,7 @@ describe('createUseStickToBottomController', () => {
 
       controller.stopFollowing();
       const ro = getRO();
+      const input = controller.readerInputRevision;
       await controller.preserveScrollAnchor(anchor, () => {
         geom.scrollHeight = 1200;
         geom.contentHeight = 1000;
@@ -1881,6 +1884,7 @@ describe('createUseStickToBottomController', () => {
         ro.fire(contentEl, 1000);
       });
 
+      expect(controller.readerInputRevision).toBe(input + 1);
       expect(geom.scrollTop).toBe(460);
       expect(controller.owner).toBe('reading');
     });

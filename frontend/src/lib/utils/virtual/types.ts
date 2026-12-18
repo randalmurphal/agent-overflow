@@ -149,7 +149,7 @@ export interface StandaloneVirtualizerScrollHost {
   readonly watchReaderInput: (scroller: HTMLElement) => () => void;
   readonly publishScroll: (top: number) => void;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
-  readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => 'place' | 'shift';
+  readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => void;
 }
 
 export type VirtualizerScrollHost =
@@ -159,7 +159,7 @@ export type VirtualizerScrollHost =
 /**
  * Imperative surface of components/virtual/TimelineVirtualizer.svelte
  * (structurally satisfied by its component instance). `scrollToIndex`
- * computes the target in the engine and performs the write through the
+ * aligns an engine row within the whole list and writes through the
  * scroll host's `applyScrollTarget` (`scrollHost` prop); `revalidate`
  * is the explicit host-layout geometry recheck; the rest are read-only
  * geometry queries.

@@ -61,8 +61,8 @@
     scrollHost.dragBy(delta);
   }
 
-  export function place(top: number): void {
-    scrollHost.applyScrollTarget(top);
+  export function moveThumb(top: number): void {
+    scrollHost.scrollbar.scrollTo(top);
   }
 
   const scrollHost = $derived(

@@ -66,7 +66,12 @@ function mountLog(fake = new FakeCILog(numberedLines(FIRST_LINES))) {
       if (openSections.has(full)) openSections.delete(full);
       else openSections.add(full);
     },
-    onSetSectionsOpen: () => {},
+    onSetSectionsOpen: (keys: readonly string[], open: boolean) => {
+      for (const key of keys) {
+        if (open) openSections.add(`20/${key}`);
+        else openSections.delete(`20/${key}`);
+      }
+    },
     onCopySection: async () => true,
     onSendSection: () => {},
   });
@@ -74,7 +79,7 @@ function mountLog(fake = new FakeCILog(numberedLines(FIRST_LINES))) {
   mounted.push({ app, host });
   const scroll = host.querySelector<HTMLElement>('[data-testid="review-ci-log-scroll"]');
   if (!scroll) throw new Error('log scroller did not mount');
-  return { p, scroll, fake };
+  return { p, scroll, fake, host };
 }
 
 function distanceFromBottom(el: HTMLElement): number {
@@ -347,6 +352,16 @@ describe('ReviewCILogView tail follow', () => {
     for (let i = 0; i < 12; i += 1) await raf();
     expect(scroll.scrollTop).toBe(readingAt);
     expect(distanceFromBottom(scroll)).toBeGreaterThan(AT_BOTTOM_PX);
+  });
+
+  it('takes over from the opening jump when the reader expands all sections', async () => {
+    const { host, scroll } = mountLog(sectionedLog(['prepare', 'script', 'cleanup']));
+    await waitFor(() => scroll.querySelectorAll('[data-testid="review-ci-section"]').length === 3, 'the section rows');
+    expect(scroll.scrollHeight).toBeLessThanOrEqual(scroll.clientHeight);
+    host.querySelector<HTMLElement>('[data-testid="review-ci-log-expand-all"]')!.click();
+    await waitFor(() => scroll.scrollHeight - scroll.clientHeight > 1000, 'the expanded log');
+    expect(scroll.scrollTop).toBe(0);
+    expect(scroll.textContent).toContain('prepare line 1\n');
   });
 
   it('holds an expanded section at its row instead of following to the end', async () => {

@@ -37,7 +37,8 @@
 //     match that takes the gone one's place. When the gone match's host
 //     call is still in flight, the passed reveal waits for it to settle
 //     (shown or not, resolved or rejected) and is asked then, so one call
-//     is in flight.
+//     is in flight. Closing Find ends the request. The list still holds
+//     an already placed match through measurement until the reader moves.
 // (c) The line the host shifts sideways, derived by the host from (a).
 //
 // `hits` and the current index are a projection of the latest scan and

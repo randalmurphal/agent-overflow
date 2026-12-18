@@ -293,6 +293,41 @@ describe('mount + tail seeding', () => {
     return { harness, scrollEl, stick, samples, start: scrollEl.scrollTop };
   }
 
+  it('mounts the saved reading row when a replacement needs no scroll event', async () => {
+    const { harness, scrollEl, stick } = await mountPinnedList(true);
+    stick.readAt(1450);
+    await waitForStableGeometry(scrollEl, 'reading');
+    expect(rowEl(scrollEl, 'row-14')).not.toBeNull();
+
+    harness.setListKey('replacement');
+    await tick();
+    stick.readAt({ list: harness.handle()!, index: 14, offset: 50 });
+    await waitForStableGeometry(scrollEl, 'replacement');
+    expect(scrollEl.scrollTop).toBe(1450);
+    expect(rowEl(scrollEl, 'row-14')).not.toBeNull();
+  });
+
+  it('mounts only the tail when a bottom jump precedes the new spacer', async () => {
+    const rendered: string[] = [];
+    const stick = createUseStickToBottomController();
+    onTestFinished(stick.detach);
+    const { harness, scrollEl } = mountHarness({
+      initialRows: [],
+      estimate: { at: () => ROW_PX, isExact: () => true },
+      controlledHost: stick.virtualizerHost,
+      onRowRender: id => rendered.push(id),
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    await waitFor(() => harness.handle()?.getViewportSize() === VIEWPORT_PX, 'empty list');
+
+    harness.setRows(makeRows(ROW_COUNT));
+    stick.jumpToBottom({ list: harness.handle()!, lastIndex: ROW_COUNT - 1 });
+    await waitForStableGeometry(scrollEl, 'new bottom');
+    expect(scrollEl.scrollTop).toBe(ROW_COUNT * ROW_PX - VIEWPORT_PX);
+    expect(rendered).toContain('row-59');
+    expect(rendered).not.toContain('row-0');
+  });
+
   it.each(['following', 'reading', 'reconciling', 'paused', 'measuring'] as const)(
     'accounts for a same-height live window slide while %s', async (owner) => {
       const { harness, scrollEl, stick, samples, start } = await mountPinnedList(owner !== 'measuring');
@@ -2093,6 +2128,26 @@ describe('content geometry samples (engine-sourced contentRO replacement)', () =
 });
 
 describe('row registration across head splices', () => {
+  it('joins the mounted row by key when a prepend has reconciled but not rendered', async () => {
+    const [first, target] = makeRows(2);
+    const { harness, scrollEl } = mountHarness({ initialRows: [] });
+    await waitFor(() => Boolean(harness.handle()?.getViewportSize()), 'viewport measured');
+    const list = harness.handle()!;
+    harness.setRows([target]);
+    await tick();
+    const node = rowEl(scrollEl, target.id)!;
+    harness.setRows([first, target]);
+    expect(list.heldPosition(target.id)).toBe(0);
+    expect(list.isMeasuredAt(1)).toBe(false);
+    expect(list.heldPosition(target.id)).toBe(1);
+    expect(node.dataset.rowIndex).toBe('0');
+    await list.waitForRowMeasurement(target.id, new AbortController().signal);
+    expect(node.dataset.rowIndex).toBe('1');
+    expect(list.isMeasuredAt(1)).toBe(true);
+    // Leave the resize delivery before the next test mounts a list.
+    await raf();
+  });
+
   it('re-indexes mounted rows without re-observing them', async () => {
     const { harness, scrollEl } = mountTailHarness();
     await waitForStableGeometry(scrollEl, 'mount');
@@ -2407,6 +2462,23 @@ function rowCenterInViewport(scrollEl: HTMLElement, id: string): number {
 }
 
 describe('scrollToIndex against the browser scroll range', () => {
+  it('restores a reading position inside the header and footer', async () => {
+    const { harness, scrollEl } = mountHarness({
+      headerSize: 60, footerSize: 80,
+      estimate: { at: () => ROW_PX, isExact: () => true },
+    });
+    await waitForStableGeometry(scrollEl, 'list with edges');
+    const list = harness.handle()!;
+    list.scrollToIndex(0, { offset: -45 });
+    await waitForStableGeometry(scrollEl, 'partly visible header');
+    const view = scrollEl.getBoundingClientRect();
+    expect(rowEl(scrollEl, 'row-0')!.getBoundingClientRect().top - view.top).toBe(45);
+
+    list.scrollToIndex(ROW_COUNT - 1, { align: 'end', offset: 60 });
+    await waitForStableGeometry(scrollEl, 'partly visible footer');
+    expect(view.bottom - rowEl(scrollEl, 'row-59')!.getBoundingClientRect().bottom).toBe(60);
+  });
+
   it('content after the rows does not read a shrink under the navigation as a takeover', async () => {
     // Chat renders "Load newer messages" inside the scroller after the rows,
     // outside the engine's range. When the rows under a landed navigation

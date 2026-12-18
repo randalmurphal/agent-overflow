@@ -441,8 +441,15 @@ export function createUseStickToBottomController(
     if (scrollEl) writeVirtualTarget(list.resolve(to));
   }
 
-  function readAt(position: ReadingPosition): void {
+  // Reading here also supersedes a jump that is still converging on
+  // its row, even when the viewport has not moved yet.
+  function stopFollowing(): void {
+    scrollInputRevision += 1;
     intent.escape();
+  }
+
+  function readAt(position: ReadingPosition): void {
+    stopFollowing();
     if (typeof position !== 'object') {
       applyScrollTarget(position);
     } else {
@@ -469,6 +476,9 @@ export function createUseStickToBottomController(
       return anchor.getBoundingClientRect().top + (sample.kind === 'moved' ? sample.delta : 0);
     }
     const before = intent.owner === 'following' ? null : anchorTop();
+    // A reader opening a disclosure has chosen a new anchor. Let the
+    // row grow without steering back to an earlier jump's destination.
+    if (before !== null) scrollInputRevision += 1;
     const release = pauseAutoScroll();
     try {
       // Only the synchronous change owns this layout flush. A later payload
@@ -820,7 +830,7 @@ export function createUseStickToBottomController(
     followReplacement: resumeFollowing,
     resetContentGeometry,
     readAt,
-    stopFollowing: intent.escape,
+    stopFollowing,
     armWarmup: observers.beginWarmup,
     skipWarmup: observers.skipWarmup,
     notifyQuietContextSignalChanged: observers.notifyQuietContextSignalChanged,

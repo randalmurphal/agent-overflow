@@ -9,7 +9,7 @@ import '../../../app.css';
 import ReviewDiffBody from './ReviewDiffBody.svelte';
 import ReviewCommentThread from './ReviewCommentThread.svelte';
 import ReviewPaneFind from './ReviewPaneFind.svelte';
-import { getPaneFindProvider, openPaneFind, setPaneFindQuery } from '../../stores/paneFind.svelte';
+import { closePaneFind, getPaneFindProvider, openPaneFind, setPaneFindQuery } from '../../stores/paneFind.svelte';
 import type { ReviewPaneState } from '../../stores/reviewPane.svelte';
 import type { ReviewFind } from '../../stores/reviewFind.svelte';
 import type { CommentAnchor } from '../../utils/reviewRows';
@@ -23,7 +23,7 @@ import { parseReviewFiles, reviewFileFromPatchFile, type ReviewFile } from '../.
 import { conflictPatchFile } from '../../utils/conflictFile';
 import { HELD_EDGE_PX, HELD_LIMIT_PX } from '../../utils/virtual/heldRows';
 import { setPatchTextBudgetForTest } from '../../utils/patchMemory.svelte';
-import { waitFor } from '../../../test/helpers/browserFrames';
+import { waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { streamPatch } from '../../../test/helpers/streamedPatch';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
@@ -235,7 +235,7 @@ describe('a review diff past the held limit', () => {
     // first resize delivery, but the wheel already owns the next 120 px.
     props.wordWrap = true;
     flushSync();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true }));
+    wheelIntent(scrollEl, 120);
     scrollEl.scrollTop += 120;
     await settle(scrollEl);
     expect(lineAtTop(scrollEl)).toEqual({ text: before.text, top: before.top - 120 });
@@ -1021,7 +1021,7 @@ describe('review find over the real list', () => {
     }
   });
 
-  it('a step to a match far below wrapped lines answers shown only once its painted match is in view', async () => {
+  it.each(['paint', 'close', 'wheel'])('a step to a match far below wrapped lines before measurement (%s)', async (action) => {
     const lines = Array.from({ length: 3000 }, (_, i) => (i === 0 ? 'zq first' : i === 2500 ? 'zq target' : `${'w '.repeat(220)}${i}`));
     const { props, scrollEl, body } = await mountBody(onePatch('src/wrap.ts', '@@ -1,3000 +1,3000 @@', lines), true);
     const findProps = rawProps({
@@ -1041,6 +1041,24 @@ describe('review find over the real list', () => {
       await waitFor(() => !find.wants(find.selected!), 'the first shown');
       find.next();
       expect(find.wants(find.selected!)).toBe(true);
+      // The list placed the match using estimated heights. Closing Find
+      // leaves it there as blocks measure. A wheel takes over instead.
+      expect(scrollEl.scrollTop).toBeGreaterThan(scrollEl.clientHeight);
+      if (action === 'close') {
+        closePaneFind('pane-wrap');
+        await settle(scrollEl);
+        expect(currentRow('pane-wrap')).toBeNull();
+        expect(onScreen(scrollEl, 'zq target')).toBe(true);
+        return;
+      }
+      if (action === 'wheel') {
+        wheelIntent(scrollEl, -scrollEl.clientHeight);
+        scrollEl.scrollTop -= scrollEl.clientHeight;
+        expect(find.wants(find.selected!)).toBe(false);
+        await settle(scrollEl);
+        expect(onScreen(scrollEl, 'zq target')).toBe(false);
+        return;
+      }
       await waitFor(() => !find.wants(find.selected!), 'the step answered');
       // Answered shown: the painted match is in view then, and stays.
       const inView = () => {
@@ -1123,7 +1141,7 @@ describe('review find over the real list', () => {
         const out = body.revealFindPlace(at);
         const hook = onAsk;
         onAsk = null;
-        if (hook) queueMicrotask(hook);
+        hook?.();
         return out;
       },
       scrollFindBy: (delta: number) => (body as unknown as { scrollFindBy(delta: number): void }).scrollFindBy(delta),
@@ -1153,7 +1171,6 @@ describe('review find over the real list', () => {
         files = b();
         props.files = files;
         findProps.files = files;
-        flushSync();
       };
       find.next();
       expect(find.wants(find.selected!)).toBe(true);

@@ -642,56 +642,6 @@ describe('queries', () => {
     expect(engine.measuredSizeAt(2)).toBeUndefined();
   });
 
-  describe('targetOffsetFor', () => {
-    it('aligns start/end/center', () => {
-      const engine = mountedEngine();
-      expect(engine.targetOffsetFor(5, 'start')).toBe(500);
-      expect(engine.targetOffsetFor(5, 'end')).toBe(300);
-      expect(engine.targetOffsetFor(5, 'center')).toBe(400);
-    });
-
-    // Row 5 spans [500, 600) in a 300px viewport.
-    it.each([
-      ['nearest stays put when fully visible', 450, 450],
-      ['nearest aligns start when the row is above', 600, 500],
-      ['nearest aligns end when the row is below', 100, 300],
-    ])('%s', (_, scroll, target) => {
-      const engine = mountedEngine();
-      engine.applyScroll(scroll);
-      expect(engine.targetOffsetFor(5, 'nearest')).toBe(target);
-    });
-
-    it('applies extraOffset and clamps to the scrollable extent', () => {
-      const engine = mountedEngine();
-      expect(engine.targetOffsetFor(5, 'start', -20)).toBe(480);
-      expect(engine.targetOffsetFor(9, 'start', 500)).toBe(700);
-      expect(engine.targetOffsetFor(0, 'start', -50)).toBe(0);
-    });
-
-    it('clamps the index', () => {
-      const engine = mountedEngine();
-      expect(engine.targetOffsetFor(-5)).toBe(0);
-      expect(engine.targetOffsetFor(99)).toBe(700);
-    });
-
-    it('returns 0 for an empty store', () => {
-      const engine = createEngine({ itemCount: 0, estimate: flatEstimate(100), bufferSize: 200 });
-      expect(engine.targetOffsetFor(0)).toBe(0);
-    });
-
-    it('clamps every align to 0 when content is shorter than the viewport', () => {
-      // 2×100px rows in a 300px viewport: maxOffset is 0 — the align-end
-      // and center math would otherwise go negative (short threads hit
-      // this via scroll-to-item).
-      const engine = createEngine({ itemCount: 2, estimate: flatEstimate(100), bufferSize: 200 });
-      engine.applyViewportResize(300);
-      expect(engine.targetOffsetFor(1, 'start')).toBe(0);
-      expect(engine.targetOffsetFor(1, 'end')).toBe(0);
-      expect(engine.targetOffsetFor(1, 'center')).toBe(0);
-      expect(engine.targetOffsetFor(1, 'nearest')).toBe(0);
-    });
-  });
-
   it('findItemIndex returns -1 on an empty store (a sentinel callers clamp)', () => {
     const engine = createEngine({ itemCount: 0, estimate: flatEstimate(100), bufferSize: 200 });
     expect(engine.findItemIndex(0)).toBe(-1);

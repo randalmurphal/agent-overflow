@@ -83,22 +83,22 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
     shiftWithContent(el, delta);
     list.current?.noteScrollTopWritten(el.scrollTop, kind);
   }
-  function applyScrollTarget(to: ScrollDestination) {
+  function moveTo(to: ScrollDestination, kind: 'place' | 'reader') {
     const el = scroller();
-    if (el) move(el, list.resolve(to) - el.scrollTop, 'place');
+    if (el) move(el, list.resolve(to) - el.scrollTop, kind);
   }
   const host = {
     kind: 'standalone',
     connect: list.connect,
     attachViewport: list.attachViewport,
     restoreRange: list.restoreRange,
-    applyScrollTarget,
+    applyScrollTarget(to) { moveTo(to, 'place'); },
     scrollbar: {
       geometry,
       following: false,
       restoreRange: list.restoreRange,
       begin() { reportReaderNavigation(scroller()); },
-      scrollTo: applyScrollTarget,
+      scrollTo(top) { moveTo(top, 'reader'); },
       end() {},
     },
     publishScroll(top) {
@@ -111,10 +111,9 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
     },
     trackReadingAnchor: anchor === 'offset' ? () => false : options.trackReadingAnchor,
     onCompensation: anchor === 'offset' ? undefined : (change, liveTop) => {
-      if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return 'place';
+      if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return;
       const el = scroller();
       if (el) shiftWithContent(el, change.target - liveTop);
-      return 'shift';
     },
   } satisfies StandaloneListHost;
   if (anchor === 'offset') {

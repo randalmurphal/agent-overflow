@@ -762,6 +762,18 @@
 
   const measurementBarrier = createMeasurementBarrier<HTMLElement>();
 
+  /** Join the first measurement already scheduled for a mounted row.
+   * A removal or cancellation also ends the wait. */
+  export function waitForRowMeasurement(key: unknown, signal: AbortSignal): Promise<void> {
+    // A handle read can move the engine ahead of the DOM. Join the
+    // mounted row and its own measurement, even during a reorder.
+    const row = mounted.find(entry => entry.row.key === key)?.row;
+    if (!row || row.measured) return Promise.resolve();
+    const element = rowElementByIndex.get(row.index);
+    if (!element) return Promise.resolve();
+    return measurementBarrier.request(new Set([element]), signal);
+  }
+
   /** Request fresh row measurements, including unchanged retained rows. */
   export function holdForRowMeasurements(
     signal: AbortSignal,
@@ -938,6 +950,11 @@
       subscribeContentGeometry,
     }));
   });
+
+  export function scrollToStart(): void {
+    position.clearNavigation();
+    scrollHost.applyScrollTarget(0);
+  }
 
   export function scrollToIndex(
     index: number,

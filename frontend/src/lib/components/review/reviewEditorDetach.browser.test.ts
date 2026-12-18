@@ -169,21 +169,37 @@ describe.each(['desktop', 'compact'] as const)('a comment whose file changed, %s
     expect(el.scrollTop).toBeGreaterThan(start + 120);
   });
 
-  it('keeps its place, focus and caret when its row moves outside the rows the list holds', async () => {
+  it.each([0, 60])('keeps focus, caret and %i px of reader travel when the editor leaves the held rows', async (travel) => {
     let current = patch();
     const { review, id, top } = await focusedEditor(() => current, layout);
     // Earlier code at the top of the viewport, the box below it.
     expect(top()).toBeGreaterThan(100);
     const before = top();
     current = patch(1000);
-    await reload(review);
+    const scroller = q<HTMLElement>('[data-testid="review-scroll"]')!;
+    let moved = false;
+    // The index placement has reached the scroller. A reader can scroll
+    // before the remounted textarea has taken focus.
+    const duringPlacement = () => {
+      if (!travel || moved || !box()) return;
+      moved = true;
+      wheelIntent(scroller, travel);
+      scroller.scrollTop += travel;
+    };
+    scroller.addEventListener('scroll', duringPlacement);
+    try {
+      await reload(review);
+    } finally {
+      scroller.removeEventListener('scroll', duringPlacement);
+    }
+    expect(moved).toBe(travel !== 0);
     // Its line moved a thousand rows down, out of the rows the list held.
     await vi.waitFor(() => expect(review.openEditors).toMatchObject([{ id, state: 'detached', suggested: { newLine: 1040 } }]));
     await vi.waitFor(() => expect(q('[data-testid="review-draft-editor-note"]')?.textContent).toContain('The file changed under this comment.'));
     await vi.waitFor(() => expect(document.activeElement).toBe(textarea()));
     expect(textarea().value).toBe('Half typed');
     expect([textarea().selectionStart, textarea().selectionEnd]).toEqual([4, 4]);
-    expect(Math.abs(top() - before)).toBeLessThanOrEqual(2);
+    expect(Math.abs(top() - before + travel)).toBeLessThanOrEqual(2);
     expect(target.querySelector('[data-review-target]')?.textContent).toContain('line 40');
   });
 
