@@ -870,11 +870,15 @@ describe('createThreadRowUiState', () => {
     });
 
     const beforeClear = mountedExpansion(rowUiState.retainExpansionStateFor(item));
+    const delivery = vi.spyOn(beforeClear, 'appendLiveDelta');
     rowUiState.toggleSubagentGroupExpanded('group-a');
     rowUiState.setDiffCardExpanded(item.id, 'src/foo.ts', false);
     rowUiState.setUserMessageExpanded(item.id, true);
     rowUiState.clear();
 
+    // Item ids can repeat in the next thread while its predecessor is still mounted.
+    rowUiState.appendLivePayloadDeltaForItem(item.id, 'default', liveStream('next'), 'next', 4, 2);
+    expect(delivery).not.toHaveBeenCalled();
     const afterClear = mountedExpansion(rowUiState.retainExpansionStateFor(item));
     expect(Object.is(afterClear, beforeClear)).toBe(false);
     expect(rowUiState.isSubagentGroupExpanded('group-a')).toBe(false);
@@ -1125,6 +1129,8 @@ describe('createThreadRowUiState', () => {
       await expansion.expand();
 
       expect(rowUiState.hasUserExpansionWithin([item.id])).toBe(true);
+      rowUiState.clear();
+      expect(rowUiState.hasUserExpansionWithin([item.id])).toBe(false);
     });
 
     it('never counts a loadOnMount entry, whose expanded bit is the setting\'s doing', async () => {
@@ -1170,7 +1176,7 @@ describe('createThreadRowUiState', () => {
     it('still sees an expansion whose entry was pruned but is leased', async () => {
       // A leased-pruned entry is live user state — the row holding the lease
       // keeps rendering the expansion — so the run containing it is still
-      // engaged-with even though the prune moved the entry aside.
+      // engaged-with after the prune while the row holds its lease.
       setBindingMock('GetPayloadPreview', async () => ({
         data: 'x',
         nextOffset: 1,
