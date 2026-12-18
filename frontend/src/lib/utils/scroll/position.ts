@@ -55,7 +55,7 @@ export class ScrollGrid {
     const q = this.quantum;
     const low = to * q - before;
     // A request exactly on the lower edge can round down a step.
-    // The margin is in steps, independent of document length.
+    // Use a fixed fraction of a step, independent of document length.
     const margin = q * 1e-5;
     return clamp(to - from, low + margin, low + q - margin);
   }

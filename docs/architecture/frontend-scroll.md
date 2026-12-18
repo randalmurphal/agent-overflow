@@ -158,8 +158,9 @@ the measured grid. Only `grid.ts` applies it to the element.
 
     At browser page zoom other than 100%, Safari can apply the unscaled
     `scrollBy` delta to its native layer. The displayed position can drift
-    from the DOM even when the sampled steps are correct. An absolute
-    write would overwrite concurrent input. The desktop webview stays at
+    from the DOM even when the sampled steps are correct. Live writes
+    stay relative to preserve concurrent input. Jump to latest or grab
+    the scrollbar to realign the display. The desktop webview stays at
     100% page zoom when Interface Scale changes the root font size.
 
     The motion step allocates nothing and adds no DOM measurements. Cadence
