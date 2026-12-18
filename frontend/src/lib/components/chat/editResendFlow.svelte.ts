@@ -1,4 +1,4 @@
-import type { TimelinePosition } from '../../utils/timelinePosition';
+import type { PendingCut } from './pendingCutRows';
 import { conversationMutationReconciler } from '../../stores/reconcileConversationMutation';
 import type { UserMessageRevertedEvent } from '../../types/messageRevert';
 import { beginThreadInterrupt, finishThreadInterrupt } from '../../stores/threadInterruptState.svelte';
@@ -168,14 +168,8 @@ export interface EditResendFlowHandle {
   /** The one active session, or null. Handed to every user row. */
   readonly editSession: UserMessageEditSession | null;
   readonly stage: UserMessageEditStage | null;
-  /**
-   * Display position of the anchor while a revert is ACTUALLY in flight.
-   * Rows strictly after it are what the committed revert will destroy,
-   * and `MessageTimeline` dims exactly those. Positional, not per-turn:
-   * Claude's item-granular cut can keep anchor-turn rows that PRECEDE the
-   * anchor, and those are not doomed.
-   */
-  readonly pendingCutAfter: TimelinePosition | null;
+  /** Rows to dim while the revert is in flight. The backend event removes them. */
+  readonly pendingCut: PendingCut | null;
   readonly confirmOpen: boolean;
   readonly confirmDescription: string;
   /** Open the in-place editor on a past user message. */
@@ -525,11 +519,12 @@ export function createEditResendFlow(opts: EditResendFlowOptions): EditResendFlo
     };
   });
 
-  const pendingCutAfter = $derived.by<TimelinePosition | null>(() => {
+  const pendingCut = $derived.by<PendingCut | null>(() => {
     const current = flow;
     if (current?.stage !== 'executing') return null;
     const granularity = getProviderDefinition(pane.thread?.provider)?.features.rollbackGranularity;
-    return { turnIndex: current.item.turnIndex, itemIndex: granularity === 'turn' ? -1 : current.item.itemIndex };
+    const { turnIndex, itemIndex } = current.item;
+    return granularity === 'turn' ? { turnIndex } : { turnIndex, itemIndex };
   });
 
   const confirmDescription = $derived.by(() => {
@@ -543,7 +538,7 @@ export function createEditResendFlow(opts: EditResendFlowOptions): EditResendFlo
   return {
     get editSession() { return editSession; },
     get stage() { return flow?.stage ?? null; },
-    get pendingCutAfter() { return pendingCutAfter; },
+    get pendingCut() { return pendingCut; },
     get confirmOpen() { return flow?.stage === 'confirm'; },
     get confirmDescription() { return confirmDescription; },
 

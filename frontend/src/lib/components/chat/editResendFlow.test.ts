@@ -894,16 +894,17 @@ describe('edit-and-resend flow — committed-failure recovery', () => {
 });
 
 describe('edit-and-resend flow — pending-cut dimming', () => {
-  it('spares anchor-turn rows that PRECEDE the anchor and clears on success', async () => {
-    // Claude's cut is item-granular, so a row sharing the anchor's turn
-    // at a LOWER item index survives — dimming it would promise a
-    // destruction the backend will not perform.
-    const thread = seedThread();
+  it.each([
+    { provider: 'claude', pending: [false, false, true] },
+    { provider: 'codex', pending: [true, true, true] },
+  ] as const)('dims the $provider cut through a turn with a recovered first prompt', async ({ provider, pending }) => {
+    const thread = seedThread(provider === 'codex' ? { provider, model: 'gpt-5.5' } : {});
     const sameTurnBefore = makeItem({
       id: 'user:0',
       threadId: thread.id,
       turnIndex: 1,
-      itemIndex: 0,
+      // Older threads can hold a prompt recovered before the first response at zero.
+      itemIndex: -1,
       kind: 'user_text',
       role: 'user',
       summary: 'queued earlier in this turn',
@@ -938,7 +939,7 @@ describe('edit-and-resend flow — pending-cut dimming', () => {
 
     await openMessageEditor(view, 1);
     await fireEvent.click(view.getByTestId('user-message-edit-send'));
-    await waitFor(() => expect(rows()).toEqual([false, false, true]));
+    await waitFor(() => expect(rows()).toEqual(pending));
 
     resend.resolve();
     await waitFor(() => expect(rows()).toEqual([false, false, false]));

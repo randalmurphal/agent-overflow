@@ -1,22 +1,18 @@
-// Which rows an in-flight edit-and-resend revert is about to destroy, for
-// the dim the timeline paints on them (`pendingCutAfter`, editResendFlow).
-//
-// The cut is positional: Claude's is item-granular after the anchor, and
-// Codex's drops the anchor's whole turn (itemIndex -1). The anchor is the
-// person's message, which ends any activity run, so on Claude no run
-// straddles it. On Codex one can: the agent message that opened the
-// anchor's turn is a run member, so the work of the previous turn and the
-// anchor turn's rows before a steered anchor share one run. That run's row
-// is dimmed by the row wrapper only when its first member is doomed; its
-// children are dimmed one by one otherwise (`ActivityRun`), through this
-// context, which MessageTimeline provides.
-
 import { compareTimelinePositions, type TimelinePosition } from '../../utils/timelinePosition';
 import { timelineNodeRepresentativeItem, type TimelineNode } from '../../utils/subagentGrouping';
 
-/** Whether `node` sits strictly after the cut, compared by its first item. */
-export function isAfterPendingCut(node: TimelineNode, cut: TimelinePosition | null): boolean {
-  return cut !== null && compareTimelinePositions(timelineNodeRepresentativeItem(node), cut) > 0;
+// A turn cut includes its first item, even a recovered prompt with a
+// negative item index. An item cut spares the anchor and all earlier rows.
+export type PendingCut = { turnIndex: number } | TimelinePosition;
+
+/** A run spanning the cut dims as a unit only if its first member goes.
+ * Otherwise ActivityRun checks its individual members through context. */
+export function pendingCutIncludes(cut: PendingCut | null, node: TimelineNode): boolean {
+  if (cut === null) return false;
+  const item = timelineNodeRepresentativeItem(node);
+  return 'itemIndex' in cut
+    ? compareTimelinePositions(item, cut) > 0
+    : item.turnIndex >= cut.turnIndex;
 }
 
 /** What a run reads to dim the members a cut destroys inside it. */

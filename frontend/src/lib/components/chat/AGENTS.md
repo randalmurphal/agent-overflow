@@ -63,7 +63,7 @@ Read `editResendFlow.svelte.ts`, `userMessageActions.ts`, and
   the entire flow so virtualizer remounts cannot discard an edit.
 - Use `preservePaneScrollAnchorAt` for the editor/body swap and other row-height
   changes. Pass the element whose top edge the reader is following.
-- `pendingCutAfter` dims only rows the in-flight revert would remove. Do not
+- `pendingCut` dims only rows the in-flight revert would remove. Do not
   truncate the local projection before the backend event arrives.
 - Transfer follow intent before applying a prepared replacement and its cut in
   one render transaction. Use the normal structural spring. A refusal or failed

@@ -448,7 +448,7 @@
       <MessageTimeline
         {pane}
         {userMessageActions}
-        pendingCutAfter={editResend.pendingCutAfter}
+        pendingCut={editResend.pendingCut}
       />
       <div
         class="absolute inset-x-0 bottom-0 z-20 pointer-events-none flex flex-col justify-end"

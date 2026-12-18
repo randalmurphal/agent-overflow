@@ -29,8 +29,9 @@
     type TimelineNode,
   } from '../../utils/subagentGrouping';
   import {
-    isAfterPendingCut,
+    pendingCutIncludes,
     PENDING_CUT_ROWS_CONTEXT,
+    type PendingCut,
     type PendingCutRows,
   } from './pendingCutRows';
   import { getActiveTurn } from '../../stores/threadStatuses.svelte';
@@ -112,7 +113,7 @@
   let {
     pane,
     userMessageActions,
-    pendingCutAfter = null,
+    pendingCut = null,
   }: {
     pane: ThreadPane;
     userMessageActions?: UserMessageActions;
@@ -127,7 +128,7 @@
      * is consumed by the row WRAPPER, one level above the components
      * that read those actions, and it applies to every row kind.
      */
-    pendingCutAfter?: { turnIndex: number; itemIndex: number } | null;
+    pendingCut?: PendingCut | null;
   } = $props();
 
   let projectName = $derived(
@@ -142,16 +143,8 @@
     if (readAloudMachine !== null && readAloudPreferences().enabled) void refreshReadAloudSource(readAloudMachine);
   });
 
-  /**
-   * Strictly after the pending cut in DISPLAY order. Positional, not
-   * per-turn: Claude's item-granular cut keeps the anchor turn's rows
-   * that precede the anchor, so those are not doomed. A node compares by
-   * its first item, so an activity run dims here only when all of it is
-   * doomed; a run the cut goes through dims its own members
-   * (`pendingCutRows.ts`).
-   */
   function isPendingCutRow(node: TimelineNode): boolean {
-    return isAfterPendingCut(node, pendingCutAfter);
+    return pendingCutIncludes(pendingCut, node);
   }
   setContext<PendingCutRows>(PENDING_CUT_ROWS_CONTEXT, { isCut: isPendingCutRow });
 
