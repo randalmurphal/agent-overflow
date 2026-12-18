@@ -94,6 +94,7 @@ export {
   DismissUnsavedThreadRows,
   GetThreadUnsavedRows,
   InterruptTurn,
+  TerminateStoppingSession,
   GetConversationMutationState,
   GetThreadLiveState,
   ListThreadLiveActivity,

@@ -37,37 +37,28 @@ import {
   getActiveTurn,
   hydrateSendsPending,
   interactiveRequestsRevision,
-  projectTurnCompleted,
-  projectTurnStarted,
+  getStoppingTurn,
+  hydrateTurn,
   replaceInteractiveRequestsForThread,
-  sameActiveTurn,
   type ActiveTurn,
 } from './threadStatuses.svelte';
 
-function applyActiveTurn(threadId: string, active: ThreadLiveActivity['activeTurn'], atRequest: ActiveTurn | null): void {
-  const current = getActiveTurn(threadId);
-  if (!sameActiveTurn(current, atRequest)) return;
-  if (active && active.threadId === threadId && active.turnId) {
-    projectTurnStarted(threadId, active.turnId, active.turnIndex, active.startedAt);
-  } else if (current) {
-    projectTurnCompleted(threadId, current.turnId);
-  }
-}
-
 interface ActivityGuard {
   turn: ActiveTurn | null;
+  stopping: string | null;
   interactive: number;
   compacting: number;
 }
 function captureActivity(threadId: string): ActivityGuard {
   return {
     turn: getActiveTurn(threadId),
+    stopping: getStoppingTurn(threadId),
     interactive: interactiveRequestsRevision(threadId),
     compacting: compactingRevision(threadId),
   };
 }
 function applyRow(row: ThreadLiveActivity, guard: ActivityGuard, sendsPendingChanged: ReadonlySet<string>): void {
-  applyActiveTurn(row.threadId, row.activeTurn, guard.turn);
+  hydrateTurn(row.threadId, row.activeTurn, guard.turn, guard.stopping);
   if (interactiveRequestsRevision(row.threadId) === guard.interactive) {
     replaceInteractiveRequestsForThread(row.threadId, {
       approvals: (row.approvalRequestIds ?? []).map((requestId) => ({
@@ -157,7 +148,7 @@ async function readThreadLiveActivity(backend: BackendKey, own: Reads): Promise<
     const owner = threadBackend(row.threadId);
     if (owner === undefined) noteThread(row.threadId, backend);
     else if (owner !== backend) continue;
-    applyRow(row, atRequest.get(row.threadId) ?? { turn: null, interactive: 0, compacting: 0 }, sendsPendingChanged);
+    applyRow(row, atRequest.get(row.threadId) ?? { turn: null, stopping: null, interactive: 0, compacting: 0 }, sendsPendingChanged);
   }
   for (const [threadId, guard] of atRequest) {
     if (!named.has(threadId) && threadBackend(threadId) === backend) {

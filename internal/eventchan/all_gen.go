@@ -71,6 +71,7 @@ func All() []Channel {
 		ProviderTodoUpdate,
 		ProviderTurnCompleted,
 		ProviderTurnStarted,
+		ProviderTurnStopping,
 		ProviderUpdates,
 		ProviderUsage,
 		ProviderUserInput,

@@ -24,6 +24,7 @@ const (
 	SubagentProgressChannel       = eventchan.Typed[SubagentProgressEvent](eventchan.ProviderSubagentProgress)
 	TodoUpdateChannel             = eventchan.Typed[TodoUpdateEvent](eventchan.ProviderTodoUpdate)
 	TurnCompletedChannel          = eventchan.Typed[TurnCompletedEvent](eventchan.ProviderTurnCompleted)
+	TurnStoppingChannel           = eventchan.Typed[TurnStoppingEvent](eventchan.ProviderTurnStopping)
 	TurnStartedChannel            = eventchan.Typed[TurnStartedEvent](eventchan.ProviderTurnStarted)
 	ThreadErrorNoticeChannel      = eventchan.Typed[ThreadErrorNoticeEvent](eventchan.ThreadErrorNotice)
 )

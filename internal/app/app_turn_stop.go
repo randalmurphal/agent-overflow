@@ -236,20 +236,15 @@ func (a *App) acceptSessionStop(threadID string) *triage.AcceptedStop {
 	return a.acceptStop(threadID, sess.Token, anyOpenTurn)
 }
 
-// acceptStartedSessionStop is acceptSessionStop for a session-ending stop
-// whose first acceptance, held, found no live session. A session start
-// already in progress then was missed: it waits out that start under the
-// thread action lock, which every session start holds, and accepts the
-// session the start made before it releases the lock. It returns held
-// when held is not nil. The caller holds no thread lock and releases the
-// result after the session's teardown.
+// Wait for any start admitted before resting.close. It may have replaced
+// the session that accepted the Stop. Cover the new session before releasing
+// the first hold so even a turn ending in this handoff stays covered.
 func (a *App) acceptStartedSessionStop(threadID string, held *triage.AcceptedStop) *triage.AcceptedStop {
-	if held != nil {
-		return held
-	}
 	unlock := a.threadLocks().Lock(threadID)
 	defer unlock()
-	return a.acceptSessionStop(threadID)
+	current := a.acceptSessionStop(threadID)
+	held.Release()
+	return current
 }
 
 // dropTurnStop withdraws a stop whose interrupt was not delivered: the turn

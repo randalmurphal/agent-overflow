@@ -3637,6 +3637,7 @@ export class LaunchSetting {
 }
 
 export class LiveStateActiveTurn {
+    "stopping"?: boolean;
     "threadId": string;
     "turnId": string;
     "turnIndex": number;

@@ -7395,6 +7395,15 @@ export function TerminateCodexBackgroundTerminal(threadID: string, processID: st
 }
 
 /**
+ * TerminateStoppingSession ends only the session still running the round
+ * whose interrupt was acknowledged. Never cancel a send while acquiring the
+ * lock: it may already belong to the next round.
+ */
+export function TerminateStoppingSession(threadID: string, turnID: string, confirmedAgents: string[]): $CancellablePromise<void> {
+    return $Call.ByID(2057272664, threadID, turnID, confirmedAgents);
+}
+
+/**
  * ThreadOwnerChanges waits for changes to the calling device's work.
  */
 export function ThreadOwnerChanges(cursor: app$0.OwnerCursor): $CancellablePromise<app$0.OwnerChanges> {

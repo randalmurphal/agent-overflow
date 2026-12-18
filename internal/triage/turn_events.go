@@ -26,6 +26,7 @@ func (e TurnStartedEvent) EventThreadID() string { return e.ThreadID }
 // reconnecting frontend can rebuild the same active-turn registry it would
 // have built from the original provider:turn_started push.
 type ActiveTurnSnapshot struct {
+	Stopping  bool   `json:"stopping,omitempty"`
 	ThreadID  string `json:"threadId"`
 	TurnID    string `json:"turnId"`
 	TurnIndex int    `json:"turnIndex"`
@@ -33,6 +34,18 @@ type ActiveTurnSnapshot struct {
 }
 
 func (e ActiveTurnSnapshot) EventThreadID() string { return e.ThreadID }
+
+func (s ActiveTurnSnapshot) started() TurnStartedEvent {
+	return TurnStartedEvent{ThreadID: s.ThreadID, TurnID: s.TurnID, TurnIndex: s.TurnIndex, StartedAt: s.StartedAt}
+}
+
+// TurnStoppingEvent names the round still open after a personal interrupt.
+type TurnStoppingEvent struct {
+	ThreadID string `json:"threadId"`
+	TurnID   string `json:"turnId"`
+}
+
+func (e TurnStoppingEvent) EventThreadID() string { return e.ThreadID }
 
 // TurnCompletedEvent is the frontend-facing payload for
 // provider:turn_completed. Carries the settled-turn projection the UI

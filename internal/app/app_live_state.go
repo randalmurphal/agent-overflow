@@ -70,6 +70,7 @@ type ThreadLiveState struct {
 }
 
 type LiveStateActiveTurn struct {
+	Stopping  bool   `json:"stopping,omitempty"`
 	ThreadID  string `json:"threadId"`
 	TurnID    string `json:"turnId"`
 	TurnIndex int    `json:"turnIndex"`
@@ -141,6 +142,7 @@ func (a *App) GetThreadLiveState(threadID string) (ThreadLiveState, error) {
 	state.CompactingSinceUnixMs = live.CompactingSinceUnixMs
 	if live.ActiveTurn != nil {
 		state.ActiveTurn = &LiveStateActiveTurn{
+			Stopping:  live.ActiveTurn.Stopping,
 			ThreadID:  live.ActiveTurn.ThreadID,
 			TurnID:    live.ActiveTurn.TurnID,
 			TurnIndex: live.ActiveTurn.TurnIndex,
@@ -227,6 +229,7 @@ func (a *App) ListThreadLiveActivity() ([]ThreadLiveActivity, error) {
 		}
 		if live.ActiveTurn != nil {
 			row.ActiveTurn = &LiveStateActiveTurn{
+				Stopping:  live.ActiveTurn.Stopping,
 				ThreadID:  live.ActiveTurn.ThreadID,
 				TurnID:    live.ActiveTurn.TurnID,
 				TurnIndex: live.ActiveTurn.TurnIndex,

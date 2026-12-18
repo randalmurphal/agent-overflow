@@ -9,6 +9,7 @@ import { errString } from '../utils/errors';
 import { userFacingError } from '../utils/userFacingError';
 import { isAlreadyHandled } from '../transport/alreadyHandled';
 import {
+  getStoppingTurn,
   isThreadWorking,
   projectStopDelivered,
   projectTurnStopRequested,
@@ -17,7 +18,7 @@ import {
   type ActiveTurn,
 } from './threadStatuses.svelte';
 import { beginThreadInterrupt, finishThreadInterrupt, isThreadInterruptCurrent } from './threadInterruptState.svelte';
-import { InterruptTurn } from './bindings';
+import { InterruptTurn, TerminateStoppingSession } from './bindings';
 import { refusedBackgroundAgents, type BackgroundKillAgent } from '../transport/backgroundKillRefusal';
 import { confirmBackgroundKill } from './backgroundKillConfirmation.svelte';
 import { hasLiveSubagentRunStates } from './subagentRunState.svelte';
@@ -233,5 +234,26 @@ async function interruptAfterConfirmation(
       return;
     }
     asked = refused;
+  }
+}
+
+// Termination is always a separate click. The server checks the round again
+// under the thread lock, including after a background-agent confirmation.
+export async function terminateStoppingSession(pane: InterruptPane, turnId: string): Promise<void> {
+  const threadId = pane.threadId;
+  let confirmed: string[] = [];
+  while (threadId && pane.threadId === threadId && getStoppingTurn(threadId) === turnId) {
+    try {
+      await TerminateStoppingSession(threadId, turnId, confirmed);
+      return;
+    } catch (err) {
+      const agents = refusedBackgroundAgents(err);
+      if (!agents?.length) {
+        reportNonBenignInterruptError(pane, err);
+        return;
+      }
+      if (!await confirmBackgroundKill(threadId, agents)) return;
+      confirmed = confirmedAgentIds(agents);
+    }
   }
 }

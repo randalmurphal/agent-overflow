@@ -123,7 +123,7 @@ func (r *Router) startTurnWithReopen(evt provider.ProviderEvent, resolve func() 
 	if !r.setOpenRoundSnapshot(snapshot, evt.SessionToken) {
 		return openErr
 	}
-	r.emit(TurnStartedChannel.With(TurnStartedEvent(snapshot)))
+	r.emit(TurnStartedChannel.With(snapshot.started()))
 	return openErr
 }
 
@@ -816,7 +816,7 @@ func (r *Router) reopenSoftClosedTurn(evt provider.ProviderEvent) (bool, error) 
 		StartedAt: eventTimestampMillis(evt),
 	}
 	if r.setOpenRoundSnapshot(snapshot, evt.SessionToken) {
-		r.emit(TurnStartedChannel.With(TurnStartedEvent(snapshot)))
+		r.emit(TurnStartedChannel.With(snapshot.started()))
 	}
 	return true, err
 }
@@ -1252,6 +1252,7 @@ func (r *Router) OpenTurnIndex(threadID string) int {
 // InterruptSample is what an interrupt of a thread cuts, sampled by
 // SampleInterrupt before the provider's interrupt ack.
 type InterruptSample struct {
+	roundID string
 	// Turn is the open turn, or -1 when none was open.
 	Turn int
 	// waiting reports a send the provider held whose turn had not opened,
@@ -1267,6 +1268,32 @@ func (s InterruptSample) CutTurn() int {
 		return s.waitingTurn
 	}
 	return s.Turn
+}
+
+// MarkTurnStopping publishes only a still-open round the interrupt cut.
+// A completion during the RPC wins, including when the same turn reopened.
+func (r *Router) MarkTurnStopping(threadID, session string, sample InterruptSample) {
+	r.mu.Lock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || !st.currentRoundOpen || st.currentRound.TurnIndex != sample.CutTurn() ||
+		(sample.roundID != "" && st.currentRound.TurnID != sample.roundID) || r.frameRetiredLocked(threadID, session) {
+		r.mu.Unlock()
+		return
+	}
+	st.currentRound.Stopping = true
+	evt := TurnStoppingEvent{ThreadID: threadID, TurnID: st.currentRound.TurnID}
+	r.mu.Unlock()
+	r.emit(TurnStoppingChannel.With(evt))
+}
+
+// IsStoppingRound checks the session and the unique round together. A
+// terminal, a new round or a session replacement revokes termination.
+func (r *Router) IsStoppingRound(threadID, session, roundID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	return session != "" && roundID != "" && st != nil && st.currentRoundOpen && st.currentRound.Stopping &&
+		st.currentRound.TurnID == roundID && !r.frameRetiredLocked(threadID, session)
 }
 
 // SampleInterrupt returns what an interrupt of threadID cuts: the open
@@ -1308,7 +1335,7 @@ func (r *Router) SampleInterrupt(threadID string) InterruptSample {
 		}
 		if st.turnStarting == nil {
 			if st.openTurnSet {
-				return InterruptSample{Turn: st.openTurn}
+				return InterruptSample{Turn: st.openTurn, roundID: st.currentRound.TurnID}
 			}
 			for _, entry := range st.pendingSends {
 				if entry.canOpenTurn() {
@@ -1633,7 +1660,7 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	if !r.setOpenRoundSnapshot(snapshot, sessionToken) {
 		return
 	}
-	r.emit(TurnStartedChannel.With(TurnStartedEvent(snapshot)))
+	r.emit(TurnStartedChannel.With(snapshot.started()))
 }
 
 // predecessorStopReason is the stop reason of an open turn a new turn
@@ -2690,6 +2717,7 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 		// the replacement reuses. It is host state, so the reset above
 		// leaves it.
 		st.waitingStop, st.waitingStopSet = waitingStop{}, false
+		st.currentRound.Stopping = false
 	}
 	// An in-flight echo cannot survive the session whose read loop carries
 	// it, and a replacement after revert reuses turn indexes, so a

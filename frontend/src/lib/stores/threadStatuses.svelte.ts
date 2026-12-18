@@ -213,7 +213,11 @@ export function getThreadWaitingOn(threadId: string): string {
 // in Claude's multi-result-per-turn cascade so the UI reflects "model
 // is engaged right now" rather than "user-typed prompt is in flight."
 const activeTurns = createKeyedSignalRegistry<ActiveTurn | null>(null);
+// A local Stop clears the spinner before the interrupt answers. Keep its
+// identity until a real terminal so an acknowledgement can follow the RPC.
+const stoppingTurns = createKeyedSignalRegistry<{ turnId: string; acknowledged: boolean } | null>(null);
 store.onReset(() => {
+  stoppingTurns.reset();
   statuses.reset();
   liveStateHydratingThreads.reset();
   pendingSendThreads.reset();
@@ -379,6 +383,7 @@ export function setThreadStatus(threadId: string, status: ThreadLiveStatus): voi
  */
 export function clearThreadStatus(threadId: string): void {
   activeTurns.drop(threadId);
+  stoppingTurns.drop(threadId);
   completedTurnIDsByThread.delete(threadId);
   refusableStops.delete(threadId);
   pendingSendThreads.drop(threadId);
@@ -642,6 +647,33 @@ export function replaceInteractiveRequestsForThread(
   recalculateThreadStatus(threadId);
 }
 
+export function getStoppingTurn(threadId: string): string | null {
+  const stop = stoppingTurns.get(threadId);
+  return stop?.acknowledged ? stop.turnId : null;
+}
+
+export function projectTurnStopping(threadId: string, turnId: string): void {
+  if (!threadId || !turnId) return;
+  if (activeTurns.get(threadId)?.turnId !== turnId && stoppingTurns.get(threadId)?.turnId !== turnId) return;
+  stoppingTurns.set(threadId, { turnId, acknowledged: true });
+}
+
+export function hydrateTurn(
+  threadId: string,
+  active: (ActiveTurn & { threadId: string; stopping?: boolean }) | null | undefined,
+  atRequest: ActiveTurn | null,
+  stoppingAtRequest: string | null,
+): void {
+  const current = getActiveTurn(threadId);
+  if (!sameActiveTurn(current, atRequest) || getStoppingTurn(threadId) !== stoppingAtRequest) return;
+  if (active && active.threadId === threadId && active.turnId) {
+    projectTurnStarted(threadId, active.turnId, active.turnIndex, active.startedAt);
+    if (active.stopping) projectTurnStopping(threadId, active.turnId);
+  } else if (current || stoppingAtRequest) {
+    projectTurnCompleted(threadId, current?.turnId ?? stoppingAtRequest!);
+  }
+}
+
 /**
  * Mark a turn as in-flight. Fired from applyTurnStarted, the only
  * place that can record a live turn (invariant 22). A matching
@@ -681,6 +713,7 @@ export function projectTurnStarted(
   // instead of rewinding on each duplicate.
   const existing = activeTurns.get(threadId);
   if (existing && existing.turnId === turnId) return;
+  if (stoppingTurns.get(threadId)?.turnId !== turnId) stoppingTurns.drop(threadId);
   activeTurns.set(threadId, { turnId, turnIndex, startedAt });
   recalculateThreadStatus(threadId);
 }
@@ -701,6 +734,10 @@ export function projectTurnCompleted(
   if (!threadId || !turnId) return;
   // A Stop whose interrupt RPC is unanswered marked the thread interrupted
   // on its own say-so; this canonical signal outranks it.
+  if (stoppingTurns.get(threadId)?.turnId === turnId) {
+    stoppingTurns.drop(threadId);
+    cancelBackgroundKillConfirmationForThread(threadId);
+  }
   const unansweredStop = refusableStops.get(threadId);
   refusableStops.delete(threadId);
   markCompletedTurnID(threadId, turnId);
@@ -731,6 +768,7 @@ export function projectTurnStopRequested(threadId: string): ActiveTurn | null {
   const current = getActiveTurn(threadId);
   if (!current) return null;
   projectTurnCompleted(threadId, current.turnId, { aborted: true });
+  stoppingTurns.set(threadId, { turnId: current.turnId, acknowledged: false });
   refusableStops.set(threadId, current);
   return current;
 }
@@ -746,6 +784,7 @@ export function restoreRefusedTurnStop(threadId: string, stopped: ActiveTurn | n
   if (activeTurns.get(threadId) !== null) return;
   completedTurnIDsByThread.get(threadId)?.delete(stopped.turnId);
   interruptedThreads.delete(threadId);
+  stoppingTurns.drop(threadId);
   activeTurns.set(threadId, stopped);
   recalculateThreadStatus(threadId);
 }
@@ -798,6 +837,7 @@ export function projectStopDelivered(threadId: string): void {
 export function projectThreadReverted(threadId: string): void {
   if (!threadId) return;
   refusableStops.delete(threadId);
+  stoppingTurns.drop(threadId);
   cancelBackgroundKillConfirmationForThread(threadId);
   const active = activeTurns.get(threadId);
   if (active) markCompletedTurnID(threadId, active.turnId);

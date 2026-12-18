@@ -373,6 +373,7 @@ const NO_REPO_METADATA_CHANNELS: ReadonlySet<string> = new Set([
   'provider:item_event',
   'provider:usage',
   'provider:turn_started',
+  'provider:turn_stopping',
   'provider:turn_completed',
   'provider:subagent_progress',
   'provider:background_tray',
