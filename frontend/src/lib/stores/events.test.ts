@@ -478,7 +478,7 @@ describe('setupEventListeners', () => {
       summary: 'same',
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
     cacheModule.threadItemCache.set('thread-a', {
       items: [item],
       oldestLoadedTurnIndex: 0,
@@ -496,17 +496,13 @@ describe('setupEventListeners', () => {
     await nextFrame();
 
     expect(cacheModule.threadItemCache.get('thread-a')).not.toBeNull();
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
     cacheModule.threadItemCache.clear();
   });
 
   it('stamps lastLiveContentAt when an assistant-text provider upsert changes the pane window', async () => {
-    // A new text-like provider row arriving is live content — the events.ts
-    // fan-out marks it so the chat scroll controller spring-chases
-    // (content-keyed animation latch). lastLiveContentAt is 0 until
-    // something streams, then carries a real performance.now() reading.
     const pane = await buildPane(makeThread({ id: 'thread-a' }));
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     const before = performance.now();
     emitWailsEvent('provider:item_event', {
@@ -537,7 +533,7 @@ describe('setupEventListeners', () => {
     // background completion batch lands post-turn' below and the
     // structural-append describe in thread.svelte.test.ts).
     const pane = await buildPane(makeThread({ id: 'thread-a' }));
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -556,7 +552,7 @@ describe('setupEventListeners', () => {
     await nextFrame();
 
     expect(pane.items.map((item) => item.id)).toEqual(['bash-1']);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
   it('stamps lastLiveContentAt when same-row Bash completion lands result chrome', async () => {
@@ -575,7 +571,7 @@ describe('setupEventListeners', () => {
       meta: JSON.stringify({ input: { command: 'sleep 1' } }),
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -619,7 +615,7 @@ describe('setupEventListeners', () => {
       payloadMeta: JSON.stringify({ command: 'make build', lineCount: 2, preview: 'compiling…' }),
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -650,7 +646,7 @@ describe('setupEventListeners', () => {
       meta: JSON.stringify({ input: { command: 'sleep 30' } }),
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -663,7 +659,7 @@ describe('setupEventListeners', () => {
     // this upsert passes the changed-items gate) — otherwise the no-stamp
     // assertion below would be vacuous.
     expect(pane.items[0].updatedAt).toBe(item.updatedAt + 1);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
   it('stamps lastLiveContentAt when a running tool row is flagged background', async () => {
@@ -683,7 +679,7 @@ describe('setupEventListeners', () => {
       meta: JSON.stringify({ input: { command: 'npm run watch' } }),
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -711,7 +707,7 @@ describe('setupEventListeners', () => {
       decision: '',
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -738,7 +734,7 @@ describe('setupEventListeners', () => {
     // iterPanes() apply value-different batches twice, and the
     // re-application stamped spuriously.)
     const pane = await buildPane(makeThread({ id: 'thread-a' }));
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     const item = makeItem({
       id: 'bash-1',
@@ -770,7 +766,7 @@ describe('setupEventListeners', () => {
     await nextFrame();
 
     expect(pane.items[0].status).toBe('completed');
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
   it('stamps lastLiveContentAt when a background completion batch lands post-turn', async () => {
@@ -791,7 +787,7 @@ describe('setupEventListeners', () => {
     pane.attachScrollController(
       stubScrollController({ markStructuralContentPending }),
     );
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     const notification = makeItem({
       id: 'task-notification:task-1',
@@ -870,7 +866,7 @@ describe('setupEventListeners', () => {
     });
     const pane = await buildPane(makeThread({ id: 'thread-a' }), [item]);
     expect(pane.oldestLoadedTurnIndex).toBe(5);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert',
@@ -893,7 +889,7 @@ describe('setupEventListeners', () => {
 
     expect(pane.items.map((item) => item.id)).toEqual(['bash-1']);
     expect(pane.items[0].updatedAt).toBe(item.updatedAt + 1);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
   it('drops item_event upserts whose item thread does not match the event envelope', async () => {
@@ -4160,7 +4156,7 @@ describe('setupEventListeners', () => {
     await nextFrame();
     expect(getFlushedForThread('thread-a')).toHaveLength(1);
     expect(pane.newestLoadedCursor).toEqual({ turnIndex: 1, itemIndex: 2, itemId: 'tool:1' });
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
 
     emitWailsEvent('provider:item_event', {
       action: 'upsert', threadId: 'thread-a',
@@ -4407,7 +4403,7 @@ describe('setupEventListeners', () => {
 
     expect(applySpy).toHaveBeenCalledTimes(1);
     expect(pane.getItemById('exec-1')?.summary).toBe('line1+2+3');
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
   it('preserves per-item apply order when upserts and deltas interleave on one row', async () => {

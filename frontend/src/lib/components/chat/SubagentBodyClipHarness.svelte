@@ -7,7 +7,7 @@
 
   let { onController }: { onController?: (controller: PaneScrollController | null) => void } = $props();
   const windowOwner = {
-    lastLiveContentAt: 0,
+    lastLiveContentAt: undefined as number | undefined,
     attach: (controller: PaneScrollController) => onController?.(controller),
     detach: () => onController?.(null),
     itemIds: (node: TimelineNode) => node.kind === 'leaf' ? [node.item.id] : [],

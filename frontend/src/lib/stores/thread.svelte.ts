@@ -185,12 +185,9 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
    * must be `$state` for that effect dependency to track.
    */
   let switchGeneration = $state(0);
-  // Non-reactive liveness for the main transcript. Only window rows stamp
-  // it; subagent children never enter the window, so hidden child activity
-  // never extends it. The controller reads it imperatively for its
-  // sentinel, viewport nudges, and initial-settle retirement. Snapshot
-  // correction has its own lifetime.
-  let lastLiveContentAt = 0;
+  // Only rows in this window count as live. The controller reads the
+  // stamp on delivery, so a child update schedules no work in its parent.
+  let lastLiveContentAt: number | undefined;
   function stampLiveContent(): void {
     lastLiveContentAt = nowForLiveContent();
   }
@@ -609,7 +606,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       loading = value;
     },
     resetLiveContentStamp: () => {
-      lastLiveContentAt = 0;
+      lastLiveContentAt = undefined;
     },
     getScrollController: () => paneScroll.controller,
     armInitialSliceWarmup: paneScroll.armInitialSliceWarmup,
@@ -698,7 +695,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     rowUiState.clear();
     activityRuns.clear();
     // A new thread must not inherit the previous thread's spring.
-    lastLiveContentAt = 0;
+    lastLiveContentAt = undefined;
     pendingInteractiveState.clear();
     contextWindow = null;
     providerBanner = undefined;
@@ -801,10 +798,6 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     get items() {
       return getItems();
     },
-    // Imperative read for the scroll controller's content-keyed spring
-    // latch. Non-reactive on purpose (see the `lastLiveContentAt`
-    // declaration); callers must read it inside an imperative context,
-    // not a `$derived`/`$effect`.
     get lastLiveContentAt() {
       return lastLiveContentAt;
     },

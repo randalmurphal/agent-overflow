@@ -952,7 +952,10 @@ own transcript clock. Its work cannot keep the main timeline active.
 Keeping the same running status does not renew the clock. A change to
 that status can update the row and advance it.
 An activity run reads the pane's clock while at the tail. Background task
-output has its own append time.
+output has its own append time. A snapshot starts without a stamp.
+Zero is a valid timestamp at the page's time origin. Treating a quiet
+load as an advance at zero would retire the cold-load window during
+startup.
 
 The controller treats an advance as live for 500 ms. Live output retires
 the cold-load settle window and affects two motion decisions.

@@ -121,7 +121,7 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
       pane.applyItemDelta({ threadId: thread.id, itemId: item.id, kind: item.kind,
         delta: ' More live work.', updatedAt: 3 });
       await waitFor(() => pane.getItemById(child.id)?.summary !== child.summary, 'child reveal before sync');
-      expect(pane.lastLiveContentAt).toBe(0);
+      expect(pane.lastLiveContentAt).toBeUndefined();
     }
     for (let i = 0; i < 5; i++) {
       await raf();

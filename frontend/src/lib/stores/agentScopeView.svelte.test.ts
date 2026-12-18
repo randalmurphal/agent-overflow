@@ -57,10 +57,10 @@ describe('live subagent children', () => {
     const tool = row('output', 1, { kind: 'tool_call', status: 'running', payloadKind: 'tool_result' });
     const pane = await setup([root, tool]);
     const digest = await open(pane, true);
-    expect(digest.pane.lastLiveContentAt).toBe(0);
+    expect(digest.pane.lastLiveContentAt).toBeUndefined();
     push({ ...tool, payloadMeta: JSON.stringify({ preview: 'First line' }) });
     expect(digest.pane.lastLiveContentAt).toBeGreaterThan(0);
-    expect(pane.lastLiveContentAt).toBe(0);
+    expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
   it('reach the agent pane and an expanded card while the thread window keeps no state for them', async () => {

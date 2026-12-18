@@ -298,7 +298,8 @@ export interface RevealRead {
   readonly registerAssistantRevealSink: ThreadAssistantReveal['register'];
   readonly assistantMarkdownParserSource: ThreadAssistantReveal['parserSource'];
   readonly snapSmoothersToReceived: () => void;
-  readonly lastLiveContentAt: number;
+  /** Monotonic ms, absent until this transcript advances. Zero is a valid time. */
+  readonly lastLiveContentAt: number | undefined;
 }
 
 /**

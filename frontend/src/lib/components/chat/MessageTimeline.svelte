@@ -603,7 +603,8 @@
     if (underCeiling !== contentUnderTilingCeiling) {
       contentUnderTilingCeiling = underCeiling;
     }
-    if (underCeiling && isLiveContentActive(nowMs(), pane.lastLiveContentAt)) {
+    const stamp = pane.lastLiveContentAt;
+    if (underCeiling && stamp !== undefined && isLiveContentActive(nowMs(), stamp)) {
       extendShortStreamTileHold();
     }
     // A hidden document invalidates the collapse gate's cached viewport.
