@@ -1,26 +1,6 @@
-// The live→settled handoff of the tail run's inner scroll controller,
-// against a real layout engine.
-//
-// The incident this pins (bug-report-20260819T195810Z): the controller's
-// lifetime keyed on `live`, which ends the moment closing prose exists
-// behind the reveal gate — mid-stream from where the reader sits. Tearing
-// the controller down there cancelled the clip's in-flight glide where it
-// stood, and the settle observer then snapped the whole remaining distance
-// in one frame on the next content change. Every one of those post-teardown
-// writes also fired a scroll event no owner claimed, so the run's overlay
-// scrollbar flashed as if the reader had scrolled — the witness that
-// cracked the case.
-//
-// Three guarantees, each a fix:
-//  1. The controller lives while the run holds the REVEALED tail (`atTail`),
-//     so closing prose arriving on the wire no longer kills a glide the
-//     reader is watching.
-//  2. Retirement waits for the chase to finish, including selection pauses,
-//     and transfers intent without writing a new position during teardown.
-//  3. The overlay scrollbar treats the settle observer's bottom-hold as
-//     owner-driven: only positions the READER produced show the thumb.
-//
-// All geometry — happy-dom cannot see any of it.
+// A run owns the live controller through its last revealed row and
+// any pending glide. Retirement transfers the reader's intent without
+// moving the clip. Only reader motion should show the overlay thumb.
 import { describe, expect, it } from 'vitest';
 // Real production cascade: the clip's cap and row heights come from app.css.
 import '../../../app.css';
@@ -512,11 +492,16 @@ describe('tail handoff', () => {
     await tick();
     await raf();
 
-    const before = clip.scrollTop;
+    clip.scrollTo({ top: clip.scrollHeight, behavior: 'instant' });
+    const end = clip.scrollTop;
+    clip.style.scrollBehavior = 'smooth';
     pointer('pointermove', -60);
     const parked = clip.scrollTop;
+    expect(parked, 'the captured thumb still controls the clip').toBeLessThan(end - 40);
+    pointer('pointermove', 60);
+    expect(clip.scrollTop, 'the thumb reaches the last line immediately').toBe(end);
+    pointer('pointermove', -60);
     pointer('pointerup', -60);
-    expect(parked, 'the captured thumb still controls the clip').toBeLessThan(before - 40);
     await tick();
     await raf();
     expect(clip.dataset.scrollOwner).toBe(turn === 'closing' ? 'settle' : 'controller');

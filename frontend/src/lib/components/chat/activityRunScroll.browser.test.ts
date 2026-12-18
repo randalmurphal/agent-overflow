@@ -630,9 +630,16 @@ describe('activity run — jump lands on the target', () => {
     return built;
   }
 
-  it('centers an item that was outside the mount window, and keeps it there', async () => {
+  it.each(['live', 'settled'])('centers an offscreen item in a %s run and keeps it there', async (phase) => {
     const { scrollEl, pane } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    if (phase === 'settled') {
+      pane.applyProviderItemUpserts([prose('p1', JUMP_ROWS + 1, THREAD_ID)]);
+      await tick();
+      await raf();
+    }
     const clip = scrollEl.querySelector('[data-testid="activity-run-clip"]') as HTMLElement;
+    expect(clip.dataset.scrollOwner).toBe(phase === 'live' ? 'controller' : 'settle');
+    clip.style.scrollBehavior = 'smooth';
     // Precondition: the target is genuinely off-window, so the jump has to
     // relocate the window AND scroll — not merely scroll.
     expect(clip.querySelector(`[data-item-id="${TARGET}"]`)).toBeNull();
@@ -651,11 +658,7 @@ describe('activity run — jump lands on the target', () => {
     const rowCenter = (row.top + row.bottom) / 2 - clip.getBoundingClientRect().top;
     expect(Math.abs(rowCenter - clip.clientHeight / 2)).toBeLessThanOrEqual(4);
 
-    // This is the LIVE run, so its controller is what would otherwise drag
-    // the reader back to the tail. The jump escapes bottom-follow explicitly
-    // (a zero-width scrollbar makes the package's geometric probe impossible),
-    // and that has to hold across the spring's settle window, not just the
-    // frame after the write.
+    // Neither the live spring nor a later resize may pull the reader back.
     for (let i = 0; i < 30; i += 1) await raf();
     expect(isFullyVisible(clip, TARGET)).toBe(true);
   });

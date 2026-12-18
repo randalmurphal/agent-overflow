@@ -1,7 +1,7 @@
 import { reportReaderNavigation, watchReaderJumps, watchReaderScrollInput } from './readerInput';
 import { revealDelta } from './reveal';
 import { ScrollbarGeometry } from './overlayScrollbar';
-import { claimScrollbarPosition, shiftWithContent } from './ledger';
+import { placeScrollTop, shiftWithContent } from './ledger';
 import type {
   ContentGeometryListener,
   OverlayScrollbarControl,
@@ -106,7 +106,7 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
       scrollTo(top) {
         const el = scroller();
         if (!el) return;
-        const after = claimScrollbarPosition(el, list.resolve(top));
+        const after = placeScrollTop(el, list.resolve(top));
         list.current?.noteScrollTopWritten(after, 'reader');
       },
       end() {},

@@ -48,8 +48,8 @@ export function remainingShift(el: ScrollMetrics, before: number, delta: number)
   return delta + before + travelSinceLayout(el, before, top) - top;
 }
 
-// A scrollbar drag takes over even on a list without a controller.
-export function claimScrollbarPosition(el: HTMLElement, top: number): number {
+// A surface without a controller can take over on placement or a thumb drag.
+export function placeScrollTop(el: HTMLElement, top: number): number {
   return claimScrollPosition(el, documentScrollGrid(el.ownerDocument), top, el.scrollHeight - el.clientHeight);
 }
 
