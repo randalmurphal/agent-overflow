@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -505,18 +506,59 @@ func (a *App) takeFlushDispatch(threadID string, dropped bool) []triage.QueuedFl
 	return drained
 }
 
-// wantedFlushItems reads, in one statement, which of items are still
-// wanted: those whose durable row stands, and those that never had one
-// (triage.QueuedFlushItem.NoRow). A withdrawal deletes the row, so a copy
-// of a withdrawn message fails it wherever it is. A failed read keeps every
-// message: a group's commit point reads again before any is sent.
-func (a *App) wantedFlushItems(threadID string, items []triage.QueuedFlushItem) func(triage.QueuedFlushItem) bool {
+// wantedFlushItems checks both a put-back and the next dispatch under
+// the mutation lock. A cancellation that lost to a committed write left
+// its row intact. Once the provider refuses that write the receipt rules
+// out another attempt, including a retry that never waited on the queue.
+func (a *App) wantedFlushItems(threadID string, items []triage.QueuedFlushItem) (map[string]bool, error) {
 	present, err := a.store.FlushQueueItemsPresent(threadID, rowIDs(items))
 	if err != nil {
-		log.Printf("flush queue: read which queued messages of %s are wanted: %v", threadID, err)
-		return func(triage.QueuedFlushItem) bool { return true }
+		return nil, err
 	}
-	return func(item triage.QueuedFlushItem) bool { return item.NoRow || present[item.ID] }
+	for _, item := range items {
+		if item.NoRow {
+			present[item.ID] = true
+		}
+		if !present[item.ID] || !bytes.Contains(item.Payload, []byte(threadRequestSendIDPrefix)) {
+			continue
+		}
+		var payload flushQueuePayload
+		if err := json.Unmarshal(item.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("read queued request: %w", err)
+		}
+		if len(payload.JoinedSendIDs) > 0 {
+			continue
+		}
+		cancelled, err := a.cancelledFlushRequest(threadID, payload.SendID)
+		if err != nil {
+			return nil, err
+		}
+		if !cancelled {
+			continue
+		}
+		if !item.NoRow {
+			if err := a.store.DeleteFlushQueueItem(item.ID); err != nil {
+				return nil, err
+			}
+		}
+		delete(present, item.ID)
+	}
+	return present, nil
+}
+
+func (a *App) cancelledFlushRequest(threadID, sendID string) (bool, error) {
+	token := threadRequestSendIDToken(sendID)
+	if token == "" {
+		return false, nil
+	}
+	unlock := a.threadRequestSettleLock(token)
+	defer unlock()
+	receipt, found, err := a.store.GetThreadRequestReceipt(token)
+	if err != nil || !found || receipt.TargetThreadID != threadID || receipt.State != store.ThreadReceiptCancelled {
+		return false, err
+	}
+	a.disarmRequestCancel(token)
+	return true, nil
 }
 
 // rowIDs are the ids of items that have a durable row.
@@ -547,10 +589,14 @@ func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlus
 		unlock()
 		return
 	}
-	wanted := a.wantedFlushItems(threadID, items)
+	wanted, err := a.wantedFlushItems(threadID, items)
+	if err != nil {
+		// Keep the copies on a read failure. Commit must check again.
+		log.Printf("flush queue: check wanted messages of %s: %v", threadID, err)
+	}
 	var withdrawn []triage.QueuedFlushItem
 	for _, item := range items {
-		if wanted(item) {
+		if err != nil || wanted[item.ID] {
 			a.triageRouter().RegisterQueueItem(threadID, item)
 		} else {
 			withdrawn = append(withdrawn, item)
@@ -601,7 +647,7 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 		unlock()
 		return nil, ErrShuttingDown
 	}
-	present, err := a.store.FlushQueueItemsPresent(threadID, rowIDs(group))
+	present, err := a.wantedFlushItems(threadID, group)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -618,7 +664,7 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 	var delivered []triage.UnconfirmedFlushItem
 	for _, item := range group {
 		switch {
-		case !item.NoRow && !present[item.ID]:
+		case !present[item.ID]:
 			dropped[item.ID] = struct{}{}
 			withdrawn = append(withdrawn, item)
 		case history[item.StaleUserItemID]:
@@ -1189,9 +1235,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			i--
 			continue
 		}
-		if errors.Is(err, errEmptyUserMessage) {
-			// Older clients admitted empty rows. They have no input to retry
-			// or restore, and must not block the meaningful tail of the queue.
+		if errors.Is(err, errEmptyUserMessage) || errors.Is(err, errFlushRequestCancelled) {
+			// Empty legacy rows and cancelled requests have nothing left
+			// to send. Continue with the rest of the batch.
 			a.noteFlushDispatchGroupSettled(threadID, group)
 			a.settleFlushGroup(threadID, group, "")
 			releaseSettle()
@@ -1570,6 +1616,8 @@ func (a *App) kickMovedFlush(threadID string) {
 		a.triageRouter().FlushQueuedItems(threadID)
 	}
 }
+
+var errFlushRequestCancelled = errors.New("request cancelled before fresh prompt")
 
 // errFlushSessionMustMove is a flush whose turn ended before the steer and
 // whose session must move for the thread's access
@@ -2005,6 +2053,15 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			(sess.ACP != nil && errors.Is(dispatchErr, acp.ErrNoActiveTurn))
 		if isNoActiveTurn {
 			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
+			// Codex and ACP steer one message at a time. A fresh start
+			// after refusal is another write, even on the same session.
+			cancelled, checkErr := a.cancelledFlushRequest(threadID, joined.sendID)
+			if checkErr != nil {
+				return nil, eagerPersist, requeue, "", unclaim(checkErr)
+			}
+			if cancelled {
+				return nil, eagerPersist, requeue, "", unclaim(errFlushRequestCancelled)
+			}
 			// A fresh prompt runs with the thread's access. A session kept
 			// for the turn that just ended in a mode the thread left must
 			// move first, which the group's next attempt does

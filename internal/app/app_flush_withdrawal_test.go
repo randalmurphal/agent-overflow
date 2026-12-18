@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 )
@@ -1061,5 +1062,61 @@ func TestARequeueOutcomeJoinKeepsBothComposerRestores(t *testing.T) {
 	joined := requeueOutcome{composer: []flushRestore{{failed: first}}}.join(requeueOutcome{composer: []flushRestore{{failed: second}}})
 	if len(joined.composer) != 2 || joined.composer[0].failed != first || joined.composer[1].failed != second {
 		t.Fatalf("joined composer restores = %+v, want both", joined.composer)
+	}
+}
+
+// Cancellation loses to a committed write. A refusal proves that write
+// could not deliver the request, so neither retry path may send it again.
+func TestCancelledRequestAfterCommit(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"not-steerable", "no-active-turn", "ok"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			target, err := createTestThread(t, f.app, string(provider.Codex), t.TempDir(), "gpt-5.5", "chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := &codexQueue{app: f.app, thread: target}
+			q.liveSteering(t, outcome)
+			if err := f.app.store.InsertTurn(store.Turn{TurnID: "turn-3", ThreadID: target.ID, TurnIndex: 3, StartedAt: time.Now().UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			ack, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{ThreadID: target.ID, Message: "cancel this", Notify: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := durableQueueRows(t, f.app, target.ID)
+			if len(rows) != 1 {
+				t.Fatalf("queued rows = %v", rows)
+			}
+			id := rows[0].ID
+			tail, _ := queueHeldPersonMessage(t, f.app, target.ID, "keep this")
+			resumeFlushDispatch(f.app)
+			var cancelErr error
+			q.atGroupCommit(1, true, func() {
+				_, cancelErr = f.adapter().Cancel(t.Context(), f.callerIdentity(), threadtools.CancelCall{Token: ack.Token})
+			})
+			q.flush(t)
+			if cancelErr != nil {
+				t.Fatal(cancelErr)
+			}
+			if r := f.receipt(t, ack.Token); r.State != store.ThreadReceiptCancelled {
+				t.Fatalf("receipt = %+v", r)
+			}
+			if q.sent(id) != (outcome == "ok") {
+				t.Errorf("request awaiting delivery = %v after %s", q.sent(id), outcome)
+			}
+			if memory, durable := q.queued(t, id); memory || durable {
+				t.Errorf("cancelled request queued in memory=%v, durable=%v", memory, durable)
+			}
+			if outcome == "not-steerable" {
+				q.live(t)
+				q.flush(t)
+			}
+			if !q.sent(tail) || (outcome != "ok" && q.sent(id)) {
+				t.Errorf("after retry, request sent = %v, person sent = %v", q.sent(id), q.sent(tail))
+			}
+		})
 	}
 }
