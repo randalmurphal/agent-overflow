@@ -538,10 +538,13 @@ mutation with `withViewportBottomHeld`. The source determines the work.
   destination and needs no hold.
 
 `timelineWindowAnchor.svelte.ts` pauses automatic writes through the DOM
-flush and fresh measurement of the affected mounted runs. The virtualizer
-reports when those measurements and their corrections have landed, including
-unchanged heights. A newer hold, reader input, a navigation landing, a switch
-or teardown aborts the wait. A hold cannot cancel a navigation. A re-pin
+flush and fresh measurement of the affected mounted runs.
+`holdForRowMeasurements` lets the caller release the hold when the rows have
+reported or left and the list commits, even at unchanged heights. Aborting
+the request or destroying the list also ends the wait. Resolution alone
+cannot establish that a row was measured. A newer hold, reader input,
+a navigation landing or a switch withdraws the old request. A hold cannot
+cancel a navigation. A re-pin
 can only continue existing follow and yields to visible upward travel, even
 if the input event has yet to arrive.
 
@@ -732,7 +735,9 @@ Use the operation that owns the destination.
 - `jumpToBottom` opens a surface at the end or lands an explicit request.
   `followReplacement` starts following a replacement whose tail is still
   being rendered. `readAt` takes the reader to a row or position and
-  `stopFollowing` starts reading in place.
+  `stopFollowing` starts reading in place. Both advance the input revision
+  before placing the reader, so a pending row jump loses control even when
+  the offset stays the same.
 - `repinBottom` preserves ownership across layout work. The virtualized
   form takes the list, its last index and the source of the layout change.
 - `observe` reports geometry or content. `pauseAutoScroll` suspends ordinary
@@ -741,8 +746,10 @@ Use the operation that owns the destination.
 - `listRef.scrollToIndex` uses the host's `applyScrollTarget`. The engine
   reports changes above the viewport separately through `onCompensation`.
 
-Every programmatic scroll write flows through `chokepoint.ts` into the single
-position ledger (`utils/scroll/ledger.ts`), which owns:
+Standalone lists write through `standaloneScrollHost` in `utils/scroll/list.ts`.
+They use `shiftWithContent` and report the landing to the list. Controller
+writes flow through `chokepoint.ts` into the position ledger
+(`utils/scroll/ledger.ts`). The ledger owns the following state.
 
 - `knownTop`: bounded content-coordinate position (`[0, maxScroll]`), keeping
   macOS elastic rubber-band overscroll (`< 0` or `> maxScroll`) out of content
