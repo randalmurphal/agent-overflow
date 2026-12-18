@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AgentDigestTimeline from './AgentDigestTimeline.svelte';
 import { groupItemsBySubagent } from '../../utils/subagentGrouping';
 import { activityRunStub } from '../../../test/helpers/activityRuns';
-import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread, makeTimelinePage } from '../../../test/helpers/chat';
+import { buildPane, installTimelineScopeCapability, installPaneMocks, makeItem, makeThread, makeTimelinePage } from '../../../test/helpers/chat';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
 import { applyItemStreamEvent, flushItemEventQueue } from '../../stores/eventsItemStream';
@@ -34,6 +34,24 @@ beforeEach(async () => {
   await loadSettings();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('names a receiver when an in-place update identifies its launch', async () => {
+  const receiverThreadIds = ['child'];
+  const message = tool('message', 2, {
+    toolName: 'send_input', meta: JSON.stringify({ input: { tool: 'send_input', receiverThreadIds } }),
+  });
+  const pane = await buildPane(makeThread({ id: threadId, provider: 'codex' }), [launch, tool('spawn', 1), message]);
+  const view = render(AgentDigestTimeline, { props: { pane, scopeId: launch.id, id: 'digest', viewKey: 'tray', live: true } });
+  const sent = await view.findByTestId('collab-tool-row');
+  expect(sent.textContent).not.toContain('Newton');
+
+  push(tool('spawn', 1, {
+    toolName: 'collab_agent', status: 'completed', rev: 2,
+    meta: JSON.stringify({ input: { tool: 'spawn_agent', receiverThreadIds, newAgentNickname: 'Newton' } }),
+  }));
+  await tick();
+  expect(sent.textContent).toContain('Newton');
+});
 
 it('regroups on structural changes only', async () => {
   const rows = [tool('t1', 1), tool('t2', 2), tool('t3', 3)];
