@@ -1,7 +1,6 @@
 // The engine measures from row zero. Scroll events, host writes and public
 // offsets all use the scroller's current frame, including the header and
 // any displacement held in layout while the reader moves.
-import { observedScrollTopFromEvent } from '../scroll/eventObservation';
 import { createScrollLayout } from '../scroll/layout';
 import { travelSinceLayout } from '../scroll/ledger';
 import type { ScrollShiftMark, ScrollWriteKind } from '../scroll/types';
@@ -123,10 +122,6 @@ export function createListPosition(source: ListPositionSource) {
     const live = host?.liveScrollTopForMutation() ?? host?.knownScrollTop() ?? Math.max(0, el.scrollTop);
     observeLayout(live);
     update(engine.applyScroll(engineOffset(live)));
-  }
-
-  function eventTop(event: Event, el: HTMLElement): number {
-    return ledger()?.knownScrollTop() ?? observedScrollTopFromEvent(event) ?? Math.max(0, el.scrollTop);
   }
 
   function publishScroll(next: number, moved: boolean): void {
@@ -281,7 +276,7 @@ export function createListPosition(source: ListPositionSource) {
     clearNavigation: navigation.clear,
     get top() { return top(); },
     rowStart, readingEdge, engineOffset, boxHeight, contentHeight, offset, liveTop, readingAnchorWanted,
-    syncBeforeMutation, revalidate, eventTop, observe, noteScrollTopWritten,
+    syncBeforeMutation, revalidate, observe, noteScrollTopWritten,
     headerChanged, queueUpdate, update, commit, preserveScrollAnchor, scrollToIndex,
   };
 }

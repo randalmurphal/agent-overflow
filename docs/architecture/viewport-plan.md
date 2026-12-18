@@ -250,9 +250,6 @@ Subtract actual reader travel separately. At a clamp, use the portion
 that landed. Exclude the mounted plane's local origin from this equation.
 It is an internal rendering transform.
 
-Preserve the distinct attribution rules for lists and measured bodies.
-Remove the event bridge once all consumers use one captured observation.
-
 ## Rendering and completion
 
 Preserve independent evidence across a flush. A single cause such as
@@ -322,12 +319,9 @@ body. Test an inner body that has no room to move. Unrelated local
 controls in the [writer inventory](viewport-investigation.md#writers-outside-the-virtualizer)
 stay outside the attachment.
 
-Next consolidate pre-mutation and event sampling across controlled lists
-and measured bodies. Keep the current cheaper path for surfaces without
-follow. Verify controller swap, stale cleanup, nested activation, clip
-handoff and conversation close, delete, hide and reopen. Prevent a stale
-binding from writing even when cleanup and replacement run in reverse
-order. Retire obsolete host callbacks when their final consumer moves.
+Verify controller swap, stale cleanup, nested activation, clip handoff
+and conversation close, delete, hide and reopen. Prevent a stale binding
+from writing even when cleanup and replacement run in reverse order.
 Re-run real gestures before simplifying the ledger.
 A script replay can check arithmetic but cannot establish native timing.
 

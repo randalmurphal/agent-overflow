@@ -841,20 +841,16 @@
     return () => { container = undefined; };
   }
 
-  // Only descendants invalidate here. For the scroller itself the
-  // bubble listener runs after the controller has classified the event.
+  // Descendant scrolls invalidate the reading reference on every surface.
+  // For the target itself the controller owns delivery when present.
   function handleScrollCapture(event: Event): void {
     const scroller = observedScroller;
     if (!scroller) return;
     if (event.target !== scroller) reading.nestedScroll(event.target);
+    else if (scrollHost.kind === 'standalone') scrollHost.publishScroll(scroller.scrollTop);
   }
 
-  // Bubble-phase listener runs strictly after `intent.ts`'s capture listener
-  // has classified the event and updated `knownTop` + intent flags.
-  function handleScroll(event: Event): void {
-    const scroller = observedScroller;
-    if (!scroller || event.target !== scroller) return;
-    const offset = position.eventTop(event, scroller);
+  function handleScroll(offset: number): void {
     refreshReadingAnchor(offset, false);
     position.observe(offset);
   }
@@ -889,9 +885,7 @@
       observedScroller = undefined;
       observedWidthRef = undefined;
     });
-    const passive = { passive: true } as const;
     life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
-    life.listen(scroller, 'scroll', handleScroll, passive);
     life.add(position.attach(scroller, beginReading));
     if (scrollHost.kind === 'standalone') life.add(scrollHost.watchReaderInput(scroller));
     return life.dispose;
@@ -919,6 +913,7 @@
   $effect(() => {
     const host = scrollHost;
     return untrack(() => host.connect({
+      handleScroll,
       beginReading,
       restoreRange: position.restoreRange,
       preserveScrollAnchor(delta: number) {

@@ -15,6 +15,7 @@ export function connectTestList(controller: UseStickToBottomController) {
   let receive: ((sample: ContentGeometrySample) => void) | undefined;
   controller.virtualizerHost.connect({
     beginReading() {},
+    handleScroll() {},
     restoreRange() {},
     noteScrollTopWritten() {},
     subscribeContentGeometry(listener) {

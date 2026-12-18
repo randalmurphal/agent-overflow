@@ -320,6 +320,16 @@ export function createUseStickToBottomController(
       if (!scrollEl) return { kind: 'authored', top: 0, delta: 0 };
       return ledger.observe(rawTop, scrollEl, currentScrollGrid());
     },
+    onScroll(rawTop, boundedTop) {
+      scrollbar.handleScroll(rawTop);
+      if (content === 'virtualizer') {
+        // A pending shift can put the accepted position ahead of this
+        // event. An elastic event before the first write has no such mark.
+        list.current?.handleScroll(ledger.knownTop() ?? boundedTop);
+      } else {
+        options.onElementScroll?.(rawTop);
+      }
+    },
     peekScrollTop: (rawTop) => {
       if (!scrollEl) return { kind: 'authored', top: 0, delta: 0 };
       return ledger.classify(rawTop, scrollEl, currentScrollGrid());

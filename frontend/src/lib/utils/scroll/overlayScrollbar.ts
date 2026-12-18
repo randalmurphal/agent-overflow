@@ -38,7 +38,10 @@ const OVERFLOW_EPSILON_PX = 1;
 
 // One surface has one bar. Only overflow has to survive a late mount.
 // A hidden bar reads fresh positions on reveal, never on streaming frames.
-type GeometryListener = (metrics: ScrollMetrics | null) => void;
+interface GeometryListener {
+  onGeometry(metrics: ScrollMetrics | null): void;
+  onScroll(top: number): void;
+}
 
 export class ScrollbarGeometry {
   private listener?: GeometryListener;
@@ -50,7 +53,11 @@ export class ScrollbarGeometry {
 
   update(metrics: ScrollMetrics | null): void {
     this.overflow = metrics !== null && scrollableRange(metrics) > OVERFLOW_EPSILON_PX;
-    this.listener?.(this.overflow ? metrics : null);
+    this.listener?.onGeometry(this.overflow ? metrics : null);
+  }
+
+  handleScroll(top: number): void {
+    this.listener?.onScroll(top);
   }
 
   subscribe(listener: GeometryListener): () => void {
@@ -159,9 +166,9 @@ export function atScrollTop(metrics: ScrollMetrics, scrollTop: number): ScrollMe
   return metrics.scrollTop === scrollTop ? metrics : { ...metrics, scrollTop };
 }
 
-export function readScrollMetrics(el: Element): ScrollMetrics {
+export function readScrollMetrics(el: Element, scrollTop = el.scrollTop): ScrollMetrics {
   return {
-    scrollTop: el.scrollTop,
+    scrollTop,
     scrollHeight: el.scrollHeight,
     clientHeight: el.clientHeight,
   };

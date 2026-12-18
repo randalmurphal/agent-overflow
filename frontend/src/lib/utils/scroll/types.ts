@@ -266,6 +266,8 @@ export interface UseStickToBottomOptions {
   onVirtualGeometry?: (sample: ContentGeometrySample | undefined) => void;
   /** The element owner's post-layout sample, including cap changes. */
   onElementGeometry?: (metrics: ScrollMetrics) => void;
+  /** The raw event-time position of non-virtual content, after intent. */
+  onElementScroll?: (top: number) => void;
   /**
    * Every chokepoint write, reported with the browser-rounded readback and
    * semantic kind so virtualizers keep offsets coherent without guessing

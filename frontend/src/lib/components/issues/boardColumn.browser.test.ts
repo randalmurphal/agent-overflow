@@ -3,7 +3,7 @@
 // next page as the reader nears the end of what is held, not before, and
 // not while a page is being read or a filter reads the column whole.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import '../../../app.css';
 import BoardColumn from './BoardColumn.svelte';
@@ -12,7 +12,7 @@ import type { RowView } from '../../../../bindings/agent-overflow/internal/track
 import type { ScreenColumn } from '../../stores/trackerBoardModel';
 import type { CardField } from '../../stores/issuesPane.svelte';
 import { waitFor } from '../../../test/helpers/browserFrames';
-import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
+import { expectClearOfScrollbar, expectReaderThumb } from '../../../test/helpers/listScrollbar';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
 
@@ -111,6 +111,17 @@ describe('BoardColumn', () => {
       (scrollEl.scrollHeight > scrollEl.clientHeight) === expected && bar.dataset.visible === String(expected),
       expected ? 'column overflows' : 'column fits',
     );
+    async function scrollToEnd() {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      const read = vi.spyOn(scrollEl, 'scrollTop', 'get');
+      try {
+        scrollEl.dispatchEvent(new Event('scroll'));
+        expect(read).toHaveBeenCalledOnce();
+      } finally {
+        read.mockRestore();
+      }
+      await expectReaderThumb(scrollEl);
+    }
     await overflows(false);
     props.column = column(rows, false);
     props.rows = rows;
@@ -120,10 +131,12 @@ describe('BoardColumn', () => {
     // The status keeps the same height while the viewport changes.
     scrollEl.style.height = '18px';
     await overflows(true);
+    await scrollToEnd();
     scrollEl.style.height = '';
     await overflows(false);
     props.rows = rows;
     await overflows(true);
+    await scrollToEnd();
   });
 
   it('says the tracker\'s limit beside the column\'s name, marked once the column is over it', async () => {

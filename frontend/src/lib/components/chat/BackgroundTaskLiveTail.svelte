@@ -49,6 +49,7 @@
   let waiting = $derived(tail !== null && !tail.ended && text === '' && error === null);
 
   const stick = createUseStickToBottomController({
+    onElementScroll: (top) => { fadedTop = top > 1; },
     liveContentActive: () =>
       isLiveContentActive(nowMs(), tail?.lastAppendAt ?? 0, LIVE_CONTENT_ACTIVE_HOLD_MS),
   });
@@ -68,10 +69,6 @@
       stick.jumpToBottom();
     });
     return () => stick.detach();
-  }
-
-  function handleScroll(): void {
-    fadedTop = (scrollEl?.scrollTop ?? 0) > 1;
   }
 </script>
 
@@ -94,7 +91,6 @@
     class="pane-scroll-surface max-h-[min(var(--activity-digest-height,40vh),calc(10lh+1rem))] overflow-y-auto overflow-x-hidden [overflow-anchor:none] px-3 py-2 text-[0.6875rem] leading-relaxed"
     use:nestedScroll
     {@attach followTail}
-    onscroll={handleScroll}
     data-testid="background-task-live-tail-scroll"
     data-scroll-owner="controller"
     role="log"

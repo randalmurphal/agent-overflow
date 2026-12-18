@@ -40,8 +40,8 @@ tap can prepare a reading reference without detaching the reader.
    ordered outstanding shifts. A known position alone cannot distinguish
    partially applied or opposite shifts. `chokepoint.ts` rejects unsafe follow
    writes and publishes actual readback. `grid.ts` applies platform writes.
-2. `components/virtual/TimelineVirtualizer.svelte` observes the result
-   during bubbling. Before a mutation, `utils/virtual/listPosition.ts`
+2. The controller forwards the accepted position to its active list
+   after attribution. Before a mutation, `utils/virtual/listPosition.ts`
    can already see a new offset. It records the controller revision and
    lets `utils/scroll/layout.ts` count the movement. A later event can
    still attribute the input without counting the same movement again.

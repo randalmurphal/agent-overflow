@@ -17,6 +17,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
 import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
+import { expectReaderThumb } from '../../../test/helpers/listScrollbar';
 import { holdGestureClock, raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
   expandActivityRuns,
@@ -135,6 +136,9 @@ describe('activity run — prepend compensation', () => {
       move(10);
       expect(clip.scrollTop).toBe(10 + growth);
       expect(content.style.marginTop).toBe('');
+      // Restoring the range changes the margin without resizing the content.
+      await tick();
+      await expectReaderThumb(clip);
     },
   );
 

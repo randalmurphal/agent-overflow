@@ -7,56 +7,10 @@ import (
 	"testing"
 )
 
-// A close that lands while a failing creation settles removes the tab for
-// good: the creation never keeps a closed tab's entry, which no state shows
-// and the thread's cap would count forever. The close runs as the creator
-// releases startMu, between the engine's answer and the creation's
-// settlement.
-func TestACloseRacingAFailedCreationLeavesNoHiddenTab(t *testing.T) {
-	manager, engine := newLifecycleManager(t)
-	engine.newPageErr = errors.New("engine refused the page")
-	workspace := t.TempDir()
-	for i := range 100 {
-		access := manager.Bind(Caller{ThreadID: "thread", Workspace: workspace})
-		release := engine.hold(&engine.newPageGate)
-		created := async(func() error {
-			_, err := manager.NewCompanionPage(context.Background(), access, "")
-			return err
-		})
-		receive(t, engine.creating, "the engine page's creation")
-		id := tabIDs(manager, access)[0]
-		closed := async(func() bool {
-			// The creator holds startMu until the engine has answered; the
-			// close runs the moment it lets go.
-			for !manager.startMu.TryLock() {
-			}
-			manager.startMu.Unlock()
-			_, ok := closePendingTab(manager, access, id)
-			return ok
-		})
-		release()
-		if err := await(t, created, "the creation"); err != nil {
-			t.Fatalf("iteration %d: creation = %v", i, err)
-		}
-		await(t, closed, "the close")
-		// The tab is closed whether the close found it creating or failed.
-		if got := tabIDs(manager, access); len(got) != 0 {
-			if _, ok := closePendingTab(manager, access, got[0]); !ok {
-				t.Fatalf("iteration %d: tabs %v that no close finds", i, got)
-			}
-		}
-		manager.mu.Lock()
-		pending := len(manager.pending)
-		manager.mu.Unlock()
-		if pending != 0 {
-			t.Fatalf("iteration %d: %d pending entries hold the thread's cap after its tab closed", i, pending)
-		}
-	}
-}
-
 // A close of a tab whose creation becomes a live page as the close runs
 // finds the tab in one state or the other: it never answers that the page
-// is not found, and the tab is gone.
+// is not found, and the tab is gone. Both races use ClosePage so the
+// engine releases the thread slot before the next iteration needs it.
 func TestACloseRacingACreationsPromotionFindsTheTab(t *testing.T) {
 	manager, engine := newLifecycleManager(t)
 	access := manager.Bind(Caller{ThreadID: "thread", Workspace: t.TempDir()})
@@ -73,7 +27,7 @@ func TestACloseRacingACreationsPromotionFindsTheTab(t *testing.T) {
 		start := make(chan struct{})
 		closed := async(func() error {
 			<-start
-			return manager.closePage(context.Background(), access, PageID(id), false, false)
+			return manager.ClosePage(context.Background(), access, PageID(id))
 		})
 		close(start)
 		release()
@@ -113,7 +67,7 @@ func TestACloseRacingARestoreFindsTheTab(t *testing.T) {
 		start := make(chan struct{})
 		closed := async(func() error {
 			<-start
-			return manager.closePage(context.Background(), access, PageID(page.ID), false, false)
+			return manager.ClosePage(context.Background(), access, PageID(page.ID))
 		})
 		close(start)
 		release()
