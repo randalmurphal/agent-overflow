@@ -120,10 +120,7 @@ func (r *Router) startTurnWithReopen(evt provider.ProviderEvent, resolve func() 
 		TurnIndex: turnIndex,
 		StartedAt: startedAt,
 	}
-	if !r.setOpenRoundSnapshot(snapshot, evt.SessionToken) {
-		return openErr
-	}
-	r.emit(TurnStartedChannel.With(snapshot.started()))
+	r.publishRound(snapshot, evt.SessionToken)
 	return openErr
 }
 
@@ -815,9 +812,7 @@ func (r *Router) reopenSoftClosedTurn(evt provider.ProviderEvent) (bool, error) 
 		TurnIndex: turnIndex,
 		StartedAt: eventTimestampMillis(evt),
 	}
-	if r.setOpenRoundSnapshot(snapshot, evt.SessionToken) {
-		r.emit(TurnStartedChannel.With(snapshot.started()))
-	}
+	r.publishRound(snapshot, evt.SessionToken)
 	return true, err
 }
 
@@ -1275,8 +1270,15 @@ func (s InterruptSample) CutTurn() int {
 func (r *Router) MarkTurnStopping(threadID, session string, sample InterruptSample) {
 	r.mu.Lock()
 	st := r.threadStateIfPresent(threadID)
-	if st == nil || !st.currentRoundOpen || st.currentRound.TurnIndex != sample.CutTurn() ||
-		(sample.roundID != "" && st.currentRound.TurnID != sample.roundID) || r.frameRetiredLocked(threadID, session) {
+	if st == nil || r.frameRetiredLocked(threadID, session) {
+		r.mu.Unlock()
+		return
+	}
+	if sample.waiting && !st.currentRoundOpen && st.waitingStopSet && st.waitingStop.turn == sample.CutTurn() {
+		st.waitingStop.personal = true
+	}
+	if !st.currentRoundOpen || st.currentRound.TurnIndex != sample.CutTurn() ||
+		(sample.roundID != "" && st.currentRound.TurnID != sample.roundID) {
 		r.mu.Unlock()
 		return
 	}
@@ -1657,10 +1659,7 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 		TurnIndex: turnIndex,
 		StartedAt: startedAt,
 	}
-	if !r.setOpenRoundSnapshot(snapshot, sessionToken) {
-		return
-	}
-	r.emit(TurnStartedChannel.With(snapshot.started()))
+	r.publishRound(snapshot, sessionToken)
 }
 
 // predecessorStopReason is the stop reason of an open turn a new turn
@@ -1846,6 +1845,27 @@ func (r *Router) isTurnSettled(threadID string, turnIndex int) bool {
 	return st != nil && st.settledTurns[turnIndex]
 }
 
+// A waiting send can open after the interrupt it received. Publish its
+// start first so clients can match the Stop to this round.
+func (r *Router) publishRound(snapshot ActiveTurnSnapshot, session string) {
+	if !r.setOpenRoundSnapshot(snapshot, session) {
+		return
+	}
+	r.emit(TurnStartedChannel.With(snapshot.started()))
+	r.mu.Lock()
+	st := r.threadStateIfPresent(snapshot.ThreadID)
+	waiting := st != nil && st.currentRoundOpen && st.currentRound.TurnID == snapshot.TurnID &&
+		st.waitingStopSet && st.waitingStop.personal && st.waitingStop.turn == snapshot.TurnIndex
+	if waiting {
+		st.waitingStop.personal = false
+		st.currentRound.Stopping = true
+	}
+	r.mu.Unlock()
+	if waiting {
+		r.emit(TurnStoppingChannel.With(TurnStoppingEvent{ThreadID: snapshot.ThreadID, TurnID: snapshot.TurnID}))
+	}
+}
+
 // setOpenRoundSnapshot records the active round snapshot for threadID. A
 // round begins with every turn (startTurn, openQueuedEchoTurn) and again
 // when the model continues a turn after a soft close (reopenSoftClosedTurn).
@@ -1859,7 +1879,6 @@ func (r *Router) isTurnSettled(threadID string, turnIndex int) bool {
 // Overwrites any prior round snapshot for the thread: a leaked round (e.g.
 // if currentTurnIndex failed in the prior handleTurnComplete and the
 // round-end emit was skipped) cannot survive into the next round.
-// CleanupThread also sweeps this map.
 func (r *Router) setOpenRoundSnapshot(snapshot ActiveTurnSnapshot, sessionToken string) bool {
 	if snapshot.ThreadID == "" || snapshot.TurnID == "" {
 		return false

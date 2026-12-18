@@ -766,7 +766,7 @@ export function projectTurnCompleted(
  */
 export function projectTurnStopRequested(threadId: string): ActiveTurn | null {
   const current = getActiveTurn(threadId);
-  if (!current) return null;
+  if (!current || getStoppingTurn(threadId) === current.turnId) return null;
   projectTurnCompleted(threadId, current.turnId, { aborted: true });
   stoppingTurns.set(threadId, { turnId: current.turnId, acknowledged: false });
   refusableStops.set(threadId, current);

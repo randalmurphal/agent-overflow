@@ -104,8 +104,8 @@ var methodServerBounds = map[string]time.Duration{
 	"SearchTicketWork": transport.MethodBudget("SearchTicketWork"),
 	"SaveCIArtifacts":  transport.MethodBudget("SaveCIArtifacts"),
 	"SavePRCIJobLog":   transport.MethodBudget("SavePRCIJobLog"),
-	// A Claude interrupt's acknowledgement, which a burst of kill frames
-	// delays, then the turn's settling.
+	// Drain buffered starts, wait for the interrupt acknowledgement
+	// through a burst of kill frames, then settle the turn.
 	"InterruptTurn": claude.DefaultControlRequestCeiling + transport.DefaultMethodBudget/2,
 	// One read tool's page; no read waits.
 	"ThreadToolQuery":    transport.DefaultMethodBudget,

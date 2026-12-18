@@ -11,8 +11,10 @@ package triage
 
 // waitingStop is a Stop held for the turn of the send it cut.
 type waitingStop struct {
-	turn    int
-	summary string
+	// personal offers termination if this send opens after Stop was acknowledged.
+	personal bool
+	turn     int
+	summary  string
 }
 
 // settledTurnOutcome is how a turn settlement ended, kept for the latest

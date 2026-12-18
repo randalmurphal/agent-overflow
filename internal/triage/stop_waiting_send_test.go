@@ -583,3 +583,29 @@ func TestAStopOfAWaitingSendStopsItsPostsTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestStoppingSessionFollowsWaitingSendOnly(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "old")
+	r.RegisterPendingSendWithExpectation("t1", "user:1", 1, PendingSendExpectation{})
+	sample := r.SampleInterrupt("t1")
+	stopWaitingSend(t, r, st, "t1", 1)
+	r.MarkTurnStopping("t1", "old", sample)
+	handleStopEvent(t, r, initEvent("t1"))
+	round, ok := r.ActiveTurnSnapshot("t1")
+	if !ok || !r.IsStoppingRound("t1", "old", round.TurnID) {
+		t.Fatal("late start lost the Stop")
+	}
+	if r.IsStoppingRound("t1", "replacement", round.TurnID) {
+		t.Fatal("replacement inherited the Stop")
+	}
+	// A delayed acknowledgement for the first round must not target another
+	// round of the same logical turn.
+	first := r.SampleInterrupt("t1")
+	r.publishRound(ActiveTurnSnapshot{ThreadID: "t1", TurnID: "next", TurnIndex: 1}, "old")
+	r.MarkTurnStopping("t1", "old", first)
+	if r.IsStoppingRound("t1", "old", "next") {
+		t.Fatal("later round inherited the Stop")
+	}
+}

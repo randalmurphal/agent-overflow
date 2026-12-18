@@ -880,3 +880,14 @@ describe('a Stop waiting for its provider terminal', () => {
     expect(getStoppingTurn(id)).toBeNull();
   });
 });
+
+it.each(['refused', 'lost'])('keeps termination available after a second Stop is %s', (outcome) => {
+  const id = 'second-stop-' + outcome;
+  hydrateTurn(id, { threadId: id, turnId: 'one', turnIndex: 1, startedAt: 1, stopping: true }, null, null);
+  const stopped = projectTurnStopRequested(id);
+  if (outcome === 'refused') restoreRefusedTurnStop(id, stopped);
+  else settleTurnStopRequest(id, stopped);
+  expect(getStoppingTurn(id)).toBe('one');
+  projectTurnCompleted(id, 'one');
+  expect(getStoppingTurn(id)).toBeNull();
+});

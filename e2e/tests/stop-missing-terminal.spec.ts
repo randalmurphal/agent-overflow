@@ -1,5 +1,6 @@
 // A Stop can be acknowledged without the terminal that normally follows.
 // Reload while waiting so the action must survive hydration on every layout.
+import { CODEX_STEER_NOT_STEERABLE } from './thread-tools-helpers.js';
 import { test, expect } from './fixtures.js';
 import { seedAgentThread, startMock, waitForGate } from './agent-visibility-helpers.js';
 
@@ -9,7 +10,7 @@ test('a missing Codex terminal offers session termination only after a grace per
   });
   await harness.rpc('HarnessSetScenario', { scenario: {
     version: 1, name: 'missing-terminal', provider: 'codex',
-    codex: { omitInterruptTerminal: true },
+    codex: { omitInterruptTerminal: true, responses: CODEX_STEER_NOT_STEERABLE },
     turns: [{ steps: [{ emit: { lines: [started] } }, { waitSignal: { name: 'answer' } }] }],
     afterTurns: 'silent',
   } });
@@ -26,6 +27,14 @@ test('a missing Codex terminal offers session termination only after a grace per
   const terminate = page.getByRole('button', { name: 'Terminate session', exact: true });
   await expect(waiting).toBeVisible();
   await expect(terminate).toHaveCount(0);
+  // This client optimistically cleared its active turn. A fresh send
+  // must still reach the native steer path while the Stop waits.
+  const queued = 'Send after the review';
+  await page.getByLabel('Message Input').fill(queued);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(async () => (await harness.rpc<{ queueItems: unknown[] }>(
+    'GetThreadLiveState', thread,
+  )).queueItems.length).toBe(1);
   await page.reload();
   if (isMobile) await page.getByTestId('thread-row').click();
   await expect(waiting).toBeVisible();
@@ -38,6 +47,6 @@ test('a missing Codex terminal offers session termination only after a grace per
   await expect(waiting).toHaveCount(0);
   const rows = await harness.items<{ kind: string; summary: string }>(thread, true);
   expect(rows.filter((row) => row.kind === 'user_text' && row.summary === sent)).toHaveLength(1);
-  await page.getByLabel('Message Input').fill('Ready to continue');
+  await expect(page.getByLabel('Message Input')).toHaveValue(queued);
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
 });

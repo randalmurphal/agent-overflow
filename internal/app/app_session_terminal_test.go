@@ -170,3 +170,44 @@ func TestStoppingSessionSamplesBufferedStart(t *testing.T) {
 		t.Fatalf("missed queued start: %+v", round)
 	}
 }
+
+func TestStoppingSessionRechecksAgentConsent(t *testing.T) {
+	t.Parallel()
+	f := newClaudeAgentKillFixture(t)
+	id := f.thread.ID
+	r := f.app.triageRouter()
+	r.MarkThreadActive(id, "agent-kill")
+	if err := f.app.InterruptTurn(id, nil); err != nil {
+		t.Fatal(err)
+	}
+	round, ok := r.ActiveTurnSnapshot(id)
+	if !ok || !round.Stopping {
+		t.Fatalf("missing acknowledged round: %+v", round)
+	}
+	f.launchAgent(t, "late", "task-late", "")
+	agents := requireRefusal(t, f.app.TerminateStoppingSession(t.Context(), id, round.TurnID, nil))
+	if len(agents) != 1 || agents[0].TranscriptRootID != "late" {
+		t.Fatalf("agents: %+v", agents)
+	}
+	if err := f.app.TerminateStoppingSession(t.Context(), id, round.TurnID, []string{"late"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.app.sessionManager().get(id); ok {
+		t.Fatal("confirmed session survived")
+	}
+}
+
+func TestStoppingSessionRequiresPersonalInterrupt(t *testing.T) {
+	for _, stop := range []turnStop{stopByWorkflow(), stopByUser(nil).endingSession()} {
+		f := newClaudeAgentKillFixture(t)
+		id := f.thread.ID
+		r := f.app.triageRouter()
+		r.MarkThreadActive(id, "agent-kill")
+		if err := f.app.interruptTurnCtx(t.Context(), id, stop); err != nil {
+			t.Fatal(err)
+		}
+		if round, ok := r.ActiveTurnSnapshot(id); !ok || round.Stopping {
+			t.Fatalf("unexpected stopping state: %+v", round)
+		}
+	}
+}
