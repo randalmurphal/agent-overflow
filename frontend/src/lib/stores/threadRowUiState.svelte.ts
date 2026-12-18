@@ -44,19 +44,10 @@ interface ThreadRowUiStateOptions {
 }
 
 export interface ThreadRowUiState {
-  expansionStateFor(
-    item: Item,
-    options?: RowExpansionStateOptions,
-  ): PayloadExpansionHandle;
   retainExpansionStateFor(
     item: Item,
     options?: RowExpansionStateOptions,
   ): PayloadExpansionLease;
-  expansionStateForPayload(
-    payloadId: string,
-    threadId: string,
-    options?: PayloadExpansionStateOptions,
-  ): PayloadExpansionHandle;
   retainExpansionStateForPayload(
     payloadId: string,
     threadId: string,
@@ -138,7 +129,7 @@ export interface ThreadRowUiState {
 }
 
 export interface PayloadExpansionLease {
-  handle: PayloadExpansionHandle;
+  readonly handle: PayloadExpansionHandle;
   release(): void;
 }
 
@@ -289,30 +280,15 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
   const diffCardOverrideSignals = createKeyedSignalRegistry<boolean | undefined>(undefined);
   const diffCardItemOverrideCount = createKeyedSignalRegistry<number>(0);
 
-  function expansionStateFor(
-    item: Item,
-    rowOptions: RowExpansionStateOptions = {},
-  ): PayloadExpansionHandle {
-    return getOrCreateItemExpansion(item, rowOptions).handle;
-  }
-
   function retainExpansionStateFor(
     item: Item,
     rowOptions: RowExpansionStateOptions = {},
   ): PayloadExpansionLease {
-    const entry = getOrCreateItemExpansion(item, rowOptions);
-    return retainExpansionEntry(entry);
-  }
-
-  function getOrCreateItemExpansion(
-    item: Item,
-    rowOptions: RowExpansionStateOptions,
-  ): ExpansionRegistryEntry {
     const loadMode = rowOptions.loadMode ?? 'preview';
     const stateKey = rowOptions.stateKey ?? 'default';
     const key = expansionKey('item', item.threadId, item.id, rowOptions);
     const cached = expansionStates.get(key);
-    if (cached) return cached;
+    if (cached) return retainExpansionEntry(cached);
 
     const itemId = item.id;
     const itemThreadId = item.threadId;
@@ -322,7 +298,7 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     };
     const currentPayloadVersion = rowOptions.payloadVersion ?? payloadVersionForItem;
     const currentCacheEnabled = (): boolean => rowCacheEnabled(rowOptions.cacheEnabled, getCurrentItem());
-    return createRegistryExpansion(
+    return createExpansionLease(
       key,
       {
         kind: 'item',
@@ -346,37 +322,20 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     );
   }
 
-  function expansionStateForPayload(
-    payloadId: string,
-    threadId: string,
-    payloadOptions?: PayloadExpansionStateOptions,
-  ): PayloadExpansionHandle {
-    return getOrCreatePayloadExpansion(payloadId, threadId, payloadOptions).handle;
-  }
-
   function retainExpansionStateForPayload(
     payloadId: string,
     threadId: string,
-    payloadOptions?: PayloadExpansionStateOptions,
-  ): PayloadExpansionLease {
-    const entry = getOrCreatePayloadExpansion(payloadId, threadId, payloadOptions);
-    return retainExpansionEntry(entry);
-  }
-
-  function getOrCreatePayloadExpansion(
-    payloadId: string,
-    threadId: string,
     payloadOptions: PayloadExpansionStateOptions = {},
-  ): ExpansionRegistryEntry {
+  ): PayloadExpansionLease {
     const loadMode = payloadOptions.loadMode ?? 'preview';
     const key = expansionKey('payload', threadId, payloadId, payloadOptions);
     const cached = expansionStates.get(key);
     if (cached) {
       cached.handle.setPayloadVersion(payloadOptions.payloadVersion);
-      return cached;
+      return retainExpansionEntry(cached);
     }
 
-    return createRegistryExpansion(
+    return createExpansionLease(
       key,
       {
         kind: 'payload',
@@ -400,12 +359,12 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     );
   }
 
-  function createRegistryExpansion(
+  function createExpansionLease(
     key: string,
     owner: ExpansionRegistryOwner,
     autoExpands: boolean,
     create: () => PayloadExpansionHandle,
-  ): ExpansionRegistryEntry {
+  ): PayloadExpansionLease {
     let handle: PayloadExpansionHandle | undefined;
     // Entries are created lazily from whichever row component first asks,
     // but live until the item leaves retention. The svelte patch's
@@ -423,7 +382,7 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     const entry = { key, handle, dispose, owner, leases: 0, autoExpands };
     expansionStates.set(key, entry);
     indexExpansion(entry);
-    return entry;
+    return retainExpansionEntry(entry);
   }
 
   function retainExpansionEntry(entry: ExpansionRegistryEntry): PayloadExpansionLease {
@@ -730,9 +689,7 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
   }
 
   return {
-    expansionStateFor,
     retainExpansionStateFor,
-    expansionStateForPayload,
     retainExpansionStateForPayload,
     appendLivePayloadDeltaForItem,
     isSubagentGroupExpanded,

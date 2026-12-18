@@ -7,44 +7,21 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createThreadPane } from './thread.svelte';
-import { type Item } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { makeItem } from '../../test/helpers/chat';
+import { makeItem, mountedExpansion } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 
 describe('threadRowUiState (pane handles)', () => {
   beforeEach(installThreadPaneTestEnv);
 
-  it('expansionStateFor returns the same handle across calls (survives row remount)', () => {
-    // Why: the window's overscan eviction unmounts a row component when it
-    // scrolls past the buffer; remounting reconstructs the snippet's
-    // closure-scoped $state from scratch. The pane registry returns
-    // the SAME handle reference for the same itemId, so toggle state
-    // and loaded chunks survive the round-trip.
+  it('remounts an enriched item with its original expansion', () => {
     const pane = createThreadPane();
-    const item = makeItem({
-      id: 'tool:5:0',
-      kind: 'tool_call',
-      payloadId: 'p-foo',
-    });
+    const item = makeItem({ id: 'tool:5:0', kind: 'tool_call', payloadId: 'p-foo' });
     pane.upsertItem(item);
-
-    const h1 = pane.expansionStateFor(item);
-    const h2 = pane.expansionStateFor(item);
-    expect(h2).toBe(h1);
-
-    // Even when the Item reference is replaced (e.g. enrichment), the
-    // handle stays stable because the cache key is item.id.
-    const itemRefBumped = { ...pane.items[0], updatedAt: 999 } as Item;
-    const h3 = pane.expansionStateFor(itemRefBumped);
-    expect(h3).toBe(h1);
-  });
-
-  it('expansionStateForPayload returns the same handle for the same payloadId', () => {
-    const pane = createThreadPane();
-    const h1 = pane.expansionStateForPayload('p-foo', 'thread-1');
-    const h2 = pane.expansionStateForPayload('p-foo', 'thread-1');
-    expect(h2).toBe(h1);
+    const before = pane.retainExpansionStateFor(item);
+    before.release();
+    const after = mountedExpansion(pane.retainExpansionStateFor({ ...item, updatedAt: 999 }));
+    expect(after).toBe(before.handle);
   });
 
   it('payload-keyed expansion handles reload when their version changes', async () => {
@@ -57,20 +34,20 @@ describe('threadRowUiState (pane handles)', () => {
     }));
 
     const pane = createThreadPane();
-    const first = pane.expansionStateForPayload(
+    const first = mountedExpansion(pane.retainExpansionStateForPayload(
       'p-versioned',
       'thread-1',
       { payloadVersion: version },
-    );
+    ));
     await first.expand();
     expect(first.displayData).toBe('payload v1');
 
     version = 2;
-    const second = pane.expansionStateForPayload(
+    const second = mountedExpansion(pane.retainExpansionStateForPayload(
       'p-versioned',
       'thread-1',
       { payloadVersion: version },
-    );
+    ));
     expect(second).toBe(first);
 
     await second.ensureLoaded();

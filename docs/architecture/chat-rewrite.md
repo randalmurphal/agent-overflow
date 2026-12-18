@@ -1596,17 +1596,16 @@ Where:
 - Header line: per-tool-kind dispatcher on `tool_name` / `payloadKind`.
   Shows icon, label, brief input preview, status badge, decision chip
   (if set), and stable trailing metadata.
-- Chevron expand: uses `pane.expansionStateFor(item)` /
-  `pane.expansionStateForPayload(...)` to fetch preview chunks via
-  `GetPayloadPreview(threadId, payloadId, 32768)`. If `!isComplete`,
-  show a "Show full output (N KB) ↓" footer button. Button click loads
-  chunks with `GetPayloadChunk(threadId, payloadId, nextOffset, maxBytes)`.
+- A mounted row holds a lease through `useLeasedItemExpansion` or
+  `useLeasedPayloadExpansion`. Opening a preview loads the first chunk
+  with `GetPayloadPreview`. If more remains, the full-output button loads
+  chunks with `GetPayloadChunk`.
 - Body switch on `payload.kind`: command_output / diff / tool_result /
   proposed_plan / text. `command_output` and any text-style payload
   renders as raw text through the frontend ANSI renderer.
-- Expanded payload content is held in pane-level expansion registries,
-  not component-local state, so virtua remounts do not reset toggles or
-  refetch loaded chunks. Collapse and thread switch clear the data.
+- The pane retains the expansion across virtual row remounts. A pruned
+  expansion remains readable by its mounted rows until their last lease
+  ends. A replacement row gets a fresh entry.
 - Children (if subagent): rendered by `SubagentGroup` when the card is
   expanded. Groups are collapsed by default and are created for
   foreground Agent/Task tool calls.

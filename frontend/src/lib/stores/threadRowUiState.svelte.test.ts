@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Item } from '../types/models';
-import { makeItem } from '../../test/helpers/chat';
+import { makeItem, mountedExpansion, rowUiForTest, testRowRegistry } from '../../test/helpers/chat';
 import {
   readPayloadCache,
   writePayloadCache,
@@ -8,21 +8,9 @@ import {
 import type { LiveRevealStream } from './payloadExpansion.svelte';
 import { THINKING_PAYLOAD_EXPANSION_STATE_KEY } from '../utils/payloadVersion';
 import { payloadRetentionKey } from '../utils/rowUiRetention';
-import { createThreadRowUiState } from './threadRowUiState.svelte';
 import { loadSettingsFixture as loadSettings } from '../../test/helpers/settingsFixture';
 import { makeSettings } from '../../test/helpers/settings';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-
-/**
- * "Nothing is loaded" stated explicitly, which is what most of these cases
- * want: every drop releases the payload it touched. `loadedItems` is
- * REQUIRED precisely so this cannot be expressed by omission — the cases
- * that exercise the surviving-rows leg pass their own list.
- */
-const NO_ROWS_LOADED = {
-  getItemById: () => undefined,
-  loadedItems: () => [],
-};
 
 // Diff-card overrides are read against the live collapseDiffPreviews default
 // (see `liveDiffOverride`), so a case about a specific default has to state
@@ -38,11 +26,21 @@ function liveStream(text: string): LiveRevealStream {
   return { revealedText: (end) => text.slice(0, end) };
 }
 
+function holdPreview() {
+  let resolve!: (data: string) => void;
+  const promise = new Promise<string>(answer => { resolve = answer; });
+  const read = setBindingMock('GetPayloadPreview', async () => {
+    const data = await promise;
+    return { data, nextOffset: data.length, totalSize: data.length, isComplete: true };
+  });
+  return { read, resolve };
+}
+
 describe('createThreadRowUiState', () => {
 
   it('keeps item-keyed expansion handles stable while reading the latest item reference', () => {
     const items = new Map<string, Item>();
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
@@ -57,55 +55,34 @@ describe('createThreadRowUiState', () => {
     });
     items.set(item.id, item);
 
-    const first = rowUiState.expansionStateFor(item);
+    const first = mountedExpansion(rowUiState.retainExpansionStateFor(item));
     const updated = { ...item, payloadId: 'payload-b', updatedAt: 2 };
     items.set(item.id, updated);
 
-    expect(rowUiState.expansionStateFor(updated)).toBe(first);
+    expect(mountedExpansion(rowUiState.retainExpansionStateFor(updated))).toBe(first);
     expect(first.payloadVersion).toBe('payload-b');
   });
 
-  it('does not bind cached expansion handles to a transient row derived owner', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const items = new Map<string, Item>();
-      const rowUiState = createThreadRowUiState({
-        loadedItems: () => [],
-        getItemById(itemId: string): Item | undefined {
-          return items.get(itemId);
-        },
-      });
-      const item = makeItem({
-        id: 'tool:derived-owner',
-        kind: 'tool_call',
-        payloadId: 'payload-derived-owner',
-        threadId: 'thread-a',
-        updatedAt: 1,
-      });
-      items.set(item.id, item);
-
-      let expansion = rowUiState.expansionStateFor(item);
-      const dispose = $effect.root(() => {
-        const fromRowDerived = $derived(rowUiState.expansionStateFor(item));
-        $effect(() => {
-          expansion = fromRowDerived;
-        });
-      });
-      dispose();
-
-      expect(expansion.displayData).toBeNull();
-      const warnedDerivedInert = warn.mock.calls
-        .flat()
-        .some((arg) => String(arg).includes('derived_inert'));
-      expect(warnedDerivedInert).toBe(false);
-    } finally {
-      warn.mockRestore();
-    }
+  it('loads a retained expansion after its creating row unmounts', async () => {
+    const item = makeItem({ kind: 'tool_call', payloadId: 'payload-a' });
+    const rows = rowUiForTest([item]);
+    setBindingMock('GetPayloadPreview', async () => ({
+      data: 'loaded', nextOffset: 6, totalSize: 6, isComplete: true,
+    }));
+    const unmount = $effect.root(() => {
+      const row = rows.retainExpansionStateFor(item);
+      expect(row.handle.displayData).toBeNull();
+      return row.release;
+    });
+    unmount();
+    const handle = mountedExpansion(rows.retainExpansionStateFor(item));
+    await handle.expand();
+    expect(handle.displayData).toBe('loaded');
   });
 
   it('lets item-keyed expansion handles use a payload-specific version', () => {
     const items = new Map<string, Item>();
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
@@ -121,10 +98,10 @@ describe('createThreadRowUiState', () => {
     });
     items.set(item.id, item);
 
-    const first = rowUiState.expansionStateFor(item, {
+    const first = mountedExpansion(rowUiState.retainExpansionStateFor(item, {
       stateKey: 'proposed-plan-history',
       payloadVersion: (currentItem) => currentItem?.payloadMeta,
-    });
+    }));
     const updated = {
       ...item,
       meta: JSON.stringify({ planImplementedAt: 123 }),
@@ -133,51 +110,38 @@ describe('createThreadRowUiState', () => {
     };
     items.set(item.id, updated);
 
-    expect(rowUiState.expansionStateFor(updated, {
+    expect(mountedExpansion(rowUiState.retainExpansionStateFor(updated, {
       stateKey: 'proposed-plan-history',
       payloadVersion: (currentItem) => currentItem?.payloadMeta,
-    })).toBe(first);
+    }))).toBe(first);
     expect(first.payloadVersion).toBe('signature-a');
   });
 
   it('keeps payload-keyed expansion handles stable and refreshes their version', () => {
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
-    const first = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 });
-    const second = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 2 });
+    const first = mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 }));
+    const second = mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 2 }));
 
     expect(second).toBe(first);
     expect(second.payloadVersion).toBe(2);
   });
 
   it('does not cancel an in-flight payload load when reacquired with the same version', async () => {
-    let resolvePreview: ((value: {
-      data: string;
-      nextOffset: number;
-      totalSize: number;
-      isComplete: boolean;
-    }) => void) | undefined;
-    const preview = setBindingMock('GetPayloadPreview', () => new Promise((resolve) => {
-      resolvePreview = resolve;
-    }));
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const preview = holdPreview();
+    const rows = rowUiForTest();
+    const acquire = () => rows.retainExpansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 'version-a' });
+    const first = acquire();
+    const load = first.handle.expand();
+    expect(preview.read).toHaveBeenCalledOnce();
+    first.release();
 
-    const first = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 'version-a' });
-    const expand = first.expand();
-    await vi.waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
-
-    const second = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 'version-a' });
-    expect(second).toBe(first);
-    resolvePreview?.({
-      data: 'loaded payload',
-      nextOffset: 14,
-      totalSize: 14,
-      isComplete: true,
-    });
-
-    await expand;
-    expect(first.displayData).toBe('loaded payload');
-    expect(preview).toHaveBeenCalledTimes(1);
+    const current = mountedExpansion(acquire());
+    expect(current).toBe(first.handle);
+    preview.resolve('loaded payload');
+    await load;
+    expect(current.displayData).toBe('loaded payload');
+    expect(preview.read).toHaveBeenCalledOnce();
   });
 
   it('appends live payload deltas to existing item-keyed handles only', async () => {
@@ -191,7 +155,7 @@ describe('createThreadRowUiState', () => {
     });
     items.set(item.id, item);
     const getPayloadData = setBindingMock('GetPayloadData', async () => ({ data: 'seed' }));
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
@@ -207,11 +171,11 @@ describe('createThreadRowUiState', () => {
       2,
     );
 
-    const expansion = rowUiState.expansionStateFor(item, {
+    const expansion = mountedExpansion(rowUiState.retainExpansionStateFor(item, {
       loadMode: 'full',
       stateKey: THINKING_PAYLOAD_EXPANSION_STATE_KEY,
       payloadVersion: (currentItem) => currentItem?.updatedAt,
-    });
+    }));
     await expansion.expand();
     expect(expansion.displayData).toBe('seed');
 
@@ -242,19 +206,19 @@ describe('createThreadRowUiState', () => {
       updatedAt: 1,
     });
     items.set(item.id, item);
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
       },
     });
 
-    const expansion = rowUiState.expansionStateFor(item, {
+    const expansion = mountedExpansion(rowUiState.retainExpansionStateFor(item, {
       loadMode: 'full',
       stateKey: THINKING_PAYLOAD_EXPANSION_STATE_KEY,
       payloadVersion: (currentItem) => currentItem?.updatedAt,
       cacheEnabled: (currentItem) => currentItem?.status !== 'streaming',
-    });
+    }));
 
     const completed = { ...item, status: 'completed' as const, updatedAt: 2 };
     items.set(item.id, completed);
@@ -284,20 +248,20 @@ describe('createThreadRowUiState', () => {
       loadedBytes: 14,
     });
     const getPayloadData = setBindingMock('GetPayloadData', async () => ({ data: 'fresh payload' }));
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
-    const cached = rowUiState.expansionStateForPayload(
+    const cached = mountedExpansion(rowUiState.retainExpansionStateForPayload(
       'payload-a',
       'thread-a',
       { payloadVersion: 'version-a', loadMode: 'full', cacheEnabled: true },
-    );
-    const uncached = rowUiState.expansionStateForPayload(
+    ));
+    const uncached = mountedExpansion(rowUiState.retainExpansionStateForPayload(
       'payload-a',
       'thread-a',
       { payloadVersion: 'version-a', loadMode: 'full', cacheEnabled: false },
-    );
+    ));
 
-    expect(uncached).not.toBe(cached);
+    expect(uncached === cached).toBe(false);
     await uncached.expand();
     expect(uncached.displayData).toBe('fresh payload');
     expect(getPayloadData).toHaveBeenCalledTimes(1);
@@ -305,7 +269,7 @@ describe('createThreadRowUiState', () => {
 
   it('does not collide item-keyed expansion handles when ids contain key delimiters', () => {
     const items = new Map<string, Item>();
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
@@ -322,12 +286,12 @@ describe('createThreadRowUiState', () => {
     items.set(itemWithColon.id, itemWithColon);
     items.set(itemWithoutColon.id, itemWithoutColon);
 
-    const first = rowUiState.expansionStateFor(itemWithColon);
-    const second = rowUiState.expansionStateFor(itemWithoutColon, {
+    const first = mountedExpansion(rowUiState.retainExpansionStateFor(itemWithColon));
+    const second = mountedExpansion(rowUiState.retainExpansionStateFor(itemWithoutColon, {
       stateKey: 'default:preview-default:chunk-default:timeout-default',
-    });
+    }));
 
-    expect(second).not.toBe(first);
+    expect(second === first).toBe(false);
   });
 
   it('keeps registry keys distinct across ids carrying JSON metacharacters', () => {
@@ -338,7 +302,7 @@ describe('createThreadRowUiState', () => {
     // what the old encoder was protecting against, so they are what a
     // regression would land on first.
     const items = new Map<string, Item>();
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById: (itemId) => items.get(itemId),
     });
@@ -346,19 +310,19 @@ describe('createThreadRowUiState', () => {
     const handles = ids.map((id) => {
       const item = makeItem({ id, threadId: 'thread-a', payloadId: `payload-${id}` });
       items.set(id, item);
-      return rowUiState.expansionStateFor(item);
+      return mountedExpansion(rowUiState.retainExpansionStateFor(item));
     });
 
     expect(new Set(handles).size).toBe(ids.length);
     expect(rowUiState.debugStats().itemExpansionStates).toBe(ids.length);
     for (const [index, id] of ids.entries()) {
-      expect(rowUiState.expansionStateFor(items.get(id)!)).toBe(handles[index]);
+      expect(mountedExpansion(rowUiState.retainExpansionStateFor(items.get(id)!))).toBe(handles[index]);
     }
   });
 
   it('does not reuse item-keyed expansion handles across threads with the same item id', () => {
     const items = new Map<string, Item>();
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
@@ -376,11 +340,11 @@ describe('createThreadRowUiState', () => {
     });
     items.set(firstThreadItem.id, firstThreadItem);
 
-    const first = rowUiState.expansionStateFor(firstThreadItem);
+    const first = mountedExpansion(rowUiState.retainExpansionStateFor(firstThreadItem));
     items.set(secondThreadItem.id, secondThreadItem);
-    const second = rowUiState.expansionStateFor(secondThreadItem);
+    const second = mountedExpansion(rowUiState.retainExpansionStateFor(secondThreadItem));
 
-    expect(second).not.toBe(first);
+    expect(second === first).toBe(false);
     expect(first.payloadVersion).toBeUndefined();
     expect(second.payloadVersion).toBe('payload-b');
   });
@@ -393,14 +357,14 @@ describe('createThreadRowUiState', () => {
       isComplete: true,
       loadedBytes: 14,
     });
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
     const dispose = $effect.root(() => {
-      const expansion = rowUiState.expansionStateForPayload(
+      const expansion = mountedExpansion(rowUiState.retainExpansionStateForPayload(
         'payload-a',
         'thread-a',
         { payloadVersion: 'version-a', loadOnMount: true },
-      );
+      ));
 
       expect(expansion.expanded).toBe(true);
       expect(expansion.displayData).toBe('cached payload');
@@ -409,23 +373,23 @@ describe('createThreadRowUiState', () => {
   });
 
   it('does not collide payload-keyed expansion handles when ids contain key delimiters', () => {
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
-    const first = rowUiState.expansionStateForPayload(
+    const first = mountedExpansion(rowUiState.retainExpansionStateForPayload(
       'payload:preview:manual:default',
       'thread',
-    );
-    const second = rowUiState.expansionStateForPayload(
+    ));
+    const second = mountedExpansion(rowUiState.retainExpansionStateForPayload(
       'payload',
       'thread:payload',
       { stateKey: 'default:preview-default:chunk-default:timeout-default' },
-    );
+    ));
 
-    expect(second).not.toBe(first);
+    expect(second === first).toBe(false);
   });
 
   it('tracks subagent group expansion by group key', () => {
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
     expect(rowUiState.isSubagentGroupExpanded('group-a')).toBe(false);
     expect(rowUiState.toggleSubagentGroupExpanded('group-a')).toBe(true);
@@ -436,7 +400,7 @@ describe('createThreadRowUiState', () => {
   });
 
   it('tracks diff card expanded overrides by item id and file path', () => {
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
     // Absent = follow the collapseDiffPreviews setting default, which is
     // collapsed here (collapseDiffPreviews defaults on), so a reader's only
@@ -468,7 +432,7 @@ describe('createThreadRowUiState', () => {
   // the reader's pin, because nothing was destroyed.
   it('retires diff overrides the collapseDiffPreviews default catches up with', async () => {
     await seedCollapseDiffPreviews(true);
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
 
     // Default collapsed: expanding is the deviation, and it is engagement.
     rowUiState.setDiffCardExpanded('item-a', 'src/foo.ts', true);
@@ -491,7 +455,7 @@ describe('createThreadRowUiState', () => {
   });
 
   it('keeps attachment cache entries isolated by item and clears them with blob revocation', () => {
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
     const firstItemCache = rowUiState.attachmentCacheFor('item-a');
@@ -527,7 +491,7 @@ describe('createThreadRowUiState', () => {
   });
 
   it('rejects stale attachment cache handles after clear', () => {
-    const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+    const rowUiState = rowUiForTest();
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const staleCache = rowUiState.attachmentCacheFor('item-a');
     staleCache.set('before-clear', {
@@ -568,7 +532,7 @@ describe('createThreadRowUiState', () => {
       payloadId: 'payload-a',
       threadId: 'thread-a',
     });
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return itemId === item.id ? item : undefined;
@@ -576,11 +540,10 @@ describe('createThreadRowUiState', () => {
     });
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
-    const beforeDispose = rowUiState.expansionStateFor(item);
-    const beforePayloadDispose = rowUiState.expansionStateForPayload(
-      'payload-a',
-      'thread-a',
-    );
+    const beforeDispose = rowUiState.retainExpansionStateFor(item);
+    beforeDispose.release();
+    const beforePayloadDispose = rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a');
+    beforePayloadDispose.release();
     rowUiState.toggleSubagentGroupExpanded(item.id);
     rowUiState.toggleSubagentGroupExpanded(`wait:${item.id}`);
     const staleCache = rowUiState.attachmentCacheFor(item.id);
@@ -624,9 +587,9 @@ describe('createThreadRowUiState', () => {
     });
     expect(revoke).toHaveBeenCalledWith('blob:after-dispose');
 
-    const afterDispose = rowUiState.expansionStateFor(item);
-    expect(Object.is(afterDispose, beforeDispose)).toBe(false);
-    expect(rowUiState.expansionStateForPayload('payload-a', 'thread-a')).not.toBe(beforePayloadDispose);
+    const afterDispose = mountedExpansion(rowUiState.retainExpansionStateFor(item));
+    expect(afterDispose === beforeDispose.handle).toBe(false);
+    expect(mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a')) === beforePayloadDispose.handle).toBe(false);
     revoke.mockRestore();
   });
 
@@ -642,12 +605,12 @@ describe('createThreadRowUiState', () => {
       makeItem({ id: `text:${i}`, threadId: 'thread-a' }));
     let loaded: Item[] = [rowA, rowB, ...noise];
     const loadedItems = vi.fn(() => loaded);
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       getItemById: (itemId) => loaded.find((item) => item.id === itemId),
       loadedItems,
     });
 
-    rowUiState.expansionStateForPayload('payload-a', 'thread-a');
+    rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a').release();
     expect(rowUiState.debugStats().payloadExpansionStates).toBe(1);
 
     loaded = [rowB, ...noise];
@@ -663,7 +626,7 @@ describe('createThreadRowUiState', () => {
 
   it('does not consult the loaded window when no dropped row carries a payload', () => {
     const loadedItems = vi.fn(() => [] as Item[]);
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       getItemById: () => undefined,
       loadedItems,
     });
@@ -673,104 +636,41 @@ describe('createThreadRowUiState', () => {
     expect(loadedItems).not.toHaveBeenCalled();
   });
 
-  it('cancels in-flight payload loads when pruning an expansion handle', async () => {
-    let resolvePreview: ((value: {
-      data: string;
-      nextOffset: number;
-      totalSize: number;
-      isComplete: boolean;
-    }) => void) | undefined;
-    setBindingMock('GetPayloadPreview', () => new Promise((resolve) => {
-      resolvePreview = resolve;
-    }));
-    const item = makeItem({
-      id: 'tool:inflight',
-      kind: 'tool_call',
-      payloadId: 'payload-inflight',
-      threadId: 'thread-a',
-    });
-    const rowUiState = createThreadRowUiState({
-      loadedItems: () => [],
-      getItemById(itemId: string): Item | undefined {
-        return itemId === item.id ? item : undefined;
-      },
-    });
-
-    const expansion = rowUiState.expansionStateFor(item);
-    const load = expansion.expand();
-    await vi.waitFor(() => expect(resolvePreview).toBeDefined());
-
-    rowUiState.disposeItems([item]);
-    resolvePreview?.({
-      data: 'late payload',
-      nextOffset: 12,
-      totalSize: 12,
-      isComplete: true,
-    });
+  it('cancels the load when an unmounted row leaves retention', async () => {
+    const preview = holdPreview();
+    const item = makeItem({ kind: 'tool_call', payloadId: 'payload-inflight' });
+    const rows = rowUiForTest([item]);
+    const row = rows.retainExpansionStateFor(item);
+    const load = row.handle.expand();
+    expect(preview.read).toHaveBeenCalledOnce();
+    row.release();
+    rows.pruneRowUiState({ itemIds: new Set(), payloads: new Set(), groupKeys: new Set() });
+    preview.resolve('late payload');
     await load;
 
-    expect(readPayloadCache('thread-a', 'payload-inflight', 'payload-inflight')).toBeUndefined();
-    const replacement = rowUiState.expansionStateFor(item);
-    expect(replacement).not.toBe(expansion);
+    expect(readPayloadCache(item.threadId, 'payload-inflight', 'payload-inflight')).toBeUndefined();
+    const replacement = mountedExpansion(rows.retainExpansionStateFor(item));
+    expect(replacement === row.handle).toBe(false);
     expect(replacement.displayData).toBeNull();
   });
 
-  it('keeps pruned leased expansion handles readable until release', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      let resolvePreview: ((value: {
-        data: string;
-        nextOffset: number;
-        totalSize: number;
-        isComplete: boolean;
-      }) => void) | undefined;
-      setBindingMock('GetPayloadPreview', () => new Promise((resolve) => {
-        resolvePreview = resolve;
-      }));
-      const item = makeItem({
-        id: 'tool:leased-prune',
-        kind: 'tool_call',
-        payloadId: 'payload-leased-prune',
-        threadId: 'thread-a',
-      });
-      const rowUiState = createThreadRowUiState({
-        loadedItems: () => [],
-        getItemById(itemId: string): Item | undefined {
-          return itemId === item.id ? item : undefined;
-        },
-      });
+  it('finishes the load for a mounted row that leaves retention', async () => {
+    const preview = holdPreview();
+    const item = makeItem({ kind: 'tool_call', payloadId: 'payload-leased-prune' });
+    const rows = rowUiForTest([item]);
+    const row = rows.retainExpansionStateFor(item);
+    const load = row.handle.expand();
+    expect(row.handle.displayData).toBeNull();
+    expect(preview.read).toHaveBeenCalledOnce();
 
-      const lease = rowUiState.retainExpansionStateFor(item);
-      const load = lease.handle.expand();
-      await vi.waitFor(() => expect(resolvePreview).toBeDefined());
-
-      rowUiState.pruneRowUiState({
-        itemIds: new Set(),
-        payloads: new Set<string>(),
-        groupKeys: new Set(),
-      });
-
-      expect(rowUiState.debugStats().expansionStates).toBe(0);
-      expect(rowUiState.expansionStateFor(item)).not.toBe(lease.handle);
-
-      resolvePreview?.({
-        data: 'loaded while leased',
-        nextOffset: 19,
-        totalSize: 19,
-        isComplete: true,
-      });
-      await load;
-
-      expect(lease.handle.displayData).toBe('loaded while leased');
-      const warnedDerivedInert = warn.mock.calls
-        .flat()
-        .some((arg) => String(arg).includes('derived_inert'));
-      expect(warnedDerivedInert).toBe(false);
-
-      lease.release();
-    } finally {
-      warn.mockRestore();
-    }
+    rows.pruneRowUiState({ itemIds: new Set(), payloads: new Set(), groupKeys: new Set() });
+    expect(rows.debugStats().expansionStates).toBe(0);
+    const replacement = mountedExpansion(rows.retainExpansionStateFor(item));
+    expect(replacement === row.handle).toBe(false);
+    preview.resolve('loaded while leased');
+    await load;
+    expect(row.handle.displayData).toBe('loaded while leased');
+    row.release();
   });
 
   it('routes live deltas to pruned leased expansion handles until release', async () => {
@@ -781,7 +681,7 @@ describe('createThreadRowUiState', () => {
       threadId: 'thread-a',
       updatedAt: 1,
     });
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return itemId === item.id ? item : undefined;
@@ -803,6 +703,7 @@ describe('createThreadRowUiState', () => {
     const first = acquire();
     const second = acquire();
     const oldDelivery = vi.spyOn(first.handle, 'appendLiveDelta');
+    const reset = vi.spyOn(first.handle, 'reset');
     await first.handle.expand();
     rowUiState.pruneRowUiState({ itemIds: new Set(), payloads: new Set(), groupKeys: new Set() });
     first.release();
@@ -817,7 +718,9 @@ describe('createThreadRowUiState', () => {
     expect(oldDelivery).toHaveBeenCalledTimes(2);
     expect(delivery).toHaveBeenCalledTimes(1);
 
+    expect(reset).not.toHaveBeenCalled();
     second.release();
+    expect(reset).toHaveBeenCalledOnce();
     append(' more', 4);
     expect(oldDelivery).toHaveBeenCalledTimes(2);
     expect(delivery).toHaveBeenCalledTimes(2);
@@ -841,7 +744,7 @@ describe('createThreadRowUiState', () => {
     });
     items.set(oldItem.id, oldItem);
     items.set(retainedItem.id, retainedItem);
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return items.get(itemId);
@@ -849,16 +752,15 @@ describe('createThreadRowUiState', () => {
     });
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
-    const oldItemExpansion = rowUiState.expansionStateFor(oldItem);
-    const retainedItemExpansion = rowUiState.expansionStateFor(retainedItem);
-    const oldPayloadExpansion = rowUiState.expansionStateForPayload(
-      'payload-old',
-      'thread-a',
-    );
-    const retainedPayloadExpansion = rowUiState.expansionStateForPayload(
+    const oldItemExpansion = rowUiState.retainExpansionStateFor(oldItem);
+    oldItemExpansion.release();
+    const retainedItemExpansion = mountedExpansion(rowUiState.retainExpansionStateFor(retainedItem));
+    const oldPayloadExpansion = rowUiState.retainExpansionStateForPayload('payload-old', 'thread-a');
+    oldPayloadExpansion.release();
+    const retainedPayloadExpansion = mountedExpansion(rowUiState.retainExpansionStateForPayload(
       'payload-retained',
       'thread-a',
-    );
+    ));
     rowUiState.toggleSubagentGroupExpanded('group-old');
     rowUiState.toggleSubagentGroupExpanded('group-retained');
     rowUiState.setDiffCardExpanded(oldItem.id, 'src/old.ts', true);
@@ -946,10 +848,10 @@ describe('createThreadRowUiState', () => {
       url: 'blob:after-prune',
     });
     expect(revoke).toHaveBeenCalledWith('blob:after-prune');
-    expect(rowUiState.expansionStateFor(retainedItem)).toBe(retainedItemExpansion);
-    expect(rowUiState.expansionStateForPayload('payload-retained', 'thread-a')).toBe(retainedPayloadExpansion);
-    expect(rowUiState.expansionStateFor(oldItem)).not.toBe(oldItemExpansion);
-    expect(rowUiState.expansionStateForPayload('payload-old', 'thread-a')).not.toBe(oldPayloadExpansion);
+    expect(mountedExpansion(rowUiState.retainExpansionStateFor(retainedItem))).toBe(retainedItemExpansion);
+    expect(mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-retained', 'thread-a'))).toBe(retainedPayloadExpansion);
+    expect(mountedExpansion(rowUiState.retainExpansionStateFor(oldItem)) === oldItemExpansion.handle).toBe(false);
+    expect(mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-old', 'thread-a')) === oldPayloadExpansion.handle).toBe(false);
     revoke.mockRestore();
   });
 
@@ -960,20 +862,20 @@ describe('createThreadRowUiState', () => {
       payloadId: 'payload-a',
       threadId: 'thread-a',
     });
-    const rowUiState = createThreadRowUiState({
+    const rowUiState = testRowRegistry({
       loadedItems: () => [],
       getItemById(itemId: string): Item | undefined {
         return itemId === item.id ? item : undefined;
       },
     });
 
-    const beforeClear = rowUiState.expansionStateFor(item);
+    const beforeClear = mountedExpansion(rowUiState.retainExpansionStateFor(item));
     rowUiState.toggleSubagentGroupExpanded('group-a');
     rowUiState.setDiffCardExpanded(item.id, 'src/foo.ts', false);
     rowUiState.setUserMessageExpanded(item.id, true);
     rowUiState.clear();
 
-    const afterClear = rowUiState.expansionStateFor(item);
+    const afterClear = mountedExpansion(rowUiState.retainExpansionStateFor(item));
     expect(Object.is(afterClear, beforeClear)).toBe(false);
     expect(rowUiState.isSubagentGroupExpanded('group-a')).toBe(false);
     expect(rowUiState.isUserMessageExpanded(item.id)).toBe(false);
@@ -985,7 +887,7 @@ describe('createThreadRowUiState', () => {
   // to be remembered here or the message re-clamps under the reader.
   describe('user message clamp expansion', () => {
     it('remembers an expanded message and forgets it on collapse', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
 
       expect(rowUiState.isUserMessageExpanded('user:1')).toBe(false);
       rowUiState.setUserMessageExpanded('user:1', true);
@@ -999,7 +901,7 @@ describe('createThreadRowUiState', () => {
     });
 
     it('keeps messages independent and is idempotent in both directions', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
 
       rowUiState.setUserMessageExpanded('user:1', true);
       rowUiState.setUserMessageExpanded('user:1', true);
@@ -1013,7 +915,7 @@ describe('createThreadRowUiState', () => {
 
     it('drops the expansion when its item is disposed', () => {
       const item = makeItem({ id: 'user:1', kind: 'user_text', threadId: 'thread-a' });
-      const rowUiState = createThreadRowUiState({ getItemById: () => item, loadedItems: () => [] });
+      const rowUiState = testRowRegistry({ getItemById: () => item, loadedItems: () => [] });
 
       rowUiState.setUserMessageExpanded(item.id, true);
       rowUiState.disposeItems([item]);
@@ -1021,7 +923,7 @@ describe('createThreadRowUiState', () => {
     });
 
     it('stamps the priors signature, since an unclamped message is a taller row', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
 
       expect(rowUiState.expansionSignature()).toBe('');
       rowUiState.setUserMessageExpanded('user:2', true);
@@ -1033,7 +935,7 @@ describe('createThreadRowUiState', () => {
     });
 
     it('counts as a user expansion on the item it belongs to', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
 
       expect(rowUiState.hasUserExpansionWithin(['user:1'])).toBe(false);
       rowUiState.setUserMessageExpanded('user:1', true);
@@ -1050,14 +952,14 @@ describe('createThreadRowUiState', () => {
   // capture and restore compare equal.
   describe('expansionSignature', () => {
     it('reflects an expanded subagent group', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
       rowUiState.toggleSubagentGroupExpanded('group-a');
       expect(rowUiState.expansionSignature()).toContain('g:group-a');
     });
 
     it('reflects a diff-card override in either direction', async () => {
       await seedCollapseDiffPreviews(true);
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
       rowUiState.setDiffCardExpanded('item-1', 'src/foo.ts', true);
       expect(rowUiState.expansionSignature()).toContain('d:item-1/src/foo.ts=1');
     });
@@ -1072,13 +974,13 @@ describe('createThreadRowUiState', () => {
       // The two arms need opposite defaults to exist at all: an override only
       // stores as the negation of the default in force when it was written.
       await seedCollapseDiffPreviews(false);
-      const collapsed = createThreadRowUiState(NO_ROWS_LOADED);
+      const collapsed = rowUiForTest();
       collapsed.setDiffCardExpanded('item-1', 'src/foo.ts', false);
       const collapsedSig = collapsed.expansionSignature();
       expect(collapsedSig).toContain('d:item-1/src/foo.ts=0');
 
       await seedCollapseDiffPreviews(true);
-      const expanded = createThreadRowUiState(NO_ROWS_LOADED);
+      const expanded = rowUiForTest();
       expanded.setDiffCardExpanded('item-1', 'src/foo.ts', true);
       expect(expanded.expansionSignature()).toContain('d:item-1/src/foo.ts=1');
       expect(collapsedSig).not.toBe(expanded.expansionSignature());
@@ -1087,8 +989,8 @@ describe('createThreadRowUiState', () => {
     it('reflects an expanded payload handle', async () => {
       // Expanding reads the payload's preview.
       setBindingMock('GetPayloadPreview', async () => ({ data: 'x', nextOffset: 1, totalSize: 1, isComplete: true }));
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
-      const handle = rowUiState.expansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 });
+      const rowUiState = rowUiForTest();
+      const handle = mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 }));
       await handle.expand();
       expect(handle.expanded).toBe(true);
       expect(rowUiState.expansionSignature()).toContain('p:');
@@ -1098,12 +1000,12 @@ describe('createThreadRowUiState', () => {
       // Each segment (g:/d:/p:) is sorted independently, so insertion order
       // must not change the string — capture and restore visit the same maps in
       // whatever order they were populated. Exercise both the g: and d: sorts.
-      const a = createThreadRowUiState(NO_ROWS_LOADED);
+      const a = rowUiForTest();
       a.toggleSubagentGroupExpanded('group-b');
       a.toggleSubagentGroupExpanded('group-a');
       a.setDiffCardExpanded('item-2', 'src/z.ts', true);
       a.setDiffCardExpanded('item-1', 'src/a.ts', true);
-      const b = createThreadRowUiState(NO_ROWS_LOADED);
+      const b = rowUiForTest();
       b.setDiffCardExpanded('item-1', 'src/a.ts', true);
       b.toggleSubagentGroupExpanded('group-a');
       b.setDiffCardExpanded('item-2', 'src/z.ts', true);
@@ -1112,7 +1014,7 @@ describe('createThreadRowUiState', () => {
     });
 
     it('returns to empty after clear() (the switch-in reset)', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
       rowUiState.toggleSubagentGroupExpanded('group-a');
       rowUiState.setDiffCardExpanded('item-1', 'src/foo.ts', true);
       expect(rowUiState.expansionSignature()).not.toBe('');
@@ -1128,7 +1030,7 @@ describe('createThreadRowUiState', () => {
     // open must not pin every run that contains one.
 
     it('reports nothing for items at their defaults', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
 
       expect(rowUiState.hasUserExpansionWithin(['item-a', 'item-b'])).toBe(false);
     });
@@ -1139,12 +1041,12 @@ describe('createThreadRowUiState', () => {
       // follows collapseDiffPreviews, so both arms are exercised under the
       // default that admits them.
       await seedCollapseDiffPreviews(false);
-      const openByDefault = createThreadRowUiState(NO_ROWS_LOADED);
+      const openByDefault = rowUiForTest();
       openByDefault.setDiffCardExpanded('item-a', 'src/a.ts', false);
       expect(openByDefault.hasUserExpansionWithin(['item-a'])).toBe(false);
 
       await seedCollapseDiffPreviews(true);
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
       rowUiState.setDiffCardExpanded('item-a', 'src/b.ts', true);
       expect(rowUiState.hasUserExpansionWithin(['item-a'])).toBe(true);
 
@@ -1154,7 +1056,7 @@ describe('createThreadRowUiState', () => {
     });
 
     it('counts an expanded subagent card under any of its derived group keys', () => {
-      const rowUiState = createThreadRowUiState(NO_ROWS_LOADED);
+      const rowUiState = rowUiForTest();
 
       for (const groupKey of ['item-a', 'wait:item-a', 'reads:item-a']) {
         rowUiState.toggleSubagentGroupExpanded(groupKey);
@@ -1179,12 +1081,12 @@ describe('createThreadRowUiState', () => {
         threadId: 'thread-a',
       });
       items.set(item.id, item);
-      const rowUiState = createThreadRowUiState({
+      const rowUiState = testRowRegistry({
         loadedItems: () => [],
         getItemById: (itemId) => items.get(itemId),
       });
 
-      const expansion = rowUiState.expansionStateFor(item);
+      const expansion = mountedExpansion(rowUiState.retainExpansionStateFor(item));
       expect(rowUiState.hasUserExpansionWithin([item.id])).toBe(false);
 
       await expansion.expand();
@@ -1214,12 +1116,12 @@ describe('createThreadRowUiState', () => {
         threadId: 'thread-a',
       });
       items.set(item.id, item);
-      const rowUiState = createThreadRowUiState({
+      const rowUiState = testRowRegistry({
         loadedItems: () => [],
         getItemById: (itemId) => items.get(itemId),
       });
 
-      const expansion = rowUiState.expansionStateForPayload('payload-a', 'thread-a');
+      const expansion = mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a'));
       await expansion.expand();
 
       expect(rowUiState.hasUserExpansionWithin([item.id])).toBe(true);
@@ -1247,19 +1149,19 @@ describe('createThreadRowUiState', () => {
         threadId: 'thread-a',
       });
       items.set(item.id, item);
-      const rowUiState = createThreadRowUiState({
+      const rowUiState = testRowRegistry({
         loadedItems: () => [],
         getItemById: (itemId) => items.get(itemId),
       });
 
-      const payloadKeyed = rowUiState.expansionStateForPayload('payload-a', 'thread-a', {
+      const payloadKeyed = mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a', {
         loadOnMount: true,
-      });
+      }));
       await payloadKeyed.expand();
       expect(payloadKeyed.expanded).toBe(true);
       expect(rowUiState.hasUserExpansionWithin([item.id])).toBe(false);
 
-      const itemKeyed = rowUiState.expansionStateFor(item, { loadOnMount: true });
+      const itemKeyed = mountedExpansion(rowUiState.retainExpansionStateFor(item, { loadOnMount: true }));
       await itemKeyed.expand();
       expect(itemKeyed.expanded).toBe(true);
       expect(rowUiState.hasUserExpansionWithin([item.id])).toBe(false);
@@ -1283,7 +1185,7 @@ describe('createThreadRowUiState', () => {
         threadId: 'thread-a',
       });
       items.set(item.id, item);
-      const rowUiState = createThreadRowUiState({
+      const rowUiState = testRowRegistry({
         loadedItems: () => [],
         getItemById: (itemId) => items.get(itemId),
       });
