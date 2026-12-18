@@ -18,7 +18,7 @@ import '../../../app.css';
 import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { expectReaderThumb } from '../../../test/helpers/listScrollbar';
-import { holdGestureClock, raf, waitFor } from '../../../test/helpers/browserFrames';
+import { holdGestureClock, raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import {
   expandActivityRuns,
   mountTimeline,
@@ -122,7 +122,7 @@ describe('activity run — prepend compensation', () => {
       const start = clip.scrollTop;
       expect(start).toBeGreaterThan(96);
       if (from === 'travel before wheel') clip.scrollTop = 70;
-      clip.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 - start, bubbles: true }));
+      wheelIntent(clip, 10 - start);
       move(70);
       await tick();
       expect(clip.querySelector('[data-item-id="a0"]')).not.toBeNull();
@@ -148,7 +148,7 @@ describe('activity run — prepend compensation', () => {
     const clip = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run-clip"]')!;
     const content = clip.firstElementChild as HTMLElement;
     expect(clip.querySelector('[data-item-id="a0"]')).toBeNull();
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -clip.scrollTop, bubbles: true }));
+    wheelIntent(clip, -clip.scrollTop);
     clip.scrollTop = 70;
     clip.dispatchEvent(new Event('scroll'));
     await tick();
@@ -189,7 +189,7 @@ describe('activity run — prepend compensation', () => {
     // scrollable run pages its next chunk in rather than making them ask.
     // The wheel is not decoration: paging arms on the gesture, so that a
     // position the run wrote itself can never be read as the reader arriving.
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    wheelIntent(clip, -120);
     clip.scrollTop = 0;
     // Measured synchronously, before the next rendering step dispatches the
     // scroll event that starts the mount.
@@ -290,7 +290,7 @@ describe('activity run — prepend compensation', () => {
     // follow on the first one — the bug this observer exists to fix.
     const mid = Math.round((clip.scrollHeight - clip.clientHeight) / 2);
     expect(mid).toBeGreaterThan(0);
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    wheelIntent(clip, -120);
     clip.scrollTop = mid;
     await raf();
     const second = document.createElement('div');
@@ -480,7 +480,7 @@ describe('activity run: an earlier chunk fetched from the server', () => {
     await clock.frames(1);
     expect(anchor.isConnected).toBe(true);
     expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(DRIFT_PX);
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -90, bubbles: true }));
+    wheelIntent(clip, -90);
     clock.release();
     await raf();
     expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(DRIFT_PX);
@@ -490,12 +490,12 @@ describe('activity run: an earlier chunk fetched from the server', () => {
     const { clip, answerFetch, fetchOut } = await mountFetchable();
     // The wheel is a reader leaving the tail, and the runway position it
     // reaches pages the chunk in.
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    wheelIntent(clip, -120);
     clip.scrollTop = 40;
     await waitFor(fetchOut, 'the runway to page the chunk in');
     // They read on down while the round trip is out. The compensation holds
     // where they are when the rows land, not where the fetch began.
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true }));
+    wheelIntent(clip, 120);
     clip.scrollTop = 200;
     await raf();
     const anchor = `a${UNSHIPPED + 10}`;
@@ -594,7 +594,7 @@ describe('activity run — the tail window slides', () => {
     const range = clip.scrollHeight;
     // A wheel down at the bottom can move the parent without scrolling
     // the clip. Follow still owns the clip and its full range.
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: 80, bubbles: true }));
+    wheelIntent(clip, 80);
     for (let n = 1; n < 4; n += 1) {
       const anchor = `a${RUN_ROWS + n - 1}`;
       const anchorBefore = offsetInClip(clip, anchor);
@@ -903,7 +903,7 @@ describe('activity run — a clamped mount restore is re-applied as content meas
     await waitFor(() => clip.scrollHeight > clip.clientHeight, 'clip scrollable');
 
     // The reader steps inside: a wheel gesture (intent) plus the position.
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    wheelIntent(clip, -120);
     clip.scrollTop = Math.max(0, clip.scrollHeight - clip.clientHeight - 20);
     await raf();
     const target = clip.scrollTop;
@@ -1097,11 +1097,11 @@ describe('activity run — collapsing an expanded body keeps the tail pinned', (
 
     // The reader steps into the run and comes back to its bottom by wheel,
     // as a reader browsing a run does before toggling a body.
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    wheelIntent(clip, -120);
     clip.scrollTop = Math.max(0, clip.scrollTop - 200);
     await raf();
     await raf();
-    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true }));
+    wheelIntent(clip, 120);
     clip.scrollTop = clip.scrollHeight - clip.clientHeight;
     await raf();
     await raf();

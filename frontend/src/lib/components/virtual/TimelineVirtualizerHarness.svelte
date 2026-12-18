@@ -198,6 +198,7 @@
 >
 <div
   bind:this={scrollEl}
+  class:pane-scroll-surface={currentIntrinsicViewportMaxHeight !== undefined}
   data-testid="virt-scroll"
   style:height={currentIntrinsicViewportMaxHeight === undefined ? '100%' : 'auto'}
   style="box-sizing: border-box; overflow-y: auto; overflow-anchor: none;"
