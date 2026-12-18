@@ -143,9 +143,9 @@ Mechanism in
   text when the page hides, after each item-event flush while it stays
   hidden, and when it shows, so completed rows settle and release their text
   instead of parking in a smoother until the page returns.
-- Static `will-change` on the controller-owned content elements. Never
-  reintroduce conditional layer promotion (a promotion transition on a
-  mounted element is a raster flash; `docs/architecture/frontend-scroll.md`).
+- Keep [scroll layer promotion](architecture/timeline-rendering.md#composer-and-row-layout)
+  stable. Changing promotion on a mounted element can flash while it
+  rasterizes again.
 - A resume or stall discontinuity with more than a viewport of backlog
   snaps fully; "jump to one viewport short, glide the rest" was rejected.
 - Nothing force-snaps hidden panes in the background; visible-again must

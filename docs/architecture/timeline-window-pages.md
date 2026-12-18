@@ -18,7 +18,7 @@ Owners: `internal/store/activity_runs.go` (classification, scan, stubs),
 `frontend/src/lib/stores/threadActivityRuns.svelte.ts` (the client run
 record), `frontend/src/lib/stores/threadWindowDigest.ts` (held window).
 The run's rendering contract is [activity-runs.md](activity-runs.md); the
-pane's window bounds are in [frontend-scroll.md](frontend-scroll.md); the
+pane's window bounds are in [Timeline viewport](timeline-viewport.md#live-window-bounds); the
 held-window sync is [thread-replica-sync.md](thread-replica-sync.md) §5.
 
 ## Which rows to count
@@ -32,7 +32,7 @@ held-window sync is [thread-replica-sync.md](thread-replica-sync.md) §5.
 | What is on screen? | The mounted window includes overscan and can contain hidden rows awaiting measurement. Check the visible text inside the row when a block can move independently. |
 
 Moving the mounted window or the held range does not release loaded
-history. The [timeline's retention rules](frontend-scroll.md#live-window-bounds)
+history. The [timeline's retention rules](timeline-viewport.md#live-window-bounds)
 govern when a pane may drop items.
 
 ## 1. Run membership, on the server
@@ -416,7 +416,7 @@ shorter than the viewport plus both auto-load zones
 the retention target is reached. A side whose last page failed or left
 its edge where it was waits until its edge moves: the fill reads the
 window's stalled flag for that edge, the same one auto-load reads
-([frontend scroll](frontend-scroll.md)). This replaces the row-count asks:
+([paging](timeline-viewport.md#paging)). This replaces the row-count asks:
 `ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS` is a retention target only and is no
 longer a fetch size.
 

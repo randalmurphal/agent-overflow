@@ -503,7 +503,7 @@ the membership scope, matching what the collapsed chip summarizes.
 `releaseOpenedLive(runIds)` batches the eligible runs in one
 `withViewportBottomHeld` transaction. While the reader is in history,
 the virtualizer's relative compensation holds the reading row through
-offscreen changes. See [Run Height Changes](frontend-scroll.md#run-height-changes).
+offscreen changes. See [run height changes](timeline-viewport.md#run-height-changes).
 
 The registry learns about clip presence from the same resolution.
 `saveScrollSnapshot` refuses a save for a run with no clip. The refusal has
@@ -669,7 +669,7 @@ The clip reports `data-scroll-owner="controller" | "settle"` for diagnostics.
 - The controller observes both the content and the clip viewport. Cap
   changes and window resizes can change the end without a content change.
 - At the tail the controller reads `pane.lastLiveContentAt` for
-  [stream activity](frontend-scroll.md#liveness-is-a-separate-question).
+  [stream activity](timeline-viewport.md#stream-activity).
 - It **never** calls `pane.attachScrollController`. That slot is
   single-occupancy and belongs to the timeline.
 
@@ -798,7 +798,7 @@ corrects only the remaining displacement, then calls
 `markStructuralContentPending()` and `observe('live-content')` to follow
 the new tail.
 
-During [native scrolling](frontend-scroll.md#native-travel-during-layout)
+During [native scrolling](scroll-motion.md#native-travel-during-layout)
 the clip holds a correction in layout and saves the reading position in
 the restored range. `applyMeasuredShift` applies the displacement that
 remains after a browser clamp. A settled clip without a controller
@@ -1205,6 +1205,6 @@ becomes load-bearing.
 | Settings UI | `components/settings/ActivityRunSection.svelte` |
 | Go settings | `internal/settings/{settings,validate}.go` |
 
-See also [`frontend-scroll.md`](frontend-scroll.md) (nested scrollers,
-gesture attribution, the outer engine's contracts) and
-[`scroll-contracts.md`](scroll-contracts.md) C7.
+For nested input and the outer controller see
+[scroll motion](scroll-motion.md#attribute-input-before-deciding-to-follow)
+and [scroll behavior](scroll-contracts.md#intent), C7.

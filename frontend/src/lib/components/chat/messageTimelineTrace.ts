@@ -290,29 +290,10 @@ export function startTimelineRowResizeTrace(root: Element): () => void {
   return life.dispose;
 }
 
-// --- Row margin-divergence probe (settle-flicker regression oracle) ----
-//
-// STANDING MONITOR for the settle-flicker bug class, root-caused and FIXED in
-// the virtua era; the physics is identical under the bespoke virtualizer.
-// The bug: a row's trailing bottom margin collapsed OUT of its `[data-row-index]`
-// content box (every ancestor was plain — `.px-6` adds no vertical padding,
-// nothing formed a BFC) and was trapped only by the row wrapper's
-// `contain: layout style` (its own formatting context — VirtualRow.svelte).
-// The wrapper counted the escaped margin in its measured total while the
-// row's content-box ResizeObserver did not, so the two disagreed during
-// streaming reflow → oscillation → scrollTop clamp → `spring.oscillationSnap`
-// (the visible flicker). The fix makes each row its own BFC so the margin is
-// contained and the two measurements agree:
-//   app.css `[data-row-geometry-content] { display: flow-root }`.
-//
-// This probe observes BOTH the wrapper and its inner row (content-box, no forced
-// layout) and emits `timeline.margin.diverge` only when a frame moves the
-// wrapper by a DIFFERENT amount than the row — the escaped-margin signature.
-// With the fix in place it must stay SILENT; ANY emission is a regression (a new
-// wrapper chain that re-opened the collapse-out path), and the dumped edge
-// margins name the offending level. Dev-only.
-//
-// Full analysis: docs/architecture/settle-flicker-analysis.md
+// Compare changes in the row and wrapper content boxes without forcing
+// layout. An escaping vertical margin can move the wrapper without
+// resizing the measured content, so the list and browser disagree on
+// scroll range. See docs/architecture/settle-flicker-analysis.md.
 const MARGIN_DIVERGENCE_MIN_PX = 4;
 
 function pxToNum(value: string): number {

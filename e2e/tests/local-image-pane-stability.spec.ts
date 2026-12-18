@@ -15,8 +15,7 @@
 // media blob cache in the frame it mounts. Per-frame scroll geometry and a
 // DOM mutation counter on the source pane's timeline are the evidence; the
 // thresholds follow remountReturn.browser.test.ts (8px dip, 2px frame
-// reversal). Spec: docs/architecture/frontend-scroll.md (Row And Payload
-// State: async-short remount content is bridged at the content layer).
+// reversal). See docs/architecture/timeline-rendering.md#markdown-and-media.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';

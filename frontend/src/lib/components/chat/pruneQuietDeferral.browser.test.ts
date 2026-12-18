@@ -1,11 +1,6 @@
-// Real-Chromium outcome test for the settle-time recent-window prune's
-// quiet deferral (docs/architecture/scroll-arbitration-plan.md §2).
-// Wire settle is not visual quiet — the reveal drain and its glide
-// outlive the turn — so `settleTurn` records the prune as pending and
-// the quiet scheduler lands the head-drop only once nothing is
-// animating. The user-visible contract: the turn settles with the
-// window intact, the prune arrives on its own shortly after quiet, and
-// the viewport never leaves the bottom.
+// A turn can end before the last text appears. Retain the window through
+// the glide, trim once it is quiet and stay at the bottom throughout.
+// See docs/architecture/timeline-viewport.md#quiet-work.
 
 import { describe, expect, it } from 'vitest';
 import '../../../app.css';

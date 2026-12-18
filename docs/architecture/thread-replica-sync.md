@@ -898,7 +898,7 @@ port; temporary token attachment does not create a durable pairing.
    keep `===` references and don't re-render). Replica rows are
    paint-only, and none survive into the live window past the reconcile.
    A byte-limited page first expands through fresh bounded reads to cover
-   the retained window, as described in [timeline restoration](frontend-scroll.md).
+   the retained window, as described in [timeline recovery](timeline-viewport.md#reconnect).
    When those reads change the page, the combined window is not attested
    by the initial sync stamp. Concurrent item mutations or active reveal
    cursors also prevent attestation (§3.4).

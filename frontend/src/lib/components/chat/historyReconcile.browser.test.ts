@@ -16,10 +16,8 @@ import { getThreadScrollSnapshot } from '../../utils/threadScrollSnapshots';
 
 setupTimelineHarness();
 
-// A switch back to a thread holds its cached or replica window hidden until
-// SyncThreadWindow verifies it, then paints the verified window
-// (docs/architecture/frontend-scroll.md, "Thread Switch"). Each case holds
-// the answer open, checks that nothing painted meanwhile, then releases it.
+// Delay SyncThreadWindow and check the first visible position after
+// verification. See docs/architecture/timeline-viewport.md#thread-switch.
 //
 // - reading: the reader left the thread scrolled up. The verified window
 //   paints at that reading position in its first frame and holds it while

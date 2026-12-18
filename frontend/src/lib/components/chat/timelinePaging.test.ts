@@ -1,8 +1,6 @@
-// The height-driven fill (docs/architecture/frontend-scroll.md, Live Window
-// Bounds): a window whose rows collapse into a few activity runs can be
-// shorter than the viewport plus both auto-load zones, where no scroll
-// offset ever reaches a trigger. The quiet scheduler asks this once per
-// pass and it pages one section at a time until the window is tall enough.
+// Rows folded into a few runs can leave both prefetch zones overlapping.
+// Check that quiet work can fill the viewport one page at a time.
+// See docs/architecture/timeline-viewport.md#paging.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTimelinePaging, type TimelinePaging, type TimelinePagingOptions } from './timelinePaging';
 import {

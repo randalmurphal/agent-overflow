@@ -14,7 +14,7 @@
 // when the device pixel ratio changes (browser zoom, a move to another
 // display). No host reads layout itself: a synchronous width read in a
 // mount effect forces layout in the frame the virtualizer is mounting rows
-// (docs/architecture/frontend-scroll.md).
+// (docs/architecture/timeline-rendering.md#markdown-and-media).
 
 import { isCompactLayout } from './layoutMode.svelte';
 import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';

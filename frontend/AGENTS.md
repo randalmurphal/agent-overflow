@@ -179,10 +179,10 @@ per-token root style writes. Theme architecture is documented in
 - Build sends with `utils/sendOptions.ts#buildSendOptions` so retries retain one
   idempotency identity.
 
-Scroll and timeline motion are specified in
-[`frontend-scroll.md`](../docs/architecture/frontend-scroll.md). Run-map motion
-has its separate contract in
-[`workflow-run-map.md`](../docs/architecture/workflow-run-map.md).
+For scrolling, list geometry or transcript layout, start with
+[frontend scrolling](../docs/architecture/frontend-scroll.md).
+The [workflow map](../docs/architecture/workflow-run-map.md) follows
+the active step.
 
 ## Tests and dependencies
 

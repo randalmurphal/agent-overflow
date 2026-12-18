@@ -1,35 +1,12 @@
-// Structural changes and native scrollend schedule list maintenance.
-// During animated follow the browser may send scrollend on every write.
-// Check the controller's glide and reader state before doing quiet work.
-// A glide can remain armed after its last write, so deferred work checks
-// again even when no more events arrive. A recheck never ends a gesture.
+// Native scrollend can fire on every follow write. Coalesce it with
+// structural triggers, including those produced by the passes themselves.
+// Read current state on each run. A glide can remain armed after its
+// last write, so recheck deferred work even if no further event arrives.
+// A recheck cannot end a reader gesture.
 //
-// Three structural rules, all load-bearing:
-//   - Callbacks are RATE-BOUND: no run starts within
-//     QUIET_WORK_MIN_INTERVAL_MS of the previous one ENDING, and every
-//     trigger arriving inside that window is coalesced into one trailing
-//     run that reads state at fire time. The triggers are per-streamed-row
-//     (`pane.timelineRevision`, `pane.activityRuns.revision`, the
-//     deferred-prune flag — and the passes themselves write all three, so
-//     a mutating pass re-triggers the effect that schedules it), which
-//     measured ~540 runs/sec on a dense turn and saturated the main
-//     thread: 8634 back-to-back tasks, zero idle for 17s, no single task
-//     over 12.5ms. Nothing here needs sub-100ms latency — the
-//     quiet-deferral path already accepts QUIET_WORK_RECHECK_MS, twice
-//     that — so the bound costs nothing semantically.
-//   - At most ONE geometry-mutating pass runs per callback. The prune
-//     flush and a collapse-release flush are each the expensive kind;
-//     stacking them on one frame doubles the stall. The remainder is
-//     re-scheduled, and now lands a rate bound later rather than inside
-//     the same flush cascade.
-//   - Passes re-run from scratch on every callback, so they must be
-//     idempotent. They are NOT required to be cheap when there is no
-//     work: the rate bound, not per-pass frugality, is what keeps an
-//     expensive no-op off the hot path — the engagement survey the
-//     auto-collapse gate runs is O(rendered rows in every held run) and
-//     no amount of care makes that free.
-//
-// Design rationale: docs/architecture/scroll-arbitration-plan.md.
+// Allow at most one geometry change per callback. The next pass may
+// depend on the resulting layout. Keep non-geometric work eligible while
+// streaming. See docs/architecture/timeline-viewport.md#quiet-work.
 
 import { tick } from 'svelte';
 import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
@@ -41,45 +18,15 @@ import { createLifetime } from '../../utils/lifetime';
 export const QUIET_WORK_RECHECK_MS = 200;
 
 /**
- * Minimum gap between one callback ENDING and the next one STARTING.
- *
- * A rate bound rather than a debounce: the triggers are genuinely
- * continuous during a dense turn (see the module header), so a debounce
- * would starve the passes for as long as the turn ran, while an unbounded
- * rate saturates the main thread. Measuring from the END is what makes it
- * a bound on TOTAL occupancy — a callback that takes 80ms is followed by
- * 100ms of thread, not 20ms.
- *
- * Half the recheck interval, which is the latency the quiet-deferral path
- * already accepts for the same passes. Every trigger inside the window is
- * still honoured: it coalesces into one trailing run, and that run reads
- * live state when it fires, so coalescing loses nothing.
+ * Measure the gap from the end of the previous run to leave time for
+ * input and paint even after a long pass. A debounce would starve the
+ * queue while new rows arrive continuously.
  */
 export const QUIET_WORK_MIN_INTERVAL_MS = 100;
 
 /**
- * Consecutive geometry-mutating callbacks allowed before the scheduler
- * stands down to the timed recheck.
- *
- * A mutating callback re-enters through the scheduler's own request path,
- * so consecutive laps are spaced by QUIET_WORK_MIN_INTERVAL_MS with the
- * thread free (and a paint) between them — this is no longer a wedge in
- * its own right, which is exactly why the cap can stay a backstop instead
- * of becoming a tuning knob. What it still guards is NON-CONVERGENCE:
- * termination today is EMERGENT (the three passes each happen to stop
- * reporting mutation eventually), nothing makes that a contract a future
- * pass has to honor, and a pass that always reports mutation would
- * otherwise re-mutate geometry under the reader ten times a second
- * forever, with nothing in any log.
- *
- * Deep enough that no real drain reaches it, so tripping it is a bug report
- * rather than a tuning parameter. The argued legitimate depth is ~3 (the
- * passes are ordered so at most one mutating pass runs per callback, and
- * there are three of them); this leaves an order of magnitude on top of it,
- * matching the margins the other loop caps in this codebase carry (svelte's
- * flush caps sit ~3 orders above anything real). A cap only a factor of two
- * or three above the argued depth is a cap that eventually fires on healthy
- * code, and a guard that cries wolf gets deleted.
+ * A pass can schedule itself by changing geometry. If the queue never
+ * settles, report it and fall back to the slower recheck cadence.
  */
 export const MAX_CONSECUTIVE_MUTATING_LAPS = 64;
 

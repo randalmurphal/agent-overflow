@@ -1,14 +1,7 @@
-// Explicit-jump session for MessageTimeline: the message-nav rail's
-// click-to-jump flow, plus the landing flash that keeps an instant
-// jump from disorienting (the viewport teleports; the flash says
-// where it landed). The rail's ticks cover the whole thread, so an
-// unloaded target is ordinary here — scrollToItem pages it in.
-//
-// The flash is an OVERLAY on MessageTimeline's non-scrolling wrapper,
-// never a class on a row: rows run no CSS transitions (the timeline
-// kill rule + Print Doctrine), and an overlay that fades outside the
-// scroller needs no carve-out. It is positioned once at landing time
-// and cancelled if the reader scrolls away — it does not track content.
+// The navigation rail covers unloaded items too. Let scrollToItem load
+// the destination before showing the landing flash. Keep the flash on
+// the non-scrolling wrapper so no row gains an animation. Place it once
+// and cancel it when the reader moves.
 
 import type {
   PaneSession,

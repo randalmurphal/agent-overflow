@@ -876,18 +876,9 @@ export function createThreadTimelineWindow(
   }
 
   /**
-   * Turn-settle entry point for the recent-window prune. Wire settle is
-   * NOT visual quiet: the reveal smoother keeps draining the tail for
-   * seconds after the turn completes (deliberately — the reveal is never
-   * rushed), and the head-drop's reconciliation is the most expensive in the
-   * app, so landing it here put the stall inside the glide the reader
-   * was watching (bug-report-20260801T214455Z traces; measured 78–186ms).
-   * When a mounted timeline is behind the pane (the controller offers
-   * the anchor-survival guard), the prune is recorded as pending and the
-   * quiet scheduler (timelineQuietWork) retries it once nothing is
-   * animating. Without one, such as a headless pane, it applies
-   * immediately.
-   * See docs/architecture/scroll-arbitration-plan.md.
+   * A turn can end while the timeline is still revealing its last rows.
+   * Let the mounted timeline retry this cut during quiet work. Without
+   * a timeline there is no glide to wait for or scheduler to retry it.
    */
   function settleRecentWindowPrune(): void {
     if (hasMoreNewer) return;

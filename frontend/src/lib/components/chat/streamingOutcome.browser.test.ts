@@ -1,20 +1,8 @@
-// Streaming outcome harness — Stage 0 of
-// docs/architecture/scroll-rearchitecture-plan.md. Mounts the REAL
-// MessageTimeline with a REAL pane in Chromium (real engine windowing, real
-// ResizeObserver timing, real fonts/layout) via the shared
-// timelineBrowserHarness and drives synthetic streaming beats through the
-// same seams production uses (pane.upsertItem / pane.applyItemDelta + turn
-// lifecycle). Asserts user-visible OUTCOMES only — no controller internals,
-// no mechanism spies — so the suite survives every stage of the scroll
-// rewrite. Guards contracts C1 (at-bottom auto-follow), C9 (no buffer-drop
-// remount churn from pin writes), and C16 (follow reads as continuous
-// motion, never moving away from the bottom); see
-// docs/architecture/scroll-contracts.md.
-//
-// Every threshold is relative (drops, deltas-to-bottom, unmount counts) —
-// never an absolute pixel position — because glyph metrics differ across
-// machines and the seed content is markdown whose rendered height is
-// font-dependent.
+// Drive the pane's item and turn paths through MessageTimeline. Measure
+// continuity of follow and survival of mounted rows across writes.
+// Compare height changes, distance to the end and unmount counts so
+// font differences do not turn a healthy run into an absolute pixel miss.
+// See docs/architecture/scroll-contracts.md, C1 and C16.
 import { describe, expect, it } from 'vitest';
 // Real production cascade: row margins, markdown typography, and the
 // [data-row-geometry-content] flow-root rule all participate in the
@@ -57,16 +45,8 @@ const QUIET_BOTTOM_EPSILON_PX = 2;
 // (C16). 1px absorbs DPR rounding on readback; the settle-flicker family
 // measured 2-6px+ single-frame reversals.
 const MAX_FRAME_DROP_PX = 1;
-// Unmount-burst detector (C9). Thresholds calibrated in the virtua era:
-// the healthy build (marking patch) shed at most a few rows one-at-a-time
-// (rows leaving the back buffer as the window's absolute offset grows with
-// the content), while the deliberately-broken build (unmarked pin writes →
-// virtua dropping its above-viewport buffer) removed a ~13-row band at
-// once, repeatedly. The bespoke engine's symmetric buffer
-// (utils/virtual/window.ts) removes that failure class by construction and
-// sheds rows the same one-at-a-time way — kept as a regression oracle.
-// 2/batch and 6/total sit at ~2× the measured healthy ceiling and ~5×
-// under the historical failure mode.
+// Pinned growth can retire a few rows at the edge. Losing a band
+// of buffered rows in one batch can remount visible content.
 const MAX_REMOVED_ROWS_PER_BATCH = 2;
 const MAX_REMOVED_ROWS_TOTAL = 6;
 
@@ -104,9 +84,6 @@ interface OutcomeMonitors {
   stop(): Promise<void>;
 }
 
-// The outcome instruments: an rAF sampler (scrollTop reversals + chip
-// sightings) and the harness's removed-row counter — the user-visible
-// signature of the virtua buffer-drop remount churn.
 function startOutcomeMonitors(scrollEl: HTMLElement, host: HTMLElement): OutcomeMonitors {
   const stats: OutcomeStats = {
     frames: 0,
@@ -210,11 +187,11 @@ function assertStreamOutcomes(stats: OutcomeStats, scrollEl: HTMLElement, label:
   ).toBe(0);
   expect(
     stats.maxRemovedRowsBatch,
-    `${label}: row unmount burst — the window dropped buffered rows (C9) — ${detail}`,
+    `${label}: the window dropped buffered rows, ${detail}`,
   ).toBeLessThanOrEqual(MAX_REMOVED_ROWS_PER_BATCH);
   expect(
     stats.removedRowsTotal,
-    `${label}: rows unmounted during pinned follow (C9) — ${detail}`,
+    `${label}: rows unmounted during pinned follow, ${detail}`,
   ).toBeLessThanOrEqual(MAX_REMOVED_ROWS_TOTAL);
   expect(
     distanceToBottom(scrollEl),

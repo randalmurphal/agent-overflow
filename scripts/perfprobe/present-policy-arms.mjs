@@ -6,11 +6,9 @@
 // Arms: 'none' | 'inside' | 'outside' | <N> dots inside the scroller.
 //   CHROME_BIN=<chrome> REPEATS=3 node scripts/perfprobe/present-policy-arms.mjs
 //
-// Written 2026-08-24 to check docs/architecture/frontend-scroll.md
-// § The Print Doctrine, which attributed the 2026-08-17 checkerboard to a
-// smoothness-priority flip. It is not that: tree_priority never leaves
-// SAME_PRIORITY_FOR_BOTH_TREES. See the ledger entry in
-// .claude/skills/perf-investigation/REFERENCE.md.
+// Compare the presence, count and position of animations. Inspect
+// tree_priority separately from in-flight raster work. See the evidence
+// in .claude/skills/perf-investigation/REFERENCE.md.
 //
 // Caveat this before quoting it: headless + SoftwareRenderer + one raster
 // thread. The ABSOLUTE numbers mean nothing; only the arm-to-arm comparison

@@ -1,7 +1,5 @@
-// happy-dom sanity for the renderAll seam: zero geometry means no RO
-// deliveries and no viewport, so only renderAll mode mounts rows — the
-// same behavior the unit project relied on with virtua's ssrCount shim.
-// Everything geometric runs in timelineVirtualizer.browser.test.ts.
+// happy-dom has no viewport geometry. Check renderAll here and actual
+// measurements in timelineVirtualizer.browser.test.ts.
 
 import { describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
