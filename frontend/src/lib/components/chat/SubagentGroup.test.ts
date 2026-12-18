@@ -4,9 +4,8 @@ import SubagentGroup from './SubagentGroup.svelte';
 import { getAllPanes } from '../../stores/panes.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { buildPane, installTimelineScopeCapability, makeItem as mkItem } from '../../../test/helpers/chat';
-import { withoutNestedAgentCards } from '../../utils/subagentDigest';
 import type { Item } from '../../types/models';
-import type { SubagentGroupNode, TimelineNode } from '../../utils/subagentGrouping';
+import type { SubagentGroupNode } from '../../utils/subagentGrouping';
 
 beforeEach(() => {
   installTimelineScopeCapability();
@@ -502,20 +501,23 @@ describe('<SubagentGroup>', () => {
     expect(view.getAllByTestId('subagent-group')).toHaveLength(1);
   });
 
-  it('removes agent cards nested inside wait groups from the main-thread digest', () => {
-    const nested = mkGroup({ parentId: 'nested' });
-    const ordinary = { kind: 'leaf' as const, item: tool('wait-result') };
-    const wait: TimelineNode = {
-      kind: 'wait_group',
-      parent: mkItem({ id: 'wait', kind: 'tool_call', toolName: 'wait_agent' }),
-      groupKey: 'wait:wait',
-      children: [nested, ordinary],
-    };
-
-    const sanitized = withoutNestedAgentCards(wait);
-    expect(sanitized?.kind).toBe('wait_group');
-    if (sanitized?.kind !== 'wait_group') throw new Error('wait group was removed');
-    expect(sanitized.children).toEqual([ordinary]);
+  it('keeps a wait and its ordinary results without embedding a second agent card', async () => {
+    const parent = mkAgentParent('spawn', {
+      toolName: 'collab_agent', metaFields: { input: { tool: 'spawn_agent' } },
+    });
+    const wait = mkItem({
+      id: 'wait', kind: 'tool_call', toolName: 'wait_agent', meta: JSON.stringify({ input: { tool: 'wait_agent' } }),
+    });
+    const meta = JSON.stringify({ wait_carrier_id: wait.id });
+    const view = await renderCard(mkGroup({ parentId: 'outer' }), [
+      parent, wait,
+      mkItem({ id: 'nested', kind: 'tool_completion', toolName: 'collab_agent', completionOf: parent.id, meta }),
+      mkItem({ id: 'result', kind: 'tool_completion', toolName: 'collab_agent', completionOf: 'other', meta }),
+    ]);
+    await fireEvent.click(view.getByRole('button', { name: /^Toggle / }));
+    const group = await view.findByTestId('wait-group');
+    expect(digestRows(group)).toEqual(['wait', 'result']);
+    expect(view.getAllByTestId('subagent-group')).toHaveLength(1);
   });
 
   it('shows loading until the scoped read returns an empty page', async () => {

@@ -3,11 +3,10 @@
   import { SvelteSet } from 'svelte/reactivity';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { createAgentScopeView, type AgentScopeView } from '../../stores/agentScopeView.svelte';
-  import { collectTimelineNodeItemIds, groupItemsBySubagent, timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
+  import { collectTimelineNodeItemIds, groupItemsBySubagent, timelineNodeKey, type ActivityRunChild } from '../../utils/subagentGrouping';
   import { ACTIVITY_RUN_CHUNK_ROWS } from '../../utils/activityRunWindow';
   import { groupActivityRuns } from '../../utils/activityRunGrouping';
   import { subagentDisplayLabels } from '../../utils/subagentLaunch';
-  import { subagentDigestNodes } from '../../utils/subagentDigest';
   import { createLifetime } from '../../utils/lifetime';
   import SubagentBodyClip from './SubagentBodyClip.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -34,7 +33,7 @@
     return () => { current.dispose(); if (view === current) view = null; };
   });
   type Boundary = { kind: 'boundary'; id: string; runId?: string; direction: 'before' | 'after'; count?: number };
-  type DigestNode = TimelineNode | Boundary;
+  type DigestNode = ActivityRunChild | Boundary;
   const fetching = new SvelteSet<string>();
   // A launch can replace a tool in place. Grouping and receiver labels
   // follow the same structural change, independent of text updates.
@@ -54,13 +53,29 @@
       windowReachesTail: !scoped.hasMoreNewer, promptedItemIds: scoped.promptedItemIds,
     }));
     const result: DigestNode[] = [];
+    // The scope selects the execution's prompt, activity and answer.
+    // A card can withhold unfinished or separately displayed text, and
+    // nested cards belong in the agent pane. The tray has a tools scope.
+    function append(row: ActivityRunChild) {
+      if (digestItemId) {
+        if (row.kind === 'group') return;
+        if (row.kind === 'leaf' && row.item.kind === 'assistant_text' && !keepFinalText) return;
+        if (row.kind === 'wait_group' && row.children.some(child => child.kind === 'group')) {
+          row = { ...row, children: row.children.filter(child => child.kind === 'leaf') };
+        }
+      }
+      result.push(row);
+    }
     if (scoped.hasMoreHistory) result.push({ kind: 'boundary', id: 'older', direction: 'before' });
     for (const node of groups) {
-      if (node.kind !== 'activity_run') { result.push(...(digestItemId ? subagentDigestNodes([node], keepFinalText) : [node])); continue; }
+      if (node.kind !== 'activity_run') {
+        append(node);
+        continue;
+      }
       // A boundary belongs to its loaded edge. When that edge moves, the
       // virtualizer anchors the surviving tool row through the prepend.
       if (node.unshippedBefore) result.push({ kind: 'boundary', id: `${node.runId}:before:${node.loadedFirstItemId}`, runId: node.runId, direction: 'before', count: node.unshippedBefore });
-      result.push(...(digestItemId ? subagentDigestNodes(node.children, keepFinalText) : node.children));
+      for (const row of node.children) append(row);
       if (node.unshippedAfter) result.push({ kind: 'boundary', id: `${node.runId}:after:${node.loadedLastItemId}`, runId: node.runId, direction: 'after', count: node.unshippedAfter });
     }
     if (scoped.hasMoreNewer) result.push({ kind: 'boundary', id: 'newer', direction: 'after' });

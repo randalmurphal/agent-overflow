@@ -139,8 +139,8 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   tokens and activity, never a row count (ruling 2026-09-25). Narrow rows
   put metrics on a separate line. Names and activity truncate. Activity
   aligns with the name without a tree connector.
-  A tray agent row's header expands its digest in place, the same digest
-  as the card, and its open button opens the agent pane at every width.
+  A tray agent row's header expands its tool activity in place. Its open
+  button opens the agent pane at every width.
   The tray never scrolls the timeline. Transcript launch rows retain their
   tool gutter and open button.
 - An agent pane's rail has its own Background segment while background
@@ -192,7 +192,7 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   unformatted and cut mid-word.
 - Expanded body is an allowlist (ruling 2026-08-23): the initial prompt
   (first `user_text`), tool call rows, a provider refusal's reason
-  (`permission_denied` notification), error rows, and the final text.
+  (`permission_denied`), transcript mirror warnings, errors and the final text.
   Thinking, intermediate prose, later prompts, progress chatter,
   compaction, retries, and child cards live in the pane. A detached child's
   launch stays in the digest as a tool row with its open button. The digest
