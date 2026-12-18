@@ -21,6 +21,7 @@
 //
 // Channel payload types are inferred directly from `wailsEventOn` via
 // `frontend/src/lib/generated/eventContracts.ts`.
+import { projectTurnStopping } from './threadStatuses.svelte';
 import { browserEventForWindow } from './browserOwner';
 import { refreshAsyncQuestions } from './asyncQuestions.svelte';
 import { invalidateClaudeProbeCommands, applyProviderCommands } from './providerCommands.svelte';
@@ -277,6 +278,9 @@ export function setupEventListeners(): () => void {
   track(
     wailsEventOn('provider:turn_started', (evt, _origin, sequence) =>
       applyTurnStarted(evt, sequence)),
+  );
+  track(
+    wailsEventOn('provider:turn_stopping', (evt) => projectTurnStopping(evt?.threadId, evt?.turnId)),
   );
   track(
     wailsEventOn('provider:turn_completed', (evt, _origin, sequence) =>

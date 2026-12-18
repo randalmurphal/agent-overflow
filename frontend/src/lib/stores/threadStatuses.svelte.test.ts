@@ -10,6 +10,9 @@ import {
   clearThreadStatus,
   finishThreadLiveStateHydration,
   getActiveTurn,
+  getStoppingTurn,
+  hydrateTurn,
+  projectTurnStopping,
   getThreadStatus,
   getThreadWaitingOn,
   hasPendingSend,
@@ -848,4 +851,43 @@ describe('the store between tests', () => {
     expect(isThreadWorking('remote')).toBe(true);
     expect(__sendsPendingOrderForTest().streams).toBe(1);
   });
+});
+
+describe('a Stop waiting for its provider terminal', () => {
+  it('accepts the acknowledgement after the RPC and ignores a stale idle snapshot', () => {
+    const id = 'late-stop';
+    projectTurnStarted(id, 'one', 1, 1);
+    const stopped = projectTurnStopRequested(id);
+    settleTurnStopRequest(id, stopped);
+    expect(getStoppingTurn(id)).toBeNull();
+    projectTurnStopping(id, 'one');
+    hydrateTurn(id, null, null, null);
+    expect(getStoppingTurn(id)).toBe('one');
+    hydrateTurn(id, null, null, 'one');
+    projectTurnStopping(id, 'one');
+    expect(getStoppingTurn(id)).toBeNull();
+  });
+
+  it('revokes a hydrated Stop on a new round and on revert', () => {
+    const id = 'reloaded-stop';
+    hydrateTurn(id, { threadId: id, turnId: 'one', turnIndex: 1, startedAt: 1, stopping: true }, null, null);
+    expect(getStoppingTurn(id)).toBe('one');
+    projectTurnStarted(id, 'two', 2, 2);
+    projectTurnStopping(id, 'one');
+    expect(getStoppingTurn(id)).toBeNull();
+    projectTurnStopping(id, 'two');
+    projectThreadReverted(id);
+    expect(getStoppingTurn(id)).toBeNull();
+  });
+});
+
+it.each(['refused', 'lost'])('keeps termination available after a second Stop is %s', (outcome) => {
+  const id = 'second-stop-' + outcome;
+  hydrateTurn(id, { threadId: id, turnId: 'one', turnIndex: 1, startedAt: 1, stopping: true }, null, null);
+  const stopped = projectTurnStopRequested(id);
+  if (outcome === 'refused') restoreRefusedTurnStop(id, stopped);
+  else settleTurnStopRequest(id, stopped);
+  expect(getStoppingTurn(id)).toBe('one');
+  projectTurnCompleted(id, 'one');
+  expect(getStoppingTurn(id)).toBeNull();
 });

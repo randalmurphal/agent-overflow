@@ -24,11 +24,12 @@ export interface ProjectFileRules {
   testIgnore?: RegExp | RegExp[];
 }
 
+const MISSING_TERMINAL = /[\\/]stop-missing-terminal\.spec\.ts$/;
 const SEND_CONFIRMATION = /[\\/]send-confirmation\.spec\.ts$/;
 
 export const PROJECT_FILES = {
   desktop: { testIgnore: [MANUAL_SPEC, /[\\/]compact-[^\\/]*\.spec\.ts$/] },
-  compact: { testMatch: [/[\\/]compact-[^\\/]*\.spec\.ts$/, SEND_CONFIRMATION] },
+  compact: { testMatch: [/[\\/]compact-[^\\/]*\.spec\.ts$/, SEND_CONFIRMATION, MISSING_TERMINAL] },
   // The stalled-page capture spec runs its WebKit case here, the one
   // project whose hosts provide WebKit. Shared specs exercise the phone
   // layout and touch input here.
@@ -50,6 +51,7 @@ export const PROJECT_FILES = {
       /[\\/]timeline-reading-position\.spec\.ts$/,
       /[\\/]timeline-wheel\.spec\.ts$/,
       SEND_CONFIRMATION,
+      MISSING_TERMINAL,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],
   },

@@ -382,6 +382,7 @@ export interface LiveStateHydrationGuard {
   compactingRevisionAtRequest: number;
   shellRunRevisionAtRequest: number;
   activeTurnAtRequest: ActiveTurn | null;
+  stoppingAtRequest: string | null;
   queueRevisionAtRequest: number;
   liveTodoRevisionAtRequest: number;
   unsavedRowsRevisionAtRequest: number;

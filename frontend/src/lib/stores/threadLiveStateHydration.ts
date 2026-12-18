@@ -22,11 +22,9 @@ import {
   finishThreadLiveStateHydration,
   getActiveTurn,
   isThreadLiveStateHydrationCurrent,
-  projectTurnCompleted,
-  projectTurnStarted,
+  getStoppingTurn,
+  hydrateTurn,
   replaceInteractiveRequestsForThread,
-  sameActiveTurn,
-  type ActiveTurn,
 } from './threadStatuses.svelte';
 import {
   flushMarkAt,
@@ -135,22 +133,6 @@ export interface ThreadLiveStateHydration {
 export function createThreadLiveStateHydration(
   options: ThreadLiveStateHydrationOptions,
 ): ThreadLiveStateHydration {
-  function applyActiveTurnSnapshot(
-    snapshot: ThreadLiveState,
-    threadID: string,
-    activeTurnAtRequest: ActiveTurn | null,
-  ): void {
-    if (snapshot.threadId !== threadID) return;
-    const current = getActiveTurn(threadID);
-    if (!sameActiveTurn(current, activeTurnAtRequest)) return;
-    const active = snapshot.activeTurn;
-    if (active && active.threadId === threadID && active.turnId) {
-      projectTurnStarted(threadID, active.turnId, active.turnIndex, active.startedAt);
-    } else if (current) {
-      projectTurnCompleted(threadID, current.turnId);
-    }
-  }
-
   function applyThreadLiveStateSnapshot(
     snapshot: ThreadLiveState,
     threadID: string,
@@ -161,7 +143,7 @@ export function createThreadLiveStateHydration(
     if (snapshot.threadId !== threadID) return;
     subagentRead.hydrateCodexAgents((snapshot.codexAgents ?? []) as Item[]);
     subagentRead.hydrateProgress((snapshot.subagentProgress ?? []) as SubagentProgressEvent[]);
-    applyActiveTurnSnapshot(snapshot, threadID, guard.activeTurnAtRequest);
+    hydrateTurn(threadID, snapshot.activeTurn, guard.activeTurnAtRequest, guard.stoppingAtRequest);
 
     if (getQueueRevisionForThread(threadID) === guard.queueRevisionAtRequest) {
       const queueItems: SendQueueItem[] = (snapshot.queueItems ?? [])
@@ -254,6 +236,7 @@ export function createThreadLiveStateHydration(
       compactingRevisionAtRequest: compactingRevision(threadID),
       shellRunRevisionAtRequest: shellRunRevision(threadID),
       activeTurnAtRequest: getActiveTurn(threadID),
+      stoppingAtRequest: getStoppingTurn(threadID),
       queueRevisionAtRequest: getQueueRevisionForThread(threadID),
       liveTodoRevisionAtRequest: options.liveTodoState.revision,
       unsavedRowsRevisionAtRequest: options.unsavedRows.revision,

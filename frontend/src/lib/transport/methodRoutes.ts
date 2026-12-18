@@ -574,6 +574,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1289411773: 'home', // SyncOwnDevices
 	3841902986: 'thread', // SyncThreadWindow
 	870653875: 'thread', // TerminateCodexBackgroundTerminal
+	2057272664: 'thread', // TerminateStoppingSession
 	3558393553: 'selected', // ThreadOwnerChanges
 	3143780103: 'selected', // ThreadOwnerRecovery
 	2477644032: 'thread', // ThreadTimeEntries

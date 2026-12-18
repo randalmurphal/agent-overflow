@@ -484,6 +484,7 @@ export const GetThreadUnsavedRows = async (threadId: unknown): Promise<unknown> 
 };
 export const SendMessageWithOptions = dispatch('SendMessageWithOptions');
 export const InterruptTurn = dispatch('InterruptTurn');
+export const TerminateStoppingSession = dispatch('TerminateStoppingSession');
 export const GetConversationMutationState = dispatch('GetConversationMutationState');
 export const GetThreadLiveState = dispatch('GetThreadLiveState');
 export const ListThreadLiveActivity = dispatch('ListThreadLiveActivity');

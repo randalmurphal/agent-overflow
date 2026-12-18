@@ -46,7 +46,7 @@ func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlush
 	if reason != queueRestoredReasonSessionDied && reason != queueRestoredReasonNotDelivered && !stopped {
 		wakeOutcome, sendWhy = agentWakeOutcomeNotDelivered, "the provider did not take it in"
 	}
-	sessionEnded := reason == queueRestoredReasonSessionDied || stopped || item.Discarded
+	sessionEnded := reason == queueRestoredReasonSessionDied || stopped || item.Discarded || item.Uncertain
 	members := unconfirmedMembersOf(item)
 	ids := members.ids
 	appPart := sessionEndAppPart

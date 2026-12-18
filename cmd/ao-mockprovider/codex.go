@@ -88,7 +88,8 @@ type codexAdapter struct {
 
 	// keepHistory records each turn/start input in the thread store
 	// (scenario.CodexOptions.KeepHistory, codex_revert.go).
-	keepHistory bool
+	keepHistory           bool
+	omitInterruptTerminal bool
 
 	// sessionStart holds the trusted SessionStart hooks of the thread's
 	// config, and pendingSessionStart the source a thread/start, a
@@ -172,6 +173,7 @@ func newCodexAdapter(e *engine, w *lineWriter, opts *scenario.CodexOptions) *cod
 		forkTurns: make(map[string][]string),
 	}
 	a.keepHistory = opts != nil && opts.KeepHistory
+	a.omitInterruptTerminal = opts != nil && opts.OmitInterruptTerminal
 	a.approvalSeq.Store(codexApprovalIDBase)
 	w.onLine(a.noteFrame)
 	return a
@@ -337,6 +339,9 @@ func (a *codexAdapter) handleRequest(id json.RawMessage, method string, params j
 		// before publishing turn/completed{status:interrupted}. Preserve that
 		// observable order while the engine owns the shared abort behavior.
 		a.respond(id, method, a.e.currentVars())
+		if a.omitInterruptTerminal {
+			return
+		}
 		a.e.interruptTurn(readParamString(params, "turnId"))
 	case "thread/unsubscribe":
 		tid := readParamString(params, "threadId")

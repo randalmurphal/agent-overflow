@@ -146,7 +146,8 @@ type CodexOptions struct {
 	// reports each recorded input (control.ReportHistoryResumed): the
 	// messages the resumed agent holds, whether or not the app saw them
 	// confirmed.
-	KeepHistory bool `json:"keepHistory,omitempty"`
+	OmitInterruptTerminal bool `json:"omitInterruptTerminal,omitempty"`
+	KeepHistory           bool `json:"keepHistory,omitempty"`
 }
 
 // Turn is the step list for one user turn.

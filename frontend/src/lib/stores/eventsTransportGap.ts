@@ -270,6 +270,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
 
     // --- Live turn / approval / activity lifecycle ---
     case 'provider:turn_started':
+    case 'provider:turn_stopping':
     case 'provider:turn_completed':
       resyncThreadLiveActivity(origin);
       resyncWorkspaceChangeLockAfterGap(backend);

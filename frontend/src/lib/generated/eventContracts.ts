@@ -1127,6 +1127,11 @@ export interface TurnStartedEvent {
   startedAt: number;
 }
 
+export interface TurnStoppingEvent {
+  threadId: string;
+  turnId: string;
+}
+
 export interface UnsavedThreadRow {
   id: string;
   severity: string;
@@ -1304,6 +1309,7 @@ export const EVENT_CHANNELS = [
   'provider:todo_update',
   'provider:turn_completed',
   'provider:turn_started',
+  'provider:turn_stopping',
   'provider:updates',
   'provider:usage',
   'provider:user_input',
@@ -1462,6 +1468,7 @@ export interface EventPayloadMap {
   'provider:todo_update': TodoUpdateEvent;
   'provider:turn_completed': TurnCompletedEvent;
   'provider:turn_started': TurnStartedEvent;
+  'provider:turn_stopping': TurnStoppingEvent;
   'provider:updates': ProviderUpdateStatus[] | null;
   'provider:usage': UsageEvent;
   'provider:user_input': UserInputEvent;

@@ -1022,6 +1022,10 @@ var channelPolicies = []ChannelPolicy{
 			"never latest-only.",
 	},
 	{
+		Channel: eventchan.ProviderTurnStopping, Audience: AudienceAny, Retention: RetentionDefault, Scope: ScopeThreadsRead,
+		Why: "The thread and round ids identify an interrupted turn awaiting provider completion. Live-state hydration repairs gaps.",
+	},
+	{
 		Channel:   eventchan.ProviderTurnStarted,
 		Audience:  AudienceAny,
 		Retention: RetentionDefault,

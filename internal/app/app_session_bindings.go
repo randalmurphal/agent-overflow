@@ -210,6 +210,33 @@ func (a *App) InterruptTurn(threadID string, confirmedAgents []string) error {
 	return err
 }
 
+// TerminateStoppingSession ends only the session still running the round
+// whose interrupt was acknowledged. Never cancel a send while acquiring the
+// lock: it may already belong to the next round.
+//
+//ao:scope threads:operate
+func (a *App) TerminateStoppingSession(ctx context.Context, threadID, turnID string, confirmedAgents []string) error {
+	unlock := a.threadLocks().Lock(threadID)
+	defer unlock()
+	sess, ok := a.sessionManager().get(threadID)
+	router := a.triageRouter()
+	if !ok || router == nil || !router.IsStoppingRound(threadID, sess.Token, turnID) {
+		return nil
+	}
+	if err := a.refuseBackgroundKill(threadID, sess, personalStop(confirmedAgents)); err != nil {
+		return err
+	}
+	a.drainProviderEvents(threadID, "terminate stopping session")
+	if !router.IsStoppingRound(threadID, sess.Token, turnID) {
+		return nil
+	}
+	retired, ok := a.sessionManager().unregister(threadID, sess.Token)
+	if !ok {
+		return nil
+	}
+	return a.teardownAndCloseSessionRestoringQueue(threadID, retired)
+}
+
 // SwitchThread returns the requested thread. Provider sessions are
 // started lazily on first send, not on focus.
 //

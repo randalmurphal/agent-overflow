@@ -654,6 +654,18 @@ func resolveClaudeForkResumeAt(projectsDir, sourceRef, workDir, pin string) (str
 	return last.Cursor, nil
 }
 
+func (a *App) restoreReplacedSessionSends(threadID string) {
+	if r := a.triageRouter(); r != nil {
+		done, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+		if !ok {
+			return
+		}
+		r.RetireSessionSends(threadID)
+		done()
+		a.restoreUndeliveredSendsLockedCtx(a.lifeCtx(), threadID)
+	}
+}
+
 // stopExistingSessionLocked tears down any prior session for the thread
 // before we start a replacement. Separated from startSessionNow so the
 // caller reads top-down as "stop, compute options, spawn, register".
@@ -664,7 +676,7 @@ func (a *App) stopExistingSessionLocked(threadID string) error {
 		// A session that died may have discarded sends whose death restore
 		// gave way to this replacement. Bind the restore to a.lifeCtx() so a
 		// shutdown cancelling appCtx unblocks a restore waiting on a mutation lock.
-		a.restoreUndeliveredSendsLockedCtx(a.lifeCtx(), threadID)
+		a.restoreReplacedSessionSends(threadID)
 		return nil
 	}
 	a.emitProviderSessionDisconnected(threadID, existing.Provider)
@@ -686,7 +698,7 @@ func (a *App) stopExistingSessionLocked(threadID string) error {
 		// it discarded unrun. Run outside doneStore so a mutation-lock wait
 		// never holds activeStoreWG open; restoreUndeliveredSendsLockedCtx
 		// acquires its own activeStoreWG entry after LockMutationsCtx.
-		a.restoreUndeliveredSendsLockedCtx(a.lifeCtx(), threadID)
+		a.restoreReplacedSessionSends(threadID)
 	}
 	// The replacement session streams fresh items; the old stream's
 	// scanner states are dead weight (their final ticks will never
@@ -1432,6 +1444,9 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	pendingTUISendTurn := a.claudeTUIPendingSendTurn(threadID, sess)
 	sample := triage.InterruptSample{Turn: anyOpenTurn}
 	if a.triageRouter() != nil {
+		if stop.consent != nil {
+			a.drainProviderEvents(threadID, "sample personal interrupt")
+		}
 		sample = a.triageRouter().SampleInterrupt(threadID)
 	}
 	// interruptedTurn is the open turn. cutTurn is the turn this stop
@@ -1504,6 +1519,9 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 				log.Printf("app: interrupt turn: drain provider events for %s: %v", threadID, drainErr)
 			}
 			a.triageRouter().ClearCancelledACPDirectSends(threadID, stampToken)
+		}
+		if stop.consent != nil && !stop.endsSession {
+			a.triageRouter().MarkTurnStopping(threadID, sess.Token, sample)
 		}
 		a.eagerPersistFlushSendsOnInterrupt(threadID, sess, interruptedTurn, stampToken, stop.endsSession)
 	}

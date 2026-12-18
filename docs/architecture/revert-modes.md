@@ -17,8 +17,14 @@ message-boundary operations can slice provider history at that message:
   and send; a client send ID prevents duplicate replacement dispatch. It
   refuses while a turn runs or a send awaits provider confirmation.
 
-Stop is always a plain interrupt: the message stays in the transcript and the
-turn ends interrupted.
+Composer Stop interrupts the turn and keeps the sent message. If the
+provider acknowledges the interrupt while the round is still open,
+`provider:turn_stopping` and the live snapshot tell clients to show the
+wait. After four seconds the composer offers **Terminate session**.
+Only a click can end that session. The server checks the round and live
+session again, including after background-agent confirmation. Completion
+or replacement invalidates the action. Stop in the agents tray still ends
+the session directly.
 
 Older-message replacement keeps the editor loading until preparation completes.
 The client transfers follow intent before applying the cut and replacement in

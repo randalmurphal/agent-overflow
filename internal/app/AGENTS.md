@@ -143,8 +143,10 @@ in its thread's last turn; a marked row a later turn follows is history and
 stays. What the app wrote goes back to its owner instead (`giveBackToOwners`).
 A teardown's or a revert's drop holds the thread mutation lock that every queue
 write takes, so a message queued during it is in the queue the drop reads or
-queued whole after it. The person's Stop of a session and archive drop the
-queue, the rows of written, unconfirmed messages included; a stop nobody asked
+queued whole after it. Terminating a session still waiting for the provider
+after a composer Stop restores the queue as a session death does. StopSession
+and archive drop the queue, including written, unconfirmed messages.
+A stop nobody asked
 for in the thread itself (a removed worktree, a reconnect, turning assistants
 off, a Stop of a spawned thread from its spawner's Agents tray or
 `thread_cancel`) returns it to the composer, as a session death does; that

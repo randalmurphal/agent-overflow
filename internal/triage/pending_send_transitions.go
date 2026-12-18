@@ -136,3 +136,29 @@ func (r *Router) takeUnconfirmedFlushSendsLocked(threadID string) (restorable, e
 	r.noteSendsPendingLocked(threadID)
 	return restorable, echoConsumed
 }
+
+// RetireSessionSends separates a closed session's writes from the waiting
+// queue a replacement inherits. The caller holds the thread action lock,
+// after draining the old provider's final events and before starting a new
+// process. A direct send's row stays in history. Its echo can no longer come.
+func (r *Router) RetireSessionSends(threadID string) {
+	anchor := r.flushAnchor(threadID)
+	anchor.Lock()
+	defer anchor.Unlock()
+	r.mu.Lock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || len(st.pendingSends) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	restore, consumed := r.takeUnconfirmedFlushSendsLocked(threadID)
+	for _, entry := range restore {
+		st.undeliveredSends = append(st.undeliveredSends, unconfirmedFlushItemFromPending(entry))
+	}
+	st.pendingSends = nil
+	r.noteSendsPendingLocked(threadID)
+	r.mu.Unlock()
+	for _, entry := range consumed {
+		r.selfHealEchoConsumedFlushRow(threadID, entry)
+	}
+}

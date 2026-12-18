@@ -26,6 +26,7 @@
   import { activityRailChipClasses, activityRailRowClasses } from './activityRailClasses';
   import ComposerPendingApprovalPanel from './ComposerPendingApprovalPanel.svelte';
   import RenderBoundary from '../shared/RenderBoundary.svelte';
+  import StoppingTurn from './StoppingTurn.svelte';
   import AsyncQuestionPicker from './AsyncQuestionPicker.svelte';
   import ComposerPendingUserInputPanel from './ComposerPendingUserInputPanel.svelte';
   import { deriveComposerInputState } from './composerInputState';
@@ -92,7 +93,7 @@
   import { buildSendOptions } from '../../utils/sendOptions';
   import { registerComposerDraft } from '../../stores/composerDraftRegistry.svelte';
   import { getThreadById, prependThread } from '../../stores/threads.svelte';
-  import { getActiveTurn, isSendInFlight } from '../../stores/threadStatuses.svelte';
+  import { getActiveTurn, getStoppingTurn, isSendInFlight } from '../../stores/threadStatuses.svelte';
   import { isThreadInterruptPending } from '../../stores/threadInterruptState.svelte';
   import { getFocusedPaneId } from '../../stores/panes.svelte';
   import { isPaneOnScreen } from '../../stores/paneLayout.svelte';
@@ -226,6 +227,7 @@
   // The next round (a wake, a continuation or the user's new prompt)
   // re-flips this on. See docs/architecture/turn-lifecycle.md § Rounds
   // and turns.
+  let stoppingTurn = $derived(pane.threadId ? getStoppingTurn(pane.threadId) : null);
   let isTurnActive = $derived(getActiveTurn(pane.threadId) !== null);
   // Send routes through the queue on the wire signal above and on one
   // presentation signal: the pane's reveal frontier is still up (a
@@ -237,7 +239,7 @@
   // renderable, and the hand-off lands the row when the gate releases it.
   // The backend dispatches an accepted message at once when nothing is
   // running, so the provider sees the same send either way.
-  let routesThroughQueue = $derived(isTurnActive || pane.revealBoundary !== null);
+  let routesThroughQueue = $derived(isTurnActive || stoppingTurn !== null || pane.revealBoundary !== null);
   let interruptPending = $derived(isThreadInterruptPending(pane.threadId));
   let blockingApprovals = $derived(pane.pendingApprovals);
   let activeApproval = $derived(blockingApprovals[0]);
@@ -1169,6 +1171,11 @@
     ondragleave={(event) => surface?.handleDragLeave(event)}
     ondrop={(event) => surface?.handleDrop(event)}
   >
+    {#if stoppingTurn}
+      {#key stoppingTurn}
+        <StoppingTurn {pane} turnId={stoppingTurn} canTerminate={access.send === 'granted'} />
+      {/key}
+    {/if}
     {#if pane.threadId && providerHasFeature(pane.thread?.provider, 'asyncQuestions')}
       <RenderBoundary label="Agent questions" testId="async-question-error">
       {#key pane.threadId}<AsyncQuestionPicker threadId={pane.threadId} workspacePath={paneWorkspacePath(pane)} />{/key}
