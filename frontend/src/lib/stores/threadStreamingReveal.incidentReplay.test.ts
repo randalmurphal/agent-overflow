@@ -126,6 +126,7 @@ function createChildChurn(
               pane.applyItemDelta({
                 threadId: TID,
                 itemId: id,
+                parentId: s.anchor,
                 kind: 'thinking',
                 delta: `child reasoning burst ${s.seq}-${s.phase} `.repeat(6),
                 updatedAt: t,
@@ -136,6 +137,7 @@ function createChildChurn(
               pane.applyItemPatch({
                 threadId: TID,
                 itemId: id,
+                parentId: s.anchor,
                 kind: 'thinking',
                 patch: { rev: 0, status: 'completed', updatedAt: t },
               });

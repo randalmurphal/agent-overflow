@@ -1,8 +1,10 @@
 import { expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
 import { distanceToBottom, mountTimeline, setupTimelineHarness, userScrollTo } from '../../../test/helpers/timelineBrowserHarness';
-import { installThreadSwitchMocks, makeItem, makeThread } from '../../../test/helpers/chat';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { installThreadSwitchMocks, installTimelineScopeCapability, makeItem, makeThread } from '../../../test/helpers/chat';
+import { createAgentScopeView } from '../../stores/agentScopeView.svelte';
+import { applyItemStreamEvent, flushItemEventQueue } from '../../stores/eventsItemStream';
+import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { prependThread, removeDeletedThread } from '../../stores/threads.svelte';
 import { threadItemCache } from '../../stores/threadItemCache';
 import { removeReplicaWindow } from '../../replica';
@@ -40,6 +42,7 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
   it(`places verified history before paint with ${activity} activity`, async () => {
     setBindingMock('GetSettings', async () => makeSettings({ activityRunLiveDefault: 'collapsed' }));
     await loadSettings();
+    installTimelineScopeCapability();
     const thread = makeThread({ id: `history-${activity}` });
     const items = Array.from({ length: 40 }, (_, i) => makeItem({
       id: `prose-${i}`, threadId: thread.id, turnIndex: i, itemIndex: 0,
@@ -91,10 +94,14 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
     const next = items.map((item) => activity !== 'unchanged' && item.id === tail.id
       ? { ...item, summary: `${item.summary}\n\n${'Additional saved prose. '.repeat(100)}`, updatedAt: 2 }
       : item);
-    setBindingMock('SyncThreadWindow', async () => {
+    const slice = getBindingMock('ListThreadSliceAround')!;
+    setBindingMock('SyncThreadWindow', async (id: string, request: { itemBudget: number; selection?: { scopeRootId?: string } }) => {
+      if (request.selection?.scopeRootId) {
+        return { status: 'stale', page: await slice(id, '', request.itemBudget, request) };
+      }
       await ready;
       return { status: 'stale', epoch: 1, rev: 2, generation: 'test-generation',
-        page: { items: next, hasMore: false, runs: [],
+        page: { items: next.filter(item => !item.parentId), hasMore: false, runs: [],
           oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: items[0].id },
           newestCursor: { turnIndex: 41, itemIndex: 0, itemId: tail.id } } };
     });
@@ -109,19 +116,29 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
     if (activity === 'cold') expect(pane.items).toHaveLength(0);
     else expect(pane.items.length, 'the cached window is held for verification').toBeGreaterThan(0);
     expect(pane.historyWindowPending).toBe(true);
-    if (activity === 'unchanged-child') {
-      pane.applyItemPatch({ threadId: thread.id, itemId: child.id, kind: child.kind,
-        patch: { summary: child.summary, rev: 2 } });
+    if (activity === 'unchanged-child' || activity === 'streaming-child') {
+      const agent = createAgentScopeView(pane, parent.id, { viewKey: 'agent', openAgentPane: () => {} });
+      onTestFinished(agent.dispose);
+      agent.start();
+      const current = () => agent.pane.getItemById(child.id);
+      await waitFor(() => current()?.summary === child.summary, 'agent history ready before parent verification');
+      const target = { threadId: thread.id, itemId: child.id, parentId: parent.id, kind: child.kind };
+      if (activity === 'unchanged-child') {
+        applyItemStreamEvent({ ...target, action: 'patch', patch: { summary: child.summary, rev: 2 } });
+        flushItemEventQueue();
+        expect(current()).toMatchObject({ summary: child.summary, rev: 2 });
+      } else {
+        const delta = ' More live work.';
+        applyItemStreamEvent({ ...target, action: 'delta', delta, updatedAt: 3 });
+        flushItemEventQueue();
+        await waitFor(() => current()?.summary === child.summary + delta, 'child reveal before sync');
+        expect(agent.pane.lastLiveContentAt).toBeGreaterThan(0);
+      }
+      expect(pane.lastLiveContentAt).toBeUndefined();
     } else if (activity === 'parent') {
       pane.applyItemPatch({ threadId: thread.id, itemId: parent.id, kind: parent.kind,
         patch: { summary: 'Updated background task description', rev: 2 } });
       expect(pane.lastLiveContentAt).toBeGreaterThan(0);
-    } else if (activity === 'streaming-child') {
-      const item = child;
-      pane.applyItemDelta({ threadId: thread.id, itemId: item.id, kind: item.kind,
-        delta: ' More live work.', updatedAt: 3 });
-      await waitFor(() => pane.getItemById(child.id)?.summary !== child.summary, 'child reveal before sync');
-      expect(pane.lastLiveContentAt).toBeUndefined();
     }
     for (let i = 0; i < 5; i++) {
       await raf();

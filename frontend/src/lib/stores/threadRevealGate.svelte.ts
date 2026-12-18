@@ -72,17 +72,9 @@ function earlierItem(frontier: Item | null, item: Item): Item {
 export function createRevealGate(options: RevealGateOptions): RevealGate {
   const { registry } = options;
   const itemSmoothers = registry.smoothers;
-  // Reveal gate. While a turn streams, the timeline reveals one top-level
-  // item at a time: the next row is withheld until the current item ends AND
-  // its smoother drains. `revealBoundary` is the position of the item currently
-  // being revealed (the "frontier"); MessageTimeline renders nodes up to and
-  // including it and withholds anything after via `sliceRevealedNodes`. `null`
-  // means no gate — render everything — the steady state outside live
-  // streaming. The sequencer (`recomputeReveal`) is the sole writer; it keys
-  // off that item's lifecycle/backlog + (turnIndex, itemIndex) order, never off
-  // `getActiveTurn`, so a between-rounds activeturn flicker can't drop the
-  // gate. Subagent children (`parentId` set) never become the frontier, so
-  // parallel subagent branches are never serialized behind one another.
+  // Show this scope's rows through its earliest open or draining item.
+  // The thread and each agent advance independently. Between rounds the
+  // active turn can disappear while the row is still revealing.
   let revealBoundary: RevealBoundary | null = $state.raw(null);
 
   // Replacement reconciliation encloses its required commit callback and
@@ -122,10 +114,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
       return next.turnIndex > prev.turnIndex
         || (next.turnIndex === prev.turnIndex && next.itemIndex > prev.itemIndex);
     }
-    // Gate dropped: released rows exist iff a top-level row sits after the
-    // old frontier. `items` is sorted by (turnIndex, itemIndex) and the
-    // tail row is usually top-level, so the backward scan is O(1) in
-    // practice.
+    // A dropped gate releases content only if this scope has a later row.
     const items = options.getItems();
     for (let i = items.length - 1; i >= 0; i--) {
       const item = items[i];
@@ -140,7 +129,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
    * Reveal sequencer. Recomputes the reveal frontier from current smoother
    * state and (turnIndex, itemIndex) order, then:
    *   - publishes `revealBoundary` (the frontier's position, or null when no
-   *     top-level message is open or draining — render everything),
+   *     message in this scope is open or draining),
    *   - pauses smoothers for withheld successors so they animate from their
    *     start when their turn comes rather than snapping in text that streamed
    *     while hidden, and resumes the frontier.
@@ -161,15 +150,14 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
    * transient condition, not a growing one. Do not "fix" a pileup by
    * skipping, rushing, or popping the frontier.
    *
-   * The frontier is the earliest top-level (`!parentId`) item whose stream
+   * The frontier is the earliest item in this scope whose stream
    * is still open, whose smoother is still revealing, OR whose replacement
    * row the pane is holding back (`heldItemIds`). Catch-up during an
    * input gap is not message completion: releasing there lets a command row
    * mount, disappear on the next text burst, then mount again, repeatedly
    * shrinking/growing the bottom-follow target. The item's terminal patch
    * is the release condition, together with an empty reveal buffer. No extra
-   * visibility state or frame timers are needed. Subagent children are excluded
-   * so a streaming child never gates a sibling branch or a top-level row.
+   * visibility state or frame timers are needed.
    *
    * This derivation stays private to the reveal modules. Mutation entry
    * points own its scheduling, including failed commits and disposal; callers

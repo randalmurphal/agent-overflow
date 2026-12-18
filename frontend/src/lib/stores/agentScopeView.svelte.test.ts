@@ -63,6 +63,19 @@ describe('live subagent children', () => {
     expect(pane.lastLiveContentAt).toBeUndefined();
   });
 
+  it('lets the thread and its agent reveal different live rows at the same time', async () => {
+    const pane = await setup([root]);
+    const agent = await open(pane);
+    push(row('reasoning', 1, { turnIndex: 0, kind: 'thinking', status: 'streaming', summary: 'child reasoning' }));
+    expect(agent.pane.revealBoundary).toEqual({ turnIndex: 0, itemIndex: 1 });
+    expect(pane.revealBoundary).toBeNull();
+
+    push(makeItem({ id: 'answer', threadId, turnIndex: 1, itemIndex: 0, kind: 'assistant_text',
+      status: 'streaming', summary: 'top level answer' }));
+    expect(pane.revealBoundary).toEqual({ turnIndex: 1, itemIndex: 0 });
+    expect(agent.pane.revealBoundary).toEqual({ turnIndex: 0, itemIndex: 1 });
+  });
+
   it('reach the agent pane and an expanded card while the thread window keeps no state for them', async () => {
     const pane = await setup([root]);
     const agentView = await open(pane);
@@ -184,9 +197,9 @@ describe('independent agent timeline', () => {
   it('receives ordered upserts, delta, metadata, patch, moves and removals', async () => {
     const pane = await setup([root]); const view = await open(pane);
     push(row('stream', 1, { kind: 'tool_call', status: 'streaming', summary: 'a' }));
-    applyItemStreamEvent({ action: 'delta', threadId, itemId: 'stream', kind: 'tool_call', delta: 'b', updatedAt: 2 });
-    applyItemStreamEvent({ action: 'meta', threadId, itemId: 'stream', kind: 'tool_call', meta: '{"test":1}', updatedAt: 2 });
-    applyItemStreamEvent({ action: 'patch', threadId, itemId: 'stream', kind: 'tool_call', patch: { status: 'completed', rev: 2 } });
+    applyItemStreamEvent({ action: 'delta', threadId, itemId: 'stream', parentId: root.id, kind: 'tool_call', delta: 'b', updatedAt: 2 });
+    applyItemStreamEvent({ action: 'meta', threadId, itemId: 'stream', parentId: root.id, kind: 'tool_call', meta: '{"test":1}', updatedAt: 2 });
+    applyItemStreamEvent({ action: 'patch', threadId, itemId: 'stream', parentId: root.id, kind: 'tool_call', patch: { status: 'completed', rev: 2 } });
     flushItemEventQueue();
     expect(view.pane.getItemById('stream')).toMatchObject({ summary: 'ab', meta: '{"test":1}', status: 'completed' });
     push(row('stream', 1, { parentId: 'another', rev: 3 }));
