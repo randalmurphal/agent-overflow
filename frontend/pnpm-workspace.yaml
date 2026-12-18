@@ -14,5 +14,6 @@ overrides:
 
 patchedDependencies:
   '@lucide/svelte@1.28.0': patches/@lucide__svelte@1.28.0.patch
+  '@xterm/addon-webgl@0.19.0': patches/@xterm__addon-webgl@0.19.0.patch
   svelte@5.60.2: patches/svelte@5.60.2.patch
   tailwindcss@4.3.3: patches/tailwindcss@4.3.3.patch

@@ -186,6 +186,7 @@ overrides:
 
 patchedDependencies:
   '@lucide/svelte@1.28.0': c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9
+  '@xterm/addon-webgl@0.19.0': 6b54a60be129854628256846a0e967c05aba5ac943450e345d7814e00e7f4bd5
   svelte@5.60.2: 762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e
   tailwindcss@4.3.3: 1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff
 
@@ -237,7 +238,7 @@ importers:
         version: 0.12.0
       '@xterm/addon-webgl':
         specifier: 0.19.0
-        version: 0.19.0
+        version: 0.19.0(patch_hash=6b54a60be129854628256846a0e967c05aba5ac943450e345d7814e00e7f4bd5)
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
@@ -2890,7 +2891,7 @@ snapshots:
 
   '@xterm/addon-web-links@0.12.0': {}
 
-  '@xterm/addon-webgl@0.19.0': {}
+  '@xterm/addon-webgl@0.19.0(patch_hash=6b54a60be129854628256846a0e967c05aba5ac943450e345d7814e00e7f4bd5)': {}
 
   '@xterm/xterm@6.0.0': {}
 
