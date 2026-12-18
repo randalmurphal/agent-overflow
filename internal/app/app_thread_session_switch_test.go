@@ -1699,18 +1699,18 @@ func TestADeathRestoreWaitingBehindASwitch(t *testing.T) {
 func TestAReconnectBehindACommittedSwitchDoesNothing(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
-	f.send(t, "first")
 	id := f.caller.ID
-	sess, ok := f.app.sessionManager().get(id)
-	if !ok {
-		t.Fatal("the thread has no live session")
-	}
 	parked, proceed := make(chan struct{}), make(chan struct{})
 	f.app.autoReconnectLockForTest = func(threadID string) {
 		if threadID == id {
 			close(parked)
 			<-proceed
 		}
+	}
+	f.send(t, "first")
+	sess, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
 	}
 	proc, err := os.FindProcess(sess.ProviderSession().PID())
 	if err != nil {
@@ -1772,12 +1772,7 @@ func TestAReconnectThatDoesNothingLeavesTheAttempt(t *testing.T) {
 	if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
 		t.Fatal(err)
 	}
-	f.send(t, "first")
 	id := f.caller.ID
-	crashed, ok := f.app.sessionManager().get(id)
-	if !ok {
-		t.Fatal("the thread has no live session")
-	}
 	parked, proceed := make(chan struct{}), make(chan struct{})
 	var reconnects atomic.Int32
 	f.app.autoReconnectLockForTest = func(threadID string) {
@@ -1785,6 +1780,11 @@ func TestAReconnectThatDoesNothingLeavesTheAttempt(t *testing.T) {
 			close(parked)
 			<-proceed
 		}
+	}
+	f.send(t, "first")
+	crashed, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
 	}
 	kill := func(sess session) {
 		t.Helper()
@@ -1839,12 +1839,7 @@ func TestAReconnectThatDoesNothingLeavesTheAttempt(t *testing.T) {
 func TestAStaleReconnectLeavesAStoppedNextSessionStopped(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
-	f.send(t, "first")
 	id := f.caller.ID
-	crashed, ok := f.app.sessionManager().get(id)
-	if !ok {
-		t.Fatal("the thread has no live session")
-	}
 	parked, proceed := make(chan struct{}), make(chan struct{})
 	var reconnects atomic.Int32
 	f.app.autoReconnectLockForTest = func(threadID string) {
@@ -1852,6 +1847,11 @@ func TestAStaleReconnectLeavesAStoppedNextSessionStopped(t *testing.T) {
 			close(parked)
 			<-proceed
 		}
+	}
+	f.send(t, "first")
+	crashed, ok := f.app.sessionManager().get(id)
+	if !ok {
+		t.Fatal("the thread has no live session")
 	}
 	proc, err := os.FindProcess(crashed.ProviderSession().PID())
 	if err != nil {
