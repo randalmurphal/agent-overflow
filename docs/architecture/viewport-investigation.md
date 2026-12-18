@@ -256,13 +256,6 @@ different lifetimes.
   keys. A union containing `unknown` gives callers no help. A payload
   version can change without changing which body the reader expanded.
   Removing the pane-less path would break a different use case.
-- `timelineWindowResource.svelte.ts` installs a full scoped observation in
-  `entityStore.svelte.ts`. Live events use `keepValue`. The entry can hold
-  the former page and its touched and unheld collections beyond
-  `scopedTimeline.svelte.ts#endRead`. This is a reference path to examine
-  after page replacement and release. The amount of unique retained data
-  depends on sharing. Preserve resource generation, read failure state,
-  backend recovery and concurrent live updates if delivery can be transient.
 - A structural node may carry an earlier item object while a mounted leaf
   reads the current item by ID. Project immutable grouping facts separately
   from current content. First prove which fields affect order, keys, run

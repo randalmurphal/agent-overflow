@@ -485,7 +485,10 @@ describe('independent agent timeline', () => {
     views.push(view); view.start();
     await vi.waitFor(() => expect(view.error).toContain('network unavailable'));
     expect(view.gone).toBe(false);
-    setBindingMock('SyncThreadWindow', async () => ({ status: 'stale', page: page([row('recovered', 1)]) }));
+    push(row('live', 2));
+    expect(view.pane.getItemById('live')?.id).toBe('live');
+    expect(view.error).toContain('network unavailable');
+    setBindingMock('SyncThreadWindow', async () => ({ status: 'stale', page: page([row('recovered', 1), row('live', 2)]) }));
     await view.pane.retryHistoryLoad();
     expect(view.error).toBeNull(); expect(view.items[0]?.id).toBe('recovered');
   });

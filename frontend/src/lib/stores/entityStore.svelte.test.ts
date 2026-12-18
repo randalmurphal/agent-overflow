@@ -1,7 +1,7 @@
 import { __setBackendStatusForTest } from './transportStatus.svelte';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { flushSync } from 'svelte';
-import { createEntityStore, DEFAULT_RETRY } from './entityStore.svelte';
+import { createEntityStore, DEFAULT_RETRY, type EntitySourceArgs } from './entityStore.svelte';
 import {
   frontendErrorCaptureStateForTest,
 } from '../utils/frontendErrorCapture';
@@ -9,31 +9,17 @@ import {
 // A controllable source. Each call records its args and hands back a
 // deferred so a test can decide when (and whether) the acquire resolves.
 function makeSource<V = string>() {
-  const calls: Array<{
-    key: string;
-    apply: (value: V) => void;
-    fail: (err: unknown) => void;
-    getCtx: () => { tag: string };
-    signal: AbortSignal;
+  type Source = EntitySourceArgs<V, { tag: string }>;
+  const calls: Array<Source & {
     resolve: (cleanup?: () => void | Promise<void>) => void;
     reject: (err: unknown) => void;
   }> = [];
   const cleanups: string[] = [];
 
-  const source = (args: {
-    key: string;
-    getCtx: () => { tag: string };
-    apply: (value: V) => void;
-    fail: (err: unknown) => void;
-    signal: AbortSignal;
-  }): Promise<() => void | Promise<void>> =>
+  const source = (args: Source): Promise<() => void | Promise<void>> =>
     new Promise((resolveOuter, rejectOuter) => {
       calls.push({
-        key: args.key,
-        apply: args.apply,
-        fail: args.fail,
-        getCtx: args.getCtx,
-        signal: args.signal,
+        ...args,
         resolve: (cleanup) =>
           resolveOuter(cleanup ?? (() => {
             cleanups.push(args.key);
@@ -635,6 +621,30 @@ describe('createEntityStore — retry', () => {
     expect(calls).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(calls).toHaveLength(3);
+  });
+
+  it('lets the current source deliver a snapshot and recover without retaining it', async () => {
+    const { source, calls } = makeSource();
+    const onApply = vi.fn();
+    const store = createEntityStore({ name: 'test', backendForKey: () => null, source, onApply });
+    const held = store.attach('k', { tag: 'a' });
+    calls[0].resolve();
+    await flush();
+    store.invalidate('k');
+    calls[1].fail(new Error('read failed'));
+    calls[0].apply('stale', { keepValue: true });
+    expect(held.error).toBe('read failed');
+    expect(onApply).not.toHaveBeenCalled();
+
+    calls[1].apply('window', { keepValue: true });
+    calls[1].resolve();
+    await flush();
+    expect(onApply).toHaveBeenCalledExactlyOnceWith('k', 'window', null);
+    expect(held.current).toBeNull();
+    expect(held.error).toBeNull();
+    await vi.advanceTimersByTimeAsync(DEFAULT_RETRY.initialMs);
+    expect(calls).toHaveLength(2);
+    held.release();
   });
 
   // …and a PARTIAL observation is the exception: it refreshes the value but

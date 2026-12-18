@@ -45,6 +45,11 @@ export interface EntityAttachment<T> {
   release(): void;
 }
 
+interface ApplyOptions {
+  preserveError?: boolean;
+  keepValue?: boolean;
+}
+
 export interface EntityStore<T, Ctx = void> {
   /**
    * Refcounted attach. The first attacher for a key runs source(); the last
@@ -70,13 +75,11 @@ export interface EntityStore<T, Ctx = void> {
    * apply touches neither the error nor the retry curve; only an
    * observation of the failing thing itself clears them.
    *
-   * `keepValue` marks an EVENT observation: a change to state the key's
-   * owner holds (a live row mutation against a timeline surface's window),
-   * not a new value for the entry. onApply runs with the held value as
-   * `prev`, and the held value is not rewritten. An apply of the value the
-   * entry already holds does not rewrite it either.
+   * `keepValue` delivers the observation to `onApply` without replacing
+   * the entry's value. A window can consume a page and retain only
+   * its own rows. This is independent of whether the read recovered.
    */
-  apply(key: string, value: T, options?: { preserveError?: boolean; keepValue?: boolean }): void;
+  apply(key: string, value: T, options?: ApplyOptions): void;
   applyError(key: string, err: unknown): void;
   /** Re-run source() for a key (retry now / config change). No-op if no live entry. */
   invalidate(key: string): void;
@@ -132,7 +135,7 @@ export interface EntityStore<T, Ctx = void> {
 export interface EntitySourceArgs<T, Ctx = void> {
   key: string;
   getCtx: () => Ctx;
-  apply: (value: T) => void;
+  apply: (value: T, options?: ApplyOptions) => void;
   fail: (err: unknown) => void;
   signal: AbortSignal;
 }
@@ -341,7 +344,9 @@ export function createEntityStore<T, Ctx = void>(
     }
   }
 
-  function applyTo(entry: EntityEntry<T, Ctx>, value: T, preserveError = false, keepValue = false): void {
+  function applyTo(entry: EntityEntry<T, Ctx>, value: T, options?: ApplyOptions): void {
+    const preserveError = options?.preserveError === true;
+    const keepValue = options?.keepValue === true;
     // An observation proves the ACQUIRED resource healthy, so the pending
     // teardown-and-reacquire of it is pointless: drop it and put the curve
     // back at the bottom. Here rather than at the source's apply callback,
@@ -470,9 +475,9 @@ export function createEntityStore<T, Ctx = void>(
             }
             return first.value;
           },
-          apply: (value) => {
+          apply: (value, options) => {
             if (entry.generation !== generation) return;
-            applyTo(entry, value);
+            applyTo(entry, value, options);
           },
           fail: (err) => {
             if (entry.generation !== generation) return;
@@ -572,7 +577,7 @@ export function createEntityStore<T, Ctx = void>(
     apply(key, value, options) {
       const entry = lookup(key);
       if (!entry) return;
-      applyTo(entry, value, options?.preserveError === true, options?.keepValue === true);
+      applyTo(entry, value, options);
     },
 
     applyError(key, err) {

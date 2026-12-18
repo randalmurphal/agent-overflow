@@ -26,7 +26,9 @@ const resources = createEntityStore<WindowObservation, WindowResource>({
     let completed = true;
     const work = owner.read(signal).then(value => {
       completed = value !== null && !signal.aborted;
-      if (completed && value) apply(value);
+      // Only the window retains rows. The read's page and merge inputs
+      // can go as soon as the owner has applied them.
+      if (completed && value) apply(value, { keepValue: true });
     }).finally(() => owner.endRead(signal, completed));
     pending.set(key, work);
     const backend = owner.backend();
@@ -47,8 +49,7 @@ export function attachTimelineWindow(key: string, owner: WindowResource) {
   let refreshing: Promise<void> | null = null;
   return {
     get error() { return attachment.error; },
-    // A live mutation changes the owner's window, not the observation the
-    // entry holds: it neither clears a read failure nor rewrites the value.
+    // Live activity says nothing about the health of the last read.
     apply(value: TimelineMutation) { resources.apply(key, value, { preserveError: true, keepValue: true }); },
     refresh(): Promise<void> {
       if (released) return Promise.resolve();
