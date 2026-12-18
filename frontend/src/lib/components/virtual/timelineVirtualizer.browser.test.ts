@@ -2109,6 +2109,8 @@ describe('row registration across head splices', () => {
     await list.waitForRowMeasurement(target.id, new AbortController().signal);
     expect(node.dataset.rowIndex).toBe('1');
     expect(list.isMeasuredAt(1)).toBe(true);
+    // Leave the resize delivery before the next test mounts a list.
+    await raf();
   });
 
   it('re-indexes mounted rows without re-observing them', async () => {
