@@ -10,6 +10,7 @@
   // saves nothing and says what the field takes (`invalid`), so a typo
   // never clears the field. The ticket's field rows and a Board card's
   // estimate both type through it.
+  import { focusInParent } from '../../utils/scroll/reveal';
   import { isLocalEnter } from '../../utils/localEnter';
   import { isImeComposingEvent } from '../../utils/imeComposition';
 
@@ -41,7 +42,7 @@
   const opened = !resumed;
   function focusWhenOpened(node: HTMLInputElement): void {
     invalid = '';
-    if (opened) node.focus();
+    if (opened) focusInParent(node);
   }
 
   const TAKES: Readonly<Record<'number' | 'date', string>> = {

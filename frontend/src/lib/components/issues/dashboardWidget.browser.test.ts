@@ -6,11 +6,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, unmount } from 'svelte';
 import '../../../app.css';
+import { inPaneStrip } from '../../../test/helpers/paneStrip';
 import type { RangeView, WidgetValue, WidgetView } from '../../../../bindings/agent-overflow/internal/trackerdash/models';
 import DashboardWidget from './DashboardWidget.svelte';
 import type { TicketListSource } from './TicketListActions.svelte';
 import { ticketWriteSurfaceContext } from './ticketWriteSurface';
-import { raf } from '../../../test/helpers/browserFrames';
+import DashboardScreen from './DashboardScreen.svelte';
+import { pickDashboardNext } from '../../stores/trackerDashboard.svelte';
+import { HOME_BACKEND } from '../../transport/backendKey';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { raf, waitFor } from '../../../test/helpers/browserFrames';
 
 const mounted: { app: object; host: HTMLElement }[] = [];
 
@@ -36,6 +41,33 @@ function widget(target: HTMLElement, view: Record<string, unknown>, value: unkno
   });
   mounted.push({ app, host: target });
 }
+
+it('reveals a requested widget in the dashboard only', async () => {
+  const host = document.createElement('div');
+  host.style.cssText = 'display:flex;flex-direction:column;width:700px;height:400px';
+  document.body.append(host);
+  const strip = inPaneStrip(host);
+  const board = { backend: HOME_BACKEND, projectId: 'p1', connection: 'conn-1', board: '1' };
+  const widgets = Array.from({ length: 12 }, (_, i) => ({
+    id: 'w' + i, title: 'Count ' + i, width: 12, unit: 'tickets', form: 'number', how: HOW, now: true,
+  }));
+  const dashboard = { id: 'kept', title: 'Mine', default_range: RANGE.id, ranges: [RANGE], widgets };
+  setBindingMock('TrackerDashboards', async () => ({ dashboards: [dashboard], proposals: [], ask: '' }));
+  setBindingMock('EvaluateTrackerDashboard', async () => ({
+    at: 1, range: RANGE, estimates: 'points', widgets: widgets.map(({ id }) => ({ id, value: { v: 1 } })),
+  }));
+  pickDashboardNext(board, dashboard.id, 'w6');
+  const app = mount(DashboardScreen, { target: host, props: {
+    source: { backend: HOME_BACKEND, board, subscription: 'sub', changes: 0, dashboards: 0 },
+    boardName: 'Web', pins: [], shown: true, compact: false, computerName: 'Here', onOpenTicket() {},
+  } });
+  mounted.push({ app, host });
+  const grid = () => host.querySelector<HTMLElement>('[data-testid="dashboard-grid"]');
+  await waitFor(() => !!grid()?.parentElement?.scrollTop, 'the dashboard scroll');
+  const selected = host.querySelector<HTMLElement>('[data-widget-cell="w6"]')!;
+  expect(Math.abs(selected.getBoundingClientRect().top - grid()!.parentElement!.getBoundingClientRect().top)).toBeLessThanOrEqual(1);
+  expect(strip.scrollLeft).toBe(0);
+});
 
 describe('a dashboard widget\'s box', () => {
   it('scrolls a list of 50 tickets in its own box and fills its grid cell beside it', async () => {

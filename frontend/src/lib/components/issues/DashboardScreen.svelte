@@ -19,6 +19,7 @@
   // is counted the last stays, its numbers dimmed and taking no click, and
   // says so. Opened from a tile of the board's summary row, it shows that
   // tile's widget.
+  import { revealInParent } from '../../utils/scroll/reveal';
   import { onDestroy, untrack } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
@@ -86,7 +87,10 @@
     if (!showWidget || !d || (!store.answer && !store.error) || !d.widgets.some((w) => w.id === showWidget)) return;
     const id = showWidget;
     showWidget = '';
-    requestAnimationFrame(() => grid.querySelector<HTMLElement>(`[data-widget-cell="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' }));
+    requestAnimationFrame(() => {
+      const cell = grid.querySelector<HTMLElement>(`[data-widget-cell="${CSS.escape(id)}"]`);
+      if (cell) revealInParent(cell, 'start');
+    });
   }
 
   /** The screen's width that the grid lays out to. */

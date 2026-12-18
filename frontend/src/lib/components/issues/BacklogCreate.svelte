@@ -198,6 +198,7 @@
   import { cardBusy, issueWriteContext, moveCardToSprint } from '../../stores/trackerBoardCarry.svelte';
   import { errString } from '../../utils/errors';
   import { isLocalEnter } from '../../utils/localEnter';
+  import { revealInParent } from '../../utils/scroll/reveal';
   import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
@@ -310,7 +311,7 @@
     const opening = last.project ?? (project ? { id: project, name: '' } : null);
     drafts.set(draftKey, new CreateDraft(typed ? opening : null, last.type ?? ''));
     read();
-    queueMicrotask(() => input?.focus());
+    queueMicrotask(() => input?.focus({ preventScroll: true }));
   }
 
   function cancel(): void {
@@ -324,7 +325,7 @@
   function keepInView(node: HTMLElement): { destroy: () => void } {
     const life = createLifetime();
     life.observe(new ResizeObserver(() => {
-      if (node.contains(document.activeElement)) node.scrollIntoView({ block: 'nearest' });
+      if (node.contains(document.activeElement)) revealInParent(node);
     }), node);
     return { destroy: life.dispose };
   }
@@ -453,7 +454,7 @@
       }
       d.title = '';
       d.clearValues();
-      queueMicrotask(() => input?.focus());
+      queueMicrotask(() => input?.focus({ preventScroll: true }));
     } else if (outcome?.kind === 'refused' && outcome.refusal.reason === 'missing') {
       // The screen requires what the form did not ask: read it again.
       void reloadCreateFields(b.backend, b.connection, sent.project, sent.type);

@@ -9,6 +9,7 @@
   // it names and has its menu on a right-click or long press: a pull
   // request its review in the ticket's place when the ticket's computer
   // names a project that can show it, else its page on the forge.
+  import { revealInParent } from '../../utils/scroll/reveal';
   import { untrack } from 'svelte';
   import Button from '../primitives/Button.svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
@@ -288,7 +289,8 @@
     if (!startWorkAsked || !detail) return;
     untrack(() => {
       onStartWorkTaken();
-      (run?.running ? runBox : startButton)?.scrollIntoView({ block: 'nearest' });
+      const target = run?.running ? runBox : startButton;
+      if (target) revealInParent(target);
       if (!startBlocked) openForm(null);
     });
   }

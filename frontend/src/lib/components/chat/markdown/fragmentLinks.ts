@@ -9,7 +9,7 @@
 // content fits. A managed scroller owns the jump and its reading anchor.
 // Chat transcripts render plain references and leave scrolling to the timeline.
 
-import { requestReaderJump } from '../../../utils/scroll/readerInput';
+import { revealInParent } from '../../../utils/scroll/reveal';
 import { createStore } from '../../../utils/store.svelte';
 
 const store = createStore();
@@ -68,17 +68,6 @@ export function jumpToFragment(link: HTMLAnchorElement): boolean {
     const summary = node.querySelector(':scope > summary');
     if (!summary?.contains(target)) node.open = true;
   }
-  const scroller = scrollContainerOf(root);
-  if (scroller && !requestReaderJump(scroller, target)) {
-    scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  }
+  revealInParent(target, 'start', root);
   return true;
-}
-
-function scrollContainerOf(root: Element): HTMLElement | null {
-  for (let node = root.parentElement; node; node = node.parentElement) {
-    const overflow = getComputedStyle(node).overflowY;
-    if (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') return node;
-  }
-  return null;
 }

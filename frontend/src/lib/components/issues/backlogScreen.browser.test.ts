@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
 import { flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
+import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
+import { inPaneStrip } from '../../../test/helpers/paneStrip';
 import BacklogScreen from './BacklogScreen.svelte';
 import BoardScreen from './BoardScreen.svelte';
 import type { BoardPatch, BoardView, RowView, WriteView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
@@ -21,7 +23,8 @@ import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { attachTrackerBoard, holdTrackerBoardPlan } from '../../stores/trackerBoard.svelte';
 import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
-import { waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { requestReaderJump } from '../../utils/scroll/readerInput';
 import { expectClearOfScrollbar } from '../../../test/helpers/listScrollbar';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
@@ -285,6 +288,9 @@ describe('a ticket made at a sprint\'s foot', () => {
     const scroller = host.querySelector<HTMLElement>('[data-testid="issues-backlog"]')!;
     const foot = () => host.querySelector<HTMLElement>('[data-testid="issues-backlog-foot"][data-list="sprint:8"]')!;
     await waitFor(() => foot()?.querySelector('[data-testid="issues-backlog-new"]') != null, 'the sprint\'s New ticket');
+    const strip = inPaneStrip(host);
+    const errors = captureResizeObserverLoopErrors();
+    releases.push(errors.stop);
     // The sprint's foot at the bottom edge of the list.
     const button = foot().querySelector<HTMLElement>('[data-testid="issues-backlog-new"]')!;
     host.style.height = `${Math.ceil(button.getBoundingClientRect().bottom - host.getBoundingClientRect().top) + 2}px`;
@@ -298,6 +304,10 @@ describe('a ticket made at a sprint\'s foot', () => {
     answer([{ id: 'priority', name: 'Priority', kind: 'option', required: true, allowed: [{ id: '2', name: 'High' }] }]);
     await waitFor(() => form()!.getBoundingClientRect().height > before + 10, 'the field\'s row');
     await waitFor(whole, 'the taller form whole in view');
+    await raf();
+    expect(strip.scrollLeft).toBe(0);
+    expect(errors.messages).toEqual([]);
+    expect(requestReaderJump(scroller, form()!, 'nearest')).toBe(true);
   });
 
   it('is offered its move into the sprint until the board shows it there, and the row\'s menu placing it ends the offer', async () => {

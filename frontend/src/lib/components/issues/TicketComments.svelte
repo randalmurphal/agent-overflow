@@ -11,6 +11,7 @@
   // back with this section after a switch to History or a reconnect; a
   // comment's editor is open while its draft is held.
   import { untrack } from 'svelte';
+  import { focusInParent } from '../../utils/scroll/reveal';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -79,7 +80,7 @@
 
   /** Puts the caret in the comment box, as the header's menu row does. */
   export function focusBox(): void {
-    box?.focus();
+    if (box) focusInParent(box);
   }
 
   let list: HTMLOListElement | undefined = $state();

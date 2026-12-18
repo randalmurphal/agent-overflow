@@ -1,4 +1,5 @@
-import { reportReaderNavigation, watchReaderScrollInput } from './readerInput';
+import { reportReaderNavigation, watchReaderJumps, watchReaderScrollInput } from './readerInput';
+import { revealDelta } from './reveal';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { shiftWithContent } from './ledger';
 import type { OverlayScrollbarControl, ScrollDestination } from './types';
@@ -64,7 +65,10 @@ export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
   attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release): Release;
   restoreRange(): void;
 }
-type OffsetHost = StandaloneListHost & { dragBy(delta: number): void };
+type OffsetHost = StandaloneListHost & {
+  dragBy(delta: number): void;
+  watchReveals(scroller: HTMLElement): Release;
+};
 type RowHost = StandaloneListHost & Pick<StandaloneListConnection, 'preserveScrollAnchor' | 'scrollToElement'>;
 
 // Dragging a row moves an offset list. A review diff can refine its row
@@ -123,6 +127,12 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
         if (!el) return;
         revision++;
         move(el, delta, 'reader');
+      },
+      watchReveals(el: HTMLElement) {
+        return watchReaderJumps(el, ({ target, align }) => {
+          const delta = revealDelta(el.getBoundingClientRect(), target.getBoundingClientRect(), align);
+          if (delta) move(el, delta, 'reader');
+        });
       },
     };
   }
