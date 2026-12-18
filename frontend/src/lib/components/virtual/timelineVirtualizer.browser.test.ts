@@ -2573,6 +2573,39 @@ describe('handle reads across a data change the virtualizer has not rendered', (
     expect(read(handle, top)).toBe(expected(total, top));
   });
 
+  it('publishes an offscreen append even when a handle read and a text update precede the flush', async () => {
+    const samples: ContentGeometrySample[] = [];
+    const { harness, scrollEl } = mountHarness({ onContentGeometry: (sample) => samples.push(sample) });
+    await waitForStableGeometry(scrollEl, 'mount');
+    const handle = harness.handle()!;
+    const before = handle.getTotalSize();
+    samples.length = 0;
+    const rows = harness.getRows();
+    const added = { id: 'added', heightPx: ROW_PX, label: 'Starting' };
+    harness.setRows([...rows, added]);
+    expect(handle.getTotalSize()).toBe(before + ESTIMATE_PX);
+    harness.setRows([...rows, { ...added, label: 'Done' }]);
+    await tick();
+    expect(rowEl(scrollEl, added.id)).toBeNull();
+    expect(samples.map(({ height }) => height)).toEqual([before + ESTIMATE_PX]);
+    expect(scrollEl.scrollHeight).toBe(before + ESTIMATE_PX);
+  });
+
+  it('retains a moved row’s local position across a handle read then an append', async () => {
+    const { harness, scrollEl } = mountHarness({ initialRows: makeRows(6), renderAll: true });
+    await waitForStableGeometry(scrollEl, 'mount');
+    const wrapper = rowEl(scrollEl, 'row-4')!.parentElement!;
+    const local = wrapper.style.top;
+    const rows = harness.getRows();
+    const reordered = [...rows.slice(0, 4), rows[5], rows[4]];
+    harness.setRows(reordered);
+    expect(harness.handle()!.getItemOffset(5)).toBe(5 * ROW_PX);
+    harness.setRows([...reordered, { id: 'added', heightPx: ROW_PX, label: 'Added' }]);
+    await tick();
+    expect(rowEl(scrollEl, 'row-4')!.parentElement).toBe(wrapper);
+    expect(wrapper.style.top).toBe(local);
+  });
+
   it('navigates to a row the virtualizer has not rendered yet', async () => {
     const { harness, scrollEl } = mountHarness({ initialRows: makeRows(ROW_COUNT) });
     await waitForStableGeometry(scrollEl, 'mount');

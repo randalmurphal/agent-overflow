@@ -237,6 +237,8 @@
     const geometryChanged =
       currentGeometryVersion !== deliveredGeometryVersion || currentFooterSize !== deliveredFooterSize;
     const dataChanged = currentData !== deliveredDataSnapshot;
+    const structuralChange = structurePending;
+    structurePending = false;
     // Finishing an unchanged remeasurement needs this commit, but it
     // need not build a second sample or scan the window twice.
     const viewportChanged = currentContentGeometryTrigger !== deliveredContentGeometryTrigger &&
@@ -254,7 +256,6 @@
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
         engine.clearAnchorBoundary();
       }
-      const structuralChange = dataChanged && currentData.mutation.kind !== 'unchanged';
       if (geometryChanged || structuralChange || viewportChanged) {
         maybeDeliverContentGeometry();
       }
@@ -359,7 +360,7 @@
     anchorKey: null,
     localOffsets: new Map(),
   };
-  let planeDataSnapshot: object | null = null;
+  let captureSurvivor = false;
 
   // Rows from the previous projection pass, by key, for identity reuse
   // below. Plain Map, replaced wholesale each pass — entries for keys that
@@ -385,14 +386,8 @@
         size: engine.sizeAt(index),
       });
     }
-    const newDataSnapshot = current !== planeDataSnapshot;
-    planeDataSnapshot = current;
-    const plane = projectVirtualPlane(
-      globalRows,
-      planeState,
-      newDataSnapshot && (current.mutation.kind === 'head' || current.mutation.kind === 'keyed'),
-      engine.getTotalSize(),
-    );
+    const plane = projectVirtualPlane(globalRows, planeState, captureSurvivor, engine.getTotalSize());
+    captureSurvivor = false;
     planeState = plane;
     // An unchanged row keeps its previous OBJECT, not just its values. Check
     // against `rowReuse` before allocating a new RenderRow so steady-state
@@ -442,8 +437,10 @@
   // changes stay on the applyLength path (its head-splice compensation
   // kind is load-bearing for load-older); anything else remaps measured
   // sizes by row identity.
-  const UNCHANGED_KEY_MUTATION = { kind: 'unchanged', headSplice: 0 } as const;
-  const TAIL_APPEND_KEY_MUTATION = { kind: 'tail', headSplice: 0 } as const;
+  // Handle reads may reconcile several edits before either consumer
+  // runs. The plane needs to retain a survivor across head/keyed edits.
+  // The post-flush effect needs to publish any change to the keys.
+  let structurePending = false;
 
   function keysFor(items: readonly T[], start = 0, existing?: ReadonlySet<unknown>) {
     const keys: unknown[] = [];
@@ -507,33 +504,28 @@
         }
       }
       if (prefixMatches) {
-        if (nextLen === prevLen) {
-          return { items, mutation: UNCHANGED_KEY_MUTATION };
-        }
+        if (nextLen === prevLen) return { items };
         appendKeys(items);
         position.queueUpdate(engine.applyLength(nextLen, 0));
-        return { items, mutation: TAIL_APPEND_KEY_MUTATION };
+        structurePending = true;
+        return { items };
       }
     }
 
     keyIndex = keysFor(items);
     const nextKeys = keyIndex.keys;
     const mutation = classifyKeyedSequenceMutation(prev, nextKeys);
-    switch (mutation.kind) {
-      case 'unchanged':
-        break;
-      case 'head':
-        position.syncBeforeMutation(false);
-        position.queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
-        break;
-      case 'tail':
-        position.queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
-        break;
-      case 'keyed':
-        position.syncBeforeMutation(false);
-        position.queueUpdate(engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys)));
+    if (mutation.kind === 'head' || mutation.kind === 'keyed') {
+      position.syncBeforeMutation(false);
+      captureSurvivor = true;
     }
-    return { items, mutation };
+    if (mutation.kind !== 'unchanged') {
+      position.queueUpdate(mutation.kind === 'keyed'
+        ? engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys))
+        : engine.applyLength(nextKeys.length, mutation.headSplice));
+      structurePending = true;
+    }
+    return { items };
   });
 
   // Handle reads in index space answer against the data the caller passed.
