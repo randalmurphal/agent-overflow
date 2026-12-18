@@ -133,8 +133,7 @@
     focus = request;
     const owner = document.activeElement;
     const revision = scrollHost.readerInputRevision();
-    listRef.scrollToIndex(index, { align: 'start' });
-    await listRef.waitForRowMeasurement(index, request.signal);
+    await listRef.scrollToRowForFocus(index, request.signal);
     if (request.signal.aborted) return false;
     focus = undefined;
     if (document.activeElement !== owner || scrollHost.readerInputRevision() !== revision) return false;

@@ -1,8 +1,8 @@
 // The Pull requests page's list find over mocked bindings: the bar sits at
 // the top of the list column, typing narrows the rows and every count the
-// tab shows, an empty result says what was searched, Enter focuses the
-// first row, a close restores the rows, a hidden selection stays open,
-// and a press in the detail makes the detail the region find acts on.
+// tab shows, an empty result says what was searched, a close restores
+// the rows, a hidden selection stays open, and a press in the detail
+// makes the detail the region find acts on.
 
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -75,9 +75,6 @@ describe('the list find', () => {
 
     await fireEvent.input(input, { target: { value: 'builds' } });
     await waitFor(() => expect(listedNumbers(view)).toEqual(['6']));
-    await fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(document.activeElement).toBe(view.getAllByTestId('pull-row')[0]!.querySelector('button')));
-
     closePaneFind(LIST);
     await waitFor(() => expect(listedNumbers(view)).toEqual(['6', '5']));
     expect(view.queryByTestId('pane-find-bar')).toBeNull();

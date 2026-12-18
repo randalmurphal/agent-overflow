@@ -362,6 +362,21 @@ function pipelineRow(index: number): PipelineRowView {
 }
 
 describe('PipelinesList', () => {
+  it('focuses the chosen result if a refresh reorders it before measurement', async () => {
+    const previous = pipelineRow(0);
+    const result = pipelineRow(1);
+    const { app, scrollEl, props } = mountPipelines([previous]);
+    await settle(scrollEl);
+    props.rows = [result, previous];
+    flushSync();
+    const pending = app.focusFirstRow();
+    props.rows = [previous, result];
+    flushSync();
+    expect(await pending).toBe(true);
+    expect(document.activeElement?.closest('[data-pipeline-key]')?.getAttribute('data-pipeline-key')).toBe(result.key);
+    await raf();
+  });
+
   it('lets a wheel or another focus request take over before a new result is measured', async () => {
     const { app, scrollEl, props } = mountPipelines([pipelineRow(0)]);
     await settle(scrollEl);

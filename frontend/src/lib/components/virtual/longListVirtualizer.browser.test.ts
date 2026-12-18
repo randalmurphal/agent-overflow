@@ -179,10 +179,14 @@ describe('LongListVirtualizer', () => {
 
   it('jumps to rows outside the held range and back', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(1000, 100, 90));
+    const list = harness.handle()!;
+    const signal = new AbortController().signal;
+    await list.scrollToRowForFocus(900, AbortSignal.abort());
+    await list.scrollToRowForFocus(1000, signal);
+    expect(list.rowTop(900)).toBeUndefined();
+    expect(topRow(scrollEl).index).toBe(0);
     for (const target of [900, 5, 640, 999]) {
-      const list = harness.handle()!;
-      list.scrollToIndex(target);
-      await list.waitForRowMeasurement(target, new AbortController().signal);
+      await list.scrollToRowForFocus(target, signal);
       const shown = scrollEl.querySelector<HTMLElement>(`[data-row-id="r${target}"]`);
       expect(shown, `row ${target} mounted before focus`).toBeTruthy();
       expect(getComputedStyle(shown!).visibility).toBe('visible');
@@ -193,7 +197,7 @@ describe('LongListVirtualizer', () => {
       } else {
         expect(topRow(scrollEl)).toEqual({ id: `r${target}`, index: target, into: 0 });
       }
-      expect(harness.handle()!.rowTop(target)).toBeDefined();
+      expect(list.rowTop(target)).toBeDefined();
     }
   });
 

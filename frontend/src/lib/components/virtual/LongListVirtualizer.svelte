@@ -5,8 +5,9 @@
    * offsets are scroll offsets of the rows the DOM holds. */
   export interface LongListHandle {
     scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
-    /** After a jump, wait for the destination row's first measurement or withdrawal. */
-    waitForRowMeasurement(index: number, signal: AbortSignal): Promise<void>;
+    /** Jump to the chosen row and wait for its first measurement. Aborting
+     * withdraws the wait. The caller checks focus ownership before focusing. */
+    scrollToRowForFocus(index: number, signal: AbortSignal): Promise<void>;
     revalidate(): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
@@ -216,7 +217,10 @@
     });
   }
 
-  export async function waitForRowMeasurement(index: number, signal: AbortSignal): Promise<void> {
+  export async function scrollToRowForFocus(index: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || index < 0 || index >= data.length) return;
+    const key = getKey(data[index], index);
+    scrollToIndex(index);
     // A jump outside the held range places its row after the range
     // commits. Take that placement before its scroll event, then wait
     // for the destination window to mount.
@@ -226,7 +230,8 @@
     await tick();
     if (signal.aborted) return;
     const inner = current();
-    if (inner && inRange(index)) await inner.waitForRowMeasurement(index - range.start, signal);
+    const local = inner?.heldPosition(key);
+    if (inner && local !== undefined) await inner.waitForRowMeasurement(local, signal);
   }
 
   export function revalidate(): void {
