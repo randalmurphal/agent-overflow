@@ -60,9 +60,13 @@ web.loadHTMLString("""
     </script>
     """, baseURL: nil)
 
+var zooms: [CGFloat] = [2, 1.25, 0.9, 0.8]
+var zoom: CGFloat?
+var destinations: [CGFloat] = []
+
 func offsets(_ layer: CALayer) -> [CGFloat] {
     // The reader's viewport shrinks during the input handoff.
-    if layer.bounds.width == 200,
+    if layer.bounds.width == (zoom.map { 60 * $0 } ?? 200),
        let position = layer.presentation()?.bounds.minY, position > 0 {
         return [position]
     }
@@ -77,13 +81,31 @@ func dispatch(_ name: String) {
     }
 }
 
+func checkZoom() {
+    guard let next = zooms.popLast() else { exit(0) }
+    zoom = next
+    destinations = [100, 900, 100]
+    web.pageZoom = next
+    dispatch("zoom-seed")
+}
+
 var swipeStart: CGFloat?
 var verifiedSwipes = 0
 var lastTop: CGFloat?
 let timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { _ in
     let title = web.title ?? ""
     let positions = web.layer.map(offsets) ?? []
-    if let start = swipeStart {
+    if let zoom, let next = destinations.last {
+        if positions == Array(repeating: next * zoom, count: 3) {
+            destinations.removeLast()
+            if destinations.isEmpty {
+                print("WKWebView matched the bottom jump and both scrollbars at \(zoom)x")
+                checkZoom()
+            } else {
+                dispatch("zoom-move")
+            }
+        }
+    } else if let start = swipeStart {
         if let previous = lastTop, positions.count == 2, let top = positions.min() {
             if top > previous {
                 print("WKWebView follow reversed upward travel from \(previous) to \(top)")
@@ -92,7 +114,7 @@ let timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { _ in
             lastTop = top
             if title == "escaped", top == start - 100 {
                 print("WKWebView yielded through scroll, resize and delayed wheel at \(top)")
-                exit(0)
+                checkZoom()
             }
         } else if title == "pinned", positions == [start, start] {
             lastTop = start
@@ -125,7 +147,7 @@ let timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { _ in
         }
     }
     if title.hasPrefix("error ") || CACurrentMediaTime() >= deadline {
-        print("WKWebView spring incomplete: title=\(title), layers=\(positions), samples=\(samples.count)")
+        print("WKWebView scroll incomplete at \(web.pageZoom)x: title=\(title), layers=\(positions), samples=\(samples.count)")
         exit(1)
     }
 }

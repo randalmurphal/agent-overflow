@@ -3,6 +3,8 @@
 import { createUseStickToBottomController } from '../lib/utils/scroll/index.svelte';
 import { connectTestList } from '../lib/utils/scroll/testGeometry';
 import { createAnimationFrameBatcher } from '../lib/utils/animationFrameBatcher';
+import { documentScrollGrid } from '../lib/utils/scroll/grid';
+import { createScrollLedger } from '../lib/utils/scroll/ledger';
 import { standaloneScrollHost } from '../lib/utils/scroll/list';
 
 // This page exercises animated follow even when the host requests instant
@@ -136,4 +138,35 @@ window.addEventListener('handoff', () => {
     }, 32));
   });
   document.title = 'pinned';
+});
+
+// Explicit jumps and scrollbar grabs own the position. With established
+// layers, compare the DOM landing with the displayed offset at page zoom.
+window.addEventListener('zoom-seed', () => {
+  document.body.replaceChildren();
+  for (let i = 0; i < 3; i++) {
+    const el = document.createElement('section');
+    el.style.cssText = 'width:60px;height:100px';
+    const child = document.createElement('div');
+    child.style.height = '1000px';
+    el.append(child);
+    document.body.append(el);
+    el.scrollTop = 100;
+    el.style.scrollBehavior = 'smooth';
+  }
+  document.title = 'seed';
+});
+
+window.addEventListener('zoom-move', () => {
+  const [jump, thumb, list] = document.querySelectorAll('section');
+  const grid = documentScrollGrid(document);
+  const end = jump.scrollHeight - jump.clientHeight;
+  const target = jump.scrollTop === 100 ? end : 100;
+  createScrollLedger(() => grid).claimPosition(jump, target === end ? 'bottom' : target);
+  createScrollLedger(() => grid).claimPosition(thumb, target);
+  standaloneScrollHost(() => list, 'offset').scrollbar.scrollTo(target);
+  for (const el of [jump, thumb, list]) {
+    if (el.scrollTop !== target) throw new Error(`Zoomed DOM mismatch: ${el.scrollTop}, expected ${target}`);
+  }
+  document.title = String(target);
 });
