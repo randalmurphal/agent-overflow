@@ -1,5 +1,5 @@
 import { onTestFinished } from 'vitest';
-import { createThreadRowUiState } from '../../lib/stores/threadRowUiState.svelte';
+import { createThreadRowUiState, type PayloadExpansionLease } from '../../lib/stores/threadRowUiState.svelte';
 import { PROTOCOL_VERSION } from '../../lib/generated/transportConstants';
 import { refreshWatchedThreads } from '../../lib/stores/watchedThreads';
 import { registerPaneForTest } from '../../lib/stores/panes.svelte';
@@ -76,14 +76,21 @@ export function makeItem(overrides: Partial<Item> = {}): Item {
   };
 }
 
+/** A row the test keeps mounted. For an earlier unmount, release the lease explicitly. */
+export function mountedExpansion(lease: PayloadExpansionLease) {
+  onTestFinished(lease.release);
+  return lease.handle;
+}
+
 // Component fixtures that supply their own pane metadata still use the
 // real expansion registry, including its lease and disposal rules.
 export function rowUiForTest(items: readonly Item[] = []) {
   const byId = new Map(items.map(item => [item.id, item]));
-  const rows = createThreadRowUiState({
-    getItemById: id => byId.get(id),
-    loadedItems: () => items,
-  });
+  return testRowRegistry({ getItemById: id => byId.get(id), loadedItems: () => items });
+}
+
+export function testRowRegistry(source: Parameters<typeof createThreadRowUiState>[0]) {
+  const rows = createThreadRowUiState(source);
   onTestFinished(rows.clear);
   return rows;
 }

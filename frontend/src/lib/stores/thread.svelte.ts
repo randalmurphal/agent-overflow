@@ -1289,9 +1289,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     },
 
     // ---- Per-row UI state (survives windowing remount) ----
-    expansionStateFor: rowUiState.expansionStateFor,
     retainExpansionStateFor: rowUiState.retainExpansionStateFor,
-    expansionStateForPayload: rowUiState.expansionStateForPayload,
     retainExpansionStateForPayload: rowUiState.retainExpansionStateForPayload,
     isSubagentGroupExpanded: rowUiState.isSubagentGroupExpanded,
     toggleSubagentGroupExpanded: rowUiState.toggleSubagentGroupExpanded,

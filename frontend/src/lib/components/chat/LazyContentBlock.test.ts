@@ -57,7 +57,8 @@ describe('<LazyContentBlock>', () => {
     setBindingMock('GetPayloadPreview', async () => ({
       data: 'body', nextOffset: 4, totalSize: 4, isComplete: true,
     }));
-    await pane.expansionStateForPayload('p1', item.threadId, { payloadVersion: compactPayloadVersion(preview) }).expand();
+    const seed = pane.retainExpansionStateForPayload('p1', item.threadId, { payloadVersion: compactPayloadVersion(preview) });
+    await seed.handle.expand().finally(seed.release);
     const app = mount(LazyContentBlock, {
       target: document.createElement('div'),
       props: { pane, threadId: item.threadId, payloadId: 'p1', preview },

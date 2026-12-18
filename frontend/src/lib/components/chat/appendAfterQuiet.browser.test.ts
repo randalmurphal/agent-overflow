@@ -471,7 +471,8 @@ async function mountHeldRunFixture(
   // the hold on its own before the staged race (see the fixture doc above).
   const pinItem = pane.getItemById('race-run-b');
   expect(pinItem, 'the errored bash must be loaded to pin the hold').toBeDefined();
-  await pane.expansionStateFor(pinItem!).expand().catch(() => {});
+  const pin = pane.retainExpansionStateFor(pinItem!);
+  await pin.handle.expand().finally(pin.release);
 
   // One wire flush settles the run and grows prose past it, pushing the
   // run fully above the viewport (still mounted — the window buffer

@@ -5,7 +5,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { __setSmoothingClockForTest } from './thread.svelte';
 import { getSettings } from './settings.svelte';
-import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
+import { buildPane, makeItem, makeThread, mountedExpansion } from '../../test/helpers/chat';
 import { FakeSmoothingClock, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { LiveRevealStream } from './payloadExpansion.svelte';
@@ -40,11 +40,11 @@ it.each([
       updatedAt: 1,
     });
     pane.upsertItem(row);
-    const expansion = pane.expansionStateFor(row, {
+    const expansion = mountedExpansion(pane.retainExpansionStateFor(row, {
       loadMode: 'full',
       stateKey: THINKING_PAYLOAD_EXPANSION_STATE_KEY,
       payloadVersion: thinkingPayloadVersionForItem,
-    });
+    }));
     await expansion.expand();
     const streams: LiveRevealStream[] = [];
     const appendLiveDelta = expansion.appendLiveDelta;

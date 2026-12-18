@@ -365,6 +365,14 @@ func (s *Service) ReleaseIdleMemory() {
 	s.etags.trimIdle()
 }
 
+// ResetResponses drops quota, rate limits and cached bodies after a
+// harness fixture's requests have stopped. The next fixture can use the
+// same hosts and credentials with different responses.
+func (s *Service) ResetResponses() {
+	s.gates.clear()
+	s.etags.clear()
+}
+
 // Close ends and joins the token reads in flight, zeroes every token,
 // drops the gates, quota and ETag entries and closes idle connections. A
 // request after Close fails.
@@ -383,8 +391,7 @@ func (s *Service) Close() {
 		c.fp = ""
 		c.credMu.Unlock()
 	}
-	s.gates.clear()
-	s.etags.clear()
+	s.ResetResponses()
 	s.transport.CloseIdleConnections()
 	s.mu.Lock()
 	hostTransports := s.hostTransports

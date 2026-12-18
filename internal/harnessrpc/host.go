@@ -94,8 +94,7 @@ type Host interface {
 	RecoverOrphanedBackgroundTasks() error
 	ClearUIState() error
 	ResetSessionImporter()
-	// ResetForgeCaches forgets what the forge adapters remember of each
-	// host and project, which the next fixture can contradict.
+	// ResetForgeCaches forgets the fixture's adapter and HTTP response state.
 	ResetForgeCaches()
 	// AddForgeHosts and SetForgeHosts update the isolated Core's configured
 	// custom forge host catalog (AddForgeHosts merges for additive seeds;

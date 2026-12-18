@@ -29,7 +29,7 @@ import {
   replaceQueueForThread,
 } from './sendQueue.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
+import { buildPane, makeItem, makeThread, mountedExpansion } from '../../test/helpers/chat';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
@@ -603,7 +603,7 @@ describe('createThreadPane', () => {
       }),
     );
     expect(pane.items.length).toBe(1);
-    const h1 = pane.expansionStateFor(pane.items[0]);
+    const h1 = mountedExpansion(pane.retainExpansionStateFor(pane.items[0]));
     pane.toggleSubagentGroupExpanded('parent-x');
     expect(pane.isSubagentGroupExpanded('parent-x')).toBe(true);
 
@@ -616,9 +616,9 @@ describe('createThreadPane', () => {
         threadId: 'thread-b',
       }),
     );
-    const h2 = pane.expansionStateFor(pane.items[0]);
+    const h2 = mountedExpansion(pane.retainExpansionStateFor(pane.items[0]));
     // Different thread → different handle (the previous one was cleared).
-    expect(h2).not.toBe(h1);
+    expect(h2 === h1).toBe(false);
     // SubagentGroup state was cleared too.
     expect(pane.isSubagentGroupExpanded('parent-x')).toBe(false);
   });
@@ -1219,7 +1219,7 @@ describe('createThreadPane', () => {
       input: null,
       title: 'Approve bash',
     });
-    const expansion = pane.expansionStateFor(item);
+    const expansion = mountedExpansion(pane.retainExpansionStateFor(item));
     pane.toggleSubagentGroupExpanded('group-x');
     pane.attachmentCacheFor(item.id).set('attachment-x', {
       id: 'attachment-x',
@@ -1240,7 +1240,7 @@ describe('createThreadPane', () => {
     expect(pane.pendingApprovals).toEqual([]);
     expect(pane.contextWindow).toBeNull();
     expect(pane.generalError).toBeNull();
-    expect(pane.expansionStateFor(item)).not.toBe(expansion);
+    expect(mountedExpansion(pane.retainExpansionStateFor(item)) === expansion).toBe(false);
     expect(pane.isSubagentGroupExpanded('group-x')).toBe(false);
     expect(
       pane.attachmentCacheFor(item.id).get('attachment-x'),

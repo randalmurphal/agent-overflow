@@ -922,11 +922,8 @@ func (h *Harness) HarnessReset() (err error) {
 	// longer exist for up to its TTL. Nothing else invalidates it (the
 	// production reset is an import run finishing), so reset drops it here.
 	h.config.Host.ResetSessionImporter()
-	// What the forge adapters remember of a host or project (its schema,
-	// merge settings, viewer, a failing read's backoff) belongs to the
-	// fixture just cleared, which the next can contradict. The merged PR
-	// cleanup is paused and the projects whose lists and pumps read the
-	// forge are gone.
+	// Host facts, quota and validators belong to the fixture. Clear them
+	// while merged PR cleanup is paused and the list and PR pumps are gone.
 	h.config.Host.SetForgeHosts(nil)
 	h.config.Host.ResetForgeCaches()
 	// Usage readings are process-wide, not project-scoped: one spec's 5h
