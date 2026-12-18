@@ -3,7 +3,7 @@
 // same behavior the unit project relied on with virtua's ssrCount shim.
 // Everything geometric runs in timelineVirtualizer.browser.test.ts.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import TimelineVirtualizerHarness, { type HarnessRow } from './TimelineVirtualizerHarness.svelte';
 
@@ -71,13 +71,8 @@ describe('TimelineVirtualizer under happy-dom', () => {
     }
   });
 
-  // Row-reuse tripwire: the projection derived re-runs on every data
-  // identity change, and the keyed each writes each row into a per-key
-  // signal. Unchanged rows must keep their previous row OBJECT, or every
-  // mounted row's wrapper effects and snippet content re-fire on every
-  // streamed chunk — O(window) per reveal tick (2026-08-26, the 165Hz
-  // frame-drop attribution). `onRowRender` runs from a template expression
-  // inside the row snippet, so a count is a snippet-content re-render.
+  // Count calls from the item snippet itself. An update to one item
+  // must not propagate to other mounted rows.
   describe('row identity reuse across projection passes', () => {
     it('appending a row re-renders only the new row', async () => {
       const host = document.createElement('div');
@@ -107,7 +102,8 @@ describe('TimelineVirtualizer under happy-dom', () => {
       }
     });
 
-    it('replacing one row item re-renders exactly that row', async () => {
+    it('updates one item without projecting the same rows again', async () => {
+      const isExact = vi.fn(() => false);
       const host = document.createElement('div');
       document.body.appendChild(host);
       const counts = new Map<string, number>();
@@ -116,15 +112,21 @@ describe('TimelineVirtualizer under happy-dom', () => {
         props: {
           initialRows: makeRows(3),
           renderAll: true,
+          estimate: { at: () => 100, isExact },
           onRowRender: (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1),
         },
       });
       try {
+        expect(isExact).toHaveBeenCalled();
+        isExact.mockClear();
         counts.clear();
         app.resizeRow('row-1', 140);
         await tick();
         expect([...counts.keys()]).toEqual(['row-1']);
         expect(counts.get('row-1')).toBe(1);
+        expect(isExact).not.toHaveBeenCalled();
+        const row = host.querySelector<HTMLElement>('[data-row-id="row-1"]')!;
+        expect(row.style.height).toBe('140px');
       } finally {
         unmount(app);
         host.remove();

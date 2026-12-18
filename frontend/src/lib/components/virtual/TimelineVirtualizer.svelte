@@ -197,7 +197,7 @@
 
   let deliveredGeometryVersion = -1;
   let deliveredContentGeometryTrigger = -1;
-  let deliveredDataSnapshot: object | null = null;
+  let deliveredKeyVersion = 0;
   // The footer sits below the engine's rows, so its size moves no row:
   // only the content geometry and reading anchor delivered below read it.
   let deliveredFooterSize = untrack(() => renderFooterSize);
@@ -231,27 +231,25 @@
       untrack(applyIntrinsicViewportSize);
     }
     const currentGeometryVersion = geometryVersion;
-    const currentData = reconciledData;
+    const currentKeyVersion = keyVersion;
     const currentContentGeometryTrigger = contentGeometryTrigger;
     const currentFooterSize = renderFooterSize;
     const geometryChanged =
       currentGeometryVersion !== deliveredGeometryVersion || currentFooterSize !== deliveredFooterSize;
-    const dataChanged = currentData !== deliveredDataSnapshot;
-    const structuralChange = structurePending;
-    structurePending = false;
+    const structuralChange = currentKeyVersion !== deliveredKeyVersion;
     // Finishing an unchanged remeasurement needs this commit, but it
     // need not build a second sample or scan the window twice.
     const viewportChanged = currentContentGeometryTrigger !== deliveredContentGeometryTrigger &&
       (scrollerContentWidth !== lastGeometrySample?.width || scrollerContentHeight !== lastGeometrySample?.viewportHeight);
     deliveredGeometryVersion = currentGeometryVersion;
     deliveredFooterSize = currentFooterSize;
-    deliveredDataSnapshot = currentData;
+    deliveredKeyVersion = currentKeyVersion;
     deliveredContentGeometryTrigger = currentContentGeometryTrigger;
     // Write the spacer height and its margin together after the rows
     // move. A position write against the old extent would be clamped.
     // Keep both styles out of the template so neither resets the other.
     untrack(() => {
-      if (container && (geometryChanged || dataChanged)) container.style.height = `${position.boxHeight()}px`;
+      if (container && (geometryChanged || structuralChange)) container.style.height = `${position.boxHeight()}px`;
       const shifted = position.commit(container);
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
         engine.clearAnchorBoundary();
@@ -340,15 +338,9 @@
     onGeometry(sample);
   }
 
-  // Recomputes on EVERY data identity change (each streaming beat passes
-  // a fresh items array), even when the window and offsets held still.
-  // That reactivity is load-bearing — a mounted row's item reference must
-  // stay live for its content to update mid-stream — so gating this on
-  // engine versions alone cannot work. The rebuild is O(window)
-  // descriptors with matching keys; the keyed diff writes no DOM when
-  // geometry is unchanged.
+  // Only geometry and key changes reshape the mounted plane. Each row
+  // reads its current item separately from the same reconciled data.
   interface RenderRow {
-    item: T;
     key: unknown;
     index: number;
     offset: number;
@@ -369,13 +361,12 @@
 
   const projection = $derived.by(() => {
     void geometryVersion;
-    const current = reconciledData;
-    const currentData = current.items;
+    void keyVersion;
     const currentKeys = keyIndex.keys;
     const windowRange = engine.getWindow();
     const [start, end] = windowRange;
     const firstIndex = Math.max(0, start);
-    const lastIndex = Math.min(end, currentData.length - 1);
+    const lastIndex = Math.min(end, currentKeys.length - 1);
     const rowCount = lastIndex >= firstIndex ? lastIndex - firstIndex + 1 : 0;
     const globalRows: GlobalPlaneRow<unknown>[] = [];
     for (let i = 0; i < rowCount; i++) {
@@ -389,16 +380,14 @@
     const plane = projectVirtualPlane(globalRows, planeState, captureSurvivor, engine.getTotalSize());
     captureSurvivor = false;
     planeState = plane;
-    // An unchanged row keeps its previous OBJECT, not just its values. Check
-    // against `rowReuse` before allocating a new RenderRow so steady-state
-    // streaming ticks allocate zero descriptor objects for unchanged rows.
+    // Reuse unchanged descriptors so scrolling one row into the window
+    // leaves the surviving wrappers alone.
     const rows: RenderRow[] = [];
     const reused = new Map<unknown, RenderRow>();
     const isExact = engineEstimate.isExact;
     for (let i = 0; i < rowCount; i++) {
       const index = firstIndex + i;
       const key = currentKeys[index];
-      const item = currentData[index];
       const offset = plane.localOffsets.get(key) ?? 0;
       const measured = engine.isMeasuredAt(index);
       const observe = !(isExact?.(index) ?? false);
@@ -406,7 +395,6 @@
       let row: RenderRow;
       if (
         previous &&
-        previous.item === item &&
         previous.index === index &&
         previous.offset === offset &&
         previous.measured === measured &&
@@ -414,7 +402,7 @@
       ) {
         row = previous;
       } else {
-        row = { item, key, index, offset, measured, observe };
+        row = { key, index, offset, measured, observe };
       }
       rows.push(row);
       reused.set(key, row);
@@ -428,19 +416,11 @@
   // ------------------------------------------------------------------
   // Data changes (tail append/trim, load-older head splice, reorders)
   // ------------------------------------------------------------------
-  // Keys are compared every beat, not just lengths: a same-length upsert
-  // can REORDER rows (e.g. a queued user message repositioned to its
-  // turn tail by the interrupt promote), and a moved row keeps its DOM
-  // size — no RO delivery follows to correct a position-keyed
-  // measurement, so the stale offsets would persist until an unrelated
-  // resize (the prose-overlaps-message bug, 2026-07-03). Pure head/tail
-  // changes stay on the applyLength path (its head-splice compensation
-  // kind is load-bearing for load-older); anything else remaps measured
-  // sizes by row identity.
-  // Handle reads may reconcile several edits before either consumer
-  // runs. The plane needs to retain a survivor across head/keyed edits.
-  // The post-flush effect needs to publish any change to the keys.
-  let structurePending = false;
+  // An in-place reorder can change identity without changing length.
+  // Handle reads can also reconcile several edits before a single
+  // render. Advance the revision on every change to the keys. Keep the
+  // need to rebase separately until the mounted plane runs.
+  let revision = 0;
 
   function keysFor(items: readonly T[], start = 0, existing?: ReadonlySet<unknown>) {
     const keys: unknown[] = [];
@@ -478,13 +458,9 @@
     }
   }
 
-  // This reconciliation is a render dependency, not an effect. An effect.pre
-  // still lets Svelte derive one intermediate template from NEW data and the
-  // OLD engine range before the effect's state bump schedules its second
-  // flush. On a large head prune that transient range is empty, so every
-  // visible keyed row unmounts and remounts in one mutation batch. Reading
-  // `reconciledData` is now the only door to the render data: it updates the
-  // key index and engine together before the template reads either one.
+  // The template and synchronous handle reads reconcile through one
+  // derived so new items can never render against an old engine range.
+  // A pre-effect alone can produce an empty intermediate window on prune.
   const reconciledData = $derived.by(() => {
     const items = data;
     const prev = keyIndex.keys;
@@ -504,11 +480,11 @@
         }
       }
       if (prefixMatches) {
-        if (nextLen === prevLen) return { items };
+        if (nextLen === prevLen) return { items, revision };
         appendKeys(items);
         position.queueUpdate(engine.applyLength(nextLen, 0));
-        structurePending = true;
-        return { items };
+        revision++;
+        return { items, revision };
       }
     }
 
@@ -523,10 +499,12 @@
       position.queueUpdate(mutation.kind === 'keyed'
         ? engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys))
         : engine.applyLength(nextKeys.length, mutation.headSplice));
-      structurePending = true;
+      revision++;
     }
-    return { items };
+    return { items, revision };
   });
+
+  const keyVersion = $derived(reconciledData.revision);
 
   // Handle reads in index space answer against the data the caller passed.
   // A caller can read between a data change and the flush that renders it:
@@ -552,8 +530,8 @@
   const renderTotalSize = $derived(projection.totalSize);
   const renderHeader = $derived.by(() => {
     void geometryVersion;
-    const current = reconciledData;
-    return header && (current.items.length === 0 || engine.getWindow()[0] === 0) ? header : undefined;
+    void keyVersion;
+    return header && (engine.getItemCount() === 0 || engine.getWindow()[0] === 0) ? header : undefined;
   });
 
   const plane = $derived(projection.plane);
@@ -1078,8 +1056,9 @@
     style={`top:${plane.origin + renderHeaderSize}px;height:${plane.size}px`}
   >
     {#each rows as row (row.key)}
+      {@const item = reconciledData.items[row.index]}
       <VirtualRow
-        item={row.item}
+        {item}
         index={row.index}
         offset={row.offset}
         measured={row.measured}
