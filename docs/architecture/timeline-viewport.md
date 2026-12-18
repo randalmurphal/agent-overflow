@@ -32,6 +32,22 @@ another page or inside a group on return.
   cannot fall back to the end. A reader who moves during an explicit
   jump also owns the resulting position.
 
+## Jumping to an item
+
+`timelineRestore.svelte.ts` owns the landing. For an item outside the
+loaded window, `loadUntilItem` claims both paging edges. Pass the
+navigation's liveness check through the lookup and any run-member read.
+`releaseEndedNavigation` frees the edges on cancellation. A late reply
+cannot install its slice or release a newer claim.
+
+Resolve the item against the current groups. Opening an activity run
+can change the row index, so resolve again after the flush. Claim the
+view at the write. An unrelated layout hold can finish while a jump is
+loading, and the landing ends any remaining hold. The `timeline.jump`
+trace distinguishes an absent item from a loaded item the renderer
+cannot resolve. A row still held by the reveal gate can land at the
+last revealed row.
+
 ## Warm-up and restore
 
 Hide the first measurement corrections while a nonempty timeline restores.
