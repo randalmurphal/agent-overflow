@@ -8,7 +8,7 @@ import { mount, unmount } from 'svelte';
 import LongListVirtualizerHarness, { type LongListRow } from './LongListVirtualizerHarness.svelte';
 import type { ListAnchor } from '../../utils/scroll/list';
 import { HELD_LIMIT_PX, type HeldLimits } from '../../utils/virtual/heldRows';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 
 const VIEWPORT_PX = 600;
 const LIMITS: HeldLimits = { span: 20_000, limit: 30_000, edge: 5_000 };
@@ -89,7 +89,7 @@ describe('LongListVirtualizer', () => {
     const heights: number[] = [];
     const off = harness.observeHeight(height => heights.push(height));
     detachOld();
-    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    wheelIntent(scrollEl, 120);
     harness.preserveScrollAnchor(5000);
     await raf();
     expect(scrollEl.scrollTop).toBe(2000);
@@ -366,10 +366,9 @@ describe('LongListVirtualizer', () => {
     expect(harness.handle()!.rowTop(900)).toBeUndefined();
 
     // Only input after the request can revoke it.
-    const wheel = () => scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
-    wheel();
+    wheelIntent(scrollEl, -1);
     harness.handle()!.scrollToIndex(900);
-    wheel();
+    wheelIntent(scrollEl, -1);
     await settle(scrollEl);
 
     expect(harness.handle()!.rowTop(900)).toBeUndefined();
