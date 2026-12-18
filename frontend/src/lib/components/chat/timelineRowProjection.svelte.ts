@@ -1,13 +1,6 @@
-// Node-derivation pipeline for MessageTimeline: raw pane items → grouped
-// structural nodes → the reveal-gated list → activity runs, which is what
-// the virtualizer actually renders. Also owns the small per-row read
-// helpers (current leaf item, response-pill duration) that the template
-// calls per rendered node.
-//
-// Everything here is invalidated by STRUCTURE ONLY (`timelineRevision`,
-// the run registry, the two run settings). Item content that changes
-// within a turn is resolved by the row components against the store, so a
-// streaming delta never re-enters this file.
+// Group the loaded rows, apply the live reveal boundary and form activity
+// runs. Row components read content by id, so a streaming update does not
+// rebuild the virtualizer's input.
 
 import { untrack } from 'svelte';
 import type {
@@ -17,7 +10,6 @@ import type {
   TimelineSource,
   TimelineWindow,
 } from '../../stores/threadPaneRoles';
-import type { Item } from '../../types/models';
 import { formatElapsedSeconds } from '../../utils/format';
 import {
   enforceUniqueTimelineNodeKeys,
@@ -58,35 +50,12 @@ export interface TimelineRowProjection {
   readonly revealedNodes: TimelineNode[];
   readonly codexReceiverLabels: ReadonlyMap<string, string>;
   readonly rowDecorations: TimelineRowDecorationSets;
-  currentTimelineLeafItem(node: TimelineNode): Item | null;
   responsePillDuration(node: TimelineNode): string;
 }
 
 export function createTimelineRowProjection(
   options: TimelineRowProjectionOptions,
 ): TimelineRowProjection {
-  function currentTimelineLeafItem(node: TimelineNode): Item | null {
-    if (node.kind !== 'leaf') return null;
-    return options.getPane().getItemById(node.item.id) ?? node.item;
-  }
-
-  // ONE structural derivation: the expensive grouping pipeline runs only
-  // when the item window changes shape (a `timelineRevision` bump), and
-  // what it produces is a SNAPSHOT. Every row component resolves its own
-  // current items against the store — `TimelineLeaf` and `ReadGroupRow`
-  // by id, `SubagentGroup` for its parent / descendant count / latest-action
-  // preview, `WaitGroup` through the leaves it renders — so ordinary
-  // streaming never rebuilds the virtualizer data array.
-  //
-  // There used to be a second phase here that patched fresh item refs
-  // into the child-bearing roots. It was the last consumer-facing reason
-  // for a group card to read stale node fields, and it was TRACKED: any
-  // write to any group descendant (a smoother reveal tick, up to 48Hz)
-  // invalidated it and therefore the reveal gate, the run wrapping over
-  // every node, and the virtualizer's whole data array. Moving the three
-  // reads it existed for into the card removed the need, not just the
-  // cost — the card is also where the walk is bounded by what is
-  // actually mounted.
   // An agent's message is not held for its echo: it is in no composer
   // preview to stand in for it, so the timeline shows it once dispatched.
   // A registry write that leaves the same IDs pending keeps the same set, so
@@ -254,7 +223,6 @@ export function createTimelineRowProjection(
     get rowDecorations() {
       return rowDecorations;
     },
-    currentTimelineLeafItem,
     responsePillDuration,
   };
 }

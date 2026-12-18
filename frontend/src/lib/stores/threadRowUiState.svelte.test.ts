@@ -990,14 +990,29 @@ describe('createThreadRowUiState', () => {
       expect(collapsedSig).not.toBe(expanded.expansionSignature());
     });
 
-    it('reflects an expanded payload handle', async () => {
+    it('reflects opening and closing a payload between measurements', async () => {
       // Expanding reads the payload's preview.
       setBindingMock('GetPayloadPreview', async () => ({ data: 'x', nextOffset: 1, totalSize: 1, isComplete: true }));
       const rowUiState = rowUiForTest();
       const handle = mountedExpansion(rowUiState.retainExpansionStateForPayload('payload-a', 'thread-a', { payloadVersion: 1 }));
+      expect(rowUiState.expansionSignature()).toBe('');
       await handle.expand();
       expect(handle.expanded).toBe(true);
-      expect(rowUiState.expansionSignature()).toContain('p:');
+      expect(rowUiState.expansionSignature()).toBe('p:y:payload-a');
+      handle.collapse();
+      expect(rowUiState.expansionSignature()).toBe('');
+    });
+
+    it('stops counting an open row as soon as it leaves retention', async () => {
+      const item = makeItem({ id: 'thought', kind: 'thinking' });
+      const rows = rowUiForTest([item]);
+      const handle = mountedExpansion(rows.retainExpansionStateFor(item));
+      expect(rows.expansionSignature()).toBe('');
+      await handle.expand();
+      expect(rows.expansionSignature()).toBe('p:i:thought:default');
+      rows.disposeItems([item]);
+      expect(handle.expanded).toBe(true);
+      expect(rows.expansionSignature()).toBe('');
     });
 
     it('is deterministic regardless of expansion order (capture == restore)', () => {

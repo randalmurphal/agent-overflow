@@ -26,6 +26,9 @@ import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { mockLocalImage } from '../../../test/mocks/attachmentTransfer';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
+import { getThreadSizePriors, sizePriorsAtGeometry } from '../../utils/virtual/priors';
+import { nodeSignature } from '../../utils/timelineStructureSignature';
+import { typographySignature } from '../../stores/settings.svelte';
 import { acquireLocalImage } from '../../stores/localImageCache';
 import { imageTierFor } from '../../stores/imageTiers';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -227,7 +230,92 @@ function createPhaseMonitor(scrollEl: HTMLElement): PhaseMonitor {
 // ---------------------------------------------------------------------------
 // Scroll choreography
 // ---------------------------------------------------------------------------
+async function returnToBottom(scrollEl: HTMLElement): Promise<void> {
+  await userScrollTo(scrollEl, scrollEl.scrollHeight);
+  // Keep the scrollbar at the end as the remounted rows take their measured heights.
+  for (let i = 0; i < 3; i++) {
+    await raf();
+    if (distanceToBottom(scrollEl) > QUIET_BOTTOM_EPSILON_PX) scrollEl.scrollTop = scrollEl.scrollHeight;
+  }
+}
+
 describe('scroll-away/return remount outcomes (real MessageTimeline × Chromium)', () => {
+  it('keeps heights measured between the two ends of a continuous scroll', async () => {
+    const threadId = 'thread-priors-scroll';
+    const seed = seedTimelineItems(threadId, SEED_PROSE);
+    const items = Array.from({ length: 110 }, (_, i) => ({
+      ...seed[i % seed.length], id: `seed-${i}`, turnIndex: i,
+    }));
+    const { pane, scrollEl, host } = await mountTimeline(threadId, items, QUIET_BOTTOM);
+    const middle = 55;
+    const key = nodeSignature({ kind: 'leaf', item: items[middle] }, () => undefined);
+    function capture() {
+      expect(scrollEl.querySelector(`[data-row-index="${middle}"]`)).toBeNull();
+      pane.scrollController!.persistSizePriors!();
+      return sizePriorsAtGeometry(getThreadSizePriors(threadId)!, {
+        width: host.clientWidth,
+        typography: typographySignature(),
+      })!.rows.get(key);
+    }
+    expect(capture()).toBeUndefined();
+    await userScrollTo(scrollEl, 0, 16);
+    await waitForQuietTop(scrollEl, items.length - 1, 'read to top', SETTLE);
+    expect(capture()).toBeGreaterThan(0);
+  });
+
+  it.each(['text', 'width'])('keeps measured rows without assigning an old height to a new %s', async (change) => {
+    const threadId = `thread-priors-${change}`;
+    const items = seedTimelineItems(threadId, SEED_PROSE);
+    const last = items.length - 1;
+    items[last] = { ...items[last], status: 'streaming', rev: 1 };
+    const tail = items[last];
+    const { pane, scrollEl, host } = await mountTimeline(threadId, items, QUIET_BOTTOM);
+    const row = () => scrollEl.querySelector(`[data-row-index="${last}"]`)?.closest('[data-virtual-row]');
+    function capture() {
+      pane.scrollController!.persistSizePriors!();
+      const bucket = sizePriorsAtGeometry(getThreadSizePriors(threadId)!, {
+        width: host.clientWidth,
+        typography: typographySignature(),
+      });
+      const item = pane.getItemById(tail.id)!;
+      return bucket!.rows.get(nodeSignature({ kind: 'leaf', item }, () => item));
+    }
+    const original = row()!.getBoundingClientRect().height;
+    expect(capture()).toBe(original);
+
+    await userScrollTo(scrollEl, 0);
+    await waitForQuietTop(scrollEl, last, 'scroll away', SETTLE);
+    expect(capture()).toBe(original);
+    if (change === 'text') {
+      pane.upsertItem({ ...tail, summary: 'more words '.repeat(290), rev: 2, updatedAt: 300 });
+    } else {
+      host.style.width = '392px';
+    }
+    await waitForQuietTop(scrollEl, last, 'change while away', SETTLE);
+    expect(row()).toBeUndefined();
+    expect(capture()).toBeUndefined();
+
+    // The element exists before its first resize report. A switch away
+    // here must not save what the engine remembers from the last mount.
+    const atMount: (number | undefined)[] = [];
+    const observer = new MutationObserver(() => {
+      if (!row()) return;
+      observer.disconnect();
+      atMount.push(capture());
+    });
+    observer.observe(scrollEl, { childList: true, subtree: true });
+    try {
+      await returnToBottom(scrollEl);
+    } finally {
+      observer.disconnect();
+    }
+    expect(atMount).toEqual([undefined]);
+    await waitForQuietBottom(scrollEl, 'read the changed row', QUIET_BOTTOM);
+    const actual = row()!.getBoundingClientRect().height;
+    expect(actual).toBeGreaterThan(original);
+    expect(capture()).toBe(actual);
+  });
+
   it('measures a row when a first width selects already cached image bytes', async () => {
     const threadId = 'cached-image';
     const path = '/tmp/workspace/shot.png';
@@ -270,16 +358,7 @@ describe('scroll-away/return remount outcomes (real MessageTimeline × Chromium)
       phases.push(monitor.end());
 
       monitor.begin(`c${cycle}-return`);
-      await userScrollTo(scrollEl, scrollEl.scrollHeight);
-      // Landing clamp: if late remount settling extends scrollHeight under
-      // us, nudge to the true bottom like a user holding the scrollbar at
-      // the end, then wait for quiet.
-      for (let i = 0; i < 3; i++) {
-        await raf();
-        if (distanceToBottom(scrollEl) > QUIET_BOTTOM_EPSILON_PX) {
-          scrollEl.scrollTop = scrollEl.scrollHeight;
-        }
-      }
+      await returnToBottom(scrollEl);
       await waitForQuietBottom(scrollEl, `cycle ${cycle} return`, QUIET_BOTTOM);
       phases.push(monitor.end());
 

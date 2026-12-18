@@ -101,6 +101,8 @@
     /** The stable mounted-row plane. */
     renderPlane?: HTMLDivElement;
     onscroll?: (offset: number) => void;
+    /** One recorder per resize delivery, called with the items the rows rendered. */
+    beginMeasurements?: () => (item: T, height: number) => void;
     /** The scroll owner: performs every write and, when controller-backed,
      * supplies ledger reads and the reading-anchor policy. See
      * `VirtualizerScrollHost`. */
@@ -123,6 +125,7 @@
     renderAll = false,
     renderPlane = $bindable(),
     onscroll,
+    beginMeasurements,
     scrollHost,
     children,
   }: Props = $props();
@@ -568,6 +571,9 @@
   const rowIndexes = new WeakMap<Element, number>();
   // `setRowIndex` removes the previous mapping so a head prune releases old rows.
   const rowElementByIndex = new Map<number, HTMLElement>();
+  // The engine can keep a measurement across mounts. Only a delivery
+  // for this element can confirm the size of its current mount.
+  const mountedHeights = new WeakMap<Element, number>();
   let observedScroller: HTMLElement | undefined;
   let observedWidthRef: HTMLElement | undefined;
 
@@ -702,6 +708,7 @@
             maxFirstMeasureCorrectionPx = correction;
           }
         }
+        mountedHeights.set(target, height);
         resizes.push([index, height]);
       }
     }
@@ -711,6 +718,11 @@
       // A jump can resume follow between a sample and its measurement.
       const reference = position.readingAnchorWanted() ? reading.reference(position.readingEdge()) : undefined;
       position.update(engine.applyMeasurements(resizes, reference));
+      if (beginMeasurements) {
+        const record = beginMeasurements();
+        const first = mounted[0].row.index;
+        for (const [index, height] of resizes) record(mounted[index - first].item, height);
+      }
     }
     if (intrinsicViewportLimitCss !== undefined) applyIntrinsicViewportSize();
     const [windowStartAfter, windowEndAfter] = engine.getWindow();
@@ -1008,9 +1020,17 @@
 
   // Keyed reads of the rows the engine holds. They never reconcile, so code
   // that computes `data` can call them without reading its own result.
-  export function measuredSizes(): Map<unknown, number> {
-    const sizes = engine.takeSnapshot();
+  export function measuredSizes(range: 'mounted' | 'held'): Map<unknown, number> {
     const measured = new Map<unknown, number>();
+    if (range === 'mounted') {
+      for (const { row } of mounted) {
+        const element = rowElementByIndex.get(row.index);
+        const height = element && mountedHeights.get(element);
+        if (height !== undefined) measured.set(row.key, height);
+      }
+      return measured;
+    }
+    const sizes = engine.takeSnapshot();
     for (let index = 0; index < sizes.length; index++) {
       if (sizes[index] !== UNMEASURED) measured.set(keyIndex.keys[index], sizes[index]);
     }

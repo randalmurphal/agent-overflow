@@ -284,7 +284,6 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     item: Item,
     rowOptions: RowExpansionStateOptions = {},
   ): PayloadExpansionLease {
-    const loadMode = rowOptions.loadMode ?? 'preview';
     const stateKey = rowOptions.stateKey ?? 'default';
     const key = expansionKey('item', item.threadId, item.id, rowOptions);
     const cached = expansionStates.get(key);
@@ -300,25 +299,14 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     const currentCacheEnabled = (): boolean => rowCacheEnabled(rowOptions.cacheEnabled, getCurrentItem());
     return createExpansionLease(
       key,
+      { kind: 'item', itemId, stateKey },
+      () => getCurrentItem()?.payloadId,
+      () => getCurrentItem()?.threadId,
       {
-        kind: 'item',
-        itemId,
-        stateKey,
+        ...rowOptions,
+        payloadVersion: () => currentPayloadVersion(getCurrentItem()),
+        cacheEnabled: currentCacheEnabled,
       },
-      rowOptions.loadOnMount === true,
-      () => createPayloadExpansion(
-        () => getCurrentItem()?.payloadId,
-        () => getCurrentItem()?.threadId,
-        {
-          payloadVersion: () => currentPayloadVersion(getCurrentItem()),
-          loadMode,
-          loadOnMount: rowOptions.loadOnMount,
-          previewBytes: rowOptions.previewBytes,
-          chunkBytes: rowOptions.chunkBytes,
-          requestTimeoutMs: rowOptions.requestTimeoutMs,
-          cacheEnabled: currentCacheEnabled,
-        },
-      ),
     );
   }
 
@@ -327,7 +315,6 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     threadId: string,
     payloadOptions: PayloadExpansionStateOptions = {},
   ): PayloadExpansionLease {
-    const loadMode = payloadOptions.loadMode ?? 'preview';
     const key = expansionKey('payload', threadId, payloadId, payloadOptions);
     const cached = expansionStates.get(key);
     if (cached) {
@@ -337,33 +324,19 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
 
     return createExpansionLease(
       key,
-      {
-        kind: 'payload',
-        payloadId,
-        payloadKey: payloadRetentionKey(threadId, payloadId),
-      },
-      payloadOptions.loadOnMount === true,
-      () => createPayloadExpansion(
-        () => payloadId,
-        () => threadId,
-        {
-          payloadVersion: payloadOptions.payloadVersion,
-          loadMode,
-          loadOnMount: payloadOptions.loadOnMount,
-          previewBytes: payloadOptions.previewBytes,
-          chunkBytes: payloadOptions.chunkBytes,
-          requestTimeoutMs: payloadOptions.requestTimeoutMs,
-          cacheEnabled: payloadOptions.cacheEnabled,
-        },
-      ),
+      { kind: 'payload', payloadId, payloadKey: payloadRetentionKey(threadId, payloadId) },
+      payloadId,
+      threadId,
+      payloadOptions,
     );
   }
 
   function createExpansionLease(
     key: string,
     owner: ExpansionRegistryOwner,
-    autoExpands: boolean,
-    create: () => PayloadExpansionHandle,
+    payloadId: string | (() => string | undefined),
+    threadId: string | (() => string | undefined),
+    config: PayloadExpansionOptions,
   ): PayloadExpansionLease {
     let handle: PayloadExpansionHandle | undefined;
     // Entries are created lazily from whichever row component first asks,
@@ -373,13 +346,16 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     // it, every entry pins that row instance's props, scopes, and
     // detached DOM for the entry's whole lifetime.
     const dispose = $effect.root(() => {
-      handle = create();
+      handle = createPayloadExpansion(payloadId, threadId, {
+        ...config,
+        onExpandedChange: invalidatePayloadSignature,
+      });
     });
     if (!handle) {
       dispose();
       throw new Error('Failed to create payload expansion state');
     }
-    const entry = { key, handle, dispose, owner, leases: 0, autoExpands };
+    const entry = { key, handle, dispose, owner, leases: 0, autoExpands: config.loadOnMount === true };
     expansionStates.set(key, entry);
     indexExpansion(entry);
     return retainExpansionEntry(entry);
@@ -417,6 +393,7 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
   function pruneExpansion(entry: ExpansionRegistryEntry): void {
     if (expansionStates.get(entry.key) !== entry) return;
     expansionStates.delete(entry.key);
+    if (payloadSignature) invalidatePayloadSignature();
     if (entry.leases === 0) disposeExpansion(entry);
   }
 
@@ -601,11 +578,28 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
     messageUi.clear();
   }
 
-  // See the interface doc. Serializes only USER deviations from default —
-  // the collapseDiffPreviews setting and a payload's default-collapsed height
-  // are identical at capture and restore, so defaults never change row
-  // heights across a switch and are not stamped. Read imperatively (capture
-  // on settle, restore on mount), never inside a reactive scope.
+  // A resize batch needs the expansion state at measurement time. Reuse
+  // the payload segment so a text resize skips every unopened handle.
+  let payloadSignature: string | undefined = '';
+
+  function invalidatePayloadSignature(): void {
+    payloadSignature = undefined;
+  }
+
+  function expandedPayloadSignature(): string {
+    const expandedPayloads: string[] = [];
+    for (const entry of expansionStates.values()) {
+      if (!entry.handle.expanded) continue;
+      const owner = entry.owner;
+      expandedPayloads.push(
+        owner.kind === 'item' ? `i:${owner.itemId}:${owner.stateKey}` : `y:${owner.payloadId}`,
+      );
+    }
+    return expandedPayloads.length ? 'p:' + expandedPayloads.sort().join(',') : '';
+  }
+
+  // Read imperatively at measurement, capture and replay. Default diff
+  // heights are already part of the display settings in the geometry key.
   function expansionSignature(): string {
     const parts: string[] = [];
     if (subagentGroupExpandedKeys.size > 0) {
@@ -622,17 +616,8 @@ export function createThreadRowUiState(options: ThreadRowUiStateOptions): Thread
       }
     }
     if (diffs.length > 0) parts.push('d:' + diffs.sort().join(','));
-    const expandedPayloads: string[] = [];
-    for (const entry of expansionStates.values()) {
-      if (!entry.handle.expanded) continue;
-      const owner = entry.owner;
-      expandedPayloads.push(
-        owner.kind === 'item' ? `i:${owner.itemId}:${owner.stateKey}` : `y:${owner.payloadId}`,
-      );
-    }
-    if (expandedPayloads.length > 0) {
-      parts.push('p:' + expandedPayloads.sort().join(','));
-    }
+    payloadSignature ??= expandedPayloadSignature();
+    if (payloadSignature) parts.push(payloadSignature);
     return parts.join('|');
   }
 

@@ -1,23 +1,7 @@
-// The localStorage-backed SizePriorsStorageAdapter (utils/virtual/priors.ts):
-// makes per-thread row-size priors survive an app restart, not just a
-// same-session thread switch. priors.ts stays DOM-free by design, so this
-// module owns every localStorage read/write and plugs itself into
-// priors.ts's storage-adapter seam via `setSizePriorsStorageAdapter`.
-//
-// Storage shape: one JSON entry per thread under
-// `agent-overflow.sizePriors.v3.<threadId>`, holding that thread's geometry
-// buckets as
-// `{ buckets: [geometryKey, { expansionSig, rows: [[sig, px], ...] }][] }`
-// in LRU order (most recently captured geometry LAST), plus one JSON
-// string[] index under `agent-overflow.sizePriors.v3.index` (same LRU
-// order over threads) so a 50-thread storage cap can evict the oldest
-// thread without scanning every key. The `v3` segment is a schema
-// version: `install` sweeps any `agent-overflow.sizePriors.*` key that
-// isn't under the current version, which is how a shape change ships:
-// stale keys are dropped, never migrated. v1 stored one row map per
-// thread under a single numeric width; v3 keys each map by width PLUS
-// typography signature, so v1 entries are swept rather than
-// reinterpreted. (There was never a v2 on disk.)
+// Store measured row heights under one versioned key per thread and
+// one index of thread ids in LRU order. Each thread holds its recent
+// geometry buckets in LRU order. Install sweeps older versions because
+// their heights can be paired with the wrong content or layout.
 //
 // Writes are debounced (trailing, ~1s) and coalesced per thread — a
 // streaming thread's rapid captures collapse into one write per quiet
@@ -44,7 +28,7 @@ import { documentHidden } from '../pageVisibility';
 import { readStorageValue, removeStorageValue, storageAvailable, storageKeysWithPrefix } from '../webStorage';
 
 const PREFIX = 'agent-overflow.sizePriors.';
-const VERSION_PREFIX = `${PREFIX}v3.`;
+const VERSION_PREFIX = `${PREFIX}v4.`;
 const INDEX_KEY = `${VERSION_PREFIX}index`;
 const MAX_STORED_THREADS = 50;
 const FLUSH_DEBOUNCE_MS = 1000;

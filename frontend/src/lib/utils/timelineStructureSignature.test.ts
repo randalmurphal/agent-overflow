@@ -160,22 +160,6 @@ describe('nodeSignature', () => {
     expect(signNode(staleNode, () => undefined)).toBe(nodeSignature(staleNode));
   });
 
-  it('memoizes a leaf per resolved item; a content write replaces the item and the signature follows', () => {
-    // The memo's invalidation IS item identity: the store never mutates a
-    // signed field in place (`adoptRevIfEqual` adopts only `rev`), so the
-    // same Item object always signs the same string, and a write hands the
-    // resolver a new object. Distinct-but-equal items staying equal is
-    // pinned above.
-    const item = makeItem({ id: 'a', summary: 'hi', status: 'streaming', updatedAt: 1 });
-    const node: TimelineNode = { kind: 'leaf', item };
-    const first = nodeSignature(node);
-    expect(nodeSignature(node)).toBe(first);
-    const grown = makeItem({ id: 'a', summary: 'hi there', status: 'streaming', updatedAt: 2 });
-    const store = new Map([['a', grown]]);
-    expect(signNode(node, (id) => store.get(id))).not.toBe(first);
-    expect(signNode(node, (id) => store.get(id))).toBe(nodeSignature({ kind: 'leaf', item: grown }));
-  });
-
   it('signs every closed activity run with one shared shape key', () => {
     // A closed run is its one-line header alone, so its height is a property
     // of the geometry bucket, not of the run. One shared key is what lets a

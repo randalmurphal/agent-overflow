@@ -174,7 +174,7 @@
   /** Row heights for a plan: what the virtualizer measured for the rows
    * it holds, by key, else the estimate. */
   function sizesFor(keys: readonly unknown[]): (index: number) => number {
-    const measured = list?.measuredSizes();
+    const measured = list?.measuredSizes('held');
     if (!measured?.size) return (index) => estimate.at(index);
     return (index) => measured.get(keys[index]) ?? estimate.at(index);
   }
