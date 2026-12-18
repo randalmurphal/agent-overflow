@@ -509,7 +509,9 @@ func (a *App) takeFlushDispatch(threadID string, dropped bool) []triage.QueuedFl
 // wantedFlushItems checks both a put-back and the next dispatch under
 // the mutation lock. A cancellation that lost to a committed write left
 // its row intact. Once the provider refuses that write the receipt rules
-// out another attempt, including a retry that never waited on the queue.
+// out another attempt. Retire its row and disarm its delivery stop.
+// Rowless recovery copies still need the receipt check. Put-back keeps
+// copies on a read error, but commit cannot proceed until a read succeeds.
 func (a *App) wantedFlushItems(threadID string, items []triage.QueuedFlushItem) (map[string]bool, error) {
 	present, err := a.store.FlushQueueItemsPresent(threadID, rowIDs(items))
 	if err != nil {
@@ -526,10 +528,7 @@ func (a *App) wantedFlushItems(threadID string, items []triage.QueuedFlushItem) 
 		if err := json.Unmarshal(item.Payload, &payload); err != nil {
 			return nil, fmt.Errorf("read queued request: %w", err)
 		}
-		if len(payload.JoinedSendIDs) > 0 {
-			continue
-		}
-		cancelled, err := a.cancelledFlushRequest(threadID, payload.SendID)
+		cancelled, err := a.cancelledFlushRequest(threadID, payload.SendID, payload.JoinedSendIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -546,7 +545,12 @@ func (a *App) wantedFlushItems(threadID string, items []triage.QueuedFlushItem) 
 	return present, nil
 }
 
-func (a *App) cancelledFlushRequest(threadID, sendID string) (bool, error) {
+func (a *App) cancelledFlushRequest(threadID, sendID string, joined []string) (bool, error) {
+	// A recovered join is one stored message. Its first id alone
+	// cannot authorize dropping the other members.
+	if len(joined) > 0 {
+		return false, nil
+	}
 	token := threadRequestSendIDToken(sendID)
 	if token == "" {
 		return false, nil
@@ -623,8 +627,8 @@ func (a *App) retireWithdrawnCopies(threadID string, copies []triage.QueuedFlush
 
 // commitFlushGroup is a group's commit point, before anything of the group
 // is persisted or written: under the thread's mutation lock, which a
-// withdrawal takes, it reads in one statement which of the group's messages
-// still have their rows, drops the others from the group and from the batch
+// withdrawal takes, it checks which messages are still wanted,
+// drops the others from the group and from the batch
 // the worker holds, and marks the rest as being written, which a
 // withdrawal from now on finds dispatched (flushItemWritten). A withdrawal
 // and a send of one message are thereby ordered: whichever takes the lock
@@ -2055,7 +2059,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 			// Codex and ACP steer one message at a time. A fresh start
 			// after refusal is another write, even on the same session.
-			cancelled, checkErr := a.cancelledFlushRequest(threadID, joined.sendID)
+			cancelled, checkErr := a.cancelledFlushRequest(threadID, joined.sendID, joinedMeta.JoinedSendIDs)
 			if checkErr != nil {
 				return nil, eagerPersist, requeue, "", unclaim(checkErr)
 			}

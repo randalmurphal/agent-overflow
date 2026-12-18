@@ -1067,9 +1067,9 @@ func TestARequeueOutcomeJoinKeepsBothComposerRestores(t *testing.T) {
 
 // Cancellation loses to a committed write. A refusal proves that write
 // could not deliver the request, so neither retry path may send it again.
-func TestCancelledRequestAfterCommit(t *testing.T) {
+func TestCancelledRequestAtCommit(t *testing.T) {
 	t.Parallel()
-	for _, outcome := range []string{"not-steerable", "no-active-turn", "ok"} {
+	for _, outcome := range []string{"before commit", "not-steerable", "no-active-turn", "ok"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
@@ -1078,7 +1078,12 @@ func TestCancelledRequestAfterCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			q := &codexQueue{app: f.app, thread: target}
-			q.liveSteering(t, outcome)
+			before := outcome == "before commit"
+			steer := outcome
+			if before {
+				steer = "ok"
+			}
+			q.liveSteering(t, steer)
 			if err := f.app.store.InsertTurn(store.Turn{TurnID: "turn-3", ThreadID: target.ID, TurnIndex: 3, StartedAt: time.Now().UnixMilli()}); err != nil {
 				t.Fatal(err)
 			}
@@ -1094,7 +1099,14 @@ func TestCancelledRequestAfterCommit(t *testing.T) {
 			tail, _ := queueHeldPersonMessage(t, f.app, target.ID, "keep this")
 			resumeFlushDispatch(f.app)
 			var cancelErr error
-			q.atGroupCommit(1, true, func() {
+			q.atGroupCommit(1, !before, func() {
+				if before {
+					// The receipt settled, but the cancelling caller has not
+					// reached removeQueuedItem yet.
+					stop := stopFromAgentsTray()
+					_, cancelErr = f.app.cancelOpenReceipt(ack.Token, threadRequestSenderCancel, &stop, &store.ThreadRequestReceipt{})
+					return
+				}
 				_, cancelErr = f.adapter().Cancel(t.Context(), f.callerIdentity(), threadtools.CancelCall{Token: ack.Token})
 			})
 			q.flush(t)
@@ -1103,6 +1115,9 @@ func TestCancelledRequestAfterCommit(t *testing.T) {
 			}
 			if r := f.receipt(t, ack.Token); r.State != store.ThreadReceiptCancelled {
 				t.Fatalf("receipt = %+v", r)
+			}
+			if _, armed := f.app.disarmRequestCancel(ack.Token); armed != (outcome == "ok") {
+				t.Errorf("cancel armed = %v after %s", armed, outcome)
 			}
 			if q.sent(id) != (outcome == "ok") {
 				t.Errorf("request awaiting delivery = %v after %s", q.sent(id), outcome)
