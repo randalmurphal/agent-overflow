@@ -291,6 +291,16 @@ export function workerOwnedSvelteTimer(code: string): string {
   return code.replace('setTimeout(', `(globalThis[Symbol.for(${JSON.stringify(WORKER_TIMEOUT_KEY)})] ?? setTimeout)(`);
 }
 
+// The browser project imports Svelte from Vite's dependency bundle. By the
+// time normal transforms see it, events.js has already been combined.
+export const prebundleSvelteTimer = {
+  name: 'test-worker-svelte-event-slot',
+  transform: {
+    filter: { id: `**/node_modules/${SVELTE_EVENTS}` },
+    handler: workerOwnedSvelteTimer,
+  },
+};
+
 const HOOKS = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll']);
 // A setup file runs again for each test file, and its hooks are that file's.
 const SETUP_FILE = /^src\/test\/setup[^/]*\.ts$/;

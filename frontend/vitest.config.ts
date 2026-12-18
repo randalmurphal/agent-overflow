@@ -7,7 +7,7 @@ import { globSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { threadPaneTracker } from './src/test/config/threadPaneTracker.ts';
-import { testResetsPlugin } from './src/test/config/testResetsPlugin.ts';
+import { prebundleSvelteTimer, testResetsPlugin } from './src/test/config/testResetsPlugin.ts';
 import { rawImportsPlugin } from './src/test/config/rawImportsPlugin.ts';
 import { importTrackerPlugin } from './src/test/config/importTrackerPlugin.ts';
 import { expectFrozenIsolatedFiles, usesModuleGraphApi } from './src/test/config/moduleGraphApi.ts';
@@ -172,6 +172,7 @@ export function browserProject(name: string, include: string[], exclude: string[
     // current suite" on a cold cache. `include` lists only what no scanned
     // file imports statically.
     optimizeDeps: {
+      rolldownOptions: { plugins: [prebundleSvelteTimer] },
       include: ['@testing-library/svelte', 'katex'],
       entries: [
         'src/**/*.svelte',

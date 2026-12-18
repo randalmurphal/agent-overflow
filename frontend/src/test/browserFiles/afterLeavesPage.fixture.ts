@@ -1,5 +1,7 @@
 // Runs after leavesPage.fixture.ts in the same page.
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { mount, unmount } from 'svelte';
+import EventSlotTarget from '../integration/svelte-patch-fixtures/EventSlotTarget.svelte';
 import { page } from 'vitest/browser';
 import { shippedFontsLoaded } from '../browserFonts';
 import { fixtureState } from './fixtureState';
@@ -37,4 +39,20 @@ it('starts on a clean page that kept its modules, fonts, stylesheet and masks', 
   await new Promise((resolve) => requestAnimationFrame(resolve));
   expect({ windowHits: fixtureState.windowHits, intervalTicks: fixtureState.intervalTicks, frames: fixtureState.frames })
     .toEqual({ windowHits: before.windowHits, intervalTicks: before.intervalTicks, frames: before.frames });
+});
+
+it("leaves Svelte's event cleanup on the page clock", () => {
+  const onClicked = vi.fn();
+  const target = document.body.appendChild(document.createElement('div'));
+  const app = mount(EventSlotTarget, { target, props: { onClicked } });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    target.querySelector('button')!.click();
+    expect(onClicked).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    unmount(app);
+    target.remove();
+  }
 });
