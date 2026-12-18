@@ -8,6 +8,10 @@ export function findHighlightName(key: string): string {
   return `ao-find-${key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 }
 
+export async function reviewHighlightName(review: Locator): Promise<string> {
+  return findHighlightName(`${await review.getAttribute('data-pane-id')}#review`);
+}
+
 /** The ranges painted under a highlight name, as text. */
 export function painted(page: Page, name: string): Promise<string[]> {
   return page.evaluate((n) => {

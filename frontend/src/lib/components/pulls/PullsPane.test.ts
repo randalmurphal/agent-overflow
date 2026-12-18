@@ -54,7 +54,7 @@ describe("a row's menu", () => {
 
     await waitFor(() => expect(within(menu()).getByTestId('open-with-agent-new-thread')).toHaveTextContent('New thread on feature-6'));
     expect(selectedPR(PULLS_PANE)).toBeNull();
-    expect(view.getByTestId('pulls-list-column')).not.toHaveClass('hidden');
+    expect(view.getByTestId('pulls-list-column')).not.toHaveAttribute('inert');
     expect(view.queryByTestId('review-pane')).toBeNull();
     expect(trigger.isConnected).toBe(true);
     expect(mocks.threads).toHaveBeenCalledWith(expect.objectContaining({ headRefName: 'feature-6' }));
@@ -166,6 +166,7 @@ describe('Back on compact', () => {
     await fireEvent.click(within(document.body).getAllByTestId('review-ci-job')[0]!);
     await waitFor(() => expect(view.getByTestId('review-ci-log')).toBeInTheDocument());
 
+    expect(view.getByTestId('pulls-list-column')).toHaveAttribute('inert');
     expect(view.queryByTestId('review-ci-log-back')).toBeNull();
     await fireEvent.click(view.getByTestId('pulls-back'));
     await waitFor(() => expect(view.getByTestId('pipeline-view-empty')).toBeInTheDocument());
@@ -173,7 +174,7 @@ describe('Back on compact', () => {
 
     await fireEvent.click(view.getByTestId('pulls-back'));
     await waitFor(() => expect(view.queryByTestId('pipeline-view')).toBeNull());
-    expect(view.getByTestId('pulls-list-column')).not.toHaveClass('hidden');
+    expect(view.getByTestId('pulls-list-column')).not.toHaveAttribute('inert');
     expect(stepPullsBack()).toBe(false);
   });
 

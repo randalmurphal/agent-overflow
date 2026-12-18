@@ -12,8 +12,11 @@ import PullsPane, { PULLS_SPLIT } from './PullsPane.svelte';
 import { SPLIT_KEY_STEP_PX as LIST_KEY_STEP_PX } from '../shared/splitWidth.svelte';
 import { appStorageGet, appStorageSet } from '../../stores/appStorage';
 import { __setTransportStatusForTest, getTransportStatus } from '../../stores/transportStatus.svelte';
-import { PULLS_PANE, installPullsPaneMocks, pullRowKey, resetPullsPane } from '../../../test/helpers/pullsPane';
-import { waitFor } from '../../../test/helpers/browserFrames';
+import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
+import { applyPullsSnapshot } from '../../stores/pullsPage.svelte';
+import { HOME_BACKEND } from '../../transport/backendKey';
+import { PULLS_PANE, installPullsPaneMocks, pullItem, pullRowKey, pullsProject, pullsSnapshot, resetPullsPane } from '../../../test/helpers/pullsPane';
+import { virtualRowsPlaced, waitFor } from '../../../test/helpers/browserFrames';
 
 const { detailMin: DETAIL_MIN_PX, listMax: LIST_MAX_PX, listMin: LIST_MIN_PX } = PULLS_SPLIT;
 
@@ -108,6 +111,37 @@ it('resizes from the keyboard through the same clamp, with its value announced',
   await userEvent.keyboard('{PageUp}');
   await waitFor(() => width('pulls-list-column') === LIST_MIN_PX, 'four steps narrower');
   expect(appStorageGet('pullsListWidth')).toBe(String(LIST_MIN_PX));
+});
+
+it('keeps the reading place when merge requests leave above a covered compact list', async () => {
+  setCompactLayoutForTest(true);
+  await mountAt(390);
+  const rows = Array.from({ length: 32 }, (_, i) => pullItem(32 - i));
+  applyPullsSnapshot({ ...pullsSnapshot([pullsProject(rows)]), seq: 2 }, HOME_BACKEND);
+  flushSync();
+  const list = q('pulls-list');
+  await virtualRowsPlaced(list);
+  list.scrollTop = 1_200;
+  const middle = () => {
+    const box = list.getBoundingClientRect();
+    return document.elementFromPoint(box.left + 60, box.top + box.height / 2)?.closest<HTMLElement>('[data-pr-key]');
+  };
+  await waitFor(() => !!middle(), 'a row in the middle of the list');
+  const row = middle()!;
+  const top = row.getBoundingClientRect().top;
+  const open = row.querySelector('button')!;
+  open.click();
+  await waitFor(() => !!host.querySelector('[data-testid="review-pane"]'), 'the review over the list');
+  open.focus({ preventScroll: true });
+  expect(document.activeElement).not.toBe(open);
+
+  applyPullsSnapshot({ ...pullsSnapshot([pullsProject(rows.slice(5))]), seq: 3 }, HOME_BACKEND);
+  flushSync();
+  q('pulls-back').click();
+  flushSync();
+  await virtualRowsPlaced(list);
+  expect(middle()?.dataset.prKey).toBe(row.dataset.prKey);
+  expect(Math.abs(middle()!.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
 });
 
 it("returns focus to the header's agent button on Escape", async () => {

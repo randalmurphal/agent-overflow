@@ -37,9 +37,10 @@ the pane leaves the layout.
   without moving the view, and withdraws any jump it requested when its
   query changes or it closes.
 - Review panes use `review/ReviewPaneFind.svelte` over
-  `stores/reviewFind.svelte.ts`, keyed by `ReviewPane`'s `findKey`: its
-  layout pane id as a companion, the detail region key on the Pull requests
-  page; a review hosted without a key registers nothing.
+  `stores/reviewFind.svelte.ts`. The host passes `ReviewPane` the find key
+  for the companion's review region, the Pull requests detail or a ticket's
+  nested review. A workspace file covering a review has no provider. The
+  review keeps its query while the file is open.
 - The browser pane uses `stores/browserFind.svelte.ts`, where the engine
   searches and matches are the engine's to paint; its calls run on its own
   queue, not `paneFindReads`, because a queued stop is backend cleanup that
@@ -50,16 +51,14 @@ the pane leaves the layout.
 
 ## Regions and nested surfaces
 
-A pane whose body holds a list beside a detail declares find regions
-(`declarePaneFindRegions`) and keys each region's provider, bar, reads and
-highlights by its region key (`paneFindListKey`, `paneFindDetailKey`)
-instead of the layout pane id. Find acts on one region at a time
-(`paneFindTarget`): the one on screen when only one is (compact, a stacked
-level), else the one last focused or pressed (`paneFindRegion.ts` on the
-region's element), else the declared initial one. Each region's state is
-its own, so both bars may be open; a region with no provider has no find and
-mod+f falls through. Everything the store does per pane (open, close, focus
-return, `paneFindAvailable`, drop on layout removal) holds per region.
+A pane with multiple layers or a list beside a detail declares find regions
+(`declarePaneFindRegions`). Each region keys its provider, bar, reads and
+highlights by `paneFindRegionKey`. Lists and details use `paneFindListKey`
+and `paneFindDetailKey`. When only one region is on screen, `paneFindTarget`
+chooses it. Otherwise it uses the last region focused or pressed
+(`paneFindRegion.ts` on the region's element), then the declared initial
+one. Each region has its own query, focus return and availability, so two
+bars can be open. In a region with no provider, mod+f falls through.
 
 A list region's provider is a filter: it has no `next` or `previous`, the
 bar shows the matching row count and Enter calls `focusFirst`, and its query

@@ -20,22 +20,17 @@
 // findHighlights.browser.test.ts, reviewFindComments.browser.test.ts,
 // markdownFindText.browser.test.ts, internal/cilog/search_test.go.
 import { randomBytes } from 'node:crypto';
-import type { Locator } from '@playwright/test';
 
 import { expect, test, type SeedResult } from './fixtures.js';
 import { expectEveryForgeCallHandled, openPullRequestReview, publishPullRequest, seedForge, type ForgeJob, type ForgeRepo, type ForgeStep } from './forge-helpers.js';
 import { pushToOriginMain } from './review-conflicts-flow.js';
-import { currentInView, findHighlightName, gitlabTrace, painted } from './review-find-helpers.js';
+import { currentInView, gitlabTrace, painted, reviewHighlightName } from './review-find-helpers.js';
 
 const TITLE = 'Find in review';
 const NEEDLE = 'needle-deep';
 
 function lines(count: number, needleAt: number, needle: string): string {
   return Array.from({ length: count }, (_, i) => (i === needleAt ? `export const found = '${needle}';` : `export const value${i} = ${i};`)).join('\n') + '\n';
-}
-
-async function highlightName(review: Locator): Promise<string> {
-  return findHighlightName((await review.getAttribute('data-pane-id'))!);
 }
 
 test('mod+f finds across the whole diff, opens what hides a match, and follows the filter', async ({ harness, page }) => {
@@ -86,7 +81,7 @@ test('mod+f finds across the whole diff, opens what hides a match, and follows t
   expect(barBox.y).toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height - 1);
   expect(scrollerBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 1);
 
-  const name = await highlightName(review);
+  const name = await reviewHighlightName(review);
   const count = bar.getByTestId('pane-find-count');
   await page.keyboard.type(NEEDLE);
   await expect(count).toHaveText('1/4');
@@ -170,7 +165,7 @@ test('with the conflict view open, find searches the conflicted file', async ({ 
   // The conflicted file holds the feature's line once; notes.md is not on screen.
   await expect(count).toHaveText('1/1');
   await expect(review.getByTestId('pane-find-input')).toHaveAttribute('placeholder', 'Find in conflicts');
-  const name = await highlightName(review);
+  const name = await reviewHighlightName(review);
   await expect.poll(() => painted(page, `${name}-current`)).toEqual(['from the feature']);
   await review.getByTestId('pane-find-input').fill('from main');
   await expect(count).toHaveText('1/1');
@@ -229,7 +224,7 @@ test('with a CI job log open, find counts the log and opens the step holding the
   await expect(bar.getByTestId('pane-find-count')).toHaveText('1/1');
   // The step opened; its header has scrolled away above the line.
   await expect(scroll).toContainText('run_make_test_1 line 2500 ');
-  const name = await highlightName(review);
+  const name = await reviewHighlightName(review);
   await expect.poll(() => painted(page, `${name}-current`)).toEqual(['run_make_test_1 line 2500']);
   await expect.poll(() => currentInView(scroll, name)).toBe(true);
   await review.getByTestId('pane-find-input').fill('no such text anywhere');
@@ -270,7 +265,7 @@ test('PR thread comments are found as they render; a details opened or closed by
   await page.keyboard.press('ControlOrMeta+f');
   const bar = review.getByTestId('pane-find-bar');
   const count = bar.getByTestId('pane-find-count');
-  const name = await highlightName(review);
+  const name = await reviewHighlightName(review);
   // The rendered text, not its markup: the bold is gone, the code span's
   // text stays, and a closed <details> body is not counted.
   await page.keyboard.type('comment-needle');
@@ -368,7 +363,7 @@ test('a live job log that grows while find is open updates the count without mov
   await page.keyboard.press('ControlOrMeta+f');
   const bar = review.getByTestId('pane-find-bar');
   const count = bar.getByTestId('pane-find-count');
-  const name = await highlightName(review);
+  const name = await reviewHighlightName(review);
   await page.keyboard.type('done');
   await expect(count).toHaveText('1/1');
   await expect.poll(() => currentInView(scroll, name)).toBe(true);

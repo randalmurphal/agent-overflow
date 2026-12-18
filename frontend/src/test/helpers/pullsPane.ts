@@ -130,6 +130,7 @@ export function installPullsPaneMocks(snapshot: PRListSnapshot = pullsSnapshot()
   setBindingMock('GetPRMergeConflicts', async () => ({ conflicted: false, paths: [], baseLabel: 'origin/main', headLabel: 'feature' }));
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
   setBindingMock('HighlightClassNames', async () => ['none']);
+  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
   installPRDraftsFake();
   // The Pipelines tab.
   setBindingMock('ListForgeProjects', async () => [

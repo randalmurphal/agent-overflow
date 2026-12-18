@@ -6,11 +6,10 @@
 // closes the find, then the log, then the review. Desktop coverage:
 // review-find.spec.ts; the Pull requests page: pulls-page-find-flow.ts.
 import { randomBytes } from 'node:crypto';
-import type { Page } from '@playwright/test';
 
 import { expect, test, type SeedResult } from './fixtures.js';
 import { expectEveryForgeCallHandled, publishPullRequest } from './forge-helpers.js';
-import { currentInView } from './review-find-helpers.js';
+import { currentInView, painted, reviewHighlightName } from './review-find-helpers.js';
 
 const TITLE = 'Phone review find';
 const NEEDLE = 'needle-phone';
@@ -19,13 +18,6 @@ function ciLog(): string {
   let text = '';
   for (let i = 1; i <= 600; i += 1) text += i === 520 ? 'unit phone-log-needle\n' : `unit line ${i}\n`;
   return text;
-}
-
-function painted(page: Page, name: string): Promise<string[]> {
-  return page.evaluate((n) => {
-    const highlight = CSS.highlights.get(n);
-    return highlight ? [...highlight].map((range) => range.toString()) : [];
-  }, name);
 }
 
 test('mod+f finds in the review on screen and Back closes the find first', async ({ harness, page }) => {
@@ -70,8 +62,7 @@ test('mod+f finds in the review on screen and Back closes the find first', async
   expect(barBox.y).toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height - 1);
   await review.getByTestId('pane-find-input').fill(NEEDLE);
   await expect(bar.getByTestId('pane-find-count')).toHaveText('1/1');
-  const id = await review.getAttribute('data-pane-id');
-  const name = `ao-find-${id!.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  const name = await reviewHighlightName(review);
   await expect.poll(() => painted(page, `${name}-current`)).toEqual([NEEDLE]);
   await expect(review.getByText(NEEDLE)).toBeInViewport();
 

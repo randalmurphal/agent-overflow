@@ -146,6 +146,7 @@
   const pinnedReview = $derived(pinnedSubject ? { ...pinnedSubject, userInitiated: openedKey === pinnedSubject.key } : null);
   const pipeline = $derived(selectedPipeline(paneId));
   const detailShown = $derived(tab === 'mrs' ? selection !== null : pipeline !== null);
+  const listCovered = $derived(compact && detailShown);
   const filters = $derived(mrFilters(backend));
   const pipeFilters = $derived(pipelineFilters(backend));
 
@@ -324,10 +325,12 @@
     />
   {/if}
 
-  <div class="flex min-h-0 flex-1" bind:clientWidth={listColumn.paneWidth}>
-    <!-- The list column: the page on compact, a resizable column beside the detail on desktop. -->
+  <div class="relative flex min-h-0 flex-1" bind:clientWidth={listColumn.paneWidth}>
+    <!-- Keep the covered list sized so a refresh can preserve the reading row. -->
     <div
-      class="@container/pulls relative flex min-h-0 shrink-0 flex-col border-r border-border-subtle compact:w-full compact:border-r-0 {compact && detailShown ? 'hidden' : ''}"
+      class="@container/pulls relative flex min-h-0 shrink-0 flex-col border-r border-border-subtle compact:w-full compact:border-r-0"
+      class:invisible={listCovered}
+      inert={listCovered}
       style:width={compact ? undefined : `${listColumn.width}px`}
       data-testid="pulls-list-column"
       {@attach paneFindRegion(listFindKey)}
@@ -359,7 +362,7 @@
           error={pullsError(paneId)}
           loading={pullsLoading(paneId)}
           retrying={pullsRefreshing(paneId)}
-          shown={!(compact && detailShown)}
+          shown={!listCovered}
           onOpen={openRow}
           onMenu={openRowMenu}
           onTicket={trackersOn(backend) ? (row, ticket) => { void openNamedTicket(backend, ticket, row.projectId); } : undefined}
@@ -376,7 +379,7 @@
           error={pipelinesError(paneId)}
           loading={pipelinesLoading(paneId)}
           retrying={pipelinesReading(paneId)}
-          shown={!(compact && detailShown)}
+          shown={!listCovered}
           onOpen={openPipelineRow}
           onRetry={refresh}
           onVisible={(keys) => setVisiblePipelines(paneId, keys)}
@@ -388,7 +391,12 @@
     </div>
 
     <!-- The detail: the review pinned to the picked MR, or the picked pipeline. -->
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col {compact && !detailShown ? 'hidden' : ''}" data-testid="pulls-detail" {@attach paneFindRegion(detailFindKey)}>
+    <div
+      class="flex min-h-0 min-w-0 flex-1 flex-col compact:absolute compact:inset-0"
+      class:hidden={compact && !detailShown}
+      data-testid="pulls-detail"
+      {@attach paneFindRegion(detailFindKey)}
+    >
       {#if tab === 'mrs'}
         {#if pinnedReview}
           {#key pinnedReview.key}
