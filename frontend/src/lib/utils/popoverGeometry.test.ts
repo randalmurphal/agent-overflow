@@ -55,11 +55,11 @@ describe('overflowsPrimaryAxis', () => {
 });
 
 describe('clampPopoverPosition', () => {
-  it('leaves an in-bounds position untouched with no height limit', () => {
+  it('keeps an in-bounds position and reports the height available for growth', () => {
     expect(clampPopoverPosition({ top: 100, left: 200 }, FLOAT, 1000, 800, null)).toEqual({
       top: 100,
       left: 200,
-      maxHeight: undefined,
+      maxHeight: 800 - 16,
     });
   });
 
@@ -67,7 +67,6 @@ describe('clampPopoverPosition', () => {
     const clamped = clampPopoverPosition({ top: 790, left: 995 }, FLOAT, 1000, 800, null);
     expect(clamped.top).toBe(800 - 8 - FLOAT.height);
     expect(clamped.left).toBe(1000 - 8 - FLOAT.width);
-    // The vertical clamp moved the popover, so it gets the scroll cap.
     expect(clamped.maxHeight).toBe(800 - 16);
   });
 

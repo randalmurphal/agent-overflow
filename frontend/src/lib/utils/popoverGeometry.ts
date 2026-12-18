@@ -114,7 +114,7 @@ export function clampPopoverPosition(
   viewportWidth: number,
   viewportHeight: number,
   clip: EdgeRect | null,
-): PopoverPosition & { maxHeight: number | undefined } {
+): PopoverPosition & { maxHeight: number } {
   const minTop = Math.max(POPOVER_VIEWPORT_MARGIN, clip?.top ?? POPOVER_VIEWPORT_MARGIN);
   const minLeft = Math.max(POPOVER_VIEWPORT_MARGIN, clip?.left ?? POPOVER_VIEWPORT_MARGIN);
   const maxRight = Math.min(
@@ -127,9 +127,7 @@ export function clampPopoverPosition(
   );
   const top = clamp(pos.top, minTop, maxBottom - float.height);
   const left = clamp(pos.left, minLeft, maxRight - float.width);
-  const availableHeight = Math.max(0, maxBottom - minTop);
-  const needsHeightLimit = float.height > availableHeight || pos.top !== top;
-  return { top, left, maxHeight: needsHeightLimit ? availableHeight : undefined };
+  return { top, left, maxHeight: Math.max(0, maxBottom - minTop) };
 }
 
 /**

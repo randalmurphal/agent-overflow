@@ -73,6 +73,7 @@
     type PopoverFloatingEl,
   } from '../../utils/popoverOwnership';
   import {
+    POPOVER_VIEWPORT_MARGIN,
     clampPopoverPosition,
     clipPathRule,
     intersectClipBoundary,
@@ -164,7 +165,7 @@
   let top = $state(0);
   let left = $state(0);
   let width: number | undefined = $state(undefined);
-  let maxHeight: number | undefined = $state(undefined);
+  let heightRule = $state('');
   // Once we've measured the floating element we set resolvedPlacement to
   // the placement we actually used after flip logic. The initial `null`
   // means "not yet positioned" — the floating div is kept invisible so
@@ -231,7 +232,7 @@
     return () => {
       node.remove();
       resolvedPlacement = null;
-      maxHeight = undefined;
+      heightRule = '';
       setClipRect(null);
     };
   }
@@ -306,14 +307,13 @@
     const clamped = clampPopoverPosition(pos, floatRect, vw, vh, clipRectUntracked);
     top = clamped.top;
     left = clamped.left;
-    maxHeight = clamped.maxHeight;
-    // Clip wants the box as PAINTED: content height capped by the
-    // maxHeight just computed — offsetHeight still measures the
-    // pre-cap box until that style lands, a frame too tall.
+    // Apply the available height before children grow. A menu at the cap
+    // can gain scrollable content without its outer box resizing again.
+    // Leave an unclamped panel's overflow visible for its children's shadows.
+    const scroll = clamped.top !== pos.top || floatRect.height >= clamped.maxHeight;
+    heightRule = `max-height: ${clamped.maxHeight}px;${scroll ? ' overflow-y: auto;' : ''}`;
     floatingWidth = floatRect.width;
-    floatingHeight = clamped.maxHeight !== undefined
-      ? Math.min(floatRect.height, clamped.maxHeight)
-      : floatRect.height;
+    floatingHeight = Math.min(floatRect.height, clamped.maxHeight);
     resolvedPlacement = chosen;
     fitOffset = { dx: clamped.left - rect.left, dy: clamped.top - rect.top };
     return rect;
@@ -596,8 +596,11 @@
   // measured we paint the div with `visibility: hidden` so there's no
   // flash at (0,0) before the first layout frame.
   let floatingStyle = $derived.by(() => {
-    const widthRule = width !== undefined ? `width: ${width}px;` : '';
-    const maxHeightRule = maxHeight !== undefined ? `max-height: ${maxHeight}px; overflow-y: auto;` : '';
+    // Fit against the viewport. An auto width shrinks to the space left
+    // at the previous position, so clamping left would resize the box again.
+    const widthRule = width !== undefined
+      ? `width: ${width}px;`
+      : `width: max-content; min-width: min-content; max-width: calc(100% - ${2 * POPOVER_VIEWPORT_MARGIN}px);`;
     const visibility = resolvedPlacement === null ? 'visibility: hidden;' : '';
     // Cut the floating element at its clip boundary (see clipRect): the
     // strip content plane ends where the sidebar begins, and a popover
@@ -612,7 +615,7 @@
         clipRect, top, left, Math.max(width ?? 0, floatingWidth), floatingHeight,
       );
     }
-    return `position: fixed; top: ${top}px; left: ${left}px; ${widthRule} ${maxHeightRule} ${clipRule} ${visibility}`.trim();
+    return `position: fixed; top: ${top}px; left: ${left}px; ${widthRule} ${heightRule} ${clipRule} ${visibility}`.trim();
   });
 
   // `role="none"` tells AT consumers to ignore the wrapper. Opt in ONLY
