@@ -68,23 +68,6 @@ export function createAgentScopeView(
   const scrollKey = `${sourcePane.paneId}:${sourcePane.threadId}~${options.viewKey}:${scopeItemId}`;
   const owner = createScopedTimeline(sourcePane.thread, { scopeRootId: scopeItemId, tools: options.toolsOnly, digestItemId: options.digestItemId }, scrollKey);
   const { itemWindow, window, rows, reveal, runs, scroll } = owner;
-  // Only presentation lifts direct children to roots; stored rows retain
-  // their identity. One lifted copy per stored row, so a structural revision
-  // allocates the array, not a copy of every row, and unchanged rows keep
-  // their presented identity.
-  const lifted = new WeakMap<Item, Item>();
-  const lift = (item: Item): Item => {
-    let row = lifted.get(item);
-    if (!row) {
-      row = { ...item, parentId: undefined };
-      lifted.set(item, row);
-    }
-    return row;
-  };
-  let scopedItems = $derived.by(() => {
-    void itemWindow.timelineRevision;
-    return itemWindow.getItems().map(lift);
-  });
   let root = $derived((owner.scope?.root as Item | undefined) ?? sourcePane.getItemById(scopeItemId));
   let lifecycle = $derived((!options.digestItemId && root ? liveCodexAgent(root.threadId, root.id) : undefined)
     ?? owner.scope?.lifecycle as Item | undefined ?? root);
@@ -113,7 +96,7 @@ export function createAgentScopeView(
     get paneId() { return `${sourcePane.paneId}~${options.viewKey}`; },
     get scrollStateKey() { return scrollKey; },
     get agentScopeRootId() { return owner.scope?.root.id ?? scopeItemId; },
-    get items() { return scopedItems; },
+    get items() { return itemWindow.getItems(); },
     get revealBoundary() { return reveal.revealBoundary; },
     get timelineTurns() { return timelineTurns; },
     get activityRuns() { return runs; },
@@ -148,7 +131,7 @@ export function createAgentScopeView(
     },
     get loading() { return owner.loading; },
     get historyWindowPending() { return false; },
-    get showLoadingSpinner() { return owner.loading && scopedItems.length === 0; },
+    get showLoadingSpinner() { return owner.loading && itemWindow.getItems().length === 0; },
     get historyRevision() { return itemWindow.historyRevision; },
     get searchRevision() { return itemWindow.searchRevision; },
     watchSearchableEvents: itemWindow.watchSearchableEvents,
@@ -316,7 +299,7 @@ export function createAgentScopeView(
   return {
     pane,
     scopeItemId,
-    get items() { return scopedItems; },
+    get items() { return pane.items; },
     get lifecycle() {
       return lifecycle;
     },

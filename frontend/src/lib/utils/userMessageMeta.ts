@@ -10,6 +10,7 @@ import { MessageFacts } from '../../../bindings/agent-overflow/internal/threadto
 import { ReportDescriptor } from '../../../bindings/agent-overflow/internal/agentmeta/models';
 import { commandWordRanges, type CommandWordRange } from './commandWords';
 import { textWithoutShellInvocations, type ShellOutputMeta } from './shellInvocation';
+import { inTimelineScope } from './timelineSelection';
 import { readableWakeText } from './wakeText';
 
 export interface AttachmentPreviewSource {
@@ -365,17 +366,12 @@ export function isAgentMessageMeta(meta: UserMessageMeta): boolean {
 }
 
 /**
- * True for a top-level user_text row the reader actually wrote. Wire-only
- * rows (context injections the send path marks in meta) fail it, as do
- * subagent-child user rows and an agent's messages (isAgentMessageMeta).
- * The ONE TypeScript counterpart of the store's tick predicate
- * (items_read.go personMessageFilterFor): the nav rail's tick derivation,
- * the composer's recall, and any future "which user messages are the
- * person's" question all route here so they cannot drift.
+ * A user message the reader wrote in this transcript. Matches the store's
+ * tick filter in ListThreadUserMessageTicks. Composer recall always uses
+ * the main transcript.
  */
-export function isReaderAuthoredUserText(item: Item): boolean {
-  if (item.kind !== 'user_text') return false;
-  if ((item.parentId ?? '') !== '') return false;
+export function isReaderAuthoredUserText(item: Item, scopeRootId?: string): boolean {
+  if (item.kind !== 'user_text' || !inTimelineScope(item, scopeRootId)) return false;
   const flags = flagsOf(item);
   return !flags.wireOnly && !flags.agentMessage;
 }

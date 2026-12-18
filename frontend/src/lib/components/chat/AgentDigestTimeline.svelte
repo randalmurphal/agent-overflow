@@ -41,8 +41,10 @@
     const scoped = view.pane;
     void scoped.activityRuns.revision;
     void scoped.loading;
-    const items = scoped.items;
-    const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items), {
+    void scoped.timelineRevision;
+    const scopeRootId = scoped.agentScopeRootId;
+    const items = scoped.activityRuns.loadedItems(scoped.items);
+    const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items, scopeRootId), {
       identity: scoped.activityRuns, getItem: scoped.getItemById, withheld: [],
       windowReachesTail: !scoped.hasMoreNewer, promptedItemIds: scoped.promptedItemIds,
     }));
@@ -91,7 +93,10 @@
     }, { root: element.closest('[data-testid="subagent-group-scroll"]') }), element);
     return { destroy: life.dispose };
   }
-  let receiverLabels = $derived(subagentDisplayLabels(view?.items ?? [], view?.pane?.thread?.provider));
+  let receiverLabels = $derived.by(() => {
+    void view?.pane.timelineRevision;
+    return subagentDisplayLabels(view?.items ?? [], view?.pane.thread?.provider);
+  });
   let windowOwner = $derived(view ? {
     get lastLiveContentAt() { return live ? view?.pane.lastLiveContentAt : undefined; },
     attach: view.pane.attachScrollController,
@@ -108,7 +113,11 @@
   {#if node.kind === 'boundary'}
     <button class="block w-full py-1 text-left text-xs text-accent" use:observeBoundary={() => node}
       disabled={fetching.has(node.id)} onclick={() => loadBoundary(node)}>
-      {fetching.has(node.id) ? 'Loading…' : `${node.count ?? 'Load'} ${node.direction === 'before' ? 'earlier' : 'newer'} activities`}
+      {#if fetching.has(node.id)}
+        Loading…
+      {:else}
+        {node.count ?? 'Load'} {node.direction === 'before' ? 'earlier' : 'newer'} {node.count === 1 ? 'activity' : 'activities'}
+      {/if}
     </button>
   {:else if view}
     <TimelineNodeView pane={view.pane} {node} {depth} codexSubagentReceiverLabels={receiverLabels} />

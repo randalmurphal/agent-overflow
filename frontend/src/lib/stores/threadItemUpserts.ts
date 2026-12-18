@@ -212,7 +212,7 @@ export function applyItemUpsertsToWindow({
     if (currentThreadId !== null && item.threadId !== currentThreadId) continue;
     // Only rows of this window's scope are admitted; the caller routes
     // subagent children elsewhere before calling.
-    if (!inTimelineScope(item, selection)) continue;
+    if (!inTimelineScope(item, selection?.scopeRootId)) continue;
 
     const existingIndex = batchIndexById.get(item.id) ?? itemIndexById.get(item.id);
     if (existingIndex !== undefined) {

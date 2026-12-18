@@ -161,7 +161,7 @@
   let merged = $derived.by(() =>
     mergeNavTicks(
       baseline,
-      deriveNavTicks(nodes),
+      deriveNavTicks(nodes, pane.agentScopeRootId),
       windowFirstTurn < 0 ? null : { turnIndex: windowFirstTurn, itemIndex: windowFirstItem },
       windowLastTurn < 0 ? null : { turnIndex: windowLastTurn, itemIndex: windowLastItem },
       pane.hasMoreHistory,

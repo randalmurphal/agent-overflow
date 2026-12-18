@@ -10,6 +10,7 @@ import type {
   TimelineSource,
   TimelineWindow,
 } from '../../stores/threadPaneRoles';
+import { inTimelineScope } from '../../utils/timelineSelection';
 import { formatElapsedSeconds } from '../../utils/format';
 import {
   enforceUniqueTimelineNodeKeys,
@@ -81,11 +82,12 @@ export function createTimelineRowProjection(
     // render only on that scope's surface. The edges move with the
     // window, so a cursor change alone re-derives here.
     void options.getPane().activityRuns.windowRevision;
+    const scopeRootId = options.getPane().agentScopeRootId;
     const oldest = options.getPane().oldestLoadedCursor;
     const newest = options.getPane().newestLoadedCursor;
     return untrack(() => {
       const pane = options.getPane();
-      const items = itemsWithinLoadedWindow(options.getPane().items, oldest, newest);
+      const items = itemsWithinLoadedWindow(pane.items, oldest, newest);
       const visibleItems = pendingIds.size === 0 ? items : items.filter(
         (item) => !pendingIds.has(item.id) || !isPendingFlushRow(item),
       );
@@ -96,9 +98,9 @@ export function createTimelineRowProjection(
       // row, so the registry is told it will not open one.
       const graph = groupItemsBySubagent(filterRedundantNotifications(
         pane.items,
-        item => !!item.parentId || loadedIds.has(item.id),
+        item => !inTimelineScope(item, scopeRootId) || loadedIds.has(item.id),
         bell => pane.activityRuns.noteMemberHidden(bell.id),
-      ));
+      ), scopeRootId);
       return groupConsecutiveReads(graph.filter(node => loadedIds.has(timelineNodeItemId(node))));
     });
   });
