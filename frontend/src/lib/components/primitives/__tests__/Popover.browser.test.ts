@@ -3,12 +3,15 @@
 // the page behind it; without it the wrapper paints nothing. Closing or
 // unmounting an open popover releases every listener and observer it took.
 
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { render } from '@testing-library/svelte';
 import '../../../../app.css';
 import Harness from './PopoverHarness.svelte';
+import { POPOVER_VIEWPORT_MARGIN } from '../../../utils/popoverGeometry';
 import { trackLiveListeners } from '../../../../test/helpers/liveListeners';
+import { raf } from '../../../../test/helpers/browserFrames';
+import { captureResizeObserverLoopErrors } from '../../../../test/helpers/resizeObserverLoopErrors';
 
 const mounted: object[] = [];
 
@@ -45,6 +48,50 @@ it('paints nothing of its own otherwise, leaving the surface to a Menu', async (
   expect(alpha(style.backgroundColor)).toBe(0);
   expect(style.borderTopWidth).toBe('0px');
   expect(style.boxShadow).toBe('none');
+});
+
+it('fits new content near the right edge in one layout', async () => {
+  const view = render(Harness, { props: { open: false, panel: true } });
+  const anchor = view.getByTestId('popover-anchor');
+  anchor.style.cssText = 'position: fixed; right: 8px; top: 10px';
+  await view.rerender({ open: true });
+  await raf();
+  const errors = captureResizeObserverLoopErrors();
+  onTestFinished(errors.stop);
+  const content = view.getByTestId('popover-content');
+  content.textContent = 'Opening a longer list of options';
+  await raf();
+  await raf();
+  expect(errors.messages).toEqual([]);
+  const label = document.createRange();
+  label.selectNodeContents(content);
+  expect(label.getClientRects()).toHaveLength(1);
+  const panel = content.parentElement!;
+  expect(panel.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth - POPOVER_VIEWPORT_MARGIN);
+});
+
+it('keeps the panel around a child with a fixed minimum width', async () => {
+  const view = render(Harness, { props: { open: true, panel: true } });
+  const content = view.getByTestId('popover-content');
+  content.style.minWidth = '100vw';
+  await raf();
+  expect(content.parentElement!.offsetWidth).toBeGreaterThanOrEqual(content.offsetWidth);
+});
+
+it('fits a menu that grows taller than the viewport after opening', async () => {
+  const view = render(Harness, { props: { open: true, panel: true } });
+  await raf();
+  const errors = captureResizeObserverLoopErrors();
+  onTestFinished(errors.stop);
+  const content = view.getByTestId('popover-content');
+  const panel = content.parentElement!;
+  content.style.height = '120vh';
+  await raf();
+  await raf();
+  expect(panel.offsetHeight).toBe(innerHeight - 2 * POPOVER_VIEWPORT_MARGIN);
+  expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
+  expect(getComputedStyle(panel).overflowY).toBe('auto');
+  expect(errors.messages).toEqual([]);
 });
 
 /** Observation targets taken from now on that are still watched, per observer. */
