@@ -5,7 +5,8 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AgentDigestTimeline from './AgentDigestTimeline.svelte';
 import { groupItemsBySubagent } from '../../utils/subagentGrouping';
-import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread } from '../../../test/helpers/chat';
+import { activityRunStub } from '../../../test/helpers/activityRuns';
+import { buildPane, installTimelineScopeCapability, installPaneMocks, makeItem, makeThread, makeTimelinePage } from '../../../test/helpers/chat';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
 import { applyItemStreamEvent, flushItemEventQueue } from '../../stores/eventsItemStream';
@@ -34,6 +35,24 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it('names a receiver when an in-place update identifies its launch', async () => {
+  const receiverThreadIds = ['child'];
+  const message = tool('message', 2, {
+    toolName: 'send_input', meta: JSON.stringify({ input: { tool: 'send_input', receiverThreadIds } }),
+  });
+  const pane = await buildPane(makeThread({ id: threadId, provider: 'codex' }), [launch, tool('spawn', 1), message]);
+  const view = render(AgentDigestTimeline, { props: { pane, scopeId: launch.id, id: 'digest', viewKey: 'tray', live: true } });
+  const sent = await view.findByTestId('collab-tool-row');
+  expect(sent.textContent).not.toContain('Newton');
+
+  push(tool('spawn', 1, {
+    toolName: 'collab_agent', status: 'completed', rev: 2,
+    meta: JSON.stringify({ input: { tool: 'spawn_agent', receiverThreadIds, newAgentNickname: 'Newton' } }),
+  }));
+  await tick();
+  expect(sent.textContent).toContain('Newton');
+});
+
 it('regroups on structural changes only', async () => {
   const rows = [tool('t1', 1), tool('t2', 2), tool('t3', 3)];
   installPaneMocks([launch, ...rows]);
@@ -43,6 +62,7 @@ it('regroups on structural changes only', async () => {
   const view = render(AgentDigestTimeline, { props: { pane, scopeId: launch.id, id: 'digest', viewKey: 'tray', live: true } });
   const body = view.getByTestId('subagent-group-body');
   await waitFor(() => expect(body.querySelectorAll('[data-item-id]')).toHaveLength(3));
+  expect(view.queryByLabelText('Orphan Subagent Item')).toBeNull();
   const grouping = vi.mocked(groupItemsBySubagent);
   expect(grouping.mock.calls.filter(([items]) => items.length)).toHaveLength(1);
   grouping.mockClear();
@@ -56,9 +76,35 @@ it('regroups on structural changes only', async () => {
   expect(grouping).not.toHaveBeenCalled();
   await waitFor(() => expect(body.querySelector('[data-item-id="t3"]')?.textContent).toContain('t3 patched'));
 
+  // Replacing a tool in place keeps the window array, but changes grouping.
+  push(tool('t3', 3, {
+    toolName: 'Agent', status: 'completed', rev: 20,
+    payloadMeta: JSON.stringify({ toolName: 'Agent', input: { description: 'nested', subagent_type: 'Explore' } }),
+  }));
+  await tick();
+  expect(view.getByTestId('subagent-group')).toBeInTheDocument();
+
   push(tool('t4', 4));
-  await waitFor(() => expect(body.querySelectorAll('[data-item-id]')).toHaveLength(4));
-  expect(grouping).toHaveBeenCalled();
+  await waitFor(() => expect(body.querySelector('[data-item-id="t4"]')).not.toBeNull());
+});
+
+it('keeps retained context outside the loaded rows between the paging buttons', async () => {
+  installPaneMocks([launch]);
+  const pane = createThreadPane({ paneId: 'main' });
+  registerPaneForTest('main', pane);
+  await pane.switchThread(makeThread({ id: threadId }));
+  // The run spans a..e. Only b..d have loaded, and the window also holds a.
+  const items = ['a', 'b', 'c', 'd'].map((id, i) => tool(id, i + 1, { status: 'completed' }));
+  const page = makeTimelinePage(items, { scope: { root: launch, lifecycle: launch } });
+  setBindingMock('SyncThreadWindow', async () => ({
+    status: 'stale', page: { ...page, runs: [activityRunStub()] },
+  }));
+  const view = render(AgentDigestTimeline, { props: { pane, scopeId: launch.id, id: 'digest', viewKey: 'tray', live: true } });
+  const body = view.getByTestId('subagent-group-body');
+  await waitFor(() => expect(body.querySelector('[data-item-id="d"]')).not.toBeNull());
+  expect([...body.querySelectorAll('[data-item-id]')].map(row => row.getAttribute('data-item-id'))).toEqual(['b', 'c', 'd']);
+  expect(body).toHaveTextContent('1 earlier activity');
+  expect(body).toHaveTextContent('1 newer activity');
 });
 
 // Both boundary rows load when they reach the clip, so a short digest asks

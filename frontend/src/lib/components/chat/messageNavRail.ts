@@ -14,6 +14,7 @@
 
 import type { Item } from '../../types/models';
 import type { TimelineNode } from '../../utils/subagentGrouping';
+import { inTimelineScope } from '../../utils/timelineSelection';
 import { isReaderAuthoredUserText, stripAttachmentImages } from '../../utils/userMessageMeta';
 import { truncateEnd } from '../../utils/truncate';
 import { isOutputRow } from '../../utils/postsRows';
@@ -84,12 +85,12 @@ export const NAV_RAIL_ROW_RIGHT_PADDING_PX = 32;
  * user message — top-level, not wire-only — is the shared
  * `isReaderAuthoredUserText` predicate.
  */
-export function deriveNavTicks(nodes: readonly TimelineNode[]): NavTick[] {
+export function deriveNavTicks(nodes: readonly TimelineNode[], scopeRootId?: string): NavTick[] {
   const ticks: NavTick[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (node.kind !== 'leaf') continue;
-    if (!isReaderAuthoredUserText(node.item)) continue;
+    if (!isReaderAuthoredUserText(node.item, scopeRootId)) continue;
     ticks.push({
       id: node.item.id,
       turnIndex: node.item.turnIndex,
@@ -448,13 +449,14 @@ export function turnPreview(
 ): NavTickPreview {
   const start = items.findIndex((it) => it.id === userItemId);
   if (start < 0) return { userText: '', assistantText: '' };
+  const scopeRootId = items[start].parentId;
   const userText = compactPreview((resolve(userItemId) ?? items[start]).summary);
   const replies: Item[] = [];
   for (let i = start + 1; i < items.length; i++) {
     const it = items[i];
-    if ((it.parentId ?? '') !== '') continue;
+    if (!inTimelineScope(it, scopeRootId)) continue;
     if (it.kind === 'user_text') {
-      if (isReaderAuthoredUserText(it)) break;
+      if (isReaderAuthoredUserText(it, scopeRootId)) break;
       continue;
     }
     if (isOutputRow(it)) replies.push(it);

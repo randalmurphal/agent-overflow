@@ -127,8 +127,7 @@ describe('independent agent timeline', () => {
     const pane = await setup(items);
     const view = await open(pane);
     expect(view.items.map(item => item.id)).toEqual(['child', 'nested', 'nested-done']);
-    expect(view.items.every(item => !item.parentId)).toBe(true);
-    expect(view.pane.getItemById('child')?.parentId).toBe(root.id);
+    expect(view.items.every(item => item.parentId === root.id)).toBe(true);
     pane.removeItemById('child', threadId);
     pane.removeItemById(root.id, threadId);
     expect(view.items.map(item => item.id)).toContain('child');
@@ -240,18 +239,20 @@ describe('independent agent timeline', () => {
     expect(view.items).toHaveLength(50);
   });
 
-  it('presents each stored row through one lifted copy across structural revisions', async () => {
+  it('presents stored rows directly across content and structural updates', async () => {
     const pane = await setup([root]);
     setBindingMock('SyncThreadWindow', async () => ({ status: 'stale', page: page([row('a', 1), row('b', 2)]) }));
     const view = await open(pane);
     const [a] = view.items;
-    expect(a.parentId).toBeUndefined();
-    push(row('b', 2, { status: 'completed', summary: 'settled', updatedAt: 5 }));
+    expect(a).toBe(view.pane.getItemById('a'));
+    expect(a.parentId).toBe(root.id);
+    push(row('b', 2, { summary: 'settled', updatedAt: 5 }));
+    expect(view.items[1]).toBe(view.pane.getItemById('b'));
+    expect(view.items[1].summary).toBe('settled');
     push(row('c', 3));
     expect(view.items.map(item => item.id)).toEqual(['a', 'b', 'c']);
     expect(view.items[0]).toBe(a);
-    expect(view.items[1]).toMatchObject({ summary: 'settled', parentId: undefined });
-    expect(view.pane.getItemById('b')?.parentId).toBe(root.id);
+    expect(view.items[2]).toBe(view.pane.getItemById('c'));
   });
 
   it('does not admit live history below its loaded floor and leaves it pageable', async () => {

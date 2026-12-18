@@ -36,6 +36,7 @@
 import { test, expect } from './fixtures.js';
 import {
   advance,
+  completionGap,
   seedAgentThread,
   startMock,
   waitForGate,
@@ -332,8 +333,7 @@ test('a Codex spawn_agent child keeps its launched row, opens the same pane, and
   await expect(card.getByTestId('subagent-group-duration')).toBeVisible();
   await expect(card.getByTestId('subagent-group-open-pane')).toHaveCount(1);
   // The card sits below the launch row, at the completion point.
-  const [spawnBox, cardBox] = await Promise.all([spawnRow.boundingBox(), card.boundingBox()]);
-  expect(cardBox!.y).toBeGreaterThan(spawnBox!.y + spawnBox!.height - 1);
+  expect(await completionGap(spawnRow, card)).toBeGreaterThan(-1);
   // The launch row is still the launch row.
   await expect(spawnRow.getByTestId('collab-tool-row')).toHaveCount(1);
 

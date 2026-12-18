@@ -21,6 +21,7 @@ import {
   emit,
   itemMeta,
   listItems,
+  completionGap,
   seedAgentThread,
   startMock,
   taskNotificationLine,
@@ -136,8 +137,7 @@ test('a background agent rings no bell at any depth: its card sits at the comple
   await expect(topCard.getByTestId('subagent-group-duration')).not.toHaveText('');
   await expect(topCard.getByTestId('subagent-group-tools').first()).toHaveText('9 tools');
   await expect(timeline.locator('[data-item-id="complete:tu-top"]')).toHaveCount(0);
-  const [spawnBox, cardBox] = await Promise.all([spawnRow.boundingBox(), topCard.boundingBox()]);
-  expect(cardBox!.y).toBeGreaterThan(spawnBox!.y + spawnBox!.height - 1);
+  expect(await completionGap(spawnRow, topCard)).toBeGreaterThan(-1);
   // The nested completion sits inside the outer card, never at top level.
   await expect(timeline.locator('[data-item-id="complete:tu-nested"]')).toHaveCount(0);
 

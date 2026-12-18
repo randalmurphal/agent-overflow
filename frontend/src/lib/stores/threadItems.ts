@@ -142,7 +142,7 @@ export function cursorsAfterItemUpserts(
       || userMessageIdentity(item) !== null))) return result;
   const updates = new Map<string, Item>();
   for (const item of incoming) {
-    if ((threadId === null || item.threadId === threadId) && inTimelineScope(item, selection)) {
+    if ((threadId === null || item.threadId === threadId) && inTimelineScope(item, selection?.scopeRootId)) {
       updates.set(item.id, item);
     }
   }

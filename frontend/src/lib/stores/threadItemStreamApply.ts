@@ -209,7 +209,7 @@ export function createThreadItemStreamApply(
     if (!evt.itemId || !evt.delta) return;
     const thread = options.getThread();
     if (thread && evt.threadId !== thread.id) return;
-    const inScope = inTimelineScope(evt, options.selection);
+    const inScope = inTimelineScope(evt, options.selection?.scopeRootId);
     if (inScope) options.noteSearchableEvent();
     const index = itemIndexById.get(evt.itemId);
     if (index === undefined) {
@@ -294,7 +294,7 @@ export function createThreadItemStreamApply(
     if (!evt.itemId) return;
     const thread = options.getThread();
     if (thread && evt.threadId !== thread.id) return;
-    const inScope = inTimelineScope(evt, options.selection);
+    const inScope = inTimelineScope(evt, options.selection?.scopeRootId);
     if (inScope) options.noteSearchableEvent();
     const index = itemIndexById.get(evt.itemId);
     // Another scope's row has no window row and no smoother here.

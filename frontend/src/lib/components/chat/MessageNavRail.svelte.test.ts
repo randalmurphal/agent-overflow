@@ -187,16 +187,22 @@ describe('MessageNavRail', () => {
     expect(onJumpToItem).toHaveBeenCalledWith('u1');
   });
 
-  it('waits once on rail entry, then follows ticks immediately until leave', async () => {
+  it('waits once on rail entry, then follows the agent transcript until leave', async () => {
     vi.useFakeTimers();
+    const parentId = 'launch';
     const items = [
-      item({ id: 'u1', summary: 'first ask' }),
-      item({ id: 'a1', kind: 'assistant_text', role: 'assistant', summary: 'reply one', itemIndex: 1 }),
-      item({ id: 'u2', summary: 'second ask', turnIndex: 1 }),
-      item({ id: 'u3', summary: 'third ask', turnIndex: 2 }),
+      item({ id: 'u1', parentId, summary: 'first ask' }),
+      item({ id: 'a1', parentId, kind: 'assistant_text', role: 'assistant', summary: 'reply one', itemIndex: 1 }),
+      item({ id: 'u2', parentId, summary: 'second ask', turnIndex: 1 }),
+      item({ id: 'a2', parentId, kind: 'assistant_text', role: 'assistant', summary: 'reply two', turnIndex: 1, itemIndex: 1 }),
+      item({ id: 'u3', parentId, summary: 'third ask', turnIndex: 2 }),
     ];
     try {
-      const { getByTestId, queryByTestId } = renderRail({ pane: makePane({ items }) });
+      const ticks = vi.fn(async () => []);
+      setBindingMock('GetTimelineUserMessageTicks', ticks);
+      const pane = makePane({ items, agentScopeRootId: parentId });
+      const { getByTestId, queryByTestId } = renderRail({ pane, nodes: items.map(leaf) });
+      expect(ticks).toHaveBeenCalledWith(pane.threadId, { scopeRootId: parentId });
       const strip = getByTestId('nav-rail-strip');
       expect(queryByTestId('nav-rail-preview')).toBeNull();
 

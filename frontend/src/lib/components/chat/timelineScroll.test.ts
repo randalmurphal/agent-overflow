@@ -158,6 +158,18 @@ describe('timelineScroll', () => {
     expect(resolveVisibleTimelineNode(nodes, items, 'missing')).toBeNull();
   });
 
+  it('lands on the scoped launch until its result card is revealed', () => {
+    const parentId = 'outer';
+    const launch = makeItem({ id: 'nested', parentId, kind: 'tool_call', toolName: 'Agent', isBackground: true });
+    const result = makeItem({
+      id: 'done', parentId, itemIndex: 1, kind: 'tool_completion', toolName: 'Agent', completionOf: launch.id,
+    });
+    const items = [launch, result];
+    const nodes = groupItemsBySubagent(items, parentId);
+    expect(resolveVisibleTimelineNode(nodes.slice(0, 1), items, result.id)).toEqual({ index: 0, itemId: launch.id });
+    expect(resolveVisibleTimelineNode(nodes, items, result.id)).toEqual({ index: 1, itemId: result.id });
+  });
+
   it('resolves a bell the notification filter hid to the row that hides it', () => {
     const call = makeItem({
       id: 'bash', kind: 'tool_call', toolName: 'Bash', status: 'completed',

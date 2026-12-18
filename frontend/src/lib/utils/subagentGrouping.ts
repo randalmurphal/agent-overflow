@@ -19,6 +19,7 @@
 
 import { compareTimelinePositions, type TimelinePosition } from './timelinePosition';
 import type { Item } from '../types/models';
+import { inTimelineScope } from './timelineSelection';
 import { userMessageIdentity } from './userMessageIdentity';
 import { parseJsonObject } from './parseJsonObject';
 import {
@@ -68,18 +69,10 @@ export interface TimelineLeaf {
   orphan?: boolean;
 }
 
-// Leaf nodes are cached per Item OBJECT. The store's write chokepoint
-// (`writeItemAt`) REPLACES a row's Item on every content write, so an Item
-// reference IS a content version: an unchanged row keeps its leaf node's
-// identity across projection passes, and a written row mints a fresh one
-// through its fresh Item. Reference-stable leaves are what let downstream
-// passes — read grouping, the activity-run build cache, svelte's keyed
-// reconcile — recognize an unchanged row by reference instead of
-// re-deriving it (the per-pass leaf mint was part of a 160MB/30s JS
-// allocation rate during two-pane streaming, 2026-08-25). Leaves are
-// immutable and carry nothing pane-scoped, so sharing one node between
-// consumers of the same Item is sound; entries die with their Item.
-// `orphan` is the one non-item input, hence the second map.
+// Share structural leaves across projections of the same stored item.
+// Live rows resolve content by id. A direct text append can change the
+// summary in place without changing the leaf. Only orphan status depends
+// on the surrounding transcript.
 const leafByItem = new WeakMap<Item, TimelineLeaf>();
 const orphanLeafByItem = new WeakMap<Item, TimelineLeaf>();
 
@@ -930,14 +923,15 @@ export function visibleTimelineItemIdForItem(items: readonly Item[], itemId: str
   // `byID.size` bounds the walk: a parentId cycle in provider data must not
   // spin here (the same guard the depth-cap flatten carries).
   for (let hops = 0; hops < byID.size; hops++) {
-    const nextID = current.parentId || (current.completionOf ?? '');
-    if (!nextID) break;
-    const next = byID.get(nextID);
+    // In an agent transcript the outer launch is outside the window.
+    // Its direct rows can still name a launch in this window.
+    const parent = current.parentId ? byID.get(current.parentId) : undefined;
+    const next = parent ?? (current.completionOf ? byID.get(current.completionOf) : undefined);
     if (!next) break;
     // A completionOf hop only counts when it lands on a launch — an
     // ordinary tool's completion is its own row, not a folded header.
     const isLaunch = subagentLaunchInfo(next, ctx) !== null;
-    if (!current.parentId && !isLaunch) break;
+    if (!parent && !isLaunch) break;
     if (isLaunch) visible = next.id;
     current = next;
   }
@@ -945,11 +939,12 @@ export function visibleTimelineItemIdForItem(items: readonly Item[], itemId: str
 }
 
 /**
- * Group items by subagent parentage. Pure function — does not mutate the
- * input and returns a fresh tree each call.
+ * Group by parentage relative to the transcript. An agent's direct
+ * children are roots in its own window and keep their stored parentId.
  */
 export function groupItemsBySubagent(
   items: readonly Item[],
+  scopeRootId?: string,
 ): TimelineNode[] {
   if (items.length === 0) return [];
 
@@ -967,7 +962,7 @@ export function groupItemsBySubagent(
   }
   if (context) items = [...items, ...context.values()];
 
-  // Fast path: if no item declares a parentId, no item could be a subagent
+  // Fast path: if every item is a root, no item could be a subagent
   // launch, AND the input is already in canonical order, there is nothing
   // to group. Skip the sort, id-set build, and grouping walk entirely —
   // just wrap each item as a leaf. ThreadPane.upsertItem maintains
@@ -998,8 +993,7 @@ export function groupItemsBySubagent(
   let alreadySorted = true;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const pid = item.parentId;
-    if ((pid && pid.length > 0) || item.kind === 'terminal_interaction' || item.toolName === 'wait_agent' || isPotentialSubagentLaunch(item)) {
+    if (!inTimelineScope(item, scopeRootId) || item.kind === 'terminal_interaction' || item.toolName === 'wait_agent' || isPotentialSubagentLaunch(item)) {
       hasGroupingSignals = true;
     }
     if (i > 0) {
@@ -1187,8 +1181,8 @@ export function groupItemsBySubagent(
   const orphanIds = new Set<string>();
 
   for (const item of sorted) {
+    if (inTimelineScope(item, scopeRootId)) continue;
     const pid = item.parentId ?? '';
-    if (!pid) continue;
     if (!idSet.has(pid)) {
       orphanIds.add(item.id);
       continue;
@@ -1540,8 +1534,7 @@ export function groupItemsBySubagent(
     if (context?.has(item.id)) continue;
     // Anything a launch claimed renders inside that launch's card.
     if (anchorByID.has(item.id)) continue;
-    const pid = item.parentId ?? '';
-    if (!pid) {
+    if (inTimelineScope(item, scopeRootId)) {
       roots.push(buildNode(item, 0));
       continue;
     }
