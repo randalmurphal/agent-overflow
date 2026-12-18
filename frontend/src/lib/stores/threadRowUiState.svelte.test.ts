@@ -789,40 +789,40 @@ describe('createThreadRowUiState', () => {
     });
     const getPayloadData = setBindingMock('GetPayloadData', async () => ({ data: 'seed' }));
 
-    const lease = rowUiState.retainExpansionStateFor(item, {
+    const acquire = () => rowUiState.retainExpansionStateFor(item, {
       loadMode: 'full',
       stateKey: THINKING_PAYLOAD_EXPANSION_STATE_KEY,
       payloadVersion: (currentItem) => currentItem?.updatedAt,
     });
-    await lease.handle.expand();
+    function append(text: string, version: number) {
+      rowUiState.appendLivePayloadDeltaForItem(
+        item.id, THINKING_PAYLOAD_EXPANSION_STATE_KEY, liveStream(text), text, text.length, version,
+      );
+    }
 
-    rowUiState.pruneRowUiState({
-      itemIds: new Set(),
-      payloads: new Set<string>(),
-      groupKeys: new Set(),
-    });
-    rowUiState.appendLivePayloadDeltaForItem(
-      item.id,
-      THINKING_PAYLOAD_EXPANSION_STATE_KEY,
-      liveStream(' live'),
-      ' live',
-      5,
-      2,
-    );
-
-    expect(lease.handle.displayData).toBe('seed live');
+    const first = acquire();
+    const second = acquire();
+    const oldDelivery = vi.spyOn(first.handle, 'appendLiveDelta');
+    await first.handle.expand();
+    rowUiState.pruneRowUiState({ itemIds: new Set(), payloads: new Set(), groupKeys: new Set() });
+    first.release();
+    append(' live', 2);
+    expect(second.handle.displayData).toBe('seed live');
     expect(getPayloadData).toHaveBeenCalledTimes(1);
 
-    lease.release();
-    rowUiState.appendLivePayloadDeltaForItem(
-      item.id,
-      THINKING_PAYLOAD_EXPANSION_STATE_KEY,
-      liveStream(' ignored'),
-      ' ignored',
-      8,
-      3,
-    );
-    expect(lease.handle.displayData).toBe('seed live');
+    const replacement = acquire();
+    expect(replacement.handle === second.handle).toBe(false);
+    const delivery = vi.spyOn(replacement.handle, 'appendLiveDelta');
+    append(' together', 3);
+    expect(oldDelivery).toHaveBeenCalledTimes(2);
+    expect(delivery).toHaveBeenCalledTimes(1);
+
+    second.release();
+    append(' more', 4);
+    expect(oldDelivery).toHaveBeenCalledTimes(2);
+    expect(delivery).toHaveBeenCalledTimes(2);
+    replacement.release();
+    rowUiState.clear();
   });
 
   it('prunes old expansion, attachment, and group state outside the retained row window', () => {
