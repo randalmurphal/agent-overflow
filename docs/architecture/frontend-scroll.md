@@ -834,8 +834,12 @@ moving the text under the finger. A tap leaves follow active. Use the live
 position for the initial sample because the DOM can already reflect
 travel that has yet to produce a scroll event.
 
-A WebKit timeline can have a wider scroll box than its content. Sample
-within the visible part. A margin between blocks hits their
+For short streaming timelines, `timelineTiling.svelte.ts` gives WebKit
+a wider scroll box to keep the backing tiled as rows grow. The viewport
+clips the extra width. Size the rows and measure wrapping against the
+viewport. Apply width changes on the next frame, outside resize delivery.
+
+Sample within the visible part. A margin between blocks hits their
 parent, which can stay still while the paragraphs move. The caret at
 that point identifies the adjacent blocks. Anchor the following block
 in the gap and keep the preceding block's bounds for upward travel.
