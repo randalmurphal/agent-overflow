@@ -124,6 +124,14 @@ for a positive height if the surface has no layout yet.
   Keep observing derivatives for width and pixel-ratio upgrades. Release
   the subscription when no upgrade is possible or the source changes.
 
+`AssistantMessage.svelte` measures the natural height of streaming
+Markdown inside the message wrapper. A closing delimiter can unwrap a
+line before more text arrives. Hold a dip of at most 48 CSS pixels for
+up to 350 ms at the same width. Release larger dips on the next frame.
+Reset on reflow, a deliberate wrap or disclosure change, and settlement.
+This temporary minimum belongs to the live message. Never replay it as
+a floor on a remounted history row.
+
 ## Composer and row layout
 
 `ChatView.svelte` overlays the composer. Its measured height becomes
@@ -147,8 +155,7 @@ Disable browser anchoring on the scroller and spacer. Keep the
 Promoting a mounted row as motion begins can force it to rasterize
 again. An overlay scrollbar leaves the wrap width unchanged.
 
-Contain vertical
-margins in `[data-row-geometry-content]` so the row's measured box
+Contain vertical margins in `[data-row-geometry-content]` so the row's measured box
 covers the visible content. Keep the scroll fade outside the moving
 rows. Desktop transport banners overlay the column. Compact reserves
 a row for an active banner to keep Back reachable.

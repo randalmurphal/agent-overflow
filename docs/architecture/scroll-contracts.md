@@ -68,10 +68,12 @@ the tests that exercise it.
 
 ## Streaming motion
 
-- **C16.** Follow is continuous across chunks and refresh rates. Limit
-  catch-up after a stall. Replacing an estimate with a measurement must
-  not add apparent travel. Recover promptly when a native clamp strands the
-  view during a shrink and regrowth. Keep mounted rows stable at settlement.
+- **C16.** During growth a following glide never reverses away from the
+  end. Follow continuously across chunks and refresh rates with bounded
+  catch-up after stalls. Replacing an estimate with a measurement must
+  not add apparent travel. If a shrink clamps the view and the range
+  returns to its parked target, recover in the same frame. Keep mounted
+  rows stable at settlement.
 - **C17.** Absorb small corrections during a glide. Settle large collapses
   and width reflow immediately. Real growth after a pause can glide again.
   Honor reduced motion.
@@ -80,10 +82,11 @@ the tests that exercise it.
 
 - **C18.** Contain vertical margins inside the measured row. The first
   Markdown child starts flush with its container.
-- **C19.** Reserve space at the content that needs it. Preserve fractional
-  measurements and release the reservation on completion or a deliberate
-  size change. A shorter replacement must be able to shrink. Do not apply a
-  cached minimum height to each remounted row.
+- **C19.** Reserve space in the content that needs it. Keep fractional
+  heights through a transient short remount. Release a reservation on
+  completion or a deliberate size change. A streaming message can hold
+  a small dip briefly at a fixed width. A real contraction must be able
+  to shrink, and settled history needs no per-row minimum.
 - **C20.** Use one content-box width signal for row-size reuse. Polling a
   second width or switching box models must not create an idle resize loop.
 - **C21.** A collapsed reasoning tail keeps the newest glyph visible across

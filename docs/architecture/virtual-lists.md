@@ -28,6 +28,9 @@ recipient before subscribing because a geometry replay can move the view
 immediately. A replacement settles the old range with the old writer,
 disconnects it and replays the new geometry without replacing input listeners.
 
+A surface can override `followsBottom` on the controlled host.
+`SubagentBodyClip` keeps the bottom edge in charge during a layout pause.
+
 Standalone lists use the element's actual offset at their first sized
 viewport. A controlled list seeds the tail until a scroll event, a reading
 placement or explicit revalidation supplies a position. A bottom pin

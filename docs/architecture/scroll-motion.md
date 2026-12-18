@@ -134,7 +134,7 @@ A warm follower normally glides on growth. A pending structural append
 can also start a glide when the end is ahead after a shift or shrink.
 Without a mark, a same-height correction can repin an idle follower.
 A running glide absorbs small corrections. Width reflow, cold measurement,
-a pinned remeasurement and [history reconciliation](timeline-viewport.md)
+a pinned remeasurement and [history reconciliation](timeline-viewport.md#run-height-changes)
 can require immediate placement. Neither an expired append mark nor
 live activity can release a measurement hold.
 
@@ -143,7 +143,8 @@ live activity can release a measurement hold.
 `motion.ts` integrates position and velocity in CSS pixels over elapsed
 time. Preserve fractional progress through a repeated position and rebase
 when content moves. `spring.ts` owns the chase token, retargeting, arrival
-and cancellation. Recheck the live range at arrival. Accept a rounded
+and cancellation. A callback for a retired token must leave the current
+glide untouched. Recheck the live range at arrival. Accept a rounded
 landing within the measured tolerance and invalidate it when the target
 moves away. A shrink followed by regrowth permits an immediate correction
 back to the parked target only with evidence of a browser clamp.
@@ -162,8 +163,10 @@ during a chase. Transport catch-up has a [separate boundary](timeline-viewport.m
 
 ## Browser zoom
 
-`grid.ts` probes a scrollable element to measure accepted steps and the
-interval for each write. Device pixel ratio alone cannot predict either.
+`grid.ts` measures accepted steps and write intervals on a private
+scroller. Calibration never moves the reader's view. Cache the result
+per document and recheck the scale after a resize or zoom change.
+Device pixel ratio alone cannot predict the grid.
 `position.ts` samples the continuous path on that grid. A flooring DOM and
 a native layer rounding the delta can disagree even at unit zoom. Send
 the integer displacement both accept when calibration identifies that

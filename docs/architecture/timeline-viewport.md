@@ -179,8 +179,8 @@ The [activity run](activity-runs.md) owns its inner clip.
 A toggle can pause automatic writes through the DOM flush and a fresh
 measurement of the affected rows. A history install uses
 `timelineReconciliation.svelte.ts` to hold through the new window.
-`holdForRowMeasurements` ending authorizes release. Abort and destruction
-also end the wait, so its resolution cannot prove that a row was measured.
+Release either hold when the
+[measurement wait](virtual-lists.md#measuring-and-publishing) ends.
 
 ## Quiet work
 

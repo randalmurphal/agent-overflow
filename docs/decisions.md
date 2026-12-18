@@ -143,6 +143,11 @@ Mechanism in
   text when the page hides, after each item-event flush while it stays
   hidden, and when it shows, so completed rows settle and release their text
   instead of parking in a smoother until the page returns.
+- Large subagent, wait-group and command output bodies can scroll inside
+  the transcript.
+- Windowing may unmount a focused row and leave focus on the document
+  body. For intentional keyboard navigation, use the
+  [focus handoff](architecture/virtual-lists.md#navigation-and-focus).
 - Keep [scroll layer promotion](architecture/timeline-rendering.md#composer-and-row-layout)
   stable. Changing promotion on a mounted element can flash while it
   rasterizes again.
