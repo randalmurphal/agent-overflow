@@ -53,6 +53,7 @@ function fakeSource(variantFor: (tier: number) => Partial<MarkdownImageVariant> 
   };
   const source: MarkdownImageSource = {
     key: KEY,
+    tiered: true,
     filename: 'shot.png',
     menuTag: { 'data-image-menu': 'local', 'data-image-menu-backend': 'gpu' },
     acquire: vi.fn((tier: number): MediaHandle<MarkdownImageVariant> => {
@@ -167,6 +168,20 @@ describe('<MarkdownImage>', () => {
     expect(container.querySelector('[data-streamdown-image-loading]')).toBeNull();
   });
 
+  it('starts the replacement source at the known width while the first image is in flight', async () => {
+    const first = fakeSource();
+    const next = fakeSource();
+    const view = mount(first.source);
+    __reportImageBoxForTest(700);
+    await view.rerender({ source: { ...next.source, key: 'replacement' } });
+    expect(first.retained(720)).toBe(0);
+    expect(next.tiers()).toEqual([720]);
+    await first.settle(720);
+    expect(view.container.querySelector('img')).toBeNull();
+    await next.settle(720);
+    expect(view.container.querySelector('img')).not.toBeNull();
+  });
+
   it('counts device pixels, not CSS pixels', () => {
     vi.stubGlobal('devicePixelRatio', 2);
     const fake = fakeSource();
@@ -236,9 +251,10 @@ describe('<MarkdownImage>', () => {
     { width: 0, height: 0, originalWidth: 0, originalHeight: 0, derived: false },
   ])('never upgrades the original, even one wider than the tier it was asked at (%o)', async (original) => {
     const fake = fakeSource(() => original);
-    mount(fake.source);
+    const { container } = mount(fake.source);
     __reportImageBoxForTest(700);
     await fake.settle(720);
+    expect(FakeResizeObserver.instances[0]!.observed.has(container)).toBe(false);
     __reportImageBoxForTest(2000);
     expect(fake.tiers()).toEqual([720]);
   });
