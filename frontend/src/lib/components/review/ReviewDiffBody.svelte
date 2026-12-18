@@ -413,9 +413,9 @@
   // Puts the focused editor's row back at the offset the box had, by its
   // index in the list (the row may not be mounted), then focuses the same
   // control of the box once it shows (the text with its caret): the element
-  // that kept focus, or the one a remount put in its place. Then the offset
-  // is corrected by where the box is measured. False when the editor has no
-  // row now.
+  // that kept focus, or the one a remount put in its place. Only the list
+  // refines the placement as rows measure. A write on focus would undo
+  // any reader travel since the jump. False if the editor has no row.
   function restoreFocusedEditor(keep: FocusedEditor): boolean {
     const el = scrollEl;
     const ref = listRef;
@@ -432,8 +432,6 @@
     refocus?.();
     refocus = focusWhenShown(control, (area) => {
       if (keep.selection && area instanceof HTMLTextAreaElement) area.setSelectionRange(...keep.selection);
-      const now = editorTop(keep.id);
-      if (now !== null && now !== keep.top) scrollHost.preserveScrollAnchor(now - keep.top);
     });
     return true;
   }
