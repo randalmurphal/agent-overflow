@@ -997,8 +997,10 @@ Content growth can start another glide after any length of silence.
 
 A structural append has a separate 250 ms window. It preserves the
 displacement of a new row even when rows above it shrink by as much
-or more. An activity clip can call `markStructuralContentPending()` for
-a single append without keeping the spring active after arrival.
+or more. A pause or run collapse can defer the glide past the first
+geometry delivery. An admitted item can also join a group without
+changing its height. Expiry bounds the hint in that case. An activity
+clip can call `markStructuralContentPending()` for a single append.
 
 For a transcript, `armLiveContentAppendSpring` in
 `threadPaneScroll.svelte.ts` marks the append and stamps liveness
@@ -1025,14 +1027,14 @@ handling while loading. The reveal gate only arms for rows still
 present when it opens, and resets before a thread switch. The controller's
 warm gate independently pins the post-restore settle.
 
-`spring` is an eligibility signal, not an unconditional animation. If
-`contentRO` observes a content-width change, the controller opens a short
-width-reflow settle window and sync-pins paired height corrections. This
-keeps pane, sidebar, and window reflows (including Mermaid `useMaxWidth`
-height changes in the rendered window) from producing a visible
-half-viewport spring chase just because live content advanced recently.
-During that window, the compensation resolver passes the engine's
-anchor-preserving writes for the same reason.
+A content width change over 2 px opens a 250 ms reflow window.
+While following, the controller pins height corrections during that
+window. A diagram can finish rendering later, or a disclosure can lift
+its cap a frame after wrapping. Both arrive at the new width. A real
+append during the window can therefore pin too. This keeps the bottom
+still during a continuous resize. The window affects content delivery.
+The [engine compensation decision](#engine-compensation-routing) uses
+the current gap, follow state, chase and append hint independently.
 
 Negative content deltas usually sync-pin when the user intends to stick,
 but a small negative correction during an active spring is absorbed by

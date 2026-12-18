@@ -17,9 +17,11 @@ import type { ContentGeometrySample } from '../virtual/types';
 
 // Ignore fractional layout jitter. Width and height may arrive separately.
 const CONTENT_REFLOW_WIDTH_EPSILON_PX = 2;
+// An expanded activity adjusts its cap after the row has already rewrapped.
+// Keep the end fixed even if a live item arrives between resize deliveries.
 const CONTENT_REFLOW_SETTLE_WINDOW_MS = 250;
-// Trailing corrections after a displaced bottom anchor belong to that
-// remeasurement. Only another displaced anchor starts a new window.
+// After recovering a displaced bottom anchor, pin trailing growth too.
+// Only another displaced anchor starts a new window.
 const PINNED_REMEASURE_SETTLE_WINDOW_MS = 250;
 // A slow initial slice can keep correcting after reveal.
 const COLD_LOAD_SETTLE_MAX_MS = 8000;
