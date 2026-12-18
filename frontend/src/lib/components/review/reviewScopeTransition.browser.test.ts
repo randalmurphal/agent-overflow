@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
 import ReviewPane from './ReviewPane.svelte';
+import ReviewCompanion from './ReviewCompanion.svelte';
+import { restoreCompanion, setReviewFile } from '../../stores/companionPanes.svelte';
+import { companionSubjectKey } from '../../stores/companionSubject';
+import { HOME_BACKEND } from '../../transport/backendKey';
+import { virtualRowsPlaced, waitFor } from '../../../test/helpers/browserFrames';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 
@@ -37,6 +42,45 @@ afterEach(async () => {
   if (app) await unmount(app);
   app = undefined;
   target.remove();
+});
+
+it('keeps the same line when a reload removes a file above a review covered by a source file', async () => {
+  const ctx = makeStubPanelContext();
+  const companion = restoreCompanion(ctx.paneId, 'review', 'review-companion');
+  const body = 'diff --git a/main.ts b/main.ts\nnew file mode 100644\n--- /dev/null\n+++ b/main.ts\n@@ -0,0 +1,300 @@\n'
+    + Array.from({ length: 300 }, (_, index) => `+line ${index + 1}\n`).join('');
+  setReviewDiffMock('OpenWorkspaceDiff', async () => patch('above.ts', 'above') + body);
+  setBindingMock('ReadWorkspaceText', async () => 'source');
+  target.style.cssText += ';width:640px;flex-direction:column';
+  app = mount(ReviewCompanion, { target, props: { ctx } });
+  const stats = () => target.querySelector('[data-testid="review-diff-stats"]')?.textContent;
+  await waitFor(() => !!stats()?.includes('2 files'), 'the first diff');
+  const list = target.querySelector<HTMLElement>('[data-testid="review-scroll"]')!;
+  const line = () => {
+    const box = list.getBoundingClientRect();
+    return document.elementFromPoint(box.left + 180, box.top + 80)?.closest<HTMLElement>('[data-testid="review-line-block"] > *');
+  };
+  await virtualRowsPlaced(list);
+  list.scrollTop = 3_000;
+  await waitFor(() => !!line(), 'a line in the second file');
+  const before = line()!;
+  const text = before.textContent;
+  const top = before.getBoundingClientRect().top;
+
+  setReviewDiffMock('OpenWorkspaceDiff', async () => body);
+  target.querySelector<HTMLButtonElement>('[data-testid="review-reload"]')!.click();
+  setReviewFile(companion, {
+    backend: HOME_BACKEND, path: 'main.ts', workspacePath: '/repo', line: 1, col: 1,
+    subject: companionSubjectKey(ctx), returnToReview: true,
+  });
+  flushSync();
+  await waitFor(() => !!stats()?.includes('1 file'), 'the reload while reading the file');
+  expect(getComputedStyle(list).visibility).toBe('hidden');
+  target.querySelector<HTMLButtonElement>('[aria-label="Close file"]')!.click();
+  flushSync();
+  await virtualRowsPlaced(list);
+  expect(line()?.textContent).toBe(text);
+  expect(Math.abs(line()!.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
 });
 
 for (const width of [400, 1100]) {
