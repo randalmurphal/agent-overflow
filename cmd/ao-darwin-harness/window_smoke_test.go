@@ -13,10 +13,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/harnessclient"
 	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/windowgeom"
@@ -71,7 +71,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var output lockedBuffer
+	var stderr bytes.Buffer
 	launcher := exec.Command(filepath.Join(bin, "ao-darwin-harness"),
 		"--binary", filepath.Join(bin, "agent-overflow"),
 		"--data-root", dataRoot,
@@ -81,8 +81,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		// beside the host floor on a small CI runner.
 		"--memory-limit-bytes", strconv.FormatUint(smokeMemoryLimit, 10),
 		"--", "--harness", "--window")
-	launcher.Stdout = &output
-	launcher.Stderr = &output
+	launcher.Stderr = &stderr
 	if err := launcher.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +93,25 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		launchErr = launcher.Wait()
 		close(exited)
 	}()
+	// Read only after Wait and before removing the data root. A watchdog
+	// shutdown can end the launcher successfully during any of the waits.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		t.Logf("launcher result = %v\n%s", launchErr, stderr.String())
+		for _, name := range []string{"harness-watchdog.json", "backend-stderr.log"} {
+			lines, err := harnessclient.TailFile(filepath.Join(dataRoot, "agent-overflow", "logs", name), 40)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				t.Logf("read %s: %v", name, err)
+				continue
+			}
+			t.Logf("%s:\n%s", name, strings.Join(lines, "\n"))
+		}
+	})
 	t.Cleanup(func() {
 		select {
 		case <-exited:
@@ -111,7 +129,6 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 			}
 			<-exited
 		}
-		t.Logf("launcher output:\n%s", output.String())
 	})
 
 	var info struct {
@@ -119,12 +136,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 			PID int `json:"pid"`
 		} `json:"info"`
 	}
-	poll(t, "the instance to come up", func() bool {
-		select {
-		case <-exited:
-			t.Fatalf("the launcher exited before the instance came up: %v\n%s", launchErr, output.String())
-		default:
-		}
+	poll(t, exited, "the instance to come up", func() bool {
 		out, err := harness(bin, dataRoot, "-o", "json", "info")
 		return err == nil && json.Unmarshal(out, &info) == nil && info.Info.PID > 0
 	})
@@ -133,7 +145,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		PageVisibility string `json:"pageVisibility"`
 		PageFocused    bool   `json:"pageFocused"`
 	}
-	poll(t, "the page to report visible", func() bool {
+	poll(t, exited, "the page to report visible", func() bool {
 		out, err := harness(bin, dataRoot, "-o", "json", "ui", "snapshot")
 		return err == nil && json.Unmarshal(out, &view) == nil && view.PageVisibility == "visible"
 	})
@@ -144,7 +156,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	if out, err := harness(bin, dataRoot, "perf", "start"); err != nil {
 		t.Fatalf("perf start: %v: %s", err, out)
 	}
-	poll(t, "three seconds of perf samples", func() bool {
+	poll(t, exited, "three seconds of perf samples", func() bool {
 		out, err := harness(bin, dataRoot, "-o", "json", "perf", "status")
 		var status struct {
 			ElapsedMs int `json:"elapsedMs"`
@@ -203,7 +215,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		t.Fatalf("reveal on the background window: err = %v, output %s; want the --foreground refusal", err, out)
 	}
 
-	verifyFractionalZoomScrollIconPixels(t, bin, dataRoot)
+	verifyFractionalZoomScrollIconPixels(t, exited, bin, dataRoot)
 
 	backend := serialNumber(t, info.Info.PID)
 	if appType := applicationType(t, backend); appType != "UIElement" {
@@ -219,10 +231,10 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	select {
 	case <-exited:
 		if launchErr != nil {
-			t.Fatalf("the launcher failed: %v\n%s", launchErr, output.String())
+			t.Fatalf("the launcher failed: %v", launchErr)
 		}
 	case <-time.After(waitfor.Budget(t)):
-		t.Fatalf("the launcher did not exit after down\n%s", output.String())
+		t.Fatal("the launcher did not exit after down")
 	}
 
 	var saved, want struct {
@@ -258,13 +270,15 @@ func harness(bin, dataRoot string, args ...string) ([]byte, error) {
 // poll checks cond every half second until the test's wait budget ends.
 // Each check is an ao-harness process that may mint a page URL, which the
 // backend rate-limits, so it must not spin.
-func poll(t *testing.T, what string, cond func() bool) {
+func poll(t *testing.T, exited <-chan struct{}, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.After(waitfor.Budget(t))
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	for !cond() {
 		select {
+		case <-exited:
+			t.Fatalf("launcher exited while waiting for %s", what)
 		case <-deadline:
 			t.Fatalf("timed out waiting for %s", what)
 		case <-tick.C:
@@ -326,22 +340,4 @@ func parseApplicationType(out string) (string, bool) {
 		return m[1], true
 	}
 	return "", false
-}
-
-// lockedBuffer collects the launcher's output from its two pipes.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }

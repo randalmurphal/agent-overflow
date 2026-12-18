@@ -58,7 +58,7 @@ type iconBBox struct {
 // verifyFractionalZoomScrollIconPixels verifies that macOS WKWebView preserves
 // sprite-masked ToolKindIcon painted geometry across fractional-rem zoom
 // (fontSize=11) and repeated scroll/repaint cycles inside ActivityRun.
-func verifyFractionalZoomScrollIconPixels(t *testing.T, bin, dataRoot string) {
+func verifyFractionalZoomScrollIconPixels(t *testing.T, exited <-chan struct{}, bin, dataRoot string) {
 	t.Helper()
 
 	threadID := seedIconScrollThread(t, bin, dataRoot)
@@ -71,7 +71,7 @@ func verifyFractionalZoomScrollIconPixels(t *testing.T, bin, dataRoot string) {
 	}()
 
 	openSpec := fmt.Sprintf(`{"v":1,"kind":"open","threadId":%q}`, threadID)
-	poll(t, "seeded thread to open in the background window", func() bool {
+	poll(t, exited, "seeded thread to open in the background window", func() bool {
 		_, err := harness(bin, dataRoot, "-o", "json", "rpc", "HarnessUIQuery", openSpec)
 		return err == nil
 	})
@@ -79,7 +79,7 @@ func verifyFractionalZoomScrollIconPixels(t *testing.T, bin, dataRoot string) {
 	var clipRect harnessRect
 	var startScrollTop int
 	var beforeIcons []harnessElementMatch
-	poll(t, "scrollable ActivityRun with visible mask icons", func() bool {
+	poll(t, exited, "scrollable ActivityRun with visible mask icons", func() bool {
 		clip, ok := queryElement(bin, dataRoot, `[data-testid="activity-run-clip"]`, true, 0)
 		if !ok || clip.First == nil || !clip.First.Visible || clip.First.Scroll == nil {
 			return false
