@@ -2,7 +2,7 @@ import { render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import DirectMarkdownDifferentialHarness from './DirectMarkdownDifferentialHarness.svelte';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 /**
  * Absolute character offset of a selection endpoint within `root`.
@@ -36,15 +36,7 @@ function textRangeWidth(root: Element): number {
   return range.getBoundingClientRect().width;
 }
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => []);
-  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({
-    lang,
-    lines: [],
-    truncated: false,
-  }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 describe('direct markdown reveal selection', () => {
   it('keeps a range in a compact committed block while the live tail changes', async () => {

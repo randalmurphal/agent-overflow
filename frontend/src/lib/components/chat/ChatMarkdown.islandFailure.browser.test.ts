@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { applySettingsSnapshot, getSettings } from '../../stores/settings.svelte';
 import '../../../app.css';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { CHAT_MARKDOWN_SETTLED_CONTEXT } from './markdownSettledContext';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
@@ -29,9 +29,7 @@ const GITLAB: ForgeAttachmentSource = {
 };
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   document.body.innerHTML = '';
 });
 

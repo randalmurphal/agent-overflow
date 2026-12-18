@@ -13,6 +13,7 @@ import { findTextSegments } from '../../../utils/findHighlights';
 import { countFindMatches, findNeedle, foldFindText } from '../../../utils/findMatch';
 import { __resetMediaBlobCacheForTest } from '../../../utils/mediaBlobCache';
 import type { ForgeAttachmentSource } from '../../../utils/forgeAttachments';
+import { mockPlainCodeHighlighting } from '../../../../test/helpers/highlighting';
 import { resetBindingMocks, setBindingMock } from '../../../../test/mocks/bindings-app';
 import { markdownFindText } from './markdownFindText';
 
@@ -84,9 +85,7 @@ beforeEach(() => {
   host = document.createElement('div');
   host.style.width = '600px';
   document.body.appendChild(host);
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
 });
 
 afterEach(() => {

@@ -5,7 +5,7 @@ import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
 import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 import { expectedStreamingFenceTexts } from '../../../test/helpers/streamingFenceOracle';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import TimelineLeaf from './TimelineLeaf.svelte';
 
 // Two panes share every module-level cache the reveal and the Markdown
@@ -47,15 +47,7 @@ afterEach(() => {
   __setSmoothingClockForTest(undefined);
 });
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => []);
-  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({
-    lang,
-    lines: [],
-    truncated: false,
-  }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 describe('assistant streaming Markdown sustained workload', () => {
   it('never reopens a completed fence or skips the reveal cursor on terminal upsert', async () => {

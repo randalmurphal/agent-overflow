@@ -20,7 +20,7 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import { parseReviewFiles } from '../../utils/patchParser';
 import { FILE_START, materializeRows } from '../../utils/patchRows';
 import type { ReviewThread } from '../../types/models';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 const THREAD: ReviewThread = {
   id: 't1', path: 'src/a.ts', line: 3, side: 'right', isResolvable: true, isResolved: false, isOutdated: false,
@@ -39,9 +39,7 @@ beforeEach(async () => {
   target = document.createElement('div');
   target.style.cssText = 'position:fixed;top:0;left:0;width:340px';
   document.body.append(target);
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
 });
 
 afterEach(() => {

@@ -7,6 +7,7 @@ import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { reviewStateForPane, type ReviewPaneState } from '../../stores/reviewPane.svelte';
 import { reviewSubjectForPane } from '../../stores/reviewOpenIntent';
 import type { CIPipeline, DiffReviewComment, DiffReviewCommentInput, PRDetail, ReviewThread, Thread } from '../../types/models';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { getBindingMock, setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 import { commitList } from '../../../test/helpers/commitList';
 import { applyPRReviewCILog, applyPRReviewCIUpdated, applyPRReviewUpdated } from '../../stores/eventsPRReview';
@@ -148,10 +149,7 @@ describe('<ReviewPane> open new-comment editors whose line is not shown', () => 
   ].join('\n');
 
   beforeEach(() => {
-    setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-    setBindingMock('HighlightClassNames', async () => ['none']);
-    setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-    setBindingMock('HighlightPatchWithContext', async () => ({ lines: [] }));
+    mockPlainCodeHighlighting();
   });
 
   // The diff rows sit in a grid the role queries do not reach into.

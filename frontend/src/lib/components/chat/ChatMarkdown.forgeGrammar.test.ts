@@ -5,7 +5,7 @@ import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
 import CompactStaticMarkdownHarness from './CompactStaticMarkdownHarness.svelte';
 import { markedForgeGrammar } from '../../markdown';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { markdownFindText } from './markdown/markdownFindText';
 
 // Agent chat's own grammar is text on a forge surface, as each forge shows
@@ -13,11 +13,7 @@ import { markdownFindText } from './markdown/markdownFindText';
 // only the document; an autolink keeps its backslash everywhere. Agent chat
 // keeps its grammar.
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 const GITHUB: ForgeAttachmentSource = {
   pr: { forge: 'github', host: 'github.com', namespace: 'acme', repo: 'widget', number: 4 },

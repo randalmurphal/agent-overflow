@@ -19,6 +19,7 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import type { PRDetail, PRManageCan } from '../../types/models';
 import type { PRRef } from '../../utils/prReference';
 import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 import { commitList } from '../../../test/helpers/commitList';
 
@@ -63,10 +64,7 @@ beforeEach(() => {
   target = document.createElement('div');
   target.style.cssText = 'position:fixed;top:0;left:0;width:1100px;height:700px;display:flex;flex-direction:column';
   document.body.append(target);
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-  setBindingMock('HighlightPatchWithContext', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   setBindingMock('SubscribePRUpdates', async () => ({ id: 'sub-1', prKey: 'github:owner/repo:5', detail: detail(), threads: [], headSHA: 'sha-a', seq: 1 }));
   setBindingMock('UnsubscribePRUpdates', async () => undefined);
   setReviewDiffMock('OpenPRDiff', async () => patch());

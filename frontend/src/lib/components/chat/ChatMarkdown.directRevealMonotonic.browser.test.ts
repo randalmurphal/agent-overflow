@@ -5,7 +5,7 @@ import {
   describeViolations,
   recordVisibleText,
 } from './markdown/visibleTextMonotonicity';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 type Harness = {
   append(delta: string): Promise<boolean>;
@@ -51,15 +51,7 @@ function revealUnits(source: string): string[] {
   return units;
 }
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => []);
-  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({
-    lang,
-    lines: [],
-    truncated: false,
-  }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 describe('direct markdown reveal visible-text monotonicity', () => {
   it('extends the visible string at every mutation record of a paragraph reveal', async () => {

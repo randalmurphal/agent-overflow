@@ -19,6 +19,7 @@ import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import type { DiffReviewComment } from '../../types/models';
 import { wheelIntent } from '../../../test/helpers/browserFrames';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 
 const LINES = 400;
@@ -38,10 +39,7 @@ beforeEach(async () => {
   await page.viewport(1200, 800);
   target = document.createElement('div');
   document.body.append(target);
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-  setBindingMock('HighlightPatchWithContext', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   setBindingMock('GetThread', async () => ({ id: 'thread-1', workspacePath: '/repo' }));
   setBindingMock('GetGitStatus', async () => ({}));
   setBindingMock('GitListBranches', async () => [{ name: 'main', isCurrent: true, isDefault: true }]);

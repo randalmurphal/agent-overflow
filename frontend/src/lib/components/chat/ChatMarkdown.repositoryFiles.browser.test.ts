@@ -29,6 +29,7 @@ import { prKey } from '../../utils/prReference';
 import { composeWorkspaceKey } from '../../utils/workspaceKey';
 import type { PRDetail } from '../../types/models';
 import type { WorkspaceRef } from '../../types/git';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { getToasts } from '../../stores/toast.svelte';
 import { mockGitBlobImage, mockLocalImage, resetAttachmentTransferMocks } from '../../../test/mocks/attachmentTransfer';
@@ -69,10 +70,7 @@ function freshFacts(): void {
 beforeEach(() => {
   freshFacts();
   __resetStreamdownCodeHostForTest();
-  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({ lang, lines: [], truncated: false }));
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   document.body.innerHTML = '';
 });
 

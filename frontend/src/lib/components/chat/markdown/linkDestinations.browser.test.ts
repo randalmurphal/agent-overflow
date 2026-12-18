@@ -1,6 +1,7 @@
 import { render, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import '../../../../app.css';
+import { mockPlainCodeHighlighting } from '../../../../test/helpers/highlighting';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
 import ChatMarkdown from '../ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../../utils/pathLinkify';
@@ -30,9 +31,7 @@ const HEX = '0123456789abcdef0123456789abcdef';
 const UUID = '01234567-89ab-cdef-0123-456789abcdef';
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   // An attachment stays loading: its host is mounted, no bytes arrive.
   setBindingMock('FetchForgeAttachment', () => new Promise(() => {}));
   document.body.innerHTML = '';

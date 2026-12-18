@@ -29,7 +29,7 @@ import { streamPatch } from '../../../test/helpers/streamedPatch';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { spyScheduling } from '../../../test/helpers/schedulingSpy';
 import { reviewThreadRowSnippet } from '../../../test/helpers/reviewThreadRowSnippet.svelte';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { holdReviewFindScans } from '../../../test/helpers/reviewFindHold';
 
 // The diff shows every draft as drafted and no file as an image.
@@ -55,11 +55,7 @@ afterAll(() => {
   patch = '';
 });
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 const mounted: { app: object; host: HTMLElement; files: ReviewFile[][] }[] = [];
 

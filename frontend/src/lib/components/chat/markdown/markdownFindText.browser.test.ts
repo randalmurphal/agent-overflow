@@ -2,7 +2,7 @@ import { render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import '../../../../app.css';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
-import { mockPlainCodeHighlighting } from '../../../../test/helpers/markdownFind';
+import { mockPlainCodeHighlighting } from '../../../../test/helpers/highlighting';
 import ChatMarkdown from '../ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../../utils/pathLinkify';
 import { countFindMatches, findNeedle, foldFindText } from '../../../utils/findMatch';
