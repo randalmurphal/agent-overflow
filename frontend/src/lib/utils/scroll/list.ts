@@ -3,10 +3,9 @@ import { revealDelta } from './reveal';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { shiftWithContent } from './ledger';
 import type { OverlayScrollbarControl, ScrollDestination } from './types';
-import type { ContentGeometrySample, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
+import type { ContentGeometryListener, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
 
 type Release = () => void;
-type ReceiveGeometry = (sample: ContentGeometrySample) => void;
 
 // Either the scroller or its keyed list may arrive first. Bind geometry
 // only for their shared lifetime. Publish the new write recipient before
@@ -40,7 +39,7 @@ export function createListBinding<List extends VirtualizerConnection>(onDisconne
       replace(list);
       return () => { if (current === list) replace(undefined); };
     },
-    attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release) {
+    attachViewport(receive: ContentGeometryListener, whileEmpty?: () => Release) {
       const start = () => current ? current.subscribeContentGeometry(receive) : whileEmpty?.();
       stop?.();
       observe = start;
@@ -62,7 +61,7 @@ type Options = Pick<StandaloneVirtualizerScrollHost, 'trackReadingAnchor'>;
 export interface StandaloneListHost extends StandaloneVirtualizerScrollHost {
   readonly scrollbar: OverlayScrollbarControl & { geometry: ScrollbarGeometry };
   /** One viewport owns the list until detached or replaced. */
-  attachViewport(receive: ReceiveGeometry, whileEmpty?: () => Release): Release;
+  attachViewport(receive: ContentGeometryListener, whileEmpty?: () => Release): Release;
   restoreRange(): void;
 }
 type OffsetHost = StandaloneListHost & {

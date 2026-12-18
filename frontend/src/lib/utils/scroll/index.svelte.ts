@@ -13,7 +13,7 @@ import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
 import type {
-  ContentGeometrySample, ControlledVirtualizerScrollHost, ScrollCorrection, VirtualizerConnection,
+  ContentGeometryListener, ControlledVirtualizerScrollHost, ScrollCorrection, VirtualizerConnection,
 } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
@@ -285,7 +285,7 @@ export function createUseStickToBottomController(
     pauseDepth: () => pauseDepth,
     readBottomGeometry: (metrics) => ledger.readBottomGeometry(metrics ?? scrollEl),
     viewportGeometryChanged: notifyLiveContentMaybeGrew,
-    acceptVirtualGrowth: ledger.acceptVirtualGrowth,
+    acceptVirtualRange: ledger.acceptVirtualRange,
     pinBottom,
     resolverStateSnapshot,
     prefersReducedMotion: motionReduced,
@@ -755,11 +755,12 @@ export function createUseStickToBottomController(
   const liveScrollTopForMutation = () => scrollEl ? ledger.liveTopForMutation(scrollEl) : null;
   let unsubscribeGeometry: (() => void) | undefined;
 
-  function receiveGeometry(sample: ContentGeometrySample): void {
-    observers.deliverSample(sample);
+  const receiveGeometry: ContentGeometryListener = (sample, shift) => {
+    observers.deliverSample(sample, shift !== undefined);
+    if (shift === 'only') return;
     scrollbar.update(ledger.cachedMetrics());
     options.onVirtualGeometry?.(sample);
-  }
+  };
 
   function resetContentGeometry(): void {
     ledger.reset();

@@ -90,6 +90,9 @@ export type ScrollWriteListener = (top: number, kind: ScrollWriteKind) => void;
 
 export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 
+/** A correction can move the viewport with or without a change in measured geometry. */
+export type ContentGeometryListener = (sample: ContentGeometrySample, shift?: 'only' | 'also') => void;
+
 export interface VirtualizerConnection {
   /** Current viewport in the frame the host accepted for this event. */
   readonly handleScroll: (top: number) => void;
@@ -99,7 +102,7 @@ export interface VirtualizerConnection {
   readonly restoreRange: () => void;
   readonly noteScrollTopWritten: ScrollWriteListener;
   /** Replay the current complete sample, then report changes after flush. */
-  readonly subscribeContentGeometry: (onSample: (sample: ContentGeometrySample) => void) => () => void;
+  readonly subscribeContentGeometry: (onSample: ContentGeometryListener) => () => void;
 }
 
 // Function properties keep compensation parameters contravariant. The

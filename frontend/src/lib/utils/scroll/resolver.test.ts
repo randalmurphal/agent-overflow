@@ -472,16 +472,8 @@ describe('resolveEngineCompensation — anchor redirect', () => {
     expect(decision).toBe('engine.compensation');
   });
 
-  // Regression (bug-report-20260731T141600Z): the auto-collapse gate
-  // released an off-screen run in the same frame a tool-call append
-  // landed. The collapse (-67) and the append (+27) merged into one
-  // net-negative delivery; the browser clamped the pinned reader onto
-  // the new row, the engine requested the position-preserving offset,
-  // and the redirect overrode it back to the bottom — so the append's
-  // armed spring found zero distance and the row teleported in. With the
-  // structural-append window open, "the bottom" contains a row that is
-  // owed a glide: preserve the pre-append view and let the arm's nudge
-  // carry the remainder.
+  // A collapse above and an append below can land together. Keep the
+  // original position until the resulting geometry starts the glide.
   it('yields the redirect to a pending structural append (pinned, moves away)', () => {
     const decision = resolveEngineCompensation(
       state({ structuralAppendPending: true }),

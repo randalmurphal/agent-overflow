@@ -25,7 +25,7 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
     pauseDepth: () => 0,
     readBottomGeometry,
     viewportGeometryChanged,
-    acceptVirtualGrowth: () => null,
+    acceptVirtualRange: () => null,
     pinBottom,
     resolverStateSnapshot: () => ({
       following: true,

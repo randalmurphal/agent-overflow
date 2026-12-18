@@ -276,6 +276,79 @@ describe('mount + tail seeding', () => {
     }
   });
 
+  async function mountPinnedList(exact: boolean) {
+    const samples = vi.fn();
+    const stick = createUseStickToBottomController({ onVirtualGeometry: samples });
+    onTestFinished(stick.detach);
+    const { harness, scrollEl } = mountHarness({
+      estimate: { at: () => ROW_PX, isExact: () => exact },
+      controlledHost: stick.virtualizerHost,
+    });
+    stick.attach(scrollEl, 'virtualizer');
+    await waitForStableGeometry(scrollEl, 'initial rows');
+    stick.jumpToBottom();
+    await waitForStableGeometry(scrollEl, 'pinned');
+    stick.skipWarmup();
+    samples.mockClear();
+    return { harness, scrollEl, stick, samples, start: scrollEl.scrollTop };
+  }
+
+  it.each(['following', 'reading', 'reconciling', 'paused', 'measuring'] as const)(
+    'accounts for a same-height live window slide while %s', async (owner) => {
+      const { harness, scrollEl, stick, samples, start } = await mountPinnedList(owner !== 'measuring');
+      if (owner === 'reading') stick.stopFollowing();
+      if (owner === 'reconciling') onTestFinished(stick.beginContentReconciliation());
+      const resume = owner === 'paused' ? stick.pauseAutoScroll() : undefined;
+
+      // The tail grows by exactly the height removed above the viewport.
+      // Even if rows need measuring, no later delivery changes the range.
+      stick.markStructuralContentPending();
+      const rows = harness.getRows();
+      harness.setRows([...rows.slice(1), { id: 'fresh', heightPx: ROW_PX, label: 'Fresh' }]);
+      await tick();
+      expect(scrollEl.scrollHeight - scrollEl.clientHeight).toBe(start);
+      if (owner === 'measuring') {
+        expect(samples).toHaveBeenCalledWith(expect.objectContaining({ windowMeasured: false }));
+      } else {
+        expect(samples).not.toHaveBeenCalled();
+      }
+      if (owner === 'reconciling') {
+        expect(scrollEl.scrollTop).toBe(start);
+        return;
+      }
+      expect(scrollEl.scrollTop).toBe(start - ROW_PX);
+      if (owner === 'reading') {
+        await waitForStableGeometry(scrollEl, 'reader settled');
+        expect(scrollEl.scrollTop).toBe(start - ROW_PX);
+        expect(stick.owner).toBe('reading');
+        return;
+      }
+      if (resume) {
+        await raf();
+        expect(scrollEl.scrollTop).toBe(start - ROW_PX);
+        resume();
+      }
+      const steps: number[] = [];
+      await waitFor(() => {
+        steps.push(scrollEl.scrollTop);
+        return start - scrollEl.scrollTop <= 1;
+      }, 'glide to the new tail');
+      expect(steps.some((top) => top > start - ROW_PX && top < start - 1)).toBe(true);
+    },
+  );
+
+  it('keeps the tail pinned when an unmarked head cut and tail replacement commit together', async () => {
+    const { harness, scrollEl, start } = await mountPinnedList(true);
+    const rest = harness.getRows().slice(1);
+    harness.setRows(rest);
+    // A lookup reconciles the head cut before the rest of the update.
+    expect(harness.handle()!.getTotalSize()).toBe(scrollEl.scrollHeight - ROW_PX);
+    harness.setRows([...rest, { id: 'replaced', heightPx: ROW_PX, label: 'Replacement' }]);
+    await tick();
+    expect(scrollEl.scrollHeight - scrollEl.clientHeight).toBe(start);
+    expect(scrollEl.scrollTop).toBe(start);
+  });
+
   it('renders an offscreen edit only when that row slides into the window', async () => {
     const rendered: string[] = [];
     const isExact = vi.fn(() => true);
