@@ -19,6 +19,8 @@ import { getAllPanes, mountThreadInPane } from '../../lib/stores/panes.svelte';
 import { getThreads } from '../../lib/stores/threads.svelte';
 import { clearPairedSession } from '../../lib/transport/deviceSession';
 import { pairViewOnly } from '../helpers/scopes';
+import { installFakeIndexedDB, landIndexedDB } from '../helpers/fakeIndexedDB';
+import { getAppearanceLoadError, isAppearanceLoaded } from '../../lib/stores/appearance.svelte';
 
 beforeAll(installAnimateShim);
 
@@ -163,6 +165,9 @@ describe('a saved pane restored before the bootstrap manifest resolves', () => {
   });
 
   it('spends no refusal when the manifest grants a view-only session', async () => {
+    // A paired browser reads its appearance files from its local library.
+    installFakeIndexedDB();
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     await renderRestored();
     const windowReads = getBindingMock('ListThreadSliceAround')?.mock.calls.length ?? 0;
 
@@ -174,7 +179,11 @@ describe('a saved pane restored before the bootstrap manifest resolves', () => {
     await pairViewOnly();
     __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     await flush();
+    // Let the local read settle before advancing its timeout.
+    await landIndexedDB();
     await vi.runOnlyPendingTimersAsync();
+    expect(isAppearanceLoaded()).toBe(true);
+    expect(getAppearanceLoadError()).toBeNull();
     for (const name of operateCalls) {
       expect(getBindingMock(name), `${name} is not granted`).not.toHaveBeenCalled();
     }
