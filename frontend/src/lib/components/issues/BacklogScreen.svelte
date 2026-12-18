@@ -279,13 +279,11 @@
     return {
       at(x, y) {
         if (x < box.left || x > box.right || y < box.top || y > box.bottom || items.length === 0) return null;
-        const offset = scroller.scrollTop + y - box.top;
-        const i = Math.min(ref.findItemIndex(offset), items.length - 1);
-        const below = ref.holds(i) && offset > ref.getItemOffset(i) + ref.getItemSize(i) / 2;
-        return spotAt(view, i, below);
+        const hit = ref.hitTest(y - box.top);
+        return hit ? spotAt(view, hit.index, hit.below) : null;
       },
       edgeScroll(_x, y, dt) {
-        scroller.scrollTop += mod.edgeSpeed(y, box.top, box.bottom) * dt;
+        scrollHost.dragBy(mod.edgeSpeed(y, box.top, box.bottom) * dt);
       },
     };
   }

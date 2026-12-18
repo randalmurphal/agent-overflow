@@ -21,26 +21,28 @@ import {
 
 // Geometry from the estimate table via prefix sums — the same numbers
 // the engine derives for exact rows, without mounting a virtualizer.
-function geometryOf(built: ReviewRowsResult, wordWrap = false): RowGeometry {
+function geometryOf(built: ReviewRowsResult, wordWrap = false): RowGeometry & { offsets: number[] } {
   const estimate = reviewRowEstimate(built, wordWrap);
   const offsets: number[] = [0];
   for (let index = 0; index < built.rows.length; index += 1) {
     offsets.push(offsets[index] + estimate.at(index));
   }
   return {
-    getItemOffset: (index) => offsets[index] ?? 0,
+    offsets,
+    rowTop: (index) => index < built.rows.length ? offsets[index] : undefined,
     findItemIndex: (offset) => {
       for (let index = 0; index < built.rows.length; index += 1) {
         if (offset < offsets[index + 1]) return index;
       }
       return Math.max(0, built.rows.length - 1);
     },
-    holds: (index) => index >= 0 && index < built.rows.length,
   };
 }
 
 function topOf(position: ReadingPosition | null, geometry: RowGeometry): number | null {
-  return position === null ? null : geometry.getItemOffset(position.index) + position.offset;
+  if (!position) return null;
+  const top = geometry.rowTop(position.index);
+  return top === undefined ? null : top + position.offset;
 }
 
 function fileFor(path: string, lines: number, startLine = 1): ReviewFile {
@@ -107,7 +109,7 @@ describe('captureReadingAnchor', () => {
     const built = buildFor(files, [draft]);
     const geometry = geometryOf(built);
     const commentRow = built.rows.findIndex((row) => row.kind === 'comment-thread');
-    const offset = geometry.getItemOffset(commentRow) + 30;
+    const offset = geometry.offsets[commentRow] + 30;
 
     const anchor = captureReadingAnchor(built, files, new BlockRowsCache(), geometry, offset);
     expect(anchor).toEqual({ path: 'a.ts', line: 10, side: 'new', delta: REVIEW_LINE_HEIGHT_PX + 30 });
@@ -117,7 +119,7 @@ describe('captureReadingAnchor', () => {
     const regeometry = geometryOf(rebuilt);
     const movedRow = rebuilt.rowKeys.indexOf(built.rowKeys[commentRow]);
     const top = topOf(resolveReadingAnchor(rebuilt, files, new BlockRowsCache(), anchor!), regeometry);
-    expect(top).toBe(regeometry.getItemOffset(movedRow) + 30);
+    expect(top).toBe(regeometry.offsets[movedRow] + 30);
   });
 
   it('anchors a comment row below the header to the file', () => {
@@ -136,8 +138,8 @@ describe('captureReadingAnchor', () => {
     const full = geometryOf(built);
     const commentRow = built.rows.findIndex((row) => row.kind === 'comment-thread');
     // Held from the comment row down: the line above it has no offset.
-    const held: RowGeometry = { ...full, holds: (index) => index >= commentRow };
-    const offset = full.getItemOffset(commentRow) + 30;
+    const held: RowGeometry = { ...full, rowTop: (index) => index >= commentRow ? full.rowTop(index) : undefined };
+    const offset = full.offsets[commentRow] + 30;
     expect(captureReadingAnchor(built, files, new BlockRowsCache(), held, offset)).toBeNull();
   });
 
@@ -170,13 +172,12 @@ describe('resolveReadingAnchor', () => {
     // Every block renders at 3x its unwrapped height.
     const offsets: number[] = [0];
     for (let index = 0; index < built.rows.length; index += 1) {
-      const size = flat.getItemOffset(index + 1) - flat.getItemOffset(index) || REVIEW_FILE_HEADER_PX;
+      const size = flat.offsets[index + 1] - flat.offsets[index];
       offsets.push(offsets[index] + (built.rows[index].kind === 'line-block' ? 3 * size : size));
     }
     const wrapped: RowGeometry = {
-      getItemOffset: (index) => offsets[index] ?? 0,
+      rowTop: (index) => index < built.rows.length ? offsets[index] : undefined,
       findItemIndex: (offset) => Math.max(0, offsets.findIndex((top) => top > offset) - 1),
-      holds: () => true,
     };
     for (const offset of [offsets[3] + 5, offsets[3] + 1500, offsets[4] - 1, offsets[5] + 77]) {
       const anchor = captureReadingAnchor(built, files, new BlockRowsCache(), wrapped, offset);
@@ -245,7 +246,7 @@ describe('reading anchor over the PR overview row', () => {
     const geometry = geometryOf(built);
     const offset = 123;
     const anchor = captureReadingAnchor(built, files, new BlockRowsCache(), geometry, offset);
-    expect(anchor).toEqual({ path: '', line: 0, side: 'new', delta: offset - geometry.getItemOffset(0) });
+    expect(anchor).toEqual({ path: '', line: 0, side: 'new', delta: offset - geometry.offsets[0] });
     expect(topOf(resolveReadingAnchor(built, files, new BlockRowsCache(), anchor!), geometry)).toBe(offset);
   });
 

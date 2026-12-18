@@ -288,8 +288,7 @@
   });
 
   let columnsEl: HTMLElement | undefined = $state();
-  // Read only when a card is picked up, never by the template.
-  const columnRefs: ({ carryColumn(): CarryColumn } | undefined)[] = [];
+  const columnRefs = $state<({ carryColumn(): CarryColumn } | undefined)[]>([]);
 
   // A press on a card (listPress.ts), until it picks the card up or ends
   // as the click that opens the ticket.
@@ -311,8 +310,14 @@
 
   function pickUp(mod: typeof import('./listCarry'), p: ListPress<{ readonly row: RowView; readonly from: number }>): Carry | null {
     const scroller = columnsEl;
-    const geometry = columnRefs.map((ref) => ref?.carryColumn());
-    if (!scroller || geometry.some((g) => !g)) return null;
+    if (!scroller) return null;
+    // A refresh can remove a column. Only the current columns take part.
+    const geometry: CarryColumn[] = [];
+    for (const index of columns.keys()) {
+      const ref = columnRefs[index];
+      if (!ref) return null;
+      geometry.push(ref.carryColumn());
+    }
     const { row, from: fromColumn } = p.item;
     editing = null;
     menu = null;
@@ -323,7 +328,7 @@
     const from = columnList(fromColumn);
     const columnOf = (spot: CarrySpot | null) => (spot ? lists.indexOf(spot.list) : -1);
     const host: CarryHost = {
-      layout: mod.columnsLayout(scroller, geometry as CarryColumn[], from),
+      layout: mod.columnsLayout(scroller, geometry, from),
       from,
       over(spot) {
         const c = carrying;

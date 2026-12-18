@@ -137,11 +137,20 @@ function watchCards(host: HTMLElement): { changes: () => string[]; stop: () => v
 }
 
 describe('carrying a Board card', () => {
-  it('renders no card per pointer move while carried, and ranks it at the slot it is dropped on', async () => {
+  it('ranks after a column leaves without rendering a card per pointer move', async () => {
     const moves = setBindingMock('TrackerMoves', async () => [{ id: '11', name: 'To Do', to: { id: 's1', name: 'To Do' } }]);
     const rank = setBindingMock('RankTrackerIssues', async () => ({ parts: [{ step: 'rank', state: 'applied' }] }));
     const host = await mountBoard();
     await waitFor(() => cardEl(host, '5003') !== null, 'the In Progress cards');
+    // A refresh drops Done. Its old slot must not prevent the next pickup.
+    const next = board();
+    next.revision++;
+    next.columns.pop();
+    next.screen.pop();
+    next.sections.pop();
+    setBindingMock('TrackerBoard', async () => next);
+    trackerBoardUpdated({ scope: { connection: 'c1', board: '1' }, seq: 11, read_again: true }, HOME_BACKEND);
+    await waitFor(() => host.querySelectorAll('[data-testid="issues-column"]').length === 2, 'two remaining columns');
     const carried = cardEl(host, '5003');
     const first = cardEl(host, '5001').getBoundingClientRect();
     const start = carried.getBoundingClientRect();
@@ -182,6 +191,29 @@ describe('carrying a Board card', () => {
     expect(rank.mock.calls[0]).toEqual(['c1', { board: '1', issues: ['5003'], prev: undefined, next: '5001' }]);
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the copy gone');
     flushSync();
+  });
+
+  it('ranks at the card under the pointer after scrolling its column at the edge', async () => {
+    setBindingMock('TrackerMoves', async () => []);
+    const rank = setBindingMock('RankTrackerIssues', async () => ({ parts: [{ step: 'rank', state: 'applied' }] }));
+    const host = await mountBoard();
+    const list = column(host, 'To Do').querySelector<HTMLElement>('[data-testid="issues-column-cards"]')!;
+    const box = list.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const card = cardEl(host, '0');
+    const y = card.getBoundingClientRect().top + 20;
+    pointer('pointerdown', card.querySelector('[data-testid="issues-card-title"]')!, x, y);
+    pointer('pointermove', window, x, y + 20);
+    await waitFor(() => card.hasAttribute('data-carried'), 'first card carried');
+    pointer('pointermove', window, x, box.bottom - 1);
+    await waitFor(() => list.scrollTop > 120, 'the column scrolling under the card');
+    const target = [...list.querySelectorAll<HTMLElement>('[data-testid="issues-card"]')]
+      .find((el) => el.getBoundingClientRect().top > box.top + 150)!;
+    const dropY = target.getBoundingClientRect().top + 4;
+    pointer('pointermove', window, x, dropY);
+    pointer('pointerup', window, x, dropY);
+    await waitFor(() => rank.mock.calls.length === 1, 'rank before the visible card');
+    expect(rank.mock.calls[0][1]).toMatchObject({ issues: ['0'], next: target.dataset.issue });
   });
 
   it('keeps a card carried while the copy of the one dropped before it glides home', async () => {

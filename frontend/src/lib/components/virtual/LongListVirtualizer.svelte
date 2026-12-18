@@ -12,13 +12,11 @@
     getViewportSize(): number;
     /** The row at a scroll offset. */
     findItemIndex(offset: number): number;
-    /** Whether the row is held, and so has a scroll offset. */
-    holds(index: number): boolean;
-    /** A held row's scroll offset. Throws for a row that is not held. */
-    getItemOffset(index: number): number;
-    /** A held row's height, measured once it was drawn. Throws for a row
-     * that is not held. */
-    getItemSize(index: number): number;
+    /** Row edges in this range. A row outside it has no scroll offset. */
+    rowTop(index: number): number | undefined;
+    rowEnd(index: number): number | undefined;
+    /** Hit at a distance from the viewport top, including live movement. */
+    hitTest(viewportY: number): { index: number; below: boolean } | undefined;
   }
 </script>
 
@@ -84,7 +82,7 @@
     children: renderRow,
   }: Props = $props();
 
-  let list: TimelineVirtualizerHandle | undefined = $state();
+  let list: ReturnType<typeof TimelineVirtualizer> | undefined = $state();
 
   // The first visible flush needs mounted rows for focus and hit testing.
   // A compact screen can also uncover this element without a box resize.
@@ -198,13 +196,9 @@
 
   /** The virtualizer, after it and `held` have taken the current data. */
   function current(): TimelineVirtualizerHandle | undefined {
-    const prevStart = heldStart;
-    untrack(() => held);
-    if (list && heldStart !== prevStart) {
-      // Reconcile the inner virtualizer synchronously when `heldStart` shifted
-      // so `localEstimate`/`localKey` never read new offsets against old rows.
-      void list.getTotalSize();
-    }
+    // Reading the inner data also runs the range plan. Translate an
+    // index only after the engine and heldStart refer to the same rows.
+    list?.reconcile();
     return list;
   }
 
@@ -229,7 +223,7 @@
     const seq = ++jumpSeq;
     const target = Math.max(0, Math.min(data.length - 1, index));
     // A move still pending could leave the target behind.
-    if (holds(target) && request === planned) {
+    if (inRange(target) && request === planned) {
       inner.scrollToIndex(target - heldStart, opts);
       return;
     }
@@ -261,19 +255,29 @@
     return local + heldStart;
   }
 
-  export function holds(index: number): boolean {
-    current();
+  function inRange(index: number): boolean {
     return index >= heldStart && index < heldStart + heldKeys.length;
   }
 
-  export function getItemOffset(index: number): number {
-    if (!holds(index)) throw new RangeError(`LongListVirtualizer: row ${index} is not held`);
-    return list?.getItemOffset(index - heldStart) ?? 0;
+  export function rowTop(index: number): number | undefined {
+    const inner = current();
+    return inner && inRange(index) ? inner.getItemOffset(index - heldStart) : undefined;
   }
 
-  export function getItemSize(index: number): number {
-    if (!holds(index)) throw new RangeError(`LongListVirtualizer: row ${index} is not held`);
-    return list?.sizeAt(index - heldStart) ?? 0;
+  export function rowEnd(index: number): number | undefined {
+    const inner = current();
+    // The size store includes the edge after its final row.
+    return inner && inRange(index) ? inner.getItemOffset(index - heldStart + 1) : undefined;
+  }
+
+  export function hitTest(viewportY: number): { index: number; below: boolean } | undefined {
+    const inner = current();
+    if (!inner || !scrollRef || !heldKeys.length) return;
+    // Drag scrolling can precede its scroll event by a frame.
+    const y = scrollRef.scrollTop + viewportY;
+    const local = inner.findItemIndex(y);
+    const middle = inner.getItemOffset(local) + inner.sizeAt(local) / 2;
+    return { index: heldStart + local, below: y > middle };
   }
 </script>
 

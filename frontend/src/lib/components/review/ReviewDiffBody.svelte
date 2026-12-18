@@ -298,9 +298,8 @@
     // out under the viewport top — never a duplicate of a fully visible
     // one. The header row's top includes the separation gap, so the bar
     // starts REVIEW_FILE_GAP_PX below the row offset.
-    const passedHeader =
-      rowIndex > headerRow ||
-      (rowIndex === headerRow && offset > ref.getItemOffset(rowIndex) + REVIEW_FILE_GAP_PX);
+    const headerTop = rowIndex === headerRow ? ref.rowTop(rowIndex) : undefined;
+    const passedHeader = rowIndex > headerRow || (headerTop !== undefined && offset > headerTop + REVIEW_FILE_GAP_PX);
     stickyFileIndex = fileIndex >= 0 && passedHeader ? fileIndex : -1;
   }
 
@@ -337,10 +336,9 @@
     if (!ref || !el) return;
     const position = resolveReadingAnchor(built, files, blockRows, target);
     if (!position) return;
-    if (ref.holds(position.index)) {
-      const top = () => Math.max(0, ref.getItemOffset(position.index) + position.offset);
-      if (action === 'open') scrollHost.applyScrollTarget(top);
-      else scrollHost.preserveScrollAnchor(top() - el.scrollTop);
+    const top = action === 'hold' ? ref.rowTop(position.index) : undefined;
+    if (top !== undefined) {
+      scrollHost.preserveScrollAnchor(Math.max(0, top + position.offset) - el.scrollTop);
     } else {
       ref.scrollToIndex(position.index, { offset: position.offset });
     }

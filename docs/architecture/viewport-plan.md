@@ -102,12 +102,10 @@ type NavigationResult =
 
 interface ListView<Key> {
   reveal(key: Key, align: ScrollToIndexAlign, signal?: AbortSignal): Promise<NavigationResult>
-  pointAt(clientY: number): RowPoint<Key> | undefined
-  geometryAt(index: number): HeldGeometry | undefined
+  rowTop(index: number): number | undefined
+  rowEnd(index: number): number | undefined
+  hitTest(viewportY: number): { index: number, below: boolean } | undefined
 }
-
-type RowPoint<Key> = { key: Key, index: number, localY: number, size: number }
-type HeldGeometry = { offset: number, size: number, source: 'estimated' | 'measured' | 'exact' }
 
 interface Resumable<Place> {
   capture(): Place | undefined
@@ -124,18 +122,14 @@ interface MeasurableRows {
   scrollbar fraction and drag. Limit explicit remeasurement to the chat
   binding where history and run toggles need it. Keep follow, drag and
   persistence methods off callers without those capabilities.
-- Geometry access is required. Absence is a result for a row outside the
-  held range. A held row exposes its viewport offset, size and whether it
-  is estimated, measured or exact. No `holds` then throwing lookup, no
-  zero sentinel. Use the same reconciled view for immediate
-  range queries such as paging and the nav rail. Convert client coordinates
-  once, including clip inset, header and held displacement. Avoid building
-  a new snapshot of every key for a hit test.
+- Query row edges directly. An absent edge means the row is outside the
+  held range. Keep measurement status in the engine. Use the same reconciled
+  view for paging and the nav rail. A drag supplies distance from the viewport
+  top. The list accounts for live movement, header and held displacement.
 - Reconcile before answering **current** queries, even within the same
   Svelte flush. Give the range planner a separate read-only view of previous
   keyed sizes and survivors. It cannot call a current-index query while
-  computing the next held range. Replace the incidental `void list.getTotalSize()`
-  synchronization in `LongListVirtualizer.current` with that explicit boundary.
+  computing the next held range.
 - The binding owns supersession, qualifying reader input, removal and
   detach even when the caller supplies no signal. A surface can additionally
   withdraw a find or restore. One cancellation reaches the pending range
@@ -154,10 +148,10 @@ interface MeasurableRows {
 For example, a new review find result supplies a file/line key and a
 withdrawal signal. It receives a landing or a reason it could not land.
 It should never need to wait a tick, subtract a margin, run a corrective
-scroll, or retry focus for four frames. A board action calls `pointAt(clientY)`,
-compares `localY` with half the size, and limits insertion to actual cards,
-including the gap after the last card before unread placeholders. The board
-owns that product rule. Its drag capability provides `scrollByDrag(dy)`.
+scroll, or retry focus for four frames. A board action calls `hitTest`
+for the row and half under the pointer. The board limits insertion to
+actual cards, including the gap before unread placeholders. The offset
+host's `dragBy` moves the column and cancels pending navigation.
 A new chat row defines its stable identity, estimate and presentation. Add
 a reading marker only if replacement changes the visible reference in a
 way the row measurement cannot explain.
@@ -306,11 +300,8 @@ one writer throughout. Do not run two controllers against a live element.
 
 ### 4. Own all effects on each managed element
 
-Board and backlog keep a fixed offset, so edge scrolling
-currently needs no layout correction. Treat drag as deliberate navigation
-when these surfaces share the attachment. Check selection, IME, sticky
-headings and implicit focus scrolls. A browser can move an ancestor
-without a direct assignment.
+Check selection, IME, sticky headings and implicit focus scrolls.
+A browser can move an ancestor without a direct assignment.
 
 Check the review section and its enclosing diff together for fragment
 links, thread jumps and editor focus. Request movement from each owner

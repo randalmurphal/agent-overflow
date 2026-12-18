@@ -65,29 +65,34 @@
 
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
-  let stuck: PullsListHeading | null = $state(null);
+  let stuck: PullsListHeading | null = $state.raw(null);
   let reported = '';
   const scrollHost = standaloneScrollHost(() => scrollEl, 'row-or-start');
 
   function update(): void {
     const ref = listRef;
     const viewport = ref?.getViewportSize() ?? 0;
-    const keys: string[] = [];
+    const keys: string[] | undefined = onVisible ? [] : undefined;
     let heading: PullsListHeading | null = null;
     if (ref && shown && items.length > 0 && viewport > 0) {
       const offset = ref.getScrollOffset();
       const first = ref.findItemIndex(offset);
-      const last = ref.findItemIndex(offset + viewport - 1);
-      for (let index = first; index <= last; index += 1) {
-        const item = items[index];
-        if (item?.kind === 'row') keys.push(item.row.key);
+      if (keys) {
+        const last = ref.findItemIndex(offset + viewport - 1);
+        for (let index = first; index <= last; index += 1) {
+          const item = items[index];
+          if (item?.kind === 'row') keys.push(item.row.key);
+        }
       }
       const owner = headingIndexOf(items, first);
       const item = items[owner];
-      if (item && item.kind !== 'row' && (owner !== first || ref.getItemOffset(first) < offset)) heading = item.heading;
+      if (item && item.kind !== 'row') {
+        const top = owner === first ? ref.rowTop(first) : undefined;
+        if (owner !== first || (top !== undefined && top < offset)) heading = item.heading;
+      }
     }
     stuck = heading;
-    if (!onVisible) return;
+    if (!keys) return;
     const joined = keys.join('\u0000');
     if (joined === reported) return;
     reported = joined;

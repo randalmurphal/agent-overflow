@@ -223,6 +223,24 @@ describe('a review diff past the held limit', () => {
     expect(lineAtTop(scrollEl)).toEqual(before);
   });
 
+  it('lets a wheel take over as the restored line opens in an unmeasured wrapped list', async () => {
+    const source = patch.slice(0, patch.indexOf('diff --git a/src/f002.ts'));
+    const { props, scrollEl } = await mountBody(source);
+    scrollEl.scrollTop = 4_567;
+    await settle(scrollEl);
+    const top = scrollEl.getBoundingClientRect().top;
+    const before = lineAt(scrollEl, top + 180);
+
+    // Remount with wrapping. The new blocks have estimates until the
+    // first resize delivery, but the wheel already owns the next 120 px.
+    props.wordWrap = true;
+    flushSync();
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true }));
+    scrollEl.scrollTop += 120;
+    await settle(scrollEl);
+    expect(lineAtTop(scrollEl)).toEqual({ text: before.text, top: before.top - 120 });
+  });
+
   it('keeps the line being read across word wrap and back', async () => {
     const { props, scrollEl } = await mountBody();
     props.jumpToFilePath = 'src/f520.ts';
