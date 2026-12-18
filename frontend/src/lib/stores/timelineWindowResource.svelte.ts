@@ -8,33 +8,46 @@ import { createStore } from '../utils/store.svelte';
 
 export type WindowObservation = TimelineMutation
   | { kind: 'snapshot'; page?: PagedItems | null; scope?: TimelineScopeContext | null; gone: boolean; contextVersion: number; touched: ReadonlySet<string>; unheldItems: ReadonlyMap<string, Item> };
-export interface WindowResource {
+interface WindowResource {
   backend(): BackendKey | undefined;
   read(signal: AbortSignal): Promise<WindowObservation | null>;
   apply(value: WindowObservation): void;
   endRead(signal: AbortSignal, completed: boolean): void;
 }
+interface AttachedWindow {
+  owner: WindowResource;
+  pending?: Promise<void>;
+}
 const store = createStore();
 const owners = store.collection(new Map<string, WindowResource>());
-const pending = store.collection(new Map<string, Promise<void>>());
-const resources = createEntityStore<WindowObservation, WindowResource>({
+const resources = createEntityStore<WindowObservation, AttachedWindow>({
   name: 'timeline window',
   backendForKey: key => owners.get(key)?.backend(),
   onApply: (key, value) => owners.get(key)?.apply(value),
-  source: async ({ key, getCtx, apply, signal }) => {
-    const owner = getCtx();
+  source: async ({ getCtx, apply, signal }) => {
+    const entry = getCtx();
+    const { owner } = entry;
+    // An old connection can still answer after the replacement has
+    // settled. Stop waiting for it on both refresh and backend recovery.
+    let cancel!: () => void;
+    const cancelled = new Promise<void>(resolve => { cancel = resolve; });
+    signal.addEventListener('abort', cancel, { once: true });
     let completed = true;
-    const work = owner.read(signal).then(value => {
-      completed = value !== null && !signal.aborted;
-      // Only the window retains rows. The read's page and merge inputs
-      // can go as soon as the owner has applied them.
-      if (completed && value) apply(value, { keepValue: true });
-    }).finally(() => owner.endRead(signal, completed));
-    pending.set(key, work);
+    // Race completion only. A race carrying the page can keep it alive
+    // through the cancellation promise after the window prunes its rows.
+    const read = owner.read(signal).then(value => {
+      completed = value !== null;
+      if (value) apply(value, { keepValue: true });
+    });
+    const work = Promise.race([read, cancelled]).finally(() => owner.endRead(signal, completed));
+    entry.pending = work;
     const backend = owner.backend();
     if (backend !== undefined) holdBackendRecovery(backend, work);
     try { await work; }
-    finally { if (pending.get(key) === work) pending.delete(key); }
+    finally {
+      signal.removeEventListener('abort', cancel);
+      if (entry.pending === work) entry.pending = undefined;
+    }
     return () => {};
   },
 });
@@ -43,7 +56,8 @@ store.onReset(() => resources.resetForTest());
 export function attachTimelineWindow(key: string, owner: WindowResource) {
   if (owners.has(key)) throw new Error(`Timeline surface already attached: ${key}`);
   owners.set(key, owner);
-  const attachment = resources.attach(key, owner);
+  const entry: AttachedWindow = { owner };
+  const attachment = resources.attach(key, entry);
   let released = false;
   let requested = false;
   let refreshing: Promise<void> | null = null;
@@ -58,11 +72,12 @@ export function attachTimelineWindow(key: string, owner: WindowResource) {
       const run = async () => {
         // Let an already active snapshot land before revalidating changes
         // observed during it. Repeated live updates must not starve reads.
-        await pending.get(key);
-        while (requested && !released) {
-          requested = false;
-          resources.invalidate(key);
-          await pending.get(key);
+        while (!released && (entry.pending || requested)) {
+          if (entry.pending) await entry.pending;
+          else {
+            requested = false;
+            resources.invalidate(key);
+          }
         }
       };
       refreshing = run().finally(() => { refreshing = null; });

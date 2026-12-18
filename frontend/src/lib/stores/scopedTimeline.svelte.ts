@@ -29,6 +29,13 @@ import { parseJsonObject } from '../utils/parseJsonObject';
 import { errString } from '../utils/errors';
 import { addErrorToast } from './toast.svelte';
 
+function trackRead(signal: AbortSignal) {
+  return {
+    signal, touched: new Set<string>(), unheldItems: new Map<string, Item>(), unheldMutations: new Set<string>(),
+    missedStreamUpdate: false,
+  };
+}
+
 /** A surface owns its reading window, run expansion, payload leases and reveal state. */
 export function createScopedTimeline(thread: Thread, selection: TimelineSelection, key: string) {
   if (!selection.scopeRootId) throw new Error('A scoped timeline requires its transcript root');
@@ -37,20 +44,18 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
   let gone = $state(false);
   let generation = $state(0);
   let lastLiveContentAt: number | undefined;
-  let requestGeneration = 0;
   let contextVersion = 0;
-  let missedStreamUpdate = false;
-  // A stream gap seen during a read waits for it: the read may reach the
-  // held text, and re-reading is owed only if it does not.
-  let streamGapDuringRead = false;
   let disposed = false;
   let attachment = $state.raw<ReturnType<typeof attachTimelineWindow> | null>(null);
-  const reads = new Map<AbortSignal, Set<string>>();
-  const unheldItems = new Map<AbortSignal, Map<string, Item>>();
-  const unheldMutations = new Map<AbortSignal, Set<string>>();
+  // Reacquiring the resource aborts its previous read. Only the current
+  // snapshot can use live changes to reconcile its rows.
+  let reading: ReturnType<typeof trackRead> | undefined;
+  // Held text survives a reconnect. Check the gap after whichever
+  // snapshot lands, even if the read that saw it was cancelled.
+  let streamGapDuringRead = false;
   const includes = (item: Item) => isWindowedTimelineRow(item, selection)
     && (!selection.digestItemId || includesDigestItem(item, scope?.digest));
-  const noteItemMutation = (id: string) => { for (const touched of reads.values()) touched.add(id); };
+  const noteItemMutation = (id: string) => { reading?.touched.add(id); };
   const mutations = {
     noteItemMutation,
     noteItemMutations(items: readonly Item[]) { for (const item of items) noteItemMutation(item.id); },
@@ -77,7 +82,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     armStructuralSpring: scroll.armLiveContentAppendSpring,
     appendLivePayloadDeltaForItem: rows.appendLivePayloadDeltaForItem,
     onStreamGap: () => {
-      if (reads.size) streamGapDuringRead = true;
+      if (reading) streamGapDuringRead = true;
       else contextRefresh.request();
     },
     commitPromotedRow: (row) => { stream.upsertItemsBatch([row]); },
@@ -117,7 +122,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     let held = false;
     for (const id of ids) {
       noteItemMutation(id);
-      for (const items of unheldItems.values()) items.delete(id);
+      reading?.unheldItems.delete(id);
       if (itemIndexById.has(id)) held = true;
     }
     if (held) replaceTimelineItems(getItems().filter(item => !ids.has(item.id)), { disposeDropped: true });
@@ -144,15 +149,15 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
           && (!scope || withinDigestExecution(item, scope.digest))) contextRefresh.request();
         if (includes(item)) accepted.push(item);
         else {
-          if (reads.size) {
+          if (reading) {
             noteItemMutation(item.id);
             // A moved row still needs its id in the read ledger so an older
             // snapshot cannot restore it. Only direct scope rows can later
             // enter this window when its digest context changes.
             if (!scope || isWindowedTimelineRow(item, selection)) {
-              for (const items of unheldItems.values()) items.set(item.id, item);
+              reading.unheldItems.set(item.id, item);
             } else {
-              for (const items of unheldItems.values()) items.delete(item.id);
+              reading.unheldItems.delete(item.id);
             }
           }
           if (getItemById(item.id)) moved.add(item.id);
@@ -166,7 +171,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
         || context.completion !== scope.completion)) scope = { ...scope, ...context };
       remove(moved);
       if (stream.applyProviderItemUpserts(accepted)?.changedItems.length) lastLiveContentAt = nowForLiveContent();
-      if (reads.size && accepted.some(item => !getItemById(item.id))) missedStreamUpdate = true;
+      if (reading && accepted.some(item => !getItemById(item.id))) reading.missedStreamUpdate = true;
       return;
     }
     if (mutation.kind === 'remove') {
@@ -205,19 +210,17 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
       scope = { ...scope, root: update(scope.root as Item, true), lifecycle: update(scope.lifecycle as Item, true),
         completion: scope.completion ? update(scope.completion as Item, true) : undefined };
     }
-    if (!getItemById(event.itemId)) {
-      for (const ids of unheldMutations.values()) ids.add(event.itemId);
-      for (const items of unheldItems.values()) {
-        const item = items.get(event.itemId);
-        if (item) items.set(event.itemId, update(item));
-      }
+    if (reading && !getItemById(event.itemId)) {
+      reading.unheldMutations.add(event.itemId);
+      const item = reading.unheldItems.get(event.itemId);
+      if (item) reading.unheldItems.set(event.itemId, update(item));
     }
     if (mutation.kind === 'delta') stream.applyItemDelta(mutation.event);
     else if (mutation.kind === 'meta') stream.applyItemMeta(mutation.event);
     else stream.applyItemPatch(mutation.event);
     if (event.itemId === scope?.root.id || event.itemId === scope?.lifecycle.id || event.itemId === scope?.completion?.id) {
       contextVersion++;
-      if (mutation.kind !== 'delta' || scopeDeltaGapped || reads.size > 0) contextRefresh.request();
+      if (mutation.kind !== 'delta' || scopeDeltaGapped || reading) contextRefresh.request();
     }
   }
   function apply(observation: WindowObservation) {
@@ -281,22 +284,17 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     if (newLiveRows.length) stream.applyProviderItemUpserts(newLiveRows);
   }
   async function read(signal: AbortSignal): Promise<WindowObservation | null> {
-    const gen = ++requestGeneration;
+    const snapshot = trackRead(signal);
+    reading = snapshot;
     const surfaceGeneration = generation;
     const windowUnchanged = window.observeWindow();
     const contextAtRead = contextVersion;
     loading = true;
-    const touched = new Set<string>();
-    reads.set(signal, touched);
-    const unheldRows = new Map<string, Item>();
-    unheldItems.set(signal, unheldRows);
-    const unheld = new Set<string>();
-    unheldMutations.set(signal, unheld);
     const ownership = threadBackend(thread.id);
     const backend = requireEntityBackend(ownership);
     if (!threadHasScope('threads:read', thread.id)) throw new Error('Thread history access is unavailable');
     const current = () => !disposed && !signal.aborted && generation === surfaceGeneration
-      && requestGeneration === gen && threadBackend(thread.id) === ownership && windowUnchanged();
+      && threadBackend(thread.id) === ownership && windowUnchanged();
     const superseded = () => {
       if (!signal.aborted && !disposed && !gone && generation === surfaceGeneration) contextRefresh.request();
       return null;
@@ -307,8 +305,9 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     const response = await readTimelineWindow(thread.id, selection, getItems(), window, runs,
       saved?.kind === 'anchor' ? saved.itemId : '', current);
     if (!current()) return superseded();
-    if (response.page?.items.some(item => unheld.has(item.id))) missedStreamUpdate = true;
-    return { kind: 'snapshot', page: response.page, scope: response.scope, gone: response.status === 'gone', touched, unheldItems: unheldRows, contextVersion: contextAtRead };
+    if (response.page?.items.some(item => snapshot.unheldMutations.has(item.id))) snapshot.missedStreamUpdate = true;
+    return { kind: 'snapshot', page: response.page, scope: response.scope, gone: response.status === 'gone',
+      touched: snapshot.touched, unheldItems: snapshot.unheldItems, contextVersion: contextAtRead };
   }
   async function refresh() { await attachment?.refresh(); }
   // The scopes this surface reads rows from: its own transcript, and the
@@ -356,16 +355,14 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     attachment = attachTimelineWindow(key, {
       backend: () => threadBackend(thread.id), read, apply,
       endRead: (signal, completed) => {
-        reads.delete(signal);
-        unheldMutations.delete(signal);
-        unheldItems.delete(signal);
-        if (reads.size === 0) {
-          if (completed) loading = false;
-          const gapOpen = streamGapDuringRead && reveal.hasStreamGaps();
-          if ((missedStreamUpdate || gapOpen) && !disposed && !gone) contextRefresh.request();
-          missedStreamUpdate = false;
-          streamGapDuringRead = false;
-        }
+        if (reading?.signal !== signal) return;
+        const snapshot = reading;
+        reading = undefined;
+        if (signal.aborted || disposed) return;
+        if (completed || gone) loading = false;
+        const gapOpen = streamGapDuringRead && reveal.hasStreamGaps();
+        streamGapDuringRead = false;
+        if (!gone && (snapshot.missedStreamUpdate || gapOpen)) contextRefresh.request();
       },
     });
     releaseIdentity = onThreadHistoryInvalidated(owns => {
