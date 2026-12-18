@@ -7,6 +7,13 @@ scroll controller (`utils/scroll/`).
 
 ## Owners
 
+Keep row geometry, motion, position arithmetic and follow decisions
+independent of the browser. `pnpm run check` compiles the roots in
+[`tsconfig.viewport.json`](../../frontend/tsconfig.viewport.json) and their
+dependencies with the ES2022 library alone. Supply measurements and write
+results at the boundary. For example, `position.ts` encodes displacement on
+the measured grid. Only `grid.ts` applies it to the element.
+
 - `MessageTimeline.svelte` owns the outer chat scroll container.
 - `components/virtual/` and `utils/virtual/` own virtual row geometry.
   - The DOM-free engine (`engine.ts`) turns measurements, viewport changes

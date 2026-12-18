@@ -1,10 +1,8 @@
 <script lang="ts" generics="T">
   import { untrack, type Snippet } from 'svelte';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import type {
-    ControlledVirtualizerScrollHost,
-    TimelineVirtualizerHandle,
-  } from '../../utils/virtual/types';
+  import type { ControlledVirtualizerScrollHost } from '../../utils/scroll/types';
+  import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import TimelineVirtualizer from '../virtual/TimelineVirtualizer.svelte';

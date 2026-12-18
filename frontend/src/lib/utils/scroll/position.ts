@@ -1,4 +1,35 @@
-import type { ScrollGrid } from './grid';
+// The accepted step can differ from both a CSS pixel and a device
+// pixel under zoom. The browser adapter supplies the measured grid.
+export class ScrollGrid {
+  // Whole-pixel flooring needs exact deltas. Other grids center interior
+  // samples in an accepted interval. Those encodings are mutually exclusive.
+  constructor(
+    readonly quantum: number,
+    readonly readbackError = 0,
+    private readonly encoding: 'floor' | number = 0,
+  ) {
+    if (!Number.isFinite(quantum) || quantum <= 0 || !Number.isFinite(readbackError) || readbackError < 0
+      || (encoding !== 'floor' && !Number.isFinite(encoding))) {
+      throw new RangeError('Invalid scroll grid');
+    }
+  }
+
+  matches(other: ScrollGrid | null): boolean {
+    return other !== null && this.quantum === other.quantum && this.encoding === other.encoding;
+  }
+
+  // WKWebView floors the DOM position but independently rounds the native
+  // delta. Send the displacement both accept, including for backward shifts.
+  encodeDelta(delta: number): number {
+    return this.encoding === 'floor' ? Math.floor(delta) : delta;
+  }
+
+  deltaTo(before: number, target: number, sample?: SampledPosition): number {
+    let position = sample ?? target;
+    if (position !== target && this.encoding !== 'floor') position += this.encoding;
+    return this.encodeDelta(position - before);
+  }
+}
 
 /** Engine readbacks may round a grid position again through float32. */
 export function scrollReadbackTolerance(grid: ScrollGrid, position: number): number {

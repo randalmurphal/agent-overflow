@@ -12,7 +12,7 @@
     "build:dev": "vite build --minify false --mode development",
     "build": "vite build --mode production",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "tsc -p tsconfig.viewport.json && svelte-check --tsconfig ./tsconfig.json",
     "lint": "oxlint --deny-warnings",
     "deadcode": "cd .. && knip",
     "check:file": "node scripts/check-file.mjs",

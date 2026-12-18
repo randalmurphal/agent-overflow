@@ -1,6 +1,5 @@
 import type { BottomGeometry, ArrivalCaller, FrameCaller, RecoveryCaller, ScrollWriteOutcome } from './types';
-import type { SampledPosition } from './position';
-import type { ScrollGrid } from './grid';
+import type { SampledPosition, ScrollGrid } from './position';
 
 export interface SpringWriteRefusalEvent {
   phase: 'latched' | 'healed' | 'abandoned';

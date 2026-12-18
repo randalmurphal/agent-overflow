@@ -1,3 +1,12 @@
+import type { TimelineVirtualizerHandle } from './types';
+
+/** Activity disclosures and history installs hold a scroll policy through
+ * fresh measurement, including unchanged heights. The wait ends at commit,
+ * abort or list destruction. Its end only authorizes releasing the hold. */
+export interface MeasuredTimeline extends TimelineVirtualizerHandle {
+  holdForRowMeasurements(signal: AbortSignal, select?: (index: number) => boolean): Promise<void>;
+}
+
 /** A wait lasts until its final row has reported or left and the window
  * commits. Cancellation ends the wait without requesting a commit. */
 export function createMeasurementBarrier<T>() {

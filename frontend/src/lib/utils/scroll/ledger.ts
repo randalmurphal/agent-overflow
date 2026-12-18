@@ -16,10 +16,11 @@
 // Pending-epoch decoding and shift-clamp arithmetic are pure functions in
 // ledgerMath.ts; this module passes them a snapshot of its state.
 
-import { claimScrollPosition, documentScrollGrid, type ScrollGrid } from './grid';
-import type { SampledPosition } from './position';
+import { applyRelativePosition, applyScrollDelta, claimScrollPosition, documentScrollGrid } from './grid';
+import type { SampledPosition, ScrollGrid } from './position';
 import {
   clampBounded,
+  type ScrollShiftMark,
   ELASTIC_EDGE_TOLERANCE_PX,
   LEDGER_CLAMP_TOLERANCE_PX,
   pendingEpochTravelBounds,
@@ -27,7 +28,7 @@ import {
   resolvePreShiftTravel,
   resolveShiftClamp,
 } from './ledgerMath';
-import type { BottomGeometry, ScrollMetrics, ScrollShiftMark } from './types';
+import type { BottomGeometry, ScrollMetrics } from './types';
 
 // A shrinking document can pull the viewport up to its new end. The
 // anchor has already absorbed that displacement. Keep only native travel.
@@ -50,7 +51,7 @@ export function remainingShift(el: ScrollMetrics, before: number, delta: number)
 // A surface without a controller has no pending writes to reconcile.
 // Its layout corrections still have to compose with native travel.
 export function shiftWithContent(el: HTMLElement, delta: number): void {
-  if (delta !== 0) documentScrollGrid(el.ownerDocument).applyScrollDelta(el, delta);
+  if (delta !== 0) applyScrollDelta(el, documentScrollGrid(el.ownerDocument), delta);
 }
 
 /**
@@ -572,7 +573,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     measureTarget(el);
     const live = el.scrollTop;
     const before = knownTop ?? live;
-    const after = scrollGrid().applyRelativePosition(el, live, top);
+    const after = applyRelativePosition(el, scrollGrid(), live, top);
     commitPosition(after);
     return { before, after, actualDelta: after - before };
   }
@@ -582,7 +583,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     const unobserved = knownTop === null ? null : detectUnobservedUpwardTravelFrom(live, el, grid);
     if (unobserved) return { written: false, liveTop: unobserved.liveTop, travel: unobserved.travel };
     const before = knownTop ?? live;
-    const after = grid.applyRelativePosition(el, live, target, sample);
+    const after = applyRelativePosition(el, grid, live, target, sample);
     cachedBottomTarget = target;
     commitPosition(after);
     return { written: true, before, after, actualDelta: after - before };
@@ -639,7 +640,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     }
 
     const requested = remaining + subpixelShiftResidual;
-    const sentDelta = scrollGrid().applyScrollDelta(scrollEl, requested);
+    const sentDelta = applyScrollDelta(scrollEl, scrollGrid(), requested);
     const afterRaw = scrollEl.scrollTop;
     const after = clampBounded(afterRaw, maxScroll);
     const appliedDom = after - before;

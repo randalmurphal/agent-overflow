@@ -1,4 +1,5 @@
-import { ScrollGrid } from './grid';
+import { applyRelativePosition } from './grid';
+import { ScrollGrid } from './position';
 import { afterEach, beforeEach, vi } from 'vitest';
 import {
   __resetSpringFrameBatcherForTest,
@@ -153,7 +154,7 @@ export function makeHarness(
     writeFrame: (caller, value, target, scale) => {
       writes.push({ caller, value });
       const before = scrollTop;
-      scale.applyRelativePosition(el, before, target, value);
+      applyRelativePosition(el, scale, before, target, value);
       return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     liveContentActive: () => liveContentActive,

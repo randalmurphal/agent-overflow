@@ -12,7 +12,6 @@ import {
   __resetAnimationFrameCoordinatorForTest,
 } from '../animationFrameBatcher';
 import type { RecoveryCaller } from './types';
-import type { ScrollGrid } from './grid';
 import type { SpringChase, SpringChaseDeps } from './springTypes';
 import {
   createFrameStep,
@@ -20,7 +19,7 @@ import {
   isObservedDisplayClockFallbackActive,
 } from './cadence';
 import { ChaseCadence } from './glideMeter';
-import { scrollReadbackTolerance, type SampledPosition } from './position';
+import { scrollReadbackTolerance, type ScrollGrid, type SampledPosition } from './position';
 
 const SIXTY_FPS_INTERVAL_MS = 1000 / 60;
 const SPRING_STALL_TICK_FRAMES = 3;

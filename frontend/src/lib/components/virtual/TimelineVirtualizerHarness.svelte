@@ -22,15 +22,15 @@
 <script lang="ts">
   import TimelineVirtualizer from './TimelineVirtualizer.svelte';
   import { standaloneScrollHost } from '../../utils/scroll/list';
-  import {
-    type VirtualizerScrollHost,
-    type ContentGeometrySample,
-    type ControlledVirtualizerScrollHost,
-    type ScrollWriteListener,
-    type ScrollCorrection,
-    type RowEstimate,
-  } from '../../utils/virtual/types';
-  import type { ScrollDestination, ScrollWriteKind } from '../../utils/scroll/types';
+  import type {
+    ControlledVirtualizerScrollHost,
+    ScrollCorrection,
+    ScrollDestination,
+    ScrollWriteKind,
+    ScrollWriteListener,
+    VirtualizerScrollHost,
+  } from '../../utils/scroll/types';
+  import type { ContentGeometrySample, RowEstimate } from '../../utils/virtual/types';
 
   interface Props {
     initialRows: HarnessRow[];

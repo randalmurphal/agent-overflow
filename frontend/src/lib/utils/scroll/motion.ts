@@ -1,5 +1,4 @@
-import { type SampledPosition, sampleScrollPosition, scrollReadbackTolerance } from './position';
-import type { ScrollGrid } from './grid';
+import { type ScrollGrid, type SampledPosition, sampleScrollPosition, scrollReadbackTolerance } from './position';
 
 // Units are CSS pixels and 60Hz-equivalent time, independent of display cadence.
 const RETENTION = 0.7 / 1.25;

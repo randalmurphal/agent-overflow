@@ -12,9 +12,7 @@ import { ScrollbarGeometry } from './overlayScrollbar';
 import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
-import type {
-  ContentGeometryListener, ControlledVirtualizerScrollHost, ScrollCorrection, VirtualizerConnection,
-} from '../virtual/types';
+import type { ScrollShiftMark } from './ledgerMath';
 import {
   ARRIVAL_DISTANCE_PX,
   AUTO_FOLLOW_BOTTOM_EPSILON_PX,
@@ -41,7 +39,10 @@ import type {
   ScrollContent,
   ScrollDestination,
   ScrollObservationKind,
-  ScrollShiftMark,
+  ContentGeometryListener,
+  ControlledVirtualizerScrollHost,
+  ScrollCorrection,
+  VirtualizerConnection,
   ShiftWriteCaller,
   ScrollWriteOutcome,
   UseStickToBottomController,

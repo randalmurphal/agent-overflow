@@ -2,8 +2,14 @@ import { reportReaderNavigation, watchReaderJumps, watchReaderScrollInput } from
 import { revealDelta } from './reveal';
 import { ScrollbarGeometry } from './overlayScrollbar';
 import { shiftWithContent } from './ledger';
-import type { OverlayScrollbarControl, ScrollDestination } from './types';
-import type { ContentGeometryListener, StandaloneListConnection, StandaloneVirtualizerScrollHost, VirtualizerConnection } from '../virtual/types';
+import type {
+  ContentGeometryListener,
+  OverlayScrollbarControl,
+  ScrollDestination,
+  StandaloneListConnection,
+  StandaloneVirtualizerScrollHost,
+  VirtualizerConnection,
+} from './types';
 
 type Release = () => void;
 

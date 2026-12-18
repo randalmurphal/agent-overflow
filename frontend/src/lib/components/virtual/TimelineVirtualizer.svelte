@@ -12,13 +12,8 @@
   } from '../../utils/virtual/plane';
   import { createRowEstimate } from '../../utils/virtual/priors';
   import { createReadingTracker } from '../../utils/virtual/readingAnchor';
-  import type {
-    ContentGeometryListener,
-    ContentGeometrySample,
-    RowEstimate,
-    ScrollToIndexAlign,
-    VirtualizerScrollHost,
-  } from '../../utils/virtual/types';
+  import type { ContentGeometryListener, VirtualizerScrollHost } from '../../utils/scroll/types';
+  import type { ContentGeometrySample, RowEstimate, ScrollToIndexAlign } from '../../utils/virtual/types';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import VirtualRow from './VirtualRow.svelte';
 

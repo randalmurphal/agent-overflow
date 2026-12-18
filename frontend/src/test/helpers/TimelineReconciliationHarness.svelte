@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { UseStickToBottomController } from '../../lib/utils/scroll/types';
-  import type { MeasuredTimeline } from '../../lib/utils/virtual/types';
+  import type { MeasuredTimeline } from '../../lib/utils/virtual/measurementBarrier';
   import { installTimelineReconciliation } from '../../lib/components/chat/timelineReconciliation.svelte';
 
   // Rows a history install renders, with a list and controller that record

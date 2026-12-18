@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createScrollLedger as createLedger, readbackEpsilon } from './ledger';
-import { sampleScrollPosition } from './position';
+import { sampleScrollPosition, ScrollGrid } from './position';
 import { SpringMotion } from './motion';
 import { createWriteChokepoint } from './chokepoint';
-import { measureScrollGrid, ScrollGrid } from './grid';
+import { measureScrollGrid } from './grid';
 
 const UNIT_GRID = new ScrollGrid(1);
 

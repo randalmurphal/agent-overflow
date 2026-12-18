@@ -3,17 +3,16 @@
 // any displacement held in layout while the reader moves.
 import { createScrollLayout } from '../scroll/layout';
 import { travelSinceLayout } from '../scroll/ledger';
-import type { ScrollShiftMark, ScrollWriteKind } from '../scroll/types';
-import { mergeCompensations, type VirtualEngine } from './engine';
-import { createIndexScrollConvergence } from './indexScrollConvergence';
+import type { ScrollShiftMark } from '../scroll/ledgerMath';
 import type {
   ControlledVirtualizerScrollHost,
-  EngineCompensation,
-  EngineUpdate,
-  ScrollToIndexAlign,
+  ScrollWriteKind,
   StandaloneVirtualizerScrollHost,
   VirtualizerScrollHost,
-} from './types';
+} from '../scroll/types';
+import { mergeCompensations, type VirtualEngine } from './engine';
+import { createIndexScrollConvergence } from './indexScrollConvergence';
+import type { EngineCompensation, EngineUpdate, ScrollToIndexAlign } from './types';
 
 const READBACK_TOLERANCE = 0.01;
 

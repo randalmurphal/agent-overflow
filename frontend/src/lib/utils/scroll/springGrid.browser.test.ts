@@ -1,7 +1,8 @@
 import { afterEach, expect, it } from 'vitest';
 import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { createSpringChase, __resetSpringFrameBatcherForTest } from './spring';
-import { documentScrollGrid, ScrollGrid } from './grid';
+import { documentScrollGrid } from './grid';
+import { ScrollGrid } from './position';
 import { createWriteChokepoint } from './chokepoint';
 import { createScrollLedger } from './ledger';
 import { SpringMotion } from './motion';

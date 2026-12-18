@@ -1,42 +1,5 @@
-import type { SampledPosition } from './position';
+import { ScrollGrid, type SampledPosition } from './position';
 import { createStore } from '../store.svelte';
-
-// The engine's actual scroll lattice is not necessarily a CSS or device
-// pixel: browser zoom introduces a third scale. Measure a private scroller,
-// never move the reader's viewport to discover a capability.
-export class ScrollGrid {
-  // Whole-pixel flooring needs exact deltas. Other grids center interior
-  // samples in an accepted interval. Those encodings are mutually exclusive.
-  constructor(
-    readonly quantum: number,
-    readonly readbackError = 0,
-    private readonly encoding: 'floor' | number = 0,
-  ) {
-    if (!Number.isFinite(quantum) || quantum <= 0 || !Number.isFinite(readbackError) || readbackError < 0
-      || (encoding !== 'floor' && !Number.isFinite(encoding))) {
-      throw new RangeError('Invalid scroll grid');
-    }
-  }
-
-  matches(other: ScrollGrid | null): boolean {
-    return other !== null && this.quantum === other.quantum && this.encoding === other.encoding;
-  }
-
-  // WKWebView floors the DOM position but independently rounds the native
-  // delta. Send the displacement both accept, including for backward shifts.
-  applyScrollDelta(el: HTMLElement, delta: number): number {
-    const step = this.encoding === 'floor' ? Math.floor(delta) : delta;
-    sendDelta(el, step);
-    return step;
-  }
-
-  applyRelativePosition(el: HTMLElement, before: number, target: number, sample?: SampledPosition): number {
-    let position = sample ?? target;
-    if (position !== target && this.encoding !== 'floor') position += this.encoding;
-    const step = this.applyScrollDelta(el, position - before);
-    return step === 0 ? before : el.scrollTop;
-  }
-}
 
 const TRANSITIONS = 16;
 const SEARCH_STEPS = 24;
@@ -91,9 +54,22 @@ export function measureScrollGrid(read: (requested: number, from: number) => num
   return new ScrollGrid(quantum, readbackError, floorsCssPixels ? 'floor' : writeOffset);
 }
 
-function sendDelta(el: HTMLElement, delta: number): void {
+function sendDelta(el: HTMLElement, delta: number): number {
   if (delta !== 0) el.scrollBy({ top: delta, behavior: 'instant' });
+  return delta;
 }
+
+export function applyScrollDelta(el: HTMLElement, grid: ScrollGrid, delta: number): number {
+  return sendDelta(el, grid.encodeDelta(delta));
+}
+
+export function applyRelativePosition(
+  el: HTMLElement, grid: ScrollGrid, before: number, target: number, sample?: SampledPosition,
+): number {
+  const step = sendDelta(el, grid.deltaTo(before, target, sample));
+  return step === 0 ? before : el.scrollTop;
+}
+
 /** Only an explicit takeover or resetting the private probe may overwrite live travel. */
 export function claimScrollPosition(el: HTMLElement, top: number): number {
   const original = el.style.scrollBehavior;

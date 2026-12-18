@@ -22,7 +22,8 @@
     CHAT_MARKDOWN_PRESENCE_CONTEXT,
     CHAT_MARKDOWN_SETTLED_CONTEXT,
   } from './markdownSettledContext';
-  import type { ContentGeometrySample, MeasuredTimeline } from '../../utils/virtual/types';
+  import type { ContentGeometrySample } from '../../utils/virtual/types';
+  import type { MeasuredTimeline } from '../../utils/virtual/measurementBarrier';
   import TimelineVirtualizer from '../virtual/TimelineVirtualizer.svelte';
   import {
     timelineNodeKey,

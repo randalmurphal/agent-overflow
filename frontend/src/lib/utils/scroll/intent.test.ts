@@ -8,7 +8,7 @@ import {
 } from './intent';
 import { GESTURE_SESSION_GAP_MS, setScrollIntentPlatformForTest } from './readerInput';
 import { bottomClampTolerancePx, type LedgerObservation } from './ledger';
-import { ScrollGrid } from './grid';
+import { ScrollGrid } from './position';
 import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
 import type { ScrollWriteKind, AttributedReaderInput } from './types';

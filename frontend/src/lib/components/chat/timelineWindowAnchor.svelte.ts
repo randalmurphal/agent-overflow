@@ -5,7 +5,7 @@ import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
 import type { RunLayoutChange } from '../../stores/threadPaneShared';
 import type { PaneSession, TimelineWindow } from '../../stores/threadPaneRoles';
 import type { UseStickToBottomController } from '../../utils/scroll/index.svelte';
-import type { MeasuredTimeline } from '../../utils/virtual/types';
+import type { MeasuredTimeline } from '../../utils/virtual/measurementBarrier';
 import { collectTimelineNodeItemIds, type TimelineNode } from '../../utils/subagentGrouping';
 import {
   captureTimelineAnchor,
