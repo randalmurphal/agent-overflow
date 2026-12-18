@@ -88,6 +88,45 @@ it('calibrates the real engine across scale changes without moving an existing s
   }
 });
 
+it.each([[0.8, 100], [0.97, 500_000], [0.9, 2_000_000]])(
+  'moves one step each way at zoom %s starting at %s',
+  (zoom, start) => {
+    document.documentElement.style.zoom = String(zoom);
+    const scroller = document.createElement('div');
+    scroller.style.cssText = 'position:fixed;width:100px;height:100px;overflow:auto';
+    const content = document.createElement('div');
+    content.style.height = `${start + 1000}px`;
+    scroller.appendChild(content);
+    document.body.appendChild(scroller);
+    try {
+      const grid = documentScrollGrid(document);
+      const ledger = createScrollLedger(() => grid);
+      scroller.scrollTop = start;
+      const y = content.getBoundingClientRect().top;
+      const surface: { scrollBy(options: ScrollToOptions): void } = scroller;
+      const send = vi.spyOn(surface, 'scrollBy');
+      for (const direction of [1, -1]) {
+        for (let i = 0; i < 30; i++) {
+          const count = direction > 0 ? i + 1 : 29 - i;
+          const target = direction > 0 ? start + 500 : 0;
+          const sample = sampleScrollPosition(start + count * grid.quantum, scroller.scrollTop, target, grid);
+          ledger.writeFrame(scroller, sample, target, grid);
+          expect(y - content.getBoundingClientRect().top, `step ${count}`).toBeCloseTo(count * grid.quantum * zoom, 1);
+          expect(send.mock.lastCall![0].top! * direction).toBeGreaterThan(0);
+        }
+      }
+      // Model the unscaled layer by rounding each request. At 80%
+      // the round trip should add at most one point per pair.
+      if (zoom === 0.8) {
+        const travel = send.mock.calls.reduce((sum, [o]) => sum + Math.round(o.top!), 0);
+        expect(Math.abs(travel)).toBeLessThanOrEqual(30);
+      }
+    } finally {
+      scroller.remove();
+    }
+  },
+);
+
 it('claims the last line for a jump and either scrollbar even with smooth scrolling enabled', () => {
   const scroller = document.createElement('div');
   scroller.style.cssText = 'position:fixed;width:100px;height:100px;overflow:auto';

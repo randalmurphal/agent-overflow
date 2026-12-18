@@ -43,7 +43,10 @@ export function measureScrollGrid(read: (requested: number, from: number) => num
   // reports their integer part. The transition requests retain the
   // precision missing from the readbacks.
   if (firstBoundary > positions[0] && positions.every(Number.isInteger)) {
-    return new ScrollGrid((boundary - firstBoundary) / TRANSITIONS, 1, 'truncated');
+    // Recover the float32 scale before inverting it. Rounding the
+    // step instead can move a boundary on a long timeline.
+    const scale = Math.fround(TRANSITIONS / (boundary - firstBoundary));
+    return new ScrollGrid(1 / scale, 1, 'truncated');
   }
   // Averaging multiple accepted positions avoids treating a readback's
   // limited precision (Android reports 1/32px) as the rendering quantum.

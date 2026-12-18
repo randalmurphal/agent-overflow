@@ -24,10 +24,18 @@ export class ScrollGrid {
     return this.encoding === 'truncated';
   }
 
-  // The integer n represents [n, n+1). Aim at its center and add
-  // half a step because the browser floors the request.
+  // The truncated integer n represents [n, n+1). Since q > 1, the
+  // step nearest its center is normally the only one it can report.
+  // At large offsets WebKit can round the preceding step up to n
+  // in float32 before dropping the fractional part.
+  private stepAt(top: number): number {
+    const n = Math.round(top);
+    const step = Math.round((n + 0.5) / this.quantum);
+    return Math.fround((step - 1) * this.quantum) >= n ? step - 1 : step;
+  }
+
   encodePosition(top: number): number {
-    return this.truncated && top > 0 ? top + (1 + this.quantum) / 2 : top;
+    return this.truncated && top > 0 ? (this.stepAt(top) + 0.5) * this.quantum : top;
   }
 
   encodeDelta(delta: number, before: number): number {
@@ -35,42 +43,36 @@ export class ScrollGrid {
     // rounds the native delta. Send the displacement both accept.
     if (this.encoding === 'floor') return Math.floor(delta);
     if (!this.truncated) return delta;
+    const from = this.stepAt(before);
+    return this.moveSteps(before, from, from + Math.round(delta / this.quantum));
+  }
 
-    // WebKit adds the delta to the reported integer but moves its native
-    // layer by the unscaled delta. Choose the request closest to the
-    // native step count among those that land on the intended DOM step.
+  // Zoomed-out WebKit adds the request to the reported integer but
+  // moves its native layer by the unscaled delta. Send the value closest
+  // to the step count that lands in the target step's interval.
+  private moveSteps(before: number, from: number, to: number): number {
+    if (from === to) return 0;
     const q = this.quantum;
-    const steps = Math.round(delta / q);
-    if (steps === 0) return 0;
-    // q > 1, so at most one step can report this integer. Recover
-    // how much was truncated, allowing for float32 at both positions.
-    const origin = Math.round((before + 0.5) / q);
-    const start = origin * q - before;
-    const margin = (Math.abs(before) + Math.abs(delta)) * 2 ** -22 + q * 1e-5;
-    if (margin * 2 >= q - 1 || start < -margin || start > 1 + margin) {
-      // An old scale or imprecise origin. The interval common to
-      // all hidden fractions runs from steps*q + 1 to (steps+1)*q.
-      return steps * q + (1 + q) / 2;
-    }
-    const low = steps * q + start;
-    return clamp(steps, low + margin, low + q - margin);
+    const low = to * q - before;
+    // Stay clear of float32 boundaries without reversing small steps.
+    const margin = Math.min((q - 1) / 2, Math.abs(to * q) * 2 ** -22 + q * 1e-5);
+    return clamp(to - from, low + margin, low + q - margin);
   }
 
   deltaTo(before: number, target: number, sample?: SampledPosition): number {
     const position = sample ?? target;
     if (position === before) return 0;
-    const delta = position - before;
-    if (position !== target) {
-      // An interior sample already names a step. Only its origin
-      // still needs centering on a truncated grid.
-      if (this.truncated) return this.encodeDelta(delta - 0.5, before);
-      if (typeof this.encoding === 'number') return position + this.encoding - before;
+    // An interior sample already names a step.
+    if (this.truncated) {
+      const to = position === target ? this.stepAt(position) : Math.round(position / this.quantum);
+      return this.moveSteps(before, this.stepAt(before), to);
     }
-    return this.encodeDelta(delta, before);
+    if (position !== target && typeof this.encoding === 'number') return position + this.encoding - before;
+    return this.encodeDelta(position - before, before);
   }
 
   reports(position: number, current: number): boolean {
-    if (this.truncated) return position >= current && position < current + 1;
+    if (this.truncated) return Math.round(position / this.quantum) === this.stepAt(current);
     return Math.abs(position - current) <= scrollReadbackTolerance(this, current);
   }
 }
