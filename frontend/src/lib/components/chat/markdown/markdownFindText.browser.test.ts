@@ -80,6 +80,7 @@ beforeEach(() => {
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
   setBindingMock('HighlightClassNames', async () => ['none']);
   setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({ lang, lines: [], truncated: false }));
   // The attachments these sources name are uploads the forge does not hold,
   // so each fetch fails and its chip shows the failed state. A test about a
   // loading chip answers with a fetch that never settles.
@@ -200,13 +201,12 @@ describe('markdownFindText', () => {
       expect(dom.join('\n'), hidden).not.toContain(hidden);
     }
     // What was compared is the settled render: every formula typeset, or
-    // shown as its source when it cannot be, and every diagram's renderer
-    // loaded.
+    // shown as its source when it cannot be, and every diagram drawn.
     for (const math of root.querySelectorAll('[data-streamdown-inline-math], [data-streamdown-block-math]')) {
       expect(math.querySelector('.katex') !== null || math.hasAttribute('data-render-failed'), math.outerHTML).toBe(true);
     }
     for (const diagram of root.querySelectorAll('[data-streamdown-mermaid]')) {
-      expect(diagram.querySelector('[data-mermaid-svg]'), diagram.outerHTML).not.toBeNull();
+      expect(diagram.querySelector('[data-mermaid-svg] svg'), diagram.outerHTML).not.toBeNull();
     }
   });
 

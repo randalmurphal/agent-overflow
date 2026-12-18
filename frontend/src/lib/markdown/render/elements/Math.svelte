@@ -88,7 +88,7 @@
 
 	onMount(() => {
 		if (katexInstance) return;
-		const resolveAsync = streamdown.registerAsyncResource?.();
+		const release = streamdown.registerAsyncResource();
 		loadKatex()
 			.then(
 				(katex) => {
@@ -98,7 +98,8 @@
 					loadFailed = true;
 				}
 			)
-			.finally(() => resolveAsync?.());
+			.finally(release);
+		return release;
 	});
 
 	// KaTeX's HTML; empty until KaTeX loads, null when KaTeX failed to load

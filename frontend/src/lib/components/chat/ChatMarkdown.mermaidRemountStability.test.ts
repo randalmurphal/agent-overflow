@@ -1,4 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import type { RenderResult } from 'mermaid';
 import { render, waitFor } from '@testing-library/svelte';
 import {
   readMermaidRenderedHeight,
@@ -39,6 +41,7 @@ afterAll(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   resetRenderedHeightTestOverrides();
 });
 
@@ -211,5 +214,52 @@ describe('<ChatMarkdown> mermaid host: cached min-height emitted on mount', () =
     expect(readMermaidRenderedHeight(newSource)).toBe(FAKE_SOURCE_SWAP_HEIGHT);
 
     r.unmount();
+  });
+});
+
+function drawn(label: string): RenderResult {
+  return { svg: '<svg><text>' + label + '</text></svg>', diagramType: 'flowchart' };
+}
+
+describe('the currently mounted diagram', () => {
+  it('settles with the replacement even while the old draw is pending', async () => {
+    const mermaid = (await import('mermaid')).default;
+    let finish!: (result: RenderResult) => void;
+    const old = new Promise<RenderResult>((resolve) => { finish = resolve; });
+    const draw = vi.spyOn(mermaid, 'render').mockReturnValueOnce(old).mockResolvedValue(drawn('new'));
+    const view = render(StreamdownHostSourceSwapHarness, {
+      props: { kind: 'mermaid', source: 'graph LR;old-->delayed' },
+    });
+    await waitFor(() => expect(draw).toHaveBeenCalledTimes(1));
+    const streamdown = view.component.streamdown;
+    await view.rerender({ source: 'graph LR;new-->current' });
+    const label = () => view.container.querySelector('[data-mermaid-svg] text')?.textContent;
+    await waitFor(() => expect(label()).toBe('new'));
+    expect(streamdown.pendingAsyncCount).toBe(0);
+    finish(drawn('old'));
+    await old;
+    await tick();
+    expect(label()).toBe('new');
+  });
+
+  it('releases an unfinished draw on unmount and ignores a late failure', async () => {
+    const mermaid = (await import('mermaid')).default;
+    let fail!: (reason: Error) => void;
+    const late = new Promise<RenderResult>((_, reject) => { fail = reject; });
+    const draw = vi.spyOn(mermaid, 'render').mockReturnValueOnce(late);
+    const warn = vi.spyOn(console, 'warn');
+    const view = render(StreamdownHostSourceSwapHarness, {
+      props: { kind: 'mermaid', source: 'graph LR;gone-->lost' },
+    });
+    await waitFor(() => expect(draw).toHaveBeenCalledTimes(1));
+    const streamdown = view.component.streamdown;
+    expect(streamdown.pendingAsyncCount).toBe(1);
+    view.unmount();
+    expect(streamdown.pendingAsyncCount).toBe(0);
+    const error = new Error('discarded draw');
+    fail(error);
+    await expect(late).rejects.toBe(error);
+    await tick();
+    expect(warn).not.toHaveBeenCalledWith('Mermaid rendering error:', error);
   });
 });
