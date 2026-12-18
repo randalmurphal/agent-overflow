@@ -3,6 +3,7 @@ import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import { tick } from 'svelte';
 import type { Item, Thread } from '../types/models';
 import type { TimelineSelection, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
+import type { TimelineCommitOptions } from './threadItemWindow.svelte';
 import type { ThreadItemSnapshot } from './threadItemCache';
 import {
   GetThreadItem,
@@ -44,25 +45,8 @@ import {
 export interface ThreadTimelineWindowOptions {
   /** Current item window, sorted by (turnIndex, itemIndex). Re-read per call. */
   getItems(): Item[];
-  /** The pane's items-replacement chokepoint (index rebuild, fold retention, dispose, revision bump). */
-  replaceTimelineItems(
-    nextItems: Item[],
-    options?: {
-      disposeDropped?: boolean;
-      afterCommit?: () => void;
-    },
-  ): boolean;
-  /**
-   * Install the initial cache/backend slice without classifying the slice
-   * itself as a live mutation.
-   */
-  installTimelineItems(
-    nextItems: Item[],
-    options?: {
-      disposeDropped?: boolean;
-      afterCommit?: () => void;
-    },
-  ): boolean;
+  replaceTimelineItems(next: Item[], options?: TimelineCommitOptions): void;
+  installTimelineItems(next: Item[], options?: TimelineCommitOptions): void;
   getThread(): Thread | null;
   selection?(): TimelineSelection;
   /**

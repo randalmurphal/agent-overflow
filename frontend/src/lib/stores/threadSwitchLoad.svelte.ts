@@ -33,7 +33,7 @@ import {
   createRefreshScheduler,
   type RefreshToken,
 } from '../utils/refreshScheduler';
-import type { ItemWindowMutations } from './threadItemWindow.svelte';
+import type { ItemWindowMutations, TimelineCommitOptions } from './threadItemWindow.svelte';
 import { stashCompanions } from './companionStash';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { invalidateProposedPlansLoaded } from './proposedPlans.svelte';
@@ -129,13 +129,7 @@ export interface ThreadSwitchLoadOptions {
   /** Current item window, sorted by (turnIndex, itemIndex). Re-read per call. */
   getItems(): Item[];
   /** Install a cache/backend snapshot without recording that snapshot as a live race mutation. */
-  installTimelineItems(
-    nextItems: Item[],
-    options?: {
-      disposeDropped?: boolean;
-      afterCommit?: () => void;
-    },
-  ): boolean;
+  installTimelineItems(next: Item[], options?: TimelineCommitOptions): void;
   /** Pane switch generation — captured at switch start, compared after every await. */
   getSwitchGeneration(): number;
   /** Bump it and return the new value (`switchThread`'s entry invalidation). */
