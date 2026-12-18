@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import '../../../../app.css';
 import ChatMarkdown from '../ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../../utils/pathLinkify';
+import { watchReaderScrollInput } from '../../../utils/scroll/readerInput';
 import { countFindMatches, findNeedle } from '../../../utils/findMatch';
 import { findTextSegments } from '../../../utils/findHighlights';
 import { markdownFindText } from './markdownFindText';
@@ -105,6 +106,27 @@ describe('same-document links', () => {
     second.root.querySelector<HTMLAnchorElement>('.md-footnotes a[data-md-fragment]')!.click();
     expect(Math.abs(top(second.root.querySelector('[data-md-anchor="fnref:1"]')!, second.scroller))).toBeLessThan(1);
     expect(first.scroller.scrollTop).toBe(0);
+  });
+
+  it('leaves the outer list in place when the section fits its contents', async () => {
+    const outer = outerScroller();
+    const { root, scroller } = await mountBody(outer, '[Jump](#target)\n\n## Target', GITHUB);
+    const tail = document.createElement('div');
+    tail.style.height = '600px';
+    outer.appendChild(tail);
+    outer.scrollTop = 40;
+    expect(scroller.scrollHeight).toBe(scroller.clientHeight);
+    expect(top(root.querySelector('[data-md-anchor="target"]')!, outer)).toBeGreaterThan(0);
+
+    let navigations = 0;
+    const stop = watchReaderScrollInput(outer, () => outer, () => { navigations++; });
+    try {
+      root.querySelector<HTMLAnchorElement>('a[data-md-fragment]')!.click();
+      expect(navigations).toBe(1);
+      expect(outer.scrollTop).toBe(40);
+    } finally {
+      stop();
+    }
   });
 
   it.each([['GitHub', GITHUB], ['GitLab', GITLAB]] as const)('opens the closed disclosures around a %s target, in its own body only', async (_name, forge) => {

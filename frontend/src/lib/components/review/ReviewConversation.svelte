@@ -7,6 +7,7 @@
   import ReviewHeldReplies from './ReviewHeldReplies.svelte';
   import ReviewPRCommentField from './ReviewPRCommentField.svelte';
   import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
+  import { watchReaderJumps } from '../../utils/scroll/readerInput';
   import { shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { relativeTime } from '../../utils/format';
@@ -162,14 +163,13 @@
     recordPlace(scroller, scroller.scrollTop, travel === 0 ? point : undefined);
   }
 
-  // Scrolls the section alone (never the diff around it) so `el` is in
-  // view, the least distance.
-  function scrollEntryIntoView(scroller: HTMLElement, el: HTMLElement): void {
+  function revealInSection(scroller: HTMLElement, el: HTMLElement, align: 'start' | 'nearest'): void {
     layout.settle();
     const view = scroller.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
-    if (rect.top < view.top) scroller.scrollTop += rect.top - view.top;
+    if (align === 'start' || rect.top < view.top) scroller.scrollTop += rect.top - view.top;
     else if (rect.bottom > view.bottom) scroller.scrollTop += Math.min(rect.bottom - view.bottom, rect.top - view.top);
+    if (layout.top !== null) recordPlace(scroller);
   }
 
   // Work that needs the cards laid out: a markdown body reports its
@@ -207,6 +207,7 @@
       recordPlace(scroller);
     }), scroller);
     life.add(layout.attach(scroller));
+    life.add(watchReaderJumps(scroller, (el) => revealInSection(scroller, el, 'start')));
     const publish = (top: number, moved: boolean) => {
       if (moved) recordPlace(scroller, top);
       else noteArrivalSeen(scroller);
@@ -244,8 +245,7 @@
         const scroller = scrollerOf();
         const el = entryOf(target);
         if (!scroller || !el) return;
-        scrollEntryIntoView(scroller, el);
-        if (layout.top !== null) recordPlace(scroller);
+        revealInSection(scroller, el, 'nearest');
       });
     });
   });

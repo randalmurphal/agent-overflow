@@ -5,13 +5,11 @@
 // `.markdown-body` the link was clicked in and never reaches another body,
 // the page's location or a new tab.
 //
-// The jump moves the scroll container around that body, never one further
-// out: in the review pane that is the section's own scroller, which records
-// the place the jump lands on through its scroll event (a review list row
-// is never scrolled into view; review/AGENTS.md). Agent chat renders these
-// links as plain references: the timeline's motion has one owner
-// (frontend-scroll.md), and nothing in a transcript names these anchors.
+// A link belongs to the nearest scroll container, even when all its
+// content fits. A managed scroller owns the jump and its reading anchor.
+// Chat transcripts render plain references and leave scrolling to the timeline.
 
+import { requestReaderJump } from '../../../utils/scroll/readerInput';
 import { createStore } from '../../../utils/store.svelte';
 
 const store = createStore();
@@ -71,7 +69,9 @@ export function jumpToFragment(link: HTMLAnchorElement): boolean {
     if (!summary?.contains(target)) node.open = true;
   }
   const scroller = scrollContainerOf(root);
-  if (scroller) scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  if (scroller && !requestReaderJump(scroller, target)) {
+    scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  }
   return true;
 }
 

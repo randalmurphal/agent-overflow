@@ -24,7 +24,7 @@
   import { findHitRow, findRowPosition } from '../../utils/reviewFindRows';
   import { reviewDiffKeydown, type ReviewDiffKeysHost } from './reviewDiffKeys';
   import { elementAtEdge } from '../../utils/findReadingEdge';
-  import { reportReaderNavigation } from '../../utils/scroll/readerInput';
+  import { reportReaderNavigation, watchReaderJumps } from '../../utils/scroll/readerInput';
   import { focusWhenShown } from '../../utils/focusWhenShown';
   import { createLifetime } from '../../utils/lifetime';
   import type { EditorAnchor } from '../../stores/reviewPane.svelte';
@@ -228,7 +228,11 @@
   let scroller: HTMLElement | undefined;
   function holdScroller(node: HTMLElement): () => void {
     scroller = node;
+    const stop = watchReaderJumps(node, (target) => {
+      scrollHost.scrollToElement(target, REVIEW_FILE_HEADER_BAR_PX);
+    });
     return () => {
+      stop();
       scroller = undefined;
     };
   }
@@ -321,8 +325,9 @@
   }
 
   // Every scroll made on the reader's behalf (a file, row, comment or
-  // sticky-header jump) goes through here and is reported as theirs, so a
-  // pending find reveal ends. Find's own reveal (revealFindPlace,
+  // sticky-header jump) is reported here. A fragment reports when it
+  // requests a jump from the enclosing scroller. Both withdraw a
+  // pending find reveal. Find's own reveal (revealFindPlace,
   // scrollFindBy) and keeping the reader's place (restoreAnchor,
   // restoreTop, the virtualizer's writes) do not.
   function navigateToIndex(index: number, opts?: { offset?: number }): void {

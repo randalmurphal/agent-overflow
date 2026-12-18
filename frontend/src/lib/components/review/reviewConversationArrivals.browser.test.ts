@@ -58,6 +58,7 @@ const HELLO = { launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: 
 
 let app: ReturnType<typeof mount> | undefined;
 let target: HTMLDivElement;
+const props = { pr: { ownerPaneId: OWNER, backend: HOME_BACKEND, projectId: 'project-1', pr: PR } };
 
 beforeEach(() => {
   __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
@@ -121,7 +122,7 @@ function offsetOf(id: string): number {
 }
 
 async function openConversation(): Promise<void> {
-  app = mount(ReviewPane, { target, props: { pr: { ownerPaneId: OWNER, backend: HOME_BACKEND, projectId: 'project-1', pr: PR } } });
+  app = mount(ReviewPane, { target, props });
   const section = await vi.waitFor(() => {
     const found = testid('review-pr-conversation');
     expect(found).not.toBeNull();
@@ -184,6 +185,38 @@ describe('a reader scrolled into the Conversation feed', () => {
     push([...threads, note('n14', 14)]);
     await frames(3);
     expect(Math.abs(offsetOf(top) - before - 40)).toBeLessThanOrEqual(1);
+  });
+
+  it('lands a fragment in the conversation while an arrival is held above the reader', async () => {
+    const card = note('n8', 8);
+    card.comments[0].body = ['[Jump](#target)', 'Before the heading.', '## Target', 'After the heading.'].join('\n\n');
+    threads = threads.map((item) => item.id === card.id ? card : item);
+    await openConversation();
+    await scrollIntoFeed();
+    const scroll = scroller();
+    const outer = testid('review-scroll')!;
+    const before = outer.scrollTop;
+    const feed = testid('review-conversation')!;
+    const link = entry('n8').querySelector<HTMLAnchorElement>('a[data-md-fragment]')!;
+    const heading = entry('n8').querySelector<HTMLElement>('[data-md-anchor="target"]')!;
+    const offset = () => heading.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    push([...threads, note('n13', 13)]);
+    expect(parseFloat(feed.style.marginTop)).toBeLessThan(-10);
+    expect(offset()).toBeGreaterThan(20);
+
+    link.click();
+    expect(feed.style.marginTop).toBe('');
+    // Hold the actual landing. WebKit floors both the initial placement
+    // and each subsequent correction to whole pixels.
+    const landed = offset();
+    expect(Math.abs(landed)).toBeLessThan(1);
+    for (const day of [14, 15]) {
+      push([...threads, note('n' + day, day)]);
+      await frames(3);
+      expect(Math.abs(offset() - landed)).toBeLessThan(1);
+    }
+    expect(outer.scrollTop).toBe(before);
   });
 
   it('counts travel seen by a feed update once as the wheel finishes near the top', async () => {
@@ -318,7 +351,6 @@ describe('a reader scrolled into the Conversation feed', () => {
 });
 
 describe('the reading place across a remount and the jumps', () => {
-  const props = { pr: { ownerPaneId: OWNER, backend: HOME_BACKEND, projectId: 'project-1', pr: PR } };
   const state = () => reviewStateForPR(OWNER, reviewSubjectForPR(props.pr));
   const inView = (id: string) => {
     const view = scroller().getBoundingClientRect();
@@ -541,6 +573,30 @@ describe('a reader at the top of the feed', () => {
   });
 });
 
+it.each(['visible', 'folded'])('puts a %s fragment in an inline thread below the sticky file bar', async (kind) => {
+  const card = note('inline', 1);
+  const text = Array.from({ length: 40 }, (_, i) => `Body line ${i}.`).join('\n\n');
+  card.comments[0].body = kind === 'folded'
+    ? `[Jump](#target)\n\n<details>\n<summary>Explanation</summary>\n\n${text}\n\n## Target\n\n${text}\n\n</details>`
+    : `[Jump](#target)\n\n## Target\n\n${text}`;
+  threads = [{ ...card, path: 'a.ts', line: 1, side: 'right', isResolvable: true }];
+  app = mount(ReviewPane, { target, props });
+  const link = await vi.waitFor(() => {
+    const node = testid('review-pr-thread')?.querySelector<HTMLAnchorElement>('a[data-md-fragment]');
+    expect(node).toBeTruthy();
+    return node!;
+  });
+  await frames(3);
+  const heading = testid('review-pr-thread')!.querySelector<HTMLElement>('[data-md-anchor="target"]')!;
+  if (kind === 'folded') expect(heading.closest('details')?.open).toBe(false);
+  link.click();
+  await frames(3);
+  if (kind === 'folded') expect(heading.closest('details')?.open).toBe(true);
+  const bar = testid('review-sticky-header')!;
+  expect(bar).not.toBeNull();
+  expect(Math.abs(heading.getBoundingClientRect().top - bar.getBoundingClientRect().bottom)).toBeLessThan(1);
+});
+
 describe('Hide resolved threads', () => {
   // Two threads on the diff's one line, one resolved.
   function lineThread(id: string, day: number, resolved: boolean): ReviewThread {
@@ -552,7 +608,7 @@ describe('Hide resolved threads', () => {
 
   async function openWithThreads(): Promise<void> {
     threads = [lineThread('open', 2, false), lineThread('done', 1, true)];
-    app = mount(ReviewPane, { target, props: { pr: { ownerPaneId: OWNER, backend: HOME_BACKEND, projectId: 'project-1', pr: PR } } });
+    app = mount(ReviewPane, { target, props });
     const section = await vi.waitFor(() => {
       const found = testid('review-pr-conversation');
       expect(found).not.toBeNull();
