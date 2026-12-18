@@ -268,12 +268,11 @@ describe('PullsList', () => {
     expect(before).not.toContain(pullRow(0, 'needs_you').key);
     const top = scrollEl.scrollTop;
 
-    // The compact detail hides the list column with display: none.
-    host.style.display = 'none';
+    host.style.visibility = 'hidden';
     props.shown = false;
     flushSync();
     await raf();
-    host.style.display = 'flex';
+    host.style.visibility = '';
     props.shown = true;
     flushSync();
     await settle(scrollEl);
@@ -454,19 +453,25 @@ describe('PipelinesList', () => {
     const before = lastReport(reports);
     const top = scrollEl.scrollTop;
 
-    // The compact detail hides the list column with display: none.
-    host.style.display = 'none';
+    host.style.visibility = 'hidden';
     props.shown = false;
     flushSync();
     await raf();
     expect(lastReport(reports)).toEqual([]);
 
-    host.style.display = 'flex';
+    const count = reports.length;
+    props.rows = props.rows.slice(100);
+    flushSync();
+    await settle(scrollEl);
+    expect(reports).toHaveLength(count);
+    expect(mountedKeys(scrollEl, 'data-pipeline-key').length).toBeLessThan(MOUNTED_BOUND);
+
+    host.style.visibility = '';
     props.shown = true;
     flushSync();
     await settle(scrollEl);
     await waitFor(() => lastReport(reports).length > 0, 'rows reported again');
-    expect(scrollEl.scrollTop).toBe(top);
+    expect(scrollEl.scrollTop).toBeLessThan(top);
     expect(lastReport(reports)).toEqual(before);
     expect(new Set(lastReport(reports))).toEqual(new Set(onScreenKeys(scrollEl, 'data-pipeline-key')));
   });
