@@ -288,7 +288,8 @@
   });
 
   let columnsEl: HTMLElement | undefined = $state();
-  const columnRefs = $state<({ carryColumn(): CarryColumn } | undefined)[]>([]);
+  // Only mounted columns supply drop targets. Read once at pickup.
+  const columnRefs = new Map<number, { carryColumn(): CarryColumn }>();
 
   // A press on a card (listPress.ts), until it picks the card up or ends
   // as the click that opens the ticket.
@@ -311,13 +312,7 @@
   function pickUp(mod: typeof import('./listCarry'), p: ListPress<{ readonly row: RowView; readonly from: number }>): Carry | null {
     const scroller = columnsEl;
     if (!scroller) return null;
-    // A refresh can remove a column. Only the current columns take part.
-    const geometry: CarryColumn[] = [];
-    for (const index of columns.keys()) {
-      const ref = columnRefs[index];
-      if (!ref) return null;
-      geometry.push(ref.carryColumn());
-    }
+    const geometry = Array.from(columnRefs.values(), (ref) => ref.carryColumn());
     const { row, from: fromColumn } = p.item;
     editing = null;
     menu = null;
@@ -526,7 +521,7 @@
     <div bind:this={columnsEl} {@attach revealFirstMatch} class="flex min-h-0 flex-1 gap-3 overflow-x-auto px-3 pt-3" data-testid="issues-columns" onpointerdown={press.down}>
       {#each columns as col, i (i)}
         <BoardColumn
-          bind:this={columnRefs[i]}
+          bind:this={() => columnRefs.get(i), (ref) => { if (ref) columnRefs.set(i, ref); else columnRefs.delete(i); }}
           column={col}
           list={lists[i]}
           rows={drawn[i].rows}
