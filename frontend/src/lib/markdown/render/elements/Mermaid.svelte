@@ -229,10 +229,11 @@
 		rendered?: Attachment<HTMLDivElement>;
 	} = $props();
 
-	// The previous SVG stays visible until its replacement arrives. Only the
-	// result of the current source can publish a measurement for that source.
-	let outcome = $derived.by(() => (void token.text, void streamdown.mermaidConfig, 'pending' as 'pending' | 'drawn' | 'rejected'));
-	const failed = $derived(outcome === 'rejected' ? { [RENDER_FAILED_ATTR]: '' } : {});
+	// A new palette redraws a diagram in place. A rejected source stays
+	// readable until the text itself changes.
+	let rejected = $derived.by(() => (void token.text, false));
+	let drawn = $derived.by(() => (void token.text, void streamdown.mermaidConfig, false));
+	const failed = $derived(rejected ? { [RENDER_FAILED_ATTR]: '' } : {});
 
 	function draw(target: SVGElement) {
 		const sanitizedCode = sanitizeMermaidCode(token.text);
@@ -254,7 +255,7 @@
 		const cached = cachedSvg(cacheKey, uniqueId);
 		if (cached) {
 			placeMermaidSvg(target, cached, uniqueId);
-			outcome = 'drawn';
+			drawn = true;
 			return;
 		}
 
@@ -263,7 +264,10 @@
 			cacheKey,
 			config: mermaidConfig,
 			target,
-			complete: (result) => { outcome = result; },
+			complete: (result) => {
+				if (result === 'drawn') drawn = true;
+				else rejected = true;
+			},
 			release: untrack(() => streamdown.registerAsyncResource())
 		});
 		if (!rendering.current) void renderDiagrams();
@@ -271,8 +275,8 @@
 	}
 </script>
 
-<div data-streamdown-mermaid={id} {...failed} {@attach outcome !== 'pending' ? rendered : undefined}>
-	{#if outcome === 'rejected'}
+<div data-streamdown-mermaid={id} {...failed} {@attach rejected || drawn ? rendered : undefined}>
+	{#if rejected}
 		<SourceText text={token.text} />
 	{:else}
 		<div class={streamdown.theme.mermaid.base}>

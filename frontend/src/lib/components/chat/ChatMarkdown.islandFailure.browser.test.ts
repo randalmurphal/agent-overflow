@@ -1,5 +1,7 @@
 import { render, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { applySettingsSnapshot, getSettings } from '../../stores/settings.svelte';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import ChatMarkdown from './ChatMarkdown.svelte';
@@ -116,7 +118,17 @@ describe('an island its renderer rejects', () => {
   it('settles on the source when Mermaid cannot identify the diagram type', async () => {
     const source = 'unknownDiagram\n  first --> second';
     const root = await mounted('```mermaid\n' + source + '\n```\n\nlast line', null);
-    expect(root.querySelector('[data-streamdown-mermaid][data-render-failed]')?.textContent?.trim()).toBe(source);
+    const pre = root.querySelector('[data-streamdown-mermaid][data-render-failed] pre');
+    expect(pre?.textContent?.trim()).toBe(source);
+    const settings = getSettings();
+    try {
+      const sansFont = settings.sansFont === 'system' ? 'geist' : 'system';
+      applySettingsSnapshot({ ...settings, sansFont });
+      await tick();
+      expect(pre!.isConnected).toBe(true);
+    } finally {
+      applySettingsSnapshot(settings);
+    }
   });
 
   it('still typesets a valid formula and draws a valid diagram', async () => {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Mermaid from '../../../markdown/render/elements/Mermaid.svelte';
+  import { RENDER_FAILED_ATTR } from '../../../markdown/render/elements/SourceText.svelte';
   import type { Tokens } from '../../../markdown';
   import { readMermaidRenderedHeight, writeMermaidRenderedHeight } from './renderedHeightCache';
   import { rememberRenderedHeight } from './renderedHeightMeasurement';
@@ -10,7 +11,14 @@
 
   function rendered(result: HTMLDivElement) {
     ready = true;
-    return rememberRenderedHeight(result, token.text, writeMermaidRenderedHeight);
+    const stop = rememberRenderedHeight(result, token.text, writeMermaidRenderedHeight);
+    // An SVG stays mounted during a redraw. The error text leaves as soon
+    // as the source changes, so show the new source until it draws.
+    if (!result.hasAttribute(RENDER_FAILED_ATTR)) return stop;
+    return () => {
+      stop();
+      ready = false;
+    };
   }
 </script>
 

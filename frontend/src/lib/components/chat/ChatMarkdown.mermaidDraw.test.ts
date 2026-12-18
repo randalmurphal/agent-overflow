@@ -42,6 +42,31 @@ describe('the currently mounted diagram', () => {
     expect(label()).toBe('new');
   });
 
+  it('shows the corrected source while its first drawing is pending', async () => {
+    const mermaid = (await import('mermaid')).default;
+    const error = new Error('bad diagram');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let finish!: (result: RenderResult) => void;
+    const fixed = new Promise<RenderResult>((resolve) => { finish = resolve; });
+    vi.spyOn(mermaid, 'render').mockRejectedValueOnce(error).mockReturnValueOnce(fixed);
+    const view = render(StreamdownHostSourceSwapHarness, {
+      props: { kind: 'mermaid', source: 'graph LR;bad-->' },
+    });
+    await waitFor(() => expect(view.container.querySelector('[data-render-failed]')).not.toBeNull());
+    expect(warn).toHaveBeenCalledWith('Mermaid rendering error:', error);
+    const source = 'graph LR;good-->now';
+    await view.rerender({ source });
+    try {
+      expect(view.container.querySelector('[data-render-failed]')).toBeNull();
+      expect(view.container.querySelector('pre')?.textContent).toBe(source);
+    } finally {
+      finish(drawn('fixed'));
+    }
+    await waitFor(() => expect(view.container.querySelector('[data-mermaid-svg] text')?.textContent).toBe('fixed'));
+    expect(view.container.querySelector('pre')).toBeNull();
+    expect(view.component.streamdown.pendingAsyncCount).toBe(0);
+  });
+
   it('shares an in-flight drawing and gives each mounted copy its own SVG references', async () => {
     const mermaid = (await import('mermaid')).default;
     const draw = vi.spyOn(mermaid, 'render').mockImplementation(async (id) => ({
