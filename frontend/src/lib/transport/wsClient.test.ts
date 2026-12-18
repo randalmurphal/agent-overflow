@@ -74,6 +74,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
+import { isPassiveConnectionFailure } from './passiveReadFailure';
 import { BootstrapRejectedError } from './bootstrap';
 import {
   BACKOFF_RESET_AFTER_MS,
@@ -2500,6 +2501,23 @@ describe('WSClient', () => {
     client.close();
   });
 
+  it('keeps a passive read quiet when its deadline beats the silent replay watchdog', async () => {
+    vi.useFakeTimers();
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    const answer = client.callByID(1, []).catch((error: unknown) => error);
+    // The call starts before hello. Hold the replay completion frame and
+    // every heartbeat so its watchdog expires just after the RPC.
+    await vi.advanceTimersByTimeAsync(1);
+    const ws = MockWebSocket.instances[0]!;
+    ws.acceptOpen();
+    await vi.advanceTimersByTimeAsync(RPC_TIMEOUT_MS - 1);
+    const error = await answer;
+    expect(error).toMatchObject({ code: 'timeout' });
+    expect(isPassiveConnectionFailure(error)).toBe(true);
+    expect(isPassiveConnectionFailure(new TransportError('timeout', 'refused'))).toBe(false);
+    client.close();
+  });
+
   it('waits out the budget a method declares, and the default for the rest', async () => {
     const [budgeted, budgetMs] = Object.entries(METHOD_BUDGETS_MS).map(([id, ms]) => [Number(id), ms] as const)[0]!;
     expect(budgetMs).toBeGreaterThan(DEFAULT_METHOD_BUDGET_MS);
@@ -2534,6 +2552,7 @@ describe('WSClient', () => {
     const ordinaryCaught = await ordinary;
     expect(ordinaryCaught).toBeInstanceOf(TransportError);
     expect((ordinaryCaught as TransportError).code).toBe('timeout');
+    expect(isPassiveConnectionFailure(ordinaryCaught)).toBe(false);
     expect(longSettled).toBe(false);
 
     await advanceWithPings(rpcWaitMs(budgeted) - RPC_TIMEOUT_MS - 2);

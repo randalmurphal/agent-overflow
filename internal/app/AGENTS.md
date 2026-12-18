@@ -153,9 +153,9 @@ no owner to go back to (`queueRestoredReasonStopped`). A
 caller releases that lock before it tears down; the idle reaper, which holds
 it, uses the HoldingMutations variant. See
 [turn-lifecycle.md](../../docs/architecture/turn-lifecycle.md). A queued
-message's row is what says it is wanted: a withdrawal deletes it, and every
-dispatch commit point and put-back reads the rows under the same lock
-before it sends or requeues a copy
+message needs its durable row and, for a thread request, a receipt that
+has not been cancelled. Check both under the mutation lock at dispatch
+commit and put-back
 ([user-message-ordering.md](../../docs/architecture/user-message-ordering.md)).
 Do not add a side set of withdrawn ids; a new path that sends or puts back a
 queued copy reads the rows (`wantedFlushItems`).

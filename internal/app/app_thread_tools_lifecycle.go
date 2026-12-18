@@ -120,7 +120,8 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 	}
 	ctx = context.WithoutCancel(ctx)
 
-	if state == store.ThreadReceiptAccepted {
+	mayDeliver := state != store.ThreadReceiptAccepted
+	if !mayDeliver {
 		// The message was still on the queue when the receipt was read, so
 		// the first thing to try is taking it back.
 		removal, err := a.removeQueuedItem(ctx, receipt.TargetThreadID, threadRequestSendID(token))
@@ -133,6 +134,9 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 		if removal == queueRemovalRemoved {
 			return threadtools.EffectQueuedRemoved, nil
 		}
+		// A group commits before it registers its pending send. Its
+		// delivery can still arrive even if only the queue row is visible.
+		mayDeliver = removal == queueRemovalDispatched
 	}
 	if index, ok := threadRequestTurnIndex(receipt.TargetThreadID, receipt.TurnID); ok {
 		turn, found, err := a.store.GetTurnByThreadIndex(receipt.TargetThreadID, index)
@@ -164,7 +168,7 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 	// No delivery bound it: the dispatch claimed it while the cancel was
 	// running, it reached the provider before the receipt moved to
 	// `running`, or the provider has it and no turn has read it yet.
-	return a.cancelUndeliveredRequest(ctx, token, receipt.TargetThreadID, state, stop)
+	return a.cancelUndeliveredRequest(ctx, token, receipt.TargetThreadID, mayDeliver, stop)
 }
 
 // cancelRequestBeforeSessionEnd settles an open request cancelled with
@@ -321,14 +325,14 @@ func (a *App) cancelOnDelivery(token, threadID string, turnIndex int, ownTurn bo
 // message and has not said which turn reads it, and the turn running
 // meanwhile is someone else's: the cancel stays armed for the delivery
 // (cancelOnDelivery) and the request is left unread.
-func (a *App) cancelUndeliveredRequest(ctx context.Context, token, threadID string, state string, stop turnStop) (string, error) {
+func (a *App) cancelUndeliveredRequest(ctx context.Context, token, threadID string, mayDeliver bool, stop turnStop) (string, error) {
 	record, found, err := a.findRecordedSend(threadID, threadRequestSendID(token))
 	if err != nil {
 		a.disarmRequestCancel(token)
 		return "", err
 	}
 	if !found || !record.dispatched {
-		if state == store.ThreadReceiptAccepted {
+		if !mayDeliver {
 			a.disarmRequestCancel(token)
 			return threadtools.EffectNothing, nil
 		}

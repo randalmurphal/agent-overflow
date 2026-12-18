@@ -102,12 +102,17 @@ Codex and claude-tui keep one message per queued item. See
 `internal/app/app_flush_dispatch_join.go` and
 [claude-wire.md](../references/claude-wire.md).
 
-A queued message's durable row is what says it is still wanted. Withdrawing
-it deletes the row; the dispatch reads its group's rows under the thread's
+A withdrawal deletes the queued message's durable row. The dispatch
+reads its group's rows under the thread's
 mutation lock right before writing the group (`commitFlushGroup`), drops the
 messages whose rows are gone, and marks the rest as being written. A
 withdrawal under the same lock either removes the message before that read or
-finds it dispatched, never both. The row stays until the provider write
+finds it dispatched, never both. A thread request can settle cancelled
+while its write is in flight. If the provider refuses it, the dispatcher
+checks the receipt before put-back, recommit or fresh-turn fallback and
+retires the cancelled request without retrying it.
+
+The row stays until the provider write
 settles, so a crash at any point before it leaves the message to the boot
 sweep. A failed write's requeue and a session end's restore keep only
 messages whose rows stand. A message is rowless (`QueuedFlushItem.NoRow`),

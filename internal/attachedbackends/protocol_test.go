@@ -27,6 +27,8 @@ func seedPairedProtocolHost(t *testing.T, peerID string, handler http.Handler) (
 
 	m, dir := newManager(t)
 	seed(t, dir, deviceclient.Session{
+		// A pending name sync would race the protocol check with its own health probe.
+		Label:              m.label,
 		BackendID:          peerID,
 		BackendName:        "Nexus",
 		Endpoint:           srv.URL,

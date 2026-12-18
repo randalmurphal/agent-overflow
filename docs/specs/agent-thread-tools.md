@@ -864,7 +864,9 @@ the same reason.
 
 By `token`: cancels that request. A message still queued and not yet
 dispatched is removed from the queue; a turn the request's message
-started is interrupted; a reminder is dropped. A message the provider
+started is interrupted. A reminder is dropped. If the provider refuses
+an in-flight write after cancellation, the request is never retried.
+A message the provider
 drained into a turn already running did not start that turn: the request
 settles cancelled, the turn keeps running, and the effect is
 `turn_left_running`. A message the provider holds and no turn has read
