@@ -182,7 +182,6 @@ export function createRevealSmootherRegistry(
     getItemIndex: options.getItemIndex,
     getItems: options.getItems,
     setItemAt: options.setItemAt,
-    hasSmoother: (itemId) => itemSmoothers.has(itemId),
   });
   // Revealed text for streaming thinking rows, keyed by item id: while the
   // row streams, the end the collapsed clamp renders (LiveTextWindow, written
@@ -501,7 +500,6 @@ export function createRevealSmootherRegistry(
       if (itemSmoothers.has(itemId)) continue;
       deleteLiveTail(itemId);
     }
-    assistantReveal.pruneRecords(retainedItemIds);
   }
 
   function smootherCount(): number {

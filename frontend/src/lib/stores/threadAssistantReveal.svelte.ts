@@ -16,7 +16,7 @@ import {
 interface AssistantAppendRecord {
   /** Canonical reveal rope. Never hand this string to the Markdown parser. */
   currentSource: string;
-  /** The parser checkpoint carries the append until all projections have read it. */
+  /** All projections share the same proof until the next checkpoint or settle. */
   parserSource: MarkdownSource;
   /** Raw reveal units since parserSource, retained once and joined on demand. */
   pendingParserDeltas: string[];
@@ -26,7 +26,6 @@ export interface ThreadAssistantRevealOptions {
   getItemIndex(itemId: string): number | undefined;
   getItems(): Item[];
   setItemAt(index: number, item: Item): void;
-  hasSmoother(itemId: string): boolean;
 }
 
 export interface ThreadAssistantReveal {
@@ -58,7 +57,6 @@ export interface ThreadAssistantReveal {
   clearPresentation(itemId: string): void;
   discardItem(itemId: string): void;
   disposeAll(): void;
-  pruneRecords(retainedItemIds: ReadonlySet<string>): void;
 }
 
 /**
@@ -83,7 +81,7 @@ export function createThreadAssistantReveal(
   // string, so parseBlocks keeps its suffix-only path.
   const appendByItem = new Map<string, AssistantAppendRecord>();
 
-  function publishPending(itemId: string, record: AssistantAppendRecord): void {
+  function publishPending(record: AssistantAppendRecord): void {
     if (record.pendingParserDeltas.length === 0) return;
     const delta = record.pendingParserDeltas.length === 1
       ? record.pendingParserDeltas[0]
@@ -96,15 +94,6 @@ export function createThreadAssistantReveal(
     const published = createProvenAppend(markdownText(record.parserSource), delta);
     record.parserSource = published;
     record.pendingParserDeltas = [];
-    // The first microtask yields to Svelte's row flush. The second releases
-    // the suffix after every mounted projection has consumed it.
-    queueMicrotask(() => queueMicrotask(() => {
-      if (record.parserSource !== published || appendByItem.get(itemId) !== record) return;
-      record.parserSource = published.next;
-      if (!options.hasSmoother(itemId) && record.pendingParserDeltas.length === 0) {
-        appendByItem.delete(itemId);
-      }
-    }));
   }
 
   function stageAppend(
@@ -130,7 +119,7 @@ export function createThreadAssistantReveal(
       record.pendingParserDeltas.push(append.delta);
       record.currentSource = nextSource;
     }
-    if (mode === 'authoritative') publishPending(itemId, record);
+    if (mode === 'authoritative') publishPending(record);
   }
 
   function register(
@@ -166,7 +155,7 @@ export function createThreadAssistantReveal(
       // every transition is append-only inside this record, and comparing the
       // two string values would flatten the canonical rope we are protecting.
       if (source.length === canonicalSource.length) {
-        publishPending(itemId, record);
+        publishPending(record);
       }
       return record.parserSource;
     }
@@ -225,8 +214,6 @@ export function createThreadAssistantReveal(
       (next.kind !== 'assistant_text' || next.summary !== record.currentSource)
     ) {
       appendByItem.delete(next.id);
-    } else if (record) {
-      publishPending(next.id, record);
     }
   }
 
@@ -239,6 +226,9 @@ export function createThreadAssistantReveal(
   }
 
   function clearPresentation(itemId: string): void {
+    // The last parser proof belongs to the live reveal. A caught-up
+    // smoother can settle long after either projection last read it.
+    appendByItem.delete(itemId);
     router.retireItem(itemId, () => {
       const index = options.getItemIndex(itemId);
       if (index === undefined) {
@@ -263,13 +253,6 @@ export function createThreadAssistantReveal(
     }
   }
 
-  function pruneRecords(retainedItemIds: ReadonlySet<string>): void {
-    for (const itemId of appendByItem.keys()) {
-      if (retainedItemIds.has(itemId) || options.hasSmoother(itemId)) continue;
-      appendByItem.delete(itemId);
-    }
-  }
-
   return {
     get registrationGeneration() {
       return registrationGeneration;
@@ -282,6 +265,5 @@ export function createThreadAssistantReveal(
     clearPresentation,
     discardItem,
     disposeAll,
-    pruneRecords,
   };
 }
