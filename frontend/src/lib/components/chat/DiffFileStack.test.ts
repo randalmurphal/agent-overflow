@@ -6,6 +6,7 @@
 // meta.inlineDiff.files.
 
 import { describe, it, expect, beforeEach } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { tick } from 'svelte';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import DiffFileStack from './DiffFileStack.svelte';
@@ -95,6 +96,7 @@ describe('<DiffFileStack>', () => {
   // collapseDiffPreviews off rather than riding the shipped default (which
   // collapses); the collapsed case below seeds it on for itself.
   beforeEach(async () => {
+    mockPlainCodeHighlighting();
     setBindingMock('GetSettings', async () => makeSettings({ collapseDiffPreviews: false }));
     await loadSettings();
   });

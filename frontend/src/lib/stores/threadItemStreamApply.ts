@@ -42,8 +42,7 @@ export interface ThreadItemStreamApplyOptions {
     next: ApplyItemUpsertsToWindowResult,
     afterCommit: (committed: ApplyItemUpsertsToWindowResult) => void,
   ): void;
-  /** Wire append to the loaded tail: arm the structural spring AND stamp. */
-  armLiveContentAppendSpring(): void;
+  markLiveAppend(): void;
   timelineWindow: ThreadTimelineWindow;
   /**
    * An upsert, delta or patch of this scope arrived, whether or not the
@@ -194,13 +193,11 @@ export function createThreadItemStreamApply(
   ): ApplyItemUpsertsToWindowResult | null {
     const previousTail = options.getItems().at(-1);
     const applied = upsertItemsBatch(incoming, true);
-    if (applied && applied.appendedItems.length > 0 && !timelineWindow.hasMoreNewer) {
-      activityRuns.noteLiveAppend(applied.appendedItems, previousTail);
-    }
-    // Arm at ingestion, including late completions outside an active
-    // turn. Rollback restores use upsertItems and skip this path.
+    // Include late completions outside an active turn. Rollback restores
+    // use upsertItems and skip this path.
     if (applied && applied.appendedItems.length > 0) {
-      options.armLiveContentAppendSpring();
+      if (!timelineWindow.hasMoreNewer) activityRuns.noteLiveAppend(applied.appendedItems, previousTail);
+      options.markLiveAppend();
     }
     return applied;
   }

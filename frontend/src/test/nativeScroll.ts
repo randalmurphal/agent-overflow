@@ -1,7 +1,7 @@
 // Compare the real controller with a scroller placed directly at the same
 // CSS positions. Only the native presentation layers can expose drift.
 import { createUseStickToBottomController } from '../lib/utils/scroll/index.svelte';
-import { connectTestList } from '../lib/utils/scroll/testGeometry';
+import { connectTestList } from './helpers/scrollGeometry';
 import { createAnimationFrameBatcher } from '../lib/utils/animationFrameBatcher';
 import { documentScrollGrid } from '../lib/utils/scroll/grid';
 import { createScrollLedger } from '../lib/utils/scroll/ledger';

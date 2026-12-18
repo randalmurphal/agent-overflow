@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setHarnessSessionFromBootstrap } from '../../transport/harnessMode';
 import { ChaseCadence } from './glideMeter';
-import { makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from '../../../test/helpers/springHarness';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
 
 const { frame } = installSpringHarness();
 
 describe('chase telemetry', () => {
   it('selection time is not a stalled frame or a backlog snap on release', () => {
-    const h = makeHarness({ clientHeight: 100, quantize: true });
+    const h = makeHarness({ clientHeight: 100, quantum: 1 });
     h.setTarget(600);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -166,7 +166,7 @@ describe('per-tick chase records', () => {
   it('reports every tick of a chase with frame gaps, lateness, steps and flags, plus cadence totals', () => {
     setUiRenderTraceEnabled(true);
     clearUiRenderTrace();
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(300);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -219,7 +219,7 @@ describe('per-tick chase records', () => {
   it('flushes long chases in chunks below the trace line cap', () => {
     setUiRenderTraceEnabled(true);
     clearUiRenderTrace();
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(100_000);
     h.spring.markTargetChanged();
     h.spring.start();

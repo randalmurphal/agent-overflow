@@ -42,7 +42,7 @@ import {
   getUiRenderTraceRecords,
   setUiRenderTraceEnabled,
 } from '../uiRenderTrace';
-import { MockResizeObserver, stubGeometry, type Geometry } from './testGeometry';
+import { MockResizeObserver, stubGeometry, type Geometry } from '../../../test/helpers/scrollGeometry';
 import { createScrollLedger } from './ledger';
 
 // One 60 Hz step at the tuned speed limit plus 2 px for rounding and arrival.

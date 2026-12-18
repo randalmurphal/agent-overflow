@@ -7,7 +7,7 @@ import {
 } from '../../stores/composerDraft.svelte';
 import { __setSmoothingClockForTest, createThreadPane } from '../../stores/thread.svelte';
 import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
-import { MockResizeObserver } from '../../utils/scroll/testGeometry';
+import { MockResizeObserver } from '../../../test/helpers/scrollGeometry';
 import { applyItemStreamEvent, flushItemEventQueue, resetItemEventQueue } from '../../stores/eventsItemStream';
 import { applyThreadUpdated } from '../../stores/eventsThreadRows';
 import { buildPane, makeItem, makeThread as makeTestThread, stubScrollController } from '../../../test/helpers/chat';

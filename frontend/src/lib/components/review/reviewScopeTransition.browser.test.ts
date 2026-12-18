@@ -9,6 +9,7 @@ import { companionSubjectKey } from '../../stores/companionSubject';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { virtualRowsPlaced, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 
 let app: ReturnType<typeof mount> | undefined;
@@ -34,9 +35,7 @@ beforeEach(() => {
   }));
   setReviewDiffMock('OpenTurnEditsDiff', async () => patch('repeated.ts', 'first edit') + patch('repeated.ts', 'second edit'));
   setBindingMock('VerifyEditDiffs', async () => ({ expandablePaths: [] }));
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
 });
 
 afterEach(async () => {

@@ -7,7 +7,7 @@ import {
   createUseStickToBottomController,
   type UseStickToBottomController,
 } from '../../utils/scroll/index.svelte';
-import { MockResizeObserver, stubGeometry, type Geometry } from '../../utils/scroll/testGeometry';
+import { MockResizeObserver, stubGeometry, type Geometry } from '../../../test/helpers/scrollGeometry';
 
 const ROW_PX = 100;
 const ROW_COUNT = 10;

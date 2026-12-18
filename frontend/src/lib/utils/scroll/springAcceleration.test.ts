@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from '../../../test/helpers/springHarness';
 
 const { frame, velocities, displacements } = installSpringHarness();
 
@@ -177,7 +177,7 @@ describe('onset, acceleration continuity, and parked decay', () => {
   );
 
   it('keeps the rounded handoff moving under whole-pixel scrollTop quantization', () => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(20);
     h.spring.markTargetChanged();
     h.spring.start();

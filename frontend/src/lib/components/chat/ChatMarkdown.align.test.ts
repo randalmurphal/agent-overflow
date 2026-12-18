@@ -1,6 +1,7 @@
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { Lexer, Streamdown, lex } from '../../markdown';
 import { renderedBlocks } from '../../utils/speakableText';
@@ -109,6 +110,8 @@ const childTags = (containers: Element[]): string[] =>
     return `aligned ${el.firstElementChild!.tagName}`;
   });
 const unalignedTags = (tags: string[]) => tags.map((tag) => tag.replace(/^aligned /, ''));
+
+beforeEach(mockPlainCodeHighlighting);
 
 describe('<ChatMarkdown> alignment', () => {
   describe.each(

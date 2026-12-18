@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { render, waitFor } from '@testing-library/svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import FootnotePopoverHost from './FootnotePopoverHost.svelte';
@@ -565,6 +566,7 @@ describe('<ChatMarkdown> path-link rendering', () => {
   });
 
   it('unwraps a ```markdown fence so inner code blocks render correctly', async () => {
+    mockPlainCodeHighlighting();
     const source = [
       '```markdown',
       '',

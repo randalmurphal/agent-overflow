@@ -474,9 +474,7 @@ describe('activity run — auto-collapse off-screen', () => {
     expect(runEl(scrollEl, runId)!.dataset.collapsed).toBe('false');
     expect(pane.activityRuns.openedLiveRunIds()).toContain(runId);
 
-    // Leaving is what licenses the release: back at the bottom, the run is
-    // off-screen and far from the tail, and the scroll-end trigger alone —
-    // no structural nudge — must be enough.
+    // The scroll end alone must release the run once the reader leaves it.
     await userScrollTo(scrollEl, scrollEl.scrollHeight);
     await waitForQuietBottom(scrollEl, 'return to bottom', QUIET_BOTTOM);
     await waitFor(

@@ -5,7 +5,7 @@ import ReviewDiffBody from './ReviewDiffBody.svelte';
 import { parseReviewFiles, type ReviewFile } from '../../utils/patchParser';
 import { waitFor } from '../../../test/helpers/browserFrames';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 function patchOf(fileCount: number, lines: number): string {
   const out: string[] = [];
@@ -22,9 +22,7 @@ let app: object | undefined;
 let files: ReviewFile[] = [];
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   host = document.createElement('div');
   host.style.cssText = 'position:fixed;top:0;left:0;width:900px;height:500px;display:flex';
   document.body.appendChild(host);

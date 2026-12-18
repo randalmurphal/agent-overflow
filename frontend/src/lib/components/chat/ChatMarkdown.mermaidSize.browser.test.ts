@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import { applySettingsSnapshot, getSettings } from '../../stores/settings.svelte';
 import { applyFonts } from '../../utils/fonts';
 import '../../../app.css';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { readMermaidRenderedHeight } from './markdown/renderedHeightCache';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
@@ -30,9 +30,7 @@ const TALL = `flowchart TD
   c --> d["<b>Fourth</b><br/>line two"] --> e["<b>Fifth</b><br/>line two"]`;
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   document.body.innerHTML = '';
 });
 

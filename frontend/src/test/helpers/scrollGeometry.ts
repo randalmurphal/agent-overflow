@@ -1,14 +1,5 @@
-// Shared happy-dom geometry scaffolding for the scroll controller test
-// suites (index.svelte.test.ts choreography, scrollInterleavings.test.ts
-// invariants). happy-dom doesn't measure layout, so tests stub
-// scrollHeight / clientHeight / scrollTop on the scroll element via
-// Object.defineProperty and mutate the underlying numbers to simulate
-// content growth, composer height changes, viewport resizes, and native
-// browser clamps. Not a vitest file — no test hooks; the suites own
-// their own clocks and lifecycles.
-
-import type { ContentGeometrySample } from '../virtual/types';
-import type { UseStickToBottomController } from './types';
+import type { ContentGeometrySample } from '../../lib/utils/virtual/types';
+import type { UseStickToBottomController } from '../../lib/utils/scroll/types';
 
 /** Drive a controller through the same subscription as a mounted list. */
 export function connectTestList(controller: UseStickToBottomController) {
@@ -36,7 +27,7 @@ export interface Geometry {
   contentHeight: number;
 }
 
-export interface StubGeometryOptions {
+interface StubGeometryOptions {
   setScrollTop?: (value: number, geom: Geometry) => void;
 }
 

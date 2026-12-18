@@ -1,5 +1,6 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ReviewPane from './ReviewPane.svelte';
 import {
   __pinnedReviewStatesForTest,
@@ -70,6 +71,7 @@ function renderPinned() {
 let draftsFake: ReturnType<typeof installPRDraftsFake>;
 
 beforeEach(() => {
+  mockPlainCodeHighlighting();
   setBindingMock('SubscribePRUpdates', async () => ({
     id: 'sub-1',
     prKey: 'github:owner/repo:5',

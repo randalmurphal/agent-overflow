@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
@@ -856,6 +857,7 @@ describe('<ChatMarkdown> code-block spans', () => {
   });
 
   it('does not hash the full open-code source again for a proven append', async () => {
+    mockPlainCodeHighlighting();
     const body = Array.from(
       { length: 300 },
       (_, index) => `const value_${index} = ${index};`,

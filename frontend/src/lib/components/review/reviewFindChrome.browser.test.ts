@@ -18,7 +18,7 @@ import type { DiffReviewComment, ReviewThread } from '../../types/models';
 import { waitFor } from '../../../test/helpers/browserFrames';
 import { FakeCILog } from '../../../test/helpers/ciLog';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 // Review find counts only searched text, so every piece of chrome a row
 // renders (line numbers, badges, authors, times, buttons, fold and gap
@@ -67,11 +67,7 @@ const DIFF_CHROME = ['unchanged', 'lines', 'added', '41', '+2', '-2', 'You', 'dr
 const CONFLICT_CHROME = ['unchanged', 'conflict', 'origin/main', 'feature', '12'];
 const LOG_CHROME = ['clipped', '64 KB', 'Save to file'];
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 const cleanups: (() => void)[] = [];
 let highlighter: FindHighlighter | null = null;

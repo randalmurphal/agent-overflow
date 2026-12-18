@@ -1,5 +1,6 @@
 import { render } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ReviewLineBlockRow from './ReviewLineBlockRow.svelte';
 import { parseReviewFiles } from '../../utils/patchParser';
 import type { PatchDisplayRow } from '../../utils/patchFiles';
@@ -21,6 +22,7 @@ function row(id: string, newLine: number, content: string, pending = false): Pat
 
 describe('<ReviewLineBlockRow>', () => {
   it('offers no comment on a row whose text is still being read', () => {
+    mockPlainCodeHighlighting();
     const onAddComment = vi.fn();
     const view = render(ReviewLineBlockRow, {
       rows: [row('r1', 1, '+one'), row('r2', 2, '', true)],

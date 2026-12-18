@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from '../../../test/helpers/springHarness';
 
 const { frame } = installSpringHarness();
 
@@ -42,7 +42,7 @@ describe('continuous trajectory on a native grid', () => {
   });
 
   it.each([144, 165, 240])('has no velocity ladder at %iHz, including streamed retargets and reversals', (hz) => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     const reference = makeHarness();
     for (const chase of [h, reference]) {
       chase.setTarget(600);
@@ -65,7 +65,7 @@ describe('continuous trajectory on a native grid', () => {
   });
 
   it.each([120, 144, 165, 240, 480])('lands a paragraph without a final-pixel crawl at %iHz', (hz) => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(64);
     h.spring.start();
     let lastMove = 0;

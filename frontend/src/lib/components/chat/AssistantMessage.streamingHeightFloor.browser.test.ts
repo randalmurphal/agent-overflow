@@ -1,5 +1,6 @@
 import { render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { tick } from 'svelte';
 import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
@@ -188,6 +189,7 @@ describe('AssistantMessage monotonic streaming height floor', () => {
   });
 
   it('releases the floor when unwrapping a long code block while streaming', async () => {
+    mockPlainCodeHighlighting();
     const host = mountHost(200);
     const longLine = 'const tokenValue = "abcdefghijklmnopqrstuvwxyz0123456789"; '.repeat(8);
     const item = makeItem({

@@ -21,7 +21,7 @@ export const INDEX_SCROLL_MAX_PASSES = 8;
 // How far a write may land from the target the adapter asked for (a
 // pending index scroll's destination, a delivered compensation) and still
 // count as that request. Covers fractional scrollTop quantization.
-export const SCROLL_TAKEOVER_TOLERANCE_PX = 2;
+const SCROLL_TAKEOVER_TOLERANCE_PX = 2;
 
 export interface IndexScrollConvergenceDeps {
   engine: Pick<

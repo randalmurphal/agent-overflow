@@ -21,6 +21,7 @@ import type { DiffReviewComment, PRDetail, ReviewThread } from '../../types/mode
 import type { PRRef } from '../../utils/prReference';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 import { commitList } from '../../../test/helpers/commitList';
 
@@ -67,10 +68,7 @@ beforeEach(() => {
   target = document.createElement('div');
   target.style.cssText = 'position:fixed;top:0;left:0;width:1100px;height:700px;display:flex;flex-direction:column';
   document.body.append(target);
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-  setBindingMock('HighlightPatchWithContext', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
 });
 
 afterEach(async () => {

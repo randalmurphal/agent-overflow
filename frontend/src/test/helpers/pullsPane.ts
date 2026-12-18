@@ -4,6 +4,7 @@
 // pipelines whose pipeline 77 has a job with a log.
 
 import { vi } from 'vitest';
+import { mockPlainCodeHighlighting } from './highlighting';
 import { setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { commitList } from './commitList';
 import { installPRDraftsFake } from './prDraftsFake';
@@ -128,9 +129,7 @@ export function installPullsPaneMocks(snapshot: PRListSnapshot = pullsSnapshot()
   setBindingMock('ListPRReviewThreads', async () => []);
   setBindingMock('SetPRCILogFollows', async () => ({ logs: {} }));
   setBindingMock('GetPRMergeConflicts', async () => ({ conflicted: false, paths: [], baseLabel: 'origin/main', headLabel: 'feature' }));
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   installPRDraftsFake();
   // The Pipelines tab.
   setBindingMock('ListForgeProjects', async () => [

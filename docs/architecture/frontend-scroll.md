@@ -1021,7 +1021,7 @@ geometry delivery. An admitted item can also join a group without
 changing its height. Expiry bounds the hint in that case. An activity
 clip can call `markStructuralContentPending()` for a single append.
 
-For a transcript, `armLiveContentAppendSpring` in
+For a transcript, `markLiveAppend` in
 `threadPaneScroll.svelte.ts` marks the append and stamps liveness
 synchronously before the list flush. Three changes can expose new rows.
 

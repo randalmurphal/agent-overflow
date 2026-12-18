@@ -2,7 +2,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import katexCss from 'katex/dist/katex.min.css?inline';
 import '../../../app.css';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
 import { FORGE_ATTACHMENT_SOURCE_CONTEXT } from './markdown/forgeAttachmentContext';
@@ -27,9 +27,7 @@ const GITLAB: ForgeAttachmentSource = {
 };
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   document.body.innerHTML = '';
 });
 

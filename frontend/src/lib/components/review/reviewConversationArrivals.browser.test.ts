@@ -20,6 +20,7 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import type { PRDetail, ReviewThread } from '../../types/models';
 import type { PRRef } from '../../utils/prReference';
 import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 
 const OWNER = 'tools-arrivals';
@@ -69,10 +70,7 @@ beforeEach(() => {
   target = document.createElement('div');
   target.style.cssText = 'position:fixed;top:0;left:0;width:1100px;height:900px;display:flex;flex-direction:column';
   document.body.append(target);
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-  setBindingMock('HighlightPatchWithContext', async () => ({ lines: [] }));
+  mockPlainCodeHighlighting();
   setBindingMock('SubscribePRUpdates', async () => ({ id: 'sub-1', prKey: KEY, detail: detail(), threads, headSHA: 'sha-a', seq: 1 }));
   setBindingMock('UnsubscribePRUpdates', async () => undefined);
   setReviewDiffMock('OpenPRDiff', async () => 'diff --git a/a.ts b/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1,1 @@\n+one\n');

@@ -120,7 +120,7 @@ export function mergeCompensations(
  * i.e. toward the historical behavior of compensating nothing — never past
  * the row's own delta into an over-correction. NaN degrades the same way.
  */
-export function boundStraddleShift(shift: number, rowDelta: number): number {
+function boundStraddleShift(shift: number, rowDelta: number): number {
   if (!Number.isFinite(shift)) return 0;
   return rowDelta >= 0
     ? Math.min(Math.max(shift, 0), rowDelta)

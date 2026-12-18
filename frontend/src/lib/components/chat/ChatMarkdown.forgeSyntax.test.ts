@@ -16,13 +16,9 @@ import {
   type Extension,
 } from '../../markdown';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 // Each forge's own Markdown syntax as the review pane renders it: on the
 // forge that has it, not on the other one, and never in agent chat; and the

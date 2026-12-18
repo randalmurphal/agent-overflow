@@ -3,6 +3,7 @@
 // the reply's Markdown wrapper, for every kind of top-level token.
 
 import { beforeAll, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { render, waitFor } from '@testing-library/svelte';
 import AssistantMessage from './AssistantMessage.svelte';
 import { makeItem } from '../../../test/helpers/chat';
@@ -28,6 +29,7 @@ beforeAll(async () => {
 
 describe('read-aloud block indexes', () => {
   it('match the element children of a settled reply’s Markdown wrapper', async () => {
+    mockPlainCodeHighlighting();
     const view = render(AssistantMessage, { props: { item: makeItem({ summary: REPLY }) } });
     const body = await waitFor(() => {
       const found = view.container.querySelector('.markdown-body');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeHarness, type Harness, installSpringHarness } from './springTestHarness';
+import { makeHarness, type Harness, installSpringHarness } from '../../../test/helpers/springHarness';
 import { SPRING_WRITE_REFUSAL_LATCH_TICKS, SPRING_WRITE_REFUSAL_RETRY_INTERVAL_MS } from './spring';
 import { setDocumentResumeAtForTest } from './documentResume';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -144,7 +144,7 @@ describe('write-refusal guard', () => {
   });
 
   it('a healthy quantizing engine never latches', () => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(900);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -208,7 +208,7 @@ describe('write-refusal guard', () => {
 
   it.each([[60, 15], [120, 20], [165, 40], [240, 64], [120, 1.2]])(
     'backs off a refused %sHz display at %spx remaining, then heals', (hz, distance) => {
-      const h = makeHarness({ refuse: true, quantize: true });
+      const h = makeHarness({ refuse: true, quantum: 1 });
       startWedgedChase(h, distance);
       for (let i = 0; i < hz * 5; i++) frame(1000 / hz);
       expect(h.spring.refusalLatched()).toBe(true);

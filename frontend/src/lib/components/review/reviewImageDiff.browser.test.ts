@@ -11,6 +11,7 @@ import { imageRowHeight } from '../../utils/reviewImageRows';
 import { waitFor } from '../../../test/helpers/browserFrames';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 import { reviewThreadRowSnippet } from '../../../test/helpers/reviewThreadRowSnippet.svelte';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 // The diff list's image rows in a real layout: a change's two sides beside
@@ -72,11 +73,7 @@ function fakeMedia() {
 
 const mounted: { app: object; host: HTMLElement; files: ReviewFile[] }[] = [];
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-  setBindingMock('HighlightClassNames', async () => ['none']);
-  setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 afterEach(() => {
   for (const { app, host, files } of mounted.splice(0)) {

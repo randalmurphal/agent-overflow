@@ -20,7 +20,7 @@ const NON_TRANSCRIPT_CHAT_COMPONENTS = new Set([
 
 function productionEntries(files: Record<string, string>) {
   return Object.entries(files)
-    .filter(([path]) => !/\.test\.|Harness|testGeometry/.test(path))
+    .filter(([path]) => !/\.test\.|Harness/.test(path))
     .map(([path, source]) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), code: stripComments(source) }));
 }
 

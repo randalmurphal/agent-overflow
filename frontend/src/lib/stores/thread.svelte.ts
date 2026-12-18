@@ -231,7 +231,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     getItemCount: () => getItems().length,
     stampLiveContent,
   });
-  const { armLiveContentAppendSpring } = paneScroll;
+  const { markLiveAppend } = paneScroll;
 
   // The pre-materialization phase — the synthetic placeholder, its edits,
   // and the coalesced CreateThread — lives in
@@ -313,7 +313,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     setItemAt: writeItemAt,
     appendDirectAssistantLiteral,
     stampLiveContent,
-    armStructuralSpring: armLiveContentAppendSpring,
+    markLiveAppend,
     onRevealSettled: syncRenderedFlushRows,
     appendLivePayloadDeltaForItem: rowUiState.appendLivePayloadDeltaForItem,
     // Declared below; called only once events flow.
@@ -575,13 +575,9 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       { oldest: timelineWindow.oldestLoadedCursor, newest: timelineWindow.newestLoadedCursor },
     );
     if (rendered.length === 0) return;
-    // The hand-off IS the queued send appearing in the timeline. The row
-    // mounts in the flush this commit is about to run, and its confirmation
-    // is a held-row rewrite, not an append, so the wire-upsert arm never
-    // sees it; without
-    // this arm the message lands as a sync pin whenever the live-content
-    // latch has gone cold under a long tool call.
-    armLiveContentAppendSpring();
+    // A queued message appears on confirmation. It replaces a held row,
+    // so ingestion cannot identify the change as an append.
+    markLiveAppend();
     for (const userItemId of rendered) {
       confirmFlushedByUserItemId(threadId, userItemId);
     }
@@ -652,7 +648,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     getThread: () => thread,
     writeItemAt,
     commitUpsertResult,
-    armLiveContentAppendSpring,
+    markLiveAppend,
     timelineWindow,
     noteSearchableEvent: itemWindow.noteSearchableEvent,
     streamingReveal,

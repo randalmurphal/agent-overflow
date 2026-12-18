@@ -2,7 +2,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ReviewCommentThread from './ReviewCommentThread.svelte';
 import ReviewThreadComments from './ReviewThreadComments.svelte';
 import ReviewPaneFind from './ReviewPaneFind.svelte';
@@ -69,8 +69,7 @@ function commentRuns(): (body: string) => readonly FindRun[] {
 let highlighter: FindHighlighter | null = null;
 
 beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
+  mockPlainCodeHighlighting();
   document.body.innerHTML = '';
 });
 

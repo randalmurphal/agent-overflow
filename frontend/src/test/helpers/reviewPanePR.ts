@@ -9,6 +9,7 @@ import ReviewPane from '../../lib/components/review/ReviewPane.svelte';
 import { makeStubPanelContext } from './panelContext';
 import { reinitAppStorageForTest } from '../../lib/stores/appStorage';
 import { dismissToasts } from './toasts';
+import { mockPlainCodeHighlighting } from './highlighting';
 import { setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { commitList } from './commitList';
 import { __seedGitStatusForTest } from '../../lib/stores/gitStatusStore.svelte';
@@ -90,8 +91,7 @@ export function resetReviewPanePR(): void {
   setBindingMock('UnsubscribePRUpdates', async () => undefined);
   setReviewDiffMock('OpenPRDiff', async () => patch());
   setBindingMock('OpenExternalURL', async () => undefined);
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => ['none']);
+  mockPlainCodeHighlighting();
 }
 
 function seedSourcePanePR(): void {

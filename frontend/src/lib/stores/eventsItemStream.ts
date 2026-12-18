@@ -244,17 +244,9 @@ function isValidItemForThread(item: Item | null | undefined, threadId: string): 
 }
 
 function providerUpsertAdvancesLiveContent(existing: Item | undefined, incoming: Item): boolean {
-  // A brand-new row opens the spring latch THROUGH THIS PREDICATE only
-  // for text-like kinds. Non-text appends still stamp — but at the
-  // pane's arm site (`armLiveContentAppendSpring` in threadPaneScroll.svelte.ts),
-  // which shares the structural arm's restore gates (loading /
-  // controller-attached); this ungated per-row predicate
-  // must not duplicate that decision without them.
-  //
-  // `existing` comes from a snapshot taken BEFORE the batch applies, so a
-  // same-batch insert+update burst for one row resolves both upserts down
-  // this insert path — correct, because that row is still in its estimate
-  // phase for the whole flush.
+  // The snapshot predates the whole batch, including earlier inserts.
+  // Non-text inserts get a live stamp only through markLiveAppend, which
+  // checks for an attached controller and excludes history restoration.
   if (!existing) return isSmoothLiveContentKind(incoming.kind);
   // An update to an existing row has no estimate phase — the row is
   // mounted and measured, so a change to any rendered field (status dot,

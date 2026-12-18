@@ -7,6 +7,7 @@ import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { reviewStateForPane, type ReviewPaneState } from '../../stores/reviewPane.svelte';
 import { reviewSubjectForPane } from '../../stores/reviewOpenIntent';
 import type { CIPipeline, DiffReviewComment, DiffReviewCommentInput, PRDetail, ReviewThread, Thread } from '../../types/models';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { getBindingMock, setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 import { commitList } from '../../../test/helpers/commitList';
 import { applyPRReviewCILog, applyPRReviewCIUpdated, applyPRReviewUpdated } from '../../stores/eventsPRReview';
@@ -115,6 +116,7 @@ function patch(): string {
 }
 
 beforeEach(() => {
+  mockPlainCodeHighlighting();
   setBindingMock('GetGitStatus', async () => ({}));
   // Seeding a workspace status runs the shared store's branch reconciliation.
   setBindingMock('UpdateThreadBranch', async () => []);
@@ -146,13 +148,6 @@ describe('<ReviewPane> open new-comment editors whose line is not shown', () => 
     `+${added}`,
     '+tail',
   ].join('\n');
-
-  beforeEach(() => {
-    setBindingMock('HighlightSchemaVersion', async () => 'test-schema');
-    setBindingMock('HighlightClassNames', async () => ['none']);
-    setBindingMock('HighlightPatch', async () => ({ lines: [] }));
-    setBindingMock('HighlightPatchWithContext', async () => ({ lines: [] }));
-  });
 
   // The diff rows sit in a grid the role queries do not reach into.
   function buttonNamed(view: { container: HTMLElement }, name: string): HTMLButtonElement {

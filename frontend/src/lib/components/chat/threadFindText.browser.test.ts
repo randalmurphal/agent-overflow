@@ -5,7 +5,7 @@ import '../../../app.css';
 import TimelineLeaf from './TimelineLeaf.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { mockPlainCodeHighlighting } from '../../../test/helpers/markdownFind';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import agentMessages from '../../../../../internal/app/testdata/agent_message_labels.json';
 import { AGENT_MESSAGE_ROW, FIND_CANDIDATE_ROWS, FIND_TEXT_ROWS, FIND_TEXT_WORKSPACE, type FindTextRow } from '../../../test/fixtures/findTextRows';
 import { paneWorkspacePath } from '../../stores/threadPaneShared';

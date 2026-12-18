@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createUseStickToBottomController } from './index.svelte';
-import { connectTestList } from './testGeometry';
+import { connectTestList } from '../../../test/helpers/scrollGeometry';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 
 it('a viewport-only delivery cannot snap a sent message’s glide to the bottom', async () => {

@@ -525,13 +525,7 @@ describe('setupEventListeners', () => {
   });
 
   it('does not stamp lastLiveContentAt through the events predicate for new Bash rows', async () => {
-    // Scope: the per-row predicate (providerUpsertAdvancesLiveContent)
-    // stamps inserts only for text-like kinds. Non-text appends stamp
-    // through the pane's gated arm site instead
-    // (armLiveContentAppendSpring — requires an attached scroll
-    // controller, absent here; see 'stamps lastLiveContentAt when a
-    // background completion batch lands post-turn' below and the
-    // structural-append describe in thread.svelte.test.ts).
+    // This pane has no controller. Only the per-row predicate can stamp.
     const pane = await buildPane(makeThread({ id: 'thread-a' }));
     expect(pane.lastLiveContentAt).toBeUndefined();
 

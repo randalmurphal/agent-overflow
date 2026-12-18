@@ -2,7 +2,7 @@ import { render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { seededRandom } from '../../../test/helpers/seededRandom';
 import DirectMarkdownDifferentialHarness from './DirectMarkdownDifferentialHarness.svelte';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 
 type Harness = {
   append(delta: string): Promise<boolean>;
@@ -245,15 +245,7 @@ function variableChunks(source: string, seed: number): string[] {
   return chunks;
 }
 
-beforeEach(() => {
-  setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
-  setBindingMock('HighlightClassNames', async () => []);
-  setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({
-    lang,
-    lines: [],
-    truncated: false,
-  }));
-});
+beforeEach(mockPlainCodeHighlighting);
 
 // Deterministic CPU sweeps over fixed corpora: the per-character
 // transition sweep is ~3.2s on an idle core, and the default 5s budget

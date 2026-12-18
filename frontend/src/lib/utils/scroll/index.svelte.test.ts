@@ -15,7 +15,7 @@ import {
   connectTestList,
   stubGeometry,
   type Geometry,
-} from './testGeometry';
+} from '../../../test/helpers/scrollGeometry';
 import { installDiagnosticsCapture } from '../../../test/helpers/diagnostics';
 
 // Stub the geometry that `handlePointerDown` reads to classify a
