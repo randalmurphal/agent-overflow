@@ -78,13 +78,13 @@ the measured grid. Only `grid.ts` applies it to the element.
     explicit takeover and a content shift each have their own operation.
     Trace labels identify the caller.
   - `ledger.ts` owns the position and shift accounting described below.
-    `grid.ts` owns calibration and DOM writes. Relative steps compose with
-    native movement still in flight. Only a bottom claim, an overlay drag
-    and calibration of the private scroller can place an absolute position.
-    `position.ts` samples the trajectory once. Each frame encodes the
-    difference between the accepted positions in grid units. Rounding
-    a fractional delta again in the compositor can change what the reader
-    sees even when every JavaScript readback matches the intended position.
+    `position.ts` samples the trajectory on the measured grid. `grid.ts`
+    owns calibration and DOM writes. Live follow, layout corrections and
+    index navigation use instant relative writes at every scale so they
+    preserve native travel still in flight. Jump to latest and scrollbar
+    grabs explicitly take over with an instant absolute write. At the end
+    of the range the browser clamps the request, since `scrollHeight` and
+    `clientHeight` can round separately.
 
     Controller content must
     not carry authored `will-change`, `translate`, or `rotate` state.
@@ -141,8 +141,8 @@ the measured grid. Only `grid.ts` applies it to the element.
     private scroller, cached per document and invalidated by resize or DPR
     change. The reader's scroller never moves for calibration. DPR alone is
     not a scroll grid: a 2x display at 125% browser zoom can accept 0.8 CSS px
-    increments. The grid encodes interior samples for the measured
-    acceptance interval and requests endpoints exactly. Unexpected readbacks,
+    increments. The grid encodes requests for the measured acceptance
+    interval. Unexpected readbacks,
     clamping, and scale changes discard incompatible position residual.
     Retargeting preserves compatible residual and acceleration.
 
@@ -154,9 +154,13 @@ the measured grid. Only `grid.ts` applies it to the element.
     spring trace. When calibration confirms whole CSS pixel flooring in
     both directions, the grid sends the accepted integer delta for
     follow, virtualizer placement and compensation. Shifts retain the
-    unsent fraction. Other grids keep their measured precision. Relative
-    writes preserve trackpad travel already on the tree while JavaScript
-    is still processing the frame.
+    unsent fraction. Other grids keep their measured precision.
+
+    At browser page zoom other than 100%, Safari can apply the unscaled
+    `scrollBy` delta to its native layer. The displayed position can drift
+    from the DOM even when the sampled steps are correct. An absolute
+    write would overwrite concurrent input. The desktop webview stays at
+    100% page zoom when Interface Scale changes the root font size.
 
     The motion step allocates nothing and adds no DOM measurements. Cadence
     estimation remains diagnostic only. At 60 CSS px/s on a one-CSS-pixel
