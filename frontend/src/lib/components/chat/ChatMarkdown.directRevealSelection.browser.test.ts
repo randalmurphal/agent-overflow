@@ -290,6 +290,45 @@ describe('direct markdown reveal selection', () => {
     expect(host.childNodes.length).toBeGreaterThan(1);
   });
 
+  it('keeps a backward selection on the paragraph sealed above an identical opening', async () => {
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
+    const root = container.querySelector('[data-differential-direct]')!;
+    await harness.append('Para one.');
+    await harness.append('\n\nBeat ');
+    expect(await harness.append('eleven ')).toBe(true);
+    expect(await harness.append('keeps ')).toBe(true);
+    const host = root.querySelector('.md-volatile [data-streamdown-direct-append-safe]')!;
+    const text = host.lastChild as Text;
+    const selection = window.getSelection()!;
+    const start = text.data.indexOf('eleven');
+    expect(start).toBeGreaterThanOrEqual(0);
+    selection.setBaseAndExtent(text, start + 6, text, start);
+    expect(selection.toString()).toBe('eleven');
+
+    await harness.append('growing.\n\nBeat ');
+    expect(root.querySelector('.md-volatile')?.textContent?.trim()).toBe('Beat');
+    expect(selection.toString()).toBe('eleven');
+    expect(root.querySelector('.md-committed')?.contains(selection.anchorNode)).toBe(true);
+    expect(selection.anchorOffset).toBeGreaterThan(selection.focusOffset);
+  });
+
+  it('keeps the selected text when a final reply is the existing parser checkpoint', async () => {
+    const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
+    await harness.append('Alpha ');
+    expect(await harness.append('beta ')).toBe(true);
+    const host = container.querySelector('[data-differential-direct] [data-streamdown-direct-append-safe]')!;
+    const text = host.firstChild!;
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(text, 5, text, 0);
+    expect(selection.toString()).toBe('Alpha');
+
+    await harness.complete('Alpha ');
+    expect(host.textContent).toBe('Alpha');
+    expect(selection.toString()).toBe('Alpha');
+    expect(selection.anchorOffset).toBe(5);
+    expect(selection.focusOffset).toBe(0);
+  });
+
   it('keeps a range in direct text when punctuation falls back to the parser', async () => {
     const { component: harness, container } = render(DirectMarkdownDifferentialHarness);
 
