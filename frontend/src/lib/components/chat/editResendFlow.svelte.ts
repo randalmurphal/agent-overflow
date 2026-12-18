@@ -380,11 +380,11 @@ export function createEditResendFlow(opts: EditResendFlowOptions): EditResendFlo
         killRunningBackgroundTasks,
       });
       if (result?.cut) applyUserMessageReverted(result.cut as UserMessageRevertedEvent);
-      if (result?.warning) addToast('warning', result.warning);
       if (result?.failure) {
-        handleFailure(executing, new Error(result.failure), Boolean(result.cut));
+        handleFailure(executing, new Error(result.failure), Boolean(result.cut), result.warning);
         return;
       }
+      if (result?.warning) addToast('warning', result.warning);
       // No toast: the visible truncate plus the edited message arriving IS
       // the confirmation. The marker the reverted event recorded is
       // consumed here so it cannot linger and misclassify a later,
@@ -413,7 +413,7 @@ export function createEditResendFlow(opts: EditResendFlowOptions): EditResendFlo
   }
 
   /** The RPC carries committed failure explicitly; the event marker is additive. */
-  function handleFailure(failed: ExecutingFlow, err: unknown, cutCommitted = false): void {
+  function handleFailure(failed: ExecutingFlow, err: unknown, cutCommitted = false, warning?: string): void {
     const committed = consumeResendRevertMarker(failed.item.threadId, failed.item.id) || cutCommitted;
     if (!committed) {
       // A guard refused before anything was committed (live turn,
@@ -435,7 +435,8 @@ export function createEditResendFlow(opts: EditResendFlowOptions): EditResendFlo
     // keystrokes; backend recovery protects the edit if this client disappears.
     if (flow === failed) flow = null;
     void recoverEditedText(failed, failed.payload.message.trim());
-    addErrorToast('Reverted, but sending failed — your message is in the composer.', err);
+    if (warning) addToast('warning', warning);
+    else addErrorToast('Reverted, but sending failed. Your message is in the composer.', err);
   }
 
   /**

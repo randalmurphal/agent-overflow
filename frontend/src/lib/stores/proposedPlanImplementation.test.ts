@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { implementProposedPlanInNewThread } from './proposedPlanImplementation';
+import { TransportError } from '../transport/wsClient';
+import { getThreadStatus } from './threadStatuses.svelte';
+import { getToasts } from './toast.svelte';
+import { implementProposedPlan, implementProposedPlanInNewThread } from './proposedPlanImplementation';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { buildPane, makeThread } from '../../test/helpers/chat';
 import { createThreadPane } from './thread.svelte';
@@ -153,4 +156,14 @@ describe('rollback of a failed seed from a source in a worktree', () => {
       expect(targets).toEqual(['remote-mac']);
     } finally { quiet.mockRestore(); forgetThread('plan-wt-source'); clearWorktreeIntent('plan-wt-source'); source.clear(); }
   });
+});
+
+it('warns without marking an unconfirmed plan implementation failed', async () => {
+  const pane = createThreadPane();
+  pane.replaceThread(makeThread({ id: 'unconfirmed-plan' }));
+  const message = 'This message may already have been sent.';
+  setBindingMock('SendMessageWithOptions', async () => { throw new TransportError('send_unconfirmed', message); });
+  expect(await implementProposedPlan(pane, { itemId: 'plan', payloadId: 'payload' })).toBe(false);
+  expect(getToasts().at(-1)?.message).toBe(message);
+  expect(getThreadStatus('unconfirmed-plan')).not.toBe('error');
 });

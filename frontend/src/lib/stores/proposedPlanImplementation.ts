@@ -15,6 +15,7 @@ import { revealProject } from './sidebarEntryContinuity.svelte';
 import { projectSendResolved, projectSendStarted } from './threadStatuses.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
 import type { SourceProposedPlan, Thread } from '../types/models';
+import { isSendUnconfirmed } from './transportStatus.svelte';
 import { errString } from '../utils/errors';
 import { sameNormalizedPath } from '../utils/path';
 import { buildSendOptions } from '../utils/sendOptions';
@@ -70,6 +71,11 @@ export async function implementProposedPlan(
     syncThreadReply(updated, mark);
     return true;
   } catch (err) {
+    if (isSendUnconfirmed(err)) {
+      projectSendResolved(pane.threadId);
+      addToast('warning', err.message);
+      return false;
+    }
     console.error(`${failureLabel}:`, err);
     projectSendResolved(pane.threadId, { error: true });
     addErrorToast(`${failureLabel}: ${errString(err)}`, err);

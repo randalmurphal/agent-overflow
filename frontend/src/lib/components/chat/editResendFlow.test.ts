@@ -663,6 +663,24 @@ describe('edit-and-resend flow — committed-failure recovery', () => {
     };
   }
 
+  it('returns an unconfirmed replacement to the draft with the provider warning', async () => {
+    const thread = seedThread();
+    const item = userItem('user:1', 1, 'Update one of the lines');
+    const pane = await buildPane(thread, [item]);
+    mockDraftRows(new Map([[thread.id, { content: '' }]]));
+    setBindingMock('CountRunningBackgroundTasks', async () => 0);
+    const warning = 'This message may already have been sent.';
+    setBindingMock('RevertConversationAndResendMessage', async () => {
+      commitRevert(item);
+      return { failure: 'no reply', warning };
+    });
+    const view = render(ChatView, { props: { pane } });
+    await typeInEditor(await openMessageEditor(view), 'Updated lines');
+    await fireEvent.click(view.getByTestId('user-message-edit-send'));
+    await waitFor(() => expect(getComposerDraftForPane(pane.paneId)?.content).toBe('Updated lines'));
+    expect(getToasts().at(-1)?.message).toBe(warning);
+  });
+
   it('keeps BOTH texts when the user typed into the composer during the RPC', async () => {
     const thread = seedThread();
     const item = userItem('user:1', 1, 'Update one of the lines');

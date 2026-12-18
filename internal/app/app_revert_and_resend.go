@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"agent-overflow/internal/composerdraft"
+	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/provider"
@@ -235,6 +236,9 @@ func (a *App) RevertConversationAndResendMessage(
 			published = true
 		},
 	}, sendMessagePrepared{}); sendErr != nil {
+		if code, message, _ := errorsx.PublicDetails(sendErr); code == transport.ErrCodeSendUnconfirmed {
+			result.Warning = message
+		}
 		// The deferred recovery returns the edit to the composer and retains an
 		// explicit committed-cut outcome even if the event has not reached clients.
 		return result, fmt.Errorf("revert and resend: resend failed: %w", sendErr)

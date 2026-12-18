@@ -9,7 +9,7 @@ import { loadSettingsFixture as loadSettings } from '../../../test/helpers/setti
 import { makeSettings } from '../../../test/helpers/settings';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
 import { getToasts } from '../../stores/toast.svelte';
-import { projectTurnStarted } from '../../stores/threadStatuses.svelte';
+import { getThreadStatus, projectTurnStarted } from '../../stores/threadStatuses.svelte';
 import { runInterrupt } from '../../stores/threadInterrupt.svelte';
 import { isThreadInterruptPending } from '../../stores/threadInterruptState.svelte';
 import {
@@ -399,6 +399,27 @@ describe('dispatchSend', () => {
       expect(await pending).toBe(false);
       expect(opts.restoreDraft).toHaveBeenCalled();
       expect(interrupt).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])('keeps Stop and warns about an unconfirmed write (switched = %s)', async (switched) => {
+      const reply = deferredReply();
+      const send = setBindingMock('SendMessageWithOptions', () => reply.promise);
+      const interrupt = setBindingMock('InterruptTurn', vi.fn(async () => {}));
+      const opts = sendOptions();
+      const pending = dispatchSend(opts);
+      runInterrupt(stopPane());
+      if (switched) opts.draftThreadId = () => 'thread-2';
+      const message = 'This message may already have been sent.';
+      reply.reject(new TransportError('send_unconfirmed', message));
+      expect(await pending).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(opts.restoreDraft).toHaveBeenCalledWith('thread-1', opts.snapshot);
+      expect(hasPendingUnsentMessageConfirmation()).toBe(false);
+      const warning = switched ? getToasts().at(-1)?.message : opts.reportError.mock.calls[0]?.[0];
+      expect(warning).toContain(message);
+      expect(warning).not.toMatch(/failed/i);
+      expect(getThreadStatus('thread-1')).not.toBe('error');
+      await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith('thread-1', []));
     });
 
     it('attempts the interrupt when the reply times out and no turn has started', async () => {

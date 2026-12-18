@@ -1,18 +1,25 @@
 package app
 
 import (
-	"agent-overflow/internal/procutil/procutiltest"
-	"agent-overflow/internal/provider/providertest"
-	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+
+	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/triage"
 )
 
 // writeCodexSteerBinary mints a fake codex app-server that knows how to
@@ -42,6 +49,18 @@ func writeCodexSteerBinary(t *testing.T, threadID, steerOutcome string) string {
 		steerBranch = silent
 	case "start-timeout":
 		startBranch = silent
+	case "started-timeout", "started-eof", "echo-timeout", "echo-eof":
+		startBranch = fmt.Sprintf(`printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"%s","turn":{"id":"turn-1"}}}\n'`, threadID)
+		if strings.HasPrefix(steerOutcome, "echo-") {
+			startBranch += fmt.Sprintf(`
+        client=$(printf '%%s' "$line" | sed -n 's/.*"clientUserMessageId":"\([^"]*\)".*/\1/p')
+        printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"%s","turnId":"turn-1","item":{"id":"wire-user-1","type":"userMessage","clientId":"%%s","content":[{"type":"text","text":"start me"}]}}}\n' "$client"`, threadID)
+		}
+		if strings.HasSuffix(steerOutcome, "-eof") {
+			startBranch += "\n        exit 0"
+		}
+	case "start-eof":
+		startBranch = "exit 0"
 	case "no-active-turn+start-timeout":
 		steerBranch = `printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"NoActiveTurn"}}\n' "$id"`
 		startBranch = silent
@@ -124,4 +143,138 @@ func installCodexTestSessionWithEvents(t *testing.T, app *App, thread store.Thre
 	// wire dispatch + persistence wiring, not turn discovery.
 	codex.SetActiveTurnIDForTest(sess, "active-turn")
 	return sess
+}
+
+func TestDirectStartMissingReply(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"start-timeout", "started-timeout", "echo-timeout", "start-eof", "started-eof", "echo-eof"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			app, _ := setupE2EApp(t)
+			thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5.4", "chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := writeCodexSteerBinary(t, thread.ID+"-codex", outcome)
+			if _, err := app.settings.Update(map[string]any{"codexBinaryPath": bin}); err != nil {
+				t.Fatal(err)
+			}
+			// An automatic reconnect would clear the dead session's pending sends.
+			app.autoReconnectLockForTest = func(id string) { app.markAutoReconnectAttempted(id) }
+			if err := app.startSessionTakingLock(t.Context(), thread.ID); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { stopSessionChecked(t, app, thread.ID) })
+			sess, _ := app.sessionManager().get(thread.ID)
+			codex.SetRequestTimeoutForTest(sess.Codex, 500*time.Millisecond)
+			sendID := uuid.NewString()
+			send := func() error {
+				_, err := app.SendMessageWithOptions(t.Context(), thread.ID, "start me", pageSendOptions(sendID))
+				return err
+			}
+			var sendErr error
+			if outcome == "echo-eof" {
+				// Hold the echo behind the worker until the sender waits for it.
+				if err := app.providerEvents.stall(thread.ID); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- send() }()
+				q := app.providerEvents.lookup(thread.ID)
+				waitUntil(t, 3*time.Second, func() bool {
+					q.mu.Lock()
+					defer q.mu.Unlock()
+					return q.changed != nil || len(done) != 0
+				})
+				if err := app.providerEvents.releaseStall(thread.ID); err != nil {
+					t.Fatal(err)
+				}
+				sendErr = <-done
+			} else {
+				sendErr = send()
+			}
+			waitProviderEvents(t, app, thread.ID)
+			echoed := strings.HasPrefix(outcome, "echo-")
+			if echoed {
+				if sendErr != nil {
+					t.Errorf("confirmed send returned %v", sendErr)
+				}
+			} else if code, msg, _ := errorsx.PublicDetails(sendErr); code != "send_unconfirmed" || !strings.Contains(msg, "may already have been sent") {
+				t.Errorf("missing uncertainty warning: %v", sendErr)
+			}
+			timeout := strings.HasSuffix(outcome, "-timeout")
+			if got := app.triageRouter().HasPendingSendForThread(thread.ID); got != (timeout && !echoed) {
+				t.Errorf("pending = %t after %s", got, outcome)
+			}
+			if timeout {
+				item, found, err := app.store.FindUserTextItemBySendID(thread.ID, sendID)
+				if err != nil || !found {
+					t.Fatalf("missing user row: %v", err)
+				}
+				turn, found, err := app.store.GetTurnByThreadIndex(thread.ID, item.TurnIndex)
+				if err != nil || found != (outcome != "start-timeout") || turn.CompletedAt != nil {
+					t.Errorf("provider turn changed: %+v found=%t err=%v", turn, found, err)
+				}
+			}
+			items, err := app.store.ListItems(thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, it := range items {
+				if strings.Contains(it.Summary, "Failed to send") {
+					t.Errorf("false failure: %s", it.Summary)
+				}
+			}
+		})
+	}
+}
+
+func TestUnconfirmedReplacement(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	thread := e2eThread("resend-no-reply", string(provider.Codex), t.TempDir())
+	thread.SessionRef = "codex-source"
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	insertUserItemWithMeta(t, app.store, thread.ID, "user:0", 0, "original", `{"provider_item_id":"provider-user-0"}`)
+	insertAssistantTextItem(t, app.store, thread.ID, "assistant:0", 0, "response")
+	insertCodexTurn(t, app.store, thread.ID, 0, "turn-a")
+	seedMessageAnchor(t, app.store, thread.ID, "user:0", 0, "", "")
+	if _, err := app.settings.Update(map[string]any{"codexBinaryPath": writeCodexSteerBinary(t, thread.ID+"-codex", "start-eof")}); err != nil {
+		t.Fatal(err)
+	}
+	sendID := uuid.NewString()
+	result, err := app.RevertConversationAndResendMessage(t.Context(), thread.ID, "user:0", RevertAndResendOptions{Content: "edited", SendID: sendID})
+	if err != nil || result.Cut == nil || result.Failure == "" || !strings.Contains(result.Warning, "may already have been sent") {
+		t.Fatalf("resend result=%+v err=%v", result, err)
+	}
+	if draft, found, err := app.store.GetThreadDraft(thread.ID); err != nil || !found || draft.Content != "edited" {
+		t.Fatalf("draft=%+v err=%v", draft, err)
+	}
+	if item, found, err := app.store.FindUserTextItemBySendID(thread.ID, sendID); err != nil || !found || item.Summary != "edited" {
+		t.Fatalf("replacement=%+v err=%v", item, err)
+	}
+}
+
+func TestUnconfirmedACPPromptWithClientUUID(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	thread := e2eThread("unconfirmed-acp", string(provider.Agy), t.TempDir())
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	insertUserItemWithMeta(t, app.store, thread.ID, "user:0", 0, "start me", `{"provider_item_id":"client-uuid"}`)
+	item, found, err := app.store.GetThreadItem(thread.ID, "user:0")
+	if err != nil || !found {
+		t.Fatal("missing pending prompt", err)
+	}
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, item.ID, 0, triage.PendingSendExpectation{})
+	err = app.resolveDirectSendError(item, acp.ErrPromptUnconfirmed)
+	if code, _, _ := errorsx.PublicDetails(err); code != "send_unconfirmed" {
+		t.Errorf("client UUID counted as delivery: %v", err)
+	}
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
+		t.Error("closed prompt still pending")
+	}
 }

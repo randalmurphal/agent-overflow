@@ -406,6 +406,11 @@ export function isTransportClassError(err: unknown): boolean {
     || (err instanceof TransportError && err.code === 'timeout');
 }
 
+// The host answered, but the provider did not confirm the write.
+export function isSendUnconfirmed(err: unknown): err is TransportError {
+  return err instanceof TransportError && err.code === 'send_unconfirmed';
+}
+
 /**
  * Whether an RPC rejection leaves the call's FATE UNKNOWN in the strong
  * sense: the socket broke while the request was outstanding, the transport
