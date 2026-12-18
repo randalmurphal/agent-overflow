@@ -39,7 +39,10 @@ const TARGETS: ReadonlyArray<readonly [string, () => object]> = [
 const IGNORED_GLOBALS = new Set(['__vitest_worker__', '__vitest_mocker__', '__vitest_required__', 'console', 'event']);
 
 function compared(value: unknown): boolean {
-  return typeof value === 'function' || value === null || typeof value !== 'object';
+  // Legacy host objects such as WebKit's openDatabase can report typeof
+  // "undefined" and have fresh identity on every read of the same getter.
+  if (typeof value === 'undefined') return value === undefined;
+  return value === null || typeof value !== 'object';
 }
 
 function snapshotTarget(target: object, isGlobal: boolean): Snapshot {
