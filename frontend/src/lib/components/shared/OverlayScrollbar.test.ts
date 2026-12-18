@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { readScrollMetrics, ScrollbarGeometry } from '../../utils/scroll/overlayScrollbar';
-import { connectTestList } from '../../utils/scroll/testGeometry';
+import { connectTestList } from '../../../test/helpers/scrollGeometry';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import OverlayScrollbar from './OverlayScrollbar.svelte';
 

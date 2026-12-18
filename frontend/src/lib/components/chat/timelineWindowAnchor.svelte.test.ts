@@ -4,7 +4,7 @@ import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
-import { stubGeometry } from '../../utils/scroll/testGeometry';
+import { stubGeometry } from '../../../test/helpers/scrollGeometry';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import type { Item } from '../../types/models';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from '../../../test/helpers/springHarness';
 
 const { frame } = installSpringHarness();
 

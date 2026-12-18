@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeHarness, type Harness, installSpringHarness } from './springTestHarness';
+import { makeHarness, type Harness, installSpringHarness } from '../../../test/helpers/springHarness';
 import { observeDisplayFrameStepMs } from './cadence';
 import { createAnimationFrameBatcher } from '../animationFrameBatcher';
 import { setDocumentResumeAtForTest } from './documentResume';

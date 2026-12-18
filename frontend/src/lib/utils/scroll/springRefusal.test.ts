@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeHarness, type Harness, installSpringHarness } from './springTestHarness';
+import { makeHarness, type Harness, installSpringHarness } from '../../../test/helpers/springHarness';
 import { SPRING_WRITE_REFUSAL_LATCH_TICKS, SPRING_WRITE_REFUSAL_RETRY_INTERVAL_MS } from './spring';
 import { setDocumentResumeAtForTest } from './documentResume';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';

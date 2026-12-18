@@ -19,8 +19,8 @@ import {
   createUseStickToBottomController,
   type UseStickToBottomController,
 } from '../../utils/scroll/index.svelte';
-import { connectTestList } from '../../utils/scroll/testGeometry';
-import { MockResizeObserver, stubGeometry, type Geometry } from '../../utils/scroll/testGeometry';
+import { connectTestList } from '../../../test/helpers/scrollGeometry';
+import { MockResizeObserver, stubGeometry, type Geometry } from '../../../test/helpers/scrollGeometry';
 import { createTimelineRestore, type TimelineRestore } from './timelineRestore.svelte';
 import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
 import type { PaneSession, TimelineWindow } from '../../stores/threadPaneRoles';

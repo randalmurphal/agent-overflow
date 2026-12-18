@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setHarnessSessionFromBootstrap } from '../../transport/harnessMode';
 import { ChaseCadence } from './glideMeter';
-import { makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from '../../../test/helpers/springHarness';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
 
 const { frame } = installSpringHarness();

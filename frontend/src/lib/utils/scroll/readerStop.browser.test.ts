@@ -6,7 +6,7 @@
 // arrive in the browser's own order.
 import { afterEach, expect, it } from 'vitest';
 import { createUseStickToBottomController, type UseStickToBottomController } from './index.svelte';
-import { connectTestList } from './testGeometry';
+import { connectTestList } from '../../../test/helpers/scrollGeometry';
 import { READER_SCROLL_IDLE_MS, RECENT_DOWN_INTENT_WINDOW_MS } from './intent';
 import { registerNestedScroller } from './wheelAttribution';
 import { holdGestureClock, raf, waitFor, wheelAt, withinFrames } from '../../../test/helpers/browserFrames';

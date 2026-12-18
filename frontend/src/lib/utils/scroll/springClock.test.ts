@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from '../../../test/helpers/springHarness';
 import { __resetSpringFrameBatcherForTest } from './spring';
 import { getObservedDisplayFramePeriodMs } from './cadence';
 

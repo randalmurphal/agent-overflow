@@ -1,17 +1,17 @@
-import { applyRelativePosition } from './grid';
-import { ScrollGrid } from './position';
+import { applyRelativePosition } from '../../lib/utils/scroll/grid';
+import { ScrollGrid } from '../../lib/utils/scroll/position';
 import { afterEach, beforeEach, vi } from 'vitest';
 import {
   __resetSpringFrameBatcherForTest,
   createSpringChase,
-} from './spring';
-import type { ArrivalReadback, SpringChaseDeps, SpringWriteRefusalEvent } from './springTypes';
-import { ARRIVAL_DISTANCE_PX } from './resolver';
+} from '../../lib/utils/scroll/spring';
+import type { ArrivalReadback, SpringChaseDeps, SpringWriteRefusalEvent } from '../../lib/utils/scroll/springTypes';
+import { ARRIVAL_DISTANCE_PX } from '../../lib/utils/scroll/resolver';
 import {
   clearUiRenderTrace,
   setUiRenderTraceEnabled,
-} from '../uiRenderTrace';
-import { installFakeRafClock, type FakeRafClock } from '../../../test/helpers/fakeRafClock';
+} from '../../lib/utils/uiRenderTrace';
+import { installFakeRafClock, type FakeRafClock } from './fakeRafClock';
 
 export interface Harness {
   spring: ReturnType<typeof createSpringChase>;
