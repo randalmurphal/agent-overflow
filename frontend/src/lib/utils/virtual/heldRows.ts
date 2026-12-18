@@ -9,7 +9,7 @@
 // whole. Otherwise the range spans about HELD_SPAN_PX around the row being
 // read, so the reader crosses at least HELD_EDGE_PX before it moves again.
 
-export const HELD_SPAN_PX = 8_000_000;
+const HELD_SPAN_PX = 8_000_000;
 export const HELD_LIMIT_PX = 12_000_000;
 export const HELD_EDGE_PX = 2_000_000;
 

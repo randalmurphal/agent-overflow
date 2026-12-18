@@ -21,7 +21,7 @@ const VALUE_LANDING = 0.5;
  * the acceleration it carries between steps. Shared by every motion that
  * must read as the same spring.
  */
-export class SpringVelocity {
+class SpringVelocity {
   acceleration: number | null = null;
 
   advance(difference: number, velocity: number, fraction: number): number {
