@@ -111,10 +111,9 @@ export function standaloneScrollHost(scroller: Scroller, anchor: ListAnchor, opt
     },
     trackReadingAnchor: anchor === 'offset' ? () => false : options.trackReadingAnchor,
     onCompensation: anchor === 'offset' ? undefined : (change, liveTop) => {
-      if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return 'place';
+      if (anchor === 'row-or-start' && liveTop === 0 && change.delta > 0) return;
       const el = scroller();
       if (el) shiftWithContent(el, change.target - liveTop);
-      return 'shift';
     },
   } satisfies StandaloneListHost;
   if (anchor === 'offset') {

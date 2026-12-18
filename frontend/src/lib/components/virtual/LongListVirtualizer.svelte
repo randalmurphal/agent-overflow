@@ -4,6 +4,8 @@
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
   export interface LongListHandle {
+    /** Open at the start without following the current first row by key. */
+    scrollToStart(): void;
     scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
     /** Jump to the chosen row and wait for its first measurement. Aborting
      * withdraws the wait. The caller checks focus ownership before focusing. */
@@ -195,6 +197,14 @@
   }
 
   let jumpSeq = 0;
+
+  export function scrollToStart(): void {
+    jumpSeq++;
+    // Hold the beginning now. Zero is reachable even before the new
+    // rows mount, and a later prepend must leave the list at zero.
+    if (data.length) request = { key: getKey(data[0], 0) };
+    current()?.scrollToStart();
+  }
 
   export function scrollToIndex(index: number, opts: { align?: ScrollToIndexAlign; offset?: number } = {}): void {
     const inner = current();

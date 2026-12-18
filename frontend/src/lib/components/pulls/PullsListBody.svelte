@@ -107,7 +107,7 @@
     untrack(() => {
       if (order === shownOrder) return;
       shownOrder = order;
-      listRef?.scrollToIndex(0, { align: 'start' });
+      listRef?.scrollToStart();
       update();
     });
   });

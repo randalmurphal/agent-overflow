@@ -170,10 +170,7 @@
           publishWrite = undefined;
         };
       },
-      onCompensation: onCompensation && ((change) => {
-        onCompensation?.(change);
-        return 'shift';
-      }),
+      onCompensation,
       trackReadingAnchor,
     },
   );

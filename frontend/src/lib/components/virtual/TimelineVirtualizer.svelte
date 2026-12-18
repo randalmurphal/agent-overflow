@@ -947,6 +947,11 @@
     }));
   });
 
+  export function scrollToStart(): void {
+    position.clearNavigation();
+    scrollHost.applyScrollTarget(0);
+  }
+
   export function scrollToIndex(
     index: number,
     opts: { align?: ScrollToIndexAlign; offset?: number } = {},

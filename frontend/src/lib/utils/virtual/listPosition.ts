@@ -237,10 +237,9 @@ export function createListPosition(source: ListPositionSource) {
         landed = el?.scrollTop;
       }
     } else {
-      const kind = host.onCompensation?.(effective, live);
+      host.onCompensation?.(effective, live);
       landed = el?.scrollTop;
-      if (kind === 'place') navigation.clear();
-      if (kind === 'shift' && landed !== undefined) navigation.noteCompensation(landed - base);
+      if (host.onCompensation && landed !== undefined) navigation.noteCompensation(landed - base);
     }
     if (landed === undefined) return;
     // A clamp or redirect can change the window without a new scroll event.

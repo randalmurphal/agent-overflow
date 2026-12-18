@@ -149,7 +149,7 @@ export interface StandaloneVirtualizerScrollHost {
   readonly watchReaderInput: (scroller: HTMLElement) => () => void;
   readonly publishScroll: (top: number) => void;
   /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
-  readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => 'place' | 'shift';
+  readonly onCompensation?: (change: ScrollCorrection, liveTop: number) => void;
 }
 
 export type VirtualizerScrollHost =

@@ -201,6 +201,33 @@ describe('LongListVirtualizer', () => {
     }
   });
 
+  it('opens the logical start and supersedes pending and converging row jumps', async () => {
+    const rows = makeRows(1000);
+    const { harness, scrollEl } = await mountHarness(rows, LIMITS, { anchor: 'row-or-start' });
+    const list = harness.handle()!;
+    list.scrollToIndex(900);
+    await settle(scrollEl);
+    expect(list.rowTop(0)).toBeUndefined();
+    list.scrollToStart();
+    expect(list.rowTop(0)).toBe(0);
+    expect(scrollEl.scrollTop).toBe(0);
+    await settle(scrollEl);
+    expect(topRow(scrollEl).id).toBe('r0');
+
+    // The pending jump's row will still be held at the start.
+    list.scrollToIndex(900);
+    list.scrollToIndex(5);
+    list.scrollToStart();
+    await settle(scrollEl);
+    expect(topRow(scrollEl).id).toBe('r0');
+
+    list.scrollToIndex(0);
+    list.scrollToStart();
+    harness.setRows([...makeRows(1, 100, 100, 'first'), ...rows]);
+    await settle(scrollEl);
+    expect(topRow(scrollEl).id).toBe('first0');
+  });
+
   it('lands a jump made while a move is pending, even to a row the move would drop', async () => {
     const { harness, scrollEl } = await mountHarness(makeRows(1000));
     expect(harness.handle()!.rowTop(5)).toBeDefined();
