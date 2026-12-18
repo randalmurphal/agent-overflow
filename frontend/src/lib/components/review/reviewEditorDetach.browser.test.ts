@@ -155,7 +155,10 @@ describe.each(['desktop', 'compact'] as const)('a comment whose file changed, %s
     const start = el.scrollTop;
 
     // Input arrived, but the browser has yet to deliver any of its travel.
-    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+    // WebKit also scrolls on synthetic wheels. Suppress that default after
+    // the app sees this event so the step below supplies all the travel.
+    el.addEventListener('wheel', (event) => event.preventDefault(), { once: true });
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }));
     current = patch(5);
     await reload(review);
     expect(document.activeElement).toBe(area);
@@ -524,11 +527,13 @@ describe.each(['desktop', 'compact'] as const)('a refresh while a control of an 
     await frames(2);
     const focused = control(key);
     focused.focus();
-    if (focused instanceof HTMLTextAreaElement) focused.setSelectionRange(2, 6);
     await userEvent.tab();
     const next = focusedKey();
     await userEvent.tab({ shift: true });
     expect(document.activeElement).toBe(focused);
+    // Returning by Tab can reset the selection. Set up the range the
+    // reload must preserve after finding the next focusable control.
+    if (focused instanceof HTMLTextAreaElement) focused.setSelectionRange(2, 6);
     return { ...opened, focused, next, setCurrent: (patchText: string) => { current = patchText; } };
   }
 
