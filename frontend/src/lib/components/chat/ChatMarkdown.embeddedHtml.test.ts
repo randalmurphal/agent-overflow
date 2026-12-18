@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { render, waitFor } from '@testing-library/svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { markdownFindText } from './markdown/markdownFindText';
@@ -20,6 +21,8 @@ const FORGE_BODY = [
   '',
   '<blink>mystery</blink>',
 ].join('\n');
+
+beforeEach(mockPlainCodeHighlighting);
 
 describe('<ChatMarkdown> embedded HTML', () => {
   it('renders details, inline pairs and sanitized blocks when opted in', async () => {

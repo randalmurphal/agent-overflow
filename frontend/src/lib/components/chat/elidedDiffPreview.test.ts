@@ -9,6 +9,7 @@
 // until a reader expands it.
 
 import { beforeEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { render, waitFor, within } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeItem } from '../../../test/helpers/chat';
@@ -87,6 +88,7 @@ function mockRecoveryRoute(): ReturnType<typeof setBindingMock> {
 }
 
 beforeEach(async () => {
+  mockPlainCodeHighlighting();
   // The shipped default. It is also what makes the projection ask for no
   // previews in the first place, so it is the case that matters.
   setBindingMock('GetSettings', async () => makeSettings({ collapseDiffPreviews: true }));

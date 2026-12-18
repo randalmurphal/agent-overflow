@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { getSettings } from '../../stores/settings.svelte';
@@ -11,6 +12,8 @@ import { StreamingAssistantRevealRouter } from '../../stores/streamingAssistantR
 
 const codeSource = (host: Element | null | undefined): string =>
   host?.querySelector('code')?.textContent ?? '';
+
+beforeEach(mockPlainCodeHighlighting);
 
 describe('<AssistantMessage>', () => {
   afterEach(() => {

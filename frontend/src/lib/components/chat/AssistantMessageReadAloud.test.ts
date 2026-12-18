@@ -3,6 +3,7 @@
 // resume-plus-restart with the store's phase for that reply.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import AssistantMessage from './AssistantMessage.svelte';
@@ -85,6 +86,7 @@ describe('<AssistantMessage> read aloud', () => {
   });
 
   it('reads the reply, pauses, resumes from its sentence and restarts from the first', async () => {
+    mockPlainCodeHighlighting();
     const item = makeItem({ id: 'reply-1', summary: 'First sentence. Second sentence.\n\n```js\nskipped();\n```\n\nThird sentence.' });
     const { getByTestId, queryByTestId } = render(AssistantMessage, { props: { item } });
     const button = await waitFor(() => getByTestId('assistant-message-read-aloud'));

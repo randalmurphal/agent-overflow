@@ -116,6 +116,7 @@ function patch(): string {
 }
 
 beforeEach(() => {
+  mockPlainCodeHighlighting();
   setBindingMock('GetGitStatus', async () => ({}));
   // Seeding a workspace status runs the shared store's branch reconciliation.
   setBindingMock('UpdateThreadBranch', async () => []);
@@ -147,10 +148,6 @@ describe('<ReviewPane> open new-comment editors whose line is not shown', () => 
     `+${added}`,
     '+tail',
   ].join('\n');
-
-  beforeEach(() => {
-    mockPlainCodeHighlighting();
-  });
 
   // The diff rows sit in a grid the role queries do not reach into.
   function buttonNamed(view: { container: HTMLElement }, name: string): HTMLButtonElement {

@@ -1,5 +1,6 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import ReviewEditorPreview from './ReviewEditorPreview.svelte';
 import ReviewSentCommentBody from './ReviewSentCommentBody.svelte';
 import { parseReviewFiles } from '../../utils/patchParser';
@@ -39,6 +40,8 @@ function sent(c: ReviewComment, file: ReturnType<typeof parseReviewFiles>[number
   } as never : null;
   return render(ReviewSentCommentBody, { review, thread: THREAD, comment: c });
 }
+
+beforeEach(mockPlainCodeHighlighting);
 
 describe('a sent suggestion', () => {
   it('shows the forge\'s replaced lines and its own in place, with the markdown around it and no code block', () => {

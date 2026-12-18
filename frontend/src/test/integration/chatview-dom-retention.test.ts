@@ -32,6 +32,7 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
+import { mockPlainCodeHighlighting } from '../helpers/highlighting';
 import { flushSync, mount, unmount, tick } from 'svelte';
 import ChatView from '../../lib/components/chat/ChatView.svelte';
 import ReviewPane from '../../lib/components/review/ReviewPane.svelte';
@@ -176,6 +177,7 @@ describe('closed chat pane DOM is collectable', () => {
 
 describe('closed review companion DOM is collectable', () => {
   it('unmounting ReviewPane (source pane still alive) releases the diff DOM', async () => {
+    mockPlainCodeHighlighting();
     // Mirrors the live-app ghost scenario: the review companion closes
     // while the source thread pane stays open, so any per-thread review
     // store state keeps living. The rendered diff must still be

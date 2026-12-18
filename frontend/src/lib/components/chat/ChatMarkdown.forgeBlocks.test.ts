@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mockPlainCodeHighlighting } from '../../../test/helpers/highlighting';
 import { render, waitFor } from '@testing-library/svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
@@ -144,6 +145,7 @@ describe('math', () => {
   });
 
   it('renders a dollar code span and a math fence as code in agent chat', async () => {
+    mockPlainCodeHighlighting();
     const container = await chat(MATH);
     expect(container.querySelector('[data-math-source]')).toBeNull();
     expect(container.querySelector('p code')?.textContent).toBe('c^2');
