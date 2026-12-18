@@ -112,7 +112,7 @@ interface Resumable<Place> {
 }
 
 interface MeasurableRows {
-  remeasure(signal: AbortSignal, select?: (index: number) => boolean): Promise<'committed' | 'cancelled'>
+  holdForRowMeasurements(signal: AbortSignal, select?: (index: number) => boolean): Promise<void>
 }
 ```
 
@@ -264,7 +264,8 @@ records to every token. Publish structural facts before geometry can race
 them. Keep the normal geometry callback deduplicated. Complete an explicit
 remeasurement separately after the matching rows have reported or left and
 the spacer and correction have committed. Include rows added during that
-request. Cancellation releases its resources and cannot report success.
+request. A hold also ends on withdrawal or teardown. Its end authorizes
+release of the hold only.
 
 Preserve the decision order in `resolveContentDelivery` and
 `resolveEngineCompensation` as separate decisions. First geometry can
@@ -281,7 +282,6 @@ can also be a prepend.
 
 | Candidate | First experiment | Keep if the experiment fails |
 |---|---|---|
-| Frame and 32 ms nudge in `threadPaneScroll.svelte.ts` | With independent commit evidence, suppress the second probe. Open, switch and append during hidden frames, catch up on visibility, change an inner clip with no outer growth, then grow after a delayed resource. Count missed and duplicate follow decisions. | A bounded liveness trigger for the specific missing observation. It cannot certify a render. |
 | Structural hint expiry and reflow windows | Tie append eligibility to a specific projection and commit. Separately delay an island after width change and after a real append. Test shrink with a newer bottom ahead. | The existing classification if no owner can distinguish late effects at decision time. A first measurement alone cannot decide this. |
 | Frames while parked in `spring.ts` | Keep armed policy state, integrate elapsed decay on wake, trace every current reason to wake. Compare a long provider pause, rapid bursts, drag, a missed echo, shrink and regrowth, reduced motion and reconnect. | Parked frames when no other signal can meet the same delivery order. Never equate a parked chase with an inactive one. |
 | Repeated renderer microtasks and frame retries | Trace `threadAssistantReveal`, `streamingAssistantLiteralOwner`, `ChatMarkdown`, `islandSettled` and `renderedHeightMeasurement`. Use adoption or disposal of the actual successor at each handoff, including multiple sinks and aborted renders. | Each ordering edge needed to keep visible text, interaction or a usable measurement. |
@@ -298,29 +298,15 @@ Each numbered change can ship with current behavior intact. Carry the
 specific proof and delete the displaced code in the same change. Keep
 one writer throughout. Do not run two controllers against a live element.
 
-### 4. Own all effects on each managed element
-
-Check selection, IME, sticky headings and implicit focus scrolls.
-A browser can move an ancestor without a direct assignment.
-
-Check the review section and its enclosing diff together for fragment
-links, thread jumps and editor focus. Request movement from each owner
-only where the product calls for it. Scope a fragment jump to its own
-body. Test an inner body that has no room to move. Unrelated local
-controls in the [writer inventory](viewport-investigation.md#writers-outside-the-virtualizer)
-stay outside the attachment.
-
-Verify controller swap, stale cleanup, nested activation, clip handoff
-and conversation close, delete, hide and reopen. Prevent a stale binding
-from writing even when cleanup and replacement run in reverse order.
-Re-run real gestures before simplifying the ledger.
-A script replay can check arithmetic but cannot establish native timing.
-
 ### 5. Replace inferred completion one producer at a time
 
-Give explicit measurement an outcome. Migrate both history reconciliation
-and the run-toggle pause, including a same-height replacement. Then
-separate structural publication from geometry. Take the experiments above
+Use the list's committed geometry and position, including corrections
+that leave the total unchanged. Keep the binding responsible for
+measurement holds, reader input, navigation and placement. An inner
+reveal must stay local unless the action also asks the enclosing owner
+to reveal it. Check selection, IME and focus across changes of owner.
+
+Take the remaining [experiments](#what-can-disappear)
 one at a time. A change that alters an animation, opening visibility or
 the choice of landing is a product decision. Keep renderer-specific work
 behind its adapter. Preserve the earlier delivery path until its replacement
