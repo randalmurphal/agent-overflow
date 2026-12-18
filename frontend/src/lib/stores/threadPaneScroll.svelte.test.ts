@@ -11,8 +11,8 @@ import { applyUserMessageReverted } from './eventsMessageRevert';
 import { type Item } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { buildPane, makeItem, makeThread, stubScrollController } from '../../test/helpers/chat';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import {
-  FakeSmoothingClock,
   flushMicrotasks,
   installThreadPaneTestEnv,
 } from '../../test/helpers/threadPane';

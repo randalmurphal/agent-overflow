@@ -186,7 +186,6 @@ describe('preserveViewportBottom', () => {
 
   it('places a clicked height change immediately and holds it through measurement', async () => {
     const clock = installFakeRafClock();
-    onTestFinished(clock.restore);
     const h = makeHarness({ autoScrollInFlight: true });
     h.anchor.preserveViewportBottom(() => {}, { source: 'reader', runId: 'a' });
     await settleRestore();

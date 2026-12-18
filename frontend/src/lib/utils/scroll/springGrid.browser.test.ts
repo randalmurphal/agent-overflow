@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
+import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { createSpringChase, __resetSpringFrameBatcherForTest } from './spring';
 import { documentScrollGrid, ScrollGrid } from './grid';
 import { createWriteChokepoint } from './chokepoint';
@@ -7,7 +8,6 @@ import { SpringMotion } from './motion';
 
 const originalZoom = document.documentElement.style.zoom;
 afterEach(() => {
-  vi.restoreAllMocks();
   document.documentElement.style.zoom = originalZoom;
   window.dispatchEvent(new Event('resize'));
 });
@@ -24,13 +24,8 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
   content.style.height = '260px';
   scroller.appendChild(content);
   document.body.appendChild(scroller);
-  let now = 0;
+  const clock = installFakeRafClock();
   let frameIndex = 0;
-  const frames = new Map<number, FrameRequestCallback>();
-  let nextFrameId = 0;
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { frames.set(++nextFrameId, cb); return nextFrameId; });
-  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => { frames.delete(id); });
   __resetSpringFrameBatcherForTest();
   const reference = new SpringMotion();
   let referenceTop = 96;
@@ -66,17 +61,16 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
   });
   try {
     spring.start();
-    for (; frameIndex < hz * 5 && (scroller.scrollTop !== target || (streaming && now < 3000)); frameIndex++) {
-      now += 1000 / hz;
+    for (; frameIndex < hz * 5 && (scroller.scrollTop !== target || (streaming && clock.now() < 3000)); frameIndex++) {
+      clock.advance(1000 / hz);
+      const now = clock.now();
       if (streaming && now < 3000 && now >= nextGrowth) {
         target += 20;
         nextGrowth += 1000 / 7.5;
         content.style.height = `${target + 100}px`;
         spring.markTargetChanged();
       }
-      const callbacks = [...frames.values()];
-      frames.clear();
-      for (const callback of callbacks) callback(now);
+      clock.tick(0);
       referenceTop = reference.step(referenceTop, target, 60 / hz, continuousGrid, accept);
       expect(Math.abs(scroller.scrollTop - referenceTop), `frame ${frameIndex}`).toBeLessThanOrEqual(grid.quantum / 2 + grid.readbackError + 1e-3);
     }

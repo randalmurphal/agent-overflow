@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentScopeView, type AgentScopeView } from './agentScopeView.svelte';
 import { createThreadPane, __setSmoothingClockForTest, type ThreadPane } from './thread.svelte';
 import { installPaneMocks, installTimelineScopeCapability, makeItem, makeThread } from '../../test/helpers/chat';
-import { FakeSmoothingClock } from '../../test/helpers/threadPane';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import { applyItemStreamEvent, flushItemEventQueue, snapAllTimelinesToReceived } from './eventsItemStream';
 import { registerPaneForTest, resetPaneRegistry } from './panes.svelte';
 import { THINKING_TAIL_RUNES, trimToTailRunes } from './threadPaneShared';

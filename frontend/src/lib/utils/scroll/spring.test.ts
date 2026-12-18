@@ -1,19 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import {
-  frame,
-  makeHarness,
-  displacements,
-  now,
-  advanceClock,
-  pendingRafCount,
-  type Harness,
-  installSpringHarness,
-} from './springTestHarness';
+import { makeHarness, type Harness, installSpringHarness } from './springTestHarness';
 import { observeDisplayFrameStepMs } from './cadence';
 import { createAnimationFrameBatcher } from '../animationFrameBatcher';
 import { setDocumentResumeAtForTest } from './documentResume';
 
-installSpringHarness();
+const { frame, displacements, now, advanceClock, pendingRafCount } = installSpringHarness();
 
 function firstFrameDisplacement(h: Harness, target: number, dt: number, animationTs?: number): number {
   h.setTarget(target);
@@ -198,7 +189,7 @@ describe('resume snap', () => {
     // visibilitychange → visible fired just now (text smoothers snapped
     // to the wire, creating the backlog); the chase starts fresh with no
     // prior tick to carry the rAF gap.
-    setDocumentResumeAtForTest(now);
+    setDocumentResumeAtForTest(now());
     h.setTarget(5000);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -217,7 +208,7 @@ describe('resume snap', () => {
     // 2000ms the same chase is a real mount again and must glide from
     // its true start with no cut.
     const h = makeHarness({ clientHeight: 600 });
-    setDocumentResumeAtForTest(now);
+    setDocumentResumeAtForTest(now());
     advanceClock(2001); // idle past the window, no spring running
     h.setTarget(5000);
     h.spring.markTargetChanged();
@@ -505,7 +496,7 @@ describe('spring display cadence seeding', () => {
   });
 
   it('bounds untrained frame 1 by wall elapsed time when presentation timestamp equals start time', () => {
-    const startTs = now;
+    const startTs = now();
     // Wall clock advances 4.17ms while presentation timestamp equals startTs.
     const frame1Move = firstFrameDisplacement(makeHarness(), 40, 1000 / 240, startTs);
     expect(frame1Move).toBeGreaterThan(0.15);

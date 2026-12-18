@@ -6,7 +6,8 @@ import { beforeEach, expect, it } from 'vitest';
 import { __setSmoothingClockForTest } from './thread.svelte';
 import { getSettings } from './settings.svelte';
 import { buildPane, makeItem, makeThread, mountedExpansion } from '../../test/helpers/chat';
-import { FakeSmoothingClock, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
+import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { LiveRevealStream } from './payloadExpansion.svelte';
 import {

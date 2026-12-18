@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import {
   MAX_ADAPTIVE_CHARS_PER_SEC,
   MAX_REVEAL_TICK_DT_MS,
   PerItemSmoother,
   __resetRevealFrameGateForTest,
-  type SmoothingClock,
 } from '../markdown/smoothing/PerItemSmoother';
 import {
   SLIDE_DRAIN_PER_FRAME,
@@ -16,27 +16,6 @@ import {
   transformTranslateY,
   type SlideObservation,
 } from './tailSlide';
-
-// The reveal smoother's clock, stepped a paint at a time: callbacks
-// scheduled during a frame run on the next one, as rAF does.
-class PaintClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, (frameTimestamp?: number) => void>();
-  now(): number { return this.current; }
-  schedule(cb: (frameTimestamp?: number) => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, cb);
-    return handle;
-  }
-  cancel(handle: number): void { this.pending.delete(handle); }
-  paint(ms: number): void {
-    this.current += ms;
-    const due = [...this.pending.values()];
-    this.pending.clear();
-    for (const cb of due) cb(this.current);
-  }
-}
 
 // The line-slide guard matrix. Geometry mirrors the real clamp: a 19.5px
 // line height (text-[0.75rem] + leading-relaxed) and a 58.5px 3-line box.
@@ -160,7 +139,7 @@ describe('slideDecision', () => {
     ];
     for (const [name, gaps] of patterns) {
       __resetRevealFrameGateForTest();
-      const clock = new PaintClock();
+      const clock = new FakeSmoothingClock();
       let revealed = '';
       const smoother = new PerItemSmoother({ onReveal: (delta) => { revealed += delta; }, clock });
       smoother.appendDelta('a\n'.repeat(4000));

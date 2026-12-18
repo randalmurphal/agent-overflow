@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
+import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import { __resetAnimationFrameCoordinatorForTest } from '../../utils/animationFrameBatcher';
 import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { forEachSeed, seededRandom } from '../../../test/helpers/seededRandom';
@@ -11,53 +12,8 @@ import {
   MAX_ADAPTIVE_CHARS_PER_SEC,
   MAX_REVEAL_TICK_DT_MS,
   MIN_REVEAL_TICK_INTERVAL_MS,
-  type SmoothingClock,
   __resetRevealFrameGateForTest,
 } from './PerItemSmoother';
-
-class FakeClock implements SmoothingClock {
-  private current = 0;
-  private nextHandle = 1;
-  private pending = new Map<number, (frameTimestamp?: number) => void>();
-  private callbacks = new Set<(frameTimestamp?: number) => void>();
-
-  now(): number {
-    return this.current;
-  }
-  schedule(cb: (frameTimestamp?: number) => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, cb);
-    this.callbacks.add(cb);
-    return handle;
-  }
-  cancel(handle: number): void {
-    this.pending.delete(handle);
-  }
-  // Advance the clock and fire callbacks that were pending BEFORE this
-  // call. Callbacks scheduled during firing are deferred to the next
-  // tickFrame, mirroring rAF semantics (one batch per frame).
-  tickFrame(ms: number, frameTimestamp?: number): void {
-    this.current += ms;
-    const toFire = [...this.pending.entries()];
-    this.pending.clear();
-    const ts = frameTimestamp ?? this.current;
-    for (const [, cb] of toFire) cb(ts);
-  }
-  // Fire pending callbacks at an explicit wall-clock reading and presentation
-  // timestamp (for modeling VSync callback jitter).
-  tickAt(wallNow: number, frameTimestamp: number): void {
-    this.current = wallNow;
-    const toFire = [...this.pending.entries()];
-    this.pending.clear();
-    for (const [, cb] of toFire) cb(frameTimestamp);
-  }
-  pendingCount(): number {
-    return this.pending.size;
-  }
-  scheduledCallbackCount(): number {
-    return this.callbacks.size;
-  }
-}
 
 interface RevealEntry {
   revealed: string;
@@ -65,7 +21,7 @@ interface RevealEntry {
 }
 
 function makeSmoother(initial = '') {
-  const clock = new FakeClock();
+  const clock = new FakeSmoothingClock();
   const reveals: RevealEntry[] = [];
   const smoother = new PerItemSmoother({
     initialReceived: initial,
@@ -79,10 +35,10 @@ function makeSmoother(initial = '') {
   return { clock, reveals, smoother };
 }
 
-function drain(clock: FakeClock, smoother: PerItemSmoother, maxFrames = 2000) {
+function drain(clock: FakeSmoothingClock, smoother: PerItemSmoother, maxFrames = 2000) {
   let frames = 0;
   while (!smoother.isCaughtUp() && frames < maxFrames) {
-    clock.tickFrame(16);
+    clock.paint(16);
     frames++;
   }
   return frames;
@@ -140,12 +96,30 @@ describe('PerItemSmoother', () => {
     expect(reveals).toEqual([]);
   });
 
+  it('keeps a resumed row on the next frame when an earlier callback paused it', () => {
+    const clock = new FakeSmoothingClock();
+    const row = new PerItemSmoother({ clock, onReveal: () => {}, revealImmediately: () => true });
+    clock.schedule(() => {
+      row.pause();
+      row.resume();
+    });
+    row.appendDelta('next word');
+    clock.paint(16);
+    expect(row.getRevealed()).toBe('');
+    expect(clock.pendingCount()).toBe(1);
+    clock.paint(16);
+    expect(row.getRevealed()).toBe('next word');
+    expect(clock.pendingCount()).toBe(0);
+  });
+
   it('reuses one scheduled callback across reveal frames', () => {
     const { clock, smoother } = makeSmoother();
+    const schedule = vi.spyOn(clock, 'schedule');
     smoother.appendDelta('word '.repeat(80));
-    for (let frame = 0; frame < 20; frame += 1) clock.tickFrame(16);
+    for (let frame = 0; frame < 20; frame += 1) clock.paint(16);
 
-    expect(clock.scheduledCallbackCount()).toBe(1);
+    expect(schedule.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(schedule.mock.calls.map(([callback]) => callback)).size).toBe(1);
   });
 
   it('batches default-clock smoothers into one native animation frame', () => {
@@ -172,12 +146,12 @@ describe('PerItemSmoother', () => {
     // Budget per 16ms tick = 160 * 0.016 = 2.56 chars.
     // After two ticks (32ms), budget = 5.12. "hello " is 6 chars,
     // which won't fit, so no progress yet.
-    clock.tickFrame(16);
+    clock.paint(16);
     expect(smoother.getRevealed()).toBe('');
-    clock.tickFrame(16);
+    clock.paint(16);
     expect(smoother.getRevealed()).toBe('');
     // Third tick: budget = 7.68. Floor 7 covers "hello " (6).
-    clock.tickFrame(16);
+    clock.paint(16);
     expect(smoother.getRevealed()).toBe('hello ');
     expect(reveals.at(-1)).toEqual({ revealed: 'hello ', delta: 'hello ' });
   });
@@ -185,7 +159,7 @@ describe('PerItemSmoother', () => {
   it('reads revealed text through a reached cursor and refuses one past it', () => {
     const { clock, smoother } = makeSmoother('seed ');
     smoother.appendDelta('hello world');
-    for (let frame = 0; frame < 3; frame++) clock.tickFrame(16);
+    for (let frame = 0; frame < 3; frame++) clock.paint(16);
     expect(smoother.getRevealed()).toBe('seed hello ');
     expect(smoother.getRevealed(4)).toBe('seed');
     expect(smoother.getRevealed(0)).toBe('');
@@ -198,7 +172,7 @@ describe('PerItemSmoother', () => {
     smoother.appendDelta('one two three four five six seven');
     // 1000ms / 160 cps ≈ 6.25 chars per frame at 60fps. Run for ~1s.
     const totalFrames = 62; // ~992ms
-    for (let i = 0; i < totalFrames; i++) clock.tickFrame(16);
+    for (let i = 0; i < totalFrames; i++) clock.paint(16);
     // Should have revealed roughly 160 chars worth (whole string is 33 chars).
     expect(smoother.getRevealed()).toBe('one two three four five six seven');
     // Each reveal should end on a whitespace OR at the very end of received.
@@ -219,7 +193,7 @@ describe('PerItemSmoother', () => {
     smoother.appendDelta(text);
     const ceilingMs = (text.length / MAX_ADAPTIVE_CHARS_PER_SEC) * 1000;
     const frames = Math.ceil((ceilingMs + 32) / 16);
-    for (let i = 0; i < frames; i++) clock.tickFrame(16);
+    for (let i = 0; i < frames; i++) clock.paint(16);
     // Single long word reveals all-at-once when budget catches up.
     expect(smoother.getRevealed().length).toBe(200);
     expect(smoother.isCaughtUp()).toBe(true);
@@ -233,16 +207,16 @@ describe('PerItemSmoother', () => {
     const baseFramesFor1s = Math.ceil(1000 / 16);
     // At base rate, 81 chars would take 81/160 ≈ 506ms. Adaptive cuts
     // that to ~500ms regardless.
-    for (let i = 0; i < baseFramesFor1s; i++) clock.tickFrame(16);
+    for (let i = 0; i < baseFramesFor1s; i++) clock.paint(16);
     expect(smoother.isCaughtUp()).toBe(true);
   });
 
   it('snaps synchronously, emitting the remaining delta', () => {
     const { clock, reveals, smoother } = makeSmoother();
     smoother.appendDelta('hello world');
-    clock.tickFrame(16);
-    clock.tickFrame(16);
-    clock.tickFrame(16);
+    clock.paint(16);
+    clock.paint(16);
+    clock.paint(16);
     expect(smoother.getRevealed()).toBe('hello ');
     smoother.snap();
     expect(smoother.getRevealed()).toBe('hello world');
@@ -276,7 +250,7 @@ describe('PerItemSmoother', () => {
     // for 18 chars, but we run longer to be safe.
     let frames = 0;
     while (!smoother.isCaughtUp() && frames < 200) {
-      clock.tickFrame(16);
+      clock.paint(16);
       frames++;
     }
     expect(smoother.isCaughtUp()).toBe(true);
@@ -289,9 +263,9 @@ describe('PerItemSmoother', () => {
     smoother.dispose();
     expect(clock.pendingCount()).toBe(0);
     const before = reveals.length;
-    clock.tickFrame(16);
-    clock.tickFrame(16);
-    clock.tickFrame(16);
+    clock.paint(16);
+    clock.paint(16);
+    clock.paint(16);
     expect(reveals.length).toBe(before);
     // Second dispose: no-op.
     smoother.dispose();
@@ -302,7 +276,7 @@ describe('PerItemSmoother', () => {
     const { clock, reveals, smoother } = makeSmoother();
     smoother.appendDelta('alpha beta gamma ');
     smoother.appendDelta('delta epsilon zeta');
-    clock.tickFrame(16);
+    clock.paint(16);
     expect(smoother.getReceived().length).toBeGreaterThan(0);
     expect(smoother.getLag()).toBeGreaterThan(0);
 
@@ -328,7 +302,7 @@ describe('PerItemSmoother', () => {
     const revealsAtDispose = reveals.length;
     smoother.appendDelta('ignored after dispose');
     smoother.snap();
-    clock.tickFrame(100);
+    clock.paint(100);
     expect(reveals.length).toBe(revealsAtDispose);
     expect(smoother.getReceived()).toBe('');
   });
@@ -351,7 +325,7 @@ describe('PerItemSmoother', () => {
     // Run long enough to drain.
     let frames = 0;
     while (!smoother.isCaughtUp() && frames < 500) {
-      clock.tickFrame(16);
+      clock.paint(16);
       frames++;
     }
     expect(smoother.getRevealed()).toBe('hello world foo bar baz');
@@ -396,7 +370,7 @@ describe('PerItemSmoother', () => {
     const start = clock.now();
     let frames = 0;
     while (!smoother.isCaughtUp() && frames < 1000) {
-      clock.tickFrame(16);
+      clock.paint(16);
       frames++;
     }
     const elapsed = clock.now() - start;
@@ -419,7 +393,7 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     const { clock, smoother } = makeSmoother();
     smoother.appendDelta('word '.repeat(1000)); // 5000-char burst
     const frames = Math.round(1000 / frameMs);
-    for (let i = 0; i < frames; i++) clock.tickFrame(frameMs);
+    for (let i = 0; i < frames; i++) clock.paint(frameMs);
     return smoother.getRevealed().length;
   }
 
@@ -446,13 +420,13 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     const { clock, reveals, smoother } = makeSmoother();
     smoother.appendDelta('word '.repeat(1000));
     const frameMs = 1000 / 165;
-    for (let i = 0; i < 165; i++) clock.tickFrame(frameMs);
+    for (let i = 0; i < 165; i++) clock.paint(frameMs);
     expect(reveals.length).toBeGreaterThan(30);
     expect(reveals.length).toBeLessThanOrEqual(67); // 1000ms / 15ms
   });
 
   function twoPhaseOffsetSmoothers(frameMs: number) {
-    const clock = new FakeClock();
+    const clock = new FakeSmoothingClock();
     const timesA: number[] = [];
     const timesB: number[] = [];
     const a = new PerItemSmoother({
@@ -462,13 +436,13 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     a.appendDelta('word '.repeat(400));
     // B starts mid-slot, 7ms into A's stream, so a per-instance elapsed
     // gate would keep the two on different slots forever.
-    clock.tickFrame(7);
+    clock.paint(7);
     const b = new PerItemSmoother({
       onReveal: () => timesB.push(clock.now()),
       clock,
     });
     b.appendDelta('word '.repeat(400));
-    for (let i = 0; i < Math.round(1800 / frameMs); i++) clock.tickFrame(frameMs);
+    for (let i = 0; i < Math.round(1800 / frameMs); i++) clock.paint(frameMs);
     a.dispose();
     b.dispose();
     const setA = new Set(timesA);
@@ -544,7 +518,6 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     } finally {
       __resetAnimationFrameCoordinatorForTest();
       __resetRevealFrameGateForTest();
-      clock.restore();
     }
   });
 
@@ -553,7 +526,7 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     // 15.8ms and the next on-time frame at 29.9ms inside the same 15ms
     // wall-clock bucket. Every 60Hz VSync frame must still advance so the
     // reveal never drops a 33ms beat hitch.
-    const clock = new FakeClock();
+    const clock = new FakeSmoothingClock();
     let frameTs = 0;
     const revealFrames: number[] = [];
     const smoother = new PerItemSmoother({
@@ -586,7 +559,7 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     // Six panes on a 165Hz slot of two or three frames: the gate cannot
     // seat them all, so a pane waits at most two slots before it
     // processes alongside another.
-    const clock = new FakeClock();
+    const clock = new FakeSmoothingClock();
     const gaps: number[] = [];
     const smoothers = Array.from({ length: 6 }, () => {
       let last = clock.now();
@@ -597,7 +570,7 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
       smoother.appendDelta('word '.repeat(400));
       return smoother;
     });
-    for (let i = 0; i < 300; i++) clock.tickFrame(1000 / 165);
+    for (let i = 0; i < 300; i++) clock.paint(1000 / 165);
     for (const smoother of smoothers) smoother.dispose();
     expect(gaps.length).toBeGreaterThan(200);
     expect(Math.max(...gaps)).toBeLessThanOrEqual(MIN_REVEAL_TICK_INTERVAL_MS * 2 + 1000 / 165);
@@ -626,13 +599,13 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     const backlog = 'ab '.repeat(67); // 201 chars
     const { clock, smoother, reveals } = makeSmoother();
     smoother.appendDelta(backlog);
-    clock.tickFrame(1000); // a stall: the gap accrues one tick's wait, not a second
+    clock.paint(1000); // a stall: the gap accrues one tick's wait, not a second
     const stallAccrual = (MAX_ADAPTIVE_CHARS_PER_SEC * MAX_REVEAL_TICK_DT_MS) / 1000;
     expect(reveals.at(-1)!.revealed.length).toBeLessThanOrEqual(stallAccrual + 3);
 
     reveals.length = 0;
     const frames = 30;
-    for (let i = 0; i < frames; i += 1) clock.tickFrame(16);
+    for (let i = 0; i < frames; i += 1) clock.paint(16);
     const revealedAfterStall = reveals.reduce((n, r) => n + r.delta.length, 0);
     // Clamped: one residual spend of ≤ the cap, then the ordinary
     // rate-limited accrual at the ceiling (a 3-char unit may round each
@@ -650,7 +623,7 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     const { clock, smoother } = makeSmoother();
     smoother.appendDelta(text);
     const frames = Math.round(2 * hz);
-    for (let i = 0; i < frames; i += 1) clock.tickFrame(1000 / hz);
+    for (let i = 0; i < frames; i += 1) clock.paint(1000 / hz);
     return smoother.getRevealed().length / 2;
   }
 
@@ -679,14 +652,14 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     // panels; 165Hz alone lands its held-off tick at 30.3ms.
     for (const hz of [90, 120, 144, 165, 240]) {
       __resetRevealFrameGateForTest();
-      const clock = new FakeClock();
+      const clock = new FakeSmoothingClock();
       const smoothers = Array.from({ length: 6 }, () => {
         const smoother = new PerItemSmoother({ onReveal: () => {}, clock });
         smoother.appendDelta('abc '.repeat(2000));
         return smoother;
       });
       const frames = 2 * hz;
-      for (let i = 0; i < frames; i += 1) clock.tickFrame(1000 / hz);
+      for (let i = 0; i < frames; i += 1) clock.paint(1000 / hz);
       const seconds = frames / hz;
       for (const smoother of smoothers) {
         expect(smoother.getRevealed().length / seconds, `${hz}Hz`).toBeGreaterThanOrEqual(MAX_ADAPTIVE_CHARS_PER_SEC * 0.95);
@@ -701,9 +674,9 @@ describe('PerItemSmoother — reveal sequencing primitives', () => {
     const { clock, smoother } = makeSmoother();
     smoother.appendDelta('hello world here we go');
     // Three frames at base rate reveal the first word.
-    clock.tickFrame(16);
-    clock.tickFrame(16);
-    clock.tickFrame(16);
+    clock.paint(16);
+    clock.paint(16);
+    clock.paint(16);
     const revealedAtPause = smoother.getRevealed();
     expect(revealedAtPause).toBe('hello ');
     expect(clock.pendingCount()).toBe(1);
@@ -715,7 +688,7 @@ describe('PerItemSmoother — reveal sequencing primitives', () => {
 
     // Wire keeps arriving and many frames pass — reveal must not move.
     smoother.appendDelta(' and more');
-    for (let i = 0; i < 50; i++) clock.tickFrame(16);
+    for (let i = 0; i < 50; i++) clock.paint(16);
     expect(smoother.getRevealed()).toBe(revealedAtPause);
     expect(smoother.getReceived()).toBe('hello world here we go and more');
 
@@ -724,7 +697,7 @@ describe('PerItemSmoother — reveal sequencing primitives', () => {
     expect(smoother.isPaused()).toBe(false);
     let frames = 0;
     while (!smoother.isCaughtUp() && frames < 500) {
-      clock.tickFrame(16);
+      clock.paint(16);
       frames++;
     }
     expect(smoother.getRevealed()).toBe('hello world here we go and more');
@@ -815,12 +788,12 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
     smoother.pause();
     const withheld = 'word '.repeat(60); // 300 chars
     smoother.appendDelta(withheld);
-    for (let f = 0; f < 40; f++) clock.tickFrame(16);
+    for (let f = 0; f < 40; f++) clock.paint(16);
     expect(reveals).toHaveLength(0);
     expect(smoother.getLag()).toBe(withheld.length);
 
     smoother.resume();
-    clock.tickFrame(16);
+    clock.paint(16);
     // First resumed frame is ordinary bounded work starting at index 0,
     // not a jump to the tail.
     expect(reveals).toHaveLength(1);
@@ -844,11 +817,11 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
       const chunk = `burst${burst} ` + 'word '.repeat(30);
       received += chunk;
       smoother.appendDelta(chunk);
-      for (let f = 0; f < 3; f++) clock.tickFrame(16);
+      for (let f = 0; f < 3; f++) clock.paint(16);
       const small = `tail${burst} `;
       received += small;
       smoother.appendDelta(small);
-      for (let f = 0; f < 2; f++) clock.tickFrame(16);
+      for (let f = 0; f < 2; f++) clock.paint(16);
     }
     drain(clock, smoother, 20000);
 
@@ -878,11 +851,11 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
   it('starts a new unit when a provider continues a word after its prefix was revealed', () => {
     const { clock, reveals, smoother } = makeSmoother();
     smoother.appendDelta('hel');
-    clock.tickFrame(100);
+    clock.paint(100);
     expect(smoother.getRevealed()).toBe('hel');
 
     smoother.appendDelta('lo ');
-    clock.tickFrame(100);
+    clock.paint(100);
 
     expect(reveals.map((entry) => entry.delta)).toEqual(['hel', 'lo ']);
     expect(smoother.getRevealed()).toBe('hello ');
@@ -911,7 +884,7 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
     await forEachSeed((seed) => {
       const random = seededRandom(seed);
       const initial = seed % 2 === 0 ? 'seed ' : '';
-      const clock = new FakeClock();
+      const clock = new FakeSmoothingClock();
       let immediate = false;
       let expectedReceived = initial;
       let expectedRevealed = initial;
@@ -943,7 +916,7 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
             break;
           }
           case 3:
-            clock.tickFrame(1 + (random(100)));
+            clock.paint(1 + (random(100)));
             break;
           case 4:
             smoother.pause();
@@ -979,7 +952,7 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
       smoother.dispose();
       smoother.appendDelta('ignored');
       smoother.snap();
-      clock.tickFrame(100);
+      clock.paint(100);
       expect(smoother.getReceived()).toBe('');
       expect(smoother.getRevealed()).toBe('');
     });
@@ -988,7 +961,7 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
 
 describe('PerItemSmoother — revealImmediately (low power)', () => {
   function makeImmediateSmoother(active: { value: boolean }) {
-    const clock = new FakeClock();
+    const clock = new FakeSmoothingClock();
     const reveals: RevealEntry[] = [];
     const smoother = new PerItemSmoother({
       onReveal: (delta) =>
@@ -1010,7 +983,7 @@ describe('PerItemSmoother — revealImmediately (low power)', () => {
     // Reveal stays asynchronous — nothing is revealed inside appendDelta.
     expect(reveals).toHaveLength(0);
 
-    clock.tickFrame(1);
+    clock.paint(1);
     expect(reveals).toHaveLength(1);
     expect(smoother.isCaughtUp()).toBe(true);
     expect(smoother.getRevealed()).toBe(
@@ -1020,7 +993,7 @@ describe('PerItemSmoother — revealImmediately (low power)', () => {
     // Each subsequent chunk is one reveal on its next frame — no
     // animated multi-frame cadence.
     smoother.appendDelta(' and a second wire chunk');
-    clock.tickFrame(1);
+    clock.paint(1);
     expect(reveals).toHaveLength(2);
     expect(smoother.isCaughtUp()).toBe(true);
   });
@@ -1031,13 +1004,13 @@ describe('PerItemSmoother — revealImmediately (low power)', () => {
 
     smoother.appendDelta('one two three four five six seven eight nine ten eleven twelve');
     // Animate a couple of frames at the normal word cadence.
-    clock.tickFrame(16);
-    clock.tickFrame(16);
+    clock.paint(16);
+    clock.paint(16);
     expect(smoother.isCaughtUp()).toBe(false);
     const animatedReveals = reveals.length;
 
     active.value = true;
-    clock.tickFrame(16);
+    clock.paint(16);
     expect(smoother.isCaughtUp()).toBe(true);
     // Exactly one additional reveal carrying everything left.
     expect(reveals).toHaveLength(animatedReveals + 1);
@@ -1051,14 +1024,14 @@ describe('PerItemSmoother — revealImmediately (low power)', () => {
     const { clock, smoother } = makeImmediateSmoother(active);
 
     smoother.appendDelta('first chunk of text');
-    clock.tickFrame(1);
+    clock.paint(1);
     expect(smoother.isCaughtUp()).toBe(true);
 
     active.value = false;
     smoother.appendDelta(
       'a much longer follow-up that should animate word by word again across frames',
     );
-    clock.tickFrame(16);
+    clock.paint(16);
     // Base cadence: far from caught up after one frame.
     expect(smoother.isCaughtUp()).toBe(false);
   });
@@ -1074,14 +1047,14 @@ describe('PerItemSmoother — revealImmediately (low power)', () => {
     // cap (~18 chars) instead of easing in at the base word cadence.
     for (let i = 0; i < 100; i++) {
       smoother.appendDelta(`chunk${i} `);
-      clock.tickFrame(200);
+      clock.paint(200);
     }
     expect(smoother.isCaughtUp()).toBe(true);
 
     active.value = false;
     reveals.length = 0;
     smoother.appendDelta('alpha beta gamma delta epsilon zeta eta');
-    clock.tickFrame(16);
+    clock.paint(16);
     const firstFrameChars = reveals.reduce((n, r) => n + r.delta.length, 0);
     // One 16ms frame of base-rate budget is ~2.5 chars — at most one
     // short word unit, nowhere near the 18-char per-tick cap.
@@ -1094,12 +1067,12 @@ describe('PerItemSmoother — revealImmediately (low power)', () => {
 
     smoother.pause();
     smoother.appendDelta('text streamed while withheld behind the reveal gate');
-    clock.tickFrame(16);
+    clock.paint(16);
     // Paused: nothing ticks, nothing reveals.
     expect(reveals).toHaveLength(0);
 
     smoother.resume();
-    clock.tickFrame(16);
+    clock.paint(16);
     expect(reveals).toHaveLength(1);
     expect(smoother.isCaughtUp()).toBe(true);
     expect(smoother.getRevealed()).toBe(

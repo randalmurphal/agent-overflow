@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setHarnessSessionFromBootstrap } from '../../transport/harnessMode';
 import { ChaseCadence } from './glideMeter';
-import { frame, makeHarness, installSpringHarness } from './springTestHarness';
+import { makeHarness, installSpringHarness } from './springTestHarness';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
 
-installSpringHarness();
+const { frame } = installSpringHarness();
 
 describe('chase telemetry', () => {
   it('selection time is not a stalled frame or a backlog snap on release', () => {

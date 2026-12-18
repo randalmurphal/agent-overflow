@@ -14,7 +14,8 @@ import { markdownText } from '../markdown';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import { revealTickBound } from '../../test/helpers/revealUnits';
-import { FakeSmoothingClock, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
+import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 
 describe('threadRevealGate', () => {
   beforeEach(installThreadPaneTestEnv);

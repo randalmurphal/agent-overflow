@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildPane, makeItem } from '../../test/helpers/chat';
-import { FakeSmoothingClock, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
+import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { applyItemStreamEvent, flushItemEventQueue, resetItemEventQueue } from './eventsItemStream';
 import { getSettings } from './settings.svelte';
 import { __setSmoothingClockForTest } from './threadPaneShared';

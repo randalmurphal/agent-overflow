@@ -10,27 +10,8 @@ import type { ItemPatchEvent } from '../types/events';
 import { makeItem } from '../../test/helpers/chat';
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import { __setSmoothingClockForTest } from './threadPaneShared';
-import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
+import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
 import { utf8Length } from '../utils/utf8Offsets';
-
-class FakeSmoothingClock implements SmoothingClock {
-  private nextHandle = 1;
-  private readonly pending = new Map<number, () => void>();
-  private current = 0;
-  now(): number { return this.current; }
-  schedule(callback: () => void): number {
-    const handle = this.nextHandle++;
-    this.pending.set(handle, callback);
-    return handle;
-  }
-  cancel(handle: number): void { this.pending.delete(handle); }
-  tick(ms: number): void {
-    this.current += ms;
-    const pending = [...this.pending.values()];
-    this.pending.clear();
-    for (const callback of pending) callback();
-  }
-}
 
 function harness(initial: Item[]) {
   let items = initial;
@@ -108,7 +89,7 @@ describe('positioned deltas', () => {
     h.delta(text, 0);
     let checked = 0;
     for (let frame = 0; frame < 2_000 && h.row().summary !== text; frame++) {
-      clock.tick(16);
+      clock.tickFrame(16);
       if (h.row().summary.length > 0 && h.row().summary !== text) {
         expect(h.row().streamEnd).toBe(utf8Length(h.row().summary));
         checked++;
@@ -186,12 +167,12 @@ describe('settle patch revision', () => {
     const h = harness([streaming({})]);
     const text = Array.from({ length: 60 }, (_, i) => `w${i} `).join('');
     h.delta(text, 0);
-    clock.tick(16);
+    clock.tickFrame(16);
     h.patch({ status: 'completed', streamEnd: utf8Length(text), updatedAt: 20, rev: 7 });
     expect(h.row().summary).not.toBe(text);
     expect(h.row()).toMatchObject({ status: 'completed', rev: -1 });
     for (let frame = 0; frame < 2_000 && h.reveal.isSmoothing('r'); frame++) {
-      clock.tick(16);
+      clock.tickFrame(16);
       if (h.reveal.isSmoothing('r')) expect(h.row().rev).toBe(-1);
     }
     expect(h.row()).toMatchObject({ summary: text, rev: 7 });
@@ -202,7 +183,7 @@ describe('settle patch revision', () => {
     __setSmoothingClockForTest(clock);
     const h = harness([streaming({})]);
     h.delta('w1 w2 w3 w4 w5 w6 ', 0);
-    clock.tick(16);
+    clock.tickFrame(16);
     h.patch({ status: 'completed', streamEnd: 18, rev: 7 });
     h.reveal.disposeAll();
     expect(h.row().summary).not.toBe('w1 w2 w3 w4 w5 w6 ');
