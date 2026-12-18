@@ -23,8 +23,6 @@
   import type { EntityAttachment } from '../../stores/entityStore.svelte';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
-  import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
-  import { nowMs } from '../../utils/clock';
   import { formatAttachmentSize } from '../../types/attachment';
 
   let { threadId, launchId }: { threadId: string; launchId: string } = $props();
@@ -50,8 +48,7 @@
 
   const stick = createUseStickToBottomController({
     onElementScroll: (top) => { fadedTop = top > 1; },
-    liveContentActive: () =>
-      isLiveContentActive(nowMs(), tail?.lastAppendAt ?? 0, LIVE_CONTENT_ACTIVE_HOLD_MS),
+    lastLiveContentAt: () => tail?.lastAppendAt,
   });
 
   let scrollEl = $state<HTMLElement | undefined>();

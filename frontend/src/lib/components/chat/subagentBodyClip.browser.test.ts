@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
 import type { PaneScrollController } from '../../stores/threadPaneShared';
 import { fireEvent, render } from '@testing-library/svelte';
+import { LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import SubagentBodyClipHarness from './SubagentBodyClipHarness.svelte';
@@ -23,7 +24,10 @@ describe('subagent body clip', () => {
   it('caps and virtualizes a long digest, then follows appended work at the bottom', async () => {
     const resizeObserverErrors = captureResizeObserverLoopErrors();
     onTestFinished(resizeObserverErrors.stop);
-    const { getByTestId, container } = render(SubagentBodyClipHarness);
+    const holder: { controller: PaneScrollController | null } = { controller: null };
+    const { getByTestId, container } = render(SubagentBodyClipHarness, {
+      props: { onController: value => { holder.controller = value; } },
+    });
     const clip = getByTestId('subagent-group-scroll');
 
     await waitFor(
@@ -45,6 +49,15 @@ describe('subagent body clip', () => {
       'subagent digest appended bottom',
     );
     expect(container.textContent).toContain('Read row 180');
+
+    // Start from a warm list after a silent interval, with the agent
+    // still running. Follow a new row, then let the clip go quiet again.
+    await new Promise(resolve => setTimeout(resolve, LIVE_CONTENT_ACTIVE_HOLD_MS));
+    await fireEvent.click(getByTestId('append-row'));
+    await waitFor(() => holder.controller?.autoScrollInFlight() === true, 'gliding after silence');
+    await waitFor(() => holder.controller?.autoScrollInFlight() === false, 'idle while the agent waits');
+    expect(Math.abs(distanceFromBottom(clip))).toBeLessThanOrEqual(2);
+    expect(container.textContent).toContain('Read row 181');
     expect(resizeObserverErrors.messages).toEqual([]);
   });
 

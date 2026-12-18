@@ -32,7 +32,7 @@
     createUserMessageOverflowCoordinator,
     USER_MESSAGE_OVERFLOW_COORDINATOR_CONTEXT,
   } from './userMessageOverflowMeasurement';
-  import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
+  import { isLiveContentActive } from '../../utils/liveContentActivity';
   import { nowMs } from '../../utils/clock';
   import { createLifetime } from '../../utils/lifetime';
   import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
@@ -294,15 +294,6 @@
   let anyMarkdownSettledSinceArm = $state(false);
   let mountedMarkdownCount = 0;
 
-  // Reveals and preview updates can outlast the provider's turn.
-  function liveContentActiveNow(): boolean {
-    return isLiveContentActive(
-      nowMs(),
-      pane.lastLiveContentAt,
-      LIVE_CONTENT_ACTIVE_HOLD_MS,
-    );
-  }
-
   // Row promotions. The pane holds back a prose row that replaces the
   // reasoning row at the end of the tail activity run
   // (stores/threadRowPromotions.svelte.ts) and offers this timeline its
@@ -347,7 +338,7 @@
 
   const keyboardPull = createKeyboardPull();
   const stick = createUseStickToBottomController({
-    liveContentActive: liveContentActiveNow,
+    lastLiveContentAt: () => pane.lastLiveContentAt,
     quietContextSignal: () => anyMarkdownSettledSinceArm || mountedMarkdownCount === 0,
     onWarmupArmed: () => {
       anyMarkdownSettledSinceArm = false;
@@ -612,7 +603,7 @@
     if (underCeiling !== contentUnderTilingCeiling) {
       contentUnderTilingCeiling = underCeiling;
     }
-    if (underCeiling && liveContentActiveNow()) {
+    if (underCeiling && isLiveContentActive(nowMs(), pane.lastLiveContentAt)) {
       extendShortStreamTileHold();
     }
     // A hidden document invalidates the collapse gate's cached viewport.

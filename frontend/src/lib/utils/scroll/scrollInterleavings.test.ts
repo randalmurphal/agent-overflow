@@ -87,7 +87,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
   let geom: Geometry;
   let controller: UseStickToBottomController;
   let originalRO: typeof ResizeObserver | undefined;
-  // liveContentActive stays true through state setup, the op, and the
+  // Content stays active through state setup, the op, and the
   // convergence phase — including for the escaped state, where every
   // live-content path must STILL leave the viewport alone. The drain's
   // quiet phase flips it false to walk the sentinel out.
@@ -161,7 +161,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
 
     liveContent = true;
     controller = createUseStickToBottomController({
-      liveContentActive: () => liveContent,
+      lastLiveContentAt: () => liveContent ? performance.now() : undefined,
     });
     controller.attach(scrollEl, contentEl);
   });

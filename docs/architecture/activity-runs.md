@@ -668,8 +668,8 @@ The clip reports `data-scroll-owner="controller" | "settle"` for diagnostics.
 
 - The controller observes both the content and the clip viewport. Cap
   changes and window resizes can change the end without a content change.
-- `liveContentActive` wires to `pane.lastLiveContentAt` through
-  `isLiveContentActive`.
+- At the tail the controller reads `pane.lastLiveContentAt` for
+  [stream activity](frontend-scroll.md#liveness-is-a-separate-question).
 - It **never** calls `pane.attachScrollController`. That slot is
   single-occupancy and belongs to the timeline.
 

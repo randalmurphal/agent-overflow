@@ -40,7 +40,7 @@ function mountSurface(initialHeight = 3000): Surface {
   content.style.height = `${height}px`;
   scroller.appendChild(content);
   document.body.appendChild(scroller);
-  const controller = createUseStickToBottomController({ liveContentActive: () => true });
+  const controller = createUseStickToBottomController({ lastLiveContentAt: () => performance.now() });
   const publish = connectTestList(controller);
   const deliver = () => publish({
     height, viewportHeight: VIEWPORT_PX, width: 300, windowMeasured: true, maxFirstMeasureCorrectionPx: 0,

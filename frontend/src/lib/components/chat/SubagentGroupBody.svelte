@@ -55,7 +55,6 @@
     children={group.children}
     {descendantCount}
     {keepFinalText}
-    {live}
     depth={depth + 1}
     {renderNode}
   />

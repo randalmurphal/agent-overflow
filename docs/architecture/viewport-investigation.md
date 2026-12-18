@@ -69,11 +69,10 @@ tap can prepare a reading reference without detaching the reader.
 ### Append and reflow
 
 `stores/threadPaneScroll.svelte.ts` arms a structural change synchronously
-before rendering. It also races a frame after a flush against a 32 ms timer
-to ask for another observation. The first action expresses that the change
-is eligible to animate. The second probes for geometry. A clipped inner
-body can change without outer growth. A later Markdown measurement can
-produce growth after both probes.
+before rendering. The list reports committed geometry to its controller,
+including shifts that leave the total unchanged. A clipped inner body can
+change without outer growth. Later Markdown measurements can also
+produce new growth.
 
 `utils/scroll/observers.ts` handles geometry, warm-up and reflow periods.
 `resolver.ts` chooses a pin or chase and can redirect above-row shifts.

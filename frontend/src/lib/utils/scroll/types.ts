@@ -119,7 +119,7 @@ export interface ReconnectScrollRecovery {
  * - `'content'` / `'host-layout'` → escape-aware instant re-pin
  *   (composer padding, pane reorder, sidebar/terminal layout settles).
  * - `'live-content'` / `'composer-geometry'` → the live-capable path
- *   that honors `liveContentActive` and structural-append marks, so a
+ *   that honors recent content and structural-append marks, so a
  *   viewport-height change during active output can ride an in-flight
  *   glide instead of snapping through it (falls back to the same instant
  *   re-pin when nothing is streaming — an idle composer resize).
@@ -249,11 +249,11 @@ export interface UseStickToBottomController {
 
 export interface UseStickToBottomOptions {
   /**
-   * Keep the spring ready across gaps in the stream. A viewport change
-   * during live output rides the glide. An idle composer resize pins.
-   * The resolver handles growth of the content itself independently.
+   * Monotonic time of the last content advance in this scroller's scope.
+   * The controller bounds how long a quiet stream keeps a chase alive.
+   * Content growth itself can still glide after a long pause.
    */
-  liveContentActive?: () => boolean;
+  lastLiveContentAt?: () => number | undefined;
   /**
    * False waits for typesetting. True allows early reveal with stable
    * geometry. Omit for surfaces with no typesetter. Notify the controller
