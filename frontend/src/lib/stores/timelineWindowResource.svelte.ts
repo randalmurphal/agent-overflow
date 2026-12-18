@@ -12,7 +12,8 @@ interface WindowResource {
   backend(): BackendKey | undefined;
   read(signal: AbortSignal): Promise<WindowObservation | null>;
   apply(value: WindowObservation): void;
-  endRead(signal: AbortSignal, completed: boolean): void;
+  /** A failed read also settles. A superseded one needs a fresh window. */
+  endRead(status: 'settled' | 'superseded' | 'cancelled'): void;
 }
 interface AttachedWindow {
   owner: WindowResource;
@@ -30,24 +31,31 @@ const resources = createEntityStore<WindowObservation, AttachedWindow>({
     // An old connection can still answer after the replacement has
     // settled. Stop waiting for it on both refresh and backend recovery.
     let cancel!: () => void;
-    const cancelled = new Promise<void>(resolve => { cancel = resolve; });
+    const cancelled = new Promise<void>(resolve => {
+      cancel = () => { resolve(); owner.endRead('cancelled'); };
+    });
     signal.addEventListener('abort', cancel, { once: true });
-    let completed = true;
+    // Publish the window and its verification together. A flush in
+    // between would group the same rows twice, first as a cached paint.
+    async function read() {
+      let superseded = false;
+      try {
+        const value = await owner.read(signal);
+        superseded = value === null;
+        if (value) apply(value, { keepValue: true });
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        if (!signal.aborted) owner.endRead(superseded ? 'superseded' : 'settled');
+      }
+    }
     // Race completion only. A race carrying the page can keep it alive
     // through the cancellation promise after the window prunes its rows.
-    const read = owner.read(signal).then(value => {
-      completed = value !== null;
-      if (value) apply(value, { keepValue: true });
-    });
-    const work = Promise.race([read, cancelled]).finally(() => owner.endRead(signal, completed && !signal.aborted));
+    const work = Promise.race([read(), cancelled]);
     entry.pending = work;
     const backend = owner.backend();
     if (backend !== undefined) holdBackendRecovery(backend, work);
     try { await work; }
-    finally {
-      signal.removeEventListener('abort', cancel);
-      if (entry.pending === work) entry.pending = undefined;
-    }
+    finally { if (entry.pending === work) entry.pending = undefined; }
     return nothingToRelease;
   },
 });

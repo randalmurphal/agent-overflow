@@ -44,6 +44,7 @@ it('regroups on structural changes only', async () => {
   const body = view.getByTestId('subagent-group-body');
   await waitFor(() => expect(body.querySelectorAll('[data-item-id]')).toHaveLength(3));
   const grouping = vi.mocked(groupItemsBySubagent);
+  expect(grouping.mock.calls.filter(([items]) => items.length)).toHaveLength(1);
   grouping.mockClear();
 
   for (const [index, row] of rows.entries()) {

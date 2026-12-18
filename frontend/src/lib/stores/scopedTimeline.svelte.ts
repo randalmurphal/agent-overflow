@@ -29,9 +29,9 @@ import { parseJsonObject } from '../utils/parseJsonObject';
 import { errString } from '../utils/errors';
 import { addErrorToast } from './toast.svelte';
 
-function trackRead(signal: AbortSignal) {
+function trackRead() {
   return {
-    signal, touched: new Set<string>(), unheldItems: new Map<string, Item>(), unheldMutations: new Set<string>(),
+    touched: new Set<string>(), unheldItems: new Map<string, Item>(), unheldMutations: new Set<string>(),
     missedStreamUpdate: false,
   };
 }
@@ -284,7 +284,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     if (newLiveRows.length) stream.applyProviderItemUpserts(newLiveRows);
   }
   async function read(signal: AbortSignal): Promise<WindowObservation | null> {
-    const snapshot = trackRead(signal);
+    const snapshot = trackRead();
     reading = snapshot;
     const surfaceGeneration = generation;
     const windowUnchanged = window.observeWindow();
@@ -354,12 +354,11 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
       snapToReceived: reveal.snapAllToReceived });
     attachment = attachTimelineWindow(key, {
       backend: () => threadBackend(thread.id), read, apply,
-      endRead: (signal, completed) => {
-        if (reading?.signal !== signal) return;
+      endRead: status => {
         const snapshot = reading;
         reading = undefined;
-        if (signal.aborted || disposed) return;
-        if (completed || gone) loading = false;
+        if (!snapshot || status === 'cancelled' || disposed) return;
+        if (status === 'settled' || gone) loading = false;
         const gapOpen = streamGapDuringRead && reveal.hasStreamGaps();
         streamGapDuringRead = false;
         if (!gone && (snapshot.missedStreamUpdate || gapOpen)) contextRefresh.request();
