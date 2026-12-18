@@ -60,6 +60,7 @@ describe('PaneHost drag and drop', () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     endThreadRowDrag();
     vi.restoreAllMocks();
     resetAll();
