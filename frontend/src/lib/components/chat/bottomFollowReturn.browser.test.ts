@@ -7,6 +7,30 @@ import { getThreadScrollSnapshot } from '../../utils/threadScrollSnapshots';
 
 setupTimelineHarness();
 
+it('restores the first message at the same distance from the top after a thread switch', async () => {
+  const thread = makeThread({ id: 'leading-space' });
+  const items = Array.from({ length: 45 }, (_, i) => makeItem({
+    id: `message-${i}`, threadId: thread.id, turnIndex: i, itemIndex: 0,
+    summary: `Message ${i}. ${'Saved conversation text. '.repeat(70)}`,
+  }));
+  const { pane, scrollEl } = await mountTimeline(thread.id, items, { stableFrames: 8, frameBudget: 600, epsilonPx: 2 });
+  const first = () => scrollEl.querySelector('[data-item-id="message-0"]');
+  const firstTop = () => first()!.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+  await userScrollTo(scrollEl, 0);
+  await waitFor(() => !!first() && getComputedStyle(first()!).visibility === 'visible', 'first message');
+  const space = firstTop();
+  expect(space).toBeGreaterThan(0);
+
+  const other = makeThread({ id: 'away-from-first' });
+  installThreadSwitchMocks(other, [makeItem({ threadId: other.id })]);
+  await pane.switchThread(other);
+  await waitFor(() => !first(), 'other thread');
+  installThreadSwitchMocks(thread, items);
+  await pane.switchThread(thread);
+  await waitFor(() => !!first() && getComputedStyle(first()!).visibility === 'visible', 'first message on return');
+  expect(firstTop()).toBeCloseTo(space, 0);
+});
+
 it('persists a wheel re-stick without another scroll event and follows new history on return', async () => {
   const thread = makeThread({ id: 'wheel-follow-return' });
   const items = Array.from({ length: 45 }, (_, i) => makeItem({

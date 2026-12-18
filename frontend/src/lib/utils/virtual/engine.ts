@@ -30,7 +30,6 @@ import type {
   EngineUpdate,
   ItemsRange,
   RowEstimate,
-  ScrollToIndexAlign,
 } from './types';
 
 /** A reading point in the last measured layout. Resolve its current index
@@ -96,9 +95,6 @@ export interface VirtualEngine {
   isMeasuredAt(index: number): boolean;
   /** Actual measurement. Exact estimates still come from the current order. */
   measuredSizeAt(index: number): number | undefined;
-  /** Pure scrollToIndex target math; the WRITE goes through the scroll
-   * controller's chokepoint, never through the engine. */
-  targetOffsetFor(index: number, align?: ScrollToIndexAlign, extraOffset?: number): number;
 }
 
 // Prepending rows preserves the old content even while following.
@@ -341,38 +337,5 @@ export function createEngine(options: EngineOptions): VirtualEngine {
       isMeasured(store, index) ||
       (index >= 0 && index < store.length && (estimate.isExact?.(index) ?? false)),
     measuredSizeAt: (index) => isMeasured(store, index) ? store.sizes[index] : undefined,
-
-    targetOffsetFor(index, align = 'start', extraOffset = 0) {
-      if (!store.length) return 0;
-      index = clamp(index, 0, store.length - 1);
-      const top = storeItemOffset(store, index);
-      const size = storeItemSize(store, index);
-      const maxOffset = Math.max(0, storeTotalSize(store) - viewportSize);
-
-      let target: number;
-      switch (align) {
-        case 'start':
-          target = top;
-          break;
-        case 'end':
-          target = top + size - viewportSize;
-          break;
-        case 'center':
-          target = top + (size - viewportSize) / 2;
-          break;
-        case 'nearest': {
-          if (top < scrollOffset) {
-            target = top;
-          } else if (top + size > scrollOffset + viewportSize) {
-            target = top + size - viewportSize;
-          } else {
-            // Already fully visible: stay put (scrollIntoView semantics).
-            return clamp(scrollOffset, 0, maxOffset);
-          }
-          break;
-        }
-      }
-      return clamp(target + extraOffset, 0, maxOffset);
-    },
   };
 }

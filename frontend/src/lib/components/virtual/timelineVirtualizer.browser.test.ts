@@ -2462,6 +2462,23 @@ function rowCenterInViewport(scrollEl: HTMLElement, id: string): number {
 }
 
 describe('scrollToIndex against the browser scroll range', () => {
+  it('restores a reading position inside the header and footer', async () => {
+    const { harness, scrollEl } = mountHarness({
+      headerSize: 60, footerSize: 80,
+      estimate: { at: () => ROW_PX, isExact: () => true },
+    });
+    await waitForStableGeometry(scrollEl, 'list with edges');
+    const list = harness.handle()!;
+    list.scrollToIndex(0, { offset: -45 });
+    await waitForStableGeometry(scrollEl, 'partly visible header');
+    const view = scrollEl.getBoundingClientRect();
+    expect(rowEl(scrollEl, 'row-0')!.getBoundingClientRect().top - view.top).toBe(45);
+
+    list.scrollToIndex(ROW_COUNT - 1, { align: 'end', offset: 60 });
+    await waitForStableGeometry(scrollEl, 'partly visible footer');
+    expect(view.bottom - rowEl(scrollEl, 'row-59')!.getBoundingClientRect().bottom).toBe(60);
+  });
+
   it('content after the rows does not read a shrink under the navigation as a takeover', async () => {
     // Chat renders "Load newer messages" inside the scroller after the rows,
     // outside the engine's range. When the rows under a landed navigation

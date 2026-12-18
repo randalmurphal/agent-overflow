@@ -159,7 +159,7 @@ export type VirtualizerScrollHost =
 /**
  * Imperative surface of components/virtual/TimelineVirtualizer.svelte
  * (structurally satisfied by its component instance). `scrollToIndex`
- * computes the target in the engine and performs the write through the
+ * aligns an engine row within the whole list and writes through the
  * scroll host's `applyScrollTarget` (`scrollHost` prop); `revalidate`
  * is the explicit host-layout geometry recheck; the rest are read-only
  * geometry queries.

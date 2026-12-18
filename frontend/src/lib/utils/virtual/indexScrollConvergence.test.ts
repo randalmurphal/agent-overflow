@@ -11,7 +11,7 @@ const ROWS = 100;
 const ROW_PX = 100;
 const VIEWPORT_PX = 500;
 
-function setup() {
+function setup(header = 0, footer = 0) {
   const engine = createEngine({
     itemCount: ROWS,
     estimate: { at: () => ROW_PX },
@@ -26,20 +26,21 @@ function setup() {
     revision: 0,
     writes: [] as number[],
   };
-  const maxTop = () => Math.max(0, engine.getTotalSize() - VIEWPORT_PX);
+  const contentHeight = () => header + engine.getTotalSize() + footer;
   const convergence = createIndexScrollConvergence({
     engine,
     heldPosition(key) {
       const index = state.keys.indexOf(key);
       return index < 0 ? undefined : index;
     },
-    headerSize: () => 0,
-    scroller: () => ({ scrollHeight: engine.getTotalSize(), clientHeight: VIEWPORT_PX }),
+    rowStart: () => header,
+    contentHeight,
+    scroller: () => ({ scrollHeight: contentHeight(), clientHeight: VIEWPORT_PX }),
     viewportTop: () => state.top,
     readerInputRevision: () => state.revision,
     applyScrollTarget: (top) => {
       state.writes.push(top);
-      state.top = Math.max(0, Math.min(top, maxTop()));
+      state.top = Math.max(0, Math.min(top, contentHeight() - VIEWPORT_PX));
       return state.top;
     },
   });
@@ -62,6 +63,36 @@ describe('createIndexScrollConvergence', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([
+    // The header takes 60px of the initial viewport. Row 4 spans [460, 560).
+    [4, 'start', -20, 0, 440],
+    [4, 'end', 0, 0, 60],
+    [4, 'center', 0, 0, 260],
+    [4, 'nearest', 0, 0, 60],
+    [4, 'nearest', 0, 600, 460],
+    [0, 'nearest', 0, 15, 15],
+    [0, 'start', -45, 0, 15],
+    [0, 'start', -90, 0, 0],
+    // The final row ends at 10,060. The footer adds 80px of scroll range.
+    [99, 'start', 0, 0, 9640],
+    [99, 'end', 0, 0, 9560],
+    [99, 'end', 60, 0, 9620],
+  ] as const)('aligns row %i by %s with offset %i from %i', (index, align, offset, from, top) => {
+    const { state, convergence } = setup(60, 80);
+    state.top = from;
+    convergence.start(state.keys[index], { align, offset });
+    expect(state.writes).toEqual([top]);
+  });
+
+  it('clamps each alignment to zero on a short list', () => {
+    const { state, engine, convergence } = setup(60, 80);
+    engine.applyLength(2);
+    for (const align of ['start', 'end', 'center', 'nearest'] as const) {
+      convergence.start(state.keys[1], { align });
+    }
+    expect(state.writes).toEqual([0, 0, 0, 0]);
   });
 
   it('writes the destination once when the readback reaches it', () => {

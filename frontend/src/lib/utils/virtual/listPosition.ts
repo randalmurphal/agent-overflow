@@ -260,7 +260,8 @@ export function createListPosition(source: ListPositionSource) {
   const navigation = createIndexScrollConvergence({
     engine,
     heldPosition: source.heldPosition,
-    headerSize: rowStart,
+    rowStart,
+    contentHeight,
     scroller: () => source.scroller,
     viewportTop: liveTop,
     readerInputRevision: () => source.host.readerInputRevision(),
