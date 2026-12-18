@@ -555,6 +555,9 @@ function matchesRetryAllowlist(
 // temporarily_unavailable, etc).
 export class TransportError extends Error {
   code: string;
+  // Local deadline on a silent socket still recovering its event stream.
+  // A timeout returned by the peer never sets this.
+  silentReplay = false;
   // reason is set only on code 'auth_failed' and names which credential
   // check refused the call. authReason.ts translates it for the message.
   reason?: string;
@@ -2363,9 +2366,14 @@ export class WSClient {
     return new Promise<unknown>((resolve, reject) => {
       const disarm = this.life.timeout(() => {
         const unsent = this.pending.neverWritten(id);
-        this.pending.claim(id)?.reject(new TransportError('timeout', unsent
+        const error = new TransportError('timeout', unsent
           ? `RPC ${id} timed out after ${timeoutMs}ms before it was sent`
-          : `RPC ${id} timed out after ${timeoutMs}ms`));
+          : `RPC ${id} timed out after ${timeoutMs}ms`);
+        // Replay has the ordinary RPC's budget. Its watchdog can run
+        // one tick later, after automatic reads have already expired.
+        const socket = this.openSocket();
+        error.silentReplay = !!socket?.replayBuffer && Date.now() - socket.lastFrameAt > STALE_TRAFFIC_THRESHOLD_MS;
+        this.pending.claim(id)?.reject(error);
       }, timeoutMs);
 
       const frame: ClientRPCFrame = {
