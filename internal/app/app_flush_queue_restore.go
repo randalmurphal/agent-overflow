@@ -348,14 +348,11 @@ func (a *App) restoreFlushItemsToDraftOwing(threadID string, drained []triage.Un
 	// store transaction (restoreQueuedDraft): a message is never in the
 	// composer while its row still sits in the timeline, where a send of
 	// the draft would mint a second one (round-10, R10-5), nor in neither
-	// after a crash. When the write fails nothing changed, so every message
-	// is requeued as it was, carrying its row's id so the redispatch retires
-	// the row before persisting a fresh one (round-11, R11-1). Requeued
-	// items caught still-queued by a LATER death re-enter here through
-	// StaleUserItemID.
+	// after a crash. If the write fails, keep uncertain writes for another
+	// restore. A requeue carries StaleUserItemID for the next dispatch.
 	restore, err := a.writeFlushDraft(threadID, drained, withdrawnRows, reason)
 	if err != nil {
-		log.Printf("flush queue: restore draft (%s) for %s: %v — requeueing the messages", reason, threadID, err)
+		log.Printf("flush queue: restore draft (%s) for %s: %v", reason, threadID, err)
 		// Queued again under the same hold of the mutation lock as the rows
 		// were read, so a withdrawal is either seen by that read or finds
 		// them queued.
@@ -410,7 +407,7 @@ func (a *App) writeFlushDraft(threadID string, drained []triage.UnconfirmedFlush
 			continue
 		}
 		if !emptyDraftPart(part) {
-			uncertain = uncertain || (!item.Queued && !item.Discarded && reason != queueRestoredReasonNotDelivered)
+			uncertain = uncertain || item.Uncertain
 			parts = append(parts, part)
 			settlements = append(settlements, settlement)
 		}
@@ -590,7 +587,7 @@ func (a *App) settleDeliveredHistory(threadID string, delivered []triage.Unconfi
 			ids = append(ids, item.QueueItemID)
 		}
 	}
-	if _, err := a.store.DeleteDispatchedFlushQueueItems(ids); err != nil {
+	if err := a.store.RetireHistoryFlushRows(ids); err != nil {
 		log.Printf("flush queue: delete durable rows [%s] of %s, delivered as history: %v", strings.Join(ids, " "), threadID, err)
 	}
 	for _, item := range delivered {
@@ -1181,7 +1178,7 @@ func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.E
 	}
 	if err := a.store.SetFlushDispatch(threadID, ids, ""); err != nil {
 		unlock()
-		a.finishRequeue(threadID, requeueOutcome{persist: err})
+		a.finishFlushRestore(threadID, flushRestore{failed: err})
 		return
 	}
 	present, read := a.queueRowsPresent(threadID, ids)

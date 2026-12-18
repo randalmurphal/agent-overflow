@@ -633,20 +633,30 @@ func TestFailedDraftRecoveryRespectsDelivery(t *testing.T) {
 		execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_insert BEFORE INSERT ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
 		execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_update BEFORE UPDATE ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
 		requeued := q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
+		q.app.restoreUndeliveredSends(q.thread.ID)
 		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_insert`)
 		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_update`)
 		if len(requeued) != 0 || q.app.triageRouter().FlushQueuedItems(q.thread.ID) {
 			t.Fatal("a failed draft restore offered an uncertain write for redispatch")
 		}
-		q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
+		q.app.restoreUndeliveredSends(q.thread.ID)
 		requireDraft(t, q.app, q.thread.ID, "handed over")
+		if draft, err := q.app.GetDraft(q.thread.ID); err != nil || !draft.UnconfirmedSend {
+			t.Fatalf("retry lost the warning: %+v %v", draft, err)
+		}
 	})
 	t.Run("a failed resend", func(t *testing.T) {
 		t.Parallel()
 		q := newCodexQueue(t)
+		if err := q.app.store.InsertFlushQueueItem(store.FlushQueueItem{ID: "queue:interrupted", ThreadID: q.thread.ID, Message: "interrupted"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.app.store.SetFlushDispatch(q.thread.ID, []string{"queue:interrupted"}, "user:3:eager:1"); err != nil {
+			t.Fatal(err)
+		}
 		q.app.requeueEagerPersistedFlushes(q.thread.ID, []triage.EagerPersistedFlush{{
 			UserItemID: "user:3:eager:1", Content: "interrupted", QueueItemID: "queue:interrupted", EnqueuedAt: 1,
-			QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:interrupted", NoRow: true}},
+			QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:interrupted"}},
 		}})
 		q.flush(t)
 		if !q.sent("queue:interrupted") {

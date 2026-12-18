@@ -78,11 +78,14 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 	var whole []triage.UnconfirmedFlushItem
 	for _, item := range items {
 		if !item.Queued && hasQueueRow(item) {
-			// A failed draft write cannot establish that the provider
-			// discarded a prompt. Keep it for restoration, never replay.
-			if item.DeferredItem != nil && !item.Discarded && reason != queueRestoredReasonNotDelivered {
-				untransferred = append(untransferred, item)
-				continue
+			// Only an unread request has its own receipt authorizing
+			// redelivery. Keep uncertain person text for restoration.
+			if item.Uncertain {
+				ids, joined := unconfirmedSendIDs(item)
+				if joined || len(ids) != 1 || threadRequestSendIDToken(ids[0]) == "" {
+					untransferred = append(untransferred, item)
+					continue
+				}
 			}
 			var bound []string
 			for _, member := range item.QueueMembers {

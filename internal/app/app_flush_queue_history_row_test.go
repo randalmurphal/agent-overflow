@@ -69,9 +69,10 @@ func TestSessionDeathSettlesAMessageWhoseRowIsHistory(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 	seedHistoryFlushRow(t, app, thread.ID)
+	bindHistoryCopy(t, app, thread.ID)
 	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:history", Message: "shown as sent", Payload: json.RawMessage(`{}`),
-		EnqueuedAt: 10, StaleUserItemID: "user:0:flush:1", NoRow: true,
+		EnqueuedAt: 10, StaleUserItemID: "user:0:flush:1",
 	})
 	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:next", Message: "next message", Payload: json.RawMessage(`{}`),
@@ -79,6 +80,9 @@ func TestSessionDeathSettlesAMessageWhoseRowIsHistory(t *testing.T) {
 	})
 
 	app.restoreUnconfirmedQueueOnSessionDeath(thread.ID)
+	if rows, err := app.store.ListFlushRecoveryItems(thread.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("history copy survived: %+v %v", rows, err)
+	}
 
 	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
 		t.Fatalf("queued after the restore = %+v, want none", queued)
@@ -348,5 +352,30 @@ func TestARequeuedEagerRowIsNotHistoryAfterALaterTurn(t *testing.T) {
 	}
 	if _, err := app.store.RetireUndeliveredUserRow(thread.ID, "user:1:eager:1"); err != nil {
 		t.Fatalf("retire the unrun eager row after a later turn: %v", err)
+	}
+}
+
+func bindHistoryCopy(t *testing.T, app *App, threadID string) {
+	t.Helper()
+	if err := app.store.InsertFlushQueueItem(store.FlushQueueItem{ID: "queue:history", ThreadID: threadID, Message: "shown as sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetFlushDispatch(threadID, []string{"queue:history"}, "user:0:flush:1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeferredHistoryCopyAtBoot(t *testing.T) {
+	t.Parallel()
+	app, _ := newAppForFlushQueueRPC(t)
+	thread := newClaudeThreadForProviderCommandTest(t, app, "history-copy")
+	seedHistoryFlushRow(t, app, thread.ID)
+	bindHistoryCopy(t, app, thread.ID)
+	app.restoreDurableFlushQueueAtBoot()
+	if rows, err := app.store.ListFlushRecoveryItems(thread.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("history copy survived boot: %+v %v", rows, err)
+	}
+	if draft, _, err := app.store.GetThreadDraft(thread.ID); err != nil || draft.Content != "" {
+		t.Fatalf("history came back as a draft: %+v %v", draft, err)
 	}
 }

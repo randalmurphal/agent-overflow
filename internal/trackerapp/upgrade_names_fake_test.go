@@ -80,6 +80,9 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN unconfirmed_send`)
+		s.sqlOnStore(t, `ALTER TABLE flush_queue_items DROP COLUMN dispatch_item_id`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 197`)
 		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN next_session`)
 		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 196`)
 		s.sqlOnStore(t, `ALTER TABLE thread_sessions DROP COLUMN opening_turn`)

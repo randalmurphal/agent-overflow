@@ -644,7 +644,7 @@ func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pending
 			// Nothing to write, but the provider has the message: the
 			// review drafts it carries are delivered, as a write's
 			// confirmation would settle them.
-			if err := r.store.SettleDiffReviewClaims(threadID, pending.AOItemID); err != nil {
+			if err := r.store.SettleUserMessage(threadID, pending.AOItemID); err != nil {
 				return err
 			}
 			r.markWireOnlyUserTextSeen(threadID, providerItemID)

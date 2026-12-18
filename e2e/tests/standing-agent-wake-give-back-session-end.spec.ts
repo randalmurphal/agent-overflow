@@ -59,12 +59,12 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       const computer = await pairBuildBox(harness, remote);
       const g = await giveBackCaller(() => harness, remote, computer, provider, 'give-back-death', ANSWER);
 
-      // ---- The answer.
+      // Each held write keeps one recovery row until echo or give-back.
       await g.holdNextSession(`give-back-death-answer-held-${provider}`);
       await advanceGate(harness, g.responder.mockId, 'answer');
       const answerInput = await wakeInput(harness, g.callerPath, ANSWER, 60_000);
       const answerMock = await g.heldMock(answerInput);
-      await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 0 });
+      await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 1, written: 1 });
       expect(g.marks().answer).toBe(0);
       // The death's teardown starts the thread's session again, and that
       // session is the one the completion reaches, so it holds too. No Stop
@@ -93,7 +93,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       }, 'the answer a dying session never took in was delivered again');
       expect(g.state().draft).toBe('');
       const completionMock = await g.heldMock(completionInput);
-      await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 0 });
+      await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 1, written: 1 });
       await g.healthy(`give-back-death-completion-after-${provider}`);
       // The first death's notification may still stand (Claude's held start
       // never retracts it), so this one is not waited for.
@@ -112,7 +112,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       expect(redelivered, 'the watcher delivered the completion short of one rung').toBeGreaterThanOrEqual(died + WAKE_RETRY_MS);
       const third = harness.watchEvents('harness:mock', inputWith(g.callerPath, g.completion));
       await awaitTurnCompleted(harness, g.caller);
-      expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0 });
+      expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0, written: 0 });
       expect(g.marks().completion).toBe(1);
       await third.expectNoneThrough(() => laterMessage(harness, g.caller, g.callerPath), 'the completion was delivered a third time');
 
@@ -147,7 +147,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await g.holdNextSession(`give-back-stop-answer-held-${provider}`);
     await advanceGate(harness, g.responder.mockId, 'answer');
     await g.heldMock(await wakeInput(harness, g.callerPath, ANSWER, 60_000));
-    await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 0 });
+    await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 1, written: 1 });
     expect(g.marks().answer).toBe(0);
     const answerAgain = harness.watchEvents('harness:mock', inputWith(g.callerPath, ANSWER));
     await harness.stopSession(g.caller);
@@ -163,7 +163,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     }, 'the answer the Stop gave back was delivered again');
     expect(g.state().draft).toBe('');
     await g.heldMock(completionInput);
-    await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 0 });
+    await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 1, written: 1 });
     expect(g.marks().completion).toBe(0);
     await g.healthy(`give-back-stop-completion-after-${provider}`);
     await harness.rpc('ArchiveThread', g.caller);
@@ -177,7 +177,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect.poll(() => countInputs(harness, g.callerPath, g.completion), { timeout: 20_000 }).toBe(2);
     const third = harness.watchEvents('harness:mock', inputWith(g.callerPath, g.completion));
     await awaitTurnCompleted(harness, g.caller);
-    expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0 });
+    expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0, written: 0 });
     expect(g.marks()).toMatchObject({ completion: 1, attempts: 0 });
     await third.expectNoneThrough(() => laterMessage(harness, g.caller, g.callerPath), 'the completion was delivered a third time');
 
@@ -222,7 +222,7 @@ test('codex: a completion the provider took in before its session died reaches t
     });
     await writeFile(g.release, '');
     const held = await g.heldMock(await wakeInput(harness, g.callerPath, g.completion, 60_000));
-    await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 0 });
+    await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 1, written: 1 });
     expect(g.marks().completion).toBe(0);
     await g.healthy('give-back-duplicate-after');
     await harness.rpc('HarnessMockCommand', held, { type: 'exit', code: 1 });

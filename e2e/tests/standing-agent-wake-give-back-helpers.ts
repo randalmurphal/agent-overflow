@@ -141,8 +141,9 @@ export async function giveBackCaller(
       const draft = conn.prepare(`SELECT content FROM thread_drafts WHERE thread_id = ?`).get(caller) as
         | { content: string }
         | undefined;
-      const rows = (conn.prepare(`SELECT COUNT(*) AS n FROM flush_queue_items WHERE thread_id = ?`).get(caller) as { n: number }).n;
-      return { request, watch, draft: draft?.content ?? '', rows };
+      const counts = conn.prepare(`SELECT COUNT(*) AS rows, COUNT(NULLIF(dispatch_item_id, '')) AS written
+        FROM flush_queue_items WHERE thread_id = ?`).get(caller) as { rows: number; written: number };
+      return { request, watch, draft: draft?.content ?? '', ...counts };
     } finally {
       conn.close();
     }

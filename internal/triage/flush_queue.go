@@ -129,6 +129,9 @@ type FlushQueueMember struct {
 func (m FlushQueueMember) KeepsRow() bool { return m.QueueItemID != "" && !m.NoRow }
 
 type UnconfirmedFlushItem struct {
+	// Uncertain survives a failed composer restore. Only a provider
+	// cancellation or discard proves that the send did not run.
+	Uncertain    bool
 	QueueItemID  string
 	UserItemID   string
 	Message      string
@@ -852,6 +855,7 @@ func markFlushMemberRowless(members []FlushQueueMember, queueItemID string) {
 // A direct send retains none; its row is in the store under UserItemID.
 func unconfirmedFlushItemFromPending(entry pendingSend) UnconfirmedFlushItem {
 	restored := UnconfirmedFlushItem{
+		Uncertain:    true,
 		QueueItemID:  entry.QueueItemID,
 		UserItemID:   entry.AOItemID,
 		EnqueuedAt:   entry.EnqueuedAt,

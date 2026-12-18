@@ -572,7 +572,7 @@ test('the release upgrade check tells a dead process\'s recovered rows from alte
         sql: `UPDATE thread_requests SET delivered_at = NULL, delivered_how = '', confirmed_at = NULL, wake_item_id = '', notify = 0 WHERE token = 'req-echoed'` },
       { rule: 'confirmed-wakes-name-their-row: the confirmation moved', table: 'thread_requests',
         sql: `UPDATE thread_requests SET confirmed_at = confirmed_at + 1 WHERE token = 'req-delivered'` },
-      { rule: 'queued-messages', table: 'flush_queue_items', sql: `INSERT INTO flush_queue_items SELECT id, thread_id, send_id, 'edited', payload, enqueued_at FROM snap.flush_queue_items` },
+      { rule: 'queued-messages', table: 'flush_queue_items', sql: `INSERT INTO flush_queue_items (id, thread_id, send_id, message, payload, enqueued_at) SELECT id, thread_id, send_id, 'edited', payload, enqueued_at FROM snap.flush_queue_items` },
       // A wake's give-back leaves its thread's draft as the composer left
       // it: a draft that took the wake's text or attachment, lost its own,
       // or went, fails.

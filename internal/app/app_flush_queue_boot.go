@@ -94,10 +94,8 @@ func (a *App) restoreDurableFlushQueueAtBoot() {
 // before anything still on the queue.
 //
 // A queue row that is a copy of a message an unconfirmed row carries (its
-// send id is among the row's) gives no text of its own. A queue row outlives
-// its message's provider write when the process dies between the write and
-// its settlement, or when the message is an answer to an agent's question,
-// which keeps its row until the echo. The unconfirmed row is the unit of the
+// send id is among the row's) gives no text of its own. Deferred writes
+// keep each member until echo. The unconfirmed row is the unit of the
 // person's text: restoring some members from their queue copies and the rest
 // from the row would put a member in the composer twice or lose it. A joined
 // row that carries the app's messages splits by the parts its dispatch
@@ -154,8 +152,19 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 			continue
 		}
 		ids = append(ids, row.ID)
-		if (row.SendID != "" && carried[row.SendID]) || (row.DispatchItemID != "" && slices.Contains(retire, row.DispatchItemID)) {
+		if row.SendID != "" && carried[row.SendID] {
 			continue
+		}
+		if row.DispatchItemID != "" {
+			// An interrupt may have made the row visible before echo.
+			// It either supplied the draft above or stays in history.
+			item, found, err := a.store.GetThreadItem(threadID, row.DispatchItemID)
+			if err != nil {
+				return fmt.Errorf("read written message %s: %w", row.ID, err)
+			}
+			if found && item.Kind == "user_text" {
+				continue
+			}
 		}
 		delivered, err := a.queuedSendDelivered(threadID, row.SendID)
 		if err != nil {

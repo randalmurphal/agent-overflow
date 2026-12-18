@@ -195,6 +195,19 @@ func (s *Store) SetFlushDispatch(threadID string, ids []string, itemID string) e
 	return nil
 }
 
+// SettleUserMessage confirms a message whose echo changes no other fields.
+func (s *Store) SettleUserMessage(threadID, itemID string) (err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, "store: confirm user message", &err)
+	if err := settleUserMessageTx(tx, threadID, itemID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // settleUserMessageTx retires recovery and review claims with the durable echo.
 func settleUserMessageTx(tx *sql.Tx, threadID, itemID string) error {
 	if _, err := tx.Exec(`DELETE FROM flush_queue_items WHERE thread_id=? AND dispatch_item_id=? AND dispatch_item_id<>''`, threadID, itemID); err != nil {
@@ -207,6 +220,16 @@ func settleUserMessageTx(tx *sql.Tx, threadID, itemID string) error {
 // Deferred writes and submitted async answers keep recovery until echo.
 // The caller records which members lost their row at the write.
 func (s *Store) DeleteDispatchedFlushQueueItems(ids []string) (map[string]bool, error) {
+	return s.retireFlushRows(ids, false)
+}
+
+// RetireHistoryFlushRows releases the copies of a message kept as history.
+func (s *Store) RetireHistoryFlushRows(ids []string) error {
+	_, err := s.retireFlushRows(ids, true)
+	return err
+}
+
+func (s *Store) retireFlushRows(ids []string, history bool) (map[string]bool, error) {
 	retired := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
 		return retired, nil
@@ -215,9 +238,9 @@ func (s *Store) DeleteDispatchedFlushQueueItems(ids []string) (map[string]bool, 
 	if err != nil {
 		return nil, fmt.Errorf("store: delete dispatched flush queue items: %w", err)
 	}
-	rows, err := s.db.Query(`DELETE FROM flush_queue_items WHERE dispatch_item_id='' AND id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
+	rows, err := s.db.Query(`DELETE FROM flush_queue_items WHERE (? OR dispatch_item_id='') AND id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
  SELECT 1 FROM async_questions q WHERE q.thread_id=flush_queue_items.thread_id
- AND q.send_id<>'' AND q.send_id=flush_queue_items.send_id AND q.state='submitted') RETURNING id`, string(encoded))
+ AND q.send_id<>'' AND q.send_id=flush_queue_items.send_id AND q.state='submitted') RETURNING id`, history, string(encoded))
 	if err != nil {
 		return nil, fmt.Errorf("store: delete dispatched flush queue items: %w", err)
 	}
@@ -354,7 +377,7 @@ func (s *Store) DeleteFlushQueueItemsForThread(threadID, keepSendIDPrefix string
 		return err
 	}
 	defer rollbackTx(tx, "store: delete flush queue items", &err)
-	dropped := `thread_id = ? AND (? = '' OR substr(send_id, 1, ?) <> ?) AND id NOT IN (SELECT value FROM json_each(?))`
+	dropped := `thread_id = ? AND (dispatch_item_id<>'' OR ? = '' OR substr(send_id, 1, ?) <> ?) AND id NOT IN (SELECT value FROM json_each(?))`
 	args := []any{threadID, keepSendIDPrefix, len(keepSendIDPrefix), keepSendIDPrefix, string(kept)}
 	if _, err := tx.Exec(`UPDATE async_questions SET state='unanswered',answer='',send_id='',user_item_id=''
       WHERE thread_id=? AND state='submitted' AND send_id<>'' AND send_id IN
