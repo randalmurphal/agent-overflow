@@ -89,7 +89,7 @@ export interface ResolverState {
 // sampled once per delivery so the decision is reproducible.
 export interface ContentDeltaObservation {
   kind: 'delta';
-  /** Nonzero contentRO height delta (zero deltas never reach the resolver). */
+  /** Height change in px. A committed shift can leave total height unchanged. */
   delta: number;
   /** scrollTop read at delivery time, before any write this decision makes. */
   scrollTop: number;

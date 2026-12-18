@@ -71,6 +71,7 @@ describe('backgroundTaskOutput store', () => {
     expect(attachment.current?.text).toBe('line 1\n');
     expect(attachment.current?.seq).toBe(0);
     expect(attachment.current?.ended).toBe(false);
+    expect(attachment.current?.lastAppendAt).toBeUndefined();
 
     applyBackgroundTaskOutputEvent(frame({ seq: 1, append: 'line 2\n', size: 14 }), { backendId: '' });
     expect(attachment.current?.text).toBe('line 1\nline 2\n');

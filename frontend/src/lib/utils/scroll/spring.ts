@@ -33,6 +33,8 @@ const RESUME_CLAMP_WINDOW_MS = 2000;
 export const SPRING_WRITE_REFUSAL_LATCH_TICKS = 5;
 export const SPRING_WRITE_REFUSAL_RETRY_INTERVAL_MS = 250;
 
+// A pause or run collapse can outlast the first delivery. Some admitted
+// items join an existing row and never produce a delivery of their own.
 const STRUCTURAL_APPEND_SPRING_WINDOW_MS = 250;
 
 const CHASE_GAP_BUCKET_BOUNDS_MS = [9, 13, 18, 26, 42] as const;

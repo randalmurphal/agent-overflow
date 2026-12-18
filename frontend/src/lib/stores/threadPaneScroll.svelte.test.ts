@@ -93,7 +93,7 @@ describe('threadPaneScroll', () => {
         makeItem({ id: 'seed', threadId: thread.id, turnIndex: 0, itemIndex: 0 }),
       ]);
       attachMockScrollController(pane);
-      expect(pane.lastLiveContentAt).toBe(0);
+      expect(pane.lastLiveContentAt).toBeUndefined();
 
       const before = performance.now();
       pane.applyProviderItemUpserts([
@@ -140,7 +140,7 @@ describe('threadPaneScroll', () => {
 
       expect(pane.items.map(row => row.id)).toEqual([paged ? 'previous' : 'resent']);
       expect(mark).toHaveBeenCalledTimes(paged ? 0 : 1);
-      expect(pane.lastLiveContentAt > 0).toBe(!paged);
+      expect(pane.lastLiveContentAt !== undefined).toBe(!paged);
     });
 
     it('does not arm for update-only batches', async () => {
@@ -221,7 +221,7 @@ describe('threadPaneScroll', () => {
       // (bug-report-20260622T041049Z class).
       pane.applyProviderItemUpserts([bItem]);
       expect(markStructuralContentPending).not.toHaveBeenCalled();
-      expect(pane.lastLiveContentAt).toBe(0);
+      expect(pane.lastLiveContentAt).toBeUndefined();
 
       releaseSlice({ items: [bItem], oldestTurnIndex: 0, hasMore: false });
       await switching;
@@ -642,23 +642,9 @@ describe('threadPaneScroll', () => {
     });
   });
 
-  // `pane.lastLiveContentAt` is the source the chat scroll controller
-  // reads to decide whether more content is expected imminently
-  // (MessageTimeline's liveContentActiveNow → isLiveContentActive).
-  // It does not choose spring vs sync-pin — growth always glides.
-  // Through the
-  // PANE-INTERNAL paths exercised here (`upsertItems`, `applyItemDelta`,
-  // `applyItemPatch`), it must advance ONLY on genuine smooth live
-  // timeline content arriving — text reveals, final-summary patches —
-  // and must NOT advance on thread switch, non-smooth delta growth,
-  // bulk history loads, meta-only updates, or the rollback paths that
-  // drive `upsertItems` directly. (The provider
-  // upsert fan-out in events.ts additionally stamps visible-field
-  // updates to mounted rows of ANY kind — tool output previews,
-  // completion chrome; those rules are covered in events.test.ts.)
-  // Each test ticks the fake clock to a nonzero base first so a
-  // `=== 0` assertion genuinely means "never stamped" rather than
-  // "stamped at time 0".
+  // A stamp comes from visible output. A history load, an internal
+  // upsert or a metadata-only change leaves a quiet thread unstamped.
+  // events.test.ts covers the live provider fan-out.
   describe('live-content stamp (scroll animation latch source)', () => {
     // Long backlog so the smoother reveals across many frames (never
     // caught up in 2-3 ticks). 60 words ≈ 230 chars, which at the
@@ -672,10 +658,10 @@ describe('threadPaneScroll', () => {
       const clock = new FakeSmoothingClock();
       __setSmoothingClockForTest(clock);
       try {
-        clock.tickFrame(100); // base now()=100 so the `=== 0` checks are real
+        clock.tickFrame(100);
         const pane = await buildPane(makeThread({ id: 'stamp-reveal' }));
         // Switching into a thread (bulk slice load) is not live content.
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         pane.upsertItem(
           makeItem({
@@ -689,7 +675,7 @@ describe('threadPaneScroll', () => {
           }),
         );
         // Creating the streaming row is not yet a reveal.
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         pane.applyItemDelta({
           threadId: 'stamp-reveal',
@@ -700,7 +686,7 @@ describe('threadPaneScroll', () => {
         });
         // A smoothed delta only FEEDS the smoother; the reveal (and its
         // stamp) lands on the next rAF tick, not synchronously here.
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         clock.tickFrame(16); // now()=116, first reveal fires onReveal
         expect(pane.lastLiveContentAt).toBe(116);
@@ -735,7 +721,7 @@ describe('threadPaneScroll', () => {
         // hold and chase B's settled content. The reset makes the latch
         // read 'instant' for B until B itself streams.
         await pane.switchThread(makeThread({ id: 'B' }));
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
       } finally {
         __setSmoothingClockForTest(undefined);
       }
@@ -762,7 +748,7 @@ describe('threadPaneScroll', () => {
             updatedAt: 1,
           }),
         );
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         pane.applyItemDelta({
           threadId: 'stamp-nonsmooth',
@@ -771,7 +757,7 @@ describe('threadPaneScroll', () => {
           delta: 'put',
           updatedAt: 2,
         });
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
         expect(pane.items[0].summary).toBe('output');
         expect(pane.__itemSmootherCountForTest()).toBe(0); // never smoothed
       } finally {
@@ -798,7 +784,7 @@ describe('threadPaneScroll', () => {
             updatedAt: 1,
           }),
         );
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         // Status-only patch: no summary growth → no stamp.
         pane.applyItemPatch({
@@ -807,7 +793,7 @@ describe('threadPaneScroll', () => {
           kind: 'assistant_text',
           patch: { rev: 0, status: 'errored', updatedAt: 2 },
         });
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         // Meta-only patch: no summary growth → no stamp.
         pane.applyItemPatch({
@@ -816,7 +802,7 @@ describe('threadPaneScroll', () => {
           kind: 'assistant_text',
           patch: { rev: 0, meta: '{"pathRefs":[]}' },
         });
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         // Direct summary overwrite (no smoother present) → stamps.
         pane.applyItemPatch({
@@ -836,13 +822,12 @@ describe('threadPaneScroll', () => {
       const clock = new FakeSmoothingClock();
       __setSmoothingClockForTest(clock);
       try {
-        clock.tickFrame(20); // base now()=20
         // Bulk slice load on switch (mergeMissingItemsById) is history,
         // not live content — must not stamp.
         const pane = await buildPane(makeThread({ id: 'stamp-neg' }), [
           makeItem({ id: 'seed:0:0', threadId: 'stamp-neg', summary: 'pre' }),
         ]);
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         // applyItemMeta is the streaming path-link allowlist — meta only,
         // never content height → never stamps.
@@ -853,7 +838,7 @@ describe('threadPaneScroll', () => {
           meta: '{"pathRefs":[]}',
           updatedAt: 2,
         });
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         // Driving pane.upsertItems directly must NOT stamp: only the
         // events.ts provider fan-out marks live content.
@@ -866,11 +851,11 @@ describe('threadPaneScroll', () => {
             summary: 'fresh',
           }),
         ]);
-        expect(pane.lastLiveContentAt).toBe(0);
+        expect(pane.lastLiveContentAt).toBeUndefined();
 
         // The public seam events.ts calls on a changed provider upsert.
         pane.markLiveContentAdvanced(makeItem({ threadId: pane.threadId! }));
-        expect(pane.lastLiveContentAt).toBe(20);
+        expect(pane.lastLiveContentAt).toBe(0);
       } finally {
         __setSmoothingClockForTest(undefined);
       }

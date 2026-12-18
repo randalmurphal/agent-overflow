@@ -143,11 +143,8 @@ export function createUseStickToBottomController(
   // chokepoint. The controller keeps deciding WHEN a chase runs (resolver
   // decisions + intent handlers); the spring owns HOW it advances.
 
-  // Normalized per-fire liveness read: the consumer's option is optional
-  // and may return undefined; a surface that supplies none is treated as
-  // never live (sentinel ends at arrival, nudges take the instant path).
-  // This does NOT gate whether growth animates — see resolver.ts
-  // resolveContentDelivery.
+  // Without a recent stamp the chase can end at arrival. Later growth
+  // can still start a new chase through resolveContentDelivery.
   function liveContentActiveNow(): boolean {
     const stamp = options.lastLiveContentAt?.();
     return stamp !== undefined && isLiveContentActive(nowMs(), stamp);

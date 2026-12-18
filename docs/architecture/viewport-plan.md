@@ -282,7 +282,6 @@ can also be a prepend.
 
 | Candidate | First experiment | Keep if the experiment fails |
 |---|---|---|
-| Structural hint expiry and reflow windows | Tie append eligibility to a specific projection and commit. Separately delay an island after width change and after a real append. Test shrink with a newer bottom ahead. | The existing classification if no owner can distinguish late effects at decision time. A first measurement alone cannot decide this. |
 | Browser tiling control in `MessageTimeline` | Isolate the existing 2049 px WebKit rule with its clip and true row width. Compare short streaming, threshold crossings, terminal release, hit testing and graphics footprint with and without it. | A local renderer optimization where the measured cost justifies it. Other surfaces should not inherit a width override. |
 
 Keep bounded queue delivery, intent freshness, animation integration and

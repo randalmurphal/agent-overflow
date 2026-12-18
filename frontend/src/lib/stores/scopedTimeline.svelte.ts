@@ -36,7 +36,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
   let loading = $state(true);
   let gone = $state(false);
   let generation = $state(0);
-  let lastLiveContentAt = 0;
+  let lastLiveContentAt: number | undefined;
   let requestGeneration = 0;
   let contextVersion = 0;
   let missedStreamUpdate = false;

@@ -47,7 +47,7 @@ export interface BackgroundTaskOutputTail {
   readonly ended: boolean;
   readonly error: string | null;
   /** `nowMs()` of the last append, for the follow spring's live gate. */
-  readonly lastAppendAt: number;
+  readonly lastAppendAt: number | undefined;
 }
 
 export function backgroundTaskOutputKey(threadId: string, launchId: string): string {
@@ -111,7 +111,7 @@ function tailFromSnapshot(snapshot: BackgroundTaskOutputSnapshot): BackgroundTas
     seq: snapshot.seq ?? 0,
     ended: Boolean(snapshot.ended),
     error: snapshot.error ? snapshot.error : null,
-    lastAppendAt: 0,
+    lastAppendAt: undefined,
   };
 }
 
