@@ -10,7 +10,7 @@
   // Chat supplies path and attachment policy, copy support and reader
   // interaction across the committed prefix and the live tail. Streamdown
   // owns parsing and keeps completed rows in place through handoff.
-  import { getContext, untrack } from 'svelte';
+  import { getContext, settled, untrack } from 'svelte';
   import {
     Streamdown,
     StreamingRows,
@@ -358,14 +358,14 @@
     if (!restoreSelection && !restoreFrame) return;
     const snapshot = { restoreFrame };
     pending = snapshot;
-    // Wait for both the row flush and the effects that place its children.
-    queueMicrotask(() => queueMicrotask(() => {
+    // Reconcile the selection after this render and its child attachments.
+    void settled().then(() => {
       pending = undefined;
       if (root.isConnected && root === markdownRoot) {
         snapshot.restoreFrame?.();
         restoreSelection?.();
       }
-    }));
+    });
   }
   $effect.pre(() => {
     // Even a change confined to the tail can replace the last text node.

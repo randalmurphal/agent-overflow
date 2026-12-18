@@ -1,7 +1,5 @@
-import {
-  streamdownLiteralHostOf,
-  type StreamdownLiteralHost,
-} from '../../../markdown';
+import { settled } from 'svelte';
+import { streamdownLiteralHostOf } from '../../../markdown';
 import type { PathRef } from '../../../types/models';
 import type {
   StreamingAssistantParserCheckpoint,
@@ -169,28 +167,10 @@ interface StreamingAssistantLiteralOwnerOptions {
 }
 
 /**
- * The single owner of the active literal host's visible text.
- *
- * The host (`markdown/render/LiteralHost.svelte`) renders no Text node
- * of its own. This owner adopts it and is the only writer of its children, so
- * one visible text run is never split between Svelte and the reveal. Two
- * writers is what produced the settle flicker: `reset()` deleted the revealed
- * suffix in the publish task and Svelte re-extended the parser's node in a
- * later one, so the DOM rolled back to an older parser checkpoint in between.
- *
- * The invariant here is ownership, not timing:
- *
- *  - a reveal delta EXTENDS the visible string, in bounded Text nodes;
- *  - an authoritative parser update either extends it too (the ordinary
- *    punctuation/structure fallback, where the parser has simply caught up
- *    with what the reveal already painted) or, when the upstream text genuinely
- *    diverges, replaces it in ONE `replaceChildren` mutation record;
- *  - `reset()` relinquishes the RUN and never deletes visible bytes.
- *
- * Do not normalize the bounded nodes together. Svelte keeps a private cached
- * value on every reactive Text node, and `Node.normalize()` changes nodeValue
- * without changing that cache — the reason this host renders empty rather than
- * letting Svelte own a node inside it at all.
+ * LiteralHost leaves every child to one writer. Extend the visible text in
+ * bounded Text nodes while the source grows. If the parser diverges, replace
+ * the text in a single mutation. Reset keeps the visible suffix in place
+ * through the handoff. Normalizing nodes would invalidate Svelte's Text cache.
  */
 export function createStreamingAssistantLiteralOwner(
   options: StreamingAssistantLiteralOwnerOptions,
@@ -203,11 +183,9 @@ export function createStreamingAssistantLiteralOwner(
   let activeNode: Text | null = null;
   /** Exactly the concatenation of `nodes`. Replaces the old base-data copy. */
   let visible = '';
-  /** Canonical source `visible` represents while a run is live. */
-  let runSource = '';
-  let runActive = false;
+  /** The current direct run, absent while the parser owns the text. */
+  let runSource: string | undefined;
   let pendingWhitespaceLength = 0;
-  let relinquishGeneration = 0;
 
   function findHostElement(root: HTMLElement): HTMLElement | null {
     const hosts = root.querySelectorAll<HTMLElement>(
@@ -223,8 +201,7 @@ export function createStreamingAssistantLiteralOwner(
     nodes = [];
     activeNode = null;
     visible = '';
-    runSource = '';
-    runActive = false;
+    runSource = undefined;
     pendingWhitespaceLength = 0;
     release?.();
   }
@@ -269,18 +246,9 @@ export function createStreamingAssistantLiteralOwner(
     }
     if (found === hostElement && releaseHost) return true;
     forgetHost();
-    const handle: StreamdownLiteralHost | null = streamdownLiteralHostOf(found);
-    if (!handle) return false;
-    const adopted: Text[] = [];
-    let adoptedText = '';
-    for (const node of found.childNodes) {
-      if (!(node instanceof Text)) return false;
-      adopted.push(node);
-      adoptedText += node.data;
-    }
+    const handle = streamdownLiteralHostOf(found);
+    if (!handle || !resyncFromDom(found)) return false;
     hostElement = found;
-    nodes = adopted;
-    visible = adoptedText;
     releaseHost = handle.adopt({ present, release: onReleased });
     return true;
   }
@@ -293,20 +261,17 @@ export function createStreamingAssistantLiteralOwner(
   function resyncFromDom(host: HTMLElement): boolean {
     const found: Text[] = [];
     let foundText = '';
-    let pureText = true;
     for (const node of host.childNodes) {
-      if (node instanceof Text) {
-        found.push(node);
-        foundText += node.data;
-      } else pureText = false;
+      if (!(node instanceof Text)) return false;
+      found.push(node);
+      foundText += node.data;
     }
     nodes = found;
     visible = foundText;
     activeNode = null;
     pendingWhitespaceLength = 0;
-    runActive = false;
-    runSource = '';
-    return pureText;
+    runSource = undefined;
+    return true;
   }
 
   function domIsConsistent(): boolean {
@@ -341,9 +306,8 @@ export function createStreamingAssistantLiteralOwner(
       forgetHost();
       if (!ensureHost() || !domIsConsistent()) return false;
     }
-    if (runActive && runSource === source) return true;
-    runActive = false;
-    runSource = '';
+    if (runSource === source) return true;
+    runSource = undefined;
     // parseIncompleteMarkdown may synthesize punctuation after the source's
     // live text. Most closers become an outer token boundary, where appending
     // inside the marked leaf is correct. Some extensions keep the synthetic
@@ -368,7 +332,6 @@ export function createStreamingAssistantLiteralOwner(
       checkpoint.trailingAsciiSpaces - visibleTrailingWhitespace,
     );
     runSource = source;
-    runActive = true;
     return true;
   }
 
@@ -434,15 +397,11 @@ export function createStreamingAssistantLiteralOwner(
     pendingWhitespaceLength = trailingLength;
   }
 
-  /**
-   * The upstream text is not a continuation of what is on screen. Swap it in
-   * one `replace all` mutation record so no reader — microtask, observer, or
-   * compositor frame — can see between the removal and the insertion.
-   */
-  function replaceVisibleText(text: string, trailingWhitespace: number): void {
-    const host = hostElement;
-    if (!host) return;
+  /** A single mutation keeps the intermediate empty state unobservable. */
+  function replaceVisibleText(host: HTMLElement, text: string): void {
     const root = options.getRoot();
+    // If the final source equals the parser checkpoint, ChatMarkdown
+    // has no render to preserve a selection across this replacement.
     const restoreSelection = root ? captureStreamingAssistantSelection(root) : null;
     const next = document.createTextNode(text);
     host.replaceChildren(next);
@@ -451,52 +410,25 @@ export function createStreamingAssistantLiteralOwner(
     // reveal delta opens a fresh bounded node after it.
     activeNode = null;
     visible = text;
-    pendingWhitespaceLength = trailingWhitespace;
-    relinquishRun();
     restoreSelection?.();
   }
 
   /**
-   * Relinquish the direct RUN. Nothing is removed: the bytes on screen are the
-   * reveal's own output and the authoritative render that follows reconciles
-   * against them through `present`. Deleting them here — ahead of a Svelte
-   * flush that had not happened yet — is the rollback this owner exists to
-   * remove.
-   */
-  function relinquishRun(): void {
-    runActive = false;
-    runSource = '';
-  }
-
-  /**
-   * The router's fallback: relinquish the RUN and let an authoritative render
-   * land. Nothing is removed — see the returned `reset`.
-   *
-   * The render presents through `present` only when it republishes the leaf.
-   * A boundary move can leave the volatile tail byte-identical to the parser
-   * checkpoint the run extended (a seal whose next paragraph opens with the
-   * same words), so the renderer publishes nothing while the committed prefix
-   * gains the text this owner painted, and that text would show twice until a
-   * later render. After the flush the owner presents the host's authoritative
-   * text itself; when the render already did, that is a no-op.
-   *
-   * ChatMarkdown preserves selection through the whole render, including
-   * replacements entirely within the volatile tail.
+   * Leave the direct text visible until the parser takes over. Sealing a
+   * paragraph can leave the same opening words in the next one. The leaf
+   * then receives no update, but its suffix now belongs to the sealed
+   * paragraph. Reconcile it when this render commits, before ChatMarkdown
+   * restores the reader's selection.
    */
   function relinquishForAuthoritativeRender(): void {
-    relinquishRun();
-    const generation = ++relinquishGeneration;
-    // The first microtask lets the canonical row write schedule Svelte's
-    // flush; the second runs after that flush has rendered the new source.
-    queueMicrotask(() => queueMicrotask(() => {
-      if (generation === relinquishGeneration) presentAuthoritativeLeaf();
-    }));
+    runSource = undefined;
+    if (releaseHost) void settled().then(presentAuthoritativeLeaf);
   }
 
   /** Present the held host's last authoritative text unless a run took it back. */
   function presentAuthoritativeLeaf(): void {
     const host = hostElement;
-    if (runActive || !host || !releaseHost || !host.isConnected) return;
+    if (runSource !== undefined || !host || !releaseHost || !host.isConnected) return;
     const handle = streamdownLiteralHostOf(host);
     if (handle) present(handle.text);
   }
@@ -512,33 +444,15 @@ export function createStreamingAssistantLiteralOwner(
     const core = trailingWhitespace === 0
       ? text
       : text.slice(0, text.length - trailingWhitespace);
-    // The owner must always leave the host presenting `text`; the renderer has
-    // already recorded this update and will not publish it again.
-    if (!domIsConsistent() && !resyncFromDom(host)) {
-      replaceVisibleText(core, trailingWhitespace);
-      return;
+    // The parser supplies the whole leaf, including any spaces we deferred.
+    const consistent = domIsConsistent() || resyncFromDom(host);
+    if (!consistent || !core.startsWith(visible)) {
+      replaceVisibleText(host, core);
+    } else if (core.length > visible.length) {
+      appendVisibleText(core.slice(visible.length));
     }
-    if (core === visible) {
-      // The parser caught up with exactly what the reveal already painted.
-      pendingWhitespaceLength = trailingWhitespace;
-      relinquishRun();
-      return;
-    }
-    if (core.length > visible.length && core.startsWith(visible)) {
-      const previousPending = pendingWhitespaceLength;
-      // The remainder already carries any whitespace the reveal deferred.
-      pendingWhitespaceLength = 0;
-      try {
-        appendVisibleText(core.slice(visible.length));
-      } catch (error) {
-        pendingWhitespaceLength = previousPending;
-        throw error;
-      }
-      pendingWhitespaceLength = trailingWhitespace;
-      relinquishRun();
-      return;
-    }
-    replaceVisibleText(core, trailingWhitespace);
+    pendingWhitespaceLength = trailingWhitespace;
+    runSource = undefined;
   }
 
   return {
@@ -547,7 +461,7 @@ export function createStreamingAssistantLiteralOwner(
         adoptRun(source, checkpoint);
     },
     appendLiteral(nextSource, delta) {
-      if (!runActive || !domIsConsistent()) {
+      if (runSource === undefined || !domIsConsistent()) {
         throw new Error('direct assistant reveal text host changed after preflight');
       }
       appendSource(delta);
@@ -570,13 +484,6 @@ export function createStreamingAssistantLiteralOwner(
       runSource = source;
       return true;
     },
-    /**
-     * Relinquish the direct RUN. Nothing is removed: the bytes on screen are
-     * the reveal's own output and the authoritative render that follows
-     * reconciles against them through `present`. Deleting them here — ahead of
-     * a Svelte flush that had not happened yet — is the rollback this owner
-     * exists to remove.
-     */
     reset: relinquishForAuthoritativeRender,
   };
 }

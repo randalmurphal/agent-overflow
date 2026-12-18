@@ -135,29 +135,29 @@ to discard loaded history or alter the wire protocol.
    when coalescing deltas. The 50 ms scheduled flush also gives hidden
    pages a path when frame callbacks stop. It cannot guarantee a latency
    bound on a blocked thread.
-3. The pane can pace release. `stores/threadAssistantReveal.svelte.ts`
-   keeps the canonical string, a parser checkpoint and pending suffixes.
-   `stores/streamingAssistantReveal.ts` checks all mounted sinks before
-   a direct append. A second representation can require authoritative
-   rendering. The earlier parser checkpoint can remain valid while
-   literal text already appears on screen.
+3. `stores/threadAssistantReveal.svelte.ts` joins pending text on a
+   parser read. Mounted views share the proof of what changed. The
+   parser's string stays separate so lexing cannot flatten each prefix
+   of the canonical reply. `stores/streamingAssistantReveal.ts` allows
+   direct appends once a view has read the checkpoint and every mounted
+   sink accepts the next unit. Two paragraphs can end in the same words.
+   A suffix match alone cannot identify the paragraph on screen.
 4. `components/chat/markdown/streamingAssistantLiteralOwner.ts` segments
-   text runs and hands them back to the renderer. Preserve grapheme
-   boundaries, whitespace, links and selection. A node length target
-   limits append work on one node. It does not bound a whole message.
-   Keep the canonical string away from operations that flatten a long
-   prefix during every tick.
+   text runs at word boundaries. A node length target limits append work
+   on one node. It does not bound a whole message. At handoff the owner
+   keeps its text visible until the parser takes over. The same render
+   can seal a paragraph and leave the next one's opening unchanged.
+   Reconcile the leaf before restoring the selection in `ChatMarkdown`.
 5. The outer list needs a new measurement only if the box changes or a
    consumer explicitly asks for one. An append inside a capped clip can
    change its own bottom without changing the parent. The list projection
    in `TimelineVirtualizer` reuses unchanged row descriptors but still
    constructs arrays and maps when it runs. Distinguish projecting the
    list from updating just the active leaf before optimizing either.
-6. At completion or replacement, retire the direct run once the matching
-   representation takes over. Check `reconcileItemWrite`, `discardItem`,
-   `clearPresentation`, `pruneRecords` and `disposeAll` separately. A
-   canonical replacement, an offscreen leaf, a pruned item and a disposed
-   pane have different remaining consumers.
+6. A live smoother owns its parser checkpoint through remounts.
+   `clearPresentation` releases it when the smoother settles, even with
+   no mounted view. Check `reconcileItemWrite` for a rewrite,
+   `discardItem` for item removal and `disposeAll` for pane disposal.
 
 Use the same distinction when sampling memory. A parser checkpoint may
 own an earlier prefix for an active sink. An entity entry may retain a
@@ -166,7 +166,7 @@ what would break if the last reference disappeared in each case.
 
 ### Measurements and visible continuity
 
-- `reconciledData` updates the engine before rendering or answering
+- `reconciledIndex` updates the engine before rendering or answering
   current-index queries. Replacing this with a later effect can pair new
   rows with an old range for one flush. Previous keyed measurements are
   intentionally available without starting reconciliation. The held-range
@@ -279,7 +279,6 @@ different lifetimes.
 | Warm-up quiet period and deadline in `observers.ts` | Avoid exposing a cold estimate cascade while bounding an unusable hidden view | Check how the first usable window is evidenced when no Markdown mounts, an island fails, or a hidden list is replaced. Never treat abandonment as measurement. |
 | Structural hint expiry, width and pinned-remeasure periods | Admit a live append before its first geometry while corrections stay immediate | Distinguish delayed row growth from a width change or history install. Preserve the glide when growth and a correction above cancel out. |
 | Navigation convergence, landing flash, delayed focus | A later measurement may refine a destination until the reader takes over. Decoration can simply expire. | Signal readiness from the destination row. Separate visual lifetime from permission to move. Keep a finite stop for nonconvergence with an explicit outcome. |
-| Two queued microtasks in reveal, literal retirement and interaction preservation | Do not retire the current text or lose focus before its successor exists | Observe renderer adoption for the current representation. Check multiple sinks and a superseded render. Do not wait for every asynchronous resource. |
 
 ### Where work scales
 

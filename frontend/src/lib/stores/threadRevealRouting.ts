@@ -292,26 +292,7 @@ export function createRevealRouting(options: RevealRoutingOptions): RevealRoutin
           // overwrite it when the next rAF reveal lands.
           const updatedAt = Math.max(latestUpdatedAt, current.updatedAt);
           const rev = settling && settledRev !== undefined ? settledRev : current.rev;
-          if (!isReasoningTail && current.summary === prevRevealed) {
-            // Publish before the reactive write. Its reconciliation hook can
-            // then preserve the complete pending direct suffix instead of
-            // claiming only this last delta after an equal-length rewrite.
-            assistantReveal.commitAuthoritativeAppend(
-              itemId,
-              prevRevealed,
-              delta,
-              (revealed) => {
-                previousRevealed = revealed;
-                options.setItemAt(idx, {
-                  ...current,
-                  summary: revealed,
-                  streamEnd,
-                  updatedAt,
-                  rev,
-                });
-              },
-            );
-          } else if (isReasoningTail) {
+          if (isReasoningTail) {
             if (reasoning === null) {
               reasoning = {
                 summary: trimToTailRunes(prevRevealed, THINKING_TAIL_RUNES),
@@ -343,12 +324,13 @@ export function createRevealRouting(options: RevealRoutingOptions): RevealRoutin
               thinkingPayloadVersionForItem(nextItem),
             );
           } else {
-            const revealed = prevRevealed + delta;
-            previousRevealed = revealed;
-            assistantReveal.discardItem(itemId);
+            // A rewrite breaks the append chain. A final reveal needs no
+            // new parser checkpoint either, as this transaction retires it.
+            if (current.summary !== prevRevealed) assistantReveal.discardItem(itemId);
+            previousRevealed = prevRevealed + delta;
             options.setItemAt(idx, {
               ...current,
-              summary: revealed,
+              summary: previousRevealed,
               streamEnd,
               updatedAt,
               rev,

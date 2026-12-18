@@ -357,7 +357,11 @@ export class StreamingAssistantRevealRouter {
     if (
       !isSafeAssistantLiteralDelta(delta) ||
       !isSafeAssistantLiteralPredecessor(previousCodeUnit) ||
-      (presentation !== undefined && presentation.expectedSource !== source) ||
+      // Until a renderer takes the checkpoint, the previous paragraph can
+      // still match its literal tail. Keep a burst in the parser through
+      // that handoff, even when the next unit would be safe for the new leaf.
+      !presentation?.renderContext ||
+      presentation.expectedSource !== source ||
       !sinks ||
       sinks.size === 0
     ) {
@@ -388,36 +392,17 @@ export class StreamingAssistantRevealRouter {
       return false;
     }
 
-    // A full parser render must establish the trailing leaf before the first
-    // direct append in each literal run. Markdown such as `# ` and `> ` has a
-    // text-looking placeholder before its first word, but that word changes
-    // the element tree. An authoritative unit arms a bounded literal-tail
-    // checkpoint above whenever it has one. If it had no literal tail, this
-    // first safe unit pays the authoritative render and arms the checkpoint.
-    if (!presentation) {
-      const checkpoint = checkpointFromDelta(delta);
-      if (checkpoint) {
-        this.presentationByItem.set(
-          itemId,
-          createDirectPresentation(nextSource, checkpoint),
-        );
-      }
-      try {
-        commitCanonical(nextSource, 'authoritative', append);
-      } catch (error) {
-        this.throwAfterReset(itemId, error, 'checkpoint commit');
-      }
-      return false;
-    }
-
     try {
       for (const sink of sinks) {
-        if (!sink.canAppendLiteral(
+        // A sink can read a dirty parser input here. A changed render
+        // context returns every view to the parser during that read.
+        const ready = sink.canAppendLiteral(
           source,
           presentation.parserCheckpoint,
           nextSource,
           delta,
-        )) {
+        );
+        if (!ready || this.presentationByItem.get(itemId) !== presentation) {
           return this.commitAuthoritativeAfterReset(
             itemId,
             nextSource,

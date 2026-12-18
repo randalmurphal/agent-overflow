@@ -7,7 +7,15 @@ import { __setSmoothingClockForTest } from './threadPaneShared';
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { StreamingAssistantRevealSink } from './streamingAssistantReveal';
 import { getSettings } from './settings.svelte';
-import { matchesProvenAppend } from '../markdown';
+import { markdownText, matchesProvenAppend } from '../markdown';
+
+const renderContext = {
+  streaming: true,
+  volatileTailVisible: true,
+  pathLinksInert: false,
+  workspacePath: '/workspace',
+  previewKey: '',
+};
 
 class FakeSmoothingClock implements SmoothingClock {
   private nextHandle = 1;
@@ -274,13 +282,7 @@ describe('thread streaming reveal cleanup', () => {
 
     const finalSource = getItems()[0].summary;
     expect(finalSource).toBe('alpha tail ');
-    expect(reveal.assistantParserSource(item.id, finalSource, {
-      streaming: true,
-      volatileTailVisible: true,
-      pathLinksInert: false,
-      workspacePath: '/workspace',
-      previewKey: '',
-    })).toBe(finalSource);
+    expect(reveal.assistantParserSource(item.id, finalSource, renderContext)).toBe(finalSource);
   });
 
   it('keeps the smoother source and gate coherent after a sink preflight fails', () => {
@@ -296,6 +298,8 @@ describe('thread streaming reveal cleanup', () => {
 
     reveal.appendStreamingDelta({ ...item, summary: '' }, 'first ', undefined, 1);
     clock.tick(100);
+    const source = reveal.assistantParserSource(item.id, getItems()[0].summary, renderContext);
+    expect(markdownText(source)).toBe('first ');
     reveal.appendStreamingDelta({ ...item, summary: 'first ' }, 'second ', undefined, 2);
     expect(() => clock.tick(100)).not.toThrow();
 
