@@ -74,6 +74,9 @@ export function measureDensity<T extends string>(el: HTMLElement, rungs: readonl
   if (el.dataset.density !== previous) {
     if (previous === undefined) delete el.dataset.density;
     else el.dataset.density = previous;
+    // Probing forced layout at the last candidate. Restore the layout
+    // too, before a later resize observer can sample that temporary box.
+    void el.offsetHeight;
   }
   return result;
 }
