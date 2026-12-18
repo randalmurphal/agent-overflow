@@ -80,8 +80,8 @@ export interface PerfSummary {
   worstEventLatencyMs: number;
   /**
    * Scroll glide cadence over the run: delivered-frame holes, late
-   * callbacks, uneven pixel write intervals and step jumps, folded from
-   * every spring chase that ended during the run.
+   * callbacks, uneven pixel write intervals and step jumps. Includes the
+   * ticks of chases already moving at the start or still moving at stop.
    */
   glide: GlideTotals;
   domNodes: Series;
@@ -206,8 +206,7 @@ export interface PerfRun {
    */
   windowBusyMaxMs: number;
   windowBusySumMs: number;
-  /** Glide totals at arm; the summary reports what accrued since. */
-  glideStart: GlideTotals;
+  glide: GlideTotals;
   domNodes: Series;
   heapBytes: Series;
   panes: Map<string, Series>;

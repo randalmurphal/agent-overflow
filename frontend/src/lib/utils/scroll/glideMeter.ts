@@ -1,8 +1,9 @@
+import { isHarnessSession } from '../../transport/harnessMode';
 import { MedianWindow } from './cadence';
 
 /** Cadence facts for one spring chase, in the units a reader can act on:
  * delivered frames, not callback time; grid quanta, not CSS pixels. */
-export interface ChaseCadenceStats {
+interface ChaseCadenceStats {
   ticks: number;
   writes: number;
   /** Frames the display presented without a tick, summed over holes. */
@@ -23,21 +24,29 @@ export interface GlideTotals extends ChaseCadenceStats {
   chases: number;
 }
 
-function zeroTotals(): GlideTotals {
+export function emptyGlideTotals(): GlideTotals {
   return {
     chases: 0, ticks: 0, writes: 0, droppedFrames: 0, maxHoleFrames: 0,
     lateTicks: 0, unevenWrites: 0, stepJumps: 0, fallbackTicks: 0,
   };
 }
 
-// Page-wide totals the harness perf meter reads. A chase counts while it
-// runs, so a glide that outlives the perf window is still measured.
-let totals = zeroTotals();
-let runMaxHoleFrames = 0;
-const live = new Set<ChaseCadence>();
+// Only the harness's active perf run collects page-wide counts. A chase
+// can cross either boundary, so attribute each tick when it happens.
+let measuring: GlideTotals | undefined;
 
-/** One record per tick; the arrays are what a trace reader replays. */
+export function measureGlides(totals: GlideTotals): () => void {
+  measuring = totals;
+  return () => { measuring = undefined; };
+}
+
 export class ChaseCadence implements ChaseCadenceStats {
+  // A harness run can start mid-chase. The first gap it sees already
+  // needs a reference period, even if the run starts during a stall.
+  static start(tracing: boolean): ChaseCadence | null {
+    return tracing || isHarnessSession() ? new ChaseCadence() : null;
+  }
+
   ticks = 0;
   writes = 0;
   droppedFrames = 0;
@@ -50,9 +59,11 @@ export class ChaseCadence implements ChaseCadenceStats {
   private lastWriteTick = -1;
   private lastWriteInterval = 0;
   private previousStep = 0;
+  private countedIn: GlideTotals | undefined;
 
-  constructor() {
-    live.add(this);
+  private count(key: Exclude<keyof ChaseCadenceStats, 'maxHoleFrames'>, amount = 1): void {
+    this[key] += amount;
+    if (measuring) measuring[key] += amount;
   }
 
   /** Delivered frame period so far, 0 until measured. */
@@ -60,84 +71,35 @@ export class ChaseCadence implements ChaseCadenceStats {
 
   /** Returns the delivered frames this tick spans (1 when unknown). */
   tick(frameGapMs: number | null, lateMs: number, stepQuanta: number, wrote: boolean, fallback: boolean): number {
-    this.ticks += 1;
+    if (measuring && this.countedIn !== measuring) {
+      this.countedIn = measuring;
+      measuring.chases++;
+    }
+    this.count('ticks');
     let frames = 1;
     if (frameGapMs !== null && frameGapMs >= 1 && frameGapMs <= 50) this.period.push(frameGapMs);
     const period = this.period.median;
     if (frameGapMs !== null && frameGapMs > 0 && period > 0) {
       frames = Math.max(1, Math.round(frameGapMs / period));
       if (frames >= 2) {
-        this.droppedFrames += frames - 1;
+        this.count('droppedFrames', frames - 1);
         if (frames > this.maxHoleFrames) this.maxHoleFrames = frames;
-        if (frames > runMaxHoleFrames) runMaxHoleFrames = frames;
+        if (measuring && frames > measuring.maxHoleFrames) measuring.maxHoleFrames = frames;
       }
     }
-    if (period > 0 && lateMs > period / 2) this.lateTicks += 1;
+    if (period > 0 && lateMs > period / 2) this.count('lateTicks');
     if (wrote) {
-      this.writes += 1;
+      this.count('writes');
       const interval = this.ticks - this.lastWriteTick;
       if (this.lastWriteTick >= 0 && this.lastWriteInterval > 0 && interval !== this.lastWriteInterval) {
-        this.unevenWrites += 1;
+        this.count('unevenWrites');
       }
       if (this.lastWriteTick >= 0) this.lastWriteInterval = interval;
       this.lastWriteTick = this.ticks;
     }
-    if (Math.abs(stepQuanta - this.previousStep) >= 2) this.stepJumps += 1;
+    if (Math.abs(stepQuanta - this.previousStep) >= 2) this.count('stepJumps');
     this.previousStep = stepQuanta;
-    if (fallback) this.fallbackTicks += 1;
+    if (fallback) this.count('fallbackTicks');
     return frames;
   }
-}
-
-function add(into: GlideTotals, chase: ChaseCadenceStats): void {
-  if (chase.ticks === 0) return;
-  into.chases += 1;
-  into.ticks += chase.ticks;
-  into.writes += chase.writes;
-  into.droppedFrames += chase.droppedFrames;
-  into.lateTicks += chase.lateTicks;
-  into.unevenWrites += chase.unevenWrites;
-  into.stepJumps += chase.stepJumps;
-  into.fallbackTicks += chase.fallbackTicks;
-  if (chase.maxHoleFrames > into.maxHoleFrames) into.maxHoleFrames = chase.maxHoleFrames;
-}
-
-/** Folds an ended chase into the page totals; it stops counting as live. */
-export function foldGlideChase(chase: ChaseCadenceStats): void {
-  if (chase instanceof ChaseCadence) live.delete(chase);
-  add(totals, chase);
-  if (chase.maxHoleFrames > runMaxHoleFrames) runMaxHoleFrames = chase.maxHoleFrames;
-}
-
-function snapshot(): GlideTotals {
-  const sum = { ...totals };
-  for (const chase of live) add(sum, chase);
-  return sum;
-}
-
-/** Snapshot at the start of a perf run; `readGlideRun` reports against it. */
-export function beginGlideRun(): GlideTotals {
-  runMaxHoleFrames = 0;
-  return snapshot();
-}
-
-export function readGlideRun(start: GlideTotals): GlideTotals {
-  const now = snapshot();
-  return {
-    chases: now.chases - start.chases,
-    ticks: now.ticks - start.ticks,
-    writes: now.writes - start.writes,
-    droppedFrames: now.droppedFrames - start.droppedFrames,
-    maxHoleFrames: runMaxHoleFrames,
-    lateTicks: now.lateTicks - start.lateTicks,
-    unevenWrites: now.unevenWrites - start.unevenWrites,
-    stepJumps: now.stepJumps - start.stepJumps,
-    fallbackTicks: now.fallbackTicks - start.fallbackTicks,
-  };
-}
-
-export function __resetGlideTotalsForTest(): void {
-  totals = zeroTotals();
-  runMaxHoleFrames = 0;
-  live.clear();
 }

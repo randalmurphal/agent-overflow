@@ -19,7 +19,7 @@ import {
   getObservedDisplayFramePeriodMs,
   isObservedDisplayClockFallbackActive,
 } from './cadence';
-import { ChaseCadence, foldGlideChase } from './glideMeter';
+import { ChaseCadence } from './glideMeter';
 import { scrollReadbackTolerance, type SampledPosition } from './position';
 
 const SIXTY_FPS_INTERVAL_MS = 1000 / 60;
@@ -56,6 +56,7 @@ interface ChaseTelemetry {
   gapBuckets: number[];
   catchupClamps: number;
   distanceJumps: number;
+  previousTarget: number;
   targetChanges: number;
   sentinelEntries: number;
   longTasks: number;
@@ -139,15 +140,15 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     if (sentinelEntryTarget < 0) return -1;
     return sentinelEntryTarget + (sentinelEntryClientHeight - clientHeightNow);
   }
-  let lastChaseTarget = -1;
-  let lastTickTarget = -1;
   let chaseTelemetry: ChaseTelemetry | null = null;
   let chaseCadence: ChaseCadence | null = null;
   // Holds the long-task observer of a traced chase.
   let telemetryLife: Lifetime | null = null;
 
   function beginChaseTelemetry(): void {
-    if (!trace || !isUiRenderTraceEnabled()) return;
+    const tracing = trace !== undefined && isUiRenderTraceEnabled();
+    chaseCadence = ChaseCadence.start(tracing);
+    if (!tracing) return;
     chaseTelemetry = {
       chaseId: ++nextChaseId,
       startedAt: nowMs(),
@@ -159,6 +160,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       gapBuckets: Array.from({ length: CHASE_GAP_BUCKET_BOUNDS_MS.length + 1 }, () => 0),
       catchupClamps: 0,
       distanceJumps: 0,
+      previousTarget: -1,
       targetChanges: 0,
       sentinelEntries: 0,
       longTasks: 0,
@@ -211,7 +213,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     stats.gapBuckets[bucket] += 1;
   }
 
-  function flushChaseTicks(stats: ChaseTelemetry, cadence: ChaseCadence | null): void {
+  function flushChaseTicks(stats: ChaseTelemetry, cadence: ChaseCadence): void {
     if (!trace || stats.tickFrame.length === 0) return;
     const chunk = stats.chunk;
     const frame = stats.tickFrame;
@@ -226,7 +228,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     trace('scroll.spring.ticks', () => ({
       chaseId: stats.chaseId,
       chunk,
-      periodMs: cadence ? Math.round(cadence.periodMs * 100) / 100 : 0,
+      periodMs: Math.round(cadence.periodMs * 100) / 100,
       // Tenths of a millisecond per tick: frame timestamp delta, callback
       // lateness after that timestamp; grid quanta moved; flag bits
       // 1 target changed, 2 wrote, 4 foreign-clock fallback, 8 parked.
@@ -238,11 +240,10 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   }
 
   function recordChaseTick(
-    frameGapMs: number | null, lateMs: number, stepQuanta: number, wrote: boolean,
+    cadence: ChaseCadence, frameGapMs: number | null, lateMs: number, stepQuanta: number, wrote: boolean,
     fallback: boolean, targetChanged: boolean, parked: boolean,
   ): void {
-    const cadence = chaseCadence;
-    if (cadence) cadence.tick(frameGapMs, lateMs, stepQuanta, wrote, fallback);
+    cadence.tick(frameGapMs, lateMs, stepQuanta, wrote, fallback);
     const stats = chaseTelemetry;
     if (!stats) return;
     stats.tickFrame.push(frameGapMs === null ? 0 : Math.round(frameGapMs * 10));
@@ -262,24 +263,22 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     chaseTelemetry = null;
     const cadence = chaseCadence;
     chaseCadence = null;
-    lastTickTarget = -1;
-    if (cadence) foldGlideChase(cadence);
     telemetryLife?.dispose();
     telemetryLife = null;
-    if (!trace || !stats || !isUiRenderTraceEnabled()) return;
+    if (!trace || !stats || !cadence || !isUiRenderTraceEnabled()) return;
     if (stats.ticks < 3 && stats.selectionPausedTicks === 0) return;
     flushChaseTicks(stats, cadence);
     const observedCadenceMs = getObservedDisplayFramePeriodMs();
     trace('scroll.spring.chase', () => ({
       chaseId: stats.chaseId,
       durationMs: Math.round(nowMs() - stats.startedAt),
-      periodMs: cadence ? Math.round(cadence.periodMs * 100) / 100 : 0,
-      droppedFrames: cadence ? cadence.droppedFrames : 0,
-      maxHoleFrames: cadence ? cadence.maxHoleFrames : 0,
-      lateTicks: cadence ? cadence.lateTicks : 0,
-      unevenWrites: cadence ? cadence.unevenWrites : 0,
-      stepJumps: cadence ? cadence.stepJumps : 0,
-      fallbackTicks: cadence ? cadence.fallbackTicks : 0,
+      periodMs: Math.round(cadence.periodMs * 100) / 100,
+      droppedFrames: cadence.droppedFrames,
+      maxHoleFrames: cadence.maxHoleFrames,
+      lateTicks: cadence.lateTicks,
+      unevenWrites: cadence.unevenWrites,
+      stepJumps: cadence.stepJumps,
+      fallbackTicks: cadence.fallbackTicks,
       ticks: stats.ticks,
       writeTicks: stats.writeTicks,
       zeroStepTicks: stats.zeroStepTicks,
@@ -330,7 +329,6 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     writeRefusalLatched = false;
     refusalLatchedAt = 0;
     lastRefusalRetryAt = 0;
-    lastChaseTarget = -1;
     endChaseTelemetry();
   }
 
@@ -408,8 +406,6 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     chaseStartedAt = nowMs();
     deps.forceNextSpringTickTrace();
     beginChaseTelemetry();
-    chaseCadence = new ChaseCadence();
-    lastTickTarget = -1;
 
     const tick = (rawFrameTimestamp: number): void => {
       if (springToken !== myToken) return;
@@ -498,10 +494,6 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         target = deps.targetScrollTop();
         current = deps.currentScrollTop();
       }
-      const tickStartTop = current;
-      const tickTargetChanged = lastTickTarget >= 0 && target !== lastTickTarget;
-      lastTickTarget = target;
-      let tickParked = false;
       tickYielded = false;
       const tickArrivalTol = Math.max(ARRIVAL_DISTANCE_PX, scrollReadbackTolerance(grid, target));
       deps.arrival.invalidateStale(target, tickArrivalTol);
@@ -519,11 +511,14 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         return;
       }
 
+      const tickStartTop = current;
+      let tickParked = false;
+      let tickTargetChanged = false;
       if (chaseTelemetry) {
-        if (lastChaseTarget >= 0 && target !== lastChaseTarget) {
-          chaseTelemetry.targetChanges += 1;
-        }
-        lastChaseTarget = target;
+        const previous = chaseTelemetry.previousTarget;
+        tickTargetChanged = previous >= 0 && previous !== target;
+        if (tickTargetChanged) chaseTelemetry.targetChanges++;
+        chaseTelemetry.previousTarget = target;
       }
 
       const wantsStreamingSpringNow = deps.liveContentActive();
@@ -576,7 +571,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         springFrameHandle = springFrameBatcher.request(tick);
         return;
       }
-      recordChaseTick(
+      if (chaseCadence) recordChaseTick(
+        chaseCadence,
         previousFrameTimestamp === null ? null : frameTimestamp - previousFrameTimestamp,
         now - frameTimestamp,
         Math.round((current - tickStartTop) / grid.quantum),

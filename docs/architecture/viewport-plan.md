@@ -335,7 +335,7 @@ The table gives targets for the proposed design.
 | Append one text fragment | Work tied to the changed suffix or open Markdown block. Preserve unaffected text nodes and table rows. | Rebuilding a key array, flattening the full body repeatedly, reparsing sealed blocks or retaining every intermediate prefix |
 | Append or splice rows | Reuse unchanged keys and measurements where the mutation is known. Pay for a permutation only on a genuine reorder. Keep a correct general path for arbitrary snapshots. | Copying the existing prefix on each tail change dominates a long replay, or an incremental update invalidates survivors |
 | Idle, suspended and closed views | Only required wakeups. Cancel superseded work. Drop references held by detached bindings. Retain deliberately loaded content at its data owner. | Per-frame work on quiescent panes, live detached nodes after repeated close, or a faster switch caused by keeping every old scope |
-| Trace and test | No frame-by-frame diagnostic allocations without a consumer. Keep instrumentation optional. | Losing the start of a chase when `beginGlideRun` attaches mid-flight. Inspect `ChaseCadence` and `glideMeter.ts` before moving allocation to harness startup. |
+| Trace and test | Keep per-frame diagnostics optional. | A harness run starts during a glide and misses the active chase or counts gaps from before the run. |
 
 Measure a candidate against its parent with matched builds, seed, input,
 viewport, scale, refresh rate and visibility. Run paired trials on the
