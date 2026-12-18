@@ -1,25 +1,19 @@
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
-// The REAL production stylesheet: every assertion here is coupled to the
-// `.pane-scroll-surface` rules in app.css (zero-width native bar — the clip
-// carries that class alongside `.activity-run-clip`) and to the
-// centered-column classes the run renders inside. Delete the scrollbar rules
-// and the width guard below fails — that is the point of importing it.
 import '../../../app.css';
 import { chatColumnStyle } from './chatColumn';
 import { CHAT_WIDTH_PRESET_PX } from '../../utils/chatWidth';
 import {
   ACTIVITY_RUN_CAP_REM_PX,
-  activityRunClipLiftPx,
   activityRunClipMaxHeight,
   observeActivityRunExpansion,
 } from '../../utils/activityRunClip';
 
-// happy-dom reports zero geometry, so none of this is observable there: a
-// scrollbar that consumes width, a `min(50vh, Nrem)` max-height cap, and a
-// `calc()` the browser has to resolve all need a real layout engine. This file
-// runs in the `browser` vitest project (real Chromium via Playwright); see
-// frontend/vitest.config.ts.
+// The browser can reorder the terms of calc(). Only the lift is in px.
+function activityRunClipLiftPx(clip: HTMLElement): number {
+  const match = /(-?[\d.]+)px/.exec(clip.style.maxHeight);
+  return match ? Number(match[1]) : 0;
+}
 
 const HOST_H_PX = 600;
 /**
