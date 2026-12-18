@@ -1089,23 +1089,9 @@ func (a *App) sendMessageLocked(
 			// Stop owns settlement once the write has reached Codex.
 			return userItem, nil
 		}
-		if codex.IsAmbiguousTurnStartTimeout(err) || codex.IsRequestConnClosedAfterWrite(err, "turn/start") || errors.Is(err, acp.ErrPromptUnconfirmed) {
-			// A start or its echo can precede the reply, even on disconnect.
-			// Leave the turn and pending send to provider events and teardown.
-			a.drainProviderEvents(threadID, "unconfirmed send")
-			row, found, readErr := a.store.GetThreadItem(threadID, userItem.ID)
-			if readErr == nil && found && usermessage.ReadProviderItemID(row.Meta) != "" {
-				return userItem, nil
-			}
-			return store.Item{}, errorsx.Public(transport.ErrCodeSendUnconfirmed, "This message may already have been sent. Check the conversation before sending it again.", errors.Join(err, readErr))
+		if sendErr := a.resolveDirectSendError(userItem, err); sendErr != nil {
+			return store.Item{}, sendErr
 		}
-		// Drop the pending-send marker before persisting the error row.
-		// Without this, the marker would still be live when the next AO
-		// send registers a new entry, and a stale wire init for an orphaned
-		// subprocess could hijack the new send's turn-start path.
-		a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
-		a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
-		return store.Item{}, err
 	}
 	if sess.ACP != nil {
 		a.syncSessionLaunchInteractionMode(threadID, sess.Token, sendInteractionMode)
@@ -1231,6 +1217,31 @@ func (a *App) prepareWorkflowUnitTakeoverSend(
 		return "", fmt.Errorf("workflow takeover: register schema-less steering: %w", err)
 	}
 	return item.ID, nil
+}
+
+// A start or echo may precede the reply. A timeout leaves a live session
+// able to confirm later. A closed session has only the events already read.
+func (a *App) resolveDirectSendError(item store.Item, err error) error {
+	timeout := codex.IsAmbiguousTurnStartTimeout(err)
+	promptClosed := errors.Is(err, acp.ErrPromptUnconfirmed)
+	if timeout || codex.IsRequestConnClosedAfterWrite(err, "turn/start") || promptClosed {
+		a.drainProviderEvents(item.ThreadID, "unconfirmed send")
+		if !timeout {
+			a.triageRouter().ClearPendingSendForFailure(item.ThreadID, item.ID)
+		}
+		// Codex assigns this id at the echo. ACP has it before the write.
+		if !promptClosed {
+			row, found, readErr := a.store.GetThreadItem(item.ThreadID, item.ID)
+			if readErr == nil && found && usermessage.ReadProviderItemID(row.Meta) != "" {
+				return nil
+			}
+			err = errors.Join(err, readErr)
+		}
+		return errorsx.Public(transport.ErrCodeSendUnconfirmed, "This message may already have been sent. Check for a reply before sending it again.", err)
+	}
+	a.triageRouter().ClearPendingSendForFailure(item.ThreadID, item.ID)
+	a.recordSendFailureAndCompleteTurn(item.ThreadID, item.TurnIndex, err)
+	return err
 }
 
 func (a *App) recordSendFailureAndCompleteTurn(threadID string, turnIndex int, sendErr error) {
