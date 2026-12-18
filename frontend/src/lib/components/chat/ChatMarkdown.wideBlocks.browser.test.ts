@@ -1,4 +1,5 @@
 import { render, waitFor } from '@testing-library/svelte';
+import { waitFor as waitForFrame } from '../../../test/helpers/browserFrames';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -138,7 +139,10 @@ describe('fenced code line wrapping', () => {
     expect(getComputedStyle(pre).overflowX).toBe('auto');
     expect(pre.scrollWidth).toBeGreaterThan(pre.clientWidth);
     expect(pre.getBoundingClientRect().width).toBeLessThanOrEqual(COLUMN_PX);
-    await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '1' }));
+    // A MutationObserver can resume the test inside the resize delivery
+    // that shows the fade. Check it on a frame before clicking again.
+    await waitForFrame(() => fadeWidths(pre).end === '1', 'the unwrapped line to show its end fade');
+    expect(fadeWidths(pre)).toEqual({ start: '0', end: '1' });
     expect(pre.hasAttribute('data-pan-x-fade')).toBe(true);
     expect(getComputedStyle(pre).maskImage).toBe('none');
     const codeFrame = pre.parentElement!;

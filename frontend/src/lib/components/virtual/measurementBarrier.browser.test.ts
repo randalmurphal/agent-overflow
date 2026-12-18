@@ -74,6 +74,9 @@ it('remeasures just the retained row affected by a disclosure and skips an offsc
     const retained = new Set(mounted.map((el) => el.closest('[data-virtual-row]')));
     const observed = observe.mock.calls.map(([element]) => element).filter((element) => retained.has(element));
     expect(observed).toEqual([row.closest('[data-virtual-row]')]);
+    // Measurement resolves in ResizeObserver. Leave that delivery before
+    // another test mounts a new viewport in this document.
+    await raf();
   } finally {
     observe.mockRestore();
     await unmount(app);
