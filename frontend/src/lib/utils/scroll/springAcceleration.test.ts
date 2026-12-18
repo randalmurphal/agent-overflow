@@ -177,7 +177,7 @@ describe('onset, acceleration continuity, and parked decay', () => {
   );
 
   it('keeps the rounded handoff moving under whole-pixel scrollTop quantization', () => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(20);
     h.spring.markTargetChanged();
     h.spring.start();

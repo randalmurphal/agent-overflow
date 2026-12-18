@@ -49,7 +49,7 @@ describe('glide shaping and quantized landing', () => {
   });
 
   it('eases a tiny growth in gently without a snap', () => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     parkAt(h, 100);
 
     h.setTarget(103); // sub-line growth
@@ -79,7 +79,7 @@ describe('glide shaping and quantized landing', () => {
     // (write 100.4 → readback 100 → next write 100.2), a ±0.5px
     // sawtooth in requested positions at tail speeds. With carry, the
     // written sequence never moves backwards.
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     parkAt(h, 100);
 
     const writesBefore = h.writes.length;
@@ -102,7 +102,7 @@ describe('glide shaping and quantized landing', () => {
 describe('engine grid integration', () => {
   it('submits only writes that move a whole device pixel', () => {
     const refreshInterval = 1000 / 165;
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(100);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -149,9 +149,9 @@ describe('engine grid integration', () => {
     return { steps, writes: h.writes.slice(writesBefore).map((w) => w.value) };
   }
 
-  it('a measured flooring engine at DPR 2 moves immediately at 165Hz', () => {
+  it('a measured whole-pixel flooring engine moves immediately at 165Hz', () => {
     // Flooring must not swallow fractional requests during the onset.
-    const h = makeHarness({ floorGrid: true, dpr: 2 });
+    const h = makeHarness({ quantum: 1, floorGrid: true });
     const { steps, writes } = glideSteps(h, 165);
     // First motion within a handful of ticks of the onset, no frozen run.
     expect(steps.findIndex((step) => step !== 0)).toBeLessThanOrEqual(5);
@@ -159,9 +159,9 @@ describe('engine grid integration', () => {
   });
 
   it('independent springs use the same measured grid from their first tick', () => {
-    const first = makeHarness({ cssGrid: true, dpr: 2 });
+    const first = makeHarness({ quantum: 1 });
     glideSteps(first, 60);
-    const second = makeHarness({ cssGrid: true, dpr: 2 });
+    const second = makeHarness({ quantum: 1 });
     const { writes } = glideSteps(second, 60);
     for (const value of writes) expect(Number.isInteger(value)).toBe(true);
   });
@@ -169,7 +169,7 @@ describe('engine grid integration', () => {
   it('a max-scroll clamp cannot corrupt the measured grid', () => {
     // A native max-scroll clamp provides no evidence about the grid.
     const dpr = 2.625;
-    const h = makeHarness({ quantize: true, dpr, clampMax: 130 });
+    const h = makeHarness({ quantum: 1 / dpr, clampMax: 130 });
     h.setTarget(100);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -192,14 +192,14 @@ describe('engine grid integration', () => {
   });
 
   it.each([60, 120, 165, 240])('recalibrated grid changes preserve forward and reverse glides at %sHz', (hz) => {
-    const engine = { quantize: true, dpr: 1, floorGrid: false };
+    const engine = { quantum: 1, floorGrid: false };
     const h = makeHarness(engine);
     h.setTarget(400);
     h.spring.markTargetChanged();
     h.spring.start();
-    for (const [dpr, floor, target] of [[1.25, false, 500], [1.5, false, 100], [2, true, 500], [2.625, false, 80]] as const) {
+    for (const [step, floor, target] of [[1 / 1.25, false, 500], [1 / 1.5, false, 100], [1, true, 500], [1 / 2.625, false, 80]] as const) {
       for (let i = 0; i < 10; i++) frame(1000 / hz);
-      engine.dpr = dpr;
+      engine.quantum = step;
       engine.floorGrid = floor;
       h.setTarget(target);
       h.spring.markTargetChanged();

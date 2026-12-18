@@ -8,7 +8,7 @@ const { frame, now } = installSpringHarness();
 it.each([[144, 165], [165, 144]])(
   'keeps cruise steps even at %iHz when animation timestamps follow a %iHz clock',
   (displayHz, timestampHz) => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(100_000);
     h.spring.start();
     const interval = 1000 / displayHz;
@@ -64,7 +64,7 @@ it('learns 240Hz cadence under a 60Hz foreign timestamp clock for cold frames an
   // Cold start (frames 1..8) must NOT double-count elapsed time when the
   // foreign 60Hz presentation timestamp jumps after repeated frames.
   const runCold8 = (foreign: boolean): number[] => {
-    const h = makeHarness({ quantize: true });
+    const h = makeHarness({ quantum: 1 });
     h.setTarget(40);
     h.spring.markTargetChanged();
     h.spring.start();
@@ -85,7 +85,7 @@ it('learns 240Hz cadence under a 60Hz foreign timestamp clock for cold frames an
 
   // Reset and train under 240Hz delivery with 60Hz timestamps, then park.
   __resetSpringFrameBatcherForTest();
-  const trainer = makeHarness({ quantize: true });
+  const trainer = makeHarness({ quantum: 1 });
   trainer.setTarget(100_000);
   trainer.spring.start();
   for (let tick = 0; tick < 240; tick++) {
@@ -112,7 +112,7 @@ it.each([60, 120, 165])(
   (displayHz) => {
     const interval = 1000 / displayHz;
     const run = (jitter: boolean): number[] => {
-      const h = makeHarness({ quantize: true, dpr: 2.625 });
+      const h = makeHarness({ quantum: 1 / 2.625 });
       h.setTarget(1000);
       h.spring.markTargetChanged();
       h.spring.start();
