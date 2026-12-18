@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/flushqueue"
 	"agent-overflow/internal/planrevision"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/sessionswitch"
 	"agent-overflow/internal/store"
@@ -1084,18 +1085,19 @@ func (a *App) sendMessageLocked(
 		OutputSchema:            opts.OutputSchema,
 		GuardClaudeSlashCommand: guardSlashCommand,
 	}); err != nil {
-		if sess.Codex != nil && codex.IsAmbiguousTurnStart(err) {
-			// The full turn/start frame was already written to Codex before
-			// timeout or context cancellation ended the ACK wait. Keep the
-			// pending-send marker so a late echo still correlates; when the
-			// wait was cancelled (e.g. StopSession), do not persist a false
-			// send-failure error row declaring already-delivered work failed.
-			if codex.IsRequestWaitCanceled(err, "turn/start") {
-				log.Printf("send message: thread=%s codex turn/start ACK wait canceled after write (%v); leaving pending confirmation", threadID, err)
+		if codex.IsRequestWaitCanceled(err, "turn/start") {
+			// Stop owns settlement once the write has reached Codex.
+			return userItem, nil
+		}
+		if codex.IsAmbiguousTurnStartTimeout(err) || codex.IsRequestConnClosedAfterWrite(err, "turn/start") || errors.Is(err, acp.ErrPromptUnconfirmed) {
+			// A start or its echo can precede the reply, even on disconnect.
+			// Leave the turn and pending send to provider events and teardown.
+			a.drainProviderEvents(threadID, "unconfirmed send")
+			row, found, readErr := a.store.GetThreadItem(threadID, userItem.ID)
+			if readErr == nil && found && usermessage.ReadProviderItemID(row.Meta) != "" {
 				return userItem, nil
 			}
-			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
-			return store.Item{}, err
+			return store.Item{}, errorsx.Public(transport.ErrCodeSendUnconfirmed, "This message may already have been sent. Check the conversation before sending it again.", errors.Join(err, readErr))
 		}
 		// Drop the pending-send marker before persisting the error row.
 		// Without this, the marker would still be live when the next AO
@@ -1241,10 +1243,6 @@ func (a *App) recordSendFailureAndCompleteTurn(threadID string, turnIndex int, s
 	} else if found {
 		turnID = turn.TurnID
 		canCompleteTurn = true
-	} else if codex.IsAmbiguousTurnStart(sendErr) {
-		// The provider may still announce the turn. A synthetic replacement
-		// would collide with that late authority and falsely settle work that
-		// is still running.
 	} else {
 		turnID = fmt.Sprintf("send-failure:%s:%d", threadID, turnIndex)
 		if startErr := a.triageRouter().HandleSynthetic(provider.ProviderEvent{

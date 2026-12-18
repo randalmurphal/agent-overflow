@@ -550,6 +550,9 @@ const (
 	// agent"); the message names that assistant, and a client shows it
 	// where the name was typed.
 	ErrCodeAssistantNameTaken = "assistant_name_taken"
+	// ErrCodeSendUnconfirmed means the provider write completed but delivery is unknown.
+	ErrCodeSendUnconfirmed = "send_unconfirmed"
+
 	// ErrCodeAssistantSessionGone refuses a send to an assistant's thread
 	// whose provider session the provider cleaned up: the assistant moves to
 	// a new thread and the message waits in that thread's composer, so a

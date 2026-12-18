@@ -11,7 +11,7 @@ import type { Attachment } from '../../types/attachment';
 import type { TerminalChip } from '../../types/draft';
 import { addErrorToast, addToast } from '../../stores/toast.svelte';
 import { isAssistantDraftMoved, isAssistantSessionGone } from '../../stores/assistants.svelte';
-import { isTransportClassError, isUndeliveredSendError } from '../../stores/transportStatus.svelte';
+import { isSendUnconfirmed, isTransportClassError, isUndeliveredSendError } from '../../stores/transportStatus.svelte';
 import { confirmUnsentMessageRestore } from '../../stores/unsentMessageConfirmation.svelte';
 import { userFacingError } from '../../utils/userFacingError';
 import { syncThreadReply } from '../../stores/panes.svelte';
@@ -82,10 +82,9 @@ export async function dispatchSend(opts: SendOptions): Promise<boolean> {
     syncThreadReply(updated, mark);
     return true;
   } catch (err) {
-    // A send never issued, or one the backend answered with an error, sent
-    // nothing; a lost or timed-out reply leaves the message possibly sent.
-    settleSend(sendStarted && isTransportClassError(err) ? 'unknown' : 'refused');
-    console.error('Failed to send message:', err);
+    const unconfirmed = sendStarted && isSendUnconfirmed(err);
+    settleSend(unconfirmed || (sendStarted && isTransportClassError(err)) ? 'unknown' : 'refused');
+    if (!unconfirmed) console.error('Failed to send message:', err);
     // The text is in the assistant's new thread's composer, put there by the
     // session-loss handoff or moved by a handoff; restoring it here as well
     // would leave it in two.
@@ -94,18 +93,13 @@ export async function dispatchSend(opts: SendOptions): Promise<boolean> {
       addToast('info', err.message);
       return false;
     }
-    // Flip to error so the sidebar pill reads "Failed" — the user
-    // should see the failure without having to open the thread.
-    if (sendStarted) {
-      projectSendResolved(opts.threadId, { error: true });
-    }
+    if (sendStarted) projectSendResolved(opts.threadId, { error: !unconfirmed });
     // A send whose socket broke is UNDECIDABLE here, and the transport has
     // already spent its one retry by the time this runs
     // (RETRY_ON_TRANSIENT_CLOSE). The message may be with the agent. Putting
     // it back silently is a guess whose wrong answer sends it twice, so ask —
-    // and only for this class: a backend that answered with an error, or a
-    // terminal disconnect, is a definite "nothing happened" and restores
-    // exactly as it always did.
+    // and only for this class. A provider warning restores with its own
+    // explicit duplicate risk below.
     //
     // "Leave it" discards the snapshot AND reports nothing further: the
     // person was shown the ambiguity and decided it, and a banner restating
@@ -130,7 +124,12 @@ export async function dispatchSend(opts: SendOptions): Promise<boolean> {
       console.error('Failed to restore the draft after a failed send:', restoreErr);
     }
     const readableError = userFacingError(err);
-    if (opts.draftThreadId() !== opts.threadId) {
+    const switched = opts.draftThreadId() !== opts.threadId;
+    if (unconfirmed) {
+      const warning = draftPreserved ? readableError : readableError + ' The draft could not be restored.';
+      if (switched) addErrorToast('Previous thread. ' + warning, err);
+      else opts.reportError(warning, err);
+    } else if (switched) {
       addErrorToast(
         draftPreserved
           ? `Message to the previous thread failed to send; draft preserved: ${readableError}`
