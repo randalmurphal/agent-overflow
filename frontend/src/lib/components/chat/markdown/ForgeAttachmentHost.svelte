@@ -52,7 +52,6 @@
   import { forgeImageMenuTag } from '../../../utils/imageMenuTags';
   import {
     acquireForgeAttachment,
-    forgeAttachmentCacheKey,
     type ForgeAttachmentHandle,
     type ResolvedForgeAttachment,
   } from '../../../stores/forgeAttachmentCache';
@@ -86,71 +85,44 @@
   // The hover text of every outcome: the authored title, else where the
   // attachment lives on the forge.
   const title = $derived(token.title || browserUrl || undefined);
-  const cacheKey = $derived(parsed ? forgeAttachmentCacheKey(parsed.backend, parsed.pr, parsed.href) : '');
   const imageSource = $derived(parsed ? forgeMarkdownImageSource(parsed, forgeImageMenuTag(href)) : null);
 
+  const cacheKey = $derived(imageSource?.key ?? '');
   // The tier the page last asked for this attachment at, read once per
   // attachment; else the first width the loading chip's container reports.
-  const rememberedTier = $derived(cacheKey ? lastImageTier(cacheKey) : undefined);
-  let measuredTier = $state<number | null>(null);
-  const tier = $derived(rememberedTier ?? measuredTier);
+  let tier = $derived(cacheKey ? lastImageTier(cacheKey) ?? null : null);
 
-  // Raw: the value is the cache's own object, shared by every mount, and
-  // `rememberDecodedSize` writes the decoded size INTO it for the next
-  // mount. A deep $state proxy would keep that write to itself.
-  let resolved = $state.raw<ResolvedForgeAttachment | null>(null);
-  // This host's claim on the first tier, handed to the picture with it.
-  let held = $state.raw<{ tier: number; handle: ForgeAttachmentHandle } | null>(null);
+  // The bytes and the claim handed to MarkdownImage belong to the same
+  // attachment. A new href must drop both before the child sees its key.
+  type Claim = { tier: number; handle: ForgeAttachmentHandle; value: ResolvedForgeAttachment };
+  let claim: Claim | undefined = $derived.by(() => (void cacheKey, undefined));
   let error = $state('');
-  let loading = $state(false);
-  let decodeFailed = $state(false);
   // An image's size from the mint answer, while its bytes are on their way.
   let minted = $state.raw<PixelSize | null>(null);
 
   $effect(() => {
     const target = parsed;
     const at = tier;
-    if (!target) {
-      resolved = null;
-      error = '';
-      loading = false;
-      return;
-    }
     error = '';
-    decodeFailed = false;
     minted = null;
-    if (at === null) {
-      // Unmeasured: the loading chip reports its container's width first.
-      resolved = null;
-      loading = true;
-      return;
-    }
+    if (!target || at === null) return;
     let disposed = false;
-    rememberImageTier(forgeAttachmentCacheKey(target.backend, target.pr, target.href), at);
+    rememberImageTier(cacheKey, at);
     const handle = acquireForgeAttachment(target.backend, target.pr, target.href, at);
-    held = { tier: at, handle };
     if (handle.settled) {
-      // Painted in this same frame: no placeholder, no height change.
-      resolved = handle.settled;
-      loading = false;
+      claim = { tier: at, handle, value: handle.settled };
     } else {
-      resolved = null;
-      loading = true;
       void handle.sized.then((size) => {
         if (!disposed && size) minted = size;
       });
-      void handle.value
-        .then((value) => {
-          if (disposed) return;
-          resolved = value;
-        })
-        .catch((cause: unknown) => {
-          if (disposed) return;
-          error = errString(cause);
-        })
-        .finally(() => {
-          if (!disposed) loading = false;
-        });
+      void handle.value.then(
+        (value) => {
+          if (!disposed) claim = { tier: at, handle, value };
+        },
+        (cause: unknown) => {
+          if (!disposed) error = errString(cause) || 'Could not load the attachment';
+        },
+      );
     }
     return () => {
       disposed = true;
@@ -162,12 +134,13 @@
   });
 
   function measureFirst(element: HTMLElement): (() => void) | void {
+    if (tier !== null) return;
     const container = imageBoxContainer(element);
     if (!container) return;
     return untrack(() =>
       observeImageBox(container, (cssWidth) => {
-        if (measuredTier !== null || !(cssWidth > 0)) return;
-        measuredTier = imageTierFor(cssWidth, globalThis.devicePixelRatio || 1);
+        if (!(cssWidth > 0)) return;
+        tier = imageTierFor(cssWidth, globalThis.devicePixelRatio || 1);
       }),
     );
   }
@@ -178,7 +151,6 @@
   const reserved = $derived(reservedImageBox(size, minted));
 
   function handleDecodeError(): void {
-    decodeFailed = true;
     error = 'The file is not media this browser can decode';
   }
 
@@ -190,7 +162,7 @@
 <!-- Whatever the bytes are, the attachment is no text find reads: the root
      ends the run it sits in (`markdownFindText` skips every claim alike). -->
 <span data-forge-attachment-host data-find-skip class="contents">
-  {#if error || decodeFailed}
+  {#if error}
     <span
       data-forge-attachment-error
       class="inline-block rounded border border-error/40 bg-error/10 px-2 py-1 text-xs text-error"
@@ -209,9 +181,9 @@
         open on {parsed?.pr.forge === 'gitlab' ? 'GitLab' : 'GitHub'}
       </a>
     {/if}
-  {:else if (loading || !resolved) && reserved}
+  {:else if !claim && reserved}
     <MarkdownImageBox box={reserved} {size} label={`Loading ${name}`} measure={measureFirst} />
-  {:else if loading || !resolved}
+  {:else if !claim}
     <span
       data-forge-attachment-loading
       class="inline-block rounded border border-border-subtle bg-surface-1 px-2 py-1 text-xs text-fg-hint"
@@ -219,7 +191,7 @@
     >
       Loading {name}…
     </span>
-  {:else if resolved.kind === 'image' && imageSource}
+  {:else if claim.value.kind === 'image' && imageSource}
     <MarkdownImage
       source={imageSource}
       {alt}
@@ -227,20 +199,20 @@
       markdownImageSrc={parsed?.href}
       {size}
       {linked}
-      initial={held ?? undefined}
+      initial={claim}
       ondecodeerror={handleDecodeError}
     />
   {:else if linked}
     <span
-      data-forge-attachment-linked={resolved.kind}
+      data-forge-attachment-linked={claim.value.kind}
       class="inline-flex max-w-full items-center gap-1.5 rounded border border-border-subtle bg-surface-1 px-2 py-1 text-xs"
       {title}
     >
-      <Icon icon={resolved.kind === 'video' ? Film : resolved.kind === 'audio' ? Music : Paperclip} size={12} />
-      <span class="truncate">{resolved.filename || name}</span>
-      <span class="text-fg-hint">{formatAttachmentSize(resolved.sizeBytes)}</span>
+      <Icon icon={claim.value.kind === 'video' ? Film : claim.value.kind === 'audio' ? Music : Paperclip} size={12} />
+      <span class="truncate">{claim.value.filename || name}</span>
+      <span class="text-fg-hint">{formatAttachmentSize(claim.value.sizeBytes)}</span>
     </span>
-  {:else if resolved.kind === 'video'}
+  {:else if claim.value.kind === 'video'}
     <span
       data-forge-attachment-video
       class="my-4 mx-auto block w-fit max-w-full"
@@ -255,7 +227,7 @@
         style:width={size.width}
         style:height={size.height}
         style:aspect-ratio={size.aspectRatio}
-        src={resolved.url}
+        src={claim.value.url}
         {title}
         controls
         playsinline
@@ -263,11 +235,11 @@
         onerror={handleDecodeError}
       ></video>
     </span>
-  {:else if resolved.kind === 'audio'}
+  {:else if claim.value.kind === 'audio'}
     <span data-forge-attachment-audio class="my-2 block w-fit max-w-full">
       <audio
         class="max-w-full"
-        src={resolved.url}
+        src={claim.value.url}
         {title}
         controls
         preload="metadata"
@@ -283,8 +255,8 @@
       onclick={activate}
     >
       <Icon icon={Paperclip} size={12} />
-      <span class="truncate">{resolved.filename || name}</span>
-      <span class="text-fg-hint">{formatAttachmentSize(resolved.sizeBytes)}</span>
+      <span class="truncate">{claim.value.filename || name}</span>
+      <span class="text-fg-hint">{formatAttachmentSize(claim.value.sizeBytes)}</span>
     </button>
   {/if}
 </span>

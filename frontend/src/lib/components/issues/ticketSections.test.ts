@@ -18,7 +18,6 @@ import { attachTrackerTicket, type TrackerTicketAttachment } from '../../stores/
 import { setTicketPoints, type TicketWriteContext } from '../../stores/trackerTicketWrites.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { HOME_BACKEND } from '../../transport/backendKey';
-import { rememberImageTier } from '../../stores/imageTiers';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
 import { getToasts } from '../../stores/toast.svelte';
 import { BROWSER_SAVE_MAX_BYTES } from '../../stores/trackerAttachments';
@@ -364,7 +363,7 @@ describe('a file the ticket\'s text names', () => {
       disconnect(): void {}
     });
     const acquire = vi.fn(() => ({ settled: undefined, value: new Promise<never>(() => {}), sized: Promise.resolve(undefined), release: () => {} }));
-    const image = { key: 'img-1', filename: 'diagram.png', acquire, original: async () => new Blob(), menuTag: {} };
+    const image = { key: 'img-1', filename: 'diagram.png', tiered: false as const, acquire, menuTag: {} };
     const read: TrackerMediaReader = (name) => (name === 'diagram.png' ? { name, size: 10, image, save: () => {}, saveLabel: 'Save' } : null);
     const { container } = render(TicketMarkdown, {
       props: { source: '![diagram.png](media:1)' },
@@ -379,6 +378,7 @@ describe('a file the ticket\'s text names', () => {
     expect(acquire).not.toHaveBeenCalled();
     near!.report([{ isIntersecting: true }]);
     await flush();
+    expect(acquire).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-tracker-media]')).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -400,21 +400,17 @@ describe('a file the ticket\'s text names', () => {
         sized: Promise.resolve(undefined),
         release: () => releases.push('diagram'),
       }));
-      const image = { key: 'img-2', filename: 'diagram.png', acquire, original: async () => new Blob(), menuTag: {} };
+      const image = { key: 'img-2', filename: 'diagram.png', tiered: false as const, acquire, menuTag: {} };
       const read: TrackerMediaReader = (name) => (name === 'diagram.png' ? { name, size: 10, image, save: () => {}, saveLabel: 'Save' } : null);
-      // Painted before, so a mount paints from the cache in its frame.
-      rememberImageTier(image.key, 0);
       const { container } = render(TicketMarkdown, {
         props: { source: '![diagram.png](media:1)' },
         context: new Map([[TRACKER_MEDIA_CONTEXT, read]]),
       });
       await waitFor(() => expect(observers).toHaveLength(1));
       observers[0]!([{ isIntersecting: true }]);
-      const img = await waitFor(() => {
-        const found = container.querySelector<HTMLImageElement>('img[src="blob:diagram"]');
-        expect(found).not.toBeNull();
-        return found!;
-      });
+      await flush();
+      const img = container.querySelector<HTMLImageElement>('img[src="blob:diagram"]')!;
+      expect(img).not.toBeNull();
       // The picture as the browser decoded it.
       Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 640 });
       Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 480 });

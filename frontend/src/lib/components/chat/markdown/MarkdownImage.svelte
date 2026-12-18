@@ -28,7 +28,8 @@
   // control: a click follows it, and the picture has no role, tab stop or
   // lightbox of its own.
   //
-  // Tier: a remount reads the last tier this image was painted at and, when
+  // Single-variant sources start at mount. For tiered sources, a remount
+  // reads the last tier this image was painted at and, when
   // the cache still holds it, paints in the frame it mounts. Otherwise the
   // first request waits for the shared observer to report the container's
   // width; nothing here reads layout. A wider report later asks for a higher
@@ -128,6 +129,7 @@
   // Keyed on the identity string, so a host rebuilding an equal source
   // object does not restart the fetch.
   const sourceKey = $derived(source.key);
+  const tiered = $derived(source.tiered);
 
   $effect(() => {
     const key = sourceKey;
@@ -141,17 +143,19 @@
         request(initial.tier, initial.handle);
         return;
       }
-      const start = lastImageTier(key);
-      // Unmeasured and uncached: the chip shows until the first width.
-      if (start === undefined) loading = true;
-      else request(start);
+      const start = tiered ? lastImageTier(key) : 0;
+      if (start !== undefined) request(start);
+      else {
+        // Replacing a pending image can keep the same measured box.
+        loading = true;
+        considerUpgrade();
+      }
     });
     return () => {
       pending?.handle.release();
       painted?.handle.release();
       pending = null;
       painted = null;
-      containerWidth = 0;
       refusedTier = null;
     };
   });
@@ -161,7 +165,7 @@
     const handle = existing ?? source.acquire(tier);
     // The first request is remembered at once, so a mount in another pane
     // shares it instead of measuring its own.
-    if (!painted) rememberImageTier(source.key, tier);
+    if (tiered && !painted) rememberImageTier(source.key, tier);
     if (handle.settled) {
       // Painted in this same frame: no placeholder, no height change.
       adopt({ tier, handle }, handle.settled);
@@ -205,7 +209,7 @@
     painted = { ...next, value };
     image = value;
     loading = false;
-    rememberImageTier(source.key, next.tier);
+    if (tiered) rememberImageTier(source.key, next.tier);
     // The <img> keeps showing the old bitmap until the new one decodes, so
     // the old bytes can go now.
     if (previous && previous.handle !== next.handle) previous.handle.release();
@@ -232,13 +236,18 @@
     considerUpgrade();
   }
 
-  // Attached to whichever of the picture and the loading chip is mounted.
+  // The loading box selects a tier. Only derivatives can still upgrade.
   function watchBox(element: HTMLElement): (() => void) | void {
+    if (!tiered) return;
     const container = imageBoxContainer(element);
     if (!container) return;
     // A measured container reports synchronously, and what that starts must
     // not become a dependency of this attachment.
-    return untrack(() => observeImageBox(container, handleWidth));
+    const stop = untrack(() => observeImageBox(container, handleWidth));
+    return () => {
+      stop();
+      containerWidth = 0;
+    };
   }
 
   // The <img> box: the original's size when known, else the served size,
@@ -297,7 +306,7 @@
           width: value.fluid ? 0 : value.originalWidth > 0 ? value.originalWidth : value.width,
           height: value.fluid ? 0 : value.originalHeight > 0 ? value.originalHeight : value.height,
           originalBytes: value.originalBytes,
-          original: value.derived ? source.original : undefined,
+          original: source.tiered && value.derived ? source.original : undefined,
           menuTag: source.menuTag,
         },
       ],
@@ -335,7 +344,7 @@
     aria-label={linked ? undefined : label}
     onclick={linked ? undefined : openLightbox}
     onkeydown={linked ? undefined : handleKeydown}
-    {@attach watchBox}
+    {@attach image.derived ? watchBox : undefined}
   >
     <img
       class={fill ? 'mx-auto max-w-full rounded-lg group-focus-visible:ring-2 group-focus-visible:ring-accent/60' : 'max-w-full rounded-lg'}

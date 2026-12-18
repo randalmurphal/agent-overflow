@@ -7,10 +7,8 @@
 //
 // A fluid image has a ratio and no pixel size, and the browser sizes it
 // from its container, differently in a line, a float, a table cell or a
-// shrink-to-fit wrapper. Its box is no length this computes: it is a
-// blank `<img>` of an svg with only the same ratio (`viewBox`), styled as
-// the painted `<img>` is, which the browser lays out as it will the image
-// in whatever context it sits.
+// shrink-to-fit wrapper. An empty inline svg supplies the same intrinsic
+// ratio in the first layout, without loading an image.
 
 import type { ImageSize as AuthoredSize } from '../markdown';
 import type { ImageSize as PixelSize } from './mediaBlobCache';
@@ -19,9 +17,7 @@ export interface ReservedImageBox {
   width?: string;
   height?: string;
   aspectRatio?: string;
-  /** A fluid image's ratio as a `viewBox` ("0 0 w h"): the box is an
-   * `<img>` of an svg with only it, sized by `width`, `height` and
-   * `aspectRatio` as the painted `<img>` is. */
+  /** Intrinsic ratio for the inline SVG that reserves a fluid image. */
   viewBox?: string;
 }
 

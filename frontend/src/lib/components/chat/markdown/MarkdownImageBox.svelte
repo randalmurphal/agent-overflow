@@ -5,15 +5,8 @@
   // `ForgeAttachmentHost` and `RepositoryImageHost` show it in place of the
   // loading chip whenever they can.
   //
-  // A fluid image's box (`box.viewBox`) is an `<img>` with the painted
-  // `<img>`'s class and styles whose source is an svg holding only the same
-  // ratio: a replaced element with the same intrinsic ratio and no size,
-  // which every layout context sizes as it will the image. Its `data:` URL
-  // is parsed in the frame the box mounts, from the image cache when an
-  // equal ratio already painted. With no authored width or height it is
-  // laid out as `MarkdownImage` lays the image out then (`fillsLine`): a
-  // wrapper that does not shrink to fit, and the placement on the image,
-  // which fills its line and so needs none of the image's centering.
+  // A viewBox supplies a fluid image's intrinsic ratio during layout.
+  // A data URL in an <img> can still be undecoded on the first paint.
   import type { Attachment } from 'svelte/attachments';
   import type { ImageSize } from '../../../markdown';
   import { fillsLine, type ReservedImageBox } from '../../../utils/imageBox';
@@ -32,12 +25,7 @@
     measure?: Attachment<HTMLElement>;
   } = $props();
 
-  const ratioSrc = $derived(
-    box.viewBox
-      ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.viewBox}"/>`)}`
-      : undefined,
-  );
-  const fill = $derived(ratioSrc !== undefined && fillsLine(size));
+  const fill = $derived(box.viewBox !== undefined && fillsLine(size));
 </script>
 
 <!-- Chrome, not the message's text: find neither counts nor paints it. -->
@@ -53,12 +41,12 @@
   style:margin-inline={fill ? undefined : size?.marginInline}
   {@attach measure}
 >
-  {#if ratioSrc}
-    <!-- The class and styles of MarkdownImage's <img>, plus the fill. -->
-    <img
-      class="max-w-full rounded-lg bg-surface-1"
-      src={ratioSrc}
-      alt={label}
+  {#if box.viewBox}
+    <svg
+      viewBox={box.viewBox}
+      class="md-image-box-fill max-w-full rounded-lg bg-surface-1"
+      role="img"
+      aria-label={label}
       aria-busy="true"
       style:width={box.width}
       style:height={box.height}

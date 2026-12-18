@@ -39,8 +39,8 @@ in `MessageTimeline`. Generic measurement and windowing belong to
 - Heavy output, diffs, thinking, and subagent bodies load on expansion. Keep
   collapsed rows cheap and accessible.
 - A settled row must stop timers, observers, and live-only rendering work.
-  The shared image box observer (`stores/imageTiers.ts`) is layout, not
-  liveness: it stays for as long as the image is mounted.
+  The shared image box observer (`stores/imageTiers.ts`) measures the first
+  display tier and watches mounted derivatives for upgrades.
 - Model-authored repeated list keys use `utils/uniqueEachKeys.ts`; unexpected
   duplicate entity keys remain reportable defects.
 - New row families need settled, streaming, error, expansion, and remount
@@ -109,8 +109,7 @@ islands, footnote popovers, selection preservation, and streamed reveal.
   (authored size, then a fact's, then the mint answer's;
   `utils/imageBox.ts`) shows `MarkdownImageBox.svelte` at the painted box;
   a fluid image (a ratio and no pixel size, `ImageSize.fluid`) shows a
-  blank `<img>` of that ratio, which the browser sizes as it will the
-  image.
+  blank inline SVG with that ratio from the first layout.
 - An island whose text is drawn or fetched after the render (diagram, math,
   attachment chip) carries `data-find-skip` on its root, so find neither
   counts nor paints it; `markdownFindText.ts` projects the rest, parsing

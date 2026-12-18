@@ -180,6 +180,18 @@ describe('<ForgeAttachmentHost>', () => {
     expect(img.getAttribute('height')).toBe('1500');
   });
 
+  it('measures the current box for a new attachment after an original stopped watching it', async () => {
+    settled({ derived: false });
+    const view = render(ForgeAttachmentHost, { props: { token: token(hrefFor()) } });
+    __reportImageBoxForTest(700);
+    await tick();
+    expect(view.container.querySelector('img')).not.toBeNull();
+    await view.rerender({ token: token(hrefFor(`/uploads/${HEX}/another.png`)) });
+    __reportImageBoxForTest(1400);
+    await tick();
+    expect(tiers()).toEqual([720, 1440]);
+  });
+
   it('hands the picture the tier it holds, whatever another pane asked for since', async () => {
     const settle = landsLater();
     const { container } = render(ForgeAttachmentHost, { props: { token: token(hrefFor()) } });
@@ -268,6 +280,7 @@ describe('<ForgeAttachmentHost>', () => {
 
   it('shows a loading state before the bytes land', async () => {
     const settle = landsLater();
+    const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve');
     const { container } = render(ForgeAttachmentHost, { props: { token: token(hrefFor()) } });
     __reportImageBoxForTest(800);
     await tick();
@@ -276,6 +289,7 @@ describe('<ForgeAttachmentHost>', () => {
     // second pane shares it.
     expect(lastImageTier(KEY)).toBe(1080);
     // The first width decides the request; a later one does not restart it.
+    expect(unobserve).toHaveBeenCalledWith(container);
     __reportImageBoxForTest(1600);
     await tick();
     expect(tiers()).toEqual([1080]);

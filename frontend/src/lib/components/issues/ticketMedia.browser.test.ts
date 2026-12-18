@@ -44,7 +44,7 @@ describe('an image in ticket text', () => {
         holds.taken += 1;
         return { settled: variant, value: Promise.resolve(variant), sized: Promise.resolve(undefined), release: () => { holds.released += 1; } };
       },
-      original: async () => new Blob(),
+      tiered: false,
       menuTag: {},
     };
     const read: TrackerMediaReader = (name) => (name === 'shot.png' ? { name, size: 1000, image, save: () => {}, saveLabel: 'Save' } : null);

@@ -10,6 +10,7 @@ import { setBindingMock } from '../../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../../test/helpers/modelCatalog';
 import { makeThread } from '../../../../test/helpers/chat';
 import { raf } from '../../../../test/helpers/browserFrames';
+import { captureResizeObserverLoopErrors } from '../../../../test/helpers/resizeObserverLoopErrors';
 
 const WIDE_PX = 880;
 const NARROW_PX = 120;
@@ -47,15 +48,14 @@ function mountToolbar(widthPx: number) {
 
 it('expands again when a narrow width existed only between two painted wide frames', async () => {
   const { target, toolbar } = mountToolbar(NARROW_PX);
+  const errors = captureResizeObserverLoopErrors();
+  const painted: number[] = [];
+  const observer = new ResizeObserver(([entry]) => painted.push(Math.round(entry.contentRect.width)));
   try {
     await frames(4);
     const dense = toolbar.dataset.density;
     expect(dense).not.toBe('full');
 
-    const painted: number[] = [];
-    const observer = new ResizeObserver((entries) => {
-      painted.push(Math.round(entries[entries.length - 1].contentRect.width));
-    });
     observer.observe(toolbar);
     await afterFrame();
     painted.length = 0;
@@ -70,19 +70,21 @@ it('expands again when a narrow width existed only between two painted wide fram
 
     // Before frame B the toolbar is narrow; a frame callback registered
     // after every callback frame A requested widens it again, so frame B
-    // paints the same wide toolbar and reports no resize.
+    // paints the same width. The new density can change its height.
     target.style.width = `${NARROW_PX}px`;
     requestAnimationFrame(() => {
       target.style.width = `${WIDE_PX}px`;
     });
     await afterFrame();
-    expect(painted, 'the narrow width was never painted').toHaveLength(1);
+    expect(new Set(painted), 'the narrow width was never painted').toEqual(new Set([WIDE_PX]));
 
     await frames(4);
-    observer.disconnect();
+    expect(errors.messages).toEqual([]);
     expect(toolbar.clientWidth).toBe(WIDE_PX);
     expect(toolbar).toHaveAttribute('data-density', 'full');
   } finally {
+    observer.disconnect();
+    errors.stop();
     target.remove();
   }
 });

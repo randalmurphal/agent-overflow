@@ -118,8 +118,7 @@ function mediaKey(ticketKey: string, attachment: string): string {
 
 const store = createStore();
 
-/** An image of the ticket as `MarkdownImage` paints it: the original at
- * every tier, since the tracker route serves nothing else. */
+/** The attachment list and inline image share the ticket's original. */
 export function trackerMarkdownImageSource(ticket: TrackerAttachmentTicket, attachment: AttachmentView): MarkdownImageSource {
   const key = mediaKey(ticket.key, attachment.id);
   const load = async (): Promise<MarkdownImageVariant> => {
@@ -133,8 +132,8 @@ export function trackerMarkdownImageSource(ticket: TrackerAttachmentTicket, atta
   return {
     key,
     filename: attachment.name,
+    tiered: false,
     acquire: () => acquireMediaBlob(key, load),
-    original: (signal) => fetchTrackerAttachment(ticket, attachment, signal),
     menuTag: {},
   };
 }

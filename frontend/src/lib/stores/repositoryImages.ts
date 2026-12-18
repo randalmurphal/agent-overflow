@@ -107,6 +107,7 @@ export function repositoryMarkdownImageSource(claim: RepositoryImageClaim, menuT
   return {
     key: repositoryImageCacheKey(claim.backend, claim.pr, claim.oid),
     filename: pathBasename(claim.path) || claim.path,
+    tiered: true,
     acquire: (tier) => acquireRepositoryImage(claim, tier),
     original: (signal, maxWidth) => fetchRepositoryImageBytes(claim, maxWidth, signal),
     menuTag,

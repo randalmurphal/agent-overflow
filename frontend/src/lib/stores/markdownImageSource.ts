@@ -1,8 +1,6 @@
-// What `MarkdownImage.svelte` paints from: one image, offered at any display
-// tier, plus its original for the lightbox and the menu tag that names it.
-// The two hosts build one each: a local image an agent wrote
-// (`StreamdownImageHost`) and a forge image in a PR body
-// (`ForgeAttachmentHost`).
+// A Markdown image has one cache identity. Some sources can serve a
+// display tier and provide a separate original for the lightbox. Others
+// only serve the original and need no measurement before acquisition.
 
 import type { BackendKey } from '../transport/backendKey';
 import {
@@ -31,14 +29,21 @@ export interface MarkdownImageVariant extends MediaBytes, ImageSize {
   derived: boolean;
 }
 
-export interface MarkdownImageSource {
-  /** Cache identity without the tier; the tier memo and lightbox id key on it. */
+export type MarkdownImageSource = {
   key: string;
   filename: string;
-  acquire(tier: number): MediaHandle<MarkdownImageVariant>;
-  original(signal: AbortSignal, maxWidth: number): Promise<Blob>;
   menuTag: Record<string, string>;
-}
+} & (
+  | {
+      tiered: true;
+      acquire(tier: number): MediaHandle<MarkdownImageVariant>;
+      original(signal: AbortSignal, maxWidth: number): Promise<Blob>;
+    }
+  | {
+      tiered: false;
+      acquire(): MediaHandle<MarkdownImageVariant>;
+    }
+);
 
 /** A local image on `backend`, the thread's computer. */
 export function localMarkdownImageSource(
@@ -50,6 +55,7 @@ export function localMarkdownImageSource(
   return {
     key: localImageCacheKey(backend, path, workspacePath),
     filename: pathBasename(path) || path,
+    tiered: true,
     acquire: (tier) => acquireLocalImage(backend, path, workspacePath, tier),
     original: (signal, maxWidth) => fetchLocalImageBytes(backend, path, workspacePath, maxWidth, signal),
     menuTag,
@@ -65,6 +71,7 @@ export function forgeMarkdownImageSource(
   return {
     key: forgeAttachmentCacheKey(backend, pr, href),
     filename: forgeAttachmentName(pr, href) || 'attachment',
+    tiered: true,
     acquire: (tier) => acquireForgeAttachment(backend, pr, href, tier),
     original: (signal, maxWidth) => fetchForgeAttachmentBytes(backend, pr, href, maxWidth, signal),
     menuTag,
