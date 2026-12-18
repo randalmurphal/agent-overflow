@@ -77,17 +77,19 @@ describe('thread assistant parser source', () => {
     reveal.reconcileItemWrite(item, { ...item, updatedAt: item.updatedAt + 1 });
     expect(markdownText(reveal.parserSource(item.id, item.summary, RENDER_CONTEXT))).toBe(checkpoint);
 
-    const join = vi.spyOn(Array.prototype, 'join');
+    // Two authoritative units can arrive before either view reads again.
     expect(publish('.')).toBe('authoritative');
-    // Combining pending reveal units may join those units once. Copying
-    // [checkpoint, combinedDelta] would make every authoritative reveal
-    // allocate the full growing answer again.
-    expect(join).toHaveBeenCalledTimes(1);
-    join.mockRestore();
-
+    expect(publish('\n\n')).toBe('authoritative');
+    const join = vi.spyOn(Array.prototype, 'join');
     const parserSource = reveal.parserSource(item.id, item.summary, RENDER_CONTEXT);
-    expect(markdownText(parserSource)).toBe('alpha beta gamma.');
+    const other = reveal.parserSource(item.id, item.summary, RENDER_CONTEXT);
+    const joined = join.mock.calls.length;
+    join.mockRestore();
+    expect(other).toBe(parserSource);
+    expect(markdownText(parserSource)).toBe('alpha beta gamma.\n\n');
     expect(matchesProvenAppend(markdownAppend(parserSource), checkpoint, markdownText(parserSource))).toBe(true);
+    // Join just the pending units once, never the full checkpoint.
+    expect(joined).toBe(1);
     // Another representation can ask after the first render has finished.
     await tick();
     expect(reveal.parserSource(item.id, item.summary, RENDER_CONTEXT)).toBe(parserSource);

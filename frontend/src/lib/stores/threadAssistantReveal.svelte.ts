@@ -91,16 +91,11 @@ export function createThreadAssistantReveal(
     // splitter consumes this proof and hands marked only its bounded committed
     // and volatile pieces. The full parser rope is parsed once after settle,
     // when it can no longer retain a chain of later checkpoints.
-    const published = createProvenAppend(markdownText(record.parserSource), delta);
-    record.parserSource = published;
-    record.pendingParserDeltas = [];
+    record.parserSource = createProvenAppend(markdownText(record.parserSource), delta);
+    record.pendingParserDeltas.length = 0;
   }
 
-  function stageAppend(
-    itemId: string,
-    append: ProvenAppend,
-    mode: StreamingAssistantCommitMode,
-  ): void {
+  function stageAppend(itemId: string, append: ProvenAppend): void {
     const { previous: previousSource, next: nextSource } = append;
     let record = appendByItem.get(itemId);
     if (!record || record.currentSource !== previousSource) {
@@ -119,7 +114,6 @@ export function createThreadAssistantReveal(
       record.pendingParserDeltas.push(append.delta);
       record.currentSource = nextSource;
     }
-    if (mode === 'authoritative') publishPending(record);
   }
 
   function register(
@@ -179,7 +173,7 @@ export function createThreadAssistantReveal(
       source,
       delta,
       (nextSource, mode, append) => {
-        stageAppend(itemId, append, mode);
+        stageAppend(itemId, append);
         try {
           commitCanonical(nextSource, mode, append);
         } catch (error) {
@@ -197,7 +191,7 @@ export function createThreadAssistantReveal(
     commit: (nextSource: string) => void,
   ): void {
     const append = createProvenAppend(previousSource, delta);
-    stageAppend(itemId, append, 'authoritative');
+    stageAppend(itemId, append);
     try {
       commit(append.next);
     } catch (error) {

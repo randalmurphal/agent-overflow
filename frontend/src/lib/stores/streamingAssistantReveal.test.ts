@@ -43,6 +43,7 @@ function publish(
     delta,
     (nextSource) => { source.value = nextSource; },
   );
+  if (!appended) parserSource(router, source.value);
   return appended;
 }
 
@@ -331,7 +332,7 @@ describe('streaming assistant reveal bridge', () => {
     const source = { value: '' };
 
     expect(firstRouter.publish('same-item', -1, '', 'seed ', () => {})).toBe(false);
-    source.value = 'seed ';
+    source.value = firstRouter.parserSourceFor('same-item', 'seed ', RENDER_CONTEXT);
     expect(firstRouter.publish(
       'same-item', 32, source.value, 'first pane ', (next) => { source.value = next; },
     )).toBe(true);

@@ -163,6 +163,42 @@ describe('assistant streaming reveal integration', () => {
     expect(Object.keys(streamdown ?? {})).not.toContain('__aoStreamdownDiagnostics');
   });
 
+  it('keeps both paragraphs when two hidden-page reveals precede one render', async () => {
+    const item = makeItem({
+      id: 'catch-up-answer',
+      threadId: 'catch-up-thread',
+      updatedAt: 1,
+      kind: 'assistant_text',
+      role: 'assistant',
+      status: 'streaming',
+      summary: '',
+    });
+    const pane = await buildPane(makeThread({ id: item.threadId }), [item], 'catch-up');
+    const view = render(TimelineLeaf, { props: { pane, item } });
+    await tick();
+
+    function append(delta: string, updatedAt: number) {
+      pane.applyItemDelta({
+        threadId: item.threadId,
+        itemId: item.id,
+        kind: 'assistant_text',
+        delta,
+        updatedAt,
+      });
+      pane.snapSmoothersToReceived();
+    }
+    append('First Beat ', 2);
+    await tick();
+    // Both leaves end in "Beat". Appending "eleven" to the old leaf
+    // would lose it when the renderer installs the second paragraph.
+    append('one.\n\nBeat ', 3);
+    append('eleven ', 4);
+    await tick();
+
+    expect(Array.from(view.container.querySelectorAll('p'), p => p.textContent?.trim()))
+      .toEqual(['First Beat one.', 'Beat eleven']);
+  });
+
   it('restores a remounted representation while another view keeps streaming', async () => {
     const clock = new FakeSmoothingClock();
     __setSmoothingClockForTest(clock);

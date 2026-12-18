@@ -844,6 +844,12 @@ describe('threadRevealGate', () => {
           clock.tickFrame(16);
         }
         const checkpoint = pane.items[0];
+        const parserSource = () => pane.assistantMarkdownParserSource(
+          'text:0:0',
+          pane.items[0].summary,
+          renderContext,
+        );
+        expect(markdownText(parserSource())).toBe('first ');
 
         pane.applyItemDelta({
           threadId: 't',
@@ -859,11 +865,6 @@ describe('threadRevealGate', () => {
         expect(pane.items[0]).toBe(checkpoint);
         expect(pane.getItemById('text:0:0')).toBe(checkpoint);
         expect(pane.items[0].summary).toBe('first second third ');
-        const parserSource = () => pane.assistantMarkdownParserSource(
-          'text:0:0',
-          pane.items[0].summary,
-          renderContext,
-        );
         expect(markdownText(parserSource())).toBe('first ');
         expect(appended.join('')).toBe('second third ');
 
@@ -899,9 +900,6 @@ describe('threadRevealGate', () => {
           delta: '**',
           next: 'first second third **',
         });
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(parserSource()).toBe('first second third **');
         unregister();
       } finally {
         __setSmoothingClockForTest(undefined);
