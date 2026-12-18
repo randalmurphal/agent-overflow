@@ -193,6 +193,7 @@ const NO_WRITES: ReadonlyMap<string, TicketWrite> = Object.freeze(new Map());
 const writes = createKeyedSignalRegistry<ReadonlyMap<string, TicketWrite>>(NO_WRITES);
 store.onReset(() => {
   writes.reset();
+  drafts.reset();
   consent.clear();
 });
 
@@ -213,7 +214,6 @@ function heldWrite(ticket: string, target: string): TicketWrite | undefined {
  * a new comment). */
 export interface TicketDraft {
   readonly kind: 'text';
-  readonly ticket: string;
   readonly text: string;
   readonly from: string;
 }
@@ -230,7 +230,6 @@ export interface MoveFieldDraft {
  * edit base), and the fields filled. */
 export interface TicketMoveDraft {
   readonly kind: 'move';
-  readonly ticket: string;
   readonly move: MoveView;
   /** Null until the ticket's detail is first held (a move picked on a
    * Board card opens the ticket with the form); then set once and kept
@@ -241,7 +240,9 @@ export interface TicketMoveDraft {
 
 type Draft = TicketDraft | TicketMoveDraft;
 
-const drafts = store.collection(new SvelteMap<string, { readonly draft: Draft }>());
+// The comment window observes the targets being edited on its own ticket.
+// Dropping a different ticket from Back must leave that window alone.
+const drafts = createKeyedSignalRegistry<SvelteMap<string, Draft> | undefined>(undefined);
 // The tickets each pane holds open or on its Back trail, by holder.
 const draftHolders = store.collection(new Map<object, ReadonlySet<string>>());
 
@@ -325,40 +326,53 @@ const consent = new LossConsent((k) => {
 
 /** The one change of a draft: a new revision, and no Save anyway for the
  * one before. */
-function putDraft(k: string, draft: Draft | null): void {
-  consent.revise(k);
-  if (draft) drafts.set(k, { draft });
-  else drafts.delete(k);
+function putDraft(ticket: string, target: string, draft: Draft | null): void {
+  consent.revise(writeKey(ticket, target));
+  if (!draft) {
+    removeDraft(ticket, target);
+    return;
+  }
+  const entries = drafts.get(ticket);
+  if (entries) entries.set(target, draft);
+  else drafts.set(ticket, new SvelteMap([[target, draft]]));
+}
+
+function removeDraft(ticket: string, target: string): void {
+  const entries = drafts.get(ticket);
+  if (entries?.delete(target) && entries.size === 0) drafts.drop(ticket);
 }
 
 /** The text being written to the target; reactive. */
 export function ticketDraft(ticket: string, target: string): TicketDraft | null {
-  const held = drafts.get(writeKey(ticket, target))?.draft;
+  const held = drafts.get(ticket)?.get(target);
   return held?.kind === 'text' ? held : null;
 }
 
 /** The comments of the ticket whose edit a person is writing; reactive. */
 export function ticketCommentDrafts(ticket: string): ReadonlySet<string> {
-  const prefix = writeKey(ticket, commentTarget(''));
+  const prefix = commentTarget('');
   const ids = new Set<string>();
-  for (const k of drafts.keys()) if (k.startsWith(prefix)) ids.add(k.slice(prefix.length));
+  const entries = drafts.get(ticket);
+  if (entries) {
+    for (const target of entries.keys()) if (target.startsWith(prefix)) ids.add(target.slice(prefix.length));
+  }
   return ids;
 }
 
 /** Opens or changes the text being written to the target, edited from
  * `from`. */
 export function setTicketDraft(ticket: string, target: string, text: string, from: string): void {
-  putDraft(writeKey(ticket, target), { kind: 'text', ticket, text, from });
+  putDraft(ticket, target, { kind: 'text', text, from });
 }
 
 /** Cancel: the draft goes, a text or a move's form. */
 export function dropTicketDraft(ticket: string, target: string): void {
-  putDraft(writeKey(ticket, target), null);
+  putDraft(ticket, target, null);
 }
 
 /** The move form open on the ticket; reactive. */
 export function ticketMoveDraft(ticket: string): TicketMoveDraft | null {
-  const held = drafts.get(writeKey(ticket, 'status'))?.draft;
+  const held = drafts.get(ticket)?.get('status');
   return held?.kind === 'move' ? held : null;
 }
 
@@ -366,7 +380,7 @@ export function ticketMoveDraft(ticket: string): TicketMoveDraft | null {
  * starting from the text the ticket shows for it: now when the ticket's
  * detail is held, else when it first lands. */
 export function openTicketMove(ticket: string, move: MoveView): void {
-  putDraft(writeKey(ticket, 'status'), { kind: 'move', ticket, move, bases: null, fields: new Map() });
+  putDraft(ticket, 'status', { kind: 'move', move, bases: null, fields: new Map() });
   const detail = trackerTicketDetail(ticket);
   if (detail) takeMoveBases(ticket, detail);
 }
@@ -377,23 +391,25 @@ function takeMoveBases(ticket: string, detail: DetailView): void {
   const open = ticketMoveDraft(ticket);
   if (!open || open.bases) return;
   const long = (open.move.fields ?? []).filter((f) => f.kind === 'rich_text' && f.editable);
-  putDraft(writeKey(ticket, 'status'), { ...open, bases: new Map(long.map((f) => [f.id, shownText(detail, f.id)])) });
+  putDraft(ticket, 'status', { ...open, bases: new Map(long.map((f) => [f.id, shownText(detail, f.id)])) });
 }
 
 /** Fills one field of the open move form. */
 export function setTicketMoveField(ticket: string, field: string, filled: MoveFieldDraft): void {
   const open = ticketMoveDraft(ticket);
   if (!open) return;
-  putDraft(writeKey(ticket, 'status'), { ...open, fields: new Map(open.fields).set(field, filled) });
+  putDraft(ticket, 'status', { ...open, fields: new Map(open.fields).set(field, filled) });
 }
 
 // A draft of a ticket no pane holds goes: no Issues pane's hold names it
 // and no ticket pane shows it or has it on its Back trail.
 function pruneDrafts(): void {
-  const panes = new Set(ticketPaneRefs().map(trackerTicketKey));
-  for (const [k, { draft }] of drafts) {
-    if (panes.has(draft.ticket)) continue;
-    if (![...draftHolders.values()].some((held) => held.has(draft.ticket))) putDraft(k, null);
+  const retained = new Set(ticketPaneRefs().map(trackerTicketKey));
+  for (const tickets of draftHolders.values()) for (const key of tickets) retained.add(key);
+  for (const ticket of drafts.keys()) {
+    if (retained.has(ticket)) continue;
+    for (const target of drafts.get(ticket)!.keys()) consent.revise(writeKey(ticket, target));
+    drafts.drop(ticket);
   }
 }
 
@@ -523,7 +539,7 @@ function write(
       // sees what the tracker holds before trying again.
       if (outcome.kind === 'refused' && outcome.refusal.reason === 'stale') void refreshTrackerTicket(t.key);
       const loss = consent.landed(k, outcome, acceptLoss);
-      if (outcome.kind === 'applied') drafts.delete(k);
+      if (outcome.kind === 'applied') removeDraft(t.key, target);
       return loss ? () => write(t, target, send, true, options) : null;
     },
     toast: (outcome, subject) => toastUnshown(

@@ -2,9 +2,15 @@ import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WriteView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import {
+  commentTarget,
+  dropTicketDraft,
   editTicketFields,
   fieldTarget,
+  holdTicketDrafts,
   loadTicketLinkTypes,
+  setTicketDraft,
+  ticketCommentDrafts,
+  ticketDraft,
   ticketLinkTypes,
   ticketWrite,
   type TicketWriteContext,
@@ -31,6 +37,40 @@ function applied(): WriteView {
 describe('trackerTicketWrites lifecycle', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('pruning the Back trail leaves the current comment window alone and it follows its own edits', () => {
+    const older = ticketCtx('old').key;
+    const current = ticketCtx('current').key;
+    const trail = holdTicketDrafts();
+    trail.set([older, current]);
+    setTicketDraft(older, 'new-comment', 'older', '');
+    const edits: string[][] = [];
+    const stop = $effect.root(() => {
+      $effect(() => { edits.push([...ticketCommentDrafts(current)]); });
+    });
+    try {
+      flushSync();
+      trail.set([current]);
+      flushSync();
+      expect(ticketDraft(older, 'new-comment')).toBeNull();
+      expect(edits).toEqual([[]]);
+
+      const target = commentTarget('first');
+      setTicketDraft(current, target, 'one', '');
+      flushSync();
+      setTicketDraft(current, target, 'two', '');
+      flushSync();
+      expect(ticketDraft(current, target)?.text).toBe('two');
+      dropTicketDraft(current, target);
+      flushSync();
+      setTicketDraft(current, commentTarget('next'), 'three', '');
+      flushSync();
+      expect(edits).toEqual([[], ['first'], [], ['next']]);
+    } finally {
+      stop();
+      trail.release();
+    }
   });
 
   it('clears detached backend reads while retaining open-form heldReads across idle trim', async () => {
