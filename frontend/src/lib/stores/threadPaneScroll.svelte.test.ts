@@ -6,6 +6,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __setSmoothingClockForTest, createThreadPane } from './thread.svelte';
+import { registerPaneForTest } from './panes.svelte';
+import { applyUserMessageReverted } from './eventsMessageRevert';
 import { type Item } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { buildPane, makeItem, makeThread, stubScrollController } from '../../test/helpers/chat';
@@ -116,20 +118,29 @@ describe('threadPaneScroll', () => {
       expect(pane.lastLiveContentAt).toBeLessThanOrEqual(after);
     });
 
-    it('pane.armStructuralSpring (edit-and-resend replacement) arms without stamping', async () => {
-      // The replacement is deliberately a one-shot: one append wants
-      // one spring window, not 500ms of spring eligibility for
-      // unrelated reflows.
-      const thread = makeThread({ id: 'thread-arm-composer' });
-      const pane = await buildPane(thread, [
-        makeItem({ id: 'seed', threadId: thread.id, turnIndex: 0, itemIndex: 0 }),
-      ]);
-      const markStructuralContentPending = attachMockScrollController(pane);
+    it.each([false, true])('arms only for a replacement the pane accepts (newer pages remaining=%s)', async (paged) => {
+      const thread = makeThread({ id: 'edit-and-resend' });
+      const turn = paged ? 0 : 1;
+      setBindingMock('ListThreadSliceAround', async () => ({
+        items: [makeItem({ id: 'previous', threadId: thread.id, turnIndex: turn, itemIndex: 0 })],
+        oldestTurnIndex: turn, newestTurnIndex: turn, hasMoreOlder: false, hasMoreNewer: paged,
+      }));
+      const pane = createThreadPane({ paneId: 'main' });
+      await pane.switchThread(thread);
+      registerPaneForTest('main', pane);
+      expect(pane.hasMoreNewer).toBe(paged);
+      const mark = attachMockScrollController(pane);
+      const replacement = makeItem({
+        id: 'resent', threadId: thread.id, turnIndex: 1, itemIndex: 0, kind: 'user_text', role: 'user',
+      });
 
-      pane.armStructuralSpring();
+      applyUserMessageReverted({
+        threadId: thread.id, userItemId: paged ? 'later' : 'previous', turnIndex: 1, replacement, draftPendingResend: true,
+      });
 
-      expect(markStructuralContentPending).toHaveBeenCalledTimes(1);
-      expect(pane.lastLiveContentAt).toBe(0);
+      expect(pane.items.map(row => row.id)).toEqual([paged ? 'previous' : 'resent']);
+      expect(mark).toHaveBeenCalledTimes(paged ? 0 : 1);
+      expect(pane.lastLiveContentAt > 0).toBe(!paged);
     });
 
     it('does not arm for update-only batches', async () => {

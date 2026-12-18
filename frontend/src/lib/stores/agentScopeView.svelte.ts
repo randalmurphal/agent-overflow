@@ -159,7 +159,6 @@ export function createAgentScopeView(
     getItemById: (id: string) => itemWindow.getItemById(id) ?? (id === scopeItemId || id === root?.id ? root : undefined),
     refreshFromBackend: owner.refresh,
     retryHistoryLoad: () => owner.refresh().catch(error => reportFrontendDiagnostic('Scoped history retry failed', errString(error))),
-    armStructuralSpring: scroll.armStructuralSpring,
     liveThinkingTailForItem: reveal.liveThinkingTailFor,
     liveThinkingWindowForItem: reveal.liveThinkingWindowFor,
     isItemSmoothing: reveal.isSmoothing,

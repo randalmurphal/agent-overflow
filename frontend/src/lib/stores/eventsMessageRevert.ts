@@ -162,7 +162,6 @@ export function applyUserMessageReverted(payload: UserMessageRevertedEvent | nul
   void removeReplicaWindow(payload.threadId);
   for (const pane of ingestPanes()) {
     if (pane.threadId !== payload.threadId) continue;
-    if (payload.replacement) pane.armStructuralSpring();
     pane.removeRevertedItems(payload.turnIndex, payload.keptAnchorTurnItemIds ?? []);
     if (payload.replacement?.threadId === payload.threadId) pane.applyProviderItemUpserts([payload.replacement]);
   }

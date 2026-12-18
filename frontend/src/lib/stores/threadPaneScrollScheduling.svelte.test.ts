@@ -19,7 +19,7 @@ it('arms a burst before the flush without scheduling a frame or a timer', async 
   const mark = vi.fn();
   const controller = stubScrollController({ markStructuralContentPending: mark });
   scroll.attach(controller);
-  for (let i = 0; i < 500; i++) scroll.armStructuralSpring();
+  for (let i = 0; i < 500; i++) scroll.armLiveContentAppendSpring();
   expect(mark).toHaveBeenCalledTimes(500);
   await tick();
   expect(vi.getTimerCount()).toBe(0);

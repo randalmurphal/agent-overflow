@@ -10,7 +10,7 @@ import type {
 } from './threadPaneShared';
 
 export interface ThreadPaneScrollOptions {
-  /** The pane's `loading` flag — a switch+load settle is a restore, not an append. */
+  /** While loading, the pane restores the existing conversation. */
   getLoading(): boolean;
   /** Discard navigation requested before a thread switch or clear. */
   getSwitchGeneration(): number;
@@ -48,7 +48,6 @@ export interface ThreadPaneScroll {
    * took one supersedes its navigation if it is still the current one.
    */
   withdrawScrollToItem(owner: object): void;
-  armStructuralSpring(): boolean;
   armInitialSliceWarmup(): boolean;
   armLiveContentAppendSpring(): void;
 }
@@ -56,73 +55,30 @@ export interface ThreadPaneScroll {
 export function createThreadPaneScroll(
   options: ThreadPaneScrollOptions,
 ): ThreadPaneScroll {
-  /**
-   * The scroll-to-item intent. Scroll side effects are DOM operations that
-   * do not live on the store, so the store holds the request and the
-   * timeline that can perform it takes it. Take-once: a remounted or
-   * second consumer cannot replay a request another one already ran.
-   */
+  // The mounted timeline takes a request once, even across remounts.
   let scrollToItemRequest: ScrollToItemRequest | null = $state.raw(null);
   let scrollToItemWithdrawal: ScrollToItemWithdrawal | null = $state.raw(null);
 
-  /**
-   * Live registration slot for the timeline's sticky-bottom controller.
-   * MessageTimeline registers its controller on mount so external surfaces
-   * (inspector panels, resizable panes) can acquire a `pauseAutoScroll()` lease while a
-   * gesture is in flight, preventing auto-follow from yanking the view
-   * mid-drag. The factory only knows about the minimal surface
-   * (`PaneScrollController`) — it never depends on the virtualizer or the DOM
-   * controller's full type, so the contract stays cheap to honour.
-   */
-  // `raw`, and load-bearing: a plain `$state` PROXIES the controller on
-  // assignment, so the object the pane hands back is never `===` the one that
-  // registered. Every identity check against it silently fails —
-  // `detach`'s "is this still mine" guard never matched, so the
-  // slot was never cleared and a torn-down controller (and through it the whole
-  // detached timeline subtree) stayed reachable from the pane for as long as the
-  // pane lived. A controller is a handle, not reactive data: nothing reads
-  // through it, and every consumer re-reads the slot itself.
+  // A teardown may arrive after the replacement has attached. Keep
+  // identity intact so detach only releases its own controller.
   let scrollController: PaneScrollController | null = $state.raw(null);
 
-  // Arm before the flush, including reveal releases and post-turn
-  // appends. The list reports growth and position shifts after its
-  // rows commit. A switch still loading its first slice is a restore.
-  function armStructuralSpring(): boolean {
-    if (!scrollController || options.getLoading()) return false;
+  // Arm synchronously so the list's first geometry delivery can glide.
+  // The live stamp also covers later preview and Markdown measurements.
+  function armLiveContentAppendSpring(): void {
+    if (!scrollController || options.getLoading()) return;
     scrollController.markStructuralContentPending();
-    return true;
+    options.stampLiveContent();
   }
 
-  /**
-   * Re-close the warm-up gate for the rows an initial slice just merged
-   * into an empty pane. See `PaneScrollController.armWarmup` for why the
-   * switch-edge arm alone does not survive the fetch, and
-   * `armStructuralSpring` above for the same synchronous-with-the-data
-   * ordering contract.
-   *
-   * Returns whether the gate was re-armed (the cold-load trace records
-   * it — a fetch that mounted rows without re-arming is this defect
-   * regressing).
-   *
-   * Gate: nothing mounted (`items` still empty — a genuinely empty
-   * thread). There is no cascade to hide, and holding the gate closed
-   * would sync-pin the first streamed tokens instead of gliding them and
-   * leave the pane behind an empty 2.5s failsafe. Empty panes stay
-   * visible, exactly as the placeholder→materialized path already treats
-   * them.
-   */
+  // A slow fetch can outlast the warm-up started on switch. Re-arm
+  // for the first slice only if it actually has rows to measure.
   function armInitialSliceWarmup(): boolean {
     if (options.getItemCount() === 0) return false;
     const controller = scrollController;
     if (!controller) return false;
     controller.armWarmup();
     return true;
-  }
-
-  // The structural mark covers the first delivery. The live stamp
-  // keeps the spring ready for the preview and markdown that follow.
-  function armLiveContentAppendSpring(): void {
-    if (armStructuralSpring()) options.stampLiveContent();
   }
 
   return {
@@ -167,7 +123,6 @@ export function createThreadPaneScroll(
       scrollToItemRequest = null;
       return request.switchGeneration === options.getSwitchGeneration() ? request.itemId : null;
     },
-    armStructuralSpring,
     armInitialSliceWarmup,
     armLiveContentAppendSpring,
   };
