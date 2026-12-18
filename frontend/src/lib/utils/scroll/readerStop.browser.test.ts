@@ -138,12 +138,15 @@ it('a gesture that leaves a nested box at its top and chains to the outer scroll
   const coalesced = coalesceNextScrollEvent(scroller);
   surface.resize(20);
   controller.applyMeasuredShift(20);
-  await wheelAt(100, 250, -60);
+  // A single wheel can reach the outer scroller across several frames.
+  // Check the full travel even if follow yields on the first one.
+  const deltaY = -60;
+  const readerTop = scroller.scrollTop + deltaY;
+  await wheelAt(100, 250, deltaY);
   await withinFrames(() => controller.owner !== 'following', 'the chained gesture escapes follow', 30);
   expect(coalesced(), 'the shift shared its scroll event with the chained travel').toBe(true);
   clock.release();
 
-  const readerTop = scroller.scrollTop;
   await streamPastGestureEnd(surface);
   expect(controller.owner).not.toBe('following');
   expect(scroller.scrollTop).toBe(readerTop);
