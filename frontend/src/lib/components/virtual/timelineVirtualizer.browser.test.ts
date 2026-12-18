@@ -60,6 +60,7 @@ function mountHarness(
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
+    onRowRender: (id: string) => void;
     onCompensation: (compensation: ScrollCorrection) => void;
     applyScrollTarget: (top: number) => void;
     onContentGeometry: (sample: ContentGeometrySample) => void;
@@ -273,6 +274,34 @@ describe('mount + tail seeding', () => {
     } finally {
       hit.mockRestore();
     }
+  });
+
+  it('renders an offscreen edit only when that row slides into the window', async () => {
+    const rendered: string[] = [];
+    const isExact = vi.fn(() => true);
+    const { harness, scrollEl } = mountHarness({
+      estimate: { at: () => ROW_PX, isExact },
+      onRowRender: (id) => rendered.push(id),
+    });
+    await waitForStableGeometry(scrollEl, 'mount');
+    scrollEl.scrollTop = 10 * ROW_PX + 10;
+    await waitForStableGeometry(scrollEl, 'mid-list');
+    const before = mountedRowIndexes(scrollEl);
+    const entering = before[before.length - 1] + 1;
+    const rows = harness.getRows().slice();
+    rows[entering] = { ...rows[entering], label: 'Edited while away' };
+    rendered.length = 0;
+    isExact.mockClear();
+    harness.setRows(rows);
+    await tick();
+    expect(isExact).not.toHaveBeenCalled();
+    expect(rendered).toEqual([]);
+
+    scrollEl.scrollTop += ROW_PX;
+    await waitForStableGeometry(scrollEl, 'one row later');
+    expect(mountedRowIndexes(scrollEl)).toEqual([...before.slice(1), entering]);
+    expect(rendered).toEqual([rows[entering].id]);
+    expect(rowEl(scrollEl, rows[entering].id)?.textContent).toContain('Edited while away');
   });
 
   it('delivers one event-time position to the controller, list and thumb', async () => {
