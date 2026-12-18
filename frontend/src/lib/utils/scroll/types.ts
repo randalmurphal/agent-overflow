@@ -220,7 +220,8 @@ export interface UseStickToBottomController {
   readerScrollActive(): boolean;
   /**
    * Monotonic counter bumped on every attributed outer-scroller reader input
-   * (wheel, key, touch, pointer gutter/middle-click, overlay scrollbar).
+   * (wheel, key, touch, pointer gutter/middle-click, overlay scrollbar)
+   * and on explicit requests to start reading.
    */
   readonly readerInputRevision: number;
   /** Apply the remaining row displacement measured after layout and any browser clamp. */
