@@ -1453,7 +1453,9 @@ function webKitSurface(top: number) {
   let nativeTop = top;
   Object.defineProperty(el, 'scrollTop', {
     get: () => state.scrollTop,
-    set: (value: number) => { nativeTop = state.scrollTop = Math.floor(value); },
+    set: (value: number) => {
+      nativeTop = state.scrollTop = Math.max(0, Math.min(Math.floor(value), state.scrollHeight - state.clientHeight));
+    },
   });
   Object.defineProperty(el, 'scrollBy', {
     value: (arg: ScrollToOptions | number, y?: number) => {

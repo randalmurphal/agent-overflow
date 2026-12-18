@@ -13,6 +13,7 @@
   // including the start and release of a drag that never moves.
 
   import { onDestroy } from 'svelte';
+  import { clamp } from '../../utils/math';
   import { canConsumeDelta } from '../../utils/scroll/wheelAttribution';
   import {
     readScrollMetrics,
@@ -341,7 +342,7 @@
   let scrolledPercent = $derived.by(() => {
     const scrollable = metrics.scrollHeight - metrics.clientHeight;
     if (scrollable <= 0) return 0;
-    return Math.round((metrics.scrollTop / scrollable) * 100);
+    return clamp(Math.round((metrics.scrollTop / scrollable) * 100), 0, 100);
   });
 
   function offsetWithinTrack(clientY: number): number {

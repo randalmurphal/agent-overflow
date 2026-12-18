@@ -20,7 +20,7 @@ function makeScroller(clientHeight: number, scrollHeight: number): HTMLElement {
   Object.defineProperty(el, 'scrollTop', {
     get: () => scrollTop,
     set: (next: number) => {
-      scrollTop = next;
+      scrollTop = Math.max(0, Math.min(next, el.scrollHeight - el.clientHeight));
       el.dispatchEvent(new Event('scroll'));
     },
     configurable: true,

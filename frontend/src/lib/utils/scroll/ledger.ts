@@ -48,6 +48,11 @@ export function remainingShift(el: ScrollMetrics, before: number, delta: number)
   return delta + before + travelSinceLayout(el, before, top) - top;
 }
 
+// A scrollbar drag takes over even on a list without a controller.
+export function claimScrollbarPosition(el: HTMLElement, top: number): number {
+  return claimScrollPosition(el, documentScrollGrid(el.ownerDocument), top, el.scrollHeight - el.clientHeight);
+}
+
 // A surface without a controller has no pending writes to reconcile.
 // Its layout corrections still have to compose with native travel.
 export function shiftWithContent(el: HTMLElement, delta: number): void {
@@ -564,7 +569,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     const target = measureTarget(el);
     const requested = top === 'bottom' ? target : top;
     const before = knownTop ?? el.scrollTop;
-    const after = claimScrollPosition(el, requested);
+    const after = claimScrollPosition(el, scrollGrid(), requested, target);
     commitPosition(after);
     return { before, after, requested, actualDelta: after - before };
   }
@@ -640,7 +645,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     }
 
     const requested = remaining + subpixelShiftResidual;
-    const sentDelta = applyScrollDelta(scrollEl, scrollGrid(), requested);
+    const sentDelta = applyScrollDelta(scrollEl, scrollGrid(), requested, liveRaw);
     const afterRaw = scrollEl.scrollTop;
     const after = clampBounded(afterRaw, maxScroll);
     const appliedDom = after - before;

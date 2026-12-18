@@ -103,6 +103,32 @@ function coalesceNextScrollEvent(scroller: HTMLElement): () => boolean {
   return () => suppressed;
 }
 
+it('keeps an explicit jump at the true end through idle and follows the next append', async () => {
+  const root = document.documentElement;
+  const previous = root.style.zoom;
+  cleanups.push(() => { root.style.zoom = previous; });
+  root.style.zoom = '1.25';
+  const { scroller, content, controller, grow } = mountSurface(VIEWPORT_PX + 150);
+  await frames(2);
+  scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+  const lastLine = content.getBoundingClientRect().bottom;
+  controller.stopFollowing();
+  scroller.scrollTop = 50;
+  await frames(2);
+  scroller.style.scrollBehavior = 'smooth';
+  controller.jumpToBottom();
+  expect(content.getBoundingClientRect().bottom).toBe(lastLine);
+  const until = performance.now() + PAST_GESTURE_END_MS;
+  do {
+    await raf();
+    expect(content.getBoundingClientRect().bottom).toBe(lastLine);
+  } while (performance.now() < until);
+  expect(controller.owner).toBe('following');
+  grow(50);
+  await waitFor(() => Math.abs(distanceToBottom(scroller)) <= 1, 'following the next append');
+  expect(controller.owner).toBe('following');
+});
+
 it('a gesture that leaves a nested box at its top and chains to the outer scroller under a pending shift escapes, and the view holds after it stops', async () => {
   const surface = mountSurface();
   const { scroller, content, controller } = surface;

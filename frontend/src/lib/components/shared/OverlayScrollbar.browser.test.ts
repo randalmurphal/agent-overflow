@@ -73,6 +73,19 @@ function mountOutsidePlacementScrollbar(restoreRange = () => {}): {
 }
 
 describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
+  it('reports at most 100% when zoom puts the last pixel beyond the rounded range', async () => {
+    const root = document.documentElement;
+    const previous = root.style.zoom;
+    onTestFinished(() => { root.style.zoom = previous; });
+    root.style.zoom = '1.25';
+    const { scroller, track } = mountOutsidePlacementScrollbar();
+    scroller.style.height = '100px';
+    (scroller.firstElementChild as HTMLElement).style.height = '102px';
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+    await waitFor(() => track.dataset.shown === 'true', 'scroll exposes the thumb');
+    expect(track.getAttribute('aria-valuenow')).toBe('100');
+  });
+
   it.each(['thumb', 'track'])('keeps a %s press on its original side when a prepend settles', async (part) => {
     const layout = createMeasuredScrollLayout((el, delta) => { el.scrollTop += delta; });
     const { scroller, track } = mountOutsidePlacementScrollbar(layout.settle);

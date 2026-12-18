@@ -13,7 +13,7 @@ afterEach(() => {
   window.dispatchEvent(new Event('resize'));
 });
 
-it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
+it.each([1, 1.25, 1.5, 2, 0.95, 0.9, 0.8, 0.75].flatMap((zoom) =>
   [30, 60, 90, 120, 144, 165, 220, 240, 360, 480].flatMap((hz) =>
     [false, true].map((streaming) => ({ zoom, hz, streaming }))),
 ))('a real scroller at $zoom scale / $hz Hz samples the continuous path through the real relative follow ledger (streaming=$streaming)', ({ zoom, hz, streaming }) => {
