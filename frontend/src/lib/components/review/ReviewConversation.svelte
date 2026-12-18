@@ -8,6 +8,7 @@
   import ReviewPRCommentField from './ReviewPRCommentField.svelte';
   import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
   import { requestReaderJump, watchReaderJumps } from '../../utils/scroll/readerInput';
+  import { revealDelta } from '../../utils/scroll/reveal';
   import { shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { relativeTime } from '../../utils/format';
@@ -169,8 +170,7 @@
     layout.settle();
     const view = scroller.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
-    if (align === 'start' || rect.top < view.top) scroller.scrollTop += rect.top - view.top;
-    else if (rect.bottom > view.bottom) scroller.scrollTop += Math.min(rect.bottom - view.bottom, rect.top - view.top);
+    shiftWithContent(scroller, revealDelta(view, rect, align));
     if (layout.top !== null) recordPlace(scroller);
     return rect.height > view.height ? scroller : el;
   }

@@ -11,6 +11,7 @@
   // press. Once revealed, each value voted offers to set the estimate on
   // the ticket's board row, most votes first. A poker failure shows here
   // and nowhere else.
+  import { focusInParent } from '../../utils/scroll/reveal';
   import type { TicketPoker, TrackerTicketAttachment } from '../../stores/trackerTicket.svelte';
   import { pokerEstimateChoice, pokerResult } from '../../stores/trackerTicketModel';
   import {
@@ -90,16 +91,14 @@
   /** The menu's Vote: the caret on the first card. */
   export function focusVote(): void {
     const first = deck?.querySelector<HTMLButtonElement>('[data-testid="ticket-poker-card"]');
-    first?.scrollIntoView({ block: 'nearest' });
-    first?.focus();
+    if (first) focusInParent(first);
   }
 
   /** The menu's Clear votes: its first press; the second is the
    * person's, here. */
   export function askClear(): void {
     clearing = true;
-    clearButton?.scrollIntoView({ block: 'nearest' });
-    clearButton?.focus();
+    if (clearButton) focusInParent(clearButton);
   }
 
   function clearVotes(): void {

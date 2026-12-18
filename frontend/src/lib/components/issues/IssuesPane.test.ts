@@ -9,6 +9,7 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as reveal from '../../utils/scroll/reveal';
 import { getAttachedBackends } from '../../stores/attachedBackends.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -1884,7 +1885,7 @@ describe('the ticket in the pane', () => {
       // A pane wide enough for the ticket beside the board, which it is
       // shown beside: the card stays in reach while the run goes on.
       const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-      const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+      const scrolled = vi.spyOn(reveal, 'revealInParent');
       try {
         setTicketPlacement('board', 'beside');
         project('p1', 'alpha', 1);
@@ -1917,7 +1918,7 @@ describe('the ticket in the pane', () => {
         scrolled.mockClear();
 
         await fireEvent.click(within(await cardMenuMore(view, '2')).getByTestId('issues-card-menu-start-work'));
-        await waitFor(() => expect(scrolled.mock.contexts).toContain(run));
+        await waitFor(() => expect(scrolled.mock.calls.some(([target]) => target === run)).toBe(true));
         expect(document.querySelector('[data-testid="start-work-form"]')).toBeNull();
         const button = within(screen).getByTestId('ticket-work-start') as HTMLButtonElement;
         expect(button.disabled).toBe(true);
@@ -5321,20 +5322,23 @@ describe("the board's summary row", () => {
     view.unmount();
   });
 
-  it('opens the dashboard that holds a tile that is not a set of tickets, at its widget', async () => {
-    const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+  it.each(['answers', 'fails'])('opens a tile’s dashboard at its widget when the first count %s', async (count) => {
+    const scrolled = vi.spyOn(reveal, 'revealInParent');
     try {
       const chart = { id: 'w_chart', title: 'Reviews per week', form: 'bars', width: 6, unit: 'tickets', bucket: 'period', how };
       const kept = { ...KEPT, widgets: [...KEPT.widgets, chart] };
       install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { pins: ['w_chart'] } as Partial<BoardView>) });
       setBindingMock('TrackerDashboards', async () => ({ dashboards: [OVERVIEW, kept], proposals: [], ask: '', tiles: { limits: {}, proposed: [], max: 5 } }));
-      setBindingMock('EvaluateTrackerDashboard', async () => answer());
+      setBindingMock('EvaluateTrackerDashboard', async (_sub: string, request: { widgets?: string[] }) => {
+        if (!request.widgets?.length && count === 'fails') throw new Error('dashboard_busy');
+        return answer();
+      });
       const view = mount();
       await fireEvent.click(await view.findByTestId('board-row-chip'));
       await waitFor(() => expect(view.getByTestId('issues-board-region').dataset.screen).toBe('dashboards'));
       await waitFor(() => expect(view.getByTestId('dashboard-title')).toHaveTextContent('Mine'));
       await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
-      expect((scrolled.mock.contexts[0] as HTMLElement).dataset.widgetCell).toBe('w_chart');
+      expect(scrolled.mock.calls[0]![0].dataset.widgetCell).toBe('w_chart');
       expect(getBindingMock('TrackerDashboardDrill')?.mock.calls ?? []).toHaveLength(0);
       view.unmount();
     } finally {
@@ -5356,29 +5360,6 @@ describe("the board's summary row", () => {
     tellPins(['stuck', 'finished']);
     await waitFor(() => expect(view.queryByTestId('board-row-error')).toBeNull());
     view.unmount();
-  });
-
-  it('opens a chart\'s dashboard at its widget when the first count fails', async () => {
-    const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
-    try {
-      const chart = { id: 'w_chart', title: 'Reviews per week', form: 'bars', width: 6, unit: 'tickets', bucket: 'period', how };
-      const kept = { ...KEPT, widgets: [...KEPT.widgets, chart] };
-      install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { pins: ['w_chart'] } as Partial<BoardView>) });
-      setBindingMock('TrackerDashboards', async () => ({ dashboards: [OVERVIEW, kept], proposals: [], ask: '', tiles: { limits: {}, proposed: [], max: 5 } }));
-      // The row's count answers; the dashboard's first count is refused.
-      setBindingMock('EvaluateTrackerDashboard', async (_sub: string, r: { widgets?: string[] }) => {
-        if (r.widgets?.length) return answer();
-        throw new Error('dashboard_busy');
-      });
-      const view = mount();
-      await fireEvent.click(await view.findByTestId('board-row-chip'));
-      await waitFor(() => expect(view.getByTestId('dashboard-title')).toHaveTextContent('Mine'));
-      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
-      expect((scrolled.mock.contexts[0] as HTMLElement).dataset.widgetCell).toBe('w_chart');
-      view.unmount();
-    } finally {
-      scrolled.mockRestore();
-    }
   });
 
   it('shows each series of a table whose series overlap, not their sum', async () => {

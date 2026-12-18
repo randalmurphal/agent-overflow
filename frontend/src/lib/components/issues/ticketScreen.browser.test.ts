@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import '../../../app.css';
+import { inPaneStrip } from '../../../test/helpers/paneStrip';
 import TicketScreen from './TicketScreen.svelte';
 import type { DetailView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { TrackerTicketAttachment, TrackerTicketState } from '../../stores/trackerTicket.svelte';
@@ -256,6 +257,40 @@ describe('the ticket\'s other fields', () => {
   });
 });
 
+describe('ticket menu destinations', () => {
+  it.each([
+    ['comment', 'ticket-comment-input'],
+    ['link', 'ticket-link-add'],
+    ['poker-vote', 'ticket-poker-card'],
+    ['poker-clear', 'ticket-poker-clear'],
+    ['points', 'ticket-field-input'],
+  ])('reveals %s within the ticket', async (item, destination) => {
+    setBindingMock('TrackerPokerSupport', async () => ({ available: true }));
+    setBindingMock('TrackerLinkTypes', async () => []);
+    const detail = { ...DETAIL, description: 'A ticket with several paragraphs.\n\n'.repeat(30) };
+    const { host } = mountWith(390, { detail, project: null });
+    const strip = inPaneStrip(host);
+    // The deck and comment caret are left-aligned. Cover that edge.
+    if (item.startsWith('poker') || item === 'comment') {
+      strip.style.width = '210px';
+      strip.scrollLeft = strip.scrollWidth;
+    }
+    const before = strip.scrollLeft;
+    const find = (id: string) => document.querySelector<HTMLElement>('[data-testid="' + id + '"]');
+    await waitFor(() => !!find('ticket-poker-fold'), 'the ticket');
+    find('ticket-menu-button')!.click();
+    const action = 'ticket-menu-' + item;
+    await waitFor(() => !!find(action), action);
+    find(action)!.click();
+    await waitFor(() => item === 'link' ? !!find('ticket-link-form') : !!find(destination) && document.activeElement === find(destination), destination);
+    const rect = find(destination)!.getBoundingClientRect();
+    const view = find('ticket-content')!.getBoundingClientRect();
+    expect(rect.top).toBeGreaterThanOrEqual(view.top - 1);
+    expect(rect.bottom).toBeLessThanOrEqual(view.bottom + 1);
+    expect(strip.scrollLeft).toBe(before);
+  });
+});
+
 describe('a Start work asked for', () => {
   function work(): void {
     noteProject('p1', HOME_BACKEND);
@@ -270,6 +305,7 @@ describe('a Start work asked for', () => {
       it(`shows its form ${width} wide, the ticket's detail ${order === 'detail first' ? 'there when it mounts' : 'arriving after it is measured'}`, async () => {
         work();
         const ticket = mountTicket(width, { detail: order === 'detail first' ? DETAIL : null });
+        const strip = inPaneStrip(ticket.host);
         if (order === 'measured first') {
           await waitFor(() => ticket.host.querySelector('[data-testid="ticket-screen"]') !== null, 'the ticket');
           expect(form()).toBeNull();
@@ -281,8 +317,11 @@ describe('a Start work asked for', () => {
         // Work is the one in the layout the ticket settled on: in the
         // Details rail over a narrow ticket, open for it.
         const rail = ticket.host.querySelector<HTMLElement>('[data-testid="ticket-rail"]');
-        expect(rail?.querySelector('[data-testid="ticket-work"]')).not.toBeNull();
+        const start = rail!.querySelector<HTMLElement>('[data-testid="ticket-work-start"]')!.getBoundingClientRect();
+        expect(start.top).toBeGreaterThanOrEqual(rail!.getBoundingClientRect().top - 1);
+        expect(start.bottom).toBeLessThanOrEqual(rail!.getBoundingClientRect().bottom + 1);
         expect(ticket.host.querySelector('[data-testid="ticket-narrow-row"]') !== null).toBe(width < 720);
+        expect(strip.scrollLeft).toBe(0);
       });
     }
   }

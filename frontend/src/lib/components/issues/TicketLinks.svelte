@@ -19,6 +19,7 @@
   // ticket's subtasks, a Linear issue's sub-issues) are a group of the same
   // rows with no Remove, since no link holds them there, and the pages the
   // ticket links to outside the tracker are a group of links.
+  import { revealInParent } from '../../utils/scroll/reveal';
   import TicketPin, { type PinControl } from './TicketPin.svelte';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import Link from '@lucide/svelte/icons/link';
@@ -72,7 +73,7 @@
 
   /** Opens the link form, as the ticket's menu does. */
   export function add(): void {
-    addButton?.scrollIntoView({ block: 'nearest' });
+    if (addButton) revealInParent(addButton);
     adding = true;
   }
 

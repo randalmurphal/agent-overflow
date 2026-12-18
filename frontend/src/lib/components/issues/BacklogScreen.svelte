@@ -358,6 +358,7 @@
 <ListViewport
   bind:scroller={scrollEl}
   owner={scrollHost}
+  {@attach scrollHost.watchReveals}
   onGeometry={onScroll}
   scrollbarLabel="Scroll backlog"
   class="pb-6"
