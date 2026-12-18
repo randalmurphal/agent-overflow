@@ -2407,7 +2407,7 @@ describe('<Composer>', () => {
     setBindingMock('SaveDraft', async () => {
       throw new Error('disk full');
     });
-    const deleted = setBindingMock('DeleteThread', async () => {});
+    const deleted = setBindingMock('DeleteThread', async () => ({}));
 
     const { getByTestId, findByText } = render(Composer, { props: { pane, draft } });
     await findByText('Implement');
@@ -2465,7 +2465,7 @@ describe('<Composer>', () => {
       throw new Error('disk full');
     });
     const removeWorktree = setBindingMock('RemoveOtherWorktree', async () => ({ workspace: {}, reattached: [] }));
-    const deleted = setBindingMock('DeleteThread', async () => {});
+    const deleted = setBindingMock('DeleteThread', async () => ({}));
 
     const { getByTestId, findByText } = render(Composer, { props: { pane, draft } });
     await findByText('Implement');
@@ -2519,7 +2519,7 @@ describe('<Composer>', () => {
       throw new Error('branch exists');
     });
     const save = setBindingMock('SaveDraft', async () => {});
-    const deleted = setBindingMock('DeleteThread', async () => {});
+    const deleted = setBindingMock('DeleteThread', async () => ({}));
 
     const { getByTestId, findByText } = render(Composer, { props: { pane, draft } });
     await findByText('Implement');

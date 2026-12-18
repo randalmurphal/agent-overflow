@@ -61,7 +61,7 @@ it('applies the rows moved by the rollback of a failed seed', async () => {
       reattached: [{ ...onChildWorktree, workspacePath: '/repo', worktreePath: '', branch: 'main' }],
     };
   });
-  setBindingMock('DeleteThread', async () => {});
+  setBindingMock('DeleteThread', async () => ({}));
   const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     expect(await implementProposedPlanInNewThread(source, { threadId: 'plan-source', itemId: 'plan', payloadId: 'payload' })).toBe(false);
@@ -92,7 +92,7 @@ describe('rollback of a failed seed from a source in a worktree', () => {
       return { workspace: { workspacePath: '/repo', worktreePath: '', branch: 'main' }, reattached: [] };
     });
     const deleted: string[] = [];
-    setBindingMock('DeleteThread', async (threadId: string) => { deleted.push(threadId); });
+    setBindingMock('DeleteThread', async (threadId: string) => { deleted.push(threadId); return {}; });
     return { source, removed, deleted, removeOther };
   }
 

@@ -677,7 +677,7 @@ describe('open with agent', () => {
     setBindingMock('OpenPRThread', async () => {
       throw new Error("open PR thread: 'feature-1' is already checked out");
     });
-    const del = setBindingMock('DeleteThread', async () => undefined);
+    const del = setBindingMock('DeleteThread', async () => ({}));
     expect(await openPRThread(PANE)).toBe(false);
     expect(del).not.toHaveBeenCalled();
   });

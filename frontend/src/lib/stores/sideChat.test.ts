@@ -42,7 +42,7 @@ beforeEach(() => {
   installPaneMocks();
   setBindingMock('ForkSideChat', async () => FORK);
   setBindingMock('PromoteScratchThread', async () => makeThread({ ...FORK, mode: 'plan' }));
-  setBindingMock('DeleteThread', async () => {});
+  setBindingMock('DeleteThread', async () => ({}));
 });
 
 afterEach(() => {

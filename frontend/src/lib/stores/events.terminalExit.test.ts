@@ -77,7 +77,7 @@ beforeEach(async () => {
   // Reset the threads store to a known-empty baseline.
   setBindingMock('ListThreads', async () => []);
   await loadSidebarCatalogs();
-  deleteThread = setBindingMock('DeleteThread', async () => undefined);
+  deleteThread = setBindingMock('DeleteThread', async () => ({}));
   cleanupEvents = setupEventListeners();
 });
 

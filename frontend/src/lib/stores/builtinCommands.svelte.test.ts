@@ -2342,7 +2342,7 @@ describe('pane navigation into a terminal pane', () => {
       hosted.replaceThread(makeFixtureThread({ id: 'hosted', mode: 'chat' }));
       registerPaneForTest(companion.paneId, hosted);
       // A side chat's close deletes its fork.
-      setBindingMock('DeleteThread', async () => null);
+      setBindingMock('DeleteThread', async () => ({}));
       registerFixtureCommands(left);
       const leftComposer = mountComposerForPane('main');
       const hostedComposer = mountComposerForPane(companion.paneId);
