@@ -93,6 +93,7 @@
   }
   let receiverLabels = $derived(subagentDisplayLabels(view?.items ?? [], view?.pane?.thread?.provider));
   let windowOwner = $derived(view ? {
+    get lastLiveContentAt() { return live ? view?.pane.lastLiveContentAt : undefined; },
     attach: view.pane.attachScrollController,
     detach: view.pane.detachScrollController,
     itemIds(node: DigestNode): Iterable<string> {
@@ -122,7 +123,7 @@
       <button class="text-xs text-accent" onclick={() => view?.pane.retryHistoryLoad()}>Retry</button>
     {/if}
     {#if !view?.gone && nodes.length > 0}
-      <SubagentBodyClip getKey={node => node.kind === 'boundary' ? `boundary:${node.id}` : timelineNodeKey(node)} {nodes} depth={1} {live} {maxHeight} {renderNode} {windowOwner} />
+      <SubagentBodyClip getKey={node => node.kind === 'boundary' ? `boundary:${node.id}` : timelineNodeKey(node)} {nodes} depth={1} {maxHeight} {renderNode} {windowOwner} />
     {:else if !view?.gone && !view?.error}
       <p class="text-xs text-text-secondary italic">{view?.pane.loading ? 'Loading activity…' : digestItemId ? 'No activity yet.' : 'No tool activity yet.'}</p>
     {/if}

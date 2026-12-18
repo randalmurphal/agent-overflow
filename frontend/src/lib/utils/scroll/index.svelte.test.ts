@@ -8,7 +8,6 @@ import type { ScrollCorrection } from '../virtual/types';
 import { registerNestedScroller } from './wheelAttribution';
 import { GESTURE_SESSION_GAP_MS } from './readerInput';
 import { RETAIN_ANIMATION_DURATION_MS } from './spring';
-import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../liveContentActivity';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
 import { getSettings } from '../../stores/settings.svelte';
 import {
@@ -2377,7 +2376,7 @@ describe('createUseStickToBottomController — spring chase', () => {
 
     liveContent = true;
     controller = createUseStickToBottomController({
-      liveContentActive: () => liveContent,
+      lastLiveContentAt: () => liveContent ? mockNow : undefined,
     });
     controller.attach(scrollEl, contentEl);
   });
@@ -3274,7 +3273,6 @@ describe('createUseStickToBottomController — spring chase', () => {
       localGeom = { scrollHeight: 1000, clientHeight: 600, scrollTop: 400, contentHeight: 800 };
       stubGeometry(localScrollEl, localContentEl, localGeom);
       const options: UseStickToBottomOptions = {
-        liveContentActive: () => false,
         quietContextSignal: opts.signal,
       };
       localController = createUseStickToBottomController(options);
@@ -3586,7 +3584,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       // Fresh controller + geometry for the dropped-frames run.
       controller.detach();
       MockResizeObserver.instances = [];
-      controller = createUseStickToBottomController({ liveContentActive: () => liveContent });
+      controller = createUseStickToBottomController({ lastLiveContentAt: () => liveContent ? mockNow : undefined });
       geom.scrollHeight = 1000;
       geom.contentHeight = 800;
       geom.scrollTop = 400;
@@ -6472,7 +6470,7 @@ describe('createUseStickToBottomController — spring chase', () => {
 
     it('spring sentinel cancels cleanly when live content goes inactive (turn ends)', async () => {
       // The sentinel must not keep the spring alive after the turn ends.
-      // When liveContentActive() goes false, the next sentinel tick
+      // When the last content stamp expires, the next sentinel tick
       // sees wantsSpringNow=false, the retain window is expired, and the
       // standard cancel branch fires.
       const ro = getRO();
@@ -6690,9 +6688,9 @@ describe('createUseStickToBottomController — spring chase', () => {
       let lastContentAt = 0;
       controller.detach();
       controller = createUseStickToBottomController({
-        liveContentActive: () => {
+        lastLiveContentAt: () => {
           if (contentAdvancing) lastContentAt = mockNow;
-          return isLiveContentActive(mockNow, lastContentAt, LIVE_CONTENT_ACTIVE_HOLD_MS);
+          return lastContentAt;
         },
       });
       controller.attach(scrollEl, contentEl);
@@ -6794,7 +6792,7 @@ describe('createUseStickToBottomController — spring chase', () => {
           g.scrollTop = clamped >= max ? Math.max(0, max - 1) : clamped;
         },
       });
-      controller = createUseStickToBottomController({ liveContentActive: () => liveContent });
+      controller = createUseStickToBottomController({ lastLiveContentAt: () => liveContent ? mockNow : undefined });
       controller.attach(scrollEl, contentEl);
 
       const ro = getRO();
@@ -6895,7 +6893,7 @@ describe('createUseStickToBottomController — external content-geometry source'
     liveContent = false;
     signal = undefined;
     controller = createUseStickToBottomController({
-      liveContentActive: () => liveContent,
+      lastLiveContentAt: () => liveContent ? mockNow : undefined,
       // Live-read like production: `signal === undefined` models the
       // option being absent (the getter itself returns undefined).
       get quietContextSignal() {
@@ -7626,7 +7624,7 @@ describe('createUseStickToBottomController — write-refusal diagnostics wiring'
       },
     });
 
-    controller = createUseStickToBottomController({ liveContentActive: () => true });
+    controller = createUseStickToBottomController({ lastLiveContentAt: () => mockNow });
     controller.attach(scrollEl, contentEl);
     controller.skipWarmup();
   });

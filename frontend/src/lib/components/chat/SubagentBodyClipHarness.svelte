@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nowMs } from '../../utils/clock';
   import { makeItem } from '../../../test/helpers/chat';
   import { timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
   import type { PaneScrollController } from '../../stores/threadPaneShared';
@@ -6,6 +7,7 @@
 
   let { onController }: { onController?: (controller: PaneScrollController | null) => void } = $props();
   const windowOwner = {
+    lastLiveContentAt: 0,
     attach: (controller: PaneScrollController) => onController?.(controller),
     detach: () => onController?.(null),
     itemIds: (node: TimelineNode) => node.kind === 'leaf' ? [node.item.id] : [],
@@ -24,12 +26,16 @@
       }),
     })),
   );
+  function append() {
+    windowOwner.lastLiveContentAt = nowMs();
+    count += 1;
+  }
 </script>
 
-<button type="button" data-testid="append-row" onclick={() => count += 1}>Append</button>
+<button type="button" data-testid="append-row" onclick={append}>Append</button>
 {#snippet renderNode(node: TimelineNode)}
   <div class="h-8" data-testid="clip-row" data-item-id={node.kind === 'leaf' ? node.item.id : undefined}>
     {node.kind === 'leaf' ? node.item.summary : node.kind}
   </div>
 {/snippet}
-<SubagentBodyClip getKey={timelineNodeKey} {nodes} depth={1} live={true} {renderNode} {windowOwner} />
+<SubagentBodyClip getKey={timelineNodeKey} {nodes} depth={1} {renderNode} {windowOwner} />

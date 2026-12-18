@@ -945,31 +945,25 @@ growth and needs no promotion-specific input.
 
 ### Liveness is a separate question
 
-`lastLiveContentAt` still exists, and `ThreadPane` still stamps it
-whenever live timeline content advances: assistant prose, thinking,
-compaction reasoning, direct text patches, visible-field updates to
-already mounted rows (a running tool row growing its output preview per
-flush window, or running→completed result chrome landing), and wire
-appends / reveal-gate releases entering the loaded tail (via
-`armLiveContentAppendSpring`, below). `MessageTimeline` turns it into a boolean with `isLiveContentActive(now, lastLiveContentAt,
-LIVE_CONTENT_ACTIVE_HOLD_MS)` and pass it as the controller's
-`liveContentActive` option. Stamps are scoped to the row's transcript;
-agent children and nested completion siblings do not mark the main
-transcript live. Each mounted agent scope subscribes for its own lifetime.
-Unchanged summary patches do not stamp activity.
+Each controller reads `lastLiveContentAt` for its own surface. A transcript
+records the time when prose, reasoning, tool previews or results advance,
+and when an append or reveal enters its loaded tail. A child agent has its
+own transcript clock. Its work cannot keep the main timeline active.
+Keeping the same running status does not renew the clock. A change to
+that status can update the row and advance it.
+An activity run reads the pane's clock while at the tail. Background task
+output has its own append time.
 
-It answers a different question: **is more content expected imminently?**
-The live signal retires the initial cold-load settle window. It also serves
-two ongoing motion consumers:
+The controller treats an advance as live for 500 ms. Live output retires
+the cold-load settle window and affects two motion decisions.
 
-1. **The spring sentinel** (`spring.ts`). When a chase arrives and no
-   target change has landed within `RETAIN_ANIMATION_DURATION_MS`, an
-   active liveness reading keeps the sentinel alive across the gap
-   instead of cancelling. That is what holds `springActive` true for
-   the springActive-keyed resolver carve-outs (negative-delta,
-   overshoot, idle deadband) through an inter-chunk pause. Without the
-   distinction the sentinel would be immortal: a permanent 60Hz rAF per
-   pane, since growth alone would always want a spring.
+1. **The spring sentinel** (`spring.ts`). At the target, a live chase
+   lets its velocity decay for up to `RETAIN_ANIMATION_DURATION_MS`
+   after a target change. It keeps checking the sampled position while
+   content is live. A clamp can change that position without a new
+   target. The resolver's active-spring rules for shrink, overshoot
+   and the idle deadband apply throughout this interval. A quiet
+   stream lets the controller verify the final position and stop.
 2. **The viewport path** (`notifyLiveContentMaybeGrew`). That entry
    point also carries *viewport* changes (the composer growing under a
    multi-line draft), where an instant pin is correct while the thread
@@ -999,10 +993,7 @@ two ongoing motion consumers:
    canceled catch-up. The reconnect cases in `utils/scroll/index.svelte.test.ts`
    cover the clamp with and without a concurrent real wheel gesture.
 
-Getting liveness wrong is cheap by construction: the worst outcome is a
-sentinel restart or one extra rAF, never a teleport. The 500ms hold is
-pure tuning, and unlike the latch it replaced it is not load-bearing for
-motion quality.
+Content growth can start another glide after any length of silence.
 
 A structural append has a separate 250 ms window. It preserves the
 displacement of a new row even when rows above it shrink by as much

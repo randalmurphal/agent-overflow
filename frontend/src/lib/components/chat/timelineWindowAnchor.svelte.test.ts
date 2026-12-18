@@ -24,7 +24,7 @@ function makeHarness({
   const scrollToIndex = vi.fn();
   const getScrollOffset = vi.fn(() => 0);
   const saveScrollSnapshot = vi.fn();
-  const stick = createUseStickToBottomController({ liveContentActive: () => true });
+  const stick = createUseStickToBottomController({ lastLiveContentAt: () => performance.now() });
   const scrollEl = document.createElement('div');
   const geometry = { scrollHeight: 750, clientHeight: 200, scrollTop: 0, contentHeight: 750 };
   stubGeometry(scrollEl, document.createElement('div'), geometry);

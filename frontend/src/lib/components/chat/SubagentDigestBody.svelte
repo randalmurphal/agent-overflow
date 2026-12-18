@@ -11,7 +11,6 @@
     children,
     descendantCount,
     keepFinalText,
-    live,
     depth,
     maxHeight,
     renderNode,
@@ -23,7 +22,6 @@
     /** How many rows the agent has in total, loaded or not. */
     descendantCount: number;
     keepFinalText: boolean;
-    live: boolean;
     /** Depth the digest rows render at (the host's depth + 1). */
     depth: number;
     /** CSS max-height of the clip; the clip's own default when omitted. */
@@ -54,6 +52,6 @@
       Intermediate output only. Open the agent pane for the full transcript.
     </p>
   {:else}
-    <SubagentBodyClip getKey={timelineNodeKey} nodes={bodyNodes} {depth} {live} {maxHeight} {renderNode} />
+    <SubagentBodyClip getKey={timelineNodeKey} nodes={bodyNodes} {depth} {maxHeight} {renderNode} />
   {/if}
 </div>

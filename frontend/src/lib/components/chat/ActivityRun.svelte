@@ -42,10 +42,6 @@
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import { createLifetime, type Lifetime } from '../../utils/lifetime';
   import { nowMs } from '../../utils/clock';
-  import {
-    isLiveContentActive,
-    LIVE_CONTENT_ACTIVE_HOLD_MS,
-  } from '../../utils/liveContentActivity';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import ActivityRunBoundary from './ActivityRunBoundary.svelte';
   import ActivityRunHeader from './ActivityRunHeader.svelte';
@@ -110,12 +106,7 @@
 
   function createStick(): UseStickToBottomController {
     return createUseStickToBottomController({
-      liveContentActive: () =>
-        isTail && isLiveContentActive(
-          nowMs(),
-          pane.lastLiveContentAt,
-          LIVE_CONTENT_ACTIVE_HOLD_MS,
-        ),
+      lastLiveContentAt: () => isTail ? pane.lastLiveContentAt : undefined,
       onElementGeometry: processClipGeometry,
       onElementScroll: onClipScroll,
       onScrollTopWritten: (top, kind) => {

@@ -14,7 +14,7 @@ const [reference, surface] = document.querySelectorAll('section');
 const content = surface.querySelector('div')!;
 let comparing = true;
 const stream = createUseStickToBottomController({
-  liveContentActive: () => true,
+  lastLiveContentAt: () => performance.now(),
   onScrollTopWritten(top, kind) {
     if (comparing) reference.scrollTop = top;
     else if (kind === 'follow') document.title = String(top);

@@ -53,6 +53,16 @@ function fakeRefreshTimers(): void {
 }
 
 describe('live subagent children', () => {
+  it('advances only the digest clock when a running tool adds a preview', async () => {
+    const tool = row('output', 1, { kind: 'tool_call', status: 'running', payloadKind: 'tool_result' });
+    const pane = await setup([root, tool]);
+    const digest = await open(pane, true);
+    expect(digest.pane.lastLiveContentAt).toBe(0);
+    push({ ...tool, payloadMeta: JSON.stringify({ preview: 'First line' }) });
+    expect(digest.pane.lastLiveContentAt).toBeGreaterThan(0);
+    expect(pane.lastLiveContentAt).toBe(0);
+  });
+
   it('reach the agent pane and an expanded card while the thread window keeps no state for them', async () => {
     const pane = await setup([root]);
     const agentView = await open(pane);

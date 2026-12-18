@@ -30,6 +30,7 @@ import { createReconnectRecovery } from './reconnect';
 import { createSpringChase } from './spring';
 import type { SpringWriteRefusalEvent } from './springTypes';
 import { nowMs } from '../clock';
+import { isLiveContentActive } from '../liveContentActivity';
 import { trace } from './trace';
 import type {
   AttributedReaderInput,
@@ -148,7 +149,8 @@ export function createUseStickToBottomController(
   // This does NOT gate whether growth animates — see resolver.ts
   // resolveContentDelivery.
   function liveContentActiveNow(): boolean {
-    return options.liveContentActive?.() === true;
+    const stamp = options.lastLiveContentAt?.();
+    return stamp !== undefined && isLiveContentActive(nowMs(), stamp);
   }
 
   // Write-refusal promotion (spring.ts, "Write-refusal guard"). The

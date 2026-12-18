@@ -283,7 +283,6 @@ can also be a prepend.
 | Candidate | First experiment | Keep if the experiment fails |
 |---|---|---|
 | Structural hint expiry and reflow windows | Tie append eligibility to a specific projection and commit. Separately delay an island after width change and after a real append. Test shrink with a newer bottom ahead. | The existing classification if no owner can distinguish late effects at decision time. A first measurement alone cannot decide this. |
-| Frames while parked in `spring.ts` | Keep armed policy state, integrate elapsed decay on wake, trace every current reason to wake. Compare a long provider pause, rapid bursts, drag, a missed echo, shrink and regrowth, reduced motion and reconnect. | Parked frames when no other signal can meet the same delivery order. Never equate a parked chase with an inactive one. |
 | Browser tiling control in `MessageTimeline` | Isolate the existing 2049 px WebKit rule with its clip and true row width. Compare short streaming, threshold crossings, terminal release, hit testing and graphics footprint with and without it. | A local renderer optimization where the measured cost justifies it. Other surfaces should not inherit a width override. |
 
 Keep bounded queue delivery, intent freshness, animation integration and

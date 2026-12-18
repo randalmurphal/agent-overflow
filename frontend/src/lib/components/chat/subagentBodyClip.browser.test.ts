@@ -23,7 +23,10 @@ describe('subagent body clip', () => {
   it('caps and virtualizes a long digest, then follows appended work at the bottom', async () => {
     const resizeObserverErrors = captureResizeObserverLoopErrors();
     onTestFinished(resizeObserverErrors.stop);
-    const { getByTestId, container } = render(SubagentBodyClipHarness);
+    const holder: { controller: PaneScrollController | null } = { controller: null };
+    const { getByTestId, container } = render(SubagentBodyClipHarness, {
+      props: { onController: value => { holder.controller = value; } },
+    });
     const clip = getByTestId('subagent-group-scroll');
 
     await waitFor(
@@ -38,13 +41,21 @@ describe('subagent body clip', () => {
     expect(clip.clientHeight).toBeLessThanOrEqual(Math.min(window.innerHeight / 2, 320) + 1);
     expect(container.querySelectorAll('[data-testid="clip-row"]').length).toBeLessThan(180);
 
+    holder.controller?.markStructuralContentPending();
     await fireEvent.click(getByTestId('append-row'));
-    for (let i = 0; i < 4; i += 1) await raf();
+    await waitFor(() => holder.controller?.autoScrollInFlight() === false, 'first append settled');
     await waitFor(
       () => Math.abs(distanceFromBottom(clip)) <= 2,
       'subagent digest appended bottom',
     );
     expect(container.textContent).toContain('Read row 180');
+
+    // A new row can glide after the previous append has settled.
+    await fireEvent.click(getByTestId('append-row'));
+    await waitFor(() => holder.controller?.autoScrollInFlight() === true, 'gliding after silence');
+    await waitFor(() => holder.controller?.autoScrollInFlight() === false, 'idle while the agent waits');
+    expect(Math.abs(distanceFromBottom(clip))).toBeLessThanOrEqual(2);
+    expect(container.textContent).toContain('Read row 181');
     expect(resizeObserverErrors.messages).toEqual([]);
   });
 

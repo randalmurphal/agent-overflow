@@ -36,9 +36,21 @@ for (const returnPath of ['switch', 'reopen'] as const) {
       const scroll = page.getByTestId('message-timeline-scroll');
       const gap = () => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
       const innerGap = () => tail.getByTestId('activity-run-clip').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
-      await expect.poll(gap).toBeLessThan(1);
+      const expectVisibleTail = async () => {
+        await expect.poll(async () => {
+          const bottom = (await tail.boundingBox())!;
+          const composer = (await page.getByTestId('composer-overlay').boundingBox())!;
+          return bottom.y + bottom.height <= composer.y;
+        }).toBe(true);
+        await expect(page.getByRole('button', { name: 'Jump to bottom' })).toHaveCount(0);
+      };
+      // Eleven Bash rows fill 286px of the 288px clip. If the next batch
+      // fills the last 2px while idle, follow stays within its 4px band
+      // (AUTO_FOLLOW_BOTTOM_EPSILON_PX). Check exact placement on return.
+      await expect.poll(gap).toBeLessThanOrEqual(4);
       await expect.poll(innerGap).toBeLessThan(1);
       await expect(tail.getByTestId('activity-run-later')).toHaveCount(0);
+      await expectVisibleTail();
       if (returnPath === 'switch') {
         await page.getByTestId('thread-row').getByText('Away', { exact: true }).click();
         await expect(page.getByText('Away answer.', { exact: true })).toBeVisible();
@@ -75,12 +87,7 @@ for (const returnPath of ['switch', 'reopen'] as const) {
       await expect(tail.getByTestId('activity-run-header-counts')).toContainText(`${initialCount + awayCount} Bash`);
       await expect(tail.getByTestId('activity-run-later')).toHaveCount(0);
       await expect.poll(gap).toBeLessThan(1);
-      await expect.poll(async () => {
-        const bottom = (await tail.boundingBox())!;
-        const composer = (await page.getByTestId('composer-overlay').boundingBox())!;
-        return bottom.y + bottom.height <= composer.y;
-      }).toBe(true);
-      await expect(page.getByRole('button', { name: 'Jump to bottom' })).toHaveCount(0);
+      await expectVisibleTail();
       if (returnSamples) {
         const samples = await returnSamples;
         expect(samples.length).toBeGreaterThan(30);
@@ -91,6 +98,7 @@ for (const returnPath of ['switch', 'reopen'] as const) {
       await expect(tail.getByTestId('activity-run-header-counts')).toContainText(`${initialCount + awayCount + backCount} Bash`);
       await expect(tail.getByTestId('activity-run-later')).toHaveCount(0);
       await expect.poll(gap).toBeLessThan(1);
+      await expectVisibleTail();
     });
   }
 }

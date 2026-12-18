@@ -16,7 +16,6 @@
     nodes,
     getKey,
     depth,
-    live,
     maxHeight = 'min(50vh, 20rem)',
     renderNode,
     windowOwner,
@@ -24,11 +23,11 @@
     nodes: T[];
     getKey: (node: T) => string;
     depth: number;
-    live: boolean;
     /** CSS max-height of the clip's viewport. */
     maxHeight?: string;
     renderNode: Snippet<[T, number]>;
     windowOwner?: {
+      readonly lastLiveContentAt: number | undefined;
       attach(controller: PaneScrollController): void;
       detach(controller: PaneScrollController): void;
       itemIds(node: T): Iterable<string>;
@@ -39,7 +38,7 @@
     import.meta.env.MODE === 'test' && typeof window !== 'undefined' && 'happyDOM' in window;
   const estimate = createRowEstimate({ defaultSize: 36 });
   const stick = createUseStickToBottomController({
-    liveContentActive: () => live,
+    lastLiveContentAt: () => windowOwner?.lastLiveContentAt,
   });
   // A layout pause inside a clip leaves the bottom edge in charge.
   const scrollHost: ControlledVirtualizerScrollHost = {
