@@ -49,7 +49,7 @@ export interface ContentObserverDeps {
   readBottomGeometry(metrics?: ScrollMetrics): BottomGeometry;
   /** A viewport-only sample uses the controller's shared geometry policy. */
   viewportGeometryChanged(geometry: BottomGeometry): void;
-  acceptVirtualGrowth(height: number, viewportHeight: number): BottomGeometry | null;
+  acceptVirtualRange(height: number, viewportHeight: number): BottomGeometry | null;
   pinBottom(caller: ContentWriteCaller, target: number): ScrollWriteOutcome;
   resolverStateSnapshot(): ResolverState;
   /** OS prefers-reduced-motion OR the app's low-power setting. */
@@ -67,7 +67,7 @@ export interface ContentObserver {
   /** Disconnect the RO and reset all classification + warm-up state (warm → false). */
   detach(): void;
   /** One post-flush virtualizer sample, from the attached source. */
-  deliverSample(sample: ContentGeometrySample): void;
+  deliverSample(sample: ContentGeometrySample, shifted?: boolean): void;
   /** Reset the warm-up gate: sync-pin mode until quiet/failsafe fires again. */
   beginWarmup(): void;
   /** An append ends initial-load correction even if layout is delayed. */
@@ -157,6 +157,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     nextHeight: number,
     nextWidth: number,
     source: ContentGeometrySample | BottomGeometry,
+    shifted = false,
   ): void {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
@@ -214,11 +215,9 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     const pinnedRemeasureActive =
       pinnedRemeasureSettleUntil > nowMs() || coldLoadSettleActive
       || contentReconciliations.size > 0;
-    // Common cases include a virtualizer remeasuring a same-height row,
-    // padding-bottom changes, or a CSS variable resolves to the same value.
-    // No virtual content change means there is nothing to chase, but a
-    // viewport resize can still produce a native scroll clamp.
-    if (delta === 0) {
+    // A compensated append can put the bottom ahead even when the
+    // removed rows and the new tail have exactly the same height.
+    if (delta === 0 && !shifted) {
       // A padding-only composer resize changes the content-box viewport
       // without changing virtual content height. Refresh cached scrollTop
       // now so the next stable read-free delivery cannot inherit a browser
@@ -240,10 +239,10 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       return;
     }
 
-    // Shrink can clamp the browser before its scroll event. Only growth
-    // with the same viewport and wrap width can use the last position.
-    const cachedGeometry = settle && !viewportChanged && !widthChanged && delta > 0
-      ? deps.acceptVirtualGrowth(nextHeight, settle.viewportHeight)
+    // Shrink can clamp the browser before its scroll event. A stable
+    // or growing range can use the last position, including our shift.
+    const cachedGeometry = settle && !viewportChanged && !widthChanged && delta >= 0
+      ? deps.acceptVirtualRange(nextHeight, settle.viewportHeight)
       : null;
     const { target, scrollTop: scrollTopAtDelivery } = measured ?? cachedGeometry ?? deps.readBottomGeometry();
     const observation: ContentDeltaObservation = {
@@ -327,8 +326,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     roLife.observe(ro, viewport);
   }
 
-  function deliverSample(sample: ContentGeometrySample): void {
-    processSample(sample.height, sample.width, sample);
+  function deliverSample(sample: ContentGeometrySample, shifted = false): void {
+    processSample(sample.height, sample.width, sample, shifted);
   }
 
   function resetBaseline(): void {

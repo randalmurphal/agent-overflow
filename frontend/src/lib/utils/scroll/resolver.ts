@@ -128,6 +128,7 @@ export type ContentWriteCaller =
   | 'contentRO.firstFire'
   | 'contentRO.overshoot'
   | 'contentRO.positiveDelta'
+  | 'contentRO.sameHeightShift'
   | 'contentRO.negativeDelta'
   | 'contentRO.negativeDeltaReflow'
   | 'contentRO.oscillationSnap';
@@ -184,6 +185,7 @@ export function resolveContentDelivery(
   // A shrink can be the correction half of an append. Keep the glide
   // unless layout requires an immediate pin.
   if (state.springActive && !reflow) return { pin, spring: 'retarget' };
+  if (delta === 0) return { pin: 'contentRO.sameHeightShift', spring: null };
   return {
     pin: obs.widthReflowActive ? 'contentRO.negativeDeltaReflow' : 'contentRO.negativeDelta',
     spring: null,

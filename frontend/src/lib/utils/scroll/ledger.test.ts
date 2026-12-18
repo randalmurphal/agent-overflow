@@ -670,7 +670,7 @@ describe('createScrollLedger', () => {
 
     // Both height (4483.71875 -> 4484) and viewport (825.46875 -> 825) are fractional:
     // Math.round(height - viewport) would yield 3658, whereas Math.round(height) - Math.round(viewport) yields 3659.
-    const accepted = ledger.acceptVirtualGrowth(4483.71875, 825.46875);
+    const accepted = ledger.acceptVirtualRange(4483.71875, 825.46875);
     expect(ledger.targetScrollTop(el)).toBe(3659);
     // A padded viewport and a fractional row must give input and the
     // scrollbar the same range that the spring will follow.

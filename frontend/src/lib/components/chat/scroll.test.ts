@@ -124,8 +124,7 @@ function installResizeObserverCapture(): {
 }
 
 function watchStickNotifications(pane: ThreadPane): {
-  instantCalls(): number;
-  liveCalls(): number;
+  contentCalls(): number;
   structuralMarks(): number;
   reset(): void;
 } {
@@ -133,19 +132,15 @@ function watchStickNotifications(pane: ThreadPane): {
   let structuralSpy: ReturnType<typeof vi.spyOn> | null = null;
   const originalAttach = pane.attachScrollController.bind(pane);
   pane.attachScrollController = (controller) => {
-    // Spy on the stick, not the attached adapter: the timeline's internal
-    // nudges (structural live-content effect, restore settle pass) call
-    // stick.observe(...) directly and never cross the adapter.
     const stick = timelineStick();
     observeSpy = vi.spyOn(stick, 'observe');
     structuralSpy = vi.spyOn(stick, 'markStructuralContentPending');
     originalAttach(controller);
   };
-  const observeCalls = (kind: string): number =>
-    observeSpy?.mock.calls.filter((call: unknown[]) => call[0] === kind).length ?? 0;
   return {
-    instantCalls: () => observeCalls('content'),
-    liveCalls: () => observeCalls('live-content'),
+    contentCalls: () => observeSpy?.mock.calls.filter(
+      ([kind]: unknown[]) => kind === 'content' || kind === 'live-content',
+    ).length ?? 0,
     structuralMarks: () => structuralSpy?.mock.calls.length ?? 0,
     reset: () => {
       observeSpy?.mockClear();
@@ -1968,7 +1963,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     expect(ctrl.owner).toBe('following');
   });
 
-  it('nudges sticky follow when an active turn appends assistant text after thinking', async () => {
+  it('arms follow before the flush when assistant text arrives after thinking', async () => {
     const thread = makeThread({ id: 'thread-think-text-follow' });
     const pane = await buildPane(thread, [
       makeItem({
@@ -1989,9 +1984,6 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await waitForAnimationFrame();
     notifyWatch.reset();
 
-    // The production wire path: provider appends land through
-    // applyProviderItemUpserts, which arms the structural spring and
-    // schedules the post-flush 'live-content' nudge.
     pane.applyProviderItemUpserts([makeItem({
       id: 'text-1',
       threadId: thread.id,
@@ -2001,12 +1993,10 @@ describe('scroll integration — useStickToBottom wiring', () => {
       status: 'streaming',
       summary: 'Here is the next response.',
     })]);
+    expect(notifyWatch.structuralMarks()).toBeGreaterThan(0);
     await tick();
-    expect(notifyWatch.liveCalls()).toBe(0);
-    expect(notifyWatch.instantCalls()).toBe(0);
     await waitForAnimationFrame();
-    await waitFor(() => expect(notifyWatch.liveCalls()).toBeGreaterThan(0));
-    expect(notifyWatch.instantCalls()).toBe(0);
+    expect(notifyWatch.contentCalls()).toBe(0);
   });
 
   it('does not arm the structural-append spring when switching into a streaming thread (cache miss)', async () => {
@@ -2159,7 +2149,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     expect(notifyWatch.structuralMarks()).toBeGreaterThan(0);
   });
 
-  it('does not nudge sticky follow for ordinary streaming text deltas', async () => {
+  it('does not arm follow for ordinary streaming text deltas', async () => {
     const thread = makeThread({ id: 'thread-stream-delta-follow' });
     const pane = await buildPane(thread, [
       makeItem({
@@ -2191,11 +2181,11 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await waitForAnimationFrame();
     await flushScrollWork();
 
-    expect(notifyWatch.liveCalls()).toBe(0);
-    expect(notifyWatch.instantCalls()).toBe(0);
+    expect(notifyWatch.structuralMarks()).toBe(0);
+    expect(notifyWatch.contentCalls()).toBe(0);
   });
 
-  it('does not nudge sticky follow for active-turn structural changes outside the tail', async () => {
+  it('does not arm follow for active-turn structural changes outside the tail', async () => {
     const thread = makeThread({ id: 'thread-prepend-follow' });
     const pane = await buildPane(thread, Array.from({ length: 6 }, (_, index) => makeItem({
       id: `text-${index}`,
@@ -2233,11 +2223,11 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await waitForAnimationFrame();
     await flushScrollWork();
 
-    expect(notifyWatch.liveCalls()).toBe(0);
-    expect(notifyWatch.instantCalls()).toBe(0);
+    expect(notifyWatch.structuralMarks()).toBe(0);
+    expect(notifyWatch.contentCalls()).toBe(0);
   });
 
-  it('does not nudge sticky follow for active-turn tail metadata churn', async () => {
+  it('does not arm follow for active-turn tail metadata churn', async () => {
     const thread = makeThread({ id: 'thread-tail-metadata-follow' });
     const pane = await buildPane(thread, [
       makeItem({
@@ -2275,11 +2265,11 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await waitForAnimationFrame();
     await flushScrollWork();
 
-    expect(notifyWatch.liveCalls()).toBe(0);
-    expect(notifyWatch.instantCalls()).toBe(0);
+    expect(notifyWatch.structuralMarks()).toBe(0);
+    expect(notifyWatch.contentCalls()).toBe(0);
   });
 
-  it('does not nudge sticky follow for same-row Bash completion churn', async () => {
+  it('does not arm follow for same-row Bash completion churn', async () => {
     const thread = makeThread({ id: 'thread-bash-complete-follow' });
     const pane = await buildPane(thread, [
       makeItem({
@@ -2305,7 +2295,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
 
     // Production path: a same-row completion is an update, not an append —
     // it stamps the spring latch (fix for tool-row growth snapping) but
-    // must not arm the structural spring or fire the post-flush nudge.
+    // must not arm the structural spring.
     pane.applyProviderItemUpserts([makeItem({
       id: 'bash-1',
       threadId: thread.id,
@@ -2329,8 +2319,8 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await waitForAnimationFrame();
     await flushScrollWork();
 
-    expect(notifyWatch.liveCalls()).toBe(0);
-    expect(notifyWatch.instantCalls()).toBe(0);
+    expect(notifyWatch.structuralMarks()).toBe(0);
+    expect(notifyWatch.contentCalls()).toBe(0);
   });
 
   it('thread switch off a prior thread keeps contentEl hidden for the new thread (warm does not leak)', async () => {

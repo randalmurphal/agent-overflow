@@ -224,16 +224,8 @@ export function createThreadItemStreamApply(
     if (applied && applied.appendedItems.length > 0 && !timelineWindow.hasMoreNewer) {
       activityRuns.noteLiveAppend(applied.appendedItems, previousTail);
     }
-    // A wire append to the loaded tail arms the structural-append
-    // spring, stamps the live-content latch, and schedules the
-    // follow-up nudge (see `armLiveContentAppendSpring`;
-    // `armStructuralSpring` owns the loading gate).
-    // Turn-state-independent, so appends after turn end (interrupt
-    // echo, force-closed tool rows, background-task completion
-    // siblings) arm too — an effect keyed on the active turn never saw
-    // those and they landed as instant whole-viewport teleports
-    // (bug-report-20260702T193212Z). Rollback-restore rows route
-    // through `upsertItems` above, deliberately outside this arm.
+    // Arm at ingestion, including late completions outside an active
+    // turn. Rollback restores use upsertItems and skip this path.
     if (applied && applied.appendedItems.length > 0) {
       options.armLiveContentAppendSpring();
     }

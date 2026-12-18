@@ -150,8 +150,8 @@ export interface ScrollLedger {
     distFromBottom: number;
     clamped: boolean;
   };
-  /** On stable-viewport growth the list supplies the range. Unknown or floored positions need a live read. */
-  acceptVirtualGrowth(height: number, viewportHeight: number): BottomGeometry | null;
+  /** Use the list range when the viewport is stable and content did not shrink. */
+  acceptVirtualRange(height: number, viewportHeight: number): BottomGeometry | null;
   /** Force the next bottom-target read to query the DOM (e.g. composer padding change). */
   invalidateBottomTarget(): void;
 
@@ -364,7 +364,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     };
   }
 
-  function acceptVirtualGrowth(height: number, viewportHeight: number): BottomGeometry | null {
+  function acceptVirtualRange(height: number, viewportHeight: number): BottomGeometry | null {
     if (knownTop === null || cachedBottomTarget === 0) return null;
     // CSSOM rounds each dimension before subtraction.
     cachedBottomTarget = Math.max(0, Math.round(height) - Math.round(viewportHeight));
@@ -740,7 +740,7 @@ export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
     targetScrollTop,
     measureTarget,
     readBottomGeometry,
-    acceptVirtualGrowth,
+    acceptVirtualRange,
     invalidateBottomTarget: () => {
       cachedBottomTarget = null;
     },

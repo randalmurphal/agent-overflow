@@ -2534,7 +2534,7 @@ describe('createUseStickToBottomController — spring chase', () => {
   // the row teleported in. With the structural-append window open, those
   // writes yield: preserve the pre-append view, let the spring glide.
   describe('structural-append yield on bottom-seeking writes', () => {
-    it('engine compensation preserves position over the redirect while an append is armed, then the nudge glides in', async () => {
+    it('engine compensation preserves position over the redirect while an append is armed, then the measured tail glides in', async () => {
       liveContent = false;
       const ro = getRO();
       ro.fire(contentEl, 800);
@@ -2557,9 +2557,8 @@ describe('createUseStickToBottomController — spring chase', () => {
       // redirect back to 360 and not a double-subtracted jump to 294.
       expect(geom.scrollTop).toBe(334);
 
-      // The arm's follow-up nudge hands the remaining 26px to the spring:
-      // the appended row glides into view.
-      controller.observe('live-content');
+      // The net shrink still leaves 26 px of new content to reveal.
+      ro.fire(contentEl, 760);
       expect(geom.scrollTop).toBe(334); // no instant write
       await nextFrame();
       expect(geom.scrollTop).toBeGreaterThan(334);
@@ -6732,7 +6731,7 @@ describe('createUseStickToBottomController — spring chase', () => {
 
   });
 
-  describe("observe('live-content') during sentinel — pane structural nudges", () => {
+  describe("observe('live-content') during sentinel", () => {
     it("multiple observe('live-content') calls during sentinel do not cause visible scroll motion", async () => {
       const ro = getRO();
       ro.fire(contentEl, 800);
@@ -6820,7 +6819,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       expect(writes.length).toBe(writesAfterSettling);
     });
 
-    it('delayed structural nudge does not snap a small corrected-target overshoot mid-spring', async () => {
+    it('a live observation does not snap a small corrected-target overshoot mid-spring', async () => {
       const ro = getRO();
       ro.fire(contentEl, 800);
       await waitMs(150);
@@ -6849,9 +6848,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       expect(geom.scrollTop - 440).toBeGreaterThan(0);
       expect(geom.scrollTop - 440).toBeLessThan(50);
 
-      // MessageTimeline's structural-change nudge runs after
-      // tick+rAF. It must not bypass the contentRO overshoot policy
-      // and instantly clamp the same small overshoot.
+      // An explicit live observation must respect the same overshoot.
       controller.observe('live-content');
       expect(geom.scrollTop).toBe(beforeCorrection);
 

@@ -17,6 +17,7 @@
   import { UNMEASURED } from '../../utils/virtual/sizes';
   import { createReadingTracker } from '../../utils/virtual/readingAnchor';
   import type {
+    ContentGeometryListener,
     ContentGeometrySample,
     RowEstimate,
     ScrollToIndexAlign,
@@ -254,8 +255,8 @@
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
         engine.clearAnchorBoundary();
       }
-      if (geometryChanged || structuralChange || viewportChanged) {
-        maybeDeliverContentGeometry();
+      if (geometryChanged || structuralChange || viewportChanged || shifted) {
+        maybeDeliverContentGeometry(shifted);
       }
       reportNonFiniteGeometry();
       if (measurementBarrier.ready && (engine.getItemCount() === 0 || windowFullyMeasured())) {
@@ -290,7 +291,7 @@
   let scrollerContentHeight: number | undefined;
   let maxFirstMeasureCorrectionPx = 0;
   let lastGeometrySample: ContentGeometrySample | undefined;
-  let onGeometry: ((sample: ContentGeometrySample) => void) | undefined;
+  let onGeometry: ContentGeometryListener | undefined;
 
   function windowFullyMeasured(): boolean {
     const [start, end] = engine.getWindow();
@@ -318,7 +319,7 @@
     };
   }
 
-  function maybeDeliverContentGeometry(): void {
+  function maybeDeliverContentGeometry(shifted: boolean): void {
     // A static list without a scrollbar skips the measured-window scan.
     if (!onGeometry) return;
     const sample = buildContentGeometrySample();
@@ -332,10 +333,13 @@
       prev.maxFirstMeasureCorrectionPx === sample.maxFirstMeasureCorrectionPx &&
       prev.viewportHeight === sample.viewportHeight
     ) {
+      // A live head cut can exactly offset tail growth. Follow still
+      // needs the new position after the correction has landed.
+      if (shifted && scrollHost.kind === 'controlled') onGeometry(prev, 'only');
       return;
     }
     lastGeometrySample = sample;
-    onGeometry(sample);
+    onGeometry(sample, shifted ? 'also' : undefined);
   }
 
   interface RowLayout {
@@ -956,7 +960,7 @@
 
   // Replay outside the subscribing effect's dependency tracking.
   function subscribeContentGeometry(
-    onSample: (sample: ContentGeometrySample) => void,
+    onSample: ContentGeometryListener,
   ): () => void {
     onGeometry = onSample;
     const sample = untrack(buildContentGeometrySample);

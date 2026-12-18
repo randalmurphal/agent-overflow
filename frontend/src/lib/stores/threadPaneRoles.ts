@@ -236,8 +236,6 @@ export interface ScrollHost {
   readonly takeScrollToItemRequest: () => string | null;
   readonly scrollToItemWithdrawal: ScrollToItemWithdrawal | null;
   readonly withdrawScrollToItem: (owner: object) => void;
-  /** One-shot structural-append spring window; call before the mutation. */
-  readonly armStructuralSpring: () => boolean;
 }
 
 /**
@@ -390,7 +388,6 @@ export interface PaneDoors {
  * not ingest, and it states its own `Pick`.
  */
 export interface ThreadPaneIngest {
-  readonly armStructuralSpring: () => boolean;
   readonly snapSmoothersToReceived: () => void;
   readonly confirmSend: (threadId: string, sendId: string | undefined) => void;
   readonly isAwaitedSendRow: (row: Item) => boolean;

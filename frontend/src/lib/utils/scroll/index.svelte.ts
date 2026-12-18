@@ -13,7 +13,7 @@ import { createContentObserver } from './observers';
 import { bottomClampTolerancePx, createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
 import type {
-  ContentGeometrySample, ControlledVirtualizerScrollHost, ScrollCorrection, VirtualizerConnection,
+  ContentGeometryListener, ControlledVirtualizerScrollHost, ScrollCorrection, VirtualizerConnection,
 } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
@@ -285,7 +285,7 @@ export function createUseStickToBottomController(
     pauseDepth: () => pauseDepth,
     readBottomGeometry: (metrics) => ledger.readBottomGeometry(metrics ?? scrollEl),
     viewportGeometryChanged: notifyLiveContentMaybeGrew,
-    acceptVirtualGrowth: ledger.acceptVirtualGrowth,
+    acceptVirtualRange: ledger.acceptVirtualRange,
     pinBottom,
     resolverStateSnapshot,
     prefersReducedMotion: motionReduced,
@@ -590,10 +590,8 @@ export function createUseStickToBottomController(
     }));
     if (!canPin) return;
 
-    // External-geometry surfaces (MessageTimeline) already deliver exact
-    // bottom targets post-flush. When a structural 'live-content' nudge lands
-    // while a spring chase is already active and within overshoot tolerance,
-    // refreshing the retain window needs no forced layout read.
+    // A virtual list already delivered the target. A repin during
+    // a glide can refresh that chase without forcing another layout.
     if (
       source === 'live-content'
       && content === 'virtualizer'
@@ -755,11 +753,12 @@ export function createUseStickToBottomController(
   const liveScrollTopForMutation = () => scrollEl ? ledger.liveTopForMutation(scrollEl) : null;
   let unsubscribeGeometry: (() => void) | undefined;
 
-  function receiveGeometry(sample: ContentGeometrySample): void {
-    observers.deliverSample(sample);
+  const receiveGeometry: ContentGeometryListener = (sample, shift) => {
+    observers.deliverSample(sample, shift !== undefined);
+    if (shift === 'only') return;
     scrollbar.update(ledger.cachedMetrics());
     options.onVirtualGeometry?.(sample);
-  }
+  };
 
   function resetContentGeometry(): void {
     ledger.reset();

@@ -234,7 +234,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     getItemCount: () => getItems().length,
     stampLiveContent,
   });
-  const { armStructuralSpring, armLiveContentAppendSpring } = paneScroll;
+  const { armLiveContentAppendSpring } = paneScroll;
 
   // The pre-materialization phase — the synthetic placeholder, its edits,
   // and the coalesced CreateThread — lives in
@@ -697,10 +697,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     replaceTimelineItems([]);
     rowUiState.clear();
     activityRuns.clear();
-    // Clearing to empty: drop the live-content stamp too (see
-    // installCacheOrFreshState — keeps a stale stamp from springing the
-    // next thread's settled content). The switchGeneration bump below
-    // also cancels any in-flight structural nudge.
+    // A new thread must not inherit the previous thread's spring.
     lastLiveContentAt = 0;
     pendingInteractiveState.clear();
     contextWindow = null;
@@ -1435,19 +1432,6 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     setSendInFlight(value: boolean): void {
       sendInFlight = value;
     },
-
-    /**
-     * Open the one-shot structural-append spring window for a mutation
-     * this pane is about to apply outside the wire-upsert path. External
-     * caller: the replacement row of an edit-and-resend
-     * (eventsMessageRevert.ts), which glides in through the spring
-     * instead of sync-pinning without stamping the live-content latch
-     * (one append wants one spring window, not 500ms of spring
-     * eligibility for unrelated reflows). Owns the loading gate; call it
-     * synchronously BEFORE the item mutation so the window is open when
-     * the flush delivers geometry.
-     */
-    armStructuralSpring,
 
     /** Start waiting on the direct send the composer just dispatched. */
     awaitSendConfirmation(sendId: string): void {

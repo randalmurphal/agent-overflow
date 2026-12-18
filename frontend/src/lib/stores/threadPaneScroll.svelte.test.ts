@@ -4,8 +4,10 @@
 // the structural-append and warm-gate arms, and the live-content stamp the
 // scroll animation latches its instant-vs-spring choice on.
 
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __setSmoothingClockForTest, createThreadPane } from './thread.svelte';
+import { registerPaneForTest } from './panes.svelte';
+import { applyUserMessageReverted } from './eventsMessageRevert';
 import { type Item } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { buildPane, makeItem, makeThread, stubScrollController } from '../../test/helpers/chat';
@@ -18,16 +20,6 @@ import {
 describe('threadPaneScroll', () => {
   beforeEach(installThreadPaneTestEnv);
 
-  // The pane data layer is the sole owner of structural-append spring
-  // arming (`armStructuralSpring`): a wire append and a reveal-gate
-  // release both arm SYNCHRONOUSLY with the data change
-  // (bug-report-20260702T193212Z): an effect-based arm runs after the
-  // virtualizer's same-flush geometry delivery, so the append's own
-  // growth resolved as an instant sync-pin; and the effect's turn-keyed
-  // signature is blind to appends landing after turn end (interrupt
-  // echo, force-closed tool rows). Each arm also schedules a post-flush
-  // 'live-content' observe so growth that never fires a content-geometry
-  // delta still gets a bottom re-check.
   describe('scroll-controller registration', () => {
     // The slot is single-occupancy and its only guard is object identity, so
     // it has to survive going through the store unchanged. A plain `$state`
@@ -57,19 +49,16 @@ describe('threadPaneScroll', () => {
   describe('structural-append arm (pane data layer)', () => {
     function attachMockScrollController(pane: ReturnType<typeof createThreadPane>) {
       const markStructuralContentPending = vi.fn();
-      const observe = vi.fn();
-      pane.attachScrollController(
-        stubScrollController({ observe, markStructuralContentPending }),
-      );
-      return { markStructuralContentPending, observe };
+      pane.attachScrollController(stubScrollController({ markStructuralContentPending }));
+      return markStructuralContentPending;
     }
 
-    it("arms synchronously when a provider upsert appends in-window, and schedules the post-flush 'live-content' nudge", async () => {
+    it('arms synchronously when a provider upsert appends in-window', async () => {
       const thread = makeThread({ id: 'thread-arm' });
       const pane = await buildPane(thread, [
         makeItem({ id: 'seed', threadId: thread.id, turnIndex: 0, itemIndex: 0 }),
       ]);
-      const { markStructuralContentPending, observe } = attachMockScrollController(pane);
+      const markStructuralContentPending = attachMockScrollController(pane);
 
       pane.applyProviderItemUpserts([
         makeItem({
@@ -89,14 +78,6 @@ describe('threadPaneScroll', () => {
       // before the flush in which the virtualizer measures the new row
       // and delivers its geometry sample.
       expect(markStructuralContentPending).toHaveBeenCalledTimes(1);
-
-      // The nudge is never synchronous: it waits for the Svelte flush plus
-      // one frame so the virtualizer has published the new row before the
-      // controller re-checks the bottom.
-      expect(observe).not.toHaveBeenCalled();
-      await vi.waitFor(() => {
-        expect(observe).toHaveBeenCalledWith('live-content');
-      });
     });
 
     it('stamps live content alongside the wire-append arm', async () => {
@@ -137,20 +118,29 @@ describe('threadPaneScroll', () => {
       expect(pane.lastLiveContentAt).toBeLessThanOrEqual(after);
     });
 
-    it('pane.armStructuralSpring (edit-and-resend replacement) arms without stamping', async () => {
-      // The replacement is deliberately a one-shot: one append wants
-      // one spring window, not 500ms of spring eligibility for
-      // unrelated reflows.
-      const thread = makeThread({ id: 'thread-arm-composer' });
-      const pane = await buildPane(thread, [
-        makeItem({ id: 'seed', threadId: thread.id, turnIndex: 0, itemIndex: 0 }),
-      ]);
-      const { markStructuralContentPending } = attachMockScrollController(pane);
+    it.each([false, true])('arms only for a replacement the pane accepts (newer pages remaining=%s)', async (paged) => {
+      const thread = makeThread({ id: 'edit-and-resend' });
+      const turn = paged ? 0 : 1;
+      setBindingMock('ListThreadSliceAround', async () => ({
+        items: [makeItem({ id: 'previous', threadId: thread.id, turnIndex: turn, itemIndex: 0 })],
+        oldestTurnIndex: turn, newestTurnIndex: turn, hasMoreOlder: false, hasMoreNewer: paged,
+      }));
+      const pane = createThreadPane({ paneId: 'main' });
+      await pane.switchThread(thread);
+      registerPaneForTest('main', pane);
+      expect(pane.hasMoreNewer).toBe(paged);
+      const mark = attachMockScrollController(pane);
+      const replacement = makeItem({
+        id: 'resent', threadId: thread.id, turnIndex: 1, itemIndex: 0, kind: 'user_text', role: 'user',
+      });
 
-      pane.armStructuralSpring();
+      applyUserMessageReverted({
+        threadId: thread.id, userItemId: paged ? 'later' : 'previous', turnIndex: 1, replacement, draftPendingResend: true,
+      });
 
-      expect(markStructuralContentPending).toHaveBeenCalledTimes(1);
-      expect(pane.lastLiveContentAt).toBe(0);
+      expect(pane.items.map(row => row.id)).toEqual([paged ? 'previous' : 'resent']);
+      expect(mark).toHaveBeenCalledTimes(paged ? 0 : 1);
+      expect(pane.lastLiveContentAt > 0).toBe(!paged);
     });
 
     it('does not arm for update-only batches', async () => {
@@ -165,7 +155,7 @@ describe('threadPaneScroll', () => {
         summary: 'Bash: ls',
       });
       const pane = await buildPane(thread, [seed]);
-      const { markStructuralContentPending } = attachMockScrollController(pane);
+      const markStructuralContentPending = attachMockScrollController(pane);
 
       pane.applyProviderItemUpserts([
         { ...seed, status: 'completed', updatedAt: seed.updatedAt + 1 },
@@ -181,7 +171,7 @@ describe('threadPaneScroll', () => {
       const pane = await buildPane(thread, [
         makeItem({ id: 'tail', threadId: thread.id, turnIndex: 5, itemIndex: 0 }),
       ]);
-      const { markStructuralContentPending } = attachMockScrollController(pane);
+      const markStructuralContentPending = attachMockScrollController(pane);
 
       pane.applyProviderItemUpserts([
         makeItem({ id: 'old', threadId: thread.id, turnIndex: 2, itemIndex: 0 }),
@@ -196,7 +186,7 @@ describe('threadPaneScroll', () => {
       const pane = await buildPane(threadA, [
         makeItem({ id: 'a-tail', threadId: threadA.id }),
       ]);
-      const { markStructuralContentPending } = attachMockScrollController(pane);
+      const markStructuralContentPending = attachMockScrollController(pane);
 
       const threadB = makeThread({ id: 'thread-arm-load-b' });
       const bItem = makeItem({
@@ -270,7 +260,7 @@ describe('threadPaneScroll', () => {
             summary: '',
           }),
         ]);
-        const { markStructuralContentPending } = attachMockScrollController(pane);
+        const markStructuralContentPending = attachMockScrollController(pane);
 
         // Short delta: enough lag to engage the gate, small enough that
         // the frontier finishes within the drain loop below.
@@ -331,7 +321,7 @@ describe('threadPaneScroll', () => {
             summary: '',
           }),
         ]);
-        const { markStructuralContentPending } = attachMockScrollController(pane);
+        const markStructuralContentPending = attachMockScrollController(pane);
 
         pane.applyItemDelta({
           threadId: thread.id,
@@ -357,49 +347,6 @@ describe('threadPaneScroll', () => {
       }
     });
 
-    it('cancels a scheduled nudge when the thread switches before it fires', async () => {
-      const threadA = makeThread({ id: 'thread-nudge-cancel-a' });
-      const pane = await buildPane(threadA, [
-        makeItem({ id: 'seed', threadId: threadA.id, turnIndex: 0, itemIndex: 0 }),
-      ]);
-      const { observe } = attachMockScrollController(pane);
-      // The nudge waits on a frame, with a timer fallback for hidden
-      // WebViews; the fake clock holds both until the switch has run.
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
-      onTestFinished(() => { vi.useRealTimers(); });
-
-      pane.applyProviderItemUpserts([
-        makeItem({
-          id: 'row-1',
-          threadId: threadA.id,
-          turnIndex: 0,
-          itemIndex: 1,
-          kind: 'tool_call',
-          role: 'assistant',
-          status: 'running',
-          toolName: 'Bash',
-          summary: 'Bash: ls',
-        }),
-      ]);
-
-      // Switch before the nudge's flush + frame elapses. The nudge's
-      // switchGeneration capture must cancel it — a post-switch
-      // observe('live-content') would re-check the bottom of a freshly
-      // restored, unrelated timeline.
-      const threadB = makeThread({ id: 'thread-nudge-cancel-b' });
-      setBindingMock('SwitchThread', async () => threadB);
-      setBindingMock('ListThreadSliceAround', async () => ({
-        items: [],
-        oldestTurnIndex: 0,
-        hasMore: false,
-      }));
-      await pane.switchThread(threadB);
-
-      // Fire the frame and the fallback timer the nudge armed.
-      await vi.runOnlyPendingTimersAsync();
-      expect(observe).not.toHaveBeenCalled();
-    });
-
     it('does not arm when a revert removes the frontier and its withheld successor', async () => {
       const clock = new FakeSmoothingClock();
       __setSmoothingClockForTest(clock);
@@ -416,7 +363,7 @@ describe('threadPaneScroll', () => {
             summary: '',
           }),
         ]);
-        const { markStructuralContentPending } = attachMockScrollController(pane);
+        const markStructuralContentPending = attachMockScrollController(pane);
 
         pane.applyItemDelta({
           threadId: thread.id,
@@ -513,7 +460,7 @@ describe('threadPaneScroll', () => {
             summary: '',
           }),
         ]);
-        const { markStructuralContentPending } = attachMockScrollController(pane);
+        const markStructuralContentPending = attachMockScrollController(pane);
 
         pane.applyItemDelta({
           threadId: threadA.id,

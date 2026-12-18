@@ -1004,53 +1004,34 @@ sentinel restart or one extra rAF, never a teleport. The 500ms hold is
 pure tuning, and unlike the latch it replaced it is not load-bearing for
 motion quality.
 
-Structural transcript appends additionally have a one-shot:
-`markStructuralContentPending()` marks the next near-term command/tool
-row growth as append-driven even when nothing stamped liveness. When a
-chase starts from the one-shot alone, it cancels on arrival instead of
-entering the streaming sentinel, so later negative geometry corrections
-sync-pin invisibly instead of deferring to a dead chase after the append
-settles.
+A structural append has a separate 250 ms window. It preserves the
+displacement of a new row even when rows above it shrink by as much
+or more. An activity clip can call `markStructuralContentPending()` for
+a single append without keeping the spring active after arrival.
 
-The pane data layer is the sole owner of the arm, with two arm shapes in
-`threadPaneScroll.svelte.ts`: `armLiveContentAppendSpring` (arm + liveness stamp)
-for `applyProviderItemUpserts` (a wire append to the loaded tail),
-`recomputeRevealPass` (the reveal gate releasing withheld rows, which are
-already in `pane.items` and mount without any upsert in that flush) and
-`syncRenderedFlushRows` (a queued message's held quiet row confirmed and
-moved past the loaded tail: the hand-off from the send-queue preview to the
-timeline is that message appearing, and the row is rewritten in place, so
-the wire-upsert arm never sees an append), and bare
-`armStructuralSpring` (arm only, no stamp) for the replacement row of an
-edit-and-resend. A sent message appears through the wire-append arm when
-its row arrives. All arm sites run
-synchronously with the data change, strictly before the Svelte flush in
-which the virtualizer measures the new/released rows and delivers their
-geometry sample. An effect-based arm (MessageTimeline's former
-live-follow signature effect) loses that ordering race, so the append's
-own growth is seen a frame late by the sentinel and the viewport path;
-a turn-keyed effect is additionally blind to appends landing after turn
-end (interrupt echo, force-closed tool rows), which under the retired
-mode latch sync-pinned as whole-viewport teleports
-(bug-report-20260702T193212Z). The arm is a TTL refresh
-(250ms), so double-arming (an upsert whose recompute also releases rows)
-is harmless. Each arm also schedules a one-frame-after-flush
-`observe('live-content')` nudge, so growth that never fires a
-content-geometry delta (a thinking row tail-pins its clipped body
-internally while the next top-level row mounts) still gets a bottom
-re-check. A burst shares one pending flush and one owned frame/timeout
-pair, with both handles cancelled on replacement, opt-out, or detach. A
-monotonic token rejects already-dispatched stale callbacks and a
-`switchGeneration` capture cancels stale ones across switch/reload/clear.
+For a transcript, `armLiveContentAppendSpring` in
+`threadPaneScroll.svelte.ts` marks the append and stamps liveness
+synchronously before the list flush. Three changes can expose new rows.
 
-Restore safety is layered: `armStructuralSpring` itself gates on
-`pane.loading` (the whole switch+load settle is a restore, not an
-in-turn append, per bug-report-20260622T041049Z), the reveal arm
-additionally requires that the boundary change actually releases rows
-that still exist (`boundaryChangeReleasesRows`: a gate dropping because
-the lone streaming row drained, or because a revert removed the tail,
-mounts nothing) and never fires across a switch because
-`disposeAllSmoothers` nulls the boundary first, and the controller's
+- `applyProviderItemUpserts` admits a row to this window. This includes
+  a sent message and an edit-and-resend replacement. A pane displaying
+  older history may receive the event without admitting the row.
+- The reveal gate releases withheld rows already in `pane.items`.
+- `syncRenderedFlushRows` moves a confirmed queued message from its
+  preview to the tail by rewriting a row already in the list.
+
+The list publishes a correction after the spacer and position commit.
+If a head cut or a remeasurement above the viewport offsets new tail
+content exactly, the total stays unchanged but the viewport can now be
+short of the bottom. The controller resolves that distance with the
+same pause, motion and reconciliation policy as a size change. Paging
+and other geometry consumers only receive changed samples. Later row
+growth arrives through measurement, including when a previously clipped
+run grows. The pane schedules no second check.
+
+Loading a thread's first slice is a restore. The pane skips append
+handling while loading. The reveal gate only arms for rows still
+present when it opens, and resets before a thread switch. The controller's
 warm gate independently pins the post-restore settle.
 
 `spring` is an eligibility signal, not an unconditional animation. If

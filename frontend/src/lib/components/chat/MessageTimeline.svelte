@@ -639,22 +639,6 @@
     });
   }
 
-  // Structural-append spring arming, the live-content latch stamp for
-  // appends, and the post-flush 'live-content' nudge are owned entirely
-  // by the pane data layer (thread.svelte.ts
-  // `armLiveContentAppendSpring`): `applyProviderItemUpserts` arms for
-  // wire appends and `recomputeRevealPass` arms when the reveal gate
-  // releases withheld rows. Both run synchronously with the data
-  // change, so they cannot lose the ordering race an effect here had
-  // against the virtualizer's same-flush geometry delivery
-  // (bug-report-20260702T193212Z), and neither is keyed on an active
-  // turn, so post-turn appends (interrupt echo, force-closed tool rows,
-  // background-task completion siblings) arm and stamp too.
-  // Sidebar/host layout nudges keep using the instant
-  // 'content'/'host-layout' paths; ChatView composer geometry observes as
-  // 'composer-geometry' so activity-rail changes during streaming can
-  // continue the spring.
-
   // Diagnostic UI render trace, memory/geometry probes, and the
   // trace-flag gated row-resize / margin-divergence / reasoning-tail-jump
   // oracles all live in timelineDiagnostics.ts; production builds
