@@ -8,7 +8,7 @@
 // turn or started a turn on an idle thread.
 import { expect, test, type HarnessMockEvent, type SeedResult } from './fixtures.js';
 import {
-  RESULT_THREAD_PATTERN, advanceGate, awaitToolAnswer, setScenario, threadToolsScenario,
+  CODEX_STEER_NOT_STEERABLE, RESULT_THREAD_PATTERN, advanceGate, awaitToolAnswer, setScenario, threadToolsScenario,
 } from './thread-tools-helpers.js';
 
 for (const provider of ['codex', 'claude'] as const) {
@@ -37,7 +37,12 @@ for (const provider of ['codex', 'claude'] as const) {
       ],
     }));
     await setScenario(harness, targetPath, threadToolsScenario({
-      name: 'unwatched-target', provider, turns: [
+      name: 'unwatched-target', provider,
+      // Force the queued message to open its own turn even if the dispatcher
+      // reaches the provider before the review ends.
+      ...(provider === 'codex' ? { codexResponses: CODEX_STEER_NOT_STEERABLE } : { holdQueuedInput: true }),
+      echoUserMessage: true,
+      turns: [
         { steps: [{ gate: 'review' }], text: 'Reviewed.' },
         { text: 'Read the change.' },
         { text: 'Rechecked.' },
@@ -81,14 +86,14 @@ for (const provider of ['codex', 'claude'] as const) {
     expect(queued.isError, queued.text).toBe(false);
     const consumed = targetInput('One more change.');
     await advanceGate(harness, mockId, 'review');
-    await consumed;
+    expect((await consumed).report.turn).toBe(2);
     await settled();
 
     // A message to the idle thread starts a turn of its own.
     await callerIdle();
     const rechecked = targetInput('Recheck please.');
     await harness.send(caller, 'ask for a recheck');
-    await rechecked;
+    expect((await rechecked).report.turn).toBe(3);
     await settled();
   });
 }
