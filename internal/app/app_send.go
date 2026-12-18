@@ -1219,12 +1219,16 @@ func (a *App) prepareWorkflowUnitTakeoverSend(
 	return item.ID, nil
 }
 
+func startWriteUnconfirmed(err error) bool {
+	return codex.IsAmbiguousTurnStart(err) || codex.IsRequestConnClosedAfterWrite(err, "turn/start") || errors.Is(err, acp.ErrPromptUnconfirmed)
+}
+
 // A start or echo may precede the reply. A timeout leaves a live session
 // able to confirm later. A closed session has only the events already read.
 func (a *App) resolveDirectSendError(item store.Item, err error) error {
 	timeout := codex.IsAmbiguousTurnStartTimeout(err)
 	promptClosed := errors.Is(err, acp.ErrPromptUnconfirmed)
-	if timeout || codex.IsRequestConnClosedAfterWrite(err, "turn/start") || promptClosed {
+	if startWriteUnconfirmed(err) {
 		a.drainProviderEvents(item.ThreadID, "unconfirmed send")
 		if !timeout {
 			a.triageRouter().ClearPendingSendForFailure(item.ThreadID, item.ID)

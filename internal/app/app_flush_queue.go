@@ -739,6 +739,9 @@ func (a *App) forgetDispatchingLocked(threadID string, ids map[string]struct{}) 
 // dispatched. The caller holds the thread's mutation lock, which a group's
 // commit point takes, so no group commits meanwhile.
 func (a *App) flushItemWritten(threadID string, row store.FlushQueueItem) bool {
+	if row.DispatchItemID != "" {
+		return true
+	}
 	a.flushDispatch.mu.Lock()
 	current, ok := a.flushDispatch.current[threadID]
 	_, writing := current.writing[row.ID]
@@ -1567,14 +1570,9 @@ func (a *App) publishFlushDispatch(threadID string, group []triage.QueuedFlushIt
 	a.emit(providerQueueFlushedChannel.With(QueueFlushedEvent{ThreadID: threadID, Items: items}))
 }
 
-// settleFlushGroup ends a group the provider write carried, or that had
-// nothing to send: every member's durable queue row goes in one statement
-// (store.DeleteDispatchedFlushQueueItems), so a joined message never keeps
-// some members' rows and loses the others', then each member's injector
-// bookkeeping runs. session is the token of the session the group was
-// written to, empty when it was not written. A written member whose row the
-// statement retired says so on its pending send
-// (triage.Router.NoteFlushRowRetired): a recovery has no row to look for.
+// settleFlushGroup retires eager or empty members and runs injector
+// bookkeeping. Deferred writes keep their recovery rows until echo. Record
+// each retirement so teardown can distinguish it from a withdrawal.
 func (a *App) settleFlushGroup(threadID string, group []triage.QueuedFlushItem, session string) {
 	ids := make([]string, 0, len(group))
 	for _, item := range group {
@@ -1995,7 +1993,19 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		unrunRow = userItem.ID
 
 	} else {
-		// Deferred: row persists at echo time via persistDeferredUserText.
+		// Keep the original members until the echo transaction can replace
+		// them with the user row. Register only after the binding commits.
+		ids := rowIDs(requeue)
+		if markErr := a.store.SetFlushDispatch(threadID, ids, userItem.ID); markErr != nil {
+			return nil, false, requeue, "", unclaim(markErr)
+		}
+		defer func() {
+			if err != nil {
+				if resetErr := a.store.SetFlushDispatch(threadID, ids, ""); resetErr != nil {
+					err = errors.Join(err, resetErr)
+				}
+			}
+		}()
 		a.triageRouter().RegisterPendingFlushSendWithExpectation(threadID, leadQueueItemID, userItem, leadEnqueuedAt, sendExpect)
 	}
 	releaseAllocation()
@@ -2032,8 +2042,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	a.noteRequestsWriting(threadID, sess.Token, usermessage.MemberSendIDs(joinedMeta))
 	dispatchErr := a.dispatchFlushToProvider(threadID, sess, joined.providerContent, sendOpts)
 	if dispatchErr != nil {
-		if codex.IsAmbiguousSteer(dispatchErr) {
-			log.Printf("flush dispatch: thread=%s items=[%s]: codex steer ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), dispatchErr)
+		if steerWriteUnconfirmed(dispatchErr) {
+			log.Printf("flush dispatch: thread=%s items=[%s]: steer ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), dispatchErr)
 			a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 			return flushedItems, eagerPersist, nil, sess.Token, nil
 		}
@@ -2093,6 +2103,11 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				a.persistFlushDispatchError(threadID, responseTurnIndex, allocErr)
 				return nil, eagerPersist, requeue, "", unclaim(allocErr)
 			}
+			if freshFlushItemID != userItem.ID {
+				if markErr := a.store.SetFlushDispatch(threadID, rowIDs(requeue), freshFlushItemID); markErr != nil {
+					return nil, eagerPersist, requeue, "", unclaim(markErr)
+				}
+			}
 			userItem.ID = freshFlushItemID
 			userItem.TurnIndex = responseTurnIndex
 			userItem.CreatedAt = time.Now().UnixMilli()
@@ -2132,12 +2147,12 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			}
 			endSend()
 			if sendErr != nil {
-				if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
+				if startWriteUnconfirmed(sendErr) {
 					// Same ambiguity as the steer timeout above: the
 					// turn/start was written and the echo may already be
 					// coming. A requeue would double-send: leave the
 					// pending entry for the echo.
-					log.Printf("flush dispatch: thread=%s items=[%s]: codex turn/start ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), sendErr)
+					log.Printf("flush dispatch: thread=%s items=[%s]: start ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), sendErr)
 					a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 					return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 				}

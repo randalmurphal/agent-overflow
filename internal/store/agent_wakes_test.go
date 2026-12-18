@@ -148,7 +148,7 @@ func TestQueueAgentWakeRefusesMoreThanAheadQueuedWakes(t *testing.T) {
 	if err := s.QueueAgentWake(item("q3", "agent-wake:b:1"), "agent-wake:b:", 0); err != nil {
 		t.Fatalf("another row's wake: %v", err)
 	}
-	if err := s.DeleteFlushQueueItem("q1"); err != nil {
+	if err := s.SetFlushDispatch("t", []string{"q1"}, "written"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.QueueAgentWake(item("q4", "agent-wake:a:3"), "agent-wake:a:", 0); err != nil {

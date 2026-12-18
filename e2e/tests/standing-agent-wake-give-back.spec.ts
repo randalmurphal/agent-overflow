@@ -373,7 +373,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await g.holdNextSession(`give-back-crash-answer-held-${provider}`);
       await advanceGate(harness, g.responder.mockId, 'answer');
       await g.heldMock(await wakeInput(harness, g.callerPath, ANSWER, 60_000));
-      await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 0 });
+      await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 1, written: 1 });
       expect(g.marks().answer).toBe(0);
       let app = await relaunch();
       expect(g.state()).toMatchObject({ request: { delivered: 0, how: '', notify: 0 }, draft: '', rows: 0 });
@@ -383,14 +383,14 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await g.holdNextSession(`give-back-crash-completion-held-${provider}`);
       await writeFile(g.release, '');
       await g.heldMock(await wakeInput(app, g.callerPath, g.completion, 60_000));
-      await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 0 });
+      await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 1, written: 1 });
       expect(g.marks().completion).toBe(0);
       app = await relaunch();
       const relaunched = app;
       const deliveries = () => countInputs(relaunched, g.callerPath, g.completion);
       // The watch, given its completion back, queues it again behind a
       // start that fails; the next start delivers it.
-      await expect.poll(() => g.state(), { timeout: 60_000 }).toMatchObject({ watch: 'queued', rows: 1 });
+      await expect.poll(() => g.state(), { timeout: 60_000 }).toMatchObject({ watch: 'queued', rows: 1, written: 0 });
       expect(g.state()).toMatchObject({ request: { delivered: 0, how: '', notify: 0 }, draft: '' });
       await away.restore();
       await app.startSession(g.caller);
@@ -400,7 +400,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await awaitTurnCompleted(app, g.caller);
       expect(deliveries()).toBe(1);
       expect(countInputs(app, g.callerPath, ANSWER)).toBe(0);
-      expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0 });
+      expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0, written: 0 });
 
       // The agent reads the answer with thread_status. The mock numbers tool
       // calls per process, so this one names its own id.

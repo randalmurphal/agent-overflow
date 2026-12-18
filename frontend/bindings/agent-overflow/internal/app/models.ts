@@ -2159,6 +2159,7 @@ export class DiffContextResult {
  * Accepted.
  */
 export class Draft {
+    "unconfirmedSend"?: boolean;
     "threadId": string;
     "content": string;
     "attachmentIds": string[];
@@ -2197,22 +2198,22 @@ export class Draft {
      * Creates a new Draft instance from a string or object.
      */
     static createFrom($$source: any = {}): Draft {
-        const $$createField2_0 = $$createType8;
-        const $$createField3_0 = $$createType33;
-        const $$createField4_0 = $$createType35;
-        const $$createField5_0 = $$createType36;
+        const $$createField3_0 = $$createType8;
+        const $$createField4_0 = $$createType33;
+        const $$createField5_0 = $$createType35;
+        const $$createField6_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attachmentIds" in $$parsedSource) {
-            $$parsedSource["attachmentIds"] = $$createField2_0($$parsedSource["attachmentIds"]);
+            $$parsedSource["attachmentIds"] = $$createField3_0($$parsedSource["attachmentIds"]);
         }
         if ("terminalChips" in $$parsedSource) {
-            $$parsedSource["terminalChips"] = $$createField3_0($$parsedSource["terminalChips"]);
+            $$parsedSource["terminalChips"] = $$createField4_0($$parsedSource["terminalChips"]);
         }
         if ("sourceProposedPlan" in $$parsedSource) {
-            $$parsedSource["sourceProposedPlan"] = $$createField4_0($$parsedSource["sourceProposedPlan"]);
+            $$parsedSource["sourceProposedPlan"] = $$createField5_0($$parsedSource["sourceProposedPlan"]);
         }
         if ("nextSession" in $$parsedSource) {
-            $$parsedSource["nextSession"] = $$createField5_0($$parsedSource["nextSession"]);
+            $$parsedSource["nextSession"] = $$createField6_0($$parsedSource["nextSession"]);
         }
         return new Draft($$parsedSource as Partial<Draft>);
     }

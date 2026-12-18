@@ -94,7 +94,7 @@ func (s *Store) ListThreadsUnderAssistants() ([]string, error) {
 func (s *Store) ListQueuedThreadsUnderAssistants() ([]string, error) {
 	return s.queryThreadIDs("store: list the queued threads under assistants",
 		`SELECT DISTINCT thread_id FROM flush_queue_items
-		  WHERE `+threadUnderAssistantSQL("flush_queue_items.thread_id")+` ORDER BY thread_id`)
+		  WHERE dispatch_item_id='' AND `+threadUnderAssistantSQL("flush_queue_items.thread_id")+` ORDER BY thread_id`)
 }
 
 // PauseAgentWakeRun records on a row whose run the pause stopped that it did

@@ -71,10 +71,7 @@ func TestRegisterQueueItemWritesItsDurableRowFirst(t *testing.T) {
 	}
 }
 
-// The first of the two durable endpoints: the dispatcher handed the message
-// to the provider, so the row's job is done and it must not survive to be
-// restored into the composer at the next boot.
-func TestDispatchedQueueItemDropsItsDurableRow(t *testing.T) {
+func TestDispatchedQueueItemLeavesWaitingQueue(t *testing.T) {
 	t.Parallel()
 	app, _ := newAppForFlushQueueRPC(t)
 
@@ -107,9 +104,7 @@ func TestDispatchedQueueItemDropsItsDurableRow(t *testing.T) {
 
 	// The start funnel hands the batch to the dispatch worker, which
 	// serializes behind the thread action lock StartSession holds.
-	// A durable row outliving the provider write would be restored into the
-	// composer at the next boot.
-	waitfor.Until(t, "the durable row to leave after the provider write", func() bool {
+	waitfor.Until(t, "the message to leave the waiting queue", func() bool {
 		return len(durableQueueRows(t, app, thread.ID)) == 0
 	})
 }

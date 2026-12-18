@@ -1023,6 +1023,8 @@ export const coverageAllowlist: CoverageAllowance[] = [
   { table: 'thread_fork_hidden', reason: 'rows a fork hides from its source after the cut' },
   { table: 'thread_fork_walked', reason: 'the walked anchors of a fork whose source kept writing' },
   { table: 'thread_sessions', reason: 'a closed provider session; nothing starts a next session in a thread yet' },
+  { table: 'flush_queue_items', columns: ['dispatch_item_id'], reason: 'a written message still waiting for a provider echo at shutdown' },
+  { table: 'thread_drafts', columns: ['unconfirmed_send'], reason: 'a draft recovered from a write with no provider echo' },
   { table: 'thread_drafts', columns: ['next_session'], reason: 'the next session a draft stages for its send (v196); nothing stages one yet' },
   { table: 'thread_draft_recoveries', reason: 'the draft a revert-and-resend keeps while the resent turn runs' },
 ];

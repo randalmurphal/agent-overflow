@@ -109,13 +109,18 @@ messages whose rows are gone, and marks the rest as being written. A
 withdrawal under the same lock either removes the message before that read or
 finds it dispatched, never both. A thread request can settle cancelled
 while its write is in flight. If the provider refuses it, the dispatcher
-checks the receipt before put-back, recommit or fresh-turn fallback and
+checks the receipt before put-back, commit or fresh-turn fallback and
 retires the cancelled request without retrying it.
 
-The row stays until the provider write
-settles, so a crash at any point before it leaves the message to the boot
-sweep. A failed write's requeue and a session end's restore keep only
-messages whose rows stand. A message is rowless (`QueuedFlushItem.NoRow`),
+A deferred write binds each queue row to the same user item id before
+calling the provider. Bound rows are recovery copies. They prevent a second
+admission and stay out of dispatch and withdrawal. A definite refusal clears
+the binding. A provider echo or Claude fold retires all its members in the
+transaction that writes the message. An eager write already has a durable
+timeline row and can release its queue rows at acceptance. Submitted async
+answers keep their rows until confirmation.
+
+A message is rowless (`QueuedFlushItem.NoRow`),
 and passes those checks, only when its write is known to have retired its
 row and the row is not written again, or it had none: the write records
 that on its pending send for each queued message it carried
@@ -203,8 +208,10 @@ joined row that carries the app's messages splits by its recorded parts, and
 one whose parts no longer describe its text is restored whole. A queue row
 that survived beside it as a copy of a message it carries adds no text: the
 row is the unit of the person's text. A queue row whose message a row the
-provider confirmed carries was delivered and is dropped. A dispatch deletes the queue
-rows of every message it carried in one statement. A marked row a
+provider confirmed carries was delivered and is dropped. On restart, a message with
+an unresolved dispatch returns to the composer with a warning that the
+provider may have received it. The app never retries that write on its own.
+A marked row a
 later turn follows is history a later session ran with: the boot leaves it
 and the composer alone, and the store refuses to retire it
 (`ErrUserRowIsHistory`). A live restore, drop or dispatch reads such a row's

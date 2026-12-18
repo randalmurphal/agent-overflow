@@ -8,9 +8,8 @@ import (
 	"strings"
 )
 
-// FlushQueueItem is one durable row of a thread's flush queue (migration
-// v85): a message the user has already sent, waiting out an active turn
-// before the dispatcher writes it to the provider.
+// FlushQueueItem holds one accepted message until a durable user row
+// replaces it, the composer takes it back or its owner drops it.
 //
 // `Payload` is the app's opaque flush-queue JSON (attachment ids, plan and
 // diff-review provenance, composer-command provenance). The store never
@@ -26,6 +25,9 @@ type FlushQueueItem struct {
 	Message    string
 	Payload    json.RawMessage
 	EnqueuedAt int64
+	// DispatchItemID identifies an unconfirmed deferred write. All members
+	// of a joined write name the same user row.
+	DispatchItemID string
 }
 
 // InsertFlushQueueItem persists one queued message. It runs BEFORE the
@@ -138,6 +140,15 @@ func (s *Store) DeleteFlushQueueItem(id string) error {
 // threadID's queue now: a message whose row a withdrawal deleted is no
 // longer wanted, whatever copy of it memory still holds.
 func (s *Store) FlushQueueItemsPresent(threadID string, ids []string) (map[string]bool, error) {
+	return s.flushRowsPresent(threadID, ids, false)
+}
+
+// FlushRecoveryRowsPresent includes members already handed to the provider.
+func (s *Store) FlushRecoveryRowsPresent(threadID string, ids []string) (map[string]bool, error) {
+	return s.flushRowsPresent(threadID, ids, true)
+}
+
+func (s *Store) flushRowsPresent(threadID string, ids []string, includeWritten bool) (map[string]bool, error) {
 	present := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
 		return present, nil
@@ -147,7 +158,7 @@ func (s *Store) FlushQueueItemsPresent(threadID string, ids []string) (map[strin
 		return nil, fmt.Errorf("store: read flush queue rows of %s: %w", threadID, err)
 	}
 	rows, err := s.db.Query(`SELECT id FROM flush_queue_items
-		WHERE thread_id = ? AND id IN (SELECT value FROM json_each(?))`, threadID, string(encoded))
+		WHERE thread_id = ? AND id IN (SELECT value FROM json_each(?)) AND (? OR dispatch_item_id='')`, threadID, string(encoded), includeWritten)
 	if err != nil {
 		return nil, fmt.Errorf("store: read flush queue rows of %s: %w", threadID, err)
 	}
@@ -167,13 +178,58 @@ func (s *Store) FlushQueueItemsPresent(threadID string, ids []string) (map[strin
 	return present, nil
 }
 
-// DeleteDispatchedFlushQueueItems retires the queue rows of the messages one
-// successful provider write carried, in one statement: the members of a
-// joined message lose their rows together, so a crash leaves all of them for
-// the boot restore or none. Async answers retain recovery until a stable
-// user-message echo confirms consumption. It reports the ids whose rows it
-// deleted, which the write records as retired (triage.Router.NoteFlushRowRetired).
+// SetFlushDispatch binds the surviving members before the provider write.
+// A fallback retargets them. A definite refusal clears the binding. Updating
+// only existing rows keeps an early echo or a withdrawal final.
+func (s *Store) SetFlushDispatch(threadID string, ids []string, itemID string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return fmt.Errorf("encode flush members: %w", err)
+	}
+	if _, err := s.db.Exec(`UPDATE flush_queue_items SET dispatch_item_id=? WHERE thread_id=? AND id IN (SELECT value FROM json_each(?))`, itemID, threadID, string(encoded)); err != nil {
+		return fmt.Errorf("store: bind flush members of %s: %w", threadID, err)
+	}
+	return nil
+}
+
+// SettleUserMessage confirms a message whose echo changes no other fields.
+func (s *Store) SettleUserMessage(threadID, itemID string) (err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, "store: confirm user message", &err)
+	if err := settleUserMessageTx(tx, threadID, itemID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// settleUserMessageTx retires recovery and review claims with the durable echo.
+func settleUserMessageTx(tx *sql.Tx, threadID, itemID string) error {
+	if _, err := tx.Exec(`DELETE FROM flush_queue_items WHERE thread_id=? AND dispatch_item_id=? AND dispatch_item_id<>''`, threadID, itemID); err != nil {
+		return fmt.Errorf("store: retire confirmed flush %s: %w", itemID, err)
+	}
+	return settleDiffReviewClaimsTx(tx, threadID, itemID)
+}
+
+// DeleteDispatchedFlushQueueItems retires all eager members together.
+// Deferred writes and submitted async answers keep recovery until echo.
+// The caller records which members lost their row at the write.
 func (s *Store) DeleteDispatchedFlushQueueItems(ids []string) (map[string]bool, error) {
+	return s.retireFlushRows(ids, false)
+}
+
+// RetireHistoryFlushRows releases the copies of a message kept as history.
+func (s *Store) RetireHistoryFlushRows(ids []string) error {
+	_, err := s.retireFlushRows(ids, true)
+	return err
+}
+
+func (s *Store) retireFlushRows(ids []string, history bool) (map[string]bool, error) {
 	retired := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
 		return retired, nil
@@ -182,9 +238,9 @@ func (s *Store) DeleteDispatchedFlushQueueItems(ids []string) (map[string]bool, 
 	if err != nil {
 		return nil, fmt.Errorf("store: delete dispatched flush queue items: %w", err)
 	}
-	rows, err := s.db.Query(`DELETE FROM flush_queue_items WHERE id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
+	rows, err := s.db.Query(`DELETE FROM flush_queue_items WHERE (? OR dispatch_item_id='') AND id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
  SELECT 1 FROM async_questions q WHERE q.thread_id=flush_queue_items.thread_id
- AND q.send_id<>'' AND q.send_id=flush_queue_items.send_id AND q.state='submitted') RETURNING id`, string(encoded))
+ AND q.send_id<>'' AND q.send_id=flush_queue_items.send_id AND q.state='submitted') RETURNING id`, history, string(encoded))
 	if err != nil {
 		return nil, fmt.Errorf("store: delete dispatched flush queue items: %w", err)
 	}
@@ -209,6 +265,7 @@ func (s *Store) DeleteDispatchedFlushQueueItems(ids []string) (map[string]bool, 
 // completion the app wrote for an agent never enters the composer and goes
 // back to its owner instead.
 type QueueDraftRestore struct {
+	UnconfirmedSend bool
 	// Expected is the composer the restore read; Merged is what it writes
 	// over it. Both name the thread.
 	Expected, Merged ThreadDraft
@@ -320,7 +377,7 @@ func (s *Store) DeleteFlushQueueItemsForThread(threadID, keepSendIDPrefix string
 		return err
 	}
 	defer rollbackTx(tx, "store: delete flush queue items", &err)
-	dropped := `thread_id = ? AND (? = '' OR substr(send_id, 1, ?) <> ?) AND id NOT IN (SELECT value FROM json_each(?))`
+	dropped := `thread_id = ? AND (dispatch_item_id<>'' OR ? = '' OR substr(send_id, 1, ?) <> ?) AND id NOT IN (SELECT value FROM json_each(?))`
 	args := []any{threadID, keepSendIDPrefix, len(keepSendIDPrefix), keepSendIDPrefix, string(kept)}
 	if _, err := tx.Exec(`UPDATE async_questions SET state='unanswered',answer='',send_id='',user_item_id=''
       WHERE thread_id=? AND state='submitted' AND send_id<>'' AND send_id IN
@@ -337,7 +394,7 @@ func (s *Store) DeleteFlushQueueItemsForThread(threadID, keepSendIDPrefix string
 // still there, so of two callers that both mean to remove it exactly one
 // learns it did.
 func (s *Store) RemoveFlushQueueItem(id string) (bool, error) {
-	result, err := s.db.Exec(`DELETE FROM flush_queue_items WHERE id = ?`, id)
+	result, err := s.db.Exec(`DELETE FROM flush_queue_items WHERE id = ? AND dispatch_item_id=''`, id)
 	if err != nil {
 		return false, fmt.Errorf("store: remove flush queue item %s: %w", id, err)
 	}
@@ -351,13 +408,22 @@ func (s *Store) RemoveFlushQueueItem(id string) (bool, error) {
 // ListFlushQueueItems returns one thread's queued messages in queue order.
 // `rowid` is the tiebreak because two messages queued inside one millisecond
 // still have a first one, and the queue is a FIFO.
-func (s *Store) ListFlushQueueItems(threadID string) (_ []FlushQueueItem, err error) {
+func (s *Store) ListFlushQueueItems(threadID string) ([]FlushQueueItem, error) {
+	return s.listFlushItems(threadID, false)
+}
+
+// ListFlushRecoveryItems also reads the members waiting for an echo.
+func (s *Store) ListFlushRecoveryItems(threadID string) ([]FlushQueueItem, error) {
+	return s.listFlushItems(threadID, true)
+}
+
+func (s *Store) listFlushItems(threadID string, includeWritten bool) (_ []FlushQueueItem, err error) {
 	rows, err := s.reader().Query(
-		`SELECT id, thread_id, send_id, message, payload, enqueued_at
+		`SELECT id, thread_id, send_id, message, payload, enqueued_at, dispatch_item_id
 		   FROM flush_queue_items
-		  WHERE thread_id = ?
-		  ORDER BY enqueued_at ASC, rowid ASC`,
-		threadID,
+		  WHERE thread_id = ? AND (? OR dispatch_item_id='')
+          ORDER BY enqueued_at ASC, rowid ASC`,
+		threadID, includeWritten,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list flush queue items for thread %s: %w", threadID, err)
@@ -377,7 +443,7 @@ func (s *Store) ListFlushQueueItems(threadID string) (_ []FlushQueueItem, err er
 	return items, nil
 }
 
-const findQueuedSendSQL = `SELECT id, thread_id, send_id, message, payload, enqueued_at
+const findQueuedSendSQL = `SELECT id, thread_id, send_id, message, payload, enqueued_at, dispatch_item_id
  FROM flush_queue_items WHERE thread_id = ? AND send_id <> '' AND send_id = ? LIMIT 1`
 
 // FindFlushQueueItemBySendID reads only the matching accepted message. Queues
@@ -399,7 +465,7 @@ func (s *Store) FindFlushQueueItemBySendID(threadID, sendID string) (FlushQueueI
 func scanFlushQueueItem(row rowScanner) (FlushQueueItem, error) {
 	var item FlushQueueItem
 	var payload []byte
-	err := row.Scan(&item.ID, &item.ThreadID, &item.SendID, &item.Message, &payload, &item.EnqueuedAt)
+	err := row.Scan(&item.ID, &item.ThreadID, &item.SendID, &item.Message, &payload, &item.EnqueuedAt, &item.DispatchItemID)
 	if len(payload) > 0 {
 		item.Payload = json.RawMessage(payload)
 	}

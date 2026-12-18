@@ -803,12 +803,6 @@ func settleDiffReviewClaimsTx(tx sqlExecutor, threadID, itemID string) error {
 	return nil
 }
 
-// SettleDiffReviewClaims settles the claims of the message the row
-// threadID/itemID carries, for a confirmation that writes nothing else.
-func (s *Store) SettleDiffReviewClaims(threadID, itemID string) error {
-	return settleDiffReviewClaimsTx(s.db, threadID, itemID)
-}
-
 // DiffReviewCommentSource is one owner's scope and source key, whose review
 // panes show a change.
 type DiffReviewCommentSource struct {

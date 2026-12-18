@@ -618,44 +618,54 @@ func TestACrashAtAGroupsCommitPointLeavesTheMessageToTheBoot(t *testing.T) {
 	}
 }
 
-// A message the provider was handed and did not confirm goes back on the
-// queue without its row, which went at the write, when a session end cannot
-// put it in the composer, and so does an interrupted Codex message whose
-// resend fails: the next drain sends each.
-func TestAMessageRequeuedAfterItsWriteIsSentAgain(t *testing.T) {
+// Recovery may retry a discarded send. A write that might have
+// reached the provider can only be returned to the composer.
+func TestFailedDraftRecoveryRespectsDelivery(t *testing.T) {
 	t.Parallel()
-	t.Run("a session end's restore", func(t *testing.T) {
-		t.Parallel()
-		q := newCodexQueue(t)
-		id, _ := queueHeldPersonMessage(t, q.app, q.thread.ID, "handed over")
-		q.flush(t)
-		if !q.sent(id) {
-			t.Fatal("the message was not written")
-		}
-		execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_insert BEFORE INSERT ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
-		execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_update BEFORE UPDATE ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
-		requeued := q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
-		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_insert`)
-		execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_update`)
-		if len(requeued) != 1 || q.sent(id) {
-			t.Fatalf("requeued %+v (still unconfirmed: %v), want the message back on the queue", requeued, q.sent(id))
-		}
-		q.live(t)
-		q.flush(t)
-		if !q.sent(id) {
-			t.Fatal("the next drain did not send the requeued message")
-		}
-		// Written again with no row, and again not confirmed: the next
-		// session end puts it in the composer.
-		q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
-		requireDraft(t, q.app, q.thread.ID, "handed over")
-	})
+	for _, placement := range []string{"deferred", "promoted"} {
+		t.Run(placement, func(t *testing.T) {
+			t.Parallel()
+			q := newCodexQueue(t)
+			id, _ := queueHeldPersonMessage(t, q.app, q.thread.ID, "handed over")
+			q.flush(t)
+			if !q.sent(id) {
+				t.Fatal("the message was not written")
+			}
+			if placement == "promoted" {
+				router := q.app.triageRouter()
+				tok := router.MarkFlushSendsInterrupted(q.thread.ID, 3)
+				if len(router.EagerPersistDeferredFlushSends(q.thread.ID, 3, tok)) != 1 {
+					t.Fatal("no promoted write")
+				}
+			}
+			execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_insert BEFORE INSERT ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
+			execOnStore(t, q.dbPath, `CREATE TRIGGER refuse_draft_update BEFORE UPDATE ON thread_drafts BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END`)
+			requeued := q.app.restoreUnconfirmedQueueOnSessionDeath(q.thread.ID)
+			q.app.restoreUndeliveredSends(q.thread.ID)
+			execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_insert`)
+			execOnStore(t, q.dbPath, `DROP TRIGGER refuse_draft_update`)
+			if len(requeued) != 0 || q.app.triageRouter().FlushQueuedItems(q.thread.ID) {
+				t.Fatal("a failed draft restore offered an uncertain write for redispatch")
+			}
+			q.app.restoreUndeliveredSends(q.thread.ID)
+			requireDraft(t, q.app, q.thread.ID, "handed over")
+			if draft, err := q.app.GetDraft(q.thread.ID); err != nil || !draft.UnconfirmedSend {
+				t.Fatalf("retry lost the warning: %+v %v", draft, err)
+			}
+		})
+	}
 	t.Run("a failed resend", func(t *testing.T) {
 		t.Parallel()
 		q := newCodexQueue(t)
+		if err := q.app.store.InsertFlushQueueItem(store.FlushQueueItem{ID: "queue:interrupted", ThreadID: q.thread.ID, Message: "interrupted"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.app.store.SetFlushDispatch(q.thread.ID, []string{"queue:interrupted"}, "user:3:eager:1"); err != nil {
+			t.Fatal(err)
+		}
 		q.app.requeueEagerPersistedFlushes(q.thread.ID, []triage.EagerPersistedFlush{{
 			UserItemID: "user:3:eager:1", Content: "interrupted", QueueItemID: "queue:interrupted", EnqueuedAt: 1,
-			QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:interrupted", NoRow: true}},
+			QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:interrupted"}},
 		}})
 		q.flush(t)
 		if !q.sent("queue:interrupted") {
@@ -683,14 +693,14 @@ func TestAWithdrawalOfAWrittenAnswerAwaitingItsEchoFindsItDispatched(t *testing.
 	if !q.sent(item.ID) {
 		t.Fatal("the answer was not written")
 	}
-	if _, durable := q.queued(t, item.ID); !durable {
+	if row, found, err := q.app.store.FindFlushQueueItemBySendID(q.thread.ID, sendID); err != nil || !found || row.DispatchItemID == "" {
 		t.Fatal("the written answer's row went before its echo")
 	}
 	removal, err := q.withdraw(t, sendID)
 	if err != nil || removal != queueRemovalDispatched {
 		t.Fatalf("the withdrawal = %v, %v; want it dispatched", removal, err)
 	}
-	if _, durable := q.queued(t, item.ID); !durable {
+	if row, found, err := q.app.store.FindFlushQueueItemBySendID(q.thread.ID, sendID); err != nil || !found || row.DispatchItemID == "" {
 		t.Fatal("the withdrawal deleted the written answer's row")
 	}
 }

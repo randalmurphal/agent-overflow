@@ -33,6 +33,7 @@ type TerminalChip struct {
 // so the eventual send carries the linkage that marks the original plan
 // Accepted.
 type Draft struct {
+	UnconfirmedSend    bool                `json:"unconfirmedSend,omitempty"`
 	ThreadID           string              `json:"threadId"`
 	Content            string              `json:"content"`
 	AttachmentIDs      []string            `json:"attachmentIds"`
@@ -151,6 +152,7 @@ func (a *App) GetDraft(threadID string) (Draft, error) {
 		}
 		draft.SourceProposedPlan = &src
 	}
+	draft.UnconfirmedSend = row.UnconfirmedSend
 	draft.NextSession = row.NextSession
 	return draft, nil
 }

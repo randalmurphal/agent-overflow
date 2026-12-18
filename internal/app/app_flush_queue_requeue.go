@@ -77,6 +77,26 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 	var untransferred []triage.UnconfirmedFlushItem
 	var whole []triage.UnconfirmedFlushItem
 	for _, item := range items {
+		if !item.Queued && hasQueueRow(item) {
+			var bound []string
+			for _, member := range item.QueueMembers {
+				if rows[member.QueueItemID].DispatchItemID != "" {
+					bound = append(bound, member.QueueItemID)
+				}
+			}
+			// Only deferred writes bind recovery rows. An interrupt can
+			// already have promoted one to the timeline. A quiet Claude
+			// answer keeps an unbound row for independent withdrawal.
+			if item.Uncertain && (item.DeferredItem != nil || len(bound) > 0) {
+				untransferred = append(untransferred, item)
+				continue
+			}
+			if err := a.store.SetFlushDispatch(threadID, bound, ""); err != nil {
+				persistFailed = append(persistFailed, err)
+				untransferred = append(untransferred, item)
+				continue
+			}
+		}
 		parts, withdrawnRow, unsplit := requeueParts(threadID, item, rows, read)
 		if unsplit != nil {
 			whole = append(whole, *unsplit)
@@ -221,7 +241,7 @@ func (a *App) queueRowsOf(threadID string, ids []string) (map[string]store.Flush
 	if len(ids) == 0 {
 		return rows, true
 	}
-	listed, err := a.store.ListFlushQueueItems(threadID)
+	listed, err := a.store.ListFlushRecoveryItems(threadID)
 	if err != nil {
 		log.Printf("flush queue: read which requeued messages of %s have rows: %v", threadID, err)
 		return nil, false

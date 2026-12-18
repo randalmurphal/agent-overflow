@@ -28,6 +28,7 @@ func (a *App) restoreQueuedDraft(threadID string, parts []composerdraft.Part, re
 			return err
 		}
 	}
+	merged.UnconfirmedSend = current.UnconfirmedSend || restore.UnconfirmedSend
 	restore.Expected, restore.Merged = current, merged
 	return a.writeRestoredQueueDraft(restore)
 }

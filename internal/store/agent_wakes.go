@@ -647,7 +647,7 @@ func (s *Store) QueueAgentWake(item FlushQueueItem, sendIDPrefix string, ahead i
 	defer rollbackTx(tx, action, &err)
 	var pending int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM flush_queue_items
-		WHERE thread_id = ? AND substr(send_id, 1, ?) = ?`,
+		WHERE thread_id = ? AND dispatch_item_id='' AND substr(send_id, 1, ?) = ?`,
 		item.ThreadID, len(sendIDPrefix), sendIDPrefix).Scan(&pending); err != nil {
 		return fmt.Errorf("%s: probe queued wake: %w", action, err)
 	}

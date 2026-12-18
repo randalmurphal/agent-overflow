@@ -696,3 +696,24 @@ func TestPromoteStaleUserRowToFlushQueueItemAndUpdatePayload(t *testing.T) {
 		t.Fatalf("ListFlushQueueItems = %+v, want q-promoted with payload {\"v\":2}", rows)
 	}
 }
+
+func TestDropKeepsOnlyUnwrittenOutsideSendForNotice(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	mustCreateThread(t, s, "t")
+	for _, id := range []string{"waiting", "written", "owned"} {
+		if err := s.InsertFlushQueueItem(FlushQueueItem{ThreadID: "t", ID: id, SendID: "agent-send:" + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetFlushDispatch("t", []string{"written", "owned"}, "row"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFlushQueueItemsForThread("t", "agent-send:", "owned"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListFlushRecoveryItems("t")
+	if err != nil || len(rows) != 2 || rows[0].ID != "waiting" || rows[1].ID != "owned" {
+		t.Fatalf("after drop: %+v %v", rows, err)
+	}
+}

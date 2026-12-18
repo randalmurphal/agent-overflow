@@ -418,13 +418,18 @@ func (a *App) settleNotTakenInWithLock(threadID string, owed []notTakenIn, mutat
 // A request's answer or reminder and a remote job's completion are held
 // instead: the rows the drop must keep, for giveBackToOwners.
 func (a *App) noteAgentWakesDropped(threadID string) (held []ownedMessage) {
-	rows, err := a.store.ListFlushQueueItems(threadID)
+	rows, err := a.store.ListFlushRecoveryItems(threadID)
 	if err != nil {
 		logThreadRequestSweep("list the queued wakes of "+threadID, err)
 		return nil
 	}
 	var sends []string
 	for _, row := range rows {
+		// The pending send settles written work. Owned answers must survive
+		// the drop until their confirmation or give-back commits.
+		if row.DispatchItemID != "" && !ownedSendID(row.SendID) {
+			continue
+		}
 		if a.handBackWorkerPromptWake(row.SendID) {
 			continue
 		}
