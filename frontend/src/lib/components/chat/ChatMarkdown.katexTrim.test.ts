@@ -14,7 +14,7 @@ afterEach(() => {
 
 it('keeps rendered math across an idle trim and drops it on a hidden one', async () => {
   const renderToString = vi.fn((code: string) => `<span class="katex">${code}</span>`);
-  setKatexLoaderForTest(async () => ({ renderToString }) as unknown as typeof import('katex').default);
+  setKatexLoaderForTest(async () => ({ renderToString }));
 
   async function mount(): Promise<void> {
     const view = render(ChatMarkdown, { props: { source: 'see $x_{trim}$ here', pathRefs: [] } });

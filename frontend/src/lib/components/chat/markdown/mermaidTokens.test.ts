@@ -67,7 +67,7 @@ describe('mermaidPaletteIdentity', () => {
     // live — so the sans-font setting is part of the palette's identity,
     // and a mode-only key left every rendered diagram in the old font.
     // Phase 2 widens THIS string with the active theme file.
-    const identity = mermaidPaletteIdentity();
+    const identity = mermaidPaletteIdentity('light');
     expect(identity).toMatch(/^(?:light|dark)\|/);
     expect(identity.split('|').length).toBeGreaterThan(1);
     expect(identity.split('|')[1]).toBeTruthy();
@@ -78,7 +78,7 @@ describe('mermaidPaletteIdentity', () => {
     // runs ahead of every descendant user effect. Nothing on the read
     // path may write the class, or two writers race for it.
     document.documentElement.classList.remove('light', 'dark');
-    mermaidPaletteIdentity();
+    mermaidPaletteIdentity('light');
     resolveMermaidThemeConfig('light');
     resolveMermaidThemeConfig('dark');
     expect(document.documentElement.classList.contains('light')).toBe(false);

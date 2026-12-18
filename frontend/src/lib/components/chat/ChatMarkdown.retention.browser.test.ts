@@ -1,4 +1,5 @@
-import { render } from '@testing-library/svelte';
+import { render, waitFor } from '@testing-library/svelte';
+import type { RenderResult } from 'mermaid';
 import { expect, it, vi } from 'vitest';
 import { cdp } from 'vitest/browser';
 import { raf } from '../../../test/helpers/browserFrames';
@@ -62,4 +63,24 @@ it('parses the last block once and releases its tokens while the message stays m
   await collect();
   expect(tokens[0].deref()).toBeUndefined();
   expect(container.querySelector('td')).toHaveTextContent('cell');
+});
+
+it('releases an outgoing diagram while its draw is still pending', async () => {
+  const api = (await import('mermaid')).default;
+  let finish!: (result: RenderResult) => void;
+  const pending = new Promise<RenderResult>((resolve) => { finish = resolve; });
+  const draw = vi.spyOn(api, 'render').mockReturnValueOnce(pending);
+  try {
+    const view = render(ChatMarkdown, { props: { source: '```mermaid\ngraph LR;leaving-->diagram\n```' } });
+    await waitFor(() => expect(draw).toHaveBeenCalledOnce());
+    const target = new WeakRef(view.container.querySelector('[data-mermaid-svg]')!);
+    await view.rerender({ source: 'The diagram is gone.' });
+    expect(view.container.querySelector('[data-mermaid-svg]')).toBeNull();
+    await collect();
+    expect(target.deref()).toBeUndefined();
+  } finally {
+    finish({ svg: '<svg><text>done</text></svg>', diagramType: 'flowchart' });
+    await pending;
+    draw.mockRestore();
+  }
 });

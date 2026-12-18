@@ -19,7 +19,7 @@
 // answer may be reused.
 
 import type { MermaidConfig } from 'mermaid';
-import { getResolvedTheme, type ResolvedTheme } from '../../../stores/themeMode.svelte';
+import type { ResolvedTheme } from '../../../stores/themeMode.svelte';
 import { getSettings } from '../../../stores/settings.svelte';
 import { getThemePaletteIdentity } from '../../../theme/themeApply.svelte';
 import { readTokenStyles, resetCssColorProbe } from '../../../utils/cssColorProbe';
@@ -114,71 +114,21 @@ function buildConfig(resolved: ResolvedTheme): {
   };
 }
 
-/**
- * The identity of the palette a diagram would resolve to right now.
- *
- * Both reads are reactive, and BOTH belong here. The resolved mode is the
- * obvious half; `sansFont` is the half that was a live bug — `fontFamily`
- * is resolved from `--font-sans` and baked into the cached config, and
- * `utils/fonts.ts#applyFonts` rewrites that variable on a settings change,
- * so a mode-keyed cache handed every already-rendered diagram the old font
- * forever.
- *
- * The third half is phase 2's, and it arrived as promised through this ONE
- * string: `getThemePaletteIdentity()` is `uiTheme|codeTheme|revision`, so a
- * theme swap AND an agent's edit to the selected file both invalidate every
- * cached diagram. The revision component is why the edit case works at all —
- * the selection is unchanged when a file is rewritten under it.
- */
-export function mermaidPaletteIdentity(): string {
-  return paletteIdentityFor(getResolvedTheme());
-}
-
-function paletteIdentityFor(resolved: ResolvedTheme): string {
+// Both font and theme settings change the concrete styles in a rendered SVG.
+export function mermaidPaletteIdentity(resolved: ResolvedTheme): string {
   return `${resolved}|${getSettings().sansFont}|${getThemePaletteIdentity()}`;
 }
 
-// The resolved palette is memoized for the CURRENT identity. Two reasons,
-// and the second is the load-bearing one:
-//
-// 1. The probe is cheap but it is a forced style recalc, and a thread
-//    full of diagrams would pay it once per mount otherwise.
-// 2. **The returned object's IDENTITY is the contract.** `getSettings()`
-//    is reassigned wholesale on every settings write, so the `$derived`
-//    in `ChatMarkdown` that calls this invalidates on EVERY save. Only
-//    handing back the same object reference stops the renderer's
-//    `Mermaid.svelte`'s `{@attach}` from re-running `mermaid.render` for
-//    every visible diagram on an unrelated settings change. Never return
-//    a fresh object for an unchanged identity.
-//
-// SINGLE ENTRY, on purpose. The identity carries the theme system's
-// monotonic revision and the sans-font setting, so a keyed Map would
-// accumulate one dead config per theme-file edit and per font change for
-// the life of the session, with nothing in production ever evicting them.
-// Every caller asks for the identity that is live right now, so a miss
-// means the held entry is unreachable — and the miss path drops it before
-// storing the new one.
+// Keep only the current palette. Stable object identity avoids redrawing
+// every diagram when an unrelated setting changes.
 let cachedIdentity: string | undefined;
 let cachedConfig: MermaidConfig | undefined;
 
 let warnedUnresolved = false;
 
-/**
- * Builds (or returns the cached) mermaid config for `resolved`.
- *
- * Pure with respect to the DOM: it READS the cascade and never stamps it.
- * The `html.light` / `html.dark` stamp is App.svelte's `$effect.pre`,
- * which is a render effect on the root component and therefore runs
- * before every descendant user effect in the flush by construction — the
- * `Mermaid.svelte` reads this config inside an `{@attach}`,
- * which Svelte builds as a user effect.
- *
- * The one caller passes `getResolvedTheme()`, the same resolver
- * `mermaidPaletteIdentity()` reads, so the `{#key}` on the host and the
- * memo key here cannot disagree.
- */
+// App stamps the mode class before the renderer reads the cascade.
 export function resolveMermaidThemeConfig(resolved: ResolvedTheme): MermaidConfig {
-  const identity = paletteIdentityFor(resolved);
+  const identity = mermaidPaletteIdentity(resolved);
   if (cachedConfig && cachedIdentity === identity) return cachedConfig;
   // A miss retires the held config before anything replaces it, so the cache
   // holds at most one entry whether or not the rebuild below succeeds.

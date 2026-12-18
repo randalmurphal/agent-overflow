@@ -2,6 +2,7 @@
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
 	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrimRegistry';
+	import { randomId } from '../../../utils/randomId';
 	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
@@ -23,7 +24,7 @@
 		weightOf: (key, entry) => key.length + entry.svg.length
 	});
 	type MermaidApi = typeof import('mermaid').default;
-	let loadedMermaid: MermaidApi | null = null;
+	let mermaidLoad: Promise<MermaidApi> | undefined;
 
 	const store = createStore();
 	const wiring = store.wiring((life) => {
@@ -40,17 +41,83 @@
 	wireMermaidCacheTrim();
 
 	function loadMermaid(): Promise<MermaidApi> {
-		if (loadedMermaid) return Promise.resolve(loadedMermaid);
-		return import('mermaid').then((mod) => {
-			if (!loadedMermaid) {
-				const loaded = mod.default;
-				// The first initialize registers the diagram detectors that
-				// `detectType` reads; render re-initializes per diagram kind.
-				loaded.initialize(mermaidRenderConfig(''));
-				loadedMermaid = loaded;
-			}
-			return loadedMermaid ?? mod.default;
+		mermaidLoad ??= import('mermaid').then(({ default: api }) => {
+			// The first initialize registers the diagram detectors for detectType.
+			api.initialize(mermaidRenderConfig(''));
+			return api;
+		}).catch((error: unknown) => {
+			mermaidLoad = undefined;
+			throw error;
 		});
+		return mermaidLoad;
+	}
+
+	// Mermaid queues render() but initialize() changes settings globally.
+	// Keep them together. The queue holds only mounted targets. An in-flight
+	// request can finish caching its SVG without retaining a detached row.
+	type Mount = {
+		source: string;
+		cacheKey: string;
+		config?: MermaidConfig;
+		target: SVGElement;
+		complete: (result: 'drawn' | 'rejected') => void;
+		release: () => void;
+	};
+	const mounts = store.collection(new Map<string, Mount>());
+	const rendering = store.value(() => false);
+
+	function release(id: string) {
+		mounts.get(id)?.release();
+		mounts.delete(id);
+	}
+
+	function cachedSvg(key: string, id: string): string | undefined {
+		const entry = _mermaidSvgCache.get(key);
+		return entry?.svg.replaceAll(entry.baseId, id);
+	}
+
+	async function renderSvg(api: MermaidApi, id: string, source: string, cacheKey: string, config?: MermaidConfig) {
+		let kind: string;
+		try {
+			kind = api.detectType(source);
+		} catch {
+			// Use default connectors and let Mermaid's full parser decide.
+			kind = '';
+		}
+		api.initialize({ ...mermaidRenderConfig(kind), ...config });
+		const { svg } = await api.render(id, source);
+		_mermaidSvgCache.set(cacheKey, { svg, baseId: id });
+		return svg;
+	}
+
+	async function renderDiagrams() {
+		rendering.current = true;
+		try {
+			for (const id of mounts.keys()) {
+				try {
+					const api = await loadMermaid();
+					if (!mounts.has(id)) continue;
+					const { source, cacheKey, config } = mounts.get(id)!;
+					// An earlier request may have drawn this source while we waited.
+					const svg = cachedSvg(cacheKey, id) ?? await renderSvg(api, id, source, cacheKey, config);
+					const mount = mounts.get(id);
+					if (!mount) continue;
+					placeMermaidSvg(mount.target, svg, id);
+					mount.complete('drawn');
+				} catch (error) {
+					const mount = mounts.get(id);
+					if (!mount) continue;
+					console.warn('Mermaid rendering error:', error);
+					mount.complete('rejected');
+				} finally {
+					// A failed render can leave a temporary error diagram on the page.
+					document.getElementById(`d${id}`)?.remove();
+					release(id);
+				}
+			}
+		} finally {
+			rendering.current = false;
+		}
 	}
 
 	const MERMAID_HTML_ENTITIES: Record<string, string> = {
@@ -143,7 +210,8 @@
 </script>
 
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { useStreamdown } from '../context.svelte';
 	import type { Tokens } from '../../parser/engine';
 	import { fullscreenIcon } from './icons';
@@ -153,105 +221,65 @@
 
 	const {
 		token,
-		id
+		id,
+		rendered
 	}: {
 		token: Tokens.Code;
 		id: string;
+		rendered?: Attachment<HTMLDivElement>;
 	} = $props();
 
-	let mermaid = $state.raw<MermaidApi | null>(loadedMermaid);
-	// The source Mermaid last rejected; that source shows as written.
-	let rejected = $state<string | null>(null);
-	const failed = $derived(rejected === token.text ? { [RENDER_FAILED_ATTR]: '' } : {});
-	onMount(async () => {
-		if (mermaid) return;
-		const resolveAsync = streamdown.registerAsyncResource?.();
-		try {
-			mermaid = await loadMermaid();
-		} finally {
-			resolveAsync?.();
+	// A new palette redraws a diagram in place. A rejected source stays
+	// readable until the text itself changes.
+	let rejected = $derived.by(() => (void token.text, false));
+	let drawn = $derived.by(() => (void token.text, void streamdown.mermaidConfig, false));
+	const failed = $derived(rejected ? { [RENDER_FAILED_ATTR]: '' } : {});
+
+	function draw(target: SVGElement) {
+		const sanitizedCode = sanitizeMermaidCode(token.text);
+		const uniqueId = `mermaid-${randomId()}`;
+		const mermaidConfig = streamdown.mermaidConfig;
+		const themeKey = (mermaidConfig?.theme as string | undefined) || 'base';
+		const themeVariables = mermaidConfig?.themeVariables as
+			| Record<string, unknown>
+			| undefined;
+		const paletteKey = themeVariables
+			? JSON.stringify(
+					Object.keys(themeVariables)
+						.sort()
+						.map((k) => [k, String(themeVariables[k])])
+				)
+			: '';
+		const cacheKey = `${themeKey}|${paletteKey}:${sanitizedCode}`;
+
+		const cached = cachedSvg(cacheKey, uniqueId);
+		if (cached) {
+			placeMermaidSvg(target, cached, uniqueId);
+			drawn = true;
+			return;
 		}
-	});
 
-	const renderMermaid = async (api: MermaidApi, code: string, element: HTMLElement) => {
-		let uniqueId = '';
-		try {
-			// Sanitize the code first
-			const sanitizedCode = sanitizeMermaidCode(code);
-
-			let chartHash = 0;
-			for (let i = 0; i < code.length; i++) {
-				chartHash = ((chartHash << 5) - chartHash + code.charCodeAt(i)) | 0;
-			}
-
-			uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-			// `streamdown.mermaidConfig` is a context GETTER; read it once.
-			const mermaidConfig = streamdown.mermaidConfig;
-			const themeKey = (mermaidConfig?.theme as string | undefined) || 'base';
-			const themeVariables = mermaidConfig?.themeVariables as
-				| Record<string, unknown>
-				| undefined;
-			const paletteKey = themeVariables
-				? JSON.stringify(
-						Object.keys(themeVariables)
-							.sort()
-							.map((k) => [k, String(themeVariables[k])])
-					)
-				: '';
-			const cacheKey = `${themeKey}|${paletteKey}:${sanitizedCode}`;
-
-			let svgString: string;
-			const cached = _mermaidSvgCache.get(cacheKey);
-			if (cached) {
-				svgString = cached.svg.split(cached.baseId).join(uniqueId);
-			} else {
-				let diagramType = '';
-				try {
-					diagramType = api.detectType(sanitizedCode);
-				} catch {
-					diagramType = '';
-				}
-				const defaultConfig: MermaidConfig = {
-					...mermaidRenderConfig(diagramType),
-					...mermaidConfig
-				};
-
-				api.initialize(defaultConfig);
-
-				const result = await api.render(uniqueId, sanitizedCode);
-				svgString = result.svg;
-				_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId });
-			}
-
-			const svgTarget = element.querySelector('[data-mermaid-svg]') as SVGElement;
-			if (svgTarget) placeMermaidSvg(svgTarget, svgString, uniqueId);
-		} catch (err) {
-			console.warn('Mermaid rendering error:', err);
-			rejected = code;
-		} finally {
-			// Mermaid can leave a detached-from-flow error container `#d<uniqueId>`
-			// appended to document.body after a failed render; remove it explicitly.
-			if (uniqueId && typeof document !== 'undefined') {
-				document.getElementById(`d${uniqueId}`)?.remove();
-			}
-		}
-	};
+		mounts.set(uniqueId, {
+			source: sanitizedCode,
+			cacheKey,
+			config: mermaidConfig,
+			target,
+			complete: (result) => {
+				if (result === 'drawn') drawn = true;
+				else rejected = true;
+			},
+			release: untrack(() => streamdown.registerAsyncResource())
+		});
+		if (!rendering.current) void renderDiagrams();
+		return () => release(uniqueId);
+	}
 </script>
 
-<div data-streamdown-mermaid={id} {...failed}>
-	{#if rejected === token.text}
+<div data-streamdown-mermaid={id} {...failed} {@attach rejected || drawn ? rendered : undefined}>
+	{#if rejected}
 		<SourceText text={token.text} />
-	{:else if mermaid}
-		{@const api = mermaid}
-		<div
-			class={streamdown.theme.mermaid.base}
-			{@attach (node) => {
-				// An attachment returns a cleanup or nothing; the render is
-				// fire-and-forget, exactly as it has always been.
-				void renderMermaid(api, token.text, node);
-			}}
-		>
+	{:else}
+		<div class={streamdown.theme.mermaid.base}>
 			<div class={streamdown.theme.mermaid.buttons}>
 				<!--
 					The one surviving diagram control. It carries no handler of
@@ -268,14 +296,17 @@
 					{@render (streamdown.icons?.fullscreen || fullscreenIcon)()}
 				</button>
 			</div>
-			<svg data-mermaid-svg></svg>
+			<svg data-mermaid-svg {@attach draw}></svg>
 		</div>
-	{:else}
-		<div class={streamdown.theme.mermaid.base}></div>
 	{/if}
 </div>
 
 <style>
+	/* The source fallback sizes a cold diagram until there is an SVG. */
+	svg:empty {
+		display: none;
+	}
+
 	/* Hide Mermaid's temporary rendering containers */
 	:global(div[id^='dmermaid-']) {
 		position: absolute !important;

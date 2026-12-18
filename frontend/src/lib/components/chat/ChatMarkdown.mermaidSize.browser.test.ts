@@ -1,7 +1,11 @@
 import { render, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { tick } from 'svelte';
+import { applySettingsSnapshot, getSettings } from '../../stores/settings.svelte';
+import { applyFonts } from '../../utils/fonts';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { readMermaidRenderedHeight } from './markdown/renderedHeightCache';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
 
@@ -66,4 +70,51 @@ describe('a drawn Mermaid diagram with HTML labels', () => {
       expect(box.height).toBeCloseTo((width * viewBox.height) / viewBox.width, 0);
     }
   });
+});
+
+it('redraws in place on a font change and leaves the SVG alone on an unrelated save', async () => {
+  const settings = getSettings();
+  const sansFont = settings.sansFont === 'system' ? 'geist' : 'system';
+  try {
+    const code = 'flowchart TD; one[First font] --> two --> three --> four --> five';
+    const svg = await drawn(code);
+    await waitFor(() => expect(readMermaidRenderedHeight(code)).toBeGreaterThan(0));
+    const original = svg.firstElementChild;
+    applySettingsSnapshot({ ...settings, fontSize: settings.fontSize + 1 });
+    await tick();
+    expect(svg.firstElementChild).toBe(original);
+
+    const first = readMermaidRenderedHeight(code);
+    const column = svg.closest<HTMLElement>('.markdown-body')!;
+    column.style.width = '160px';
+    applyFonts(sansFont, settings.monoFont);
+    applySettingsSnapshot({ ...settings, sansFont });
+    await waitFor(() => {
+      expect(svg.isConnected).toBe(true);
+      expect(svg.firstElementChild).not.toBe(original);
+      expect(svg.textContent).toContain(sansFont === 'system' ? 'ui-sans-serif' : 'Geist');
+    }, { timeout: 10_000 });
+    const height = svg.closest('[data-streamdown-mermaid]')!.getBoundingClientRect().height;
+    expect(height).not.toBeCloseTo(first!, 0);
+    await waitFor(() => expect(readMermaidRenderedHeight(code)).toBeCloseTo(height, 0));
+  } finally {
+    applyFonts(settings.sansFont, settings.monoFont);
+    applySettingsSnapshot(settings);
+  }
+});
+
+it('keeps the right edge style for diagrams that mount together', async () => {
+  const source = [
+    'flowchart TD; start --> middle; start --> ender',
+    'classDiagram\n  Provider <|-- Local\n  Store o-- Thread : caches\n  Thread "1" *-- "many" Item : contains',
+    'flowchart TD; left --> right; right --> ender',
+  ].map((code) => '```mermaid\n' + code + '\n```').join('\n\n');
+  const { container } = render(ChatMarkdown, { props: { source, pathRefs: EMPTY_PATH_REFS } });
+  await waitFor(() => expect(container.querySelectorAll('[data-mermaid-svg] svg')).toHaveLength(3), { timeout: 10_000 });
+  const edges = Array.from(container.querySelectorAll('path.flowchart-link'));
+  const relations = Array.from(container.querySelectorAll('path.relation'));
+  expect(relations).toHaveLength(3);
+  expect(edges).toHaveLength(4);
+  expect(edges.every((edge) => !edge.getAttribute('d')?.includes('C'))).toBe(true);
+  expect(relations.some((edge) => edge.getAttribute('d')?.includes('C'))).toBe(true);
 });

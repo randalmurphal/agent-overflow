@@ -280,7 +280,6 @@ different lifetimes.
 | Structural hint expiry, width and pinned-remeasure periods | Admit a live append before its first geometry while corrections stay immediate | Distinguish delayed row growth from a width change or history install. Preserve the glide when growth and a correction above cancel out. |
 | Navigation convergence, landing flash, delayed focus | A later measurement may refine a destination until the reader takes over. Decoration can simply expire. | Signal readiness from the destination row. Separate visual lifetime from permission to move. Keep a finite stop for nonconvergence with an explicit outcome. |
 | Two queued microtasks in reveal, literal retirement and interaction preservation | Do not retire the current text or lose focus before its successor exists | Observe renderer adoption for the current representation. Check multiple sinks and a superseded render. Do not wait for every asynchronous resource. |
-| `islandSettled.ts` selector watch and `renderedHeightMeasurement.ts` frame retries | Detect a drawn or rejected island and the first usable box | Have the rendering owner publish its actual element or source error. Measure on attachment and positive resize. Verify replacement, zero width and split resize before dropping probes. |
 
 ### Where work scales
 

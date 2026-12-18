@@ -5,7 +5,7 @@
   // supplies the minimum context while keeping a single host instance mounted
   // across source changes.
 
-  import { setContext } from 'svelte';
+  import { StreamdownContext } from '../../markdown/render/context.svelte';
   import type { Tokens } from '../../markdown';
   import StreamdownMathHost from './markdown/StreamdownMathHost.svelte';
   import StreamdownMermaidHost from './markdown/StreamdownMermaidHost.svelte';
@@ -22,15 +22,12 @@
 
   let { kind, source }: { kind: HostKind; source: string } = $props();
 
-  setContext('streamdown', {
-    pendingAsyncCount: 0,
+  export const streamdown = new StreamdownContext({
+    content: '',
+    element: undefined,
+    snippets: {},
     theme: chatMarkdownTheme,
     mermaidConfig: { theme: 'default' },
-    katexConfig: undefined,
-    icons: undefined,
-    registerAsyncResource() {
-      return () => {};
-    },
   });
 
   const mathToken: MathToken = $derived({
