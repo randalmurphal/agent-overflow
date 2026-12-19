@@ -50,7 +50,7 @@ export async function openSideChat(pane: ThreadPane): Promise<SideChatResult> {
   }
 
   if (hasStashedSideChat(threadId)) {
-    return { error: 'This thread already has a side chat waiting to reopen.' };
+    return { error: 'This thread already has a side chat. Switch away and back to retry opening it.' };
   }
 
   const companion = openCompanion(pane.paneId, SIDE_CHAT_COMPANION_KIND);

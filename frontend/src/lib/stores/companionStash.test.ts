@@ -388,8 +388,8 @@ describe('side chats in the stash', () => {
 
   it('keeps a side chat it could not reopen for the next visit, and says so', async () => {
     await mountMain(A);
-    openCompanion('main', 'plan');
     await openSideChatOn('main');
+    openCompanion('main', 'plan');
     await mountMain(B);
     setBindingMock('GetThread', async () => {
       throw new Error('backend unreachable');
@@ -403,7 +403,9 @@ describe('side chats in the stash', () => {
     });
     expect(paneIds()).toEqual(['main', 'plan-main']);
     const fork = setBindingMock('ForkSideChat', async () => SIDE);
-    expect((await openSideChat(getPane('main')!)).error).toContain('side chat');
+    expect(await openSideChat(getPane('main')!)).toEqual({
+      error: 'This thread already has a side chat. Switch away and back to retry opening it.',
+    });
     expect(fork).not.toHaveBeenCalled();
     expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     consoleError.mockRestore();
@@ -414,6 +416,7 @@ describe('side chats in the stash', () => {
     await mountMain(A);
     await vi.waitFor(() => {
       expect(getPane('side-chat-main')?.threadId).toBe(SIDE.id);
+      expect(paneIds()).toEqual(['main', 'side-chat-main', 'plan-main']);
     });
   });
 

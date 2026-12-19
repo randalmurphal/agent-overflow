@@ -869,7 +869,7 @@ export interface MountThreadOptions {
   /**
    * Leave focus and scroll where they are. For a pane reopened alongside the
    * thread the user did open, which is not itself something they asked to
-   * look at. An existing pane keeps its activation as well.
+   * look at. A pane already showing the thread is returned untouched.
    */
   background?: boolean;
   /**
