@@ -21,6 +21,7 @@ import {
 } from './paneLayout.svelte';
 import { getThreadById, onThreadDrop, replaceThread as replaceThreadInRegistry } from './threads.svelte';
 import { threadReplyRow } from './threadRowFrames';
+import { registerDraftDefaultsPanes } from './newThreadDefaults';
 import { setGitStatusPaneBridge } from './gitStatusStore.svelte';
 import { workspaceKeyForThread } from '../utils/workspaceKey';
 import {
@@ -461,22 +462,18 @@ export function openThreadIds(): Set<string> {
 }
 
 /**
- * Every pane currently hosting a draft placeholder for `projectId`.
- *
- * A placeholder has no thread row, so nothing the backend broadcasts can
- * reach it — the fan-out has to happen here. Callers that act on project or
- * workspace state (new-thread defaults, a checkout, a worktree removal) use
- * this so every open "New Thread" composer on that project observes the
- * change, not just the one the user clicked in.
+ * Visit open placeholders on one project, or all projects during gap recovery.
+ * A placeholder has no backend row. Project defaults and workspace changes
+ * reach every open composer through the live pane registry.
  */
 export function forEachDraftPlaceholderPane(
-  projectId: string,
+  projectId: string | null,
   fn: (pane: ThreadPane) => void,
 ): void {
-  if (!projectId) return;
+  if (projectId === '') return;
   for (const pane of registry.current.values()) {
     if (!pane.hasDraftPlaceholder) continue;
-    if (pane.thread?.projectId !== projectId) continue;
+    if (projectId !== null && pane.thread?.projectId !== projectId) continue;
     fn(pane);
   }
 }
@@ -1105,6 +1102,7 @@ onBackendDetached(({ threadIds, projectIds }) => {
 });
 
 const wiring = store.wiring((life) => {
+  life.add(registerDraftDefaultsPanes(forEachDraftPlaceholderPane));
   life.add(onThreadDrop('live', dropOpenThreadSignal));
   life.add(onWatchedThreadsComposed(() => syncOpenThreads()));
   // Every open pane's thread is watched, foreground and background alike:

@@ -1346,16 +1346,6 @@ function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[]
   return cycles;
 }
 
-// Check store cycles over every import form. The remaining cycle runs
-// through the pane registry, the thread facade and its draft defaults.
-// A module that joins a cycle fails, and so does a listed module that left.
-const STORE_CYCLE_MEMBERS: readonly string[] = [
-  'lib/stores/newThreadDefaults.ts',
-  'lib/stores/panes.svelte.ts',
-  'lib/stores/thread.svelte.ts',
-  'lib/stores/threadDraftPlaceholder.svelte.ts',
-];
-
 describe('architecture', () => {
   // Each file's text is read, reduced to the facts the rules need, and
   // dropped — holding ~800 whole sources for the lifetime of the suite bought
@@ -1407,41 +1397,23 @@ describe('architecture', () => {
     expect(layerImports('utils', 'components'), 'lib/utils/ imports lib/components/. Move the shared logic down into lib/utils/.').toEqual([]);
   });
 
-  it('keeps lib/transport/ acyclic over every import form', () => {
+  it.each([
+    ['transport', 20, 40],
+    ['stores', 200, 400],
+  ] as const)('keeps lib/%s/ acyclic over every import form', (layer, minFiles, minEdges) => {
     const graph = new Map<string, Set<string>>();
     let edgeCount = 0;
     for (const entry of edges) {
-      if (entry.layer !== 'transport') continue;
-      const targets = new Set(entry.edges.filter((edge) => edge.layer === 'transport').map((edge) => edge.target));
+      if (entry.layer !== layer) continue;
+      const targets = new Set(entry.edges.filter((edge) => edge.layer === layer).map((edge) => edge.target));
       graph.set(entry.source.path, targets);
       edgeCount += targets.size;
     }
-    expect(graph.size).toBeGreaterThan(20);
-    expect(edgeCount).toBeGreaterThan(40);
-
+    expect(graph.size).toBeGreaterThan(minFiles);
+    expect(edgeCount).toBeGreaterThan(minEdges);
     expect(
-      importCycles(graph).map((cycle) => cycle.join(' <-> ')),
-      'Import cycles inside lib/transport/. Move the shared declaration into the lower module.',
-    ).toEqual([]);
-  });
-
-  it('keeps lib/stores/ import cycles to the frozen members, shrink-only', () => {
-    const graph = new Map<string, Set<string>>();
-    for (const entry of edges) {
-      if (entry.layer !== 'stores') continue;
-      graph.set(entry.source.path, new Set(entry.edges.filter((edge) => edge.layer === 'stores').map((edge) => edge.target)));
-    }
-    expect(graph.size).toBeGreaterThan(200);
-
-    const onCycle = new Set(importCycles(graph).flat());
-    const frozen = new Set(STORE_CYCLE_MEMBERS);
-    expect(
-      [...onCycle].filter((module) => !frozen.has(module)).sort(),
-      'lib/stores/ modules newly on an import cycle. Move the shared type or pure helper down (lib/types/, lib/utils/), or into the lower store.',
-    ).toEqual([]);
-    expect(
-      STORE_CYCLE_MEMBERS.filter((module) => !onCycle.has(module)),
-      'STORE_CYCLE_MEMBERS lists modules no longer on a cycle. The list is shrink-only: delete them.',
+      importCycles(graph),
+      `Import cycles inside lib/${layer}/. Move the shared declaration into the lower module.`,
     ).toEqual([]);
   });
 

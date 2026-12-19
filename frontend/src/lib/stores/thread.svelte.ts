@@ -1675,6 +1675,7 @@ type Conforms<Role, Impl extends Role> = Impl;
 
 /** @public Compile-time check that names the role if the pane stops satisfying it. */
 export type ThreadPaneRoleConformance = {
+  draftDefaults: Conforms<Roles.DraftDefaultsPane, ThreadPane>;
   paneSession: Conforms<Roles.PaneSession, ThreadPane>;
   timelineSource: Conforms<Roles.TimelineSource, ThreadPane>;
   timelineWindow: Conforms<Roles.TimelineWindow, ThreadPane>;

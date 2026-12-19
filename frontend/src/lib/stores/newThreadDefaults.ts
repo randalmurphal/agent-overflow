@@ -1,5 +1,4 @@
-import type { ThreadPane } from './thread.svelte';
-import { forEachDraftPlaceholderPane, iterPanes } from './panes.svelte';
+import type { DraftDefaultsPane } from './threadPaneRoles';
 import {
   GetProjectNewThreadDefaults,
   UpdateNewThreadDefaults,
@@ -37,8 +36,7 @@ interface DraftDefaultsSeedOutcome {
 }
 
 interface DraftDefaultsSeedState {
-  token: object;
-  pane: ThreadPane;
+  pane: DraftDefaultsPane;
   draftId: string;
   backend: BackendKey | undefined;
   baselineEpochAtStart: string;
@@ -54,7 +52,6 @@ interface DraftDefaultsSeedState {
   localWriteCommitted: boolean;
   // Set when a legacy (rev=0) live event applied during seeding.
   legacyLiveApplied: boolean;
-  seedFinished: boolean;
   deferredSeed: DraftDefaultsSeedOutcome | null;
   // Newest revisioned live `chatbar:new-thread-defaults` event buffered while
   // this seed is in flight. Drained once the seed establishes its baseline
@@ -66,6 +63,16 @@ interface DraftDefaultsSeedState {
 
 const store = createStore();
 
+// Resolve membership at delivery, including panes opened during an RPC.
+// A gap visits every project. Until the pane registry loads there are no panes.
+type VisitDrafts = (projectId: string | null, visit: (pane: DraftDefaultsPane) => void) => void;
+const visitDrafts = store.registryCell<VisitDrafts | null>(() => null);
+
+export function registerDraftDefaultsPanes(visit: VisitDrafts): () => void {
+  visitDrafts.current = visit;
+  return () => { visitDrafts.current = null; };
+}
+
 // Per-pane revision cursor scoped by (draftId, backend launch epoch) so:
 //  - a fresh draft opened on project A remembers the machine-wide defaults
 //    revision it was seeded at, preventing an older historical project-A write
@@ -75,14 +82,12 @@ const store = createStore();
 //  - closing or replacing a draft placeholder automatically invalidates the
 //    old cursor without leaking dead entries.
 // A WeakMap cannot be cleared, so a reset replaces it.
-const paneCursor = store.value(() => new WeakMap<ThreadPane, PaneDefaultsCursor>());
+const paneCursor = store.value(() => new WeakMap<DraftDefaultsPane, PaneDefaultsCursor>());
 // Highest defaults revision observed per backend launch epoch, retained as a
 // fallback floor if a subsequent destination seed RPC fails.
 const maxObservedRevByBackend = store.collection(new Map<BackendKey, { epoch: string; rev: number }>());
-// Panes whose initial `GetThreadDefaults` seed is still in flight, keyed by
-// request token and draftId so an older superseded request cannot clear a
-// replacement draft's seed guard or drop its queued gap recovery.
-const seedingDraftByPane = store.value(() => new WeakMap<ThreadPane, DraftDefaultsSeedState>());
+// A seed owns the pane until superseded. Materialization waits by draft id.
+const seedingDraftByPane = store.value(() => new WeakMap<DraftDefaultsPane, DraftDefaultsSeedState>());
 const seedingDraftById = store.collection(new Map<string, DraftDefaultsSeedState>());
 // Active `GetProjectNewThreadDefaults` gap-recovery RPCs per (backend, projectId),
 // awaited at materialization when a draft starts creating a thread mid-recovery.
@@ -139,14 +144,14 @@ function projectKey(backend: BackendKey, projectId: string): string {
   return `${backend}:${projectId}`;
 }
 
-function currentPaneRev(pane: ThreadPane, epoch: string): number {
+function currentPaneRev(pane: DraftDefaultsPane, epoch: string): number {
   const draftId = pane.thread?.id ?? '';
   const cur = paneCursor.current.get(pane);
   if (!cur || cur.draftId !== draftId || cur.epoch !== epoch) return 0;
   return cur.rev;
 }
 
-function setPaneRev(pane: ThreadPane, epoch: string, rev: number): void {
+function setPaneRev(pane: DraftDefaultsPane, epoch: string, rev: number): void {
   const draftId = pane.thread?.id ?? '';
   if (!draftId) return;
   paneCursor.current.set(pane, { draftId, epoch, rev });
@@ -172,7 +177,7 @@ store.onReset(() => {
   }
 });
 
-function activeDraftSeed(pane: ThreadPane): DraftDefaultsSeedState | undefined {
+function activeDraftSeed(pane: DraftDefaultsPane): DraftDefaultsSeedState | undefined {
   const seed = seedingDraftByPane.current.get(pane);
   if (!seed) return undefined;
   if (!pane.hasDraftPlaceholder || (pane.thread?.id ?? '') !== seed.draftId) {
@@ -182,14 +187,13 @@ function activeDraftSeed(pane: ThreadPane): DraftDefaultsSeedState | undefined {
 }
 
 /**
- * Mark a newly opened draft pane as awaiting its initial GetThreadDefaults seed,
- * keyed to the owning request token and draft id.
+ * Reserve this draft before reading defaults. The completion reports whether
+ * the draft still owns the result, even if a picker write delays applying it.
  */
 export function beginDraftDefaultsSeed(
-  pane: ThreadPane,
-  token: object,
+  pane: DraftDefaultsPane,
   backend: BackendKey | undefined,
-): void {
+): (outcome: DraftDefaultsSeedOutcome | undefined) => boolean {
   const prior = seedingDraftByPane.current.get(pane);
   if (prior) {
     if (prior.draftId && seedingDraftById.get(prior.draftId) === prior) {
@@ -206,7 +210,6 @@ export function beginDraftDefaultsSeed(
     resolveSettled = resolve;
   });
   const seed: DraftDefaultsSeedState = {
-    token,
     pane,
     draftId,
     backend,
@@ -216,7 +219,6 @@ export function beginDraftDefaultsSeed(
     inFlightLocalWrites: 0,
     localWriteCommitted: false,
     legacyLiveApplied: false,
-    seedFinished: false,
     deferredSeed: null,
     pendingLiveEvent: null,
     settled,
@@ -224,6 +226,16 @@ export function beginDraftDefaultsSeed(
   };
   seedingDraftByPane.current.set(pane, seed);
   if (draftId) seedingDraftById.set(draftId, seed);
+
+  return (outcome) => {
+    const current = activeDraftSeed(pane) === seed;
+    if (current && outcome) {
+      seed.backend = outcome.backend;
+      seed.deferredSeed = outcome;
+    }
+    if (!seed.deferredSeed || seed.inFlightLocalWrites === 0) finalizeDraftSeed(seed);
+    return current;
+  };
 }
 
 function seedRevisionFloor(seed: DraftDefaultsSeedState, epochNow: string): number {
@@ -287,38 +299,6 @@ function finalizeDraftSeed(seed: DraftDefaultsSeedState): void {
   } finally {
     seed.resolveSettled();
   }
-}
-
-/**
- * Complete the initial GetThreadDefaults seed phase for `token` on `pane`.
- * Superseded requests are ignored. If a local picker write is still in flight
- * for this draft's project, the seed outcome is parked until that write settles
- * so a rejected write never discards the seed or buffered live events.
- */
-export function finishDraftDefaultsSeed(
-  pane: ThreadPane,
-  token: object,
-  outcome: DraftDefaultsSeedOutcome | undefined,
-): void {
-  const seed = seedingDraftByPane.current.get(pane);
-  if (!seed || seed.token !== token) return;
-  if (
-    !outcome
-    || !pane.hasDraftPlaceholder
-    || (pane.thread?.id ?? '') !== seed.draftId
-  ) {
-    seedingDraftByPane.current.delete(pane);
-    if (seed.draftId && seedingDraftById.get(seed.draftId) === seed) {
-      seedingDraftById.delete(seed.draftId);
-    }
-    seed.resolveSettled();
-    return;
-  }
-  seed.backend = outcome.backend;
-  seed.seedFinished = true;
-  seed.deferredSeed = outcome;
-  if (seed.inFlightLocalWrites > 0) return;
-  finalizeDraftSeed(seed);
 }
 
 /**
@@ -434,7 +414,7 @@ export function pendingDraftDefaultsForMaterialize(
  * overwrite this draft during a later gap.
  */
 function recordDraftDefaultsBaseline(
-  pane: ThreadPane,
+  pane: DraftDefaultsPane,
   backend: BackendKey,
   defaultsRevision: number | undefined,
 ): void {
@@ -453,7 +433,7 @@ function recordDraftDefaultsBaseline(
  * event that already converged the placeholder while the seed was in flight.
  */
 export function applyInitialDraftDefaults(
-  pane: ThreadPane,
+  pane: DraftDefaultsPane,
   backend: BackendKey,
   defaults: DraftPlaceholderDefaults,
   launchIdAtStart?: string,
@@ -485,7 +465,7 @@ export function applyInitialDraftDefaults(
  * project id, and why `applyNewThreadDefaults` below is this same fan-out.
  */
 export async function updatePlaceholderDefaults(
-  pane: ThreadPane,
+  pane: DraftDefaultsPane,
   update: Omit<NewThreadDefaultsUpdateInput, 'projectId'>,
 ): Promise<ThreadDefaults | null> {
   const thread = pane.thread;
@@ -493,14 +473,14 @@ export async function updatePlaceholderDefaults(
   if (!thread || !projectId) return null;
   const backend = threadMachine('', projectId);
   const affectedSeeds = new Set<DraftDefaultsSeedState>();
-  const trackSeed = (target: ThreadPane) => {
+  const trackSeed = (target: DraftDefaultsPane) => {
     const seed = activeDraftSeed(target);
     if (!seed || affectedSeeds.has(seed)) return;
     seed.inFlightLocalWrites += 1;
     affectedSeeds.add(seed);
   };
   trackSeed(pane);
-  forEachDraftPlaceholderPane(projectId, (target) => {
+  visitDrafts.current?.(projectId, (target) => {
     if (threadMachine('', projectId) !== backend) return;
     trackSeed(target);
   });
@@ -551,7 +531,7 @@ export async function updatePlaceholderDefaults(
     if ((localWriteSeqByProject.get(key) ?? 0) !== writeSeq) return defaults;
 
     observeBackendRev(backend, epochNow, rev);
-    const applyToPane = (target: ThreadPane) => {
+    const applyToPane = (target: DraftDefaultsPane) => {
       if (target.thread?.id && (latestGapGenByProject.get(key) ?? 0) === gapGenAtStart) {
         failedGapResyncByDraftId.delete(target.thread.id);
       }
@@ -568,7 +548,7 @@ export async function updatePlaceholderDefaults(
     };
 
     const reached = new Set<string>();
-    forEachDraftPlaceholderPane(projectId, (target) => {
+    visitDrafts.current?.(projectId, (target) => {
       if (threadMachine('', projectId) !== backend) return;
       reached.add(target.paneId);
       applyToPane(target);
@@ -590,7 +570,7 @@ export async function updatePlaceholderDefaults(
     }
     for (const seed of affectedSeeds) {
       seed.inFlightLocalWrites = Math.max(0, seed.inFlightLocalWrites - 1);
-      if (seed.inFlightLocalWrites === 0 && seed.seedFinished) {
+      if (seed.inFlightLocalWrites === 0 && seed.deferredSeed) {
         finalizeDraftSeed(seed);
       }
     }
@@ -622,7 +602,7 @@ export function applyNewThreadDefaults(
   const epoch = backendLaunchEpoch(backend);
   const rev = evt.revision ?? defaults.defaultsRevision ?? 0;
   observeBackendRev(backend, epoch, rev);
-  forEachDraftPlaceholderPane(projectId, (target) => {
+  visitDrafts.current?.(projectId, (target) => {
     if (threadMachine('', projectId) !== backend) return;
     if (rev > 0) {
       const seed = activeDraftSeed(target);
@@ -665,7 +645,7 @@ function resyncProjectDefaults(backend: BackendKey, projectId: string): Promise<
   }
   const gapSet = activeSet;
   const coversLatestGap = () => myGapGen >= (latestGapGenByProject.get(key) ?? 0);
-  const clearDraftFailureIfCurrent = (target: ThreadPane) => {
+  const clearDraftFailureIfCurrent = (target: DraftDefaultsPane) => {
     if (!coversLatestGap()) return;
     const id = target.thread?.id;
     if (id) failedGapResyncByDraftId.delete(id);
@@ -674,7 +654,7 @@ function resyncProjectDefaults(backend: BackendKey, projectId: string): Promise<
     if (backendLaunchEpoch(backend) !== epochAtStart) return;
     if (!evt?.defaults) {
       // Successful empty snapshot: no project-scoped defaults exist to apply.
-      forEachDraftPlaceholderPane(projectId, (target) => {
+      visitDrafts.current?.(projectId, (target) => {
         if (threadMachine('', projectId) !== backend) return;
         clearDraftFailureIfCurrent(target);
       });
@@ -692,7 +672,7 @@ function resyncProjectDefaults(backend: BackendKey, projectId: string): Promise<
       return;
     }
     observeBackendRev(backend, epochAtStart, rev);
-    forEachDraftPlaceholderPane(projectId, (target) => {
+    visitDrafts.current?.(projectId, (target) => {
       const targetSeed = activeDraftSeed(target);
       if (targetSeed) {
         targetSeed.resyncPending = true;
@@ -712,7 +692,7 @@ function resyncProjectDefaults(backend: BackendKey, projectId: string): Promise<
   }).catch((err: unknown) => {
     console.warn(`newThreadDefaults: refresh project defaults for ${projectId} after gap:`, err);
     if (backendLaunchEpoch(backend) === epochAtStart && coversLatestGap()) {
-      forEachDraftPlaceholderPane(projectId, (target) => {
+      visitDrafts.current?.(projectId, (target) => {
         if (threadMachine('', projectId) !== backend) return;
         if (activeDraftSeed(target)) return;
         const id = target.thread?.id;
@@ -741,20 +721,19 @@ function resyncProjectDefaults(backend: BackendKey, projectId: string): Promise<
 export function resyncNewThreadDefaultsAfterGap(backend: BackendKey): void {
   if (!hasScope('threads:operate', backend)) return;
   const seen = new Set<string>();
-  for (const pane of iterPanes()) {
-    if (!pane.hasDraftPlaceholder) continue;
+  visitDrafts.current?.(null, (pane) => {
     const projectId = pane.thread?.projectId;
-    if (!projectId) continue;
-    if (threadMachine('', projectId) !== backend) continue;
+    if (!projectId) return;
+    if (threadMachine('', projectId) !== backend) return;
     const seed = activeDraftSeed(pane);
     if (seed) {
       seed.resyncPending = true;
-      continue;
+      return;
     }
-    if (seen.has(projectId)) continue;
+    if (seen.has(projectId)) return;
     seen.add(projectId);
     void resyncProjectDefaults(backend, projectId);
-  }
+  });
 }
 
 onBackendDetached(({ backendId }) => {
