@@ -707,9 +707,9 @@ ships a run's members only around what would mount and counts the rest in a
 stub ([timeline-window-pages](timeline-window-pages.md) §2, §6), so
 `ActivityRunNode.children` is the loaded span and `memberCount`,
 `unshippedBefore`, `unshippedAfter` and the `loadedFirst/LastItemId` edges
-say what lies past it. The boundaries count both kinds of hidden row, and
-mounting past the loaded span fetches first (`ThreadActivityRuns.fetchMembers`,
-a chunk `before` or `after`) and grows the window over the rows that land.
+say what lies past it. The boundaries count both kinds of hidden row.
+`ThreadActivityRuns.fetchMembers` fetches any missing rows `before` or
+`after` the loaded span before the window grows.
 The later edge pins the window's head before it fetches: rows land below the
 span, and a tail-following window would slide onto them and take the reader
 along. A jump whose target is a counted member re-centers the run's loaded
@@ -732,14 +732,10 @@ run whose tail is loaded resumes following immediately. If the server
 still holds later rows, the clip keeps the head pinned through the
 request and the DOM update. Geometry alone cannot release a pin.
 
-Historical runs have no controller, so they never pin themselves, but a jump
-can pin one, and that pin is the only record of the reader's position a
-controller-less run can keep. So it is carried the way the escape flag is
-carried across a remount: a controller built for a run whose window is
-already pinned starts escaped. Without that, a historical run becoming the
-live one (the prose after it reverts, a queued item is withdrawn) would hand a
-fresh controller a clean flag, and this rule would read it as "the reader is
-at the bottom" and drop them at the run's tail.
+A jump or a page request can pin a historical run. If the run becomes
+live again, the new controller starts in reading mode while that pin
+exists. This preserves the reader's position when the prose after the
+run disappears or a queued item is withdrawn.
 
 - Default size is the `activityRunWindowRows` setting (30, clamped
   `[10, 200]`), sized to overfill the cap.

@@ -385,9 +385,10 @@ Rules:
   it still marks the stub dirty.
 - **Boundaries.** "N earlier" is `UnshippedBefore + len(shed) +` unmounted
   loaded rows; "N later" is unmounted loaded rows `+ UnshippedAfter`.
-  Mounting past the loaded span fetches `ACTIVITY_RUN_CHUNK_ROWS` members
-  in that direction and mounts them when they land; the boundary shows a
-  pending state meanwhile and reports a failed fetch.
+  A [boundary request](activity-runs.md#following-the-tail-is-a-fact-about-the-reader)
+  counts loaded rows toward `ACTIVITY_RUN_CHUNK_ROWS` and fetches only
+  the shortfall. The button shows `Loading earlier` or `Loading later`
+  during the fetch. A failed read raises a toast.
 - **Jumps.** `loadUntilItem` resolves the target's coordinates; when they
   fall between a held run's stub edges but outside its loaded span it
   fetches `around` the target and then reveals it, instead of reloading
