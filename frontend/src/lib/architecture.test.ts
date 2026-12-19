@@ -1397,35 +1397,23 @@ describe('architecture', () => {
     expect(layerImports('utils', 'components'), 'lib/utils/ imports lib/components/. Move the shared logic down into lib/utils/.').toEqual([]);
   });
 
-  it('keeps lib/transport/ acyclic over every import form', () => {
+  it.each([
+    ['transport', 20, 40],
+    ['stores', 200, 400],
+  ] as const)('keeps lib/%s/ acyclic over every import form', (layer, minFiles, minEdges) => {
     const graph = new Map<string, Set<string>>();
     let edgeCount = 0;
     for (const entry of edges) {
-      if (entry.layer !== 'transport') continue;
-      const targets = new Set(entry.edges.filter((edge) => edge.layer === 'transport').map((edge) => edge.target));
+      if (entry.layer !== layer) continue;
+      const targets = new Set(entry.edges.filter((edge) => edge.layer === layer).map((edge) => edge.target));
       graph.set(entry.source.path, targets);
       edgeCount += targets.size;
     }
-    expect(graph.size).toBeGreaterThan(20);
-    expect(edgeCount).toBeGreaterThan(40);
-
-    expect(
-      importCycles(graph).map((cycle) => cycle.join(' <-> ')),
-      'Import cycles inside lib/transport/. Move the shared declaration into the lower module.',
-    ).toEqual([]);
-  });
-
-  it('keeps lib/stores/ free of import cycles', () => {
-    const graph = new Map<string, Set<string>>();
-    for (const entry of edges) {
-      if (entry.layer !== 'stores') continue;
-      graph.set(entry.source.path, new Set(entry.edges.filter((edge) => edge.layer === 'stores').map((edge) => edge.target)));
-    }
-    expect(graph.size).toBeGreaterThan(200);
-
+    expect(graph.size).toBeGreaterThan(minFiles);
+    expect(edgeCount).toBeGreaterThan(minEdges);
     expect(
       importCycles(graph),
-      'Import cycles inside lib/stores/. Move the shared declaration into the lower module.',
+      `Import cycles inside lib/${layer}/. Move the shared declaration into the lower module.`,
     ).toEqual([]);
   });
 

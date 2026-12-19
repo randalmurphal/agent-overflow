@@ -229,7 +229,10 @@ export function beginDraftDefaultsSeed(
 
   return (outcome) => {
     const current = activeDraftSeed(pane) === seed;
-    if (current && outcome) seed.deferredSeed = outcome;
+    if (current && outcome) {
+      seed.backend = outcome.backend;
+      seed.deferredSeed = outcome;
+    }
     if (!seed.deferredSeed || seed.inFlightLocalWrites === 0) finalizeDraftSeed(seed);
     return current;
   };
