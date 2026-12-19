@@ -487,12 +487,15 @@ async function flushPendingPaneLayoutPersistence(): Promise<void> {
   await flushAppStorage();
 }
 
-export function installPaneLayoutPersistence(): void {
+export function installPaneLayoutPersistence(restoreRevision = paneLayoutMutationRevision()): void {
   setPaneLayoutPersistenceHandlers({
     immediate: persistPaneLayout,
     debounced: persistPaneLayoutDebounced,
     flush: flushPendingPaneLayoutPersistence,
   });
+  // A user open during startup supersedes restore while saves are gated.
+  // Save that choice once the restore has stopped touching the layout.
+  if (paneLayoutMutationRevision() !== restoreRevision) persistPaneLayout();
 }
 
 export async function waitForPaneLayoutPersistenceForTest(): Promise<void> {

@@ -609,13 +609,16 @@ export function resetPaneRegistry(nextFocusedPaneId: string | null = null): void
   refreshWatchedThreads();
 }
 
-// switchThread publishes the incoming row and advances the generation before
-// its first await. Completion alone says nothing about who owns the slot now.
+// Leaving and returning to the same thread is a new mount. Refreshing
+// ownership advances the load generation but keeps the current mount.
+const latestMount = store.value(() => new WeakMap<ThreadPane, object>());
+
 function startPaneSwitch(pane: ThreadPane, thread: Thread) {
+  const mount = {};
+  latestMount.current.set(pane, mount);
   const done = pane.switchThread(thread);
-  const generation = pane.switchGeneration;
   const unchanged = paneUnchanged(pane);
-  return { done, current: () => unchanged() && pane.switchGeneration === generation };
+  return { done, current: () => unchanged() && latestMount.current.get(pane) === mount };
 }
 
 export async function hydrateRestoredPaneRegistry(
@@ -794,7 +797,7 @@ async function replaceThreadInPane(
   } finally {
     refreshWatchedThreads();
   }
-  if (!mount.current() || target.threadId !== thread.id) return target;
+  if (!mount.current()) return target;
   for (const observer of paneThreadMountedObservers.current) {
     try {
       observer(target.paneId, thread.id);

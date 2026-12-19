@@ -582,7 +582,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
         syncPullsFiltersFromAppStorage();
         await loadPersistedPaneLayout(threads, restoreRevision);
         if (disposed) return;
-        installPaneLayoutPersistence();
+        installPaneLayoutPersistence(restoreRevision);
         await Promise.race([
           highlightTablesWarm,
           new Promise((resolve) => life.timeout(() => resolve(undefined), 1500)),

@@ -858,6 +858,8 @@ describe('pane layout persistence', () => {
     setBindingMock('SwitchThread', (id: string) => id === slow.id
       ? new Promise<Thread>((resolve) => { finish = () => resolve(slow); })
       : Promise.resolve(makeFixtureThread({ id })));
+    const revision = paneLayoutMutationRevision();
+    setPaneLayoutPersistenceHandlers(null);
     const restore = hydrateRestoredPaneRegistry([
       { paneId: 'slow', thread: slow }, { paneId: 'slot', thread: bad },
     ], 'slot');
@@ -870,6 +872,10 @@ describe('pane layout persistence', () => {
     expect(getAllPanes().get('slot')).toBe(replacement);
     expect(replacement.threadId).toBe('new');
     expect(getPaneLayoutItems().map(item => item.paneId)).toContain('slot');
+    installPaneLayoutPersistence(revision);
+    expect(persistedPaneLayout()).toMatchObject({
+      panes: expect.arrayContaining([expect.objectContaining({ paneId: 'slot', threadId: 'new' })]),
+    });
     expect(getFocusedPaneId()).toBe('slot');
   });
 
