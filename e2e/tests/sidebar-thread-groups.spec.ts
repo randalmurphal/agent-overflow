@@ -366,8 +366,7 @@ function arrangements(frames: SidebarFrame[]): string[] {
 }
 
 // Frames in which a row is drawn more than a pixel from where the frame
-// before drew it: a slide, or a shift from above. A row entering scales
-// from .98, which moves its top by a fraction of a pixel.
+// before drew it, whether it slid or was pushed by a row above it.
 function movedFrames(frames: SidebarFrame[]): number {
   const { slid, shifted } = movement(frames);
   return slid + shifted;

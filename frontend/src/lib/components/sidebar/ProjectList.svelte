@@ -10,7 +10,7 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { NO_GROUPS } from '../../stores/threadGroups.svelte';
   import { disambiguatedPathLabels } from '../../utils/pathDisplay';
-  import { sidebarFlip, sidebarEnter, sidebarExit } from '../../utils/sidebarAnimate';
+  import { createSidebarMotion } from '../../utils/sidebarAnimate.svelte';
   import ProjectItem from './ProjectItem.svelte';
   import type { SidebarEntry } from './sidebarEntries';
   import type { ProjectNewThreadHandler, ProjectNewTerminalHandler } from './projectNewThread';
@@ -53,6 +53,7 @@
   // handed a new empty one on each render.
   const NO_THREADS: Thread[] = [];
 
+  const { track, reveal } = createSidebarMotion(() => entries, entry => entry.rowKey, 0);
   let orderedIds = $derived(entries.map((entry) => entry.id));
   // Duplicate names are legal (paths are the unique key), so a row's label is
   // disambiguated against the rows BESIDE it: a name alone while it is the
@@ -75,24 +76,22 @@
     data-testid="sidebar-project-list"
   >
     {#each entries as entry, index (entry.rowKey)}
-      <!-- animate:/transition: need an element as the each's immediate
-           child; ProjectItem is a component, so a layout-neutral block
-           wrapper carries them. -->
-      <div animate:sidebarFlip in:sidebarEnter out:sidebarExit>
-      <ProjectItem
-        {entry}
-        displayLabel={labels.get(entry.id) ?? { prefix: '', name: entry.name }}
-        threads={threadsByProject.get(entry.rowKey) ?? NO_THREADS}
-        groups={groupsByProject?.get(entry.rowKey) ?? NO_GROUPS}
-        {pane}
-        {onNewThread}
-        {onNewTerminal}
-        {orderedIds}
-        {onReorder}
-        {onSetExpanded}
-        searchOpened={searchOpened.has(entry.rowKey)}
-        separatedFromPrevious={index > 0}
-      />
+      {@const id = entry.rowKey}
+      <div {@attach track(id)} transition:reveal={null}>
+        <ProjectItem
+          {entry}
+          displayLabel={labels.get(entry.id) ?? { prefix: '', name: entry.name }}
+          threads={threadsByProject.get(entry.rowKey) ?? NO_THREADS}
+          groups={groupsByProject?.get(entry.rowKey) ?? NO_GROUPS}
+          {pane}
+          {onNewThread}
+          {onNewTerminal}
+          {orderedIds}
+          {onReorder}
+          {onSetExpanded}
+          searchOpened={searchOpened.has(entry.rowKey)}
+          separatedFromPrevious={index > 0}
+        />
       </div>
     {/each}
   </div>
