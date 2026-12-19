@@ -29,7 +29,7 @@ import {
   openThreadInNewPane,
   openThreadInPane,
 } from './panes.svelte';
-import { keepSideChat } from './sideChat';
+import { keepSideChat, openSideChat } from './sideChat';
 import { getThreadById, listThread, removeThread, replaceAllThreads } from './threads.svelte';
 import { getToasts } from './toast.svelte';
 import type { Thread } from '../types/models';
@@ -386,12 +386,21 @@ describe('side chats in the stash', () => {
     expect(getBindingMock('GetThread')?.mock.calls).toHaveLength(1);
   });
 
-  it('keeps a side chat it could not reopen for the next visit, and says so', async () => {
+  it.each(['read', 'mount'])('keeps a side chat for the next visit after a failed %s', async (step) => {
     await mountMain(A);
     await openSideChatOn('main');
+    openCompanion('main', 'plan');
     await mountMain(B);
     setBindingMock('GetThread', async () => {
-      throw new Error('backend unreachable');
+      if (step === 'read') throw new Error('backend unreachable');
+      // A switch can publish the incoming thread and then reject.
+      const pane = getPane('side-chat-main')!;
+      const mount = pane.switchThread;
+      vi.spyOn(pane, 'switchThread').mockImplementationOnce(async (thread) => {
+        await mount(thread);
+        throw new Error('window installation failed');
+      });
+      return SIDE;
     });
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -400,15 +409,22 @@ describe('side chats in the stash', () => {
     await vi.waitFor(() => {
       expect(getToasts().some((toast) => toast.type === 'error')).toBe(true);
     });
-    expect(paneIds()).toEqual(['main']);
+    expect(paneIds()).toEqual(['main', 'plan-main']);
+    const fork = setBindingMock('ForkSideChat', async () => SIDE);
+    expect(await openSideChat(getPane('main')!)).toEqual({
+      error: 'This thread already has a side chat. Switch away and back to retry opening it.',
+    });
+    expect(fork).not.toHaveBeenCalled();
     expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     consoleError.mockRestore();
 
+    expect(getPane('side-chat-main')).toBeUndefined();
     setBindingMock('GetThread', async () => SIDE);
     await mountMain(B);
     await mountMain(A);
     await vi.waitFor(() => {
       expect(getPane('side-chat-main')?.threadId).toBe(SIDE.id);
+      expect(paneIds()).toEqual(['main', 'side-chat-main', 'plan-main']);
     });
   });
 

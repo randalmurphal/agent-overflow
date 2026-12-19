@@ -11,7 +11,7 @@
 
 import { ForkSideChat, PromoteScratchThread } from './bindings';
 import { closeCompanion, companionForSource, openCompanion } from './companionPanes.svelte';
-import { releaseKeptSideChat } from './companionStash';
+import { hasStashedSideChat, releaseKeptSideChat } from './companionStash';
 import { getPaneLayoutItems } from './paneLayout.svelte';
 import {
   createPane,
@@ -47,6 +47,10 @@ export async function openSideChat(pane: ThreadPane): Promise<SideChatResult> {
   if (!threadId) return { error: 'Open a thread before starting a side chat.' };
   if (companionForSource(pane.paneId, SIDE_CHAT_COMPANION_KIND)) {
     return { error: 'This pane already has a side chat open.' };
+  }
+
+  if (hasStashedSideChat(threadId)) {
+    return { error: 'This thread already has a side chat. Switch away and back to retry opening it.' };
   }
 
   const companion = openCompanion(pane.paneId, SIDE_CHAT_COMPANION_KIND);

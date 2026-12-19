@@ -17,10 +17,14 @@ import {
 import { onPaneReveal } from './uiChannels';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
+  addPaneThreadMountedObserver,
   createPane,
   getFocusedPaneId,
+  getPaneActivation,
   getPane,
   moveAssistantPanes,
+  openEmptyPane,
+  openThreadFromNavigation,
   openThreadInNewPane,
   openThreadInPane,
 } from './panes.svelte';
@@ -221,12 +225,54 @@ describe('the agent thread companion in the stash', () => {
     await source();
     await openAgentThreadCompanion(getPane('main')!, WORKER);
     await openThreadInPane(OTHER, 'main');
-    const shown = await openThreadInNewPane(WORKER);
-
-    await openThreadInPane(SOURCE, 'main');
-
+    const shown = await openThreadFromNavigation(WORKER, openEmptyPane());
+    const reveal = vi.fn();
+    const off = onPaneReveal(reveal);
+    try {
+      await source();
+    } finally {
+      off();
+    }
+    expect(getFocusedPaneId()).toBe('main');
+    expect(reveal.mock.calls).toEqual([['main']]);
+    expect(getPaneActivation(shown.paneId)).toBe('preview');
     await vi.waitFor(() => expect(isCompanionOpen('main', 'agent-thread')).toBe(false));
     expect(getPane(shown.paneId)?.threadId).toBe(WORKER.id);
+  });
+
+  it('keeps the agent chosen while the source was still mounting', async () => {
+    await source();
+    await openAgentThreadCompanion(getPane('main')!, WORKER);
+    await openThreadInPane(OTHER, 'main');
+    let finish!: () => void;
+    setBindingMock('SwitchThread', (id: unknown) => id === SOURCE.id
+      ? new Promise<Thread>((resolve) => { finish = () => resolve(SOURCE); })
+      : Promise.resolve(SECOND));
+    const returning = source();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await openAgentThreadCompanion(getPane('main')!, SECOND);
+    finish();
+    await returning;
+    expect(getPane('agent-thread-main')?.threadId).toBe(SECOND.id);
+    expect(getPane('main')?.threadId).toBe(SOURCE.id);
+  });
+
+  it('keeps a replacement in the same slot when a background mount finds a duplicate', async () => {
+    await source();
+    await openAgentThreadCompanion(getPane('main')!, WORKER);
+    await openThreadInPane(OTHER, 'main');
+    await openThreadInNewPane(WORKER);
+    let replacement: Promise<void> | undefined;
+    const off = addPaneThreadMountedObserver((id) => {
+      if (id === 'main') replacement = openAgentThreadCompanion(getPane(id)!, SECOND);
+    });
+    try {
+      await source();
+      await replacement;
+      expect(getPane('agent-thread-main')?.threadId).toBe(SECOND.id);
+    } finally {
+      off();
+    }
   });
 
   it('is forgotten, never deleted, when its source thread is removed', async () => {
