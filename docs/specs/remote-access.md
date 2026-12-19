@@ -4238,20 +4238,11 @@ path still probes at once; Retry, `online`, true sleep/thaw (wall-clock gap,
 `resume`, persisted `pageshow`) and the foreground transition also reset the
 ladder's age, while ordinary `visibilitychange`, an RPC or a fresh subscribe
 uses rate-limited passive demand without resetting dormancy. Dormancy changes what is DIALED and nothing
-about what a connection carries. (9) The per-thread flush queue is
-durable (`flush_queue_items`, migration v85): the row is written before
-the in-memory register, deleted through the existing `FlushSettlement`
-at either durable endpoint (the dispatcher's persisted row, a
-session-death restore into the draft), kept across a requeue, dropped
-with the queue on Stop and on the Codex rollback purge, and every row
-still present at boot is restored into the composer draft and never
-re-dispatched. Residuals, recorded and left: `make apk` was not runnable
-on the WSL box (no JDK), so the manifest and rules file were reviewed by
-eye until the Mac pass ran the build and the emulator smoke (2026-09-03); an idle-reaper close of a thread whose queue
-held a requeued-after-failure message drops it, as it did before the
-row existed (the row now goes with it rather than resurrecting at boot).
-The former 64-message duplicate-detection cutoff was removed by v89: a
-retry from an offline frontend remains recognizable after newer messages arrive.
+about what a connection carries. (9) The host saves queued messages before admission.
+A retry with the same send ID remains recognizable after newer messages
+arrive. On restart, the host restores unresolved user text to the composer
+and warns when the provider may already have received it. See
+[message delivery and recovery](../architecture/user-message-ordering.md#confirmation-and-placement).
 
 **Quiet-when picker LANDED (2026-09-03).** The R5 pair
 `notifyMuteWhenFocused` / `notifyMuteWhenThreadVisible` ORed, and the

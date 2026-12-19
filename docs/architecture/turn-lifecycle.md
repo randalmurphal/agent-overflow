@@ -1005,16 +1005,10 @@ clears it.
 
 ### Per-thread send queue
 
-The composer is always-typeable. A message submitted while the backend is
-working, or while the pane's reveal frontier still stands for a completed
-turn (a direct send would append a row the gate withholds behind the
-draining text, so the message would be visible nowhere), is ACCEPTED rather
-than sent: `RegisterQueueItem` writes the durable
-`flush_queue_items` row (`internal/app/AGENTS.md` § The flush queue outlives
-the process) and appends the message to triage's per-thread flush queue. The
-queue and every dispatch decision live in the backend
-(`internal/triage/flush_queue.go`); the frontend keeps a mirror it renders
-and nothing else.
+The composer accepts input during a turn and while a pane is still
+revealing a completed turn. `RegisterQueueItem` saves the message before
+admission. The router owns the waiting queue and reserved head. The app
+worker writes to the provider. Clients mirror the queue and pending echoes.
 
 **Drain.** Admission and each applicable turn, tool or background-task
 completion offer waiting messages to the provider. Other live tools and
@@ -1034,25 +1028,20 @@ until the decision (`lockFlushDispatch`). For each group,
 `dispatchFlushGroup` resolves placement, allocates the row identity,
 registers the pending send and writes to the provider.
 
-**Placement** (`docs/architecture/user-message-ordering.md`): Claude with an
-active turn persists the row QUIETLY at the active turn's index, with no
-`provider:item_event`; every other case defers the row until its provider
-echo. Either way the message is visible above the composer, not in the
-timeline, until its confirmation proves consumption
-(`docs/architecture/user-message-ordering.md` § Confirmation). The review
-comments a queued message carries are delivered by that confirmation, not
-by the quiet row. A restore that takes the message back returns them to
-drafts with its row and gives the composer the text before them
-(`usermessage.Meta.TextBeforeReviewComments`), never both, in the one
-transaction that writes the composer and removes the row
-(`RestoreFlushQueueToDraft`): a failure or crash leaves the message where it
-was, never in the composer and its row at once, or in neither. A restore
-whose write fails requeues the message naming its row. The resend retires
-that row and sends the row's summary as it is, since it renders what only
-the first dispatch had (a PR's hunk excerpts, every joined member's
-comments of every source), and claims again the comments the retire
-returned, with the bodies the summary renders: a comment edited meanwhile
-stays a draft.
+**Placement.** During an active turn, a provider without
+`SteersActiveTurn`, such as Claude, gets a quiet timeline row. Other
+queued writes defer the row until the provider echo.
+The preview stays above the composer until confirmation, which also
+delivers any attached review comments. See
+[message placement](user-message-ordering.md#confirmation-and-placement).
+
+`RestoreFlushQueueToDraft` restores the original text
+(`usermessage.Meta.TextBeforeReviewComments`) and the separate review
+drafts in the transaction that retires the row. If saving the draft fails,
+an uncertain deferred write stays in recovery. A message eligible for
+retry keeps its row. The retry uses the saved summary, including hunk
+excerpts and joined comments. It reclaims only comments that still match
+those bodies. Comments edited meanwhile stay in drafts.
 
 **The frontend mirror** (`frontend/src/lib/stores/sendQueue.svelte.ts`) has
 two zones, both per-thread and both surviving thread switches:
@@ -1127,13 +1116,12 @@ claim whose write fails never produces an answer that nothing is pending.
 pending messages and a count of the earlier ones. Its height is part of the
 composer clearance, so an unbounded list would cover the timeline.
 
-**Removal before dispatch.** `removeQueuedItem` deletes a queued message that
-has not been sent: it deletes the durable row, which every copy of the message
-the dispatch still holds is checked against before it is written
-([user-message-ordering.md](user-message-ordering.md)), and refuses once a
-dispatch committed to writing it, when only an interrupt can stop the message. Cancelling an agent's thread request is its only caller
-(`internal/app/app_thread_tools_lifecycle.go`); a person's queued message is
-removed through the composer.
+**Removal before dispatch.** A withdrawal can remove a reserved message
+until its group commits. The worker checks the durable rows again under
+the mutation lock. A cancelled thread request that loses this race can
+still arrive. If the provider refuses the write, the worker retires that
+request before retrying the remaining messages. See
+[message ordering](user-message-ordering.md#confirmation-and-placement).
 
 The other way an entry leaves Zone 2 is the backend taking the message back.
 The eager path emits `queue_flushed` before the provider write settles, so a
