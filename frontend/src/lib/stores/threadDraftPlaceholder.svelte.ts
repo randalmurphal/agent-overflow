@@ -19,7 +19,13 @@
 import type { Project, Thread } from '../types/models';
 import type { ContextWindow } from '../types/events';
 import { asProviderID } from '../types/providers';
-import { CreateThread } from './bindings';
+import { CloseThreadTerminals, CreateThread, DeleteEmptyDraftThread, MoveThreadTerminals } from './bindings';
+import { addErrorToast } from './toast.svelte';
+import {
+  clearThreadTerminalState,
+  getExistingThreadTerminalState,
+  migrateThreadTerminalState,
+} from './terminalStore.svelte';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { projectBackend } from '../transport/entityIndex';
 import { getThreadById, prependThread } from './threads.svelte';
@@ -30,7 +36,7 @@ import {
   seedDefaultWorktreeIntentForDraft,
 } from './worktreeIntent.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
-import { adoptDiffSpanOwner } from './diffSpanCache.svelte';
+import { adoptDiffSpanOwner, evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { draftPlaceholderId, type DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import {
   cancelDraftDefaultsSeed,
@@ -39,7 +45,6 @@ import {
 import { errString } from '../utils/errors';
 import { sameNormalizedPath } from '../utils/path';
 import { seedContextWindow } from './threadContextWindow';
-import type { ThreadSwitchLoad } from './threadSwitchLoad.svelte';
 import type { DraftPlaceholderDefaults, DraftThreadPlaceholder } from './threadPaneShared';
 
 export interface ThreadDraftPlaceholderOptions {
@@ -57,8 +62,7 @@ export interface ThreadDraftPlaceholderOptions {
   snapshotForClose(): void;
   /** The pane's own `clear()`. */
   clearPane(): void;
-  /** Constructed after this module; read only inside method bodies. */
-  switchLoad(): ThreadSwitchLoad;
+  hideTerminal(): void;
 }
 
 /**
@@ -95,23 +99,6 @@ export async function createDraftThread(
     workspaceOverride: settings?.workspacePath,
     branch: settings?.branch,
   }))) as Thread;
-}
-
-const MAX_INVALIDATED_DRAFT_TERMINAL_IDS = 64;
-
-function createBoundedStringSet(maxSize: number): Set<string> {
-  const set = new Set<string>();
-  const origAdd = set.add.bind(set);
-  set.add = (value: string): Set<string> => {
-    if (set.has(value)) return set;
-    origAdd(value);
-    if (set.size > maxSize) {
-      const oldest = set.values().next().value;
-      if (oldest !== undefined) set.delete(oldest);
-    }
-    return set;
-  };
-  return set;
 }
 
 /** The settings a placeholder row carries: what its CreateThread sends. */
@@ -167,12 +154,55 @@ export function createThreadDraftPlaceholder(
   // GetThreadDefaults or defaults event for the same workspace path cannot
   // revert the placeholder back to an older branch.
   let explicitWorkspaceBranch = false;
-  // materializingThread coalesces concurrent ensureMaterializedThread callers
-  // for the SAME placeholder id into a single CreateThread call. Keyed by
-  // placeholderId so replacing a draft while a prior materialization is still
-  // waiting on recovery never hands the prior draft's promise to its successor.
-  let materializingThread: { placeholderId: string; token: object; promise: Promise<string | null> } | null = null;
-  const invalidatedDraftTerminalIds = createBoundedStringSet(MAX_INVALIDATED_DRAFT_TERMINAL_IDS);
+  // One creation per placeholder. Release disconnects any late completion.
+  let materializingThread: Promise<string | null> | null = null;
+  let movingTerminals = false;
+
+  function placeholderHasTerminalState(placeholderId: string): boolean {
+    return (
+      options.getShowTerminal() ||
+      (getExistingThreadTerminalState(placeholderId)?.tabs.length ?? 0) > 0
+    );
+  }
+
+  function dropDraftPlaceholderTerminals(placeholderId: string): boolean {
+    if (!placeholderHasTerminalState(placeholderId)) return false;
+    options.hideTerminal();
+    clearThreadTerminalState(placeholderId);
+    return true;
+  }
+
+  function closeDraftPlaceholderTerminals(placeholderId: string): void {
+    if (!dropDraftPlaceholderTerminals(placeholderId)) return;
+    void CloseThreadTerminals(placeholderId).catch((err) => {
+      console.error('Failed to close placeholder terminals:', err);
+      addErrorToast(`Could not close terminal: ${errString(err)}`, err);
+    });
+  }
+
+  async function migrateDraftPlaceholderTerminals(
+    placeholderId: string,
+    materializedThreadId: string,
+  ): Promise<void> {
+    if (!placeholderHasTerminalState(placeholderId)) return;
+    movingTerminals = true;
+    try {
+      const summaries = await MoveThreadTerminals(
+        placeholderId,
+        materializedThreadId,
+      );
+      migrateThreadTerminalState(
+        placeholderId,
+        materializedThreadId,
+        summaries ?? [],
+      );
+    } catch (err) {
+      console.error('Failed to move placeholder terminals:', err);
+      if (draftPlaceholder?.id !== placeholderId) return;
+      closeDraftPlaceholderTerminals(placeholderId);
+      addErrorToast(`Could not keep terminal open: ${errString(err)}`, err);
+    }
+  }
 
   function setDraftPlaceholderMode(mode: DraftPlaceholderMode): boolean {
     const thread = options.getThread();
@@ -232,7 +262,7 @@ export function createThreadDraftPlaceholder(
     const workspacePath = workspace.workspacePath.trim();
     if (!workspacePath) return false;
     if (!sameNormalizedPath(workspacePath, thread.workspacePath)) {
-      options.switchLoad().closeDraftPlaceholderTerminals(draftPlaceholder.id);
+      closeDraftPlaceholderTerminals(draftPlaceholder.id);
     }
     if (workspace.branch !== undefined) {
       explicitWorkspaceBranch = true;
@@ -316,9 +346,7 @@ export function createThreadDraftPlaceholder(
     options.bumpSwitchGeneration();
   }
 
-  async function materializeDraftPlaceholder(): Promise<Thread | null> {
-    const placeholder = draftPlaceholder;
-    if (!placeholder) return options.getThread();
+  async function materializeDraftPlaceholder(placeholder: DraftThreadPlaceholder): Promise<Thread | null> {
     const pending = pendingDraftDefaultsForMaterialize(placeholder.id, placeholder.projectId);
     if (pending) {
       await pending;
@@ -327,12 +355,27 @@ export function createThreadDraftPlaceholder(
     return createDraftThread(placeholder.projectId, placeholder.mode, options.getThread());
   }
 
-  function adoptMaterializedDraftThread(materializedThread: Thread): void {
-    if (!draftPlaceholder) return;
-    const priorId = draftPlaceholder.id;
+  function releasePlaceholder(priorId: string): void {
     draftPlaceholder = null;
     explicitWorkspaceBranch = false;
+    movingTerminals = false;
+    materializingThread = null;
     cancelDraftDefaultsSeed(priorId);
+  }
+
+  function discard(): void {
+    if (!draftPlaceholder) return;
+    const { id } = draftPlaceholder;
+    // The incoming thread commits even if a cleanup reports an error.
+    releasePlaceholder(id);
+    closeDraftPlaceholderTerminals(id);
+    clearWorktreeIntent(id);
+    evictDiffSpansForThread(id);
+  }
+
+  function adoptMaterializedDraftThread(materializedThread: Thread): void {
+    if (!draftPlaceholder) return;
+    releasePlaceholder(draftPlaceholder.id);
     options.setThread(materializedThread);
     options.setContextWindow(seedContextWindow(materializedThread));
     options.bumpSwitchGeneration();
@@ -355,28 +398,28 @@ export function createThreadDraftPlaceholder(
    * id flushes through to the real thread row).
    */
   async function ensureMaterializedThread(): Promise<string | null> {
-    const existingId = draftPlaceholder
-      ? null
-      : (options.getThread()?.id ?? null);
-    if (existingId) return existingId;
     const placeholder = draftPlaceholder;
-    if (!placeholder) return null;
+    if (!placeholder) return options.getThread()?.id ?? null;
+    if (materializingThread) return materializingThread;
     const placeholderId = placeholder.id;
-    if (materializingThread?.placeholderId === placeholderId) {
-      return materializingThread.promise;
-    }
-    const token = {};
     const run = (async () => {
       try {
         const mark = threadRowFrameMark();
-        let created = await materializeDraftPlaceholder();
+        let created = await materializeDraftPlaceholder(placeholder);
         if (!created) return null;
-        if (draftPlaceholder?.id !== placeholderId) return null;
-        await options.switchLoad().migrateDraftPlaceholderTerminals(
-          placeholderId,
-          created.id,
-        );
-        if (draftPlaceholder?.id !== placeholderId) return null;
+        if (draftPlaceholder?.id === placeholderId) {
+          await migrateDraftPlaceholderTerminals(placeholderId, created.id);
+        }
+        if (draftPlaceholder?.id !== placeholderId) {
+          // Creation or a terminal move outlived its pane. The backend checks
+          // for durable state before removing the unused row and its terminals.
+          try {
+            await DeleteEmptyDraftThread(created.id);
+          } catch (err) {
+            addErrorToast(`Could not clean up empty draft: ${errString(err)}`, err);
+          }
+          return null;
+        }
         // A group deletion may arrive during creation or terminal migration.
         if (created.groupId && !options.getThread()?.groupId) {
           created = { ...created, groupId: undefined };
@@ -411,15 +454,17 @@ export function createThreadDraftPlaceholder(
         return created.id;
       } catch (err) {
         console.error('Failed to create draft thread:', err);
-        options.setGeneralError(`Failed to create thread: ${errString(err)}`, err);
+        if (draftPlaceholder?.id === placeholderId) {
+          options.setGeneralError(`Failed to create thread: ${errString(err)}`, err);
+        }
         return null;
       } finally {
-        if (materializingThread?.token === token) {
+        if (draftPlaceholder?.id === placeholderId) {
           materializingThread = null;
         }
       }
     })();
-    materializingThread = { placeholderId, token, promise: run };
+    materializingThread = run;
     return run;
   }
 
@@ -428,10 +473,9 @@ export function createThreadDraftPlaceholder(
     workspacePath: string | undefined,
   ): boolean {
     if (!threadID) return false;
-    if (invalidatedDraftTerminalIds.has(threadID)) return false;
     const thread = options.getThread();
     if (draftPlaceholder?.id === threadID) {
-      if (!options.getShowTerminal() || !thread) return false;
+      if (movingTerminals || !options.getShowTerminal() || !thread) return false;
       if (
         workspacePath !== undefined &&
         !sameNormalizedPath(workspacePath, thread.workspacePath)
@@ -448,47 +492,19 @@ export function createThreadDraftPlaceholder(
       return draftPlaceholder;
     },
     /**
-     * Ids of terminals opened against a placeholder whose cwd then changed:
-     * a late open must not be adopted. Shared with the switch/load pipeline,
-     * which is the other writer.
-     */
-    invalidatedDraftTerminalIds,
-    /**
-     * The pane's `clear()` half that belongs to the placeholder: any intent
-     * staged against the (about-to-be-discarded) placeholder id must die
-     * with it — otherwise repeated "+ New" clicks, thread switches, or pane
-     * closes leak entries keyed by ids the rest of the app no longer reads.
-     * Cleanup is keyed on the placeholder id because real threads keep their
-     * entries until the thread itself is removed by the backend.
-     */
-    closePlaceholderIntents(): void {
-      if (!draftPlaceholder) return;
-      options.switchLoad().closeDraftPlaceholderTerminals(draftPlaceholder.id);
-      clearWorktreeIntent(draftPlaceholder.id);
-    },
-    /**
      * Drop the placeholder's terminals without asking its computer to close
      * them: the computer has detached, and no other one owns them.
      */
     dropPlaceholderTerminals(): void {
       if (!draftPlaceholder) return;
-      options.switchLoad().dropDraftPlaceholderTerminals(draftPlaceholder.id);
-    },
-    /** Drop the placeholder without touching intents (the pane's `clear()`). */
-    reset(): void {
-      const priorId = draftPlaceholder?.id;
-      draftPlaceholder = null;
-      explicitWorkspaceBranch = false;
-      materializingThread = null;
-      if (priorId) cancelDraftDefaultsSeed(priorId);
+      dropDraftPlaceholderTerminals(draftPlaceholder.id);
     },
     setDraftPlaceholderMode,
     applyDraftPlaceholderDefaults,
     applyDraftPlaceholderWorkspace,
     dematerializeEmptyDraftThread,
     startDraftPlaceholder,
-    materializeDraftPlaceholder,
-    adoptMaterializedDraftThread,
+    discard,
     ensureMaterializedThread,
     canAdoptOpenedTerminal,
   };

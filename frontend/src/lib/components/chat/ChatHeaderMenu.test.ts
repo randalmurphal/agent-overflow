@@ -408,7 +408,8 @@ describe('<ChatHeaderMenu> on desktop', () => {
     expect(queryRow('Regenerate title')).toBeNull();
     expect(queryRow('Terminal')).not.toBeNull();
 
-    pane.adoptMaterializedDraftThread(makeFixtureThread());
+    setBindingMock('CreateThread', async () => makeFixtureThread());
+    await pane.ensureMaterializedThread();
     await flush();
     expect(pane.threadId).toBe('thread-1');
     expect(row('Regenerate title').getAttribute('aria-disabled')).toBeNull();

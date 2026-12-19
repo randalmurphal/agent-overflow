@@ -282,7 +282,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     setGeneralError: (message, err) => paneErrors.set(message, 'general', err),
     snapshotForClose: snapshotPaneForClose,
     clearPane,
-    switchLoad: () => switchLoad,
+    hideTerminal: () => { showTerminal = false; },
   });
 
   // The pane's thread IDENTITY as a $derived primitive. `thread` is
@@ -622,7 +622,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     setThread: assignThread,
     stashCompanions: companions.stashAll,
     getDraftPlaceholder: () => draftState.placeholder,
-    clearDraftPlaceholder: draftState.reset,
+    discardDraftPlaceholder: draftState.discard,
     getItems,
     installTimelineItems,
     getSwitchGeneration: () => switchGeneration,
@@ -653,13 +653,11 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     setSendInFlight: (value) => {
       sendInFlight = value;
     },
-    getShowTerminal: () => showTerminal,
     setShowTerminal: (value) => {
       showTerminal = value;
     },
     setEffectiveModel: updateEffectiveModel,
     clearAwaitedSend: () => { awaitedSendId = null; },
-    invalidatedDraftTerminalIds: draftState.invalidatedDraftTerminalIds,
     timelineWindow,
     rowUiState,
     activityRuns,
@@ -705,18 +703,14 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
   }
 
   function clearPane(): void {
-    // Any intent staged against the (about-to-be-discarded) placeholder
-    // id must die with it — see threadDraftPlaceholder.svelte.ts
-    // `closePlaceholderIntents`.
-    draftState.closePlaceholderIntents();
     companions.closeAll();
     // Dispose before severing the thread/window pair. disposeAll clears its
     // state before reporting callback failures, so an aborted clear leaves a
     // coherent settled pane that can be cleared again.
     streamingReveal.disposeAll();
     assignThread(null);
+    draftState.discard();
     updateEffectiveModel('');
-    draftState.reset();
     replaceTimelineItems([]);
     rowUiState.clear();
     activityRuns.clear();
@@ -1103,10 +1097,6 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     clear: clearPane,
 
     startDraftPlaceholder: draftState.startDraftPlaceholder,
-
-    materializeDraftPlaceholder: draftState.materializeDraftPlaceholder,
-
-    adoptMaterializedDraftThread: draftState.adoptMaterializedDraftThread,
 
     ensureMaterializedThread: draftState.ensureMaterializedThread,
 
