@@ -22,7 +22,8 @@ import {
   getAgentWakeRows,
 } from './threadWakes.svelte';
 import * as replicaSession from '../replica/session';
-import { applyThreadDeleted, applyThreadUpdated } from './eventsThreadRows';
+import { applyThreadDeleted } from './emptyDraftCleanup';
+import { applyThreadUpdated } from './eventsThreadRows';
 import { persistScope, readPersistedScope } from './reviewPaneScope';
 import { threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 

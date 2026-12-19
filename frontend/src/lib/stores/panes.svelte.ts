@@ -21,7 +21,6 @@ import {
 } from './paneLayout.svelte';
 import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import { getThreadById, onThreadDrop, replaceThread as replaceThreadInRegistry } from './threads.svelte';
-import { carryUnsavedDraftOffDeletedThread } from './deletedDraftThread';
 import { threadReplyRow } from './threadRowFrames';
 import { setGitStatusPaneBridge } from './gitStatusStore.svelte';
 import { workspaceKeyForThread } from '../utils/workspaceKey';
@@ -574,20 +573,6 @@ export function closePanesShowingThread(threadId: string): void {
   const toDestroy: string[] = [];
   for (const pane of registry.current.values()) {
     if (pane.threadId === threadId) toDestroy.push(pane.paneId);
-  }
-  for (const id of toDestroy) destroyPane(id);
-}
-
-/**
- * The thread is deleted. A pane holding unsaved composer text for it keeps
- * that text in a fresh thread (deletedDraftThread.ts); every other pane on
- * it closes.
- */
-export function followDeletedThread(threadId: string): void {
-  const toDestroy: string[] = [];
-  for (const pane of registry.current.values()) {
-    if (pane.threadId !== threadId) continue;
-    if (!carryUnsavedDraftOffDeletedThread(pane, threadId)) toDestroy.push(pane.paneId);
   }
   for (const id of toDestroy) destroyPane(id);
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import Composer from './Composer.svelte';
@@ -41,7 +41,7 @@ import {
   setThreadEnvMode,
   worktreeIntentForThread,
 } from '../../stores/worktreeIntent.svelte';
-import { getThreadById, removeThread } from '../../stores/threads.svelte';
+import { getThreadById, onThreadDrop, removeThread } from '../../stores/threads.svelte';
 import type { Project } from '../../types/models';
 import * as composerKeyboard from './composerKeyboard';
 import {
@@ -1053,7 +1053,7 @@ describe('<Composer>', () => {
     expect(getThreadById('materialized-stale')).toBeUndefined();
   });
 
-  it('deletes an emptied materialized draft and returns the pane to a placeholder', async () => {
+  it.each([true, false])('returns to a placeholder after deleting an empty draft (broadcast received: %s)', async (broadcast) => {
     const pane = createThreadPane({ paneId: 'placeholder-empty-cleanup' });
     registerPaneForTest('placeholder-empty-cleanup', pane);
     const project = makeProject({ id: 'project-empty-cleanup' });
@@ -1070,7 +1070,7 @@ describe('<Composer>', () => {
     setBindingMock('CreateThread', async () => created);
     const save = setBindingMock('SaveDraft', async () => {});
     const deleteEmpty = setBindingMock('DeleteEmptyDraftThread', async () => {
-      applyThreadUpdated({ action: 'deleted', id: created.id });
+      if (broadcast) applyThreadUpdated({ action: 'deleted', id: created.id });
       return true;
     });
 
@@ -1208,6 +1208,7 @@ describe('<Composer>', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(pane.threadId).toBe(replacement.id));
     expect(draft.content).toBe('typed again');
+    expect(getThreadById(first.id)).toBeUndefined();
     await waitFor(() => {
       expect(save).toHaveBeenCalledWith(replacement.id, 'typed again', [], [], null);
     });
@@ -1306,10 +1307,12 @@ describe('<Composer>', () => {
     await waitFor(() => expect(draft.threadId).toBe(first.id));
     await fireEvent.input(textarea, { target: { value: '' } });
     await waitFor(() => expect(deleteEmpty).toHaveBeenCalledWith(first.id));
+    const dropped: string[] = [];
+    onTestFinished(onThreadDrop('removed', (id) => dropped.push(id)));
     const savedAfterDecision = () => save.mock.calls
       .filter(([threadId, content]) => threadId === first.id && content !== '' && content !== 'draft text');
     const errorToasts = () => getToasts().filter((toast) => toast.type === 'error').map((toast) => toast.message);
-    return { pane, draft, follow, first, replacement, create, save, deleteGate, view, textarea, savedAfterDecision, errorToasts };
+    return { pane, draft, follow, first, replacement, create, save, deleteGate, view, textarea, savedAfterDecision, errorToasts, dropped };
   }
 
   it('sends a message submitted during an empty-draft delete to the replacement thread', async () => {
@@ -1327,6 +1330,7 @@ describe('<Composer>', () => {
     expect(run.savedAfterDecision()).toEqual([]);
     expect(run.errorToasts()).toEqual([]);
     expect(run.pane.generalError).toBeFalsy();
+    expect(run.dropped).toEqual([run.first.id]);
     run.follow.dispose();
   });
 
@@ -1387,6 +1391,19 @@ describe('<Composer>', () => {
     expect(run.savedAfterDecision()).toEqual([]);
     expect(getThreadById(run.first.id)).toBeDefined();
     expect(run.errorToasts()).toEqual([]);
+    expect(run.dropped).toEqual([]);
+    run.follow.dispose();
+  });
+
+  it('keeps a newer listing when cleanup cannot verify the other draft', async () => {
+    const run = await startEmptyDraftCleanup('cleanup-listed', async () => { throw new Error('lost reply'); });
+    await fireEvent.input(run.textarea, { target: { value: 'my text' } });
+    applyThreadUpdated({ action: 'listed', thread: { ...run.first, title: 'Their thread' } });
+    run.deleteGate.resolve();
+
+    await waitFor(() => expect(run.pane.threadId).toBe(run.replacement.id));
+    expect(getThreadById(run.first.id)?.title).toBe('Their thread');
+    expect(run.dropped).toEqual([]);
     run.follow.dispose();
   });
 
@@ -1415,12 +1432,14 @@ describe('<Composer>', () => {
     expect(run.errorToasts()).toEqual([expect.stringContaining(readFails ? 'temporary read failure' : 'delete failed')]);
     // Its row is left to the backend's frames: it may be gone.
     expect(getThreadById(run.first.id)).toBeUndefined();
+    expect(run.dropped).toEqual([]);
     run.follow.dispose();
   });
 
-  it('treats a delete that failed after its deletion broadcast as a deletion', async () => {
+  it.each(['error', 'false'])('honors a deletion broadcast before a cleanup reply of %s', async (reply) => {
     const run = await startEmptyDraftCleanup('cleanup-broadcast-then-error', async (threadId) => {
       applyThreadUpdated({ action: 'deleted', id: threadId });
+      if (reply === 'false') return false;
       throw new Error('close browser pages failed');
     });
     await fireEvent.input(run.textarea, { target: { value: 'my text' } });

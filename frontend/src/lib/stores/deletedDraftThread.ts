@@ -8,6 +8,7 @@ import type { ComposerDraftSnapshot } from '../types/draft';
 import type { ComposerDraftStore } from './composerDraft.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { createDraftThread } from './threadDraftPlaceholder.svelte';
+import { destroyPane, panesShowingThread } from './panes.svelte';
 import type { ThreadPane } from './thread.svelte';
 import { getThreadById, prependThread } from './threads.svelte';
 import { threadReplyRow, threadRowFrameMark } from './threadRowFrames';
@@ -54,7 +55,7 @@ export async function keepDraftInNewThread(
  * false when there is nothing unsaved to keep, or the pane is not on an
  * emptied draft, and the pane follows the deletion as before.
  */
-export function carryUnsavedDraftOffDeletedThread(pane: ThreadPane, threadId: string): boolean {
+function carryUnsavedDraftOffDeletedThread(pane: ThreadPane, threadId: string): boolean {
   const draft = getComposerDraftForPane(pane.paneId);
   if (!draft || draft.threadId !== threadId || !draft.hasPendingSave) return false;
   if (!draft.hasDraft && !draft.sourceProposedPlan) return false;
@@ -62,4 +63,11 @@ export function carryUnsavedDraftOffDeletedThread(pane: ThreadPane, threadId: st
   draft.releaseDeletedThread(threadId);
   void pane.ensureMaterializedThread();
   return true;
+}
+
+// Rescue all pending text before destroying any pane and its companions.
+export function followDeletedThread(threadId: string): void {
+  const closing = panesShowingThread(threadId).filter((pane) =>
+    !carryUnsavedDraftOffDeletedThread(pane, threadId));
+  for (const pane of closing) destroyPane(pane.paneId);
 }

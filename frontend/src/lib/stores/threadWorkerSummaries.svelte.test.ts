@@ -7,7 +7,8 @@ import {
   threadWorkerSummaryRetentionForTest,
 } from './threadWorkerSummaries.svelte';
 import { applyThreadAgentRowsChanged, applyThreadAgentRowsGap } from './eventsThreadAgentRows';
-import { applyThreadDeleted, applyThreadUpdated } from './eventsThreadRows';
+import { applyThreadDeleted } from './emptyDraftCleanup';
+import { applyThreadUpdated } from './eventsThreadRows';
 import { removeDeletedThread, removeThread } from './threads.svelte';
 import { DisconnectedError } from '../transport/wsClient';
 import type { ThreadWorkerSummary, ThreadWorkerSummaryPage } from './bindings';
