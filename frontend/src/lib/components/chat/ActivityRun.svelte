@@ -5,7 +5,7 @@
 
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type {
     PaneSession,
     RevealRead,
@@ -29,7 +29,7 @@
     activityRunShouldMountEarlier,
     observeActivityRunExpansion,
   } from '../../utils/activityRunClip';
-  import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
+  import { atScrollTop, readScrollMetrics, ScrollbarGeometry, wheelDeltaPx, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
   import { placeScrollTop, shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { chatRowDomId } from '../../utils/chatDomIds';
@@ -111,7 +111,7 @@
         if (kind !== 'reader') notePlacement(top);
         fadedTop = top > FADE_EPSILON_PX;
       },
-      onAttributedReaderInput: armPaging,
+      onAttributedReaderInput: ({ direction }) => armPaging(direction),
     });
   }
 
@@ -127,7 +127,7 @@
   // docs/architecture/timeline-window-pages.md §6). Each boundary counts
   // both — the loaded rows it hides and the members past them — so the
   // reader sees the run's true extent, and mounting past the loaded span
-  // fetches before it grows (`mountEarlier` / `mountLater`).
+  // fetches before it grows (`mountChunk`).
   let mountedChildren = $derived(
     run.children.slice(run.mountedFrom, run.mountedFrom + run.mountedRows),
   );
@@ -162,111 +162,59 @@
     pane.activityRuns.setCollapsed(run.runId, !collapsed);
   }
 
-  // Guards `mountEarlier` / `mountLater` against overlap. Deliberately plain
-  // locals, not `$state`: nothing renders from them, and a reactive read
-  // would invalidate the template twice per chunk for no visible difference.
-  let mountingEarlier = false;
-  let mountingLater = false;
-  // These two DO render: a chunk that has to come from the server takes a
-  // round trip, and the boundary that asked for it says so meanwhile.
-  let fetchingEarlier = $state(false);
-  let fetchingLater = $state(false);
+  // Both buttons and the scroll triggers change one window. A second
+  // change during a fetch or prepend measurement would invalidate it.
+  type Edge = 'earlier' | 'later';
+  let page = $state.raw<{ edge: Edge; fetching: boolean } | null>(null);
 
-  /**
-   * Bring `limit` older members into the pane, above the loaded span.
-   * Resolves false when the fetch produced nothing (a failure, already
-   * reported to the reader) or the clip went away while it was in flight;
-   * the boundary then reads as it did, and the reader's next gesture asks
-   * again.
-   */
-  async function fetchEarlier(clip: HTMLElement, limit: number): Promise<boolean> {
-    fetchingEarlier = true;
-    try {
-      const held = await pane.activityRuns.fetchMembers(run.runId, {
-        direction: 'before',
-        limit,
-      });
-      if (held.length === 0) return false;
-    } finally {
-      fetchingEarlier = false;
-    }
-    // The projection after the mount hands this component the run with the
-    // fetched rows at the head of `children`, above the window it kept.
-    await tick();
-    return clip === clipEl;
-  }
-
-  async function mountEarlier(): Promise<void> {
-    // Narrowing, not a fallback: the boundary that calls this renders INSIDE
-    // the clip, so the element is bound before any click can reach it.
+  async function mountChunk(edge: Edge): Promise<void> {
     const clip = clipEl;
-    // Two paths reach here — the boundary button and the scroll trigger below
-    // — and either can arrive while the other is still awaiting its tick.
-    // Overlapping mounts would each measure a `scrollHeight` the other is
-    // about to change and compensate by the wrong amount, so the second waits
-    // for the next scroll event instead. `hiddenEarlier` is re-checked because
-    // the prop that feeds it does not update until that tick.
-    if (!clip || mountingEarlier || hiddenEarlier <= 0) return;
-    mountingEarlier = true;
+    const earlier = edge === 'earlier';
+    if (!clip || page || (earlier ? hiddenEarlier : hiddenLater) <= 0) return;
+    const loaded = earlier ? run.mountedFrom : run.children.length - run.mountedFrom - run.mountedRows;
+    const unshipped = earlier ? run.unshippedBefore : run.unshippedAfter;
+    const limit = ACTIVITY_RUN_CHUNK_ROWS - loaded;
+    const request = { edge, fetching: limit > 0 && unshipped > 0 };
+    page = request;
+    if (!earlier && paging) paging = 'reader';
     try {
-      // Every step grows by a whole chunk. When fewer rows than that are
-      // loaded above the window and the server holds more, fetch the
-      // shortfall first, then grow over the loaded and fetched rows
-      // together. A failed fetch still mounts the loaded rows; with none
-      // loaded there is nothing to grow over.
-      const shortfall = ACTIVITY_RUN_CHUNK_ROWS - run.mountedFrom;
-      if (shortfall > 0 && run.unshippedBefore > 0) {
-        const fetched = await fetchEarlier(clip, shortfall);
-        if (clip !== clipEl || (!fetched && run.mountedFrom === 0)) return;
+      const id = runId;
+      const head = mountedHeadKey;
+      // A live append can advance a following window during an earlier
+      // read. Only the later edge grows from a fixed head.
+      const live = () => page === request && runId === id && (earlier || mountedHeadKey === head);
+      if (!earlier) {
+        // The next rows land below the loaded span. Keep the current head
+        // through the fetch and grow, even if input reaches the old bottom.
+        stopFollowing();
+        const first = run.children[run.mountedFrom];
+        if (first) pane.activityRuns.setWindowAnchor(id, timelineNodeItemId(first));
       }
-      // Read after the fetch, not before it: the fetched rows land above the
-      // window and move no mounted row, while the reader's scrolling and a
-      // live append during the round trip are positions this must keep.
+      if (request.fetching) {
+        const held = await pane.activityRuns.fetchMembers(id, {
+          direction: earlier ? 'before' : 'after',
+          limit,
+          live,
+        });
+        // A failed read still leaves any locally available rows to show.
+        await tick();
+        if (!live() || (!held.length && !loaded)) return;
+      }
+      if (!earlier) {
+        pane.activityRuns.setMountWindow(id, activityRunWindowGrownNewer(run));
+        await tick();
+        return;
+      }
+      // Read after the fetch so the measurement includes any intervening
+      // travel. Only the rows prepended above the reader need compensation.
       const beforeHeight = clip.scrollHeight;
-
-      pane.activityRuns.setMountWindow(run.runId, activityRunWindowGrownOlder(run));
+      pane.activityRuns.setMountWindow(id, activityRunWindowGrownOlder(run));
       await tick();
       if (clip !== clipEl) return;
       const metrics = readScrollMetrics(clip);
-      const grew = metrics.scrollHeight - beforeHeight;
-      shiftRows(clip, metrics, Math.max(0, grew));
+      shiftRows(clip, metrics, Math.max(0, metrics.scrollHeight - beforeHeight));
     } finally {
-      mountingEarlier = false;
-    }
-  }
-
-  // No compensation on this edge: rows appended BELOW the reading position
-  // move nothing above it.
-  async function mountLater(): Promise<void> {
-    if (mountingLater || hiddenLater <= 0) return;
-    mountingLater = true;
-    try {
-      const loadedBelow = run.children.length - run.mountedFrom - run.mountedRows;
-      if (loadedBelow <= 0) {
-        // The chunk is on the server, and it lands BELOW the loaded span. A
-        // tail-following window would slide down onto it and take the rows
-        // the reader is looking at along, so the window is pinned to its
-        // head first — the same pin an escaped reader's scroll holds — and
-        // the fetched rows collect behind this boundary for the grow below.
-        const head = run.children[run.mountedFrom];
-        stopFollowing();
-        if (head) pane.activityRuns.setWindowAnchor(run.runId, timelineNodeItemId(head));
-        fetchingLater = true;
-        try {
-          const held = await pane.activityRuns.fetchMembers(run.runId, {
-            direction: 'after',
-            limit: ACTIVITY_RUN_CHUNK_ROWS,
-          });
-          if (held.length === 0) return;
-        } finally {
-          fetchingLater = false;
-        }
-        await tick();
-        if (!clipEl) return;
-      }
-      pane.activityRuns.setMountWindow(run.runId, activityRunWindowGrownNewer(run));
-    } finally {
-      mountingLater = false;
+      if (page === request) page = null;
     }
   }
 
@@ -289,6 +237,7 @@
     pendingRestoreTop = !settledFollowing && snapshot ? snapshot.scrollTop : null;
     notePlacement(null);
     return () => {
+      page = null;
       detach();
       measuredClip = undefined;
       scrollbarGeometry.update(null);
@@ -304,11 +253,11 @@
   // Keep the last placement until input claims the move, even if the
   // driver changes. Layout still observes scrolls before paging arms.
   let attributedTop: number | null = null;
-  let pagingArmed = false;
+  let paging: Edge | 'reader' | null = null;
   function notePlacement(top: number | null): void {
     attributedTop = top;
     layout.place(top);
-    pagingArmed = false;
+    paging = null;
   }
 
   function stopFollowing(): void {
@@ -378,12 +327,28 @@
     }
   }
 
-  function armPaging(): void {
+  // A loaded live tail catches up through the controller. Otherwise
+  // only a new downward request can spend another chunk.
+  function needsLaterPage(): boolean {
+    return hiddenLater > 0 && (!isLive || run.unshippedAfter > 0);
+  }
+
+  function armPaging(direction = 0, nested = false): void {
     pendingRestoreTop = null;
-    if (pagingArmed) return;
-    pagingArmed = true;
+    const first = !paging;
+    if (direction <= 0) paging = 'earlier';
+    else paging = !nested && !page && needsLaterPage() ? 'later' : 'reader';
     const clip = clipEl;
-    if (clip && attributedTop !== null) {
+    if (!clip) return;
+    if (paging === 'later') {
+      if (clip.scrollHeight <= clip.clientHeight) paging = 'reader';
+      else if (stick) {
+        // Let the controller judge this gesture, including a rebound or
+        // a fractional clamp that produces no scroll event.
+        if (stick.owner === 'following') stick.stopFollowing();
+      } else if (activityRunAtBottom(clip)) void mountChunk('later');
+    }
+    if (first && attributedTop !== null) {
       const top = clip.scrollTop;
       if (Math.abs(attributedTop - top) > 1) recordReaderPosition(clip, top);
     }
@@ -418,16 +383,22 @@
     const geometry = life.observe(new ResizeObserver(measure), clip);
     life.observe(geometry, clipContent(clip));
 
-    // A resize can arrive between input and native movement. Relinquish
-    // follow on upward input even when the first scroll is still pending.
+    // Native travel can still be pending when a trackpad rebounds at
+    // the clamp. As on the live controller, count the outstanding pixels
+    // until the browser moves or a downward request offsets them.
+    let pendingUp = 0;
     function input(delta: number, nested = false): void {
       if (delta === 0) return;
+      if (!nested) {
+        pendingUp = Math.max(0, pendingUp - delta);
+        if (delta > 0 && pendingUp > 0) return;
+      }
       if (!nested && delta < 0 && settledFollowing && clip.scrollHeight > clip.clientHeight) {
         settledFollowing = false;
         travel?.clear();
         travel = undefined;
       }
-      armPaging();
+      armPaging(delta, nested);
     }
 
     const opts = { passive: true } as const;
@@ -438,12 +409,16 @@
         if (settledFollowing) notePlacement(null);
       } else if (e.deltaY !== 0) {
         wheel ??= new ScrollGesture('wheel');
-        input(e.deltaY, wheel.routesToChild(e.target, clip, e.deltaY, nowMs()));
+        const now = nowMs();
+        if (!wheel.onSurface(now)) pendingUp = 0;
+        const delta = wheelDeltaPx(e.deltaY, e.deltaMode, e.deltaMode === 2 ? clip.clientHeight : 0);
+        input(delta, wheel.routesToChild(e.target, clip, delta, now));
       }
     }, opts);
     let finger: TouchDrag | undefined;
     let drag: ScrollGesture | undefined;
     life.listen(clip, 'touchstart', (e) => {
+      pendingUp = 0;
       drag?.reset();
       finger ??= new TouchDrag();
       finger.reset(e.touches[0]);
@@ -454,15 +429,24 @@
       drag ??= new ScrollGesture('touch');
       input(-dy, drag.routesToChild(e.target, clip, -dy, nowMs()));
     }, opts);
-    life.listen(clip, 'keydown', (e) => input(navigationKeyScrollDelta(e, clip)));
-    life.listen(clip, 'pointerdown', () => { pagingArmed = true; }, opts);
-    life.listen(clip, 'scroll', () => onClipScroll(clip.scrollTop), opts);
+    life.listen(clip, 'keydown', (e) => {
+      const delta = navigationKeyScrollDelta(e, clip);
+      if (delta) {
+        pendingUp = 0;
+        input(delta);
+      }
+    });
+    life.listen(clip, 'pointerdown', () => { paging = 'earlier'; }, opts);
+    life.listen(clip, 'scroll', () => {
+      pendingUp = 0;
+      onClipScroll(clip.scrollTop);
+    }, opts);
   }
 
   function onClipScroll(top: number): void {
     scrollbarGeometry.handleScroll(top);
-    if (!pagingArmed || dragOwner !== null) layout.place(top);
-    if (pagingArmed) layout.handleScroll(top, publishClipScroll);
+    if (!paging || dragOwner !== null) layout.place(top);
+    if (paging) layout.handleScroll(top, publishClipScroll);
   }
 
   function publishClipScroll(top: number): void {
@@ -475,12 +459,17 @@
       scrollHeight: clip.scrollHeight,
       clientHeight: clip.clientHeight,
     };
+    const down = attributedTop === null || scrollTop > attributedTop;
     attributedTop = scrollTop;
     fadedTop = metrics.scrollTop > FADE_EPSILON_PX;
-    if (!stick && dragOwner === null) settledFollowing = activityRunAtBottom(metrics);
+    if (!stick && dragOwner === null) settledFollowing = !hiddenLater && activityRunAtBottom(metrics);
     saveInnerScroll(metrics);
     const logical = atScrollTop(metrics, scrollTop - layout.origin);
-    if (activityRunShouldMountEarlier(logical, hiddenEarlier)) void mountEarlier();
+    if (!stick && paging === 'later' && down && needsLaterPage() && activityRunAtBottom(metrics)) {
+      void mountChunk('later');
+    } else if (paging === 'earlier' && activityRunShouldMountEarlier(logical, hiddenEarlier)) {
+      void mountChunk('earlier');
+    }
   }
 
   // Keep one writer for the whole gesture. Closing prose can displace a
@@ -490,7 +479,7 @@
     geometry: scrollbarGeometry,
     restoreRange: layout.settle,
     get following() {
-      return stick ? stick.overlayScrollbarControl.following : settledFollowing && !pagingArmed;
+      return stick ? stick.overlayScrollbarControl.following : settledFollowing && !paging;
     },
     begin() {
       dragOwner = stick ? 'controller' : 'settle';
@@ -507,7 +496,8 @@
     end(atBottom) {
       dragOwner = null;
       if (stick) stick.overlayScrollbarControl.end(atBottom);
-      else settledFollowing = atBottom;
+      else settledFollowing = atBottom && !hiddenLater;
+      if (atBottom && needsLaterPage()) void mountChunk('later');
     },
   };
 
@@ -593,6 +583,7 @@
   function scrollToRequestedRow(clip: HTMLElement): void {
     const request = pane.activityRuns.takeFocus(runId);
     if (!request) return;
+    page = null;
     const row = activityRunRowIndexOfItem(run, request.itemId);
     // The item left the run between the request and this flush (a live-window
     // prune). Nothing to scroll to; the outer jump still put the run on
@@ -606,40 +597,18 @@
     savePlacement(readScrollMetrics(clip));
   }
 
-  // Whether the window follows the run's tail is a question about the READER,
-  // so it is answered here, where the controller that tracks them lives.
-  //
-  // A tail-following window drops one head row for every row appended — an
-  // implicit head trim. Under a reader who has scrolled up inside the clip
-  // that is exactly wrong: the rows they are reading slide up by a row height
-  // per append, and the one they were reading eventually unmounts from under
-  // them. So while the controller is escaped the window pins to its own head
-  // row, and new activity collects behind an "N later" boundary instead.
-  //
-  // Both directions are load-bearing. A pin left behind after the reader
-  // returns to the bottom would strand a still-streaming run behind that
-  // boundary, so returning releases it and the run resumes
-  // following. A component's effects run after its attachments, so a jump
-  // (which escapes deliberately) has stated its intent before this reads it.
-  //
-  // Historical runs have no controller and no tail to follow; they never
-  // slide, so there is nothing here for them to do.
+  // Pin the head while reading so a live append cannot trim a visible
+  // row. Check each projection because a grow can clear the anchor without
+  // moving the head. setWindowAnchor ignores an unchanged value.
   $effect(() => {
-    // A controller exists only for a mounted clip (the `{#if !collapsed}`
-    // drops both together), so its presence already says the run has rows
-    // to pin — a collapse check on top of it would be a second copy of the
-    // same fact.
     const controller = stick;
     if (!controller) return;
-    // Deliberately RAW prop reads (no $derived cutoff, unlike the effects
-    // above): this effect is a per-pass reconciler, not an edge detector. A
-    // registry write can RELEASE the pin without the head moving — a "N
-    // later" grow that reaches the run's last row stores `startItemId: null`
-    // (tail mode) — and the escaped reader's pin must be re-asserted on the
-    // projection pass that follows. A head-id cutoff skipped exactly that
-    // wake and let the next append slide the window (the regression test
-    // "holds the jumped-to window while activity arrives" catches it).
-    // setWindowAnchor's own value guard keeps the per-pass call cheap.
+    // Only the controller can prove arrival. A page holds the old
+    // bottom until the new rows reach the DOM.
+    if (controller.owner === 'following') {
+      if (page?.edge === 'later') controller.stopFollowing();
+      else if (paging === 'later' && needsLaterPage()) untrack(() => void mountChunk('later'));
+    }
     const head = run.children[run.mountedFrom];
     pane.activityRuns.setWindowAnchor(
       run.runId,
@@ -747,10 +716,10 @@
                 <ActivityRunBoundary
                   count={hiddenEarlier}
                   edge="earlier"
-                  pending={fetchingEarlier}
+                  pending={page?.fetching && page.edge === 'earlier'}
                   onclick={() => {
                     stick?.beginReaderLayout();
-                    void mountEarlier();
+                    void mountChunk('earlier');
                   }}
                 />
               {/if}
@@ -775,8 +744,8 @@
                 <ActivityRunBoundary
                   count={hiddenLater}
                   edge="later"
-                  pending={fetchingLater}
-                  onclick={mountLater}
+                  pending={page?.fetching && page.edge === 'later'}
+                  onclick={() => void mountChunk('later')}
                 />
               {/if}
             </div>

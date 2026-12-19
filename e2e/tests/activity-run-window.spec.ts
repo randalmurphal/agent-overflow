@@ -4,8 +4,8 @@
 // restores the same picture from the replica, the message rail jumps
 // through a run whose members outnumber a page's rows, a live run grows
 // at its tail without the pane reading the run again, a live run a jump
-// left holding its head counts what it gains until the reader returns to
-// its tail, and a live run a switch-back sync ships mid-run counts the
+// left holding its head pages forward on scroll and button press, and a
+// live run a switch-back sync ships mid-run counts the
 // members it gained during the sync.
 import { test, expect, type SeedResult } from './fixtures.js';
 import { getClientPreferences, setClientPreferences } from './client-preferences-helpers.js';
@@ -394,16 +394,20 @@ test('a live run a jump left holding its head counts the members it gains until 
   await expect(rows).toHaveCount(WINDOW_ROWS);
   await expect(rows.last()).toContainText(`echo live-run-${WINDOW_ROWS - 1}`);
 
-  // The boundary reads the rest, and the run is whole again at its tail.
-  await laterLabel.click();
+  // One downward gesture reads one chunk. The button can request another.
+  const clip = run.getByTestId('activity-run-clip');
+  memberReads = 0;
+  await clip.hover();
+  await page.mouse.wheel(0, 2000);
   await expect(later).toContainText(`${80 - WINDOW_ROWS - CHUNK_ROWS} later`);
+  await expect(rows).toHaveCount(WINDOW_ROWS + CHUNK_ROWS);
+  await expect(rows.first()).toContainText('echo live-run-0');
+  expect(memberReads).toBe(1);
   await laterLabel.click();
   await expect(later).toHaveCount(0);
   await expect(rows.last()).toContainText('echo live-run-79');
 
-  // The clicks mount the rows below the reader without moving them; the
-  // pin releases when they scroll to the clip's bottom.
-  const clip = run.getByTestId('activity-run-clip');
+  // The pin releases on the next arrival at the loaded bottom.
   await clip.hover();
   await page.mouse.wheel(0, 2000);
   await expect.poll(() => clip.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);

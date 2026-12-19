@@ -3,12 +3,10 @@ import { threadBackend } from '../transport/entityIndex';
 // failure means (docs/architecture/timeline-window-pages.md §3, §6).
 //
 // A history page ships a window of each run plus a stub for the rest.
-// Three things ask the server for more: a boundary the reader clicked
-// past, a jump whose target is an unshipped member, and a STUB REFRESH —
-// a record the pane marked dirty because a pushed row or a crossing page
-// left the stub describing a span the pane no longer holds. The first two
-// mount rows; the third asks for none (`limit: 0`) and takes only the
-// stub.
+// Scrolling or clicking at a boundary requests a chunk. A jump can
+// request the span around an unshipped member. A push or a crossing
+// page can invalidate the stub, so a refresh requests the stub alone
+// (`limit: 0`).
 //
 // Refreshes are debounced through one `RefreshScheduler`, so a burst of
 // pushed rows into held runs costs one round trip per run rather than one
@@ -132,7 +130,7 @@ function completionSignal() {
 export function createActivityRunMemberFetch(
   options: ActivityRunMemberFetchOptions,
 ): ActivityRunMemberFetch {
-  const inFlight = new Map<string, ReturnType<typeof completionSignal> & { silent: boolean }>();
+  const inFlight = new Map<string, ReturnType<typeof completionSignal> & { silent: boolean; live?: () => boolean }>();
   const waiting = new Set<() => void>();
   const refreshAfterFlight = new Set<string>();
   let generation = 0;
@@ -228,17 +226,21 @@ export function createActivityRunMemberFetch(
     silent: boolean,
   ): Promise<string[]> {
     const threadId = options.threadId();
-    if (!threadId || disposed) return [];
+    if (!threadId || disposed || request.live?.() === false) return [];
     const runKey = record.runFirstItemId;
     if (recovery) return silent ? [] : afterMaintenance(recovery, runKey, request);
     const active = inFlight.get(runKey);
     if (active) {
       if (silent) refreshAfterFlight.add(runKey);
-      else if (active.silent) return afterMaintenance(active.done, runKey, request);
+      else if (active.silent || active.live?.() === false) {
+        // A retired page still owns the wire read. Wait for it without
+        // losing the new request or fetching two spans concurrently.
+        return afterMaintenance(active.done, runKey, request);
+      }
       return [];
     }
     const ownership = threadBackend(threadId);
-    const claim = { ...completionSignal(), silent };
+    const claim = { ...completionSignal(), silent, live: request.live };
     const gen = generation;
     const stubVersion = record.stubVersion;
     const invalidationVersion = record.invalidationVersion;
