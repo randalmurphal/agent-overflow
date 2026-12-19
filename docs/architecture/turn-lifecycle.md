@@ -142,9 +142,9 @@ in the tray and counted by every gate on ending the session, is one rule
 (`codexCommandLiveLocked`): a top-level command, and an agent's command once
 the agent yielded it to the background or stopped running after starting
 it. An agent's command whose thread closed stays tracked for a late
-completion but leaves the live set. Closing a thread with running commands
-also triggers a queue retry
+completion but leaves the live set
 ([one process table per thread](../references/codex-wire.md#one-process-table-per-thread)).
+Closing a thread with running commands also triggers a queue retry.
 Raw `exec_command` output may enrich live process metadata,
 but it does not create, delay, or reorder command history. Empty `write_stdin`
 polls update process tracking without creating history rows or ending text
@@ -1020,21 +1020,19 @@ and nothing else.
 completion offer waiting messages to the provider. Other live tools and
 agents do not delay the offer. A refusal waits for the next opportunity.
 Neither a tool start nor a truncated turn completion triggers a retry.
-`tryFlushQueue` checks the session token and hands the batch to the App
-dispatcher outside `r.mu`. The App worker serializes dispatch under the thread lock.
-A thread
-with no session gets one started by the worker
-(`ensureSessionForFlushLocked`), as a direct send does; when the start
-fails, the batch returns to the composer with the reason on the thread. A
-thread a Stop is bringing to rest or an archived one is not started and
-keeps the batch queued; one a delete claimed is waited on, as a live
-session's dispatch is, until the delete decides (`lockFlushDispatch`).
-While a queued message is undispatched, a composer send queues behind it
-rather than overtaking it. Per item,
-`dispatchFlushItem` resolves placement, allocates the row identity, registers
-the pending send, and writes to the provider. An interrupt with messages
-queued is not special-cased: the interrupt settles the turn, and the next
-boundary drains the queue.
+`tryFlushQueue` checks the session token and reserves the head, then
+notifies the app outside `r.mu`. A completion during a write gives a
+refused head one retry in that session. A new send joins the line behind
+the reserved head. Each admission ends a batch so separate Claude writes
+keep their own revert anchors.
+
+The worker serializes writes under the thread action lock. It starts a
+missing session (`ensureSessionForFlushLocked`). A failed start returns
+the batch to the composer with the reason on the thread. A resting or
+archived thread keeps the batch queued. A delete claim pauses dispatch
+until the decision (`lockFlushDispatch`). For each group,
+`dispatchFlushGroup` resolves placement, allocates the row identity,
+registers the pending send and writes to the provider.
 
 **Placement** (`docs/architecture/user-message-ordering.md`): Claude with an
 active turn persists the row QUIETLY at the active turn's index, with no
@@ -1059,13 +1057,10 @@ stays a draft.
 **The frontend mirror** (`frontend/src/lib/stores/sendQueue.svelte.ts`) has
 two zones, both per-thread and both surviving thread switches:
 
-- Zone 1, queued: replaced wholesale from `provider:queue_state_changed`,
-  whose snapshot spans the entire handoff chain (triage queue, the claimed
-  batch mid-handoff, and the App's in-flight batch), so no snapshot taken
-  while a message is being dispatched can tell the client to drop it. A
-  message handed to the dispatch in the step that queues it is marked
-  `dispatching`; one that has waited in the triage queue never is
-  (`triage.QueuedFlushItem.Waited`).
+- Zone 1 mirrors the reserved head and waiting tail together.
+  `provider:queue_state_changed` replaces the snapshot. A fresh admission
+  carries `dispatching` (`triage.QueuedFlushItem.Immediate`) until it
+  leaves the queue or a refusal returns it to waiting.
 - Zone 2, flushed: added by `provider:queue_flushed` and by the still-pending
   sends in `GetThreadLiveState`. `provider:command_lifecycle` stamps an
   optional delivery badge on an entry (Claude-only, CLI-version dependent).

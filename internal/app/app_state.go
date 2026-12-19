@@ -11,7 +11,6 @@ import (
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/sessionimport"
-	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workgroup"
 )
 
@@ -37,39 +36,16 @@ import (
 //   - Only genuinely single-cluster runs group. A field two clusters touch
 //     stays top-level.
 
-// appFlushDispatchState is the queued-message flush concern
-// (`app_flush_queue*.go`): the per-thread dispatch batches and the two mutexes
-// whose hierarchy RegisterQueueItem documents.
+// The router owns queued work. This lock serializes worker scheduling
+// and snapshot publication. Router callbacks run outside the router lock.
 type appFlushDispatchState struct {
-	// mu guards the per-thread dispatch bookkeeping below. Triage decides
-	// whether a drain is boundary or immediate; App owns the asynchronous
-	// provider writes so sequence allocation and Send/Steer locking stay in
-	// the same layer.
 	mu      sync.Mutex
-	queues  map[string][]flushDispatchBatch
-	current map[string]flushDispatchBatch
-	// dispatching is the not-yet-delivered REMAINDER of the batch a
-	// dispatch call is working through, in order. It exists for the wire
-	// snapshot (`emitQueueStateChanged` / `GetQueueState`): an item that
-	// has left the triage queue but has not reached its `queue_flushed`
-	// yet must still read as queued, or a snapshot published in that
-	// window (a concurrent RegisterQueueItem raises one) tells the client
-	// to drop a message that is in no zone at all. Entries leave it the
-	// instant their `queue_flushed` is emitted, so the two events cannot
-	// both claim the same message, and on requeue the triage queue has
-	// taken the item back before it does.
-	//
-	// Deliberately NOT `current`: that one is the batch as the worker and
-	// a session-death drain see it, the messages it has not finished
-	// writing, whose groups leave it as they settle or go back to the queue.
-	dispatching   map[string][]triage.QueuedFlushItem
-	running       map[string]bool
-	inflightItems map[string]int
+	running map[string]bool
 	// stopped is set by drainFlushDispatch during shutdown; once set,
-	// enqueueFlushDispatch refuses new dispatches and triage releases the claim
+	// enqueueFlushDispatch refuses new dispatches and triage releases the reservation
 	// so no worker can start after shutdown drains flush dispatch.
 	stopped bool
-	// dispatchCtx/dispatchCancel bound flush dispatch and stale-handoff workers
+	// dispatchCtx/dispatchCancel bound flush dispatch workers
 	// on thread/mutation lock waits. Cancelled at Shutdown Step 1b (and by
 	// drainFlushDispatch) even when appCancel is nil (e.g. unit tests).
 	dispatchCtx    context.Context
@@ -103,23 +79,10 @@ type appFlushDispatchState struct {
 	// publishSendsPending emits that frame for a listed thread even when
 	// the published answer did not change.
 	flushUnsettled map[string]struct{}
-	// wg tracks dispatch workers, stale-handoff restores, and undelivered-send
+	// wg tracks dispatch workers and undelivered-send
 	// restores. Closed by drainFlushDispatch during shutdown after provider
 	// sessions and their event queues drain, before SQLite closes.
 	wg workgroup.Group
-	// handoffMu serializes RegisterQueueItem's enqueue→flush handoff
-	// against pendingFlushWorkCount's read of the queued / in-flight
-	// counters. tryFlushQueue deletes a batch from the triage queue before
-	// the dispatcher records it as in-flight; in that window the item is
-	// invisible to every counter the read consults. Holding this mutex
-	// across both the handoff (RegisterQueueItem) and the counter read
-	// makes the queued message observable to idle eviction and transfer
-	// reservation as either still-queued or already-in-flight, never
-	// neither. Deliberately NOT the per-thread action lock: that lock is held
-	// for seconds by git / worktree ops, and queueing a message
-	// must stay responsive while those run. See RegisterQueueItem for the full
-	// lock hierarchy and deadlock-freedom argument.
-	handoffMu sync.Mutex
 }
 
 // appActiveSendState tracks active provider Send/Steer calls by thread so

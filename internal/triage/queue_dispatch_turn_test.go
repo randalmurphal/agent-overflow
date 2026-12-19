@@ -49,7 +49,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_PreservesQueueDispatchedTurn(t *te
 	}
 
 	// Register a pending flush-send for turn 1. Mirrors what
-	// dispatchFlushItem does before writing the new user message to
+	// dispatchFlushGroup does before writing the new user message to
 	// the provider.
 	queuedItem := store.Item{
 		ID:        "user:1:flush:0",

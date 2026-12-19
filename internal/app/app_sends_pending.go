@@ -117,20 +117,12 @@ func (a *App) runSendsPendingWorker() {
 	}
 }
 
-// readSendsPendingLocked answers for threadID across the whole handoff chain:
-// triage's queue and claim, the dispatcher's batches, and the pending sends
-// awaiting their echo. Dispatch bookkeeping is held across the triage read,
-// as in queueSnapshotForThread, so a message moving between the two is
-// seen on one side. A message counts only while the thread has a session
-// live or starting: one queued with no process waits for the next start,
-// and nothing is working on it (the session registry reports each change,
-// sessionManager.changed). The caller holds flushDispatch.mu.
+// The router reads waiting, reserved and pending sends together. A message
+// waiting for a cold start only counts once the session starts. The caller
+// holds flushDispatch.mu to serialize with queue_flushed.
 func (a *App) readSendsPendingLocked(threadID string) bool {
 	if !a.sessionManager().liveOrStarting(threadID) {
 		return false
-	}
-	if len(a.pendingFlushDispatchItemsLocked(threadID)) > 0 {
-		return true
 	}
 	return a.triageRouter() != nil && a.triageRouter().SendsPending(threadID)
 }

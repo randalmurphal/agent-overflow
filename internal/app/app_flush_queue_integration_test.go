@@ -369,7 +369,7 @@ func TestDispatchFlush_MarksProposedPlanImplementedAfterDispatch(t *testing.T) {
 		Codex:    sess,
 	})
 
-	// Active turn at 0 so dispatchFlushItem attaches at turn 0 and the
+	// Active turn at 0 so dispatchFlushGroup attaches at turn 0 and the
 	// flush row uses the user:0:flush:1 id format.
 	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,

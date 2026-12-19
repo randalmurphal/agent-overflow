@@ -506,13 +506,6 @@ func (a *App) threadConfigBusy(threadID string) bool {
 		}
 	}
 
-	a.flushDispatch.mu.Lock()
-	inflight := a.flushDispatch.inflightItems[threadID]
-	a.flushDispatch.mu.Unlock()
-	if inflight > 0 {
-		return true
-	}
-
 	if sess, ok := a.sessionManager().get(threadID); ok && sess.Liveness != nil {
 		if sess.Liveness.ActiveTurns.Load() > 0 {
 			return true

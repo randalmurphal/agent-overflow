@@ -787,8 +787,8 @@ func TestEnqueueFlushDispatch_SerializesBatchesForOneThread(t *testing.T) {
 	})
 
 	unlock := app.threadLocks().Lock(thread.ID)
-	app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{{ID: "queue:0", Message: "first", NoRow: true}})
-	app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{{ID: "queue:1", Message: "second", NoRow: true}})
+	app.triageRouter().DispatchQueueItem(thread.ID, triage.QueuedFlushItem{ID: "queue:0", Message: "first", NoRow: true})
+	app.triageRouter().DispatchQueueItem(thread.ID, triage.QueuedFlushItem{ID: "queue:1", Message: "second", NoRow: true})
 	if got := app.flushDispatchItemCount(thread.ID); got != 2 {
 		unlock()
 		t.Fatalf("in-flight flush dispatch count: got %d, want 2", got)
@@ -2783,21 +2783,14 @@ func TestSessionDeathDedupeDispatchCurrentAndPendingFlush(t *testing.T) {
 	}
 	settled := 0
 	settlement := triage.NewFlushSettlement(func(string) { settled++ })
-	app.flushDispatch.mu.Lock()
-	app.ensureFlushDispatchMapsLocked()
-	app.flushDispatch.current[thread.ID] = flushDispatchBatch{
-		items: []triage.QueuedFlushItem{{
-			ID:         "queue:same",
-			Message:    "queued payload copy",
-			Payload:    json.RawMessage(`{}`),
-			EnqueuedAt: 10,
-			Settlement: settlement,
-			NoRow:      true,
-		}},
-		generation: app.currentFlushDispatchGeneration(thread.ID),
-	}
-	app.flushDispatch.inflightItems[thread.ID] = 1
-	app.flushDispatch.mu.Unlock()
+	app.beginFlushDispatchVisibility(thread.ID, []triage.QueuedFlushItem{{
+		ID:         "queue:same",
+		Message:    "queued payload copy",
+		Payload:    json.RawMessage(`{}`),
+		EnqueuedAt: 10,
+		Settlement: settlement,
+		NoRow:      true,
+	}})
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:same", store.Item{
 		ID:        "user:1:flush:1",
 		ThreadID:  thread.ID,
@@ -2895,14 +2888,7 @@ func TestGetQueueState_ReturnsSnapshot(t *testing.T) {
 	}
 }
 
-// TestQueueSnapshot_CoversItemMidDispatch pins the App half of the queue
-// handoff. tryFlushQueue clears the triage queue before the dispatch
-// worker can record the batch, so a queue-state snapshot raised in that
-// window (a concurrent RegisterQueueItem raises one) used to omit the
-// message being dispatched: the composer dropped it from Zone 1 while its
-// provider:queue_flushed did not exist yet, leaving it nowhere on screen.
-// The snapshot now reads the whole chain and drops an item only once its
-// queue_flushed is about to be emitted.
+// A concurrent admission must see the reservation until queue_flushed.
 func TestQueueSnapshot_CoversItemMidDispatch(t *testing.T) {
 	t.Parallel()
 	app, rec := newAppForFlushQueueRPC(t)
@@ -2918,8 +2904,7 @@ func TestQueueSnapshot_CoversItemMidDispatch(t *testing.T) {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
 
-	// Stand in for runFlushDispatchWorker: record the batch under the
-	// pop the way the worker does, without a provider write.
+	// Reserve the batch without starting a provider write.
 	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		app.beginFlushDispatchVisibility(threadID, items)
 	})
@@ -2927,8 +2912,8 @@ func TestQueueSnapshot_CoversItemMidDispatch(t *testing.T) {
 	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("FlushQueuedItems did not dispatch the queued message")
 	}
-	if got := app.triageRouter().QueuedFlushItems(thread.ID); len(got) != 0 {
-		t.Fatalf("triage still holds the batch after the handoff: %+v", got)
+	if got := app.triageRouter().QueuedFlushItems(thread.ID); len(got) != 1 || got[0].ID != first.ID {
+		t.Fatalf("reserved head vanished: %+v", got)
 	}
 
 	snap, err := app.GetQueueState(thread.ID)
@@ -2959,7 +2944,7 @@ func TestQueueSnapshot_CoversItemMidDispatch(t *testing.T) {
 
 	// queue_flushed is about to carry the message: Zone 2 takes it over,
 	// so the queue snapshot gives it up in the same step.
-	app.noteFlushDispatchItemSettled(thread.ID, first.ID)
+	app.triageRouter().SettleFlushGroup(thread.ID, []triage.QueuedFlushItem{{ID: first.ID}})
 	snap, err = app.GetQueueState(thread.ID)
 	if err != nil {
 		t.Fatalf("GetQueueState after settle: %v", err)
@@ -3430,7 +3415,7 @@ func TestFlushUserMetaHelpers_RejectNullMeta(t *testing.T) {
 // an app-internal injector's durable bookkeeping hangs off
 // (triage.QueuedFlushItem.Settlement, used by the workflow wake). The queue
 // in front of the dispatcher is process memory, so the callback must fire on
-// the SUCCESS return of dispatchFlushItem and on nothing earlier: a failed
+// the SUCCESS return of dispatchFlushGroup and on nothing earlier: a failed
 // dispatch requeues the message, and an injector that had already recorded it
 // as delivered would go silent about a message nobody ever received.
 func TestDispatchFlush_SettlesOnlyAfterTheProviderWrite(t *testing.T) {

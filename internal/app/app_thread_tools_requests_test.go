@@ -2701,7 +2701,7 @@ func TestAMessageQueuedDuringADropLandsAfterIt(t *testing.T) {
 // A revert drops the queue's durable rows, and gives an answer and a remote
 // completion back to their owners only when its drop took them: one a
 // dispatch held, which the revert discards, goes back owed and pending. One
-// still in triage's queue stays queued, as a revert that keeps its session
+// held for a future boundary stays queued, as a revert that keeps its session
 // leaves it there to be delivered; a cold revert's Stop then drops it and
 // returns it.
 func TestARevertReturnsOnlyTheAnswersAndCompletionsItsDropTook(t *testing.T) {

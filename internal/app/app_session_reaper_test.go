@@ -1093,9 +1093,7 @@ func TestIdleReaperRechecksWorkAfterWaitingForAction(t *testing.T) {
 			case "dispatch":
 				// The handoff has removed the message from triage. Its worker
 				// is waiting for action, as the real dispatcher does.
-				app.flushDispatch.mu.Lock()
-				app.flushDispatch.inflightItems = map[string]int{thread.ID: 1}
-				app.flushDispatch.mu.Unlock()
+				app.beginFlushDispatchVisibility(thread.ID, []triage.QueuedFlushItem{{ID: "pending"}})
 			case "wakeup":
 				meta, err := json.Marshal(provider.SessionWakeupMeta{ScheduledForUnixMs: now.Add(time.Minute).UnixMilli()})
 				if err != nil {

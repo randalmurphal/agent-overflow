@@ -138,7 +138,7 @@ func TestDeletingAWorkerWithAQueuedAnswerAsksNobody(t *testing.T) {
 
 // A revert's queue clear (the Codex rollback's) gives the spawner's answer
 // the session was handed and never confirmed back to its question, which
-// goes to the spawner again. One still in triage's queue stays queued, as
+// goes to the spawner again. A held answer stays queued, as
 // the person's messages do, for the session the cut keeps.
 func TestARevertsQueueClearReturnsASpawnerAnswer(t *testing.T) {
 	t.Parallel()

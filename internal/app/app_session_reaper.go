@@ -172,11 +172,6 @@ func (a *App) idleCloseSession(threadID string, cutoffNano int64) error {
 	if a.triageRouter() != nil && (a.triageRouter().HasInFlightTurnOrRound(threadID) || a.triageRouter().HasPendingWork(threadID)) {
 		return nil
 	}
-	// Includes messages already handed off to a dispatch worker that is
-	// waiting for this action lock, after they left triage's queue.
-	if a.pendingFlushWorkCount(threadID) > 0 {
-		return nil
-	}
 	now := time.Unix(0, cutoffNano).Add(a.idleReapThreshold())
 	if wakeAt, ok := a.triageRouter().PendingWakeupAt(threadID); ok && now.Before(wakeAt.Add(a.wakeupReapGrace())) {
 		return nil

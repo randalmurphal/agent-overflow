@@ -448,7 +448,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	record("drain provider events", a.providerEvents.drainAll())
 
 	// Step 4a2: close the flush-dispatch stop gate and join every in-flight
-	// flush worker, stale-handoff restore, and undelivered-send restore.
+	// flush worker and undelivered-send restore.
 	// Placed after Step 4 and Step 4a so turn-boundary events from closing
 	// sessions cannot spawn new flush workers after the drain, and before
 	// Step 9 closes SQLite.

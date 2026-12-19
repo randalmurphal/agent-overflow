@@ -407,10 +407,17 @@ func TestAutoSwitchQueuedContinueCarriesRefusedSubagentDemandThroughFlush(t *tes
 	heldFlush := make(chan flushCall, 1)
 	releaseFlush := make(chan struct{})
 	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+		if !app.triageRouter().ScheduleFlush(threadID, items[0].DispatchGeneration) {
+			t.Error("failed to reserve continue")
+			return
+		}
 		heldFlush <- flushCall{threadID: threadID, items: items}
 		go func() {
 			<-releaseFlush
-			app.enqueueFlushDispatch(threadID, items)
+			app.flushDispatch.mu.Lock()
+			defer app.flushDispatch.mu.Unlock()
+			app.ensureFlushDispatchMapsLocked()
+			app.startFlushDispatchWorkerLocked(threadID)
 		}()
 	})
 

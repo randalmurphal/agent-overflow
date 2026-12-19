@@ -13,36 +13,13 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// flush_queue.go owns the per-thread "queued user message awaiting provider
-// dispatch" state. The Composer surfaces these items above the chat box until
-// provider echo confirms the message is visible to the agent.
-//
-// Why a backend-owned queue rather than a frontend-owned one:
-//
-//   1. Core Principle 1: provider-facing dispatch decisions stay in the
-//      backend. Putting them in the frontend would re-derive provider state in
-//      JS, which is exactly the in-memory read model we forbid.
-//   2. Race window correctness: AO writes the user message to the provider's
-//      stdin (Claude) or via JSON-RPC (Codex) from the same process that owns
-//      provider/session state, so the above-composer pending row and the
-//      eventual provider echo share one correlation path.
-//   3. Remote-client survivability: an `agent-overflow --connect`
-//      client that attaches mid-round still observes the same flush
-//      behaviour because the queue lives in the backend, not the
-//      attached UI.
-//
-// All state lives on Router (router.go). The methods here use r.mu
-// (the existing Router mutex) and never introduce a separate lock; the
-// flush-queue maps share the same critical section as every other
-// per-thread correlation map so a CleanupThread sweep is consistent
-// across all of them.
+// The router owns the waiting tail, reserved head and pending echoes under
+// r.mu. The app owns durable rows, delivery policy and provider writes.
+// The queue lock never spans a provider call or a worker notification.
 
-// QueuedFlushItem is one user message awaiting provider dispatch. THIS copy
-// lives only in router memory, drained when the app dispatch worker accepts
-// it and cleared on session teardown; the app layer keeps a durable row of
-// its own (`flush_queue_items`, migration v85) so a crash between the send
-// and the provider write does not lose a message the composer has already
-// cleared. Triage neither writes nor reads that row.
+// QueuedFlushItem stays visible while waiting or reserved for a write.
+// Its app-owned flush_queue_items row protects the message after the
+// composer clears. Deferred writes retain that row until confirmation.
 //
 // The FlushSettlement is the seam between the two. "Queued" is not
 // "durable", so an app-layer record that outlives the process (the durable
@@ -102,10 +79,9 @@ type QueuedFlushItem struct {
 	// handed the message out (dispatchHeadLocked): a handoff that outlived a
 	// teardown or a recovery carries an older one than the thread's.
 	DispatchGeneration uint64
-	// Waited keeps held or returned messages listed as waiting through
-	// dispatch. Each fresh admission ends a drain, so Claude joins that
-	// message with the preceding held prefix only.
-	Waited bool
+	// Immediate ends a drain. Claude joins a fresh admission with
+	// preceding held messages, never with a later admission.
+	Immediate bool
 }
 
 // FlushQueueMember is one queued message a flush send carries: the queue row
@@ -210,16 +186,8 @@ func CombineFlushSettlements(left, right *FlushSettlement) *FlushSettlement {
 	}
 }
 
-// FlushDispatcher is the app-layer callback invoked when triage drains
-// queued user messages.
-// Triage hands ownership of the consumed batch over; the dispatcher is
-// responsible for allocating AO item ids, persisting user rows,
-// registering pending-send markers, and writing to the provider.
-//
-// Invoked after r.mu is released so the dispatcher can call back into the
-// router (RegisterPendingSend, PersistItem, etc) without re-entrancy. The
-// callback must return quickly; provider writes belong behind the app-layer
-// async/FIFO dispatcher.
+// FlushDispatcher runs outside the queue lock. It may handle the batch
+// synchronously or call ScheduleFlush to wake an asynchronous worker.
 type FlushDispatcher func(threadID string, items []QueuedFlushItem)
 
 // SetFlushDispatcher replaces the dispatcher RouterConfig.FlushDispatcher
@@ -228,10 +196,12 @@ type FlushDispatcher func(threadID string, items []QueuedFlushItem)
 // in for the app's dispatch worker, or resumes it, around queue state the
 // router already holds. Production wires the dispatcher only through
 // RouterConfig.
-func (r *Router) SetFlushDispatcher(fn FlushDispatcher) {
+func (r *Router) SetFlushDispatcher(fn FlushDispatcher) FlushDispatcher {
 	r.mu.Lock()
+	prev := r.dispatchFlush
 	r.dispatchFlush = fn
 	r.mu.Unlock()
+	return prev
 }
 
 // ConsumedSend is a flush send the provider consumed: the timeline row that
@@ -269,10 +239,8 @@ func (r *Router) RegisterQueueItem(threadID string, item QueuedFlushItem) int64 
 	return item.EnqueuedAt
 }
 
-// queueToWaitLocked appends item to the thread's queue, the one place a
-// message is queued to wait (QueuedFlushItem.Waited).
 func (r *Router) queueToWaitLocked(threadID string, item QueuedFlushItem) {
-	item.Waited = true
+	item.Immediate = false
 	st := r.state(threadID)
 	st.queuedFlushItems = append(st.queuedFlushItems, item)
 	r.noteSendsPendingLocked(threadID)
@@ -282,7 +250,9 @@ func (r *Router) queueToWaitLocked(threadID string, item QueuedFlushItem) {
 // every member. Admissions survive a session change. A completion only
 // authorizes a retry in the session that produced it.
 type flushHead struct {
-	adopted bool
+	items     []QueuedFlushItem
+	writing   map[string]struct{}
+	scheduled bool
 	// The eligible prefix of the waiting tail ends at the last admission
 	// or completion. A held message added later needs its own opportunity.
 	admitted, completed int
@@ -299,6 +269,7 @@ func (r *Router) ReturnFlushItems(threadID string, items []QueuedFlushItem) {
 	defer r.mu.Unlock()
 	st := r.state(threadID)
 	if h := st.flushHead; h != nil {
+		h.remove(items)
 		if h.admitted > 0 {
 			h.admitted += len(items)
 		}
@@ -310,7 +281,7 @@ func (r *Router) ReturnFlushItems(threadID string, items []QueuedFlushItem) {
 	}
 	st.queuedFlushItems = slices.Concat(items, st.queuedFlushItems)
 	for i := range items {
-		st.queuedFlushItems[i].Waited = true
+		st.queuedFlushItems[i].Immediate = false
 	}
 	r.noteSendsPendingLocked(threadID)
 }
@@ -331,6 +302,7 @@ func (r *Router) DispatchQueueItem(threadID string, item QueuedFlushItem) {
 		return
 	}
 	st := r.state(threadID)
+	item.Immediate = true
 	st.queuedFlushItems = append(st.queuedFlushItems, item)
 	if st.flushHead != nil {
 		st.flushHead.admitted = len(st.queuedFlushItems)
@@ -343,7 +315,7 @@ func (r *Router) DispatchQueueItem(threadID string, item QueuedFlushItem) {
 
 // FlushDispatchGeneration is the thread's dispatch generation, which the
 // app advances when a teardown or a recovery takes the thread's queued
-// work (AdvanceFlushDispatchGeneration). It lives on the never-deleted
+// work (TakeFlushDispatch). It lives on the never-deleted
 // identity, read under the lock the queue hands messages out under, so
 // every handoff carries the generation it was made in.
 func (r *Router) FlushDispatchGeneration(threadID string) uint64 {
@@ -355,11 +327,10 @@ func (r *Router) FlushDispatchGeneration(threadID string) uint64 {
 	return 0
 }
 
-// AdvanceFlushDispatchGeneration invalidates the worker and takes the
-// eligible tail with it. A rollback can keep the live session and its
-// held messages, so leaving that tail behind would strand it. A drop
-// also rules out recovery of older handoffs (FlushGenerationDropped).
-func (r *Router) AdvanceFlushDispatchGeneration(threadID string, dropped bool) []QueuedFlushItem {
+// TakeFlushDispatch fences the worker and returns its entire unwritten
+// prefix, including a head whose worker has not started. A rollback can
+// keep the session and the held messages beyond this prefix.
+func (r *Router) TakeFlushDispatch(threadID string) []QueuedFlushItem {
 	if threadID == "" {
 		return nil
 	}
@@ -367,9 +338,6 @@ func (r *Router) AdvanceFlushDispatchGeneration(threadID string, dropped bool) [
 	defer r.mu.Unlock()
 	id := r.identity(threadID)
 	id.dispatchGeneration++
-	if dropped {
-		id.flushDroppedBelow = id.dispatchGeneration
-	}
 	st := r.threadStateIfPresent(threadID)
 	if st == nil || st.flushHead == nil {
 		return nil
@@ -377,8 +345,8 @@ func (r *Router) AdvanceFlushDispatchGeneration(threadID string, dropped bool) [
 	head := st.flushHead
 	st.flushHead = nil
 	n := max(head.admitted, head.completedIn(id.epoch))
-	taken := st.queuedFlushItems[:n:n]
-	st.queuedFlushItems = st.queuedFlushItems[n:]
+	taken := append(head.items, st.queuedFlushItems[:n]...)
+	st.queuedFlushItems = slices.Delete(st.queuedFlushItems, 0, n)
 	r.noteSendsPendingLocked(threadID)
 	return taken
 }
@@ -390,43 +358,26 @@ func (h *flushHead) completedIn(epoch uint64) int {
 	return h.completed
 }
 
-// FlushGenerationDropped reports whether the thread's queued work was
-// thrown away at or after generation's end (AdvanceFlushDispatchGeneration).
-func (r *Router) FlushGenerationDropped(threadID string, generation uint64) bool {
+// RemoveQueuedFlushItem withdraws an uncommitted member, even when the
+// worker has read its batch. The app checks the row again before writing.
+func (r *Router) RemoveQueuedFlushItem(threadID, id string) (QueuedFlushItem, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	identity := r.identityIfPresent(threadID)
-	return identity != nil && generation < identity.flushDroppedBelow
-}
-
-// RemoveQueuedFlushItem drops one still-queued message by id and returns it,
-// so a caller that owns the message (a cancelled agent request) can take it
-// back before the provider ever sees it.
-//
-// It refuses (false, nothing removed) once the message has left the queue,
-// a batch claimed for dispatch included: the dispatcher holds that copy, and
-// drops it at its commit point once the message's durable row is gone. The
-// claim is checked on the never-deleted identity, the same place
-// QueuedFlushItemCount reads it from, so the handoff window is covered.
-//
-// The removed item's settlement is NOT run here: the durable row belongs to
-// the caller, which deletes it with whatever bookkeeping the message carried.
-func (r *Router) RemoveQueuedFlushItem(threadID, id string) (QueuedFlushItem, bool) {
-	if threadID == "" || id == "" {
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || id == "" {
 		return QueuedFlushItem{}, false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if identity := r.identityIfPresent(threadID); identity != nil {
-		for _, claimed := range identity.claimedFlushItems {
-			if claimed.ID == id {
-				return QueuedFlushItem{}, false
+	if h := st.flushHead; h != nil {
+		if _, committed := h.writing[id]; committed {
+			return QueuedFlushItem{}, false
+		}
+		for i, item := range h.items {
+			if item.ID == id {
+				h.items = slices.Delete(h.items, i, i+1)
+				r.noteSendsPendingLocked(threadID)
+				return item, true
 			}
 		}
-	}
-	st := r.threadStateIfPresent(threadID)
-	if st == nil {
-		return QueuedFlushItem{}, false
 	}
 	for index, item := range st.queuedFlushItems {
 		if item.ID != id {
@@ -447,9 +398,8 @@ func (r *Router) RemoveQueuedFlushItem(threadID, id string) (QueuedFlushItem, bo
 	return QueuedFlushItem{}, false
 }
 
-// HasQueuedFlushItems reports whether the per-thread flush queue
-// contains at least one entry. Read-only: callers may use it as a
-// short-circuit before the more expensive snapshot path.
+// HasQueuedFlushItems reports whether the waiting tail needs a start
+// opportunity. The reserved head already has a worker.
 func (r *Router) HasQueuedFlushItems(threadID string) bool {
 	if threadID == "" {
 		return false
@@ -460,31 +410,35 @@ func (r *Router) HasQueuedFlushItems(threadID string) bool {
 	return st != nil && len(st.queuedFlushItems) > 0
 }
 
-// QueuedFlushItemCount returns the number of pending queue entries
-// for threadID. Used by the App-level RegisterQueueItem RPC to
-// enforce a per-thread length cap before appending: bounded
-// router-memory consumption is a security concern (DoS resistance)
-// and the cap lives at the App boundary, not in triage.
+// QueuedFlushItemCount includes the reserved prefix until publication.
 func (r *Router) QueuedFlushItemCount(threadID string) int {
-	if threadID == "" {
-		return 0
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// claimedFlushItems keeps a batch mid-handoff (deleted from the
-	// queue, not yet recorded in-flight by the App dispatcher) visible
-	// to the revert predicate: see dispatchHeadLocked. It lives on the
-	// never-deleted identity, so it stays visible even when the thread
-	// state was swept mid-handoff.
-	queued := 0
-	if st := r.threadStateIfPresent(threadID); st != nil {
-		queued = len(st.queuedFlushItems)
+	return r.threadStateIfPresent(threadID).queueLength()
+}
+
+func (st *threadState) queueLength() int {
+	if st == nil {
+		return 0
 	}
-	claimed := 0
-	if id := r.identityIfPresent(threadID); id != nil {
-		claimed = len(id.claimedFlushItems)
+	count := len(st.queuedFlushItems)
+	if h := st.flushHead; h != nil {
+		count += len(h.items)
 	}
-	return queued + claimed
+	return count
+}
+
+// DispatchingFlushItems counts the reserved work, including messages
+// admitted behind it. A session switch may carry only the held tail.
+func (r *Router) DispatchingFlushItems(threadID string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || st.flushHead == nil {
+		return 0
+	}
+	h := st.flushHead
+	return len(h.items) + max(h.admitted, h.completedIn(r.identity(threadID).epoch))
 }
 
 func (r *Router) DeferredPendingFlushItemCount(threadID string) int {
@@ -562,30 +516,22 @@ func (r *Router) maxPendingFlushSequence(threadID string, turnIndex int) int {
 	return maxSeq
 }
 
-// QueuedFlushItems returns the claimed prefix and waiting tail in
-// dispatch order. The claim keeps an item visible to snapshots until
-// the worker takes it. Payload bytes are immutable.
+// QueuedFlushItems snapshots the reserved head and tail under one lock.
 func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
-	if threadID == "" {
-		return nil
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var claimed []QueuedFlushItem
-	if id := r.identityIfPresent(threadID); id != nil {
-		claimed = id.claimedFlushItems
-	}
-	var queued []QueuedFlushItem
-	if st := r.threadStateIfPresent(threadID); st != nil {
-		queued = st.queuedFlushItems
-	}
-	if len(claimed)+len(queued) == 0 {
+	st := r.threadStateIfPresent(threadID)
+	return st.flushSnapshot()
+}
+
+func (st *threadState) flushSnapshot() []QueuedFlushItem {
+	if st == nil {
 		return nil
 	}
-	out := make([]QueuedFlushItem, 0, len(claimed)+len(queued))
-	out = append(out, claimed...)
-	out = append(out, queued...)
-	return out
+	if h := st.flushHead; h != nil {
+		return slices.Concat(h.items, st.queuedFlushItems)
+	}
+	return slices.Clone(st.queuedFlushItems)
 }
 
 // tryFlushQueue records a boundary even when the only message is in a
@@ -627,7 +573,7 @@ func (r *Router) dispatchHeadLocked(threadID string, st *threadState, admitted, 
 	// would give their messages one Claude envelope and revert anchor.
 	n := max(admitted, completed)
 	for i, item := range st.queuedFlushItems[:n] {
-		if !item.Waited {
+		if item.Immediate {
 			n = i + 1
 			break
 		}
@@ -642,39 +588,101 @@ func (r *Router) dispatchHeadLocked(threadID string, st *threadState, admitted, 
 		batch[i].DispatchGeneration = id.dispatchGeneration
 	}
 	st.flushHead = head
-	id.claimedFlushItems = append(id.claimedFlushItems, batch...)
+	head.items = slices.Clone(batch)
 	r.noteSendsPendingLocked(threadID)
 	r.mu.Unlock()
 
 	dispatcher(threadID, batch)
 	r.mu.Lock()
-	if head.adopted {
+	if head.scheduled {
 		r.mu.Unlock()
 		return
 	}
-	id.claimedFlushItems = releaseClaimedFlushItems(id.claimedFlushItems, batch)
-	r.noteSendsPendingLocked(threadID)
 	r.finishHeadLocked(threadID, head)
 }
 
-// AdoptFlushClaim transfers the claim to the app before the worker can
-// settle. Call the returned function outside dispatch locks after put-back.
-func (r *Router) AdoptFlushClaim(threadID string, items []QueuedFlushItem) func() {
+// ScheduleFlush reserves the current head for the async worker. A stale
+// notification carries no work after a drop or recovery took the batch.
+func (r *Router) ScheduleFlush(threadID string, generation uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.threadStateIfPresent(threadID)
-	if st == nil || st.flushHead == nil || st.flushHead.adopted {
-		return nil
+	if st == nil || st.flushHead == nil || st.flushHead.scheduled || generation != r.identity(threadID).dispatchGeneration {
+		return false
 	}
-	id := r.identity(threadID)
-	head := st.flushHead
-	head.adopted = true
-	id.claimedFlushItems = releaseClaimedFlushItems(id.claimedFlushItems, items)
-	r.noteSendsPendingLocked(threadID)
-	return func() {
-		r.mu.Lock()
-		r.finishHeadLocked(threadID, head)
+	st.flushHead.scheduled = true
+	return true
+}
+
+// FlushBatch returns a private work list. The queue retains ownership
+// through withdrawal, commitment, publication and recovery.
+func (r *Router) FlushBatch(threadID string) ([]QueuedFlushItem, uint64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || st.flushHead == nil || !st.flushHead.scheduled {
+		return nil, 0, false
 	}
+	return slices.Clone(st.flushHead.items), r.identity(threadID).dispatchGeneration, true
+}
+
+// FinishFlushBatch may synchronously notify the app of more work. The
+// worker must release its scheduling lock before calling it.
+func (r *Router) FinishFlushBatch(threadID string, generation uint64) {
+	r.mu.Lock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || st.flushHead == nil || generation != r.identity(threadID).dispatchGeneration {
+		r.mu.Unlock()
+		return
+	}
+	r.finishHeadLocked(threadID, st.flushHead)
+}
+
+// SetFlushWriting publishes the commit decision under the thread mutation
+// lock. The worker clears writing when this attempt ends.
+func (r *Router) SetFlushWriting(threadID string, generation uint64, writing, dropped map[string]struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || st.flushHead == nil || generation != r.identity(threadID).dispatchGeneration {
+		return
+	}
+	h := st.flushHead
+	h.writing = writing
+	if len(dropped) > 0 {
+		h.items = slices.DeleteFunc(h.items, func(item QueuedFlushItem) bool { _, ok := dropped[item.ID]; return ok })
+		r.noteSendsPendingLocked(threadID)
+	}
+}
+
+func (r *Router) FlushItemWriting(threadID, id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || st.flushHead == nil {
+		return false
+	}
+	_, ok := st.flushHead.writing[id]
+	return ok
+}
+
+// SettleFlushGroup retires a whole envelope when the app publishes its
+// pending echo or finishes it without a provider write.
+func (r *Router) SettleFlushGroup(threadID string, group []QueuedFlushItem) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st != nil && st.flushHead != nil && st.flushHead.remove(group) {
+		r.noteSendsPendingLocked(threadID)
+	}
+}
+
+func (h *flushHead) remove(group []QueuedFlushItem) bool {
+	before := len(h.items)
+	h.items = slices.DeleteFunc(h.items, func(q QueuedFlushItem) bool {
+		return slices.ContainsFunc(group, func(member QueuedFlushItem) bool { return q.ID == member.ID })
+	})
+	return len(h.items) != before
 }
 
 // BeginFlushAttempt consumes earlier boundaries. A completion for one
@@ -691,6 +699,7 @@ func (r *Router) finishHeadLocked(threadID string, head *flushHead) {
 	st := r.threadStateIfPresent(threadID)
 	if st != nil && st.flushHead == head {
 		st.flushHead = nil
+		r.noteSendsPendingLocked(threadID)
 		completed := head.completedIn(r.identity(threadID).epoch)
 		if (head.admitted > 0 || completed > 0) && r.dispatchFlush != nil {
 			r.dispatchHeadLocked(threadID, st, head.admitted, completed)
@@ -698,30 +707,6 @@ func (r *Router) finishHeadLocked(threadID string, head *flushHead) {
 		}
 	}
 	r.mu.Unlock()
-}
-
-// A teardown can leave an older handoff in flight. Release only
-// the messages this dispatcher received.
-func releaseClaimedFlushItems(claimed, released []QueuedFlushItem) []QueuedFlushItem {
-	if len(claimed) == 0 || len(released) == 0 {
-		return claimed
-	}
-	remaining := make(map[string]int, len(released))
-	for _, item := range released {
-		remaining[item.ID]++
-	}
-	kept := claimed[:0]
-	for _, item := range claimed {
-		if remaining[item.ID] > 0 {
-			remaining[item.ID]--
-			continue
-		}
-		kept = append(kept, item)
-	}
-	if len(kept) == 0 {
-		return nil
-	}
-	return kept
 }
 
 func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushItem {
@@ -753,7 +738,15 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 		r.mu.Unlock()
 		return nil
 	}
-	for _, item := range drainState.queuedFlushItems {
+	// Take the head, the held tail and pending echoes in the same
+	// critical section. No completion can claim part of a dying queue.
+	r.identity(threadID).dispatchGeneration++
+	queued := drainState.queuedFlushItems
+	if h := drainState.flushHead; h != nil {
+		queued = append(h.items, queued...)
+		drainState.flushHead = nil
+	}
+	for _, item := range queued {
 		payload := append(json.RawMessage(nil), item.Payload...)
 		drained = append(drained, UnconfirmedFlushItem{
 			QueueItemID:     item.ID,
@@ -767,9 +760,6 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 		})
 	}
 	drainState.queuedFlushItems = nil
-	if h := drainState.flushHead; h != nil {
-		h.admitted, h.completed = 0, 0
-	}
 	r.noteSendsPendingLocked(threadID)
 
 	// The registry owns which entries a death drain takes, and which of

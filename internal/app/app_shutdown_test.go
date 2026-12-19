@@ -762,8 +762,7 @@ func TestShutdownCancelsBlockedUpdaterRPCOverTransport(t *testing.T) {
 //  1. A flush worker held open until drainFlushDispatch actually begins is
 //     genuinely waited on and joined before "close store" runs.
 //  2. A real triage flush handoff triggered during Step 4/4a (with a live
-//     queued item and non-zero claim) is refused cleanly without spawning a
-//     worker and releases triage's flush claim (dropping count from 1 to 0).
+//     queued item) releases the reservation without spawning a worker.
 func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	app, _ := newFullyWiredTestApp(t)
 	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
@@ -778,7 +777,7 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	}
 
 	// Seed a real queued item in triage so FlushQueuedItems during Step 4a
-	// holds a real non-zero flush claim that enqueueFlushDispatch must release.
+	// reserves the head before the app refuses to schedule a worker.
 	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID:                 "late-turn-boundary",
 		Message:            "late",
@@ -860,7 +859,7 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 		{ID: "after-shutdown", Message: "after", DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID)},
 	})
 	app.flushDispatch.mu.Lock()
-	inflight := app.flushDispatch.inflightItems[thread.ID]
+	inflight := app.flushDispatchItemCount(thread.ID)
 	running := app.flushDispatch.running[thread.ID]
 	app.flushDispatch.mu.Unlock()
 	if inflight != 0 || running || postShutdownRan.Load() {
@@ -1029,98 +1028,6 @@ func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 	}
 	if !found || !strings.Contains(draft.Content, directText) {
 		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q", found, draft.Content, directText)
-	}
-}
-
-// TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock proves that
-// an admitted restoreStaleFlushHandoff worker that already passed its shutdown
-// check and acquired threadLocks before blocking on the thread's mutation lock
-// unblocks via LockMutationsCtx during Shutdown and exits before store.Close(),
-// leaving the durable queue row intact and causing zero post-close store writes.
-func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing.T) {
-	app, dbPath := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
-
-	thread := store.Thread{
-		ID: "stale-handoff-mutlock-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
-		Title: "stale handoff mutlock", Provider: string(provider.Claude), Model: "sonnet",
-		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
-	}
-	if err := app.store.CreateThread(thread); err != nil {
-		t.Fatalf("CreateThread: %v", err)
-	}
-	const queueItemID = "durable-stale-queue-item"
-	if err := app.store.InsertFlushQueueItem(store.FlushQueueItem{
-		ID:         queueItemID,
-		ThreadID:   thread.ID,
-		Message:    "preserve for next boot",
-		EnqueuedAt: 10,
-	}); err != nil {
-		t.Fatalf("InsertFlushQueueItem: %v", err)
-	}
-
-	// Hold the thread's mutation lock across the entire Shutdown call.
-	unlockMut := app.threadApplication().LockMutations(thread.ID)
-	defer func() {
-		if unlockMut != nil {
-			unlockMut()
-		}
-	}()
-
-	// Admit restoreStaleFlushHandoff while threadLocks is free so it passes the
-	// initial shuttingDown check, acquires threadLocks, and parks on LockMutationsCtx.
-	workerDone := make(chan struct{})
-	if !app.flushDispatch.wg.Go(func() {
-		defer close(workerDone)
-		app.restoreStaleFlushHandoff(thread.ID, []triage.QueuedFlushItem{{
-			ID:                 queueItemID,
-			Message:            "preserve for next boot",
-			EnqueuedAt:         10,
-			DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID),
-		}})
-	}) {
-		t.Fatal("flushDispatch.wg refused pre-shutdown restoreStaleFlushHandoff")
-	}
-
-	waitUntil(t, 3*time.Second, func() bool {
-		return app.threadApplication().MutationRefs(thread.ID) == 2
-	})
-
-	var workerDoneAtStoreClose atomic.Bool
-	app.shutdownStepFn = func(step string, _ error) {
-		if step == "close store" {
-			select {
-			case <-workerDone:
-				workerDoneAtStoreClose.Store(true)
-			default:
-			}
-		}
-	}
-
-	start := time.Now()
-	if err := app.Shutdown(context.Background()); err != nil {
-		t.Fatalf("Shutdown() error = %v", err)
-	}
-	if elapsed := time.Since(start); elapsed >= reactorDrainTimeout {
-		t.Fatalf("Shutdown took %v (>= %v), restoreStaleFlushHandoff did not cancel on mutation lock", elapsed, reactorDrainTimeout)
-	}
-	if !workerDoneAtStoreClose.Load() {
-		t.Fatal("restoreStaleFlushHandoff was still running when store closed")
-	}
-
-	// Release the mutation lock AFTER store.Close(); no post-close store access may occur.
-	unlockMut()
-	unlockMut = nil
-	app.flushDispatch.wg.Wait()
-
-	// Reopen the store and verify the durable flush queue row stayed intact.
-	reopened := newTestAppAtStorePath(t, dbPath)
-	items, err := reopened.store.ListFlushQueueItems(thread.ID)
-	if err != nil {
-		t.Fatalf("ListFlushQueueItems after reopen: %v", err)
-	}
-	if len(items) != 1 || items[0].ID != queueItemID {
-		t.Fatalf("reopened flush queue items = %+v, want 1 durable row %q", items, queueItemID)
 	}
 }
 
@@ -1700,184 +1607,138 @@ checkedEvents:
 	}
 }
 
-// TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose
-// verifies that BOTH restoreUnconfirmedQueueOnSessionDeathIf (session-death
-// path) and restoreStaleFlushHandoff acquire the activeStoreWG gate before
-// touching triage/SQLite, so joinActiveStoreRestores waits for them even past
-// an expired Shutdown context and prevents store.Close() from running under
-// an active draft read.
-func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(t *testing.T) {
-	cases := []struct {
-		name  string
-		start func(t *testing.T, app *App, threadID, queueID, text string)
-	}{
-		{
-			name: "session_death",
-			start: func(t *testing.T, app *App, threadID, queueID, text string) {
-				t.Helper()
-				app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
-					ID:                 queueID,
-					Message:            text,
-					EnqueuedAt:         10,
-					DispatchGeneration: app.currentFlushDispatchGeneration(threadID),
-				})
-				if !app.flushDispatch.wg.Go(func() {
-					app.restoreUnconfirmedQueueOnSessionDeathIf(threadID, nil)
-				}) {
-					t.Fatal("flushDispatch.wg refused pre-shutdown session-death restore")
-				}
-			},
-		},
-		{
-			name: "stale_handoff",
-			start: func(t *testing.T, app *App, threadID, queueID, text string) {
-				t.Helper()
-				gen := app.currentFlushDispatchGeneration(threadID)
-				if !app.flushDispatch.wg.Go(func() {
-					app.restoreStaleFlushHandoff(threadID, []triage.QueuedFlushItem{{
-						ID:                 queueID,
-						Message:            text,
-						EnqueuedAt:         10,
-						DispatchGeneration: gen,
-					}})
-				}) {
-					t.Fatal("flushDispatch.wg refused pre-shutdown stale-handoff restore")
-				}
-			},
-		},
+func TestShutdownJoinsActiveSessionDeathRestoreBeforeStoreClose(t *testing.T) {
+	const name = "session_death"
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	bus := transport.NewEventBus(0)
+	defer bus.Close()
+	sub := bus.Subscribe()
+	defer sub.Close()
+	app.SetEventBus(bus)
+	var (
+		triageErrMu   sync.Mutex
+		triageErrMsgs []string
+	)
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
+		if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
+			triageErrMu.Lock()
+			triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
+			triageErrMu.Unlock()
+		}
+	}})))
+
+	thread := store.Thread{
+		ID: "shutdown-active-" + name + "-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: name, Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			app, dbPath := newTestAppWithStorePath(t)
-			app.appCtx, app.appCancel = context.WithCancel(context.Background())
-			bus := transport.NewEventBus(0)
-			defer bus.Close()
-			sub := bus.Subscribe()
-			defer sub.Close()
-			app.SetEventBus(bus)
-			var (
-				triageErrMu   sync.Mutex
-				triageErrMsgs []string
-			)
-			app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
-				if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
-					triageErrMu.Lock()
-					triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
-					triageErrMu.Unlock()
-				}
-			}})))
+	queueID := "q-" + name
+	queuedText := "queued text mid-read " + name
+	if err := app.store.InsertFlushQueueItem(store.FlushQueueItem{
+		ID:         queueID,
+		ThreadID:   thread.ID,
+		Message:    queuedText,
+		EnqueuedAt: 10,
+	}); err != nil {
+		t.Fatalf("InsertFlushQueueItem: %v", err)
+	}
 
-			thread := store.Thread{
-				ID: "shutdown-active-" + tc.name + "-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
-				Title: tc.name, Provider: string(provider.Claude), Model: "sonnet",
-				Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
-			}
-			if err := app.store.CreateThread(thread); err != nil {
-				t.Fatalf("CreateThread: %v", err)
-			}
+	enteredDraftRead := make(chan struct{})
+	releaseDraftRead := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(releaseDraftRead) })
+	app.flushDispatch.testBeforeRestoreDraftRead = func(gotThreadID string) {
+		if gotThreadID != thread.ID {
+			return
+		}
+		close(enteredDraftRead)
+		<-releaseDraftRead
+	}
 
-			queueID := "q-" + tc.name
-			queuedText := "queued text mid-read " + tc.name
-			if err := app.store.InsertFlushQueueItem(store.FlushQueueItem{
-				ID:         queueID,
-				ThreadID:   thread.ID,
-				Message:    queuedText,
-				EnqueuedAt: 10,
-			}); err != nil {
-				t.Fatalf("InsertFlushQueueItem: %v", err)
-			}
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: queueID, Message: queuedText, EnqueuedAt: 10})
+	if !app.flushDispatch.wg.Go(func() { app.restoreUnconfirmedQueueOnSessionDeathIf(thread.ID, nil) }) {
+		t.Fatal("session death restore refused")
+	}
 
-			enteredDraftRead := make(chan struct{})
-			releaseDraftRead := make(chan struct{})
-			var releaseOnce sync.Once
-			defer releaseOnce.Do(func() { close(releaseDraftRead) })
-			app.flushDispatch.testBeforeRestoreDraftRead = func(gotThreadID string) {
-				if gotThreadID != thread.ID {
-					return
-				}
-				close(enteredDraftRead)
-				<-releaseDraftRead
-			}
+	select {
+	case <-enteredDraftRead:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("%s did not reach restoreQueuedDraft", name)
+	}
 
-			tc.start(t, app, thread.ID, queueID, queuedText)
+	var storeClosed atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" {
+			storeClosed.Store(true)
+		}
+	}
+	enteredJoinActiveStore := make(chan struct{})
+	var joinOnce sync.Once
+	app.flushDispatch.testOnJoinActiveStoreWait = func() {
+		joinOnce.Do(func() { close(enteredJoinActiveStore) })
+	}
 
-			select {
-			case <-enteredDraftRead:
-			case <-time.After(3 * time.Second):
-				t.Fatalf("%s did not reach restoreQueuedDraft", tc.name)
-			}
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelShutdown()
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- app.Shutdown(shutdownCtx)
+	}()
 
-			var storeClosed atomic.Bool
-			app.shutdownStepFn = func(step string, _ error) {
-				if step == "close store" {
-					storeClosed.Store(true)
-				}
-			}
-			enteredJoinActiveStore := make(chan struct{})
-			var joinOnce sync.Once
-			app.flushDispatch.testOnJoinActiveStoreWait = func() {
-				joinOnce.Do(func() { close(enteredJoinActiveStore) })
-			}
+	<-shutdownCtx.Done()
+	select {
+	case <-enteredJoinActiveStore:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("%s: drainFlushDispatch did not enter joinActiveStoreRestores wait", name)
+	}
+	// Parked in the unbounded Group.Wait, no bounded wait can let the
+	// store close underneath the restore.
+	waitfor.Until(t, "Shutdown to park in the unbounded join of the restore", func() bool {
+		return goroutineParked("[chan receive", "(*App).Shutdown(", "(*App).joinWorkGroup(", "workgroup.(*Group).Wait(")
+	})
+	if storeClosed.Load() {
+		t.Fatalf("%s: store.Close() ran while restore was still mid-draft-read", name)
+	}
 
-			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			defer cancelShutdown()
-			shutdownDone := make(chan error, 1)
-			go func() {
-				shutdownDone <- app.Shutdown(shutdownCtx)
-			}()
+	releaseOnce.Do(func() { close(releaseDraftRead) })
+	select {
+	case <-shutdownDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s: Shutdown did not finish after releasing draft read", name)
+	}
+	app.flushDispatch.wg.Wait()
 
-			<-shutdownCtx.Done()
-			select {
-			case <-enteredJoinActiveStore:
-			case <-time.After(3 * time.Second):
-				t.Fatalf("%s: drainFlushDispatch did not enter joinActiveStoreRestores wait", tc.name)
+	for {
+		select {
+		case evt := <-sub.Events():
+			payload := string(evt.Data)
+			if strings.Contains(payload, "Could not restore") || strings.Contains(payload, "database is closed") {
+				t.Fatalf("%s: unexpected restore error on bus (%s): %s", name, evt.Channel, payload)
 			}
-			// Parked in the unbounded Group.Wait, no bounded wait can let the
-			// store close underneath the restore.
-			waitfor.Until(t, "Shutdown to park in the unbounded join of the restore", func() bool {
-				return goroutineParked("[chan receive", "(*App).Shutdown(", "(*App).joinWorkGroup(", "workgroup.(*Group).Wait(")
-			})
-			if storeClosed.Load() {
-				t.Fatalf("%s: store.Close() ran while restore was still mid-draft-read", tc.name)
-			}
+		default:
+			goto drained
+		}
+	}
+drained:
+	triageErrMu.Lock()
+	gotErrs := append([]string(nil), triageErrMsgs...)
+	triageErrMu.Unlock()
+	if len(gotErrs) > 0 {
+		t.Fatalf("%s: unexpected triage error events: %v", name, gotErrs)
+	}
 
-			releaseOnce.Do(func() { close(releaseDraftRead) })
-			select {
-			case <-shutdownDone:
-			case <-time.After(5 * time.Second):
-				t.Fatalf("%s: Shutdown did not finish after releasing draft read", tc.name)
-			}
-			app.flushDispatch.wg.Wait()
-
-			for {
-				select {
-				case evt := <-sub.Events():
-					payload := string(evt.Data)
-					if strings.Contains(payload, "Could not restore") || strings.Contains(payload, "database is closed") {
-						t.Fatalf("%s: unexpected restore error on bus (%s): %s", tc.name, evt.Channel, payload)
-					}
-				default:
-					goto drained
-				}
-			}
-		drained:
-			triageErrMu.Lock()
-			gotErrs := append([]string(nil), triageErrMsgs...)
-			triageErrMu.Unlock()
-			if len(gotErrs) > 0 {
-				t.Fatalf("%s: unexpected triage error events: %v", tc.name, gotErrs)
-			}
-
-			reopened := newTestAppAtStorePath(t, dbPath)
-			draft, found, err := reopened.store.GetThreadDraft(thread.ID)
-			if err != nil {
-				t.Fatalf("GetThreadDraft: %v", err)
-			}
-			if !found || !strings.Contains(draft.Content, queuedText) {
-				t.Fatalf("%s: reopened draft = (found=%v, content=%q), want %q", tc.name, found, draft.Content, queuedText)
-			}
-		})
+	reopened := newTestAppAtStorePath(t, dbPath)
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft: %v", err)
+	}
+	if !found || !strings.Contains(draft.Content, queuedText) {
+		t.Fatalf("%s: reopened draft = (found=%v, content=%q), want %q", name, found, draft.Content, queuedText)
 	}
 }
 
@@ -2285,7 +2146,7 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 		},
 	})
 
-	app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{{
+	app.queueTestBatch(thread.ID, []triage.QueuedFlushItem{{
 		ID:                 queueID,
 		Message:            deliveredText,
 		EnqueuedAt:         10,

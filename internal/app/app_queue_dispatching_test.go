@@ -168,8 +168,7 @@ func TestAWaitingMessageStaysListedWhenALaterOneIsHandedOver(t *testing.T) {
 }
 
 // A message sent at once is handed over in the step that queues it: a
-// snapshot published from elsewhere while the hand-off is still in triage's
-// claim already marks it dispatching.
+// snapshot during the worker notification already marks it dispatching.
 func TestASnapshotDuringTheHandOffMarksTheMessageDispatching(t *testing.T) {
 	t.Parallel()
 	app, rec := newAppForFlushQueueRPC(t)

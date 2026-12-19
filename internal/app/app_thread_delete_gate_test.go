@@ -131,9 +131,8 @@ func decided(t *testing.T, done <-chan error, refuse bool) {
 
 // A claim that lands while a live session's batch waits for the thread's
 // action lock holds the batch: the dispatch reads the claim once it has the
-// lock and waits for the decision. A batch the dispatcher holds, at the
-// thread's action lock or at a delete's decision, has left triage's queue
-// and is not the provider's yet: it keeps its thread from rest, so a request
+// lock and waits for the decision. The reservation keeps
+// its thread from rest during either wait, so a request
 // held for that rest (threadRest) does not settle on a thread about to take
 // a message. A refused delete's batch is then sent once; a committed one's
 // is sent nothing, with no waiter or worker left.
@@ -147,17 +146,18 @@ func TestABatchTheDispatcherHoldsKeepsItsThreadFromRest(t *testing.T) {
 			if err := f.app.startSessionTakingLock(context.Background(), id); err != nil {
 				t.Fatal(err)
 			}
+			marker := "rest-held-" + entityid.New()
 			notAtRest := func(when string) {
 				t.Helper()
-				if n := len(f.app.triageRouter().LiveStateSnapshotForThread(id).QueueItems); n != 0 {
-					t.Fatalf("%s: triage still queues %d messages; want the batch the dispatcher's", when, n)
+				queued := f.app.triageRouter().LiveStateSnapshotForThread(id).QueueItems
+				if len(queued) != 1 || !strings.Contains(queued[0].Message, marker) {
+					t.Errorf("%s: reserved queue = %+v, want one copy of %s", when, queued, marker)
 				}
 				if rest, err := f.app.threadRest(id); err != nil || rest.unrest != workerQueued {
 					t.Errorf("%s: rest %+v, %v; want queued", when, rest, err)
 				}
 			}
 			unlock := f.app.threadLocks().Lock(id)
-			marker := "rest-held-" + entityid.New()
 			queueTestWake(t, f.app, id, marker)
 			heldAtTheActionLock(t, f.app, id)
 			notAtRest("at the action lock")

@@ -181,7 +181,7 @@ func TestFlushDispatchHoldsTurnAllocationThroughRegistration(t *testing.T) {
 	unlock := sync.OnceFunc(app.triageRouter().LockTurnAllocation(thread.ID))
 	t.Cleanup(unlock)
 	items := handedOut(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:alloc", Message: "queued", Payload: json.RawMessage(`{}`)}})
-	app.enqueueFlushDispatch(thread.ID, items)
+	app.queueTestBatch(thread.ID, items)
 	// The worker waits on the held lock, so a send registered before the
 	// lock would already show.
 	waitfor.Until(t, "the dispatch to wait on the turn allocation lock", func() bool {

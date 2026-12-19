@@ -48,10 +48,6 @@ const (
 	workAgentWatch
 )
 
-// workKinds is every kind, in the order runningWorkIn probes them. Part of
-// the order is load-bearing for the update: triage (workTurn) is read before
-// the flush dispatcher (workQueuedMessages), because a queue handoff keeps
-// its triage claim until the dispatcher has published its in-flight count.
 var workKinds = []workKind{
 	workTurn,
 	workAwaitingAnswer,
@@ -184,7 +180,7 @@ func (a *App) probeThreadWork(kind workKind, threadID string) (int, error) {
 		pending := a.triageRouter().PendingInteractiveRequests(threadID)
 		return boolCount(len(pending.Approvals)+len(pending.UserInputs) > 0), nil
 	case workQueuedMessages:
-		return boolCount((a.triageRouter() != nil && a.triageRouter().HasPendingWork(threadID)) || a.pendingFlushWorkCount(threadID) > 0), nil
+		return boolCount(a.triageRouter().HasPendingWork(threadID)), nil
 	case workBackgroundTasks:
 		return a.countRunningBackgroundTasks(threadID)
 	case workShellCommand:
@@ -238,11 +234,6 @@ func (a *App) probeComputerWork(kind workKind) (int, error) {
 			}
 		}
 		return 0, nil
-	case workQueuedMessages:
-		a.flushDispatch.mu.Lock()
-		flushing := len(a.flushDispatch.inflightItems) != 0
-		a.flushDispatch.mu.Unlock()
-		return boolCount(flushing), nil
 	case workBackgroundTasks:
 		if a.store == nil {
 			return 0, nil // Bare update fixtures have no session-capable store.
@@ -276,8 +267,8 @@ func (a *App) probeComputerWork(kind workKind) (int, error) {
 			}
 		}
 		return 0, nil
-	case workAwaitingAnswer, workWorktreeSetup, workRemoteWatch, workAgentWatch:
-		// workAwaitingAnswer is part of the triage read under workTurn. A
+	case workAwaitingAnswer, workQueuedMessages, workWorktreeSetup, workRemoteWatch, workAgentWatch:
+		// The triage read under workTurn includes answers and queues. A
 		// setup recipe holds a work admission lease for its whole run, which
 		// the update's quiescence reports before it asks here. A remote
 		// watch is durable and resumes after a restart, and so is an

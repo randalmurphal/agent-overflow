@@ -108,7 +108,7 @@ func TestQueuePublicationHoldsDispatchOwnership(t *testing.T) {
 	}
 }
 
-func TestDispatchReleasesTriageClaimBeforeWorkerCanSettle(t *testing.T) {
+func TestDispatchHasOneQueueEntryAfterWorkerStarts(t *testing.T) {
 	t.Parallel()
 	app, _ := newAppForFlushQueueRPC(t)
 	const threadID = "claim-transfer"
@@ -119,11 +119,7 @@ func TestDispatchReleasesTriageClaimBeforeWorkerCanSettle(t *testing.T) {
 	app.flushDispatch.mu.Unlock()
 	app.triageRouter().SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
 		app.enqueueFlushDispatch(id, items)
-		// The callback has not returned yet, so tryFlushQueue's deferred release
-		// has not run. App now owns the entire batch and may settle immediately.
-		if claimed := app.triageRouter().QueuedFlushItems(id); len(claimed) != 0 {
-			t.Fatalf("claim survived transfer to worker: %+v", claimed)
-		}
+		// The worker reads this same reservation.
 		if queued := app.queueSnapshotForThread(id); len(queued) != 1 || queued[0].ID != "q" {
 			t.Fatalf("worker lost the transferred message: %+v", queued)
 		}
@@ -178,7 +174,7 @@ func TestFlushTakeoverIncludesEligibleTail(t *testing.T) {
 			r.DispatchQueueItem(id, triage.QueuedFlushItem{ID: "b"})
 		}
 		r.RegisterQueueItem(id, triage.QueuedFlushItem{ID: "held"})
-		taken := app.takeFlushDispatch(id, true)
+		taken := app.takeFlushDispatch(id)
 		if len(taken) != 2 || taken[0].ID != "a" || taken[1].ID != "b" {
 			t.Fatalf("boundary %v took %v, want a and b", boundary, taken)
 		}

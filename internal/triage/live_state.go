@@ -11,7 +11,7 @@ import (
 // It is not persisted history; App converts it to transport DTOs for
 // refresh/reconnect hydration.
 //
-// Everything here dies with the provider session. The todo list deliberately
+// The queue can outlive a provider session. The todo list deliberately
 // does NOT live here: it is durable thread state (threads.live_todo,
 // migration v65) that GetThreadLiveState reads straight from the store.
 type LiveStateSnapshot struct {
@@ -78,10 +78,7 @@ func (r *Router) LiveStateSnapshotForThread(threadID string) LiveStateSnapshot {
 	snapshot.EffectiveModel = st.effectiveModel
 	snapshot.CompactingSinceUnixMs = st.compactingSince
 
-	if queue := st.queuedFlushItems; len(queue) > 0 {
-		snapshot.QueueItems = make([]QueuedFlushItem, len(queue))
-		copy(snapshot.QueueItems, queue)
-	}
+	snapshot.QueueItems = st.flushSnapshot()
 
 	// FlushedItems are the pending sends drawn above the composer. Only a
 	// flush-shaped send can be one: a direct or steer send's row is

@@ -45,7 +45,7 @@ type QueuedItem struct {
 	OriginWake   *agentmeta.OriginWake   `json:"originWake,omitempty"`
 	AgentMessage bool                    `json:"agentMessage,omitempty"`
 	// Dispatching marks a message handed to the dispatch as it was queued,
-	// which never waited (triage.QueuedFlushItem.Waited). A message that
+	// which never waited (triage.QueuedFlushItem.Immediate). A message that
 	// waited, or that a dispatch put back, is unmarked until it is sent.
 	Dispatching bool `json:"dispatching,omitempty"`
 }
@@ -130,7 +130,7 @@ type RenderedReviewComments struct {
 // a corrupt payload is preferable to dropping the item entirely.
 func ItemFromTriage(threadID string, item triage.QueuedFlushItem) QueuedItem {
 	out := itemFrom(threadID, item.ID, item.Message, item.EnqueuedAt, item.Payload)
-	out.Dispatching = !item.Waited
+	out.Dispatching = item.Immediate
 	return out
 }
 

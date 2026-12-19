@@ -42,9 +42,7 @@ func queueTestWake(t *testing.T, a *App, threadID, marker string) string {
 func heldAtTheActionLock(t *testing.T, a *App, threadID string) {
 	t.Helper()
 	waitUntil(t, 10*time.Second, func() bool {
-		a.flushDispatch.mu.Lock()
-		defer a.flushDispatch.mu.Unlock()
-		_, held := a.flushDispatch.current[threadID]
+		_, _, held := a.triageRouter().FlushBatch(threadID)
 		return held
 	})
 }

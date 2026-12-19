@@ -22,10 +22,10 @@ func TestUnfinishedWorkKeepsEchoVisibleAcrossConsumptionAndCleanup(t *testing.T)
 	}
 }
 
-func TestUnfinishedWorkIncludesFlushHandoffAfterCleanup(t *testing.T) {
+func TestUnfinishedWorkIncludesReservedHeadAfterEndSession(t *testing.T) {
 	r, _, _ := newTestRouter(t)
 	r.SetFlushDispatcher(func(threadID string, items []QueuedFlushItem) {
-		r.CleanupThread(threadID)
+		r.EndSession(threadID)
 		if !r.AnyUnfinishedWork(time.Minute) {
 			t.Fatal("batch mid-handoff became invisible")
 		}

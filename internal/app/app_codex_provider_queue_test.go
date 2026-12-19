@@ -609,6 +609,8 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 		t.Fatalf("live background tasks = %d, %v", n, err)
 	}
 	steered := waitForSteerFrames(t, capture, 2)
+	// The reservation remains visible until the worker settles the write.
+	app.flushDispatch.wg.Wait()
 	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
 		t.Fatalf("queued items after the boundary drain = %+v, want the message dispatched", queued)
 	}

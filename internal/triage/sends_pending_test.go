@@ -193,7 +193,7 @@ func TestSendsPendingClearsOnEveryExit(t *testing.T) {
 		{"thread cleaned up", deferred, func(_ *testing.T, r *Router, _ *store.Store) {
 			r.CleanupThread("t1")
 		}},
-		{"claimed batch released with no send registered", queued, func(t *testing.T, r *Router, _ *store.Store) {
+		{"reserved head released with no send registered", queued, func(t *testing.T, r *Router, _ *store.Store) {
 			if !r.tryFlushQueue("t1", "") {
 				t.Fatal("queue did not dispatch")
 			}

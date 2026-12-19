@@ -47,18 +47,6 @@ type QueueStateChangedEvent struct {
 	Items    []QueuedItem `json:"items"`
 }
 
-type flushDispatchBatch struct {
-	finish func()
-	// items are the messages the batch has not finished writing: a group
-	// leaves when it settles or goes back to the queue, and a message whose
-	// row is gone at its group's commit point is dropped (commitFlushGroup).
-	items      []triage.QueuedFlushItem
-	generation uint64
-	// writing are the ids of the group the worker committed to write and
-	// has not settled or requeued yet: a withdrawal finds them dispatched.
-	writing map[string]struct{}
-}
-
 // QueueFlushedEvent is emitted by `dispatchFlushWithGeneration` at the start of a
 // successful per-item provider dispatch. It carries the
 // (queueItemId → userItemId) mapping the frontend uses to keep the
@@ -167,54 +155,27 @@ func (a *App) ensureTriageRouter() {
 	a.triagePtr.Store(triage.NewRouter(a.triageRouterConfig(a.store)))
 }
 
+// A notification schedules a worker, never a second copy of its batch.
+// The worker reads the current head only after the scheduling lock opens.
 func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushItem) {
-	if threadID == "" || len(items) == 0 {
+	if len(items) == 0 {
 		return
 	}
 	if hook := a.flushHandoffForTest; hook != nil {
 		hook(threadID)
 	}
 	a.flushDispatch.mu.Lock()
+	defer a.flushDispatch.mu.Unlock()
 	if a.flushDispatch.stopped || a.shuttingDown.Load() {
-		a.flushDispatch.mu.Unlock()
+		return
+	}
+	if !a.triageRouter().ScheduleFlush(threadID, items[0].DispatchGeneration) {
 		return
 	}
 	a.ensureFlushDispatchMapsLocked()
-	// The generation the queue handed the messages out in: a handoff a
-	// teardown or a recovery overtook is not this session's to send.
-	generation := items[0].DispatchGeneration
-	stale := generation != a.currentFlushDispatchGeneration(threadID)
-	if !stale {
-		var finish func()
-		if r := a.triageRouter(); r != nil {
-			finish = r.AdoptFlushClaim(threadID, items)
-		}
-		a.flushDispatch.queues[threadID] = append(a.flushDispatch.queues[threadID], flushDispatchBatch{
-			finish:     finish,
-			items:      slices.Clone(items),
-			generation: generation,
-		})
-		a.flushDispatch.inflightItems[threadID] += len(items)
-		a.markSendsPendingDirty(threadID)
-	}
-	if stale {
-		restore := slices.Clone(items)
-		a.flushDispatch.wg.Go(func() { a.restoreStaleFlushHandoff(threadID, restore) })
-	} else {
-		a.startFlushDispatchWorkerLocked(threadID)
-	}
-	a.flushDispatch.mu.Unlock()
+	a.startFlushDispatchWorkerLocked(threadID)
 }
 
-// restoreStaleFlushHandoff takes the messages of a handoff that a recovery
-// overtook (enqueueFlushDispatch) as that recovery took the rest of the
-// queue: back to the composer, or to their owners, while their rows stand.
-// A withdrawal took the rows of the others, and they go nowhere
-// (restoreFlushItemsToDraftLocked). So does the whole handoff once a Stop's
-// teardown or a revert threw its generation's queue away, before the
-// restore or while it waited: the drops mark it under the mutation lock
-// (discardFlushDispatch), which the restore holds from its check through
-// its writes.
 func (a *App) flushDispatchCancelContext() context.Context {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
@@ -260,7 +221,7 @@ func (a *App) flushRestoreCtxLocked() context.CancelFunc {
 	return a.flushDispatch.restoreCancel
 }
 
-// cancelFlushDispatch cancels lock waits for flush dispatch and stale-handoff
+// cancelFlushDispatch cancels lock waits for flush dispatch
 // workers at Shutdown Step 1b (even when appCancel is nil in tests), without
 // aborting uncontended restoreUndeliveredSends that still need to save
 // cancelled direct sends before SQLite closes.
@@ -272,43 +233,6 @@ func (a *App) cancelFlushDispatch() {
 	cancel := a.flushDispatchCtxLocked()
 	a.flushDispatch.mu.Unlock()
 	cancel()
-}
-
-func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlushItem) {
-	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
-		return
-	}
-	dispatchCtx := a.flushDispatchCancelContext()
-	unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
-	if err != nil {
-		return
-	}
-	defer unlock()
-	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
-		return
-	}
-	unlockMutations, err := a.threadApplication().LockMutationsCtx(dispatchCtx, threadID)
-	if err != nil {
-		return
-	}
-	doneStore, ok := a.beginActiveStoreRestore(dispatchCtx, true)
-	if !ok {
-		unlockMutations()
-		return
-	}
-	defer doneStore()
-	if a.triageRouter().FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
-		unlockMutations()
-		return
-	}
-	drained := make([]triage.UnconfirmedFlushItem, 0, len(items))
-	for _, item := range items {
-		drained = append(drained, unconfirmedFromQueued(item))
-	}
-	sortByEnqueuedAt(drained)
-	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, queueRestoredReasonSessionDied)
-	unlockMutations()
-	a.finishFlushRestore(threadID, restore)
 }
 
 // unconfirmedFromQueued is a queued message, never handed to the provider,
@@ -339,100 +263,34 @@ func (a *App) startFlushDispatchWorkerLocked(threadID string) {
 }
 
 func (a *App) runFlushDispatchWorker(threadID string) {
+	r := a.triageRouter()
 	for {
 		a.flushDispatch.mu.Lock()
-		queue := a.flushDispatch.queues[threadID]
-		if len(queue) == 0 || a.shuttingDown.Load() {
-			delete(a.flushDispatch.queues, threadID)
+		items, generation, ready := r.FlushBatch(threadID)
+		if !ready || a.shuttingDown.Load() {
 			delete(a.flushDispatch.running, threadID)
 			a.flushDispatch.mu.Unlock()
 			return
 		}
-		batch := queue[0]
-		if len(queue) == 1 {
-			delete(a.flushDispatch.queues, threadID)
-		} else {
-			a.flushDispatch.queues[threadID] = queue[1:]
-		}
-		a.flushDispatch.current[threadID] = batch
-		// Under the SAME lock as the pop: the dispatch below can wait on
-		// the thread lock for as long as a git operation takes, and the
-		// batch must never be invisible to the queue snapshot in between.
-		a.flushDispatch.dispatching[threadID] = batch.items
 		a.flushDispatch.mu.Unlock()
-
-		a.dispatchFlushWithGeneration(threadID, batch.items, batch.generation)
+		a.dispatchFlushWithGeneration(threadID, items, generation)
 		if hook := a.flushDispatchReturnedForTest; hook != nil {
 			hook(threadID)
 		}
-
-		a.flushDispatch.mu.Lock()
-		delete(a.flushDispatch.current, threadID)
-		delete(a.flushDispatch.dispatching, threadID)
-		a.markSendsPendingDirty(threadID)
-		if a.currentFlushDispatchGeneration(threadID) == batch.generation {
-			a.flushDispatch.inflightItems[threadID] -= len(batch.items)
-			if a.flushDispatch.inflightItems[threadID] <= 0 {
-				delete(a.flushDispatch.inflightItems, threadID)
-			}
-		}
-		a.flushDispatch.mu.Unlock()
-		if batch.finish != nil {
-			batch.finish()
-		}
+		r.FinishFlushBatch(threadID, generation)
 	}
 }
 
 func (a *App) flushDispatchItemCount(threadID string) int {
-	a.flushDispatch.mu.Lock()
-	defer a.flushDispatch.mu.Unlock()
-	return a.flushDispatch.inflightItems[threadID]
-}
-
-// pendingFlushWorkCount sums every queued and in-flight follow-up message,
-// the work idle eviction and a conversation transfer must not lose. It
-// reads three counters that the flush handoff updates non-atomically
-// (triage queue length, deferred pending count, App inflight count), so it
-// holds a.flushDispatch.handoffMu across all three: the mutex
-// RegisterQueueItem holds across its enqueue-to-flush handoff. A message
-// mid-handoff is then counted as still queued or already in flight, never
-// neither.
-//
-// The lock-free boundary drains do not hold handoffMu; for them the triage
-// claim count (see dispatchHeadLocked) keeps a draining batch inside
-// QueuedFlushItemCount until the App inflight count has it. That overlap
-// closes the gap only if the triage counts are read first: a batch moving
-// from claimed to in flight between the reads is double-counted, never
-// missed. Do not reorder these reads.
-//
-// Callers hold the per-thread action lock, not handoffMu.
-func (a *App) pendingFlushWorkCount(threadID string) int {
-	a.flushDispatch.handoffMu.Lock()
-	defer a.flushDispatch.handoffMu.Unlock()
-	total := 0
-	if a.triageRouter() != nil {
-		total += a.triageRouter().QueuedFlushItemCount(threadID)
-		total += a.triageRouter().DeferredPendingFlushItemCount(threadID)
+	if r := a.triageRouter(); r != nil {
+		return r.DispatchingFlushItems(threadID)
 	}
-	total += a.flushDispatchItemCount(threadID)
-	return total
+	return 0
 }
 
 func (a *App) ensureFlushDispatchMapsLocked() {
-	if a.flushDispatch.queues == nil {
-		a.flushDispatch.queues = make(map[string][]flushDispatchBatch)
-	}
-	if a.flushDispatch.current == nil {
-		a.flushDispatch.current = make(map[string]flushDispatchBatch)
-	}
-	if a.flushDispatch.dispatching == nil {
-		a.flushDispatch.dispatching = make(map[string][]triage.QueuedFlushItem)
-	}
 	if a.flushDispatch.running == nil {
 		a.flushDispatch.running = make(map[string]bool)
-	}
-	if a.flushDispatch.inflightItems == nil {
-		a.flushDispatch.inflightItems = make(map[string]int)
 	}
 	if a.flushDispatch.flushUnsettled == nil {
 		a.flushDispatch.flushUnsettled = make(map[string]struct{})
@@ -441,12 +299,13 @@ func (a *App) ensureFlushDispatchMapsLocked() {
 
 // dropFlushQueue throws away the thread's queue for a revert: the rollback
 // is deleting the history these messages were queued against, so they are
-// thrown away rather than deferred (dropFlushQueueLocked). Under the
+// thrown away rather than deferred (dropDurableFlushQueue). Under the
 // mutation lock, as a teardown's drop is (settleQueueForTeardown), so a
 // message queued during it is in the queue it reads or queued after it.
 func (a *App) dropFlushQueue(threadID string) {
 	unlock := a.threadApplication().LockMutations(threadID)
-	held, _ := a.dropFlushQueueLocked(threadID)
+	held := a.dropDurableFlushQueue(threadID)
+	a.takeFlushDispatch(threadID)
 	// A cut that keeps the session leaves only held messages in
 	// triage. Their owners still await delivery. Give back the rest.
 	if a.triageRouter() != nil {
@@ -458,53 +317,11 @@ func (a *App) dropFlushQueue(threadID string) {
 	a.giveBackToOwners(threadID, held)
 }
 
-// dropFlushQueueLocked throws away the thread's queued messages that have
-// left triage for the dispatch worker, durable rows included: a rollback
-// deleting the history they were queued against, and a teardown dropping the
-// queue. A surviving row would make the next boot restore a message the
-// user's revert or Stop discarded, and a surviving batch would be dispatched
-// to the next session: the worker, once it has the action lock, finds its
-// generation gone and sends nothing, and a handoff still on its way arrives
-// stale and goes with them (enqueueFlushDispatch). The caller clears
-// triage's own queue and holds the thread's mutation lock.
-//
-// It returns the answers, reminders and remote completions the durable drop
-// kept (dropDurableFlushQueue), for the caller to give back to their owners
-// once the rest of the queue is gone, and the batches it took from the
-// worker, for a caller that must also retire the rows a requeued message
-// still has (QueuedFlushItem.StaleUserItemID).
-func (a *App) dropFlushQueueLocked(threadID string) ([]ownedMessage, []triage.QueuedFlushItem) {
-	held := a.dropDurableFlushQueue(threadID)
-	return held, a.takeFlushDispatch(threadID, true)
-}
-
-// takeFlushDispatch takes every message the dispatch holds for a thread and
-// has not written, and starts the thread's next generation, so the worker
-// sends none of them and a handoff still on its way arrives stale. dropped
-// says the caller throws the queue away (a Stop's teardown, a revert), and
-// such a handoff goes with it; a session end's restore takes them back
-// (triage.AdvanceFlushDispatchGeneration).
-func (a *App) takeFlushDispatch(threadID string, dropped bool) []triage.QueuedFlushItem {
-	a.flushDispatch.mu.Lock()
-	a.ensureFlushDispatchMapsLocked()
-	var tail []triage.QueuedFlushItem
+func (a *App) takeFlushDispatch(threadID string) []triage.QueuedFlushItem {
 	if r := a.triageRouter(); r != nil {
-		tail = r.AdvanceFlushDispatchGeneration(threadID, dropped)
+		return r.TakeFlushDispatch(threadID)
 	}
-	var drained []triage.QueuedFlushItem
-	if current, ok := a.flushDispatch.current[threadID]; ok {
-		drained = append(drained, current.items...)
-		delete(a.flushDispatch.current, threadID)
-	}
-	for _, batch := range a.flushDispatch.queues[threadID] {
-		drained = append(drained, batch.items...)
-	}
-	delete(a.flushDispatch.queues, threadID)
-	delete(a.flushDispatch.dispatching, threadID)
-	delete(a.flushDispatch.inflightItems, threadID)
-	a.markSendsPendingDirty(threadID)
-	a.flushDispatch.mu.Unlock()
-	return append(drained, tail...)
+	return nil
 }
 
 // wantedFlushItems checks both a put-back and the next dispatch under
@@ -681,58 +498,12 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 			writing[item.ID] = struct{}{}
 		}
 	}
-	a.flushDispatch.mu.Lock()
-	if current, ok := a.flushDispatch.current[threadID]; ok && current.generation == generation {
-		current.items = withoutIDs(current.items, dropped)
-		current.writing = writing
-		a.flushDispatch.current[threadID] = current
-	}
-	if len(dropped) > 0 {
-		a.forgetDispatchingLocked(threadID, dropped)
-	}
-	a.flushDispatch.mu.Unlock()
+	a.triageRouter().SetFlushWriting(threadID, generation, writing, dropped)
 	retireErr := a.retireWithdrawnCopies(threadID, withdrawn)
 	unlock()
 	a.settleDeliveredHistory(threadID, delivered)
 	a.finishRequeue(threadID, requeueOutcome{retire: retireErr})
 	return sending, nil
-}
-
-// finishFlushGroup takes a group the worker settled or put back on the
-// queue out of the batch it holds, and ends its write.
-func (a *App) finishFlushGroup(threadID string, generation uint64, group []triage.QueuedFlushItem) {
-	done := make(map[string]struct{}, len(group))
-	for _, item := range group {
-		done[item.ID] = struct{}{}
-	}
-	a.flushDispatch.mu.Lock()
-	defer a.flushDispatch.mu.Unlock()
-	current, ok := a.flushDispatch.current[threadID]
-	if !ok || current.generation != generation {
-		return
-	}
-	current.items = withoutIDs(current.items, done)
-	current.writing = nil
-	a.flushDispatch.current[threadID] = current
-}
-
-// withoutIDs is items less those ids names, in a new slice.
-func withoutIDs(items []triage.QueuedFlushItem, ids map[string]struct{}) []triage.QueuedFlushItem {
-	return slices.DeleteFunc(slices.Clone(items), func(item triage.QueuedFlushItem) bool {
-		_, gone := ids[item.ID]
-		return gone
-	})
-}
-
-// forgetDispatchingLocked takes ids out of the not-yet-delivered remainder
-// the queue snapshot shows. The caller holds flushDispatch.mu.
-func (a *App) forgetDispatchingLocked(threadID string, ids map[string]struct{}) {
-	if remaining := withoutIDs(a.flushDispatch.dispatching[threadID], ids); len(remaining) == 0 {
-		delete(a.flushDispatch.dispatching, threadID)
-	} else {
-		a.flushDispatch.dispatching[threadID] = remaining
-	}
-	a.markSendsPendingDirty(threadID)
 }
 
 // flushItemWritten reports whether a dispatch committed to write the queued
@@ -744,12 +515,7 @@ func (a *App) flushItemWritten(threadID string, row store.FlushQueueItem) bool {
 	if row.DispatchItemID != "" {
 		return true
 	}
-	a.flushDispatch.mu.Lock()
-	current, ok := a.flushDispatch.current[threadID]
-	_, writing := current.writing[row.ID]
-	writing = ok && writing && current.generation == a.currentFlushDispatchGeneration(threadID)
-	a.flushDispatch.mu.Unlock()
-	if writing {
+	if r := a.triageRouter(); r != nil && r.FlushItemWriting(threadID, row.ID) {
 		return true
 	}
 	if a.triageRouter() == nil {
@@ -763,52 +529,13 @@ func (a *App) flushItemWritten(threadID string, row store.FlushQueueItem) bool {
 	return false
 }
 
-// forgetUnsentCopies takes a withdrawn message's copies out of what the
-// queue snapshot shows: triage's queue and the batches the dispatch holds.
-// The message's row is the authority, so a copy this does not reach, as in
-// triage's handoff, is dropped at the dispatch's commit point; this only
-// keeps the snapshot from listing it until then. It returns the copies it
-// took, whose timeline rows go with them (retireWithdrawnCopies).
 func (a *App) forgetUnsentCopies(threadID, id string) []triage.QueuedFlushItem {
-	a.flushDispatch.mu.Lock()
-	defer a.flushDispatch.mu.Unlock()
-	a.ensureFlushDispatchMapsLocked()
-	var copies []triage.QueuedFlushItem
-	if a.triageRouter() != nil {
-		if item, ok := a.triageRouter().RemoveQueuedFlushItem(threadID, id); ok {
-			copies = append(copies, item)
+	if r := a.triageRouter(); r != nil {
+		if item, ok := r.RemoveQueuedFlushItem(threadID, id); ok {
+			return []triage.QueuedFlushItem{item}
 		}
 	}
-	gone := map[string]struct{}{id: {}}
-	taken := func(items []triage.QueuedFlushItem) {
-		for _, item := range items {
-			if item.ID == id {
-				copies = append(copies, item)
-			}
-		}
-	}
-	queue := a.flushDispatch.queues[threadID]
-	for i, batch := range queue {
-		kept := withoutIDs(batch.items, gone)
-		if len(kept) == len(batch.items) {
-			continue
-		}
-		taken(batch.items)
-		// Even an empty batch must release the reserved head when
-		// the worker picks it up. Otherwise later arrivals wait forever.
-		queue[i].items = kept
-		if a.flushDispatch.inflightItems[threadID]--; a.flushDispatch.inflightItems[threadID] <= 0 {
-			delete(a.flushDispatch.inflightItems, threadID)
-		}
-		break
-	}
-	if current, ok := a.flushDispatch.current[threadID]; ok {
-		taken(current.items)
-		current.items = withoutIDs(current.items, gone)
-		a.flushDispatch.current[threadID] = current
-	}
-	a.forgetDispatchingLocked(threadID, gone)
-	return copies
+	return nil
 }
 
 // currentFlushDispatchGeneration is the thread's dispatch generation, kept
@@ -993,118 +720,28 @@ func (a *App) waitFlushDispatch(ctx context.Context, timeout time.Duration) erro
 // the dispatch + RegisterQueueItem don't need cosmetic churn.
 type flushQueuePayload = flushqueue.Payload
 
-// noteFlushDispatchItemSettled drops one item from the in-flight remainder.
-// Called once its `queue_flushed` is about to be emitted (Zone 2 takes over)
-// or once a failure has put it back on the triage queue (Zone 1 takes it
-// back): never in between, so no snapshot can miss it and none can show it
-// twice.
-func (a *App) noteFlushDispatchItemSettled(threadID, itemID string) {
-	if itemID == "" {
-		return
-	}
-	a.flushDispatch.mu.Lock()
-	defer a.flushDispatch.mu.Unlock()
-	a.noteFlushDispatchItemSettledLocked(threadID, itemID)
-}
-
-func (a *App) noteFlushDispatchItemSettledLocked(threadID, itemID string) {
-	remaining := a.flushDispatch.dispatching[threadID]
-	for i, item := range remaining {
-		if item.ID != itemID {
-			continue
-		}
-		next := make([]triage.QueuedFlushItem, 0, len(remaining)-1)
-		next = append(next, remaining[:i]...)
-		next = append(next, remaining[i+1:]...)
-		if len(next) == 0 {
-			delete(a.flushDispatch.dispatching, threadID)
-		} else {
-			a.flushDispatch.dispatching[threadID] = next
-		}
-		a.markSendsPendingDirty(threadID)
-		return
-	}
-}
-
-// noteFlushDispatchGroupSettled drops every member of a dispatch group: a
-// joined group leaves the queue on one write, and an empty member settles
-// with the group it dropped out of.
-func (a *App) noteFlushDispatchGroupSettled(threadID string, group []triage.QueuedFlushItem) {
-	for _, item := range group {
-		a.noteFlushDispatchItemSettled(threadID, item.ID)
-	}
-}
-
-// pendingFlushDispatchItemsLocked lists every queued message the App layer is
-// holding for a thread: the remainder of the batch being dispatched, then
-// the batches still waiting for the worker. Current generation only: a
-// rollback's discarded batches are not queued for anyone.
-func (a *App) pendingFlushDispatchItemsLocked(threadID string) []triage.QueuedFlushItem {
-	generation := a.currentFlushDispatchGeneration(threadID)
-	var out []triage.QueuedFlushItem
-	out = append(out, a.flushDispatch.dispatching[threadID]...)
-	for _, batch := range a.flushDispatch.queues[threadID] {
-		if batch.generation != generation {
-			continue
-		}
-		out = append(out, batch.items...)
-	}
-	return out
-}
-
-// pendingFlushDispatchItems is pendingFlushDispatchItemsLocked for a caller
-// that does not hold the dispatch lock.
-func (a *App) pendingFlushDispatchItems(threadID string) []triage.QueuedFlushItem {
-	a.flushDispatch.mu.Lock()
-	defer a.flushDispatch.mu.Unlock()
-	return a.pendingFlushDispatchItemsLocked(threadID)
-}
-
-// queueSnapshotForThread is the ONE queue snapshot every wire surface
-// publishes. A queued message is somewhere in the handoff chain at all
-// times (triage queue → triage claim → App dispatch batch → in-flight
-// item) and this reads the whole chain, oldest first, so no point in the
-// chain can publish a snapshot that omits a message the user is still
-// waiting on. The overlap between the App's batch and triage's claim (the
-// instant the dispatcher is invoked, when both hold it) dedupes by id.
-// A message that never waited in triage's queue is marked Dispatching
-// (triage.QueuedFlushItem.Waited).
+// Serialize queue publications with queue_flushed so an older snapshot
+// cannot reintroduce a message that already left the preview.
 func (a *App) queueSnapshotForThread(threadID string) []QueuedItem {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
 	return a.queueSnapshotForThreadLocked(threadID)
 }
 
-// flushQueueHolds reports whether threadID has a message anywhere in the
-// chain queueSnapshotForThread reads, without building the snapshot.
-func (a *App) flushQueueHolds(threadID string) bool {
-	a.flushDispatch.mu.Lock()
-	defer a.flushDispatch.mu.Unlock()
-	if len(a.pendingFlushDispatchItemsLocked(threadID)) > 0 {
-		return true
-	}
-	return a.triageRouter() != nil && len(a.triageRouter().QueuedFlushItems(threadID)) > 0
+func (a *App) hasUndispatchedFlushItems(threadID string) bool {
+	return a.triageRouter() != nil && a.triageRouter().QueuedFlushItemCount(threadID) > 0
 }
 
-// Lock order is dispatch bookkeeping before triage. The triage dispatcher
-// always runs outside the router lock. Holding both stops a snapshot from
-// missing a message moving from triage into the worker.
 func (a *App) queueSnapshotForThreadLocked(threadID string) []QueuedItem {
-	pending := a.pendingFlushDispatchItemsLocked(threadID)
-	var queued []triage.QueuedFlushItem
-	if a.triageRouter() != nil {
-		queued = a.triageRouter().QueuedFlushItems(threadID)
-	}
-	if len(pending)+len(queued) == 0 {
+	if a.triageRouter() == nil {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(pending)+len(queued))
-	out := make([]QueuedItem, 0, len(pending)+len(queued))
-	for _, item := range append(pending, queued...) {
-		if _, duplicate := seen[item.ID]; duplicate {
-			continue
-		}
-		seen[item.ID] = struct{}{}
+	queued := a.triageRouter().QueuedFlushItems(threadID)
+	if len(queued) == 0 {
+		return nil
+	}
+	out := make([]QueuedItem, 0, len(queued))
+	for _, item := range queued {
 		out = append(out, flushqueue.ItemFromTriage(threadID, item))
 	}
 	return out
@@ -1170,6 +807,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 	}
 	defer unlock()
 
+	endWrite := func() { a.triageRouter().SetFlushWriting(threadID, generation, nil, nil) }
 	groups := a.groupFlushDispatch(threadID, items)
 	retried := false
 	for i := 0; i < len(groups); i++ {
@@ -1185,19 +823,15 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		if err != nil {
 			if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
 				for _, unattempted := range groups[i:] {
-					a.noteFlushDispatchGroupSettled(threadID, unattempted)
-					a.finishFlushGroup(threadID, generation, unattempted)
+					a.triageRouter().SettleFlushGroup(threadID, unattempted)
 				}
 				return
 			}
 			// Nothing of this group or the rest was sent, and without the
 			// rows read none is known withdrawn: all of it goes back.
 			log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(group), err)
+			endWrite()
 			a.triageRouter().ReturnFlushItems(threadID, slices.Concat(groups[i:]...))
-			for _, unattempted := range groups[i:] {
-				a.noteFlushDispatchGroupSettled(threadID, unattempted)
-				a.finishFlushGroup(threadID, generation, unattempted)
-			}
 			a.emitQueueStateChanged(threadID)
 			return
 		}
@@ -1231,10 +865,10 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		if errors.Is(err, errEmptyUserMessage) || errors.Is(err, errFlushRequestCancelled) {
 			// Empty legacy rows and cancelled requests have nothing left
 			// to send. Continue with the rest of the batch.
-			a.noteFlushDispatchGroupSettled(threadID, group)
+			a.triageRouter().SettleFlushGroup(threadID, group)
 			a.settleFlushGroup(threadID, group, "")
 			releaseSettle()
-			a.finishFlushGroup(threadID, generation, group)
+			endWrite()
 			continue
 		}
 		if err != nil {
@@ -1249,12 +883,8 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			// how far dispatch got: the original marker when cleanup
 			// never ran or failed, cleared once cleanup succeeded, the
 			// fresh row id once a quiet persist landed.
-			// Requeue FIRST, then drop the in-flight record: the triage
-			// queue has the item back before this layer stops vouching
-			// for it, so a snapshot from another goroutine in between
-			// still sees it. The failed group's write ends before the
-			// requeue reads its rows, so a withdrawal from then on removes
-			// the message rather than finding it dispatched.
+			// Clear the write before checking the rows again so a
+			// withdrawal can win before the refused group returns.
 			back := slices.Clone(requeue)
 			for _, unattempted := range groups[i+1:] {
 				back = append(back, unattempted...)
@@ -1270,8 +900,8 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 					}
 				}
 				releaseSettle()
-				a.finishFlushGroup(threadID, generation, back)
-				a.noteFlushDispatchGroupSettled(threadID, back)
+				endWrite()
+				a.triageRouter().SettleFlushGroup(threadID, back)
 				return
 			}
 			if _, hasSession := a.sessionManager().get(threadID); !hasSession {
@@ -1280,8 +910,8 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 					// Preserve durable queue rows for next boot or let deletion
 					// clean them up without emitting a spurious error row.
 					releaseSettle()
-					a.finishFlushGroup(threadID, generation, back)
-					a.noteFlushDispatchGroupSettled(threadID, back)
+					endWrite()
+					a.triageRouter().SettleFlushGroup(threadID, back)
 					return
 				}
 				// No live session remains (for example, pre-send account switch
@@ -1290,8 +920,8 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 				// instead of silently stranding it in Zone 1.
 				a.emitErrorToThread(threadID, err.Error())
 				releaseSettle()
-				a.finishFlushGroup(threadID, generation, back)
-				a.noteFlushDispatchGroupSettled(threadID, back)
+				endWrite()
+				a.triageRouter().SettleFlushGroup(threadID, back)
 				drained := make([]triage.UnconfirmedFlushItem, 0, len(back))
 				for _, item := range back {
 					drained = append(drained, unconfirmedFromQueued(item))
@@ -1304,10 +934,10 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 				a.restoreFlushItemsToDraftLockedCtx(a.flushDispatchCancelContext(), threadID, drained, queueRestoredReasonSessionDied)
 				return
 			}
-			a.finishFlushGroup(threadID, generation, back)
+			endWrite()
 			a.requeueWantedFlushItems(threadID, back)
 			releaseSettle()
-			a.noteFlushDispatchGroupSettled(threadID, back)
+			a.triageRouter().SettleFlushGroup(threadID, back)
 			a.emitQueueStateChanged(threadID)
 			if errors.Is(err, errFlushSessionMustMove) {
 				a.kickMovedFlush(threadID)
@@ -1326,7 +956,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		// it.
 		a.settleFlushGroup(threadID, group, written)
 		releaseSettle()
-		a.finishFlushGroup(threadID, generation, group)
+		endWrite()
 	}
 	a.emitQueueStateChanged(threadID)
 }
@@ -1392,7 +1022,7 @@ func (a *App) readyFlushDispatchLocked(threadID string, items []triage.QueuedFlu
 		// Nothing was sent: the batch, less what was withdrawn, goes back on
 		// the queue for the next trigger, as a failed group does.
 		log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(items), err)
-		a.requeueFlushBatch(threadID, items, generation)
+		a.requeueFlushBatch(threadID, items)
 		return flushSessionNone
 	}
 	return a.ensureSessionForFlushLocked(threadID, items, generation)
@@ -1437,7 +1067,7 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 	}
 	fenced, err := a.flushStartFenced(threadID)
 	if err == nil && fenced {
-		a.requeueFlushBatch(threadID, items, generation)
+		a.requeueFlushBatch(threadID, items)
 		return flushSessionNone
 	}
 	if err == nil {
@@ -1448,7 +1078,7 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 				return flushSessionReady
 			}
 			if a.isFlushDispatchGenerationCurrent(threadID, generation) {
-				a.requeueFlushBatch(threadID, items, generation)
+				a.requeueFlushBatch(threadID, items)
 			}
 			return flushSessionNone
 		case errors.Is(err, store.ErrThreadDeleteClaimed):
@@ -1469,8 +1099,7 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 	// The batch leaves the worker before the composer gets it, as a session
 	// death drains the worker before its restore, so no read finds the
 	// message queued and in the composer at once.
-	a.noteFlushDispatchGroupSettled(threadID, items)
-	a.finishFlushGroup(threadID, generation, items)
+	a.triageRouter().SettleFlushGroup(threadID, items)
 	// What the app wrote among them never enters the composer
 	// (agentPartsNotTakenIn): an answer, a reminder or a completion goes back
 	// to its owner, a wake's row records it was not delivered, and the
@@ -1531,10 +1160,9 @@ func (a *App) flushStartFenced(threadID string) (bool, error) {
 // ahead of anything queued since, without flushing it: the thread's next
 // start or turn boundary sends it. Requeued before the worker stops vouching
 // for it, so no snapshot misses it.
-func (a *App) requeueFlushBatch(threadID string, items []triage.QueuedFlushItem, generation uint64) {
+func (a *App) requeueFlushBatch(threadID string, items []triage.QueuedFlushItem) {
 	a.requeueWantedFlushItems(threadID, items)
-	a.noteFlushDispatchGroupSettled(threadID, items)
-	a.finishFlushGroup(threadID, generation, items)
+	a.triageRouter().SettleFlushGroup(threadID, items)
 	a.emitQueueStateChanged(threadID)
 }
 
@@ -1544,9 +1172,7 @@ func (a *App) requeueFlushBatch(threadID string, items []triage.QueuedFlushItem,
 func (a *App) publishFlushDispatch(threadID string, group []triage.QueuedFlushItem, items []QueueFlushedItem) {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
-	for _, item := range group {
-		a.noteFlushDispatchItemSettledLocked(threadID, item.ID)
-	}
+	a.triageRouter().SettleFlushGroup(threadID, group)
 	a.ensureFlushDispatchMapsLocked()
 	a.flushDispatch.flushUnsettled[threadID] = struct{}{}
 	// The items just left dispatching, which marks the answer dirty only
@@ -2502,27 +2128,8 @@ func (a *App) registerQueueItem(
 	// the lazy-init pattern on Send and Steer.
 	a.ensureTriageRouter()
 
-	// Hold a.flushDispatch.handoffMu across the queue append and the immediate flush
-	// handoff below: idle eviction and transfer reservation read the same
-	// queued / in-flight counters under this mutex (pendingFlushWorkCount),
-	// so holding it here keeps them from observing tryFlushQueue's handoff
-	// window and treating the thread as having no queued work. See the
-	// a.flushDispatch.handoffMu field doc (app_state.go) for the window and
-	// why this isn't the per-thread action lock.
-	//
-	// Lock order: action -> ordinary mutation -> handoff -> triage/runtime.
-	// Queue admission holds only the mutation and handoff locks, so a slow
-	// send/revert never blocks typing into the queue. Transfer reservation
-	// takes action then mutation before checking queues and recording its
-	// fence. Dispatch workers acquire action asynchronously after admission.
-	a.flushDispatch.handoffMu.Lock()
-	defer a.flushDispatch.handoffMu.Unlock()
-
-	// Idempotency, before the length cap and before anything is appended: a
-	// repeated frame is answered with what the first one produced, and a
-	// duplicate must not be able to report "queue full" either. This mutex
-	// is the queue path's serialization point, so two frames carrying one id
-	// cannot both pass. See app_send_idempotency.go.
+	// The per-thread mutation lock serializes admission and withdrawal.
+	// Check idempotency before the cap so a duplicate never reads as full.
 	if record, found, err := a.findRecordedSend(threadID, opts.SendID); err != nil {
 		return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
 	} else if found {
@@ -2580,7 +2187,7 @@ func (a *App) registerQueueItem(
 	// Every message between its admission and the boundary that resolves
 	// it counts, whether queued, in flight, or handed to the provider and
 	// not yet echoed: triage keeps merge evidence for each of those.
-	totalQueued := a.triageRouter().QueuedFlushItemCount(threadID) + a.triageRouter().OutstandingFlushSendCount(threadID) + a.flushDispatchItemCount(threadID)
+	totalQueued := a.triageRouter().QueuedFlushItemCount(threadID) + a.triageRouter().OutstandingFlushSendCount(threadID)
 	if totalQueued >= maxQueueLength() {
 		return QueuedItem{}, fmt.Errorf("register queue item: queue full (max %d items per thread)", maxQueueLength())
 	}
@@ -2702,8 +2309,7 @@ func (a *App) registerQueueItem(
 // applied.
 //
 // Lock order is registerQueueItem's: send admission, then the thread mutation
-// lock, which every commit point and put-back takes, then the dispatch
-// handoff mutex, then the dispatch bookkeeping lock.
+// lock, which every commit point and put-back takes, then the queue lock.
 func (a *App) removeQueuedItem(ctx context.Context, threadID, sendID string) (queueRemoval, error) {
 	return a.removeQueuedItemWith(ctx, threadID, sendID, func(row store.FlushQueueItem) error {
 		return a.store.DeleteFlushQueueItem(row.ID)
@@ -2728,8 +2334,6 @@ func (a *App) removeQueuedItemWith(ctx context.Context, threadID, sendID string,
 		return queueRemovalAbsent, err
 	}
 	defer unlock()
-	a.flushDispatch.handoffMu.Lock()
-	defer a.flushDispatch.handoffMu.Unlock()
 
 	row, found, err := a.store.FindFlushQueueItemBySendID(threadID, sendID)
 	if err != nil {
@@ -2796,11 +2400,8 @@ func (a *App) GetQueueState(threadID string) ([]QueuedItem, error) {
 }
 
 // emitQueueStateChanged emits the post-mutation queue snapshot on
-// `provider:queue_state_changed`. Always re-reads the whole handoff
-// chain (`queueSnapshotForThread`) so the wire payload is
-// authoritative: observers don't have to combine deltas to get
-// state, and a snapshot raised while another message is mid-dispatch
-// cannot tell them to drop it.
+// `provider:queue_state_changed`. The reservation stays visible until
+// publication under the same lock.
 func (a *App) emitQueueStateChanged(threadID string) {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()

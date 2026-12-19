@@ -414,8 +414,7 @@ func TestAWorkerHoldingAQueuedMessageIsOpenUntilARestart(t *testing.T) {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
 	row := f.awaitWorker(t, f.caller.ID, "queued-spawn", workerQueued)
-	// The queue's whole handoff chain (threadWaitingOn): the dispatcher
-	// takes the message out of triage's queue while it tries the start.
+	// The reservation counts while the worker tries to start the session.
 	if live := f.app.threadWaitingOn(worker.ID).live; live.ActiveTurn || !live.PendingSends {
 		t.Fatalf("worker live state %+v; this test needs a queued message and no turn", live)
 	}
