@@ -43,7 +43,7 @@ function paneIds(): string[] {
 }
 
 function deletes(): unknown[] {
-  return getBindingMock('DeleteThread')?.mock.calls ?? [];
+  return getBindingMock('DiscardSideChat')?.mock.calls ?? [];
 }
 
 async function source(): Promise<void> {
@@ -59,7 +59,7 @@ beforeEach(() => {
   setBindingMock('SwitchThread', async (threadId: unknown) =>
     getThreadById(String(threadId)) ?? makeThread({ id: String(threadId) }));
   replaceAllThreads([SOURCE, OTHER, WORKER, SECOND]);
-  setBindingMock('DeleteThread', async () => ({}));
+  setBindingMock('DiscardSideChat', async () => ({}));
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
   createPane('main');
 });

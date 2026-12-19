@@ -2285,16 +2285,18 @@ closing it deletes the thread, as does deleting or archiving the source.
 Being a thread pane, it can have companions of its own, such as the agent
 pane for a subagent it runs. A Keep action in the pane header flips the thread to the
 source's mode, which puts it in the sidebar, and converts the pane to a
-normal thread pane in place. Works on any thread the frontend can show,
-whichever computer owns it.
+normal thread pane in place. If the person has navigated away by the
+time Keep finishes, the thread stays in the sidebar without taking focus.
+This works on any thread the frontend can show, whichever computer owns it.
 
 ## Scratch lifecycle (Q10, Q12, Q21)
 
 `scratch` joins `threadmode.hiddenModes` and the `mode` CHECK
 constraint. Scratch threads are excluded from search, list, title
-generation, and import. Deletion is `DeleteThread` on the DB rows;
-provider session files are never touched (Q21: a discarded ask or side
-chat leaves its forked provider file behind, accepted). Boot deletes
+generation, and import. `DiscardSideChat` and the boot sweep check scratch
+ownership in the transaction that claims the thread for deletion. Keep
+refuses an outstanding delete claim. Discarding an ask or side chat
+leaves its forked provider session file behind (Q21). Boot deletes
 every scratch thread on that computer and settles any open request
 bound to one as `interrupted`, since no side-chat pane persists and no
 ask survives a restart of the computer running it; the caller's watcher

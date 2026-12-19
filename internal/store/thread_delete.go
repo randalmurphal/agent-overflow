@@ -246,7 +246,7 @@ func (s *Store) ThreadDeleteClaim(threadID string) (claim string, committed bool
 // call, which claims the threads a drained spawn added. It returns the
 // family as claimed.
 func (s *Store) ClaimDeleteFamily(op string, ids []string) (members []DeleteMember, err error) {
-	return s.claimDeleteFamily(op, ids, nil)
+	return s.claimDeleteFamily(op, ids, nil, nil)
 }
 
 // ClaimLinkedDelete is ClaimDeleteFamily for the delete a paired computer's
@@ -254,12 +254,19 @@ func (s *Store) ClaimDeleteFamily(op string, ids []string) (members []DeleteMemb
 // only while that link owns it (ErrWorkerNotOwned), as a worker's holds
 // only through its owner here, and what id owns here is claimed with it.
 func (s *Store) ClaimLinkedDelete(op, id string, link LinkFence) ([]DeleteMember, error) {
-	return s.claimDeleteFamily(op, []string{id}, &link)
+	return s.claimDeleteFamily(op, []string{id}, &link, nil)
+}
+
+// ClaimScratchDelete claims a fork and its family only while it still
+// belongs to this request (empty for a side chat). Keep removes that
+// record in the transaction that makes the thread ordinary.
+func (s *Store) ClaimScratchDelete(op, id, requestToken string) ([]DeleteMember, error) {
+	return s.claimDeleteFamily(op, []string{id}, nil, &requestToken)
 }
 
 // claimDeleteFamily claims ids' family for op; link, when set, fences the
 // claim of the threads ids names.
-func (s *Store) claimDeleteFamily(op string, ids []string, link *LinkFence) (members []DeleteMember, err error) {
+func (s *Store) claimDeleteFamily(op string, ids []string, link *LinkFence, scratchToken *string) (members []DeleteMember, err error) {
 	if op == "" {
 		return nil, errors.New("store: a delete claim needs its operation's id")
 	}
@@ -269,6 +276,18 @@ func (s *Store) claimDeleteFamily(op string, ids []string, link *LinkFence) (mem
 		return nil, fmt.Errorf("%s: begin: %w", action, err)
 	}
 	defer rollbackTx(tx, action, &err)
+	if scratchToken != nil {
+		var eligible bool
+		if err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM scratch_threads s JOIN threads t ON t.id = s.thread_id
+			WHERE s.thread_id = ? AND COALESCE(s.request_token, '') = ? AND t.mode = ?
+		)`, ids[0], *scratchToken, threadmode.ModeScratch).Scan(&eligible); err != nil {
+			return nil, fmt.Errorf("%s: check scratch ownership: %w", action, err)
+		}
+		if !eligible {
+			return nil, nil
+		}
+	}
 	members, err = deleteFamily(tx, ids)
 	if err != nil {
 		return nil, err

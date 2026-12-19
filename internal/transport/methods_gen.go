@@ -174,6 +174,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "DeviceStepUpStatus", ID: 3310838678, Scope: "session", Route: "home", Remote: true, Bridge: true},                                // main.App.DeviceStepUpStatus
 	{Name: "DictationSources", ID: 1721991996, Scope: "threads:operate", Route: "selected"},                                                  // main.App.DictationSources
 	{Name: "DisallowPreviewPort", ID: 1061100039, Scope: "access:admin", Route: "selected"},                                                  // main.App.DisallowPreviewPort
+	{Name: "DiscardSideChat", ID: 1664674012, Scope: "threads:operate", Route: "thread"},                                                     // main.App.DiscardSideChat
 	{Name: "DiscardUnpreparedThreadTransfer", ID: 2309612888, Scope: "threads:operate", Route: "selected"},                                   // main.App.DiscardUnpreparedThreadTransfer
 	{Name: "DiscoverComputers", ID: 4113468152, Scope: "host", Route: "home", Remote: true},                                                  // main.App.DiscoverComputers
 	{Name: "DismissPRReview", ID: 1185171749, Scope: "git:operate", Route: "selected"},                                                       // main.App.DismissPRReview

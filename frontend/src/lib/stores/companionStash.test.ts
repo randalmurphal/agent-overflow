@@ -31,7 +31,7 @@ import {
   openThreadInPane,
 } from './panes.svelte';
 import { keepSideChat } from './sideChat';
-import { removeThread, replaceAllThreads } from './threads.svelte';
+import { getThreadById, listThread, removeThread, replaceAllThreads } from './threads.svelte';
 import { getToasts } from './toast.svelte';
 import type { Thread } from '../types/models';
 import { TransportError } from '../transport/wsClient';
@@ -74,7 +74,7 @@ beforeEach(() => {
   installCompanionStash();
   installPaneMocks();
   replaceAllThreads([A, B]);
-  setBindingMock('DeleteThread', async () => ({}));
+  setBindingMock('DiscardSideChat', async () => ({}));
   setBindingMock('GetThread', async (id: unknown) => (id === SIDE.id ? SIDE : null));
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
   createPane('main');
@@ -223,6 +223,94 @@ describe('companion stash', () => {
 });
 
 describe('side chats in the stash', () => {
+  it('leaves a late Keep listed without replacing a reused slot or reopening the kept side chat', async () => {
+    await mountMain(A);
+    const id = await openSideChatOn('main');
+    let finish!: (thread: Thread) => void;
+    setBindingMock('PromoteScratchThread', () => new Promise<Thread>((resolve) => { finish = resolve; }));
+    const keeping = keepSideChat(id);
+    await mountMain(B);
+    const other = makeThread({ ...SIDE, id: 'other' });
+    await openSideChatOn('main', other);
+    focusPane('main');
+    const kept = makeThread({ ...SIDE, mode: 'chat' });
+    listThread(kept);
+    finish(kept);
+    await keeping;
+
+    expect(getPane(id)?.threadId).toBe(other.id);
+    expect(getFocusedPaneId()).toBe('main');
+    expect(getThreadById(SIDE.id)?.mode).toBe('chat');
+    expect(paneIds()).toEqual(['main', id]);
+    await mountMain(A);
+    expect(getCompanionPane(id)).toBeNull();
+    expect(getBindingMock('GetThread')?.mock.calls ?? []).toEqual([]);
+  });
+
+  it('keeps focus on the pane selected while Keep was running', async () => {
+    await mountMain(A);
+    const id = await openSideChatOn('main');
+    let finish!: (thread: Thread) => void;
+    setBindingMock('PromoteScratchThread', () => new Promise<Thread>((resolve) => { finish = resolve; }));
+    const keeping = keepSideChat(id);
+    const next = await openThreadInNewPane(B);
+    finish(makeThread({ ...SIDE, mode: 'chat' }));
+    await keeping;
+    expect(getFocusedPaneId()).toBe(next.paneId);
+    expect(paneIds()).toEqual(['main', next.paneId]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
+  });
+
+  it('retires a pending reopen when Keep wins before its stale scratch read', async () => {
+    await mountMain(A);
+    const id = await openSideChatOn('main');
+    let finish!: (thread: Thread) => void;
+    setBindingMock('PromoteScratchThread', () => new Promise<Thread>((resolve) => { finish = resolve; }));
+    const keeping = keepSideChat(id);
+    await mountMain(B);
+    let answer!: (thread: Thread) => void;
+    setBindingMock('GetThread', () => new Promise<Thread>((resolve) => { answer = resolve; }));
+    await mountMain(A);
+    expect(getCompanionPane(id)).not.toBeNull();
+    finish(makeThread({ ...SIDE, mode: 'chat' }));
+    await keeping;
+    answer(SIDE);
+    await Promise.resolve();
+    expect(getCompanionPane(id)).toBeNull();
+    expect(getFocusedPaneId()).toBe('main');
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
+  });
+
+  it('discards a side chat closed during its second reopen even after the first read settles', async () => {
+    await mountMain(A);
+    const id = await openSideChatOn('main');
+    const reads: Array<(thread: Thread) => void> = [];
+    setBindingMock('GetThread', () => new Promise<Thread>((resolve) => reads.push(resolve)));
+    await mountMain(B);
+    await mountMain(A);
+    await mountMain(B);
+    await mountMain(A);
+    expect(reads).toHaveLength(2);
+    reads[0]!(SIDE);
+    await Promise.resolve();
+    closeCompanion(id);
+    reads[1]!(SIDE);
+    await Promise.resolve();
+    expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([[SIDE.id]]);
+    expect(getPane(id)).toBeUndefined();
+  });
+
+  it('rejects a promoted side chat on return even if the Keep reply was lost', async () => {
+    await mountMain(A);
+    const id = await openSideChatOn('main');
+    await mountMain(B);
+    setBindingMock('GetThread', async () => makeThread({ ...SIDE, mode: 'chat' }));
+    await mountMain(A);
+    await vi.waitFor(() => expect(getCompanionPane(id)).toBeNull());
+    expect(getPane(id)).toBeUndefined();
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
+  });
+
   it('hides a side chat with its thread and reopens the same conversation', async () => {
     await mountMain(A);
     const sidePaneId = await openSideChatOn('main');
@@ -231,7 +319,7 @@ describe('side chats in the stash', () => {
 
     await mountMain(B);
     expect(paneIds()).toEqual(['main']);
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
 
     focusPane('main');
     await mountMain(A);
@@ -241,7 +329,7 @@ describe('side chats in the stash', () => {
     expect(getPane('side-chat-main')?.threadId).toBe(SIDE.id);
     expect(agentScopeForPane('side-chat-main', SIDE.id)?.scopeItemId).toBe('launch-9');
     expect(getFocusedPaneId()).toBe('main');
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     // A scratch thread's companions are never persisted: it does not outlive
     // the session.
     expect(appStorageGet(`companionStash:${SIDE.id}`)).toBeNull();
@@ -253,7 +341,7 @@ describe('side chats in the stash', () => {
 
     destroyPane('main');
 
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     const pane = await openThreadInNewPane(A);
     await vi.waitFor(() => {
       expect(getPane(`side-chat-${pane.paneId}`)?.threadId).toBe(SIDE.id);
@@ -274,7 +362,7 @@ describe('side chats in the stash', () => {
     await Promise.resolve();
 
     expect(paneIds()).toEqual(['main']);
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     setBindingMock('GetThread', async () => SIDE);
     await mountMain(A);
     await vi.waitFor(() => {
@@ -316,7 +404,7 @@ describe('side chats in the stash', () => {
       expect(getToasts().some((toast) => toast.type === 'error')).toBe(true);
     });
     expect(paneIds()).toEqual(['main']);
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     consoleError.mockRestore();
 
     setBindingMock('GetThread', async () => SIDE);
@@ -338,7 +426,7 @@ describe('side chats in the stash', () => {
     const kept = getPaneLayoutItems().find((item) => item.kind === 'thread' && getPane(item.paneId)?.threadId === SIDE.id);
     expect(kept).toBeDefined();
     expect(isCompanionOpen(kept!.paneId, 'plan')).toBe(true);
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
   });
 });
 
@@ -352,7 +440,7 @@ describe('a removed thread takes its companions with it', () => {
 
     removeThread(A.id);
 
-    expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([[SIDE.id]]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([[SIDE.id]]);
     expect(appStorageGet(`companionStash:${A.id}`)).toBeNull();
     replaceAllThreads([A, B]);
     await mountMain(A);
@@ -369,7 +457,7 @@ describe('a removed thread takes its companions with it', () => {
     closePanesShowingThread(A.id);
 
     expect(paneIds()).toEqual([]);
-    expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([[SIDE.id]]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([[SIDE.id]]);
     expect(appStorageGet(`companionStash:${A.id}`)).toBeNull();
     const pane = await openThreadInNewPane(A);
     expect(paneIds()).toEqual([pane.paneId]);

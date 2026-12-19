@@ -302,7 +302,7 @@ describe('side chat companions', () => {
 
   beforeEach(() => {
     replaceAllThreads([]);
-    setBindingMock('DeleteThread', async () => ({}));
+    setBindingMock('DiscardSideChat', async () => ({}));
   });
 
   afterEach(() => {
@@ -326,7 +326,7 @@ describe('side chat companions', () => {
     // The deleted row leaves the frontend list too, once the delete has
     // answered, so nothing can reopen it.
     await vi.waitFor(() => {
-      expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['side-1']]);
+      expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([['side-1']]);
       expect(getThreads().map((thread) => thread.id)).toEqual([]);
     });
     expect(getToasts().filter((toast) => toast.type === 'error')).toEqual([]);
@@ -342,7 +342,7 @@ describe('side chat companions', () => {
 
     expect(getPaneLayoutItems()).toEqual([]);
     await vi.waitFor(() => {
-      expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['side-1']]);
+      expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([['side-1']]);
     });
   });
 
@@ -372,7 +372,7 @@ describe('side chat companions', () => {
     expect(getFocusedPaneId()).toBe('main');
     // Hidden with the thread it was cut from, not deleted.
     await Promise.resolve();
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
   });
 
   it('deletes the scratch thread when its source is cleared without leaving', async () => {
@@ -386,7 +386,7 @@ describe('side chat companions', () => {
     expect(isCompanionOpen('main', 'side-chat')).toBe(false);
     expect(paneIds()).toEqual(['main']);
     await vi.waitFor(() => {
-      expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['side-1']]);
+      expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([['side-1']]);
     });
   });
 
@@ -400,7 +400,7 @@ describe('side chat companions', () => {
     expect(getCompanionPane(paneId)).toBeNull();
     expect(paneIds()).toEqual(['main']);
     await vi.waitFor(() => {
-      expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['side-1']]);
+      expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([['side-1']]);
     });
   });
 
@@ -412,13 +412,13 @@ describe('side chat companions', () => {
     closePaneById('right');
 
     expect(paneIds()).toEqual(['main']);
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
   });
 
   it('reports a failed delete to the user rather than dropping it', async () => {
     setPaneLayoutItemsForTest([threadItem('main')]);
     createPane('main');
-    setBindingMock('DeleteThread', async () => {
+    setBindingMock('DiscardSideChat', async () => {
       throw new Error('backend unreachable');
     });
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -460,7 +460,7 @@ describe('side chat companions', () => {
     expect(getCompanionPane('agent-side-chat-main')).toBeNull();
     expect(getCompanionPane('review-side-chat-main')).toBeNull();
     await vi.waitFor(() => {
-      expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['side-1']]);
+      expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([['side-1']]);
     });
   });
 

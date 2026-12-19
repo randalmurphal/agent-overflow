@@ -117,6 +117,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3310838678: 'home', // DeviceStepUpStatus
 	1721991996: 'selected', // DictationSources
 	1061100039: 'selected', // DisallowPreviewPort
+	1664674012: 'thread', // DiscardSideChat
 	2309612888: 'selected', // DiscardUnpreparedThreadTransfer
 	4113468152: 'home', // DiscoverComputers
 	1185171749: 'selected', // DismissPRReview

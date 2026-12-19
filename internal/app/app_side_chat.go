@@ -16,7 +16,7 @@ import (
 // one into an ordinary thread.
 //
 // The companion pane owns a side chat's lifetime. Closing it deletes the
-// thread through DeleteThread, which drops the scratch record with the row,
+// thread through DiscardSideChat while the fork still belongs to the pane,
 // and the boot sweep deletes whatever a restart left behind.
 
 // sideChatNotScratchCode is what a Keep on a thread that is not a side chat
@@ -186,4 +186,17 @@ func scratchForkTitle(prefix, sourceTitle string) string {
 		title = "thread"
 	}
 	return prefix + ": " + title
+}
+
+// DiscardSideChat removes a side chat on close. A nil result means the
+// thread was no longer a side chat when the delete claimed it.
+//
+//ao:scope threads:operate
+func (a *App) DiscardSideChat(ctx context.Context, threadID string) (*DeleteThreadResult, error) {
+	outcome, err := a.deleteThreads(deleteRequest{seeds: []string{threadID}, reach: reachNow, scratchToken: new(string)})
+	if err != nil || len(outcome.deleted) == 0 {
+		return nil, err
+	}
+	result := outcome.result(a)
+	return &result, nil
 }

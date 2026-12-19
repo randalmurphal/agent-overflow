@@ -39,6 +39,7 @@ import {
 import { deleteSideChatThread } from './sideChatThread';
 import { closeTicketPane } from './ticketPanes.svelte';
 import { closeToolPane, toolKindOf } from './toolPanes.svelte';
+import type { Thread } from '../types/models';
 import type { FileLocation } from '../types/fileLocation';
 import { createStore } from '../utils/store.svelte';
 
@@ -67,6 +68,9 @@ export function setReviewFile(companion: CompanionPaneState, file?: ReviewFileLo
 }
 
 export interface CompanionPaneState {
+  /** The conversation this slot is reopening until its pane has a row.
+   *  Used only on teardown, including another switch during the read. */
+  reopeningThread?: Thread;
   file?: ReviewFileLocation;
   paneId: string;
   kind: CompanionKind;
@@ -251,7 +255,7 @@ function takeDownCompanion(paneId: string, mode: 'close' | 'hide'): void {
     // it: an agent thread companion shows a thread that lives on without it.
     // Read before the registry entry goes. destroyPane removes the layout
     // item itself.
-    const threadId = getPane(paneId)?.threadId ?? '';
+    const threadId = getPane(paneId)?.threadId ?? state.reopeningThread?.id ?? '';
     destroyPane(paneId);
     if (deletesThread) void deleteSideChatThread(threadId);
   } else {

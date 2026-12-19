@@ -43,6 +43,7 @@ export {
   UnarchiveThread,
   ForkThread,
   ForkThreadFromMessage,
+  DiscardSideChat,
   ForkSideChat,
   PromoteScratchThread,
   BeginThreadTransfer,

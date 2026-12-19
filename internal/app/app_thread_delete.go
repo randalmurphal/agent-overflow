@@ -210,6 +210,9 @@ func (a *App) deleteThread(id string) error {
 type deleteRequest struct {
 	// seeds are the threads the delete names.
 	seeds []string
+	// scratchToken restricts a discard to the scratch record observed by
+	// its owner. An empty token identifies a person's side chat.
+	scratchToken *string
 	// cleanup admits among the seeds a moved thread's cache and a holder
 	// (threadapp.CheckDelete), for project removal, retention and boot;
 	// other deletes refuse a thread that is not this computer's. Such a
@@ -316,6 +319,9 @@ func (a *App) deleteThreads(req deleteRequest) (deleteOutcome, error) {
 	defer a.deleteDecisions.decide(op.id, false)
 	if err := op.claim(); err != nil {
 		return deleteOutcome{}, err
+	}
+	if req.scratchToken != nil && len(op.members) == 0 {
+		return deleteOutcome{}, nil
 	}
 	if err := op.verify(); err != nil {
 		return deleteOutcome{}, op.refuse(err)

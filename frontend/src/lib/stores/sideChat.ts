@@ -11,10 +11,12 @@
 
 import { ForkSideChat, PromoteScratchThread } from './bindings';
 import { closeCompanion, companionForSource, openCompanion } from './companionPanes.svelte';
+import { releaseKeptSideChat } from './companionStash';
 import { getPaneLayoutItems } from './paneLayout.svelte';
 import {
   createPane,
   destroyPane,
+  getFocusedPaneId,
   getPane,
   mountThreadInPane,
   openThreadInNewPane,
@@ -81,7 +83,9 @@ export async function openSideChat(pane: ThreadPane): Promise<SideChatResult> {
  * replace the companion with a normal thread pane in the same slot.
  */
 export async function keepSideChat(paneId: string): Promise<void> {
-  const threadId = getPane(paneId)?.threadId;
+  const pane = getPane(paneId);
+  const focused = getFocusedPaneId();
+  const threadId = pane?.threadId;
   if (!threadId) return;
   let promoted: Thread;
   const mark = threadRowFrameMark();
@@ -90,6 +94,11 @@ export async function keepSideChat(paneId: string): Promise<void> {
   } catch (err) {
     console.error('Failed to keep the side chat:', err);
     addErrorToast(userFacingError(err, 'Failed to keep this side chat.'), err);
+    return;
+  }
+  if (getPane(paneId) !== pane || pane.threadId !== threadId || getFocusedPaneId() !== focused) {
+    // The backend announces the listed thread. Leave navigation alone.
+    releaseKeptSideChat(threadId);
     return;
   }
   const insertIndex = getPaneLayoutItems().findIndex((item) => item.paneId === paneId);

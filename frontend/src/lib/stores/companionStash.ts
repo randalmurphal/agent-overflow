@@ -21,6 +21,7 @@ import type { AgentPaneScopeSnapshot } from '../types/settings';
 import { TransportError } from '../transport/wsClient';
 import { normalizePaneWidthPx } from '../utils/paneWidths';
 import { createStore } from '../utils/store.svelte';
+import { isScratchThreadMode } from '../utils/threadModes';
 import { userFacingError } from '../utils/userFacingError';
 import { agentScopeForPane, seedAgentStateForPane } from './agentPane.svelte';
 import { appStorageDelete, appStorageGet, appStorageSet } from './appStorage';
@@ -29,6 +30,7 @@ import {
   closeCompanion,
   closeCompanionsForSource,
   companionsForSource,
+  getCompanionPane,
   hideCompanion,
   openCompanion,
   type CompanionKind,
@@ -64,10 +66,6 @@ type HostedKind = 'side-chat' | 'agent-thread';
 
 const store = createStore();
 const stashByThread = store.collection(new Map<string, StashedCompanion[]>());
-// Side chats and agent thread companions being reopened, by pane id. The
-// pane has no thread until its mount settles, and leaving again before then
-// must still record it.
-const reopeningHosted = store.collection(new Map<string, Thread>());
 // Removes the pane and thread observers installCompanionStash added.
 const uninstall = store.value<(() => void) | null>(() => null);
 
@@ -125,7 +123,7 @@ function stashEntry(
       // A side chat still being forked has no thread to keep; closing it lets
       // openSideChat delete the fork when it lands. An agent thread companion
       // still mounting its first thread has nothing to reopen either.
-      const thread = getPane(companion.paneId)?.thread ?? reopeningHosted.get(companion.paneId);
+      const thread = getPane(companion.paneId)?.thread ?? companion.reopeningThread;
       return thread ? { kind: companion.kind, widthPx, thread } : null;
     }
     default:
@@ -239,7 +237,7 @@ async function reopenHosted(
   }
   const pane = createPane(companion.paneId);
   const stillOwnsPane = () => getPane(companion.paneId) === pane;
-  reopeningHosted.set(companion.paneId, stashedThread);
+  companion.reopeningThread = stashedThread;
   try {
     let thread: Thread;
     try {
@@ -247,21 +245,26 @@ async function reopenHosted(
         ? (await GetThread(stashedThread.id)) as Thread
         : hostedAgentThread(stashedThread);
     } catch (err) {
+      if (!stillOwnsPane()) return;
       // Its computer restarted and swept it: there is nothing left to reopen.
       if (err instanceof TransportError && err.code === 'not_found') {
-        if (stillOwnsPane()) closeCompanion(companion.paneId);
+        hideCompanion(companion.paneId);
         dropStash(stashedThread.id);
         return;
       }
       throw err;
     }
-    // Left again while the read was out: the stash recorded it from
-    // reopeningHosted.
     if (!stillOwnsPane()) return;
+    // The Keep reply may have been lost. Only a person's scratch fork can
+    // come back in a slot whose close discards the conversation.
+    if (kind === 'side-chat' && (!isScratchThreadMode(thread.mode) || thread.askCopy)) {
+      hideCompanion(companion.paneId);
+      return;
+    }
     const mounted = await mountThreadInPane(thread, pane, 'committed', { background: true });
     // Shown in another pane meanwhile: that pane was revealed instead, and
     // this slot has nothing to show.
-    if (mounted !== pane && stillOwnsPane()) closeCompanion(companion.paneId);
+    if (mounted !== pane && stillOwnsPane()) hideCompanion(companion.paneId);
   } catch (err) {
     console.error(`Failed to reopen the ${label}:`, err);
     // Keep the conversation for the next visit rather than drop it over a
@@ -279,9 +282,7 @@ async function reopenHosted(
       err,
     );
   } finally {
-    if (reopeningHosted.get(companion.paneId) === stashedThread) {
-      reopeningHosted.delete(companion.paneId);
-    }
+    companion.reopeningThread = undefined;
   }
 }
 
@@ -307,11 +308,27 @@ function onThreadRemoved(threadId: string): void {
   for (const entry of entries) {
     if (entry.kind === 'side-chat' && entry.thread) void deleteSideChatThread(entry.thread.id);
   }
+  forgetHostedThread(threadId);
+}
+
+function forgetHostedThread(threadId: string): void {
   for (const [ownerId, ownerEntries] of stashByThread) {
     const kept = ownerEntries.filter((entry) => entry.thread?.id !== threadId);
     if (kept.length === ownerEntries.length) continue;
     if (kept.length > 0) stashByThread.set(ownerId, kept);
     else stashByThread.delete(ownerId);
+  }
+}
+
+/** Keep can land after the source left, even during a return to it.
+ *  Release that fork only. A replacement in the same slot is independent. */
+export function releaseKeptSideChat(threadId: string): void {
+  forgetHostedThread(threadId);
+  for (const [id, pane] of getAllPanes()) {
+    const slot = getCompanionPane(id);
+    if (slot?.kind === 'side-chat' && (pane.threadId ?? slot.reopeningThread?.id) === threadId) {
+      hideCompanion(id);
+    }
   }
 }
 

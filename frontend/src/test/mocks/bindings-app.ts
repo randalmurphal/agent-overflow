@@ -391,6 +391,7 @@ export const StartTerminal = dispatch('StartTerminal');
 export const DeleteThread = dispatch('DeleteThread');
 export const DeleteThreads = dispatch('DeleteThreads');
 export const ForkThread = dispatch('ForkThread');
+export const DiscardSideChat = dispatch('DiscardSideChat');
 export const ForkSideChat = dispatch('ForkSideChat');
 export const PromoteScratchThread = dispatch('PromoteScratchThread');
 export const GetStandingAgent = dispatch('GetStandingAgent');

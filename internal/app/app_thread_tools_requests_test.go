@@ -2903,12 +2903,12 @@ func TestBootSweepSettlesWhatTheRestartInterrupted(t *testing.T) {
 		f := newRequestFixture(t)
 		f.mockClaudeHoldingTheTurn(t, "mid-thought")
 		ack := f.runningRequest(t, "keep going")
-		scratch := f.forkableThread(t, "boot-scratch")
-		if err := f.app.store.InsertScratchThread(store.ScratchThread{
-			ThreadID: scratch.ID, SourceThreadID: f.caller.ID, RequestToken: "stale-token",
-			ReturnMode: scratchReturnMode(threadmode.ModeChat), CreatedAt: time.Now().UnixMilli(),
-		}); err != nil {
-			t.Fatalf("InsertScratchThread: %v", err)
+		source := f.forkableThread(t, "boot-scratch")
+		scratch, err := f.app.forkScratchThread(t.Context(), source, scratchForkOptions{
+			TitlePrefix: askScratchTitlePrefix, RequestToken: "stale-token",
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 
 		after = f.restart(t)

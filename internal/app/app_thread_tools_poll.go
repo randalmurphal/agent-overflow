@@ -620,15 +620,14 @@ func (a *App) finishThreadRequestSweepAtBoot() {
 	a.retryUndeliveredThreadWakes(time.Now())
 	var errs []error
 	for _, row := range boot.scratch {
-		// The settlement's own work may have deleted it already.
-		if _, found, err := a.store.GetScratchThread(row.ThreadID); err != nil {
-			errs = append(errs, err)
-			continue
-		} else if !found {
+		// Settlement or Keep may have won since the boot inventory.
+		outcome, err := a.deleteThreads(deleteRequest{seeds: []string{row.ThreadID}, scratchToken: &row.RequestToken})
+		outcome.logFailures("delete scratch thread " + row.ThreadID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("delete scratch thread %s: %w", row.ThreadID, err))
 			continue
 		}
-		if err := a.deleteThread(row.ThreadID); err != nil {
-			errs = append(errs, fmt.Errorf("delete scratch thread %s: %w", row.ThreadID, err))
+		if len(outcome.deleted) == 0 {
 			continue
 		}
 		if _, err := a.store.DeleteScratchThread(row.ThreadID); err != nil {
