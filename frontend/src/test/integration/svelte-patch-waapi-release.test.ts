@@ -1,4 +1,4 @@
-// Regression test for the "waapi-webkit-release" hunk of the Svelte pnpm patch
+// Regression tests for "waapi-webkit-release" and "each-outro-cursor" in the Svelte patch
 // (frontend/patches/README.md).
 //
 // In WebKit (WKWebView), calling `animation.cancel()` alone leaves the
@@ -14,7 +14,8 @@
 //      offscreen moves never run `transition.stop()`, and destroying an effect
 //      never aborts an in-flight FLIP animation on `effect.nodes.a`.
 //
-// Drop the hunk when this entire suite passes on an unpatched Svelte release.
+// The keyed list test also checks that releasing finished rows does not
+// strand the next removal. Drop each hunk when its tests pass upstream.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { get, set, state } from 'svelte/internal/client';
@@ -327,5 +328,37 @@ describe('svelte patch: waapi-webkit-release', () => {
     expect(() => rafCb?.(16)).not.toThrow();
 
     target.remove();
+  });
+});
+
+describe('svelte patch: each-outro-cursor', () => {
+  it('still removes the tail after reviving the last pending row in an outro group', async () => {
+    const items = state([1, 2, 3, 4, 5]);
+    const target = document.body.appendChild(document.createElement('div'));
+    const app = mount(WaapiReleaseHost, {
+      target,
+      props: { mode: 'flip', getVisible: () => true, getItems: () => get(items) },
+    });
+    try {
+      flushSync();
+      set(items, [1, 5]);
+      flushSync();
+      // Leave 2 pending. Its siblings 3 and 4 are finished but still
+      // mounted until the whole group completes.
+      // Finishing each delay creates the main animation in the same array.
+      for (const animation of created) {
+        if (animation.id !== '2') animation.finish();
+      }
+      expect(target.textContent).toBe('12345');
+
+      // Bringing 2 back releases 3 and 4 in the same pass that must drop 5.
+      set(items, [1, 2]);
+      flushSync();
+      for (const animation of created) animation.finish();
+      expect(target.textContent).toBe('12');
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
   });
 });

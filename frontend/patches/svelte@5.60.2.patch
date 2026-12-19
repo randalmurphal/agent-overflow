@@ -178,7 +178,7 @@ index 14cc7d3101aab4d5ad60c6da5b926025db4d7040..52920a080be0899af1be429c17a9e095
  	};
  
 diff --git a/src/internal/client/dom/blocks/each.js b/src/internal/client/dom/blocks/each.js
-index fd5c57df2bcbfed5c7b6fe6c060945d70e81d9e6..f227b8057fb72f97256243b0ceee835ddb379ccb 100644
+index fd5c57df2bcbfed5c7b6fe6c060945d70e81d9e6..f2d40e79f775d6454121df98b7350df889dc259c 100644
 --- a/src/internal/client/dom/blocks/each.js
 +++ b/src/internal/client/dom/blocks/each.js
 @@ -35,6 +35,7 @@ import {
@@ -487,7 +487,20 @@ index fd5c57df2bcbfed5c7b6fe6c060945d70e81d9e6..f227b8057fb72f97256243b0ceee835d
  			}
  		}
  
-@@ -768,6 +896,8 @@ function reconcile(state, array, anchor, flags, get_key) {
+@@ -723,6 +851,12 @@ function reconcile(state, array, anchor, flags, get_key) {
+ 	if (state.outrogroups !== null) {
+ 		for (const group of state.outrogroups) {
+ 			if (group.pending.size === 0) {
++				// PATCH(agent-overflow each-outro-cursor): resuming the last pending
++				// item releases its finished siblings. Destruction clears their next
++				// links, so advance the tail scan before unlinking its starting row.
++				while (current !== null && group.done.has(current)) {
++					current = skip_to_branch(current.next);
++				}
+ 				destroy_effects(state, array_from(group.done));
+ 				state.outrogroups?.delete(group);
+ 			}
+@@ -768,6 +902,8 @@ function reconcile(state, array, anchor, flags, get_key) {
  					am?.capture_size();
  				}
  				for (i = 0; i < destroy_length; i += 1) to_destroy[i].nodes?.a?.set_position();
@@ -496,7 +509,7 @@ index fd5c57df2bcbfed5c7b6fe6c060945d70e81d9e6..f227b8057fb72f97256243b0ceee835d
  				for (i = 0; i < destroy_length; i += 1) to_destroy[i].nodes?.a?.set_transform();
  			}
  
-@@ -775,13 +905,19 @@ function reconcile(state, array, anchor, flags, get_key) {
+@@ -775,13 +911,19 @@ function reconcile(state, array, anchor, flags, get_key) {
  		}
  	}
  
@@ -523,7 +536,7 @@ index fd5c57df2bcbfed5c7b6fe6c060945d70e81d9e6..f227b8057fb72f97256243b0ceee835d
  	}
  }
  
-@@ -875,30 +1011,3 @@ function link(state, prev, next) {
+@@ -875,30 +1017,3 @@ function link(state, prev, next) {
  		next.prev = prev;
  	}
  }

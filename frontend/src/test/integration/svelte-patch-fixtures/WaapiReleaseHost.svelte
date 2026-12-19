@@ -77,7 +77,7 @@
 {:else if mode === 'flip'}
   <ul>
     {#each getItems() as item (item)}
-      <li animate:rowFlip data-id={item}>{item}</li>
+      <li animate:rowFlip out:cssFade data-id={item}>{item}</li>
     {/each}
   </ul>
 {/if}
