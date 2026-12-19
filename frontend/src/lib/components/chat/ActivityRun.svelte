@@ -5,7 +5,7 @@
 
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type {
     PaneSession,
     RevealRead,
@@ -176,11 +176,13 @@
     const limit = ACTIVITY_RUN_CHUNK_ROWS - loaded;
     const request = { edge, fetching: limit > 0 && unshipped > 0 };
     page = request;
-    if (paging) paging = 'reader';
+    if (!earlier && paging) paging = 'reader';
     try {
       const id = runId;
       const head = mountedHeadKey;
-      const live = () => page === request && runId === id && mountedHeadKey === head;
+      // A live append can advance a following window during an earlier
+      // read. Only the later edge grows from a fixed head.
+      const live = () => page === request && runId === id && (earlier || mountedHeadKey === head);
       if (!earlier) {
         // The next rows land below the loaded span. Keep the current head
         // through the fetch and grow, even if input reaches the old bottom.
@@ -338,8 +340,14 @@
     else paging = !nested && !page && needsLaterPage() ? 'later' : 'reader';
     const clip = clipEl;
     if (!clip) return;
-    // Wheel and key input at the clamp can arrive without a scroll.
-    if (paging === 'later' && activityRunAtBottom(clip)) void mountChunk('later');
+    if (paging === 'later') {
+      if (clip.scrollHeight <= clip.clientHeight) paging = 'reader';
+      else if (stick) {
+        // Let the controller judge this gesture, including a rebound or
+        // a fractional clamp that produces no scroll event.
+        if (stick.owner === 'following') stick.stopFollowing();
+      } else if (activityRunAtBottom(clip)) void mountChunk('later');
+    }
     if (first && attributedTop !== null) {
       const top = clip.scrollTop;
       if (Math.abs(attributedTop - top) > 1) recordReaderPosition(clip, top);
@@ -438,11 +446,8 @@
     if (!stick && dragOwner === null) settledFollowing = !hiddenLater && activityRunAtBottom(metrics);
     saveInnerScroll(metrics);
     const logical = atScrollTop(metrics, scrollTop - layout.origin);
-    if (paging === 'later' && down && needsLaterPage()) {
-      // The controller can accept a landing a few pixels short of the
-      // clamp. Its pin still identifies the window the gesture reached.
-      const arrived = stick?.owner === 'following' && pane.activityRuns.windowAnchor(runId) !== null;
-      if (arrived || activityRunAtBottom(metrics)) void mountChunk('later');
+    if (!stick && paging === 'later' && down && needsLaterPage() && activityRunAtBottom(metrics)) {
+      void mountChunk('later');
     } else if (paging === 'earlier' && activityRunShouldMountEarlier(logical, hiddenEarlier)) {
       void mountChunk('earlier');
     }
@@ -579,9 +584,12 @@
   $effect(() => {
     const controller = stick;
     if (!controller) return;
-    // Downward input at the old clamp can resume follow after the input
-    // callback starts a page. Keep reading until that page is in the DOM.
-    if (controller.owner === 'following' && page?.edge === 'later') controller.stopFollowing();
+    // Only the controller can prove arrival. A page holds the old
+    // bottom until the new rows reach the DOM.
+    if (controller.owner === 'following') {
+      if (page?.edge === 'later') controller.stopFollowing();
+      else if (paging === 'later' && needsLaterPage()) untrack(() => void mountChunk('later'));
+    }
     const head = run.children[run.mountedFrom];
     pane.activityRuns.setWindowAnchor(
       run.runId,

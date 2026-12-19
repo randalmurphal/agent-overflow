@@ -354,6 +354,24 @@ describe('<ActivityRun>', () => {
       expect(getByTestId('activity-run-earlier').textContent).toContain('35 earlier');
     });
 
+    it('honors an earlier read when a live append advances the following window', async () => {
+      await updateSetting('activityRunWindowRows', 10);
+      const shipped = Array.from({ length: 10 }, (_, i) => tool(`t${i + 25}`, i + 25));
+      const { getByTestId, getAllByTestId, pane } = await renderStubbedRun(shipped, runStub(0, 34, [25, 34]));
+      const members = deferredMembers();
+      await fireEvent.click(getByTestId('activity-run-earlier'));
+      pane.upsertItem(tool('t35', 35));
+      await tick();
+      expect(getAllByTestId('command-output-row').at(-1)?.textContent).toContain('t35');
+      members.resolve({
+        items: Array.from({ length: 25 }, (_, i) => tool(`t${i}`, i)),
+        stub: runStub(0, 35, [0, 35]),
+      });
+      await flushJump();
+      expect(getAllByTestId('command-output-row')).toHaveLength(35);
+      expect(pane.getItemById('t0')).toBeDefined();
+    });
+
     it('mounts the loaded rows above the window when the shortfall fetch fails', async () => {
       await updateSetting('activityRunWindowRows', 30);
       const shipped = Array.from({ length: 34 }, (_, i) => tool(`t${i + 56}`, i + 56));
@@ -425,7 +443,7 @@ describe('<ActivityRun>', () => {
       expect(members.call).toHaveBeenCalledOnce();
     });
 
-    it.each(['clamp', 'landing'])('keeps the head on a %s when the next chunk is local but the tail is remote', async (arrival) => {
+    it.each(['clamp', 'landing', 'fractional clamp'])('keeps the head on a %s when the next chunk is local but the tail is remote', async (arrival) => {
       await updateSetting('activityRunWindowRows', 10);
       const shipped = Array.from({ length: 45 }, (_, i) => tool(`t${i}`, i));
       const { getByTestId, getAllByTestId, pane, container } = await renderStubbedRun(shipped, runStub(0, 59, [0, 44]));
@@ -433,7 +451,8 @@ describe('<ActivityRun>', () => {
       await flushJump();
       const clip = getByTestId('activity-run-clip');
       const members = deferredMembers();
-      stampScroll(clip, { scrollTop: arrival === 'clamp' ? 1200 : 1000, clientHeight: 300, scrollHeight: 1500 });
+      const scrollTop = arrival === 'clamp' ? 1200 : arrival === 'landing' ? 1000 : 1198.6;
+      stampScroll(clip, { scrollTop, clientHeight: 300, scrollHeight: 1500 });
       await fireEvent.wheel(clip, { deltaY: 200 });
       if (arrival === 'landing') {
         // A substantial gesture can re-stick within four pixels.
@@ -469,6 +488,7 @@ describe('<ActivityRun>', () => {
         Object.defineProperty(event, 'touches', { value: [{ clientX: 40, clientY }] });
         clip.dispatchEvent(event);
       }
+      await tick();
       expect(retry.call).toHaveBeenCalledOnce();
       retry.resolve({
         items: Array.from({ length: 25 }, (_, i) => tool(`t${i + 10}`, i + 10)),
@@ -478,7 +498,20 @@ describe('<ActivityRun>', () => {
       expect(getAllByTestId('command-output-row')).toHaveLength(35);
     });
 
-    it('ignores a later page after the reader collapses and reopens the run', async () => {
+    it('leaves a non-scrolling clip to the boundary button', async () => {
+      const { getByTestId } = await renderStubbedRun([tool('t0', 0)], runStub(0, 24, [0, 0]));
+      const clip = getByTestId('activity-run-clip');
+      stampScroll(clip, { scrollTop: 0, clientHeight: 120, scrollHeight: 120 });
+      const members = deferredMembers();
+      await fireEvent.wheel(clip, { deltaY: 100 });
+      expect(members.call).not.toHaveBeenCalled();
+      await fireEvent.click(getByTestId('activity-run-later'));
+      expect(members.call).toHaveBeenCalledOnce();
+      members.resolve({ items: [], stub: runStub(0, 24, [0, 0]) });
+      await flushJump();
+    });
+
+    it.each([false, true])('retires a later page on collapse and reopen (request again: %s)', async (again) => {
       await updateSetting('activityRunWindowRows', 10);
       const shipped = Array.from({ length: 10 }, (_, i) => tool(`t${i}`, i));
       const { getByTestId, pane } = await renderStubbedRun(shipped, runStub(0, 34, [0, 9]));
@@ -487,12 +520,20 @@ describe('<ActivityRun>', () => {
       expect(members.call).toHaveBeenCalledOnce();
       await fireEvent.click(getByTestId('activity-run-header'));
       await fireEvent.click(getByTestId('activity-run-header'));
+      const next = deferredMembers();
+      if (again) await fireEvent.click(getByTestId('activity-run-later'));
+      expect(next.call).not.toHaveBeenCalled();
       members.resolve({
         items: Array.from({ length: 25 }, (_, i) => tool(`t${i + 10}`, i + 10)),
         stub: runStub(0, 34, [0, 34]),
       });
       await flushJump();
       expect(pane.getItemById('t34')).toBeUndefined();
+      if (again) {
+        expect(next.call).toHaveBeenCalledOnce();
+        next.resolve({ items: [], stub: runStub(0, 34, [0, 9]) });
+        await flushJump();
+      }
       expect(getByTestId('activity-run-later').textContent).toContain('25 later');
     });
 

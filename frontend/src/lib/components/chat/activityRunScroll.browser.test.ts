@@ -325,7 +325,7 @@ describe('activity run — prepend compensation', () => {
   });
 });
 
-describe('activity run: an earlier chunk fetched from the server', () => {
+describe('activity run paging across the loaded span', () => {
   // The page shipped the run's newest window and a stub counting the rest, so
   // the earlier boundary fetches before it mounts. The fetched rows land at
   // the head of the run's loaded span, which re-indexes every mounted row
@@ -399,6 +399,36 @@ describe('activity run: an earlier chunk fetched from the server', () => {
     };
     return { pane, clip, boundary, answerFetch, fetchOut };
   }
+
+  it('waits out a rebound at the clamp before paging toward a remote tail', async () => {
+    const loaded = MEMBERS - 1;
+    const { pane, scrollEl } = await mountTimeline(
+      THREAD_ID, [prose('p0', 0, THREAD_ID), ...members(0, loaded)], QUIET_BOTTOM, undefined,
+      [{ ...stub(0), loadedLastItemId: `a${loaded - 1}`, unshippedAfter: 1,
+        unshippedDigest: windowDigest([{ id: `a${loaded}`, rev: 0 }]) }],
+    );
+    const clip = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run-clip"]')!;
+    pane.requestScrollToItem('a0');
+    await waitFor(() => !!clip.querySelector('[data-item-id="a0"]'), 'jump to the first member');
+    await raf();
+    let reads = 0;
+    setBindingMock('ListActivityRunMembers', async () => {
+      reads++;
+      return { items: members(loaded, MEMBERS), stub: stub(0) };
+    });
+    clip.scrollTop = clip.scrollHeight;
+    await raf();
+    expect(clip.scrollTop).toBeGreaterThan(0);
+    wheelIntent(clip, -80);
+    wheelIntent(clip, 1);
+    await tick();
+    expect(reads).toBe(0);
+    expect(clip.querySelectorAll('[data-run-child]')).toHaveLength(WINDOW_ROWS);
+    wheelIntent(clip, 120);
+    await waitFor(() => clip.querySelectorAll('[data-run-child]').length === MEMBERS, 'one later page');
+    expect(reads).toBe(1);
+    expect(clip.querySelector('[data-item-id="a0"]')).not.toBeNull();
+  });
 
   it('lands a following reader in one step, with frames held across the fetch', async () => {
     const { pane, clip, boundary, answerFetch } = await mountFetchable();

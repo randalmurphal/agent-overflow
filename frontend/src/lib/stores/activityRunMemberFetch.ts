@@ -132,7 +132,7 @@ function completionSignal() {
 export function createActivityRunMemberFetch(
   options: ActivityRunMemberFetchOptions,
 ): ActivityRunMemberFetch {
-  const inFlight = new Map<string, ReturnType<typeof completionSignal> & { silent: boolean }>();
+  const inFlight = new Map<string, ReturnType<typeof completionSignal> & { silent: boolean; live?: () => boolean }>();
   const waiting = new Set<() => void>();
   const refreshAfterFlight = new Set<string>();
   let generation = 0;
@@ -228,17 +228,21 @@ export function createActivityRunMemberFetch(
     silent: boolean,
   ): Promise<string[]> {
     const threadId = options.threadId();
-    if (!threadId || disposed) return [];
+    if (!threadId || disposed || request.live?.() === false) return [];
     const runKey = record.runFirstItemId;
     if (recovery) return silent ? [] : afterMaintenance(recovery, runKey, request);
     const active = inFlight.get(runKey);
     if (active) {
       if (silent) refreshAfterFlight.add(runKey);
-      else if (active.silent) return afterMaintenance(active.done, runKey, request);
+      else if (active.silent || active.live?.() === false) {
+        // A retired page still owns the wire read. Wait for it without
+        // losing the new request or fetching two spans concurrently.
+        return afterMaintenance(active.done, runKey, request);
+      }
       return [];
     }
     const ownership = threadBackend(threadId);
-    const claim = { ...completionSignal(), silent };
+    const claim = { ...completionSignal(), silent, live: request.live };
     const gen = generation;
     const stubVersion = record.stubVersion;
     const invalidationVersion = record.invalidationVersion;

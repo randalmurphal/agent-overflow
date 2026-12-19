@@ -754,7 +754,8 @@ at the bottom" and drop them at the run's tail.
   Downward input reaching the end of a historical window or a run with
   unshipped later rows requests one chunk. A wheel, touch or scroll key
   at the clamp can request it without a scroll event. Dragging the
-  scrollbar to the end also requests it.
+  scrollbar to the end also requests it. A clip without vertical travel
+  leaves scrolling to its parent and keeps the buttons available.
 - Both edges share one pending request. Each fetch asks only for the
   rows missing from the chunk. A replacement clip or a new jump retires
   the request. An empty read waits for fresh input. A placement or an

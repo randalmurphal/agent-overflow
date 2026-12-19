@@ -334,6 +334,22 @@ it('mounts nothing for a navigation that ended while the members loaded', async 
   f.fetcher.dispose();
 });
 
+it('skips a withdrawn request queued behind a retired page', async () => {
+  const f = fixture();
+  const answer = deferred<unknown>();
+  const rpc = setBindingMock('ListActivityRunMembers', () => answer.promise);
+  let page = 1;
+  const first = f.fetcher.fetch('run', { direction: 'after', limit: 25, live: () => page === 1 });
+  page = 2;
+  const second = f.fetcher.fetch('run', { direction: 'after', limit: 25, live: () => page === 2 });
+  page = 3;
+  answer.resolve({ items: [], stub: f.stub });
+  await Promise.all([first, second]);
+  expect(rpc).toHaveBeenCalledOnce();
+  expect(f.onStubApplied).not.toHaveBeenCalled();
+  f.fetcher.dispose();
+});
+
 it('stops refreshing a run whose span stays stale after a window reload', async () => {
   const f = fixture();
   const rpc = vi.fn(async () => { throw stale(); });
