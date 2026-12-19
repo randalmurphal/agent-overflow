@@ -5,6 +5,8 @@ import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import '../../../app.css';
 import ProjectThreadList from '../../../test/helpers/ProjectThreadListOfEntry.svelte';
+import ProjectsSection from './ProjectsSection.svelte';
+import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import AssistantsSection from './AssistantsSection.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
@@ -138,6 +140,65 @@ it.each([false, true])('keeps the focused member painted while collapsing and ch
   await settled(view.container);
   expect(view.container.querySelectorAll('[data-group-member]')).toHaveLength(1);
   expect([...getCollapsedGroups()]).toEqual(['group']);
+});
+
+it('collapses a revealed group when a preceding row returns during a filter exit', async () => {
+  const threads = Array.from({ length: 12 }, (_, i) => thread('t' + i, {
+    title: i === 0 ? 'Other' : 'Match', groupId: group.id, updatedAt: 100 - i,
+  }));
+  const pane = createThreadPane();
+  registerPaneForTest('main', pane);
+  const draft = thread('draft', { isDraft: true });
+  const other = thread('active', { projectId: 'other' });
+  pane.replaceThread(other);
+  setBindingMock('ListProjects', async () => ['project', 'other'].map(id => ({
+    project: { id, name: id, path: '/tmp/' + id, archived: false, createdAt: 0, updatedAt: 0, sortPosition: 0 },
+    threadCount: id === 'other' ? 1 : threads.length + 1, lastActive: 0,
+  })));
+  setBindingMock('ListThreads', async () => [draft, ...threads, other]);
+  setBindingMock('ListThreadGroups', async () => [group]);
+  await readSidebarCatalogs();
+  const view = render(ProjectsSection, { pane });
+  const { container } = view;
+  const toggle = view.getByTestId('thread-group-row-expand');
+  view.getByTestId('thread-group-show-more').click();
+  await settled(container);
+  expect(container.querySelectorAll('[data-group-member]')).toHaveLength(12);
+
+  // Hold the draft's exit until the first member has finished leaving.
+  // Svelte keeps both mounted until the whole batch of exits has finished.
+  const preceding = row(container, 'draft');
+  const draftWrapper = preceding.closest<HTMLElement>('[role="presentation"]')!;
+  const memberWrapper = row(container, 't0').closest<HTMLElement>('[role="presentation"]')!;
+  const started = new Promise<void>(resolve => {
+    draftWrapper.addEventListener('outrostart', () => resolve(), { once: true });
+  });
+  const finished = new Promise<void>(resolve => {
+    memberWrapper.addEventListener('outroend', () => resolve(), { once: true });
+  });
+  setThreadFilterQuery('Match');
+  await started;
+  draftWrapper.getAnimations()[0].pause();
+  await finished;
+  expect(memberWrapper.isConnected).toBe(true);
+
+  // Clearing the filter and collapsing together keeps the draft and
+  // removes every group member, including those after the completed exit.
+  setThreadFilterQuery('');
+  toggle.click();
+  await settled(container);
+  expect(view.getByTestId('thread-group-row').getAttribute('data-expanded')).toBe('false');
+  expect(row(container, 'draft')).toBe(preceding);
+  expect(container.querySelectorAll('[data-group-member]')).toHaveLength(0);
+  expect(view.queryByTestId('thread-group-show-less')).toBeNull();
+
+  toggle.click();
+  await settled(container);
+  expect(container.querySelectorAll('[data-group-member]')).toHaveLength(12);
+  view.getByTestId('thread-group-show-less').click();
+  await settled(container);
+  expect(container.querySelectorAll('[data-group-member]')).toHaveLength(8);
+  expect(view.getByTestId('thread-group-show-more').textContent).toContain('Show 4 More');
 });
 
 // At 100% and at 200% Interface scale (a 32px root): the pins, the glyphs

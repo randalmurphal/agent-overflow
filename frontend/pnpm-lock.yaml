@@ -187,7 +187,7 @@ overrides:
 patchedDependencies:
   '@lucide/svelte@1.28.0': c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9
   '@xterm/addon-webgl@0.19.0': 6b54a60be129854628256846a0e967c05aba5ac943450e345d7814e00e7f4bd5
-  svelte@5.60.2: 762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e
+  svelte@5.60.2: 5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c
   tailwindcss@4.3.3: 1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff
 
 importers:
@@ -214,10 +214,10 @@ importers:
         version: 5.3.0
       '@lucide/svelte':
         specifier: 1.28.0
-        version: 1.28.0(patch_hash=c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))
+        version: 1.28.0(patch_hash=c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9)(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.1
-        version: 7.3.1(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
+        version: 7.3.1(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
@@ -253,7 +253,7 @@ importers:
         version: 12.1.0
       svelte:
         specifier: 5.60.2
-        version: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
+        version: 5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c)
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3(patch_hash=1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff)
@@ -275,7 +275,7 @@ importers:
         version: 7.0.1(@testing-library/dom@10.4.2)(vitest@5.0.5)
       '@testing-library/svelte':
         specifier: 5.4.2
-        version: 5.4.2(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)
+        version: 5.4.2(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)
       '@types/node':
         specifier: 24.19.1
         version: 24.19.1
@@ -302,7 +302,7 @@ importers:
         version: 1.64.0
       svelte-check:
         specifier: 4.7.6
-        version: 4.7.6(picomatch@4.0.7)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(typescript@6.0.3)
+        version: 4.7.6(picomatch@4.0.7)(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))(typescript@6.0.3)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -2290,9 +2290,9 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lucide/svelte@1.28.0(patch_hash=c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))':
+  '@lucide/svelte@1.28.0(patch_hash=c091e6e64065dcf3e8841ddd1142454da16781cb752e1d0dc985aae49bb287a9)(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))':
     dependencies:
-      svelte: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
+      svelte: 5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c)
 
   '@mermaid-js/parser@2.0.1':
     dependencies:
@@ -2551,12 +2551,12 @@ snapshots:
 
   '@sveltejs/load-config@0.2.3': {}
 
-  '@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))':
+  '@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       deepmerge: 4.3.1
       magic-string: 1.4.2
       obug: 2.2.1
-      svelte: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
+      svelte: 5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c)
       vite: 8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1)
       vitefu: 1.1.3(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
 
@@ -2651,15 +2651,15 @@ snapshots:
     optionalDependencies:
       vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4)(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
 
-  '@testing-library/svelte-core@1.1.3(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))':
+  '@testing-library/svelte-core@1.1.3(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))':
     dependencies:
-      svelte: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
+      svelte: 5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c)
 
-  '@testing-library/svelte@5.4.2(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)':
+  '@testing-library/svelte@5.4.2(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
       '@testing-library/dom': 10.4.2
-      '@testing-library/svelte-core': 1.1.3(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))
-      svelte: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
+      '@testing-library/svelte-core': 1.1.3(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))
+      svelte: 5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c)
     optionalDependencies:
       vite: 8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1)
       vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4)(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
@@ -3621,7 +3621,7 @@ snapshots:
 
   stylis@4.4.0: {}
 
-  svelte-check@4.7.6(picomatch@4.0.7)(svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e))(typescript@6.0.3):
+  svelte-check@4.7.6(picomatch@4.0.7)(svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c))(typescript@6.0.3):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@sveltejs/load-config': 0.2.3
@@ -3629,12 +3629,12 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picocolors: 1.1.1
       sade: 1.8.1
-      svelte: 5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e)
+      svelte: 5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c)
       typescript: 6.0.3
     transitivePeerDependencies:
       - picomatch
 
-  svelte@5.60.2(patch_hash=762d130e2ae675e97d0fc8fbe47917994db1b56d1c2f17666c50e66d186df65e):
+  svelte@5.60.2(patch_hash=5c0d666bebc274f0d3dbf72afd1533a9a1dc3ed53b3f87a6c31a6f26949ad01c):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0
