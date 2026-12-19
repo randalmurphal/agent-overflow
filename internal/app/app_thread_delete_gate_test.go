@@ -146,17 +146,18 @@ func TestABatchTheDispatcherHoldsKeepsItsThreadFromRest(t *testing.T) {
 			if err := f.app.startSessionTakingLock(context.Background(), id); err != nil {
 				t.Fatal(err)
 			}
+			marker := "rest-held-" + entityid.New()
 			notAtRest := func(when string) {
 				t.Helper()
-				if n := len(f.app.triageRouter().LiveStateSnapshotForThread(id).QueueItems); n != 0 {
-					t.Fatalf("%s: triage still queues %d messages; want the batch the dispatcher's", when, n)
+				queued := f.app.triageRouter().LiveStateSnapshotForThread(id).QueueItems
+				if len(queued) != 1 || !strings.Contains(queued[0].Message, marker) {
+					t.Errorf("%s: reserved queue = %+v, want one copy of %s", when, queued, marker)
 				}
 				if rest, err := f.app.threadRest(id); err != nil || rest.unrest != workerQueued {
 					t.Errorf("%s: rest %+v, %v; want queued", when, rest, err)
 				}
 			}
 			unlock := f.app.threadLocks().Lock(id)
-			marker := "rest-held-" + entityid.New()
 			queueTestWake(t, f.app, id, marker)
 			heldAtTheActionLock(t, f.app, id)
 			notAtRest("at the action lock")
