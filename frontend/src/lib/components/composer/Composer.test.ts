@@ -1185,6 +1185,7 @@ describe('<Composer>', () => {
     // cannot queue a save on it or put it back in the home catalog.
     stageBackend({ name: 'Laptop' });
     onTestFinished(resetStagedBackends);
+    onTestFinished(__resetEntityIndexForTest);
     noteProject(project.id, HOME_BACKEND);
     noteThread(first.id, HOME_BACKEND, 0);
     noteThread(replacement.id, HOME_BACKEND, 0);
