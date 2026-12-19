@@ -1,33 +1,15 @@
-// Refcounted, entity-keyed reactive state.
+// Shared reactive state for an entity with a backend resource.
 //
-// Doctrine (frontend/CLAUDE.md → State Boundaries): frontend state is keyed
-// by its ENTITY — app, project, workspace, PR, thread — never by its
-// consumer. Two panes looking at one worktree are looking at one worktree;
-// holding a private copy per pane is how they came to disagree about
-// whether there was anything to commit.
+// The first attachment acquires the resource and the last release tears
+// it down. Attachments survive a disconnect. The store releases the
+// resource and reacquires it on reconnect. Each attachment has its own
+// id because consumers may supply the same context, including undefined.
 //
-// A store built here owns the whole lifecycle for a key: the first attacher
-// acquires the backend resource, every later attacher shares it, and the
-// last release tears it down. `apply` is the single write chokepoint — event
-// push, RPC result, post-action refresh all land there, so a reconciliation
-// hook (`onApply`) cannot be bypassed by adding a new call site. The
-// transport edge (suspend on disconnect, re-acquire on reconnect) is wired
-// here too: it is the same answer for every entity, and a store that had to
-// remember to wire it is a store that could forget.
+// Events, RPC results and refreshes all pass through apply and onApply.
+// Values are raw signals. Replace a snapshot as a whole or use keepValue
+// for an observation that leaves the held value untouched.
 //
-// NOT the primitive for every keyed store. The deciding question is "is
-// there something to release?": a key backed by a backend resource that has
-// to be acquired and re-acquired across a reconnect belongs here, while a
-// key that is merely PUSH-FED (events arrive and are written, nothing to
-// acquire, nothing to tear down) belongs in `keyedSignalRegistry.svelte.ts`,
-// which is a per-key signal and nothing more. Building push-fed state on
-// this one buys a refcount, a source, a retry curve and a transport edge
-// that all have to be no-oped.
-//
-// VALUE GRANULARITY. Every entry stores its value in `$state.raw`, giving one
-// signal per entry without deep-proxying large wire snapshots. Writers replace
-// values wholesale through `apply`; never mutate a held object in place. The
-// store enforces this contract at runtime by reporting any same-object reapply.
+// For push-only state with nothing to acquire, use keyedSignalRegistry.svelte.ts.
 
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
@@ -229,7 +211,6 @@ class EntityEntry<T, Ctx> {
 
   readonly key: string;
   readonly ctxs = new Map<number, Ctx>();
-  refs = 0;
   generation = 0;
   sourcing = false;
   abort: AbortController | null = null;
@@ -299,7 +280,7 @@ export function createEntityStore<T, Ctx = void>(
   }
 
   function retained(entry: EntityEntry<T, Ctx>): boolean {
-    return entry.refs > 0;
+    return entry.ctxs.size > 0;
   }
 
   // The one place an entry leaves the store, so onDrop cannot be forgotten
@@ -474,7 +455,7 @@ export function createEntityStore<T, Ctx = void>(
           signal: controller.signal,
           getCtx: () => {
             const first = entry.ctxs.values().next();
-            if (entry.ctxs.size === 0 || first.done) {
+            if (first.done) {
               throw new Error(`${config.name}: no live attacher for ${entry.key}`);
             }
             return first.value;
@@ -537,7 +518,6 @@ export function createEntityStore<T, Ctx = void>(
       const entry = ensureEntry(key);
       const attachId = nextAttachId++;
       entry.ctxs.set(attachId, ctx);
-      entry.refs += 1;
       watchConnections();
       if (entry.retryTimer !== null) {
         // Somebody new is watching. Waiting out the rest of a backoff that
@@ -556,7 +536,6 @@ export function createEntityStore<T, Ctx = void>(
         startSource(entry);
       }
 
-      let released = false;
       return {
         get current() {
           return entry.value;
@@ -565,11 +544,7 @@ export function createEntityStore<T, Ctx = void>(
           return entry.error;
         },
         release() {
-          if (released) return;
-          released = true;
-          entry.ctxs.delete(attachId);
-          entry.refs -= 1;
-          if (retained(entry)) return;
+          if (!entry.ctxs.delete(attachId) || retained(entry)) return;
           teardown(entry);
           entry.value = null;
           entry.error = null;

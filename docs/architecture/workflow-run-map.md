@@ -276,9 +276,8 @@ a phase ordinal, on every detail fetch).
 
 ### 4.4 Frontend store: entity-keyed, patch-first, refetch-reconciled
 
-New `stores/workflowRunMap.svelte.ts` built on **`createEntityStore`**
-(there is something to release: the staleable `WorkflowGetRunMap` source;
-doctrine at `entityStore.svelte.ts:1-25`).
+`stores/workflowRunMap.svelte.ts` uses `createEntityStore` to share the
+`WorkflowGetRunMap` request and refresh attached runs on reconnect.
 
 Keyed by **the item id the UI asked for**, the nav-stack run id, not by
 the tree root it resolves to. The root is resolved server-side (§5.9), so
