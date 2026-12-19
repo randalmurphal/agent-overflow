@@ -341,6 +341,7 @@ type threadOwned struct {
 	// Items waiting for admission or a completion boundary survive turn
 	// changes and leave on dispatch or teardown.
 	queuedFlushItems []QueuedFlushItem
+	flushHead        *flushHead
 	// undeliveredSends holds sends the provider retired without running
 	// (command_lifecycle terminal with no `started`), in retirement order,
 	// until the app returns them to the composer. Bounded by pendingSends,
@@ -353,7 +354,7 @@ type threadOwned struct {
 }
 
 func (o threadOwned) ownsNothing() bool {
-	return len(o.queuedFlushItems) == 0 && len(o.undeliveredSends) == 0
+	return o.flushHead == nil && len(o.queuedFlushItems) == 0 && len(o.undeliveredSends) == 0
 }
 
 // dropThreadStateLocked drops threadID's state. keepThreadOwned keeps the

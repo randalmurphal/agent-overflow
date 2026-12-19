@@ -124,6 +124,7 @@ func writeCodexProviderQueueBinary(
 		// deliberately says nothing about an active turn — the classifier must
 		// read the typed field, not the prose.
 		steerBranch = fmt.Sprintf(`if [ -f %q ]; then
+            if [ -p %[1]q.gate ]; then read -r release < %[1]q.gate || exit 9; fi
             printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32600,"message":"a review is running","data":{"message":"a review is running","codexErrorInfo":{"activeTurnNotSteerable":{"turnKind":"review"}}}}}\n' "$id"
         else
             printf '{"jsonrpc":"2.0","id":%%s,"result":{}}\n' "$id"

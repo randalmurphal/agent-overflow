@@ -89,6 +89,14 @@ thread, and when it speaks for several threads its text names them all.
 | Queued input without activity | Deferred until matching provider echo | Fresh logical turn |
 | Interrupt promotion | Reveal pending input at the interrupt boundary | Consumption still follows the provider echo |
 
+A dispatch reserves the queue head through the provider write. A definite
+refusal puts the unsent prefix back ahead of later arrivals. A new admission
+or a completion in the same session during the write gives that prefix one
+more attempt. A held message added afterwards waits for its own opportunity.
+Several completions during one attempt count once. A refusal
+alone never triggers a retry. A staged session's opening message still goes
+first.
+
 A drain that hands the dispatcher several queued messages at once for a
 headless Claude session delivers them as ONE provider message: one stdin
 envelope under one uuid, one row whose summary joins the parts with a visible

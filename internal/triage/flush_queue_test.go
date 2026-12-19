@@ -222,14 +222,16 @@ func TestAHandoffsGenerationAndWhetherItWasDropped(t *testing.T) {
 			t.Fatalf("handed out %+v, want generation %d", item, generation)
 		}
 	}
-	recovered := router.AdvanceFlushDispatchGeneration("t1", false)
-	if recovered == generation || router.FlushDispatchGeneration("t1") != recovered {
+	router.AdvanceFlushDispatchGeneration("t1", false)
+	recovered := router.FlushDispatchGeneration("t1")
+	if recovered != generation+1 {
 		t.Fatalf("advance from %d = %d, read back %d", generation, recovered, router.FlushDispatchGeneration("t1"))
 	}
 	if router.FlushGenerationDropped("t1", generation) {
 		t.Fatal("a recovery marked its generation dropped")
 	}
-	dropped := router.AdvanceFlushDispatchGeneration("t1", true)
+	router.AdvanceFlushDispatchGeneration("t1", true)
+	dropped := router.FlushDispatchGeneration("t1")
 	for _, g := range []uint64{generation, recovered} {
 		if !router.FlushGenerationDropped("t1", g) {
 			t.Fatalf("generation %d, ended at or before a drop, is not dropped", g)
@@ -709,4 +711,153 @@ func TestRemoveQueuedFlushItem_TakesBackOnlyWhatIsStillWaiting(t *testing.T) {
 		t.Error("a claimed message was removed from under the dispatcher")
 	}
 	closeRelease()
+}
+
+// A completion authorizes one attempt in that session. It cannot follow
+// the batch into a replacement or a later group of the same drain.
+func TestFlushBoundaryBelongsToOneAttempt(t *testing.T) {
+	for _, tc := range []string{"coalesced", "retired", "replaced", "next group", "generation", "admission"} {
+		t.Run(tc, func(t *testing.T) {
+			r, _, _ := newTestRouter(t)
+			const id = "t1"
+			r.MarkThreadActive(id, "live")
+			var calls int
+			r.SetFlushDispatcher(func(threadID string, items []QueuedFlushItem) {
+				calls++
+				if calls > 1 {
+					return
+				}
+				r.BeginFlushAttempt(id)
+				token := "live"
+				if tc == "retired" {
+					token = "old"
+				}
+				if tc == "admission" {
+					r.DispatchQueueItem(id, makeQueueItem("b", "later"))
+					if calls != 1 {
+						t.Fatal("later admission passed the reserved head")
+					}
+				} else {
+					r.tryFlushQueue(id, token)
+					r.tryFlushQueue(id, token)
+				}
+				switch tc {
+				case "next group":
+					r.BeginFlushAttempt(id)
+				case "replaced":
+					r.MarkThreadActive(id, "new")
+				case "generation":
+					r.AdvanceFlushDispatchGeneration(id, true)
+				}
+				r.ReturnFlushItems(threadID, items)
+			})
+			r.DispatchQueueItem(id, makeQueueItem("a", "first"))
+			want := 1
+			if tc == "coalesced" || tc == "admission" {
+				want = 2
+			}
+			if calls != want {
+				t.Fatalf("dispatch calls %d, want %d", calls, want)
+			}
+		})
+	}
+}
+
+// A fresh admission carries the held prefix. Independently admitted
+// messages keep separate provider writes even if a prior handoff stalls.
+func TestFlushPreservesAdmissionGroups(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	var groups []string
+	r.SetFlushDispatcher(func(id string, items []QueuedFlushItem) {
+		var group string
+		for _, item := range items {
+			group += item.Message
+		}
+		groups = append(groups, group)
+		if len(groups) == 1 {
+			r.RegisterQueueItem(id, makeQueueItem("held", "h"))
+			r.DispatchQueueItem(id, makeQueueItem("b", "b"))
+			r.DispatchQueueItem(id, makeQueueItem("c", "c"))
+			r.RegisterQueueItem(id, makeQueueItem("later", "l"))
+		}
+	})
+	r.DispatchQueueItem("thread", makeQueueItem("a", "a"))
+	if fmt.Sprint(groups) != "[a hb c]" {
+		t.Fatalf("groups %v, want [a hb c]", groups)
+	}
+	if !r.FlushQueuedItems("thread") || fmt.Sprint(groups) != "[a hb c l]" {
+		t.Fatalf("groups after next boundary %v", groups)
+	}
+}
+
+func TestFlushBoundaryCarriesOnlyTheWaitingTail(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	var groups []string
+	r.SetFlushDispatcher(func(id string, items []QueuedFlushItem) {
+		r.BeginFlushAttempt(id)
+		var group string
+		for _, item := range items {
+			group += item.Message
+		}
+		groups = append(groups, group)
+		if len(groups) == 1 {
+			r.DispatchQueueItem(id, makeQueueItem("b", "b"))
+			r.RegisterQueueItem(id, makeQueueItem("held", "h"))
+			r.tryFlushQueue(id, "")
+			r.RegisterQueueItem(id, makeQueueItem("later", "l"))
+		}
+	})
+	r.DispatchQueueItem("thread", makeQueueItem("a", "a"))
+	if fmt.Sprint(groups) != "[a b h]" {
+		t.Fatalf("groups %v, want [a b h]", groups)
+	}
+}
+
+func TestFlushTailRemovalDoesNotReleaseLaterWork(t *testing.T) {
+	for _, tc := range []string{"withdraw", "drain"} {
+		t.Run(tc, func(t *testing.T) {
+			r, _, _ := newTestRouter(t)
+			calls := 0
+			r.SetFlushDispatcher(func(id string, _ []QueuedFlushItem) {
+				calls++
+				if calls > 1 {
+					return
+				}
+				r.DispatchQueueItem(id, makeQueueItem("b", "second"))
+				r.tryFlushQueue(id, "")
+				if tc == "withdraw" {
+					if _, ok := r.RemoveQueuedFlushItem(id, "b"); !ok {
+						t.Fatal("withdrawal failed")
+					}
+				} else if drained := r.DrainUnconfirmedFlushItems(id); len(drained) != 1 || drained[0].QueueItemID != "b" {
+					t.Fatalf("drained %v, want b", drained)
+				}
+				r.RegisterQueueItem(id, makeQueueItem("h", "held"))
+			})
+			r.DispatchQueueItem("thread", makeQueueItem("a", "first"))
+			if calls != 1 || !r.HasQueuedFlushItems("thread") {
+				t.Fatal("later held work inherited the earlier opportunity")
+			}
+		})
+	}
+}
+
+func TestEndSessionKeepsFlushReservation(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	var calls int
+	r.SetFlushDispatcher(func(id string, _ []QueuedFlushItem) {
+		calls++
+		if calls == 1 {
+			r.EndSession(id)
+			r.MarkThreadActive(id, "new")
+			r.DispatchQueueItem(id, makeQueueItem("b", "later"))
+			if calls != 1 {
+				t.Fatal("new session passed the reserved head")
+			}
+		}
+	})
+	r.DispatchQueueItem("thread", makeQueueItem("a", "first"))
+	if calls != 2 {
+		t.Fatalf("got %d calls, want 2", calls)
+	}
 }

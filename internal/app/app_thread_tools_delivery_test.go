@@ -163,7 +163,13 @@ func (h *heldRequestTarget) send(t *testing.T, messages ...string) ([]string, st
 	if len(queued) != len(messages) {
 		t.Fatalf("queued = %+v, want the requests waiting on the turn", queued)
 	}
-	dispatchThroughWorker(t, h.f.app, h.thread.ID, queued)
+	r := h.f.app.triageRouter()
+	r.SetFlushDispatcher(h.f.app.enqueueFlushDispatch)
+	if !r.FlushQueuedItems(h.thread.ID) {
+		t.Fatal("no request dispatch")
+	}
+	h.f.app.flushDispatch.wg.Wait()
+	r.SetFlushDispatcher(nil)
 	head, ok := h.f.app.triageRouter().PeekPendingSendHeadForTest(h.thread.ID)
 	if !ok || head.ExpectedProviderItemID == "" {
 		t.Fatalf("no pending send carries the dispatched uuid: %+v", head)

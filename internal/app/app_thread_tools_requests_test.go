@@ -2740,7 +2740,12 @@ func TestARevertReturnsOnlyTheAnswersAndCompletionsItsDropTook(t *testing.T) {
 			}
 			if dispatched {
 				f.app.triageRouter().FlushQueuedItems(f.caller.ID)
-				waitUntil(t, 10*time.Second, func() bool { return len(f.app.triageRouter().QueuedFlushItems(f.caller.ID)) == 0 })
+				// The action lock holds the head. The second message can
+				// still be in the tail reserved for that same worker.
+				if _, queued := queuedSendIDs(t, f.app, f.caller.ID); !slices.Equal(queued, want) || f.app.flushDispatchItemCount(f.caller.ID) == 0 {
+					unlock()
+					t.Fatalf("before revert: want both messages admitted, got %q", queued)
+				}
 			}
 			// The rollback runs under the thread's action lock.
 			f.app.dropFlushQueue(f.caller.ID)

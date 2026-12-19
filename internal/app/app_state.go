@@ -66,7 +66,7 @@ type appFlushDispatchState struct {
 	running       map[string]bool
 	inflightItems map[string]int
 	// stopped is set by drainFlushDispatch during shutdown; once set,
-	// enqueueFlushDispatch refuses new dispatches and releases triage claims
+	// enqueueFlushDispatch refuses new dispatches and triage releases the claim
 	// so no worker can start after shutdown drains flush dispatch.
 	stopped bool
 	// dispatchCtx/dispatchCancel bound flush dispatch and stale-handoff workers

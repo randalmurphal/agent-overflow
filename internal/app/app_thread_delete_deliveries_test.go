@@ -17,7 +17,6 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadapp"
-	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/wake"
 )
 
@@ -960,21 +959,17 @@ func TestALiveSessionsQueueWaitsForTheDecision(t *testing.T) {
 			workflowMarker, loopMarker := "workflow-"+entityid.New(), "loop "+entityid.New()
 			loop := registerTestWake(t, f.app, store.AgentWake{ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board", Note: loopMarker,
 				IntervalSeconds: 3600, NextAt: time.Now().Add(time.Hour).UnixMilli()})
-			// handedToDispatch fails unless the message queued under sendID was
-			// handed to the session's dispatch, whose one worker waits at the
-			// delete's gate: a message held back for a later turn boundary
-			// would be sent without waiting for the decision's release.
+			// Later admissions share the reserved head's worker. They
+			// must still show as dispatching while it waits at the gate.
 			handedToDispatch := func(what, sendID string) {
 				t.Helper()
 				row := awaitQueuedWake(t, f.app, f.caller.ID, sendID)
 				waitfor.Until(t, "the "+what+" to be handed to the live session's dispatch", func() bool {
-					f.app.flushDispatch.mu.Lock()
-					defer f.app.flushDispatch.mu.Unlock()
-					held := slices.Clone(f.app.flushDispatch.dispatching[f.caller.ID])
-					for _, batch := range f.app.flushDispatch.queues[f.caller.ID] {
-						held = append(held, batch.items...)
+					items, err := f.app.GetQueueState(f.caller.ID)
+					if err != nil {
+						t.Fatal(err)
 					}
-					return slices.ContainsFunc(held, func(item triage.QueuedFlushItem) bool { return item.ID == row.ID })
+					return slices.ContainsFunc(items, func(item QueuedItem) bool { return item.ID == row.ID && item.Dispatching })
 				})
 			}
 			during := func() {

@@ -165,7 +165,11 @@ func TestDispatchFlush_Claude_JoinsDrainIntoOneMessage(t *testing.T) {
 			EnqueuedAt: now + int64(2+i),
 		})
 	}
-	dispatchThroughWorker(t, app, thread.ID, items)
+	// The last admission carries the returned prefix through the real dispatcher.
+	items = handedOut(app, thread.ID, items)
+	app.triageRouter().ReturnFlushItems(thread.ID, items[:2])
+	app.triageRouter().DispatchQueueItem(thread.ID, items[2])
+	app.flushDispatch.wg.Wait()
 
 	wantJoined := strings.Join(messages, joinedFlushSeparator)
 
