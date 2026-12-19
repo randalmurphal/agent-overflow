@@ -7,6 +7,7 @@ import { detachBackend } from '../transport/backends';
 import { noteThread } from '../transport/entityIndex';
 import { applyUserMessageReverted, consumeResendRevertMarker } from './eventsMessageRevert';
 import { agentScopeForPane, agentStateForPane } from './agentPane.svelte';
+import { setMainPaneLayoutForTest } from './paneLayout.svelte';
 import { createPane, destroyPane, isThreadOpen } from './panes.svelte';
 import { dropThreadsForDetachedBackend, removeDeletedThread, removeThread } from './threads.svelte';
 import { addProjectLocal, deleteProjectLocal } from './projects.svelte';
@@ -56,6 +57,20 @@ describe('wireAppStores', () => {
     drop(id);
     expect(isThreadOpen(id)).toBe(false);
     expect(pane.isShowingThread(id)).toBe(false);
+  });
+
+  it('binds companions at pane creation and keeps teardown available after release', () => {
+    setMainPaneLayoutForTest();
+    const pane = createPane('main');
+    pane.setShowPlanSidebar(true);
+    expect(pane.showPlanSidebar).toBe(true);
+    wireAppStores()();
+    expect(() => createPane('second')).toThrow('Thread pane companions are not wired');
+    pane.clear();
+    expect(pane.showPlanSidebar).toBe(false);
+
+    wireAppStores();
+    expect(createPane('second').paneId).toBe('second');
   });
 
   it('releases and reinstalls agent scope cleanup with the app', () => {

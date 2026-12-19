@@ -9,7 +9,7 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { get, set, state } from 'svelte/internal/client';
 import ThreadGroupContextMenu from './ThreadGroupContextMenu.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { addProjectLocal } from '../../stores/projects.svelte';
 import { getFocusedPaneOrNull } from '../../stores/panes.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';

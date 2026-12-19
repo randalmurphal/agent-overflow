@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import ProjectThreadList from '../../../../test/helpers/ProjectThreadListOfEntry.svelte';
-import { createThreadPane } from '../../../stores/thread.svelte';
+import { createThreadPane } from '../../../../test/helpers/paneFactory';
 import { registerPaneForTest } from '../../../stores/panes.svelte';
 import type { Thread, ThreadGroup } from '../../../types/models';
 import { loadSettingsFixture as loadSettings } from '../../../../test/helpers/settingsFixture';

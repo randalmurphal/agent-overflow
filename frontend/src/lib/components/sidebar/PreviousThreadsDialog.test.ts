@@ -10,7 +10,7 @@ import {
   PREVIOUS_THREADS_PAGE,
 } from '../../stores/assistantPastThreads.svelte';
 import { openThreadFromNavigation } from '../../stores/panes.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { replaceAllThreads } from '../../stores/threads.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { takePinnedBackend } from '../../transport/backends';

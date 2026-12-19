@@ -38,7 +38,7 @@ import { getPane, registerPaneForTest, revealPane } from './panes.svelte';
 import { noteCompactPaneShown, setCompactLayoutForTest, showCompactList, showCompactThread } from './layoutMode.svelte';
 import { persistScope } from './reviewPaneScope';
 import { removeThread } from './threads.svelte';
-import { createThreadPane } from './thread.svelte';
+import { createThreadPane } from '../../test/helpers/paneFactory';
 import { registerComposerDraft } from './composerDraftRegistry.svelte';
 import { demotePane, promotePane, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import type { DiffReviewComment, PRDetail, PRReviewSubmitOutcome, ReviewThread, Thread } from '../types/models';

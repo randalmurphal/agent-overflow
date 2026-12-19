@@ -15,7 +15,8 @@
 // The agent-pane RETENTION rules (which rows an open scope pins) are a
 // timeline concern and stay on the pane.
 
-import type { Thread } from '../types/models';
+import { createStore } from '../utils/store.svelte';
+import { registerCompanionFactory, type CompanionFactory } from './thread.svelte';
 import {
   closeCompanion,
   setReviewFile,
@@ -81,16 +82,16 @@ export async function openReviewCompanion(
   return mod.applyReviewCompanionOpen(sourcePaneId, subject, opts);
 }
 
-export interface ThreadPaneCompanionsOptions {
-  paneId: string;
-  getThread(): Thread | null;
-  /** The review pane's subject, read lazily from the composition root
-   *  (`reviewSubjectForPane`). A draft placeholder has one — a checkout with
-   *  no thread row yet — so this is not `getThread()?.id`. */
-  getReviewSubject(): ReviewSubject | null;
+const store = createStore();
+const wiring = store.wiring((life) => {
+  life.add(registerCompanionFactory(createThreadPaneCompanions));
+});
+
+export function wireThreadPaneCompanions(): () => void {
+  return wiring();
 }
 
-export function createThreadPaneCompanions(options: ThreadPaneCompanionsOptions) {
+const createThreadPaneCompanions: CompanionFactory = (options) => {
   const { paneId } = options;
 
   function closeFor(kind: 'plan' | 'review' | 'agent'): void {
@@ -178,4 +179,4 @@ export function createThreadPaneCompanions(options: ThreadPaneCompanionsOptions)
       disposeAgentStateForPane(paneId);
     },
   };
-}
+};

@@ -73,8 +73,8 @@ import { createThreadItemWindow } from './threadItemWindow.svelte';
 import { createThreadDraftPlaceholder } from './threadDraftPlaceholder.svelte';
 import { createThreadPaneErrors } from './threadPaneErrors.svelte';
 import { createThreadPaneScroll } from './threadPaneScroll.svelte';
-import { createThreadPaneCompanions } from './threadPaneCompanions';
-import { reviewSubjectForPane } from './reviewOpenIntent';
+import { createStore } from '../utils/store.svelte';
+import { reviewSubjectForPane, type ReviewSubject } from './reviewOpenIntent';
 import { createThreadPaneTurns } from './threadPaneTurns.svelte';
 import {
   normalizeContextWindowForThread,
@@ -112,6 +112,32 @@ export type {
   PaneScrollController,
 } from './threadPaneShared';
 
+interface ThreadPaneCompanions extends Roles.PaneDoors {
+  readonly showReviewPane: boolean;
+  readonly showAgentPane: boolean;
+  togglePlanSidebar(): void;
+  toggleReviewPane(): void;
+  setShowReviewPane(open: boolean): void;
+  closeAgentPane(): void;
+  stashAll(): void;
+  closeAll(): void;
+}
+
+export type CompanionFactory = (source: {
+  paneId: string;
+  getThread(): Thread | null;
+  /** A draft placeholder can have a checkout before it has a thread row. */
+  getReviewSubject(): ReviewSubject | null;
+}) => ThreadPaneCompanions;
+
+const store = createStore();
+const companionFactory = store.registryCell<CompanionFactory | null>(() => null);
+
+export function registerCompanionFactory(factory: CompanionFactory): () => void {
+  companionFactory.current = factory;
+  return () => { companionFactory.current = null; };
+}
+
 /**
  * Creates a self-contained thread pane state instance.
  * Each pane tracks its own thread, unified timeline items, approvals,
@@ -119,6 +145,9 @@ export type {
  * ThreadPane as a prop.
  */
 export function createThreadPane(options: ThreadPaneOptions = {}) {
+  // Bind once. A pane can still need to close companions after wiring is released.
+  const createThreadPaneCompanions = companionFactory.current;
+  if (!createThreadPaneCompanions) throw new Error('Thread pane companions are not wired');
   const paneId = options.paneId ?? 'pane';
   let thread: Thread | null = $state.raw(null);
   const shownThreadRegistry = createKeyedSignalRegistry<boolean>(false);
@@ -591,6 +620,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     paneId,
     getThread: () => thread,
     setThread: assignThread,
+    stashCompanions: companions.stashAll,
     getDraftPlaceholder: () => draftState.placeholder,
     clearDraftPlaceholder: draftState.reset,
     getItems,

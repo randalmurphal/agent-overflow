@@ -8,7 +8,7 @@ import ProjectThreadList from '../../../test/helpers/ProjectThreadListOfEntry.sv
 import ProjectsSection from './ProjectsSection.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import AssistantsSection from './AssistantsSection.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { registerPaneForTest } from '../../stores/panes.svelte';
 import { syncThreadActivity } from '../../stores/eventsThreadRows';
 import { getSettings } from '../../stores/settings.svelte';

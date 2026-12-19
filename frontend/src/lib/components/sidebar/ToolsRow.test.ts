@@ -18,7 +18,8 @@ import {
   isToolOpen,
   noteToolUsed,
 } from '../../stores/toolPanes.svelte';
-import { createPane, focusPane, getFocusedPaneId } from '../../stores/panes.svelte';
+import { createPane } from '../../../test/helpers/paneFactory';
+import { focusPane, getFocusedPaneId } from '../../stores/panes.svelte';
 import {
   getPaneLayoutItems,
   setMainPaneLayoutForTest,

@@ -3,7 +3,7 @@
 // the hold a Stop takes while this client's own send is unanswered.
 
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { createThreadPane } from './thread.svelte';
+import { createThreadPane } from '../../test/helpers/paneFactory';
 import {
   isBenignInterruptError,
   reportNonBenignInterruptError,

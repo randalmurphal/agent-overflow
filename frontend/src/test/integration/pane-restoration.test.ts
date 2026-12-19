@@ -13,7 +13,8 @@ import {
   seedSidebarProject,
 } from './_helpers';
 import { setBindingMock } from '../mocks/bindings-app';
-import { createPane, focusPane, getFocusedPaneId } from '../../lib/stores/panes.svelte';
+import { createPane } from '../helpers/paneFactory';
+import { focusPane, getFocusedPaneId } from '../../lib/stores/panes.svelte';
 import {
   getPaneLayoutItems,
   applyPaneBoundaryDrag,

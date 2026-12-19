@@ -19,7 +19,7 @@ import { getPRDiffReviewComments } from './prDiffReviewComments.svelte';
 import { registerComposerDraft } from './composerDraftRegistry.svelte';
 import { registerPaneForTest } from './panes.svelte';
 import { __seedGitStatusForTest } from './gitStatusStore.svelte';
-import { createThreadPane } from './thread.svelte';
+import { createThreadPane } from '../../test/helpers/paneFactory';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { __setTransportHelloForTest } from './transportStatus.svelte';

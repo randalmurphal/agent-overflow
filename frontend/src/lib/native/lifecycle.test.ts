@@ -18,7 +18,8 @@ import {
   showCompactList,
   showCompactThread,
 } from '../stores/layoutMode.svelte';
-import { createPane, focusPane } from '../stores/panes.svelte';
+import { createPane } from '../../test/helpers/paneFactory';
+import { focusPane } from '../stores/panes.svelte';
 import { onPaneReveal } from '../stores/uiChannels';
 import {
   setMainPaneLayoutForTest,
