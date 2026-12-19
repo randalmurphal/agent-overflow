@@ -21,23 +21,23 @@ export type {
   ThreadErrorNoticeEvent,
   ThreadUpdateEvent,
 };
-import { closePanesShowingThread, findPaneShowingThread, followDeletedThread, ingestPanes, moveAssistantPanes, syncThread } from './panes.svelte';
+import { closePanesShowingThread, findPaneShowingThread, ingestPanes, moveAssistantPanes, syncThread } from './panes.svelte';
 import { touchProjectActivity } from './projects.svelte';
 import { loadSidebarCatalogs } from './sidebarCatalogs';
 import { refreshAgentWakes } from './threadWakes.svelte';
 import { refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import { followAssistantHandOffInStash } from './companionStash';
 import { addErrorToast, addToast } from './toast.svelte';
-import { getThreadById, getThreadLiveActivityAt, listThread, removeDeletedThread, removeThread, replaceThread, touchThreadActivity, unlistThread } from './threads.svelte';
+import { getThreadById, getThreadLiveActivityAt, listThread, removeThread, replaceThread, touchThreadActivity, unlistThread } from './threads.svelte';
 import { projectReaderMessageSent, projectThreadError } from './threadStatuses.svelte';
 import type { ThreadPaneIngest } from './threadPaneRoles';
 import { mergeThreadRowWithLocal } from './threadRowMerge';
 import { forgetThreadRowFrames, noteThreadPatchFrame, noteThreadRowFrame } from './threadRowFrames';
-import { deferEmptyDraftDeletion } from './emptyDraftCleanup';
+import { applyThreadDeleted } from './emptyDraftCleanup';
 import { GetThread } from './bindings';
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
-import { forgetThread, threadBackend } from '../transport/entityIndex';
+import { threadBackend } from '../transport/entityIndex';
 import { threadHasScope } from '../transport/entityScopes';
 import { TransportError } from '../transport/wsClient';
 import { createStore } from '../utils/store.svelte';
@@ -318,19 +318,6 @@ export function applyThreadErrorNotice(evt: ThreadErrorNoticeEvent): void {
     const paneNext = failed(pane.thread);
     if (paneNext) pane.replaceThread(paneNext);
   }
-}
-
-/**
- * The thread row is gone from SQLite, learned from its broadcast or from a
- * draft save answering not_found. Drop the row, then let panes showing it
- * follow (panes.svelte.ts#followDeletedThread). An empty-draft cleanup this
- * screen started applies its own result first. Repeating it is a no-op.
- */
-export function applyThreadDeleted(id: string): void {
-  removeDeletedThread(id);
-  if (!deferEmptyDraftDeletion(id, () => followDeletedThread(id))) followDeletedThread(id);
-  // Last, so the removal reached the owner's catalog.
-  forgetThread(id);
 }
 
 export function applyThreadUpdated(evt: ThreadUpdateEvent): void {

@@ -5,11 +5,13 @@
 // Anything else that writes to the thread row while the delete is in flight
 // (a picker, a command, a sidebar action) waits for the cleanup to settle and
 // then acts on what the pane shows: the kept thread, or the placeholder.
+import { followDeletedThread } from './deletedDraftThread';
+import { removeDeletedThread } from './threads.svelte';
+import { forgetThread } from '../transport/entityIndex';
 import { createStore } from '../utils/store.svelte';
 
 interface Claim {
   count: number;
-  afterDeletion?: () => void;
   deleted: boolean;
   settled: Promise<boolean>;
   settle: (deleted: boolean) => void;
@@ -17,11 +19,17 @@ interface Claim {
 const store = createStore();
 const pending = store.collection(new Map<string, Claim>());
 
-export function deferEmptyDraftDeletion(threadId: string, afterDeletion: () => void): boolean {
-  const cleanup = pending.get(threadId);
-  if (!cleanup) return false;
-  cleanup.afterDeletion = afterDeletion;
-  return true;
+// A deletion frame, a draft save answering not_found or a successful delete
+// can arrive first. Evict once during cleanup and let the composer restage
+// before the remaining panes follow the deletion.
+export function applyThreadDeleted(threadId: string): void {
+  const claim = pending.get(threadId);
+  if (claim?.deleted) return;
+  if (claim) claim.deleted = true;
+  removeDeletedThread(threadId);
+  if (!claim) followDeletedThread(threadId);
+  // Removal needs the owning computer's catalog.
+  forgetThread(threadId);
 }
 
 export function isEmptyDraftCleanupPending(threadId: string | null | undefined): boolean {
@@ -38,16 +46,13 @@ export async function settleEmptyDraftCleanup(threadId: string | null | undefine
   return cleanup ? cleanup.settled : false;
 }
 
-/**
- * `remove`'s answer for a thread whose cleanup is in flight; true when it
- * failed after the deletion broadcast proved the row gone (the reply was
- * lost, or the delete committed and then reported a cleanup error).
- */
+// Another screen may already have deleted the row by the time our own
+// delete answers false or fails. The broadcast settles that question.
 export async function removedOrDeletionObserved(threadId: string, remove: () => Promise<boolean>): Promise<boolean> {
   try {
-    return await remove();
+    return await remove() || pending.get(threadId)?.deleted === true;
   } catch (error) {
-    if (!pending.get(threadId)?.afterDeletion) throw error;
+    if (!pending.get(threadId)?.deleted) throw error;
     return true;
   }
 }
@@ -68,14 +73,14 @@ export async function withEmptyDraftCleanup(
   try {
     // Use the ordinary restoration path to retain newly typed text.
     const deleted = await removedOrDeletionObserved(threadId, remove);
-    claim.deleted ||= deleted;
+    if (deleted) applyThreadDeleted(threadId);
     await restore(deleted);
   } finally {
     if (--claim.count === 0) {
       pending.delete(threadId);
       // Usually restoration has already moved the pane off the deleted ID.
       // A lost RPC reply must not strand it on a row proven gone by the event.
-      claim.afterDeletion?.();
+      if (claim.deleted) followDeletedThread(threadId);
       claim.settle(claim.deleted);
     }
   }

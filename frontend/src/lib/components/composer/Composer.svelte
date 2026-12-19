@@ -54,10 +54,9 @@
   import { dispatchSend } from './composerSend';
   import { runInterrupt } from '../../stores/threadInterrupt.svelte';
   import { isAssistantDraftMoved } from '../../stores/assistants.svelte';
-  import { isEmptyDraftCleanupPending, removedOrDeletionObserved, settleEmptyDraftCleanup, withEmptyDraftCleanup } from '../../stores/emptyDraftCleanup';
+  import { applyThreadDeleted, isEmptyDraftCleanupPending, removedOrDeletionObserved, settleEmptyDraftCleanup, withEmptyDraftCleanup } from '../../stores/emptyDraftCleanup';
   import { keepDraftInNewThread } from '../../stores/deletedDraftThread';
   import { ticketLinkPending } from '../../stores/threadTicketLinks.svelte';
-  import { applyThreadDeleted } from '../../stores/eventsThreadRows';
   import {
     DeleteEmptyDraftThread,
     GetThreadUserMessageHistory,
@@ -438,9 +437,7 @@
       // what this screen typed meanwhile goes to a new thread. A thread
       // whose state is unknown is left to the backend's row frames.
       emptyDraftCleanupKey = null;
-      const kept = answer?.outcome === 'contested' ? pane.thread : null;
       if (pane.dematerializeEmptyDraftThread()) {
-        if (kept) prependThread(kept);
         const replacementId = await pane.ensureMaterializedThread();
         if (replacementId) resetTextareaHeight();
       }
@@ -483,7 +480,8 @@
     untrack(() => {
       if (draftHasContentOrSource) {
         emptyDraftCleanupKey = null;
-        if (pane.thread && !getThreadById(threadId)) {
+        // Until cleanup settles, new text may belong to a different row.
+        if (pane.thread && !isEmptyDraftCleanupPending(threadId) && !getThreadById(threadId)) {
           prependThread(pane.thread);
         }
         return;

@@ -1353,7 +1353,6 @@ const STORE_CYCLE_MEMBERS: readonly string[] = [
   'lib/stores/agentPane.svelte.ts',
   'lib/stores/companionPanes.svelte.ts',
   'lib/stores/companionStash.ts',
-  'lib/stores/deletedDraftThread.ts',
   'lib/stores/newThreadDefaults.ts',
   'lib/stores/panes.svelte.ts',
   'lib/stores/reviewPane.svelte.ts',
