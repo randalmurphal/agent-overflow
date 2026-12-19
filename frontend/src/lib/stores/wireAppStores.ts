@@ -8,12 +8,15 @@
 // A module outside the startup graph (a lazy chunk, or a component module
 // the stores layer cannot import) installs its own wiring as it loads;
 // `lib/architecture.test.ts` holds both rules.
+import { wireAgentPane } from './agentPane.svelte';
 import { wireBackgroundTaskOutput } from './backgroundTaskOutput.svelte';
 import { wireBrowserActions } from './browserActions';
 import { wireBrowserActionWire } from './browserActionWire';
 import { wireBrowserCompanion } from './browserCompanion.svelte';
 import { wireBrowserDownloads } from './browserDownloads.svelte';
 import { wireBrowserPageChords } from './browserPageChords';
+import { wireCompanionPanes } from './companionPanes.svelte';
+import { wireCompanionStash } from './companionStash';
 import { wireComputerCatalogWriter } from './computerCatalogWriter';
 import { wireDiffReviewComments } from './diffReviewComments.svelte';
 import { wireEditors } from './editors.svelte';
@@ -48,12 +51,15 @@ import { createStore } from '../utils/store.svelte';
 
 /** Every startup module's wiring. */
 const APP_STORE_WIRING: readonly (() => () => void)[] = [
+  wireAgentPane,
   wireBackgroundTaskOutput,
   wireBrowserActions,
   wireBrowserActionWire,
   wireBrowserCompanion,
   wireBrowserDownloads,
   wireBrowserPageChords,
+  wireCompanionPanes,
+  wireCompanionStash,
   wireComputerCatalogWriter,
   wireDiffReviewComments,
   wireEditors,

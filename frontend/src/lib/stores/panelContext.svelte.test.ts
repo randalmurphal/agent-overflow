@@ -10,7 +10,6 @@ import {
   getPaneLayoutItems,
 } from './paneLayout.svelte';
 import {
-  installCompanionPanes,
   isCompanionOpen,
 } from './companionPanes.svelte';
 import {
@@ -30,7 +29,6 @@ async function mountedPane(items = [makeItem({ id: 'item-1' })]) {
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
 });
 
 afterEach(() => {

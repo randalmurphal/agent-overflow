@@ -12,11 +12,10 @@ import { appStorageGet, appStorageSet } from './appStorage';
 import {
   closeCompanion,
   getCompanionPane,
-  installCompanionPanes,
   isCompanionOpen,
   openCompanion,
 } from './companionPanes.svelte';
-import { installCompanionStash, stashCompanions } from './companionStash';
+import { stashCompanions } from './companionStash';
 import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 import { onPaneReveal } from './uiChannels';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
@@ -70,8 +69,6 @@ async function openSideChatOn(sourcePaneId: string, thread: Thread = SIDE): Prom
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
-  installCompanionStash();
   installPaneMocks();
   replaceAllThreads([A, B]);
   setBindingMock('DiscardSideChat', async () => ({}));

@@ -4,7 +4,7 @@ import { clearCommandRegistry, type CommandContext } from '../stores/commandRegi
 import { registerBrowserCommands } from '../stores/browserCommands.svelte';
 import { applyBrowserCompanionState } from '../stores/browserCompanion.svelte';
 import { attachBrowserPaneForTest } from '../../test/helpers/browserPane';
-import { installCompanionPanes, openCompanion } from '../stores/companionPanes.svelte';
+import { openCompanion } from '../stores/companionPanes.svelte';
 import { createPane, focusPane } from '../stores/panes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../stores/paneLayout.svelte';
 import { makeCommandContext } from '../stores/builtinCommands.svelte';
@@ -41,7 +41,6 @@ describe('shell chords', () => {
     clearCommandRegistry();
     resetKeybindingsStore();
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
     openCompanion('main', 'browser');

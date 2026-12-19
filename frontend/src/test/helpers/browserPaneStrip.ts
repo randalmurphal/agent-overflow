@@ -12,7 +12,7 @@ import PaneHost from '../../lib/components/panes/PaneHost.svelte';
 import '../../lib/components/browser/BrowserPane.svelte';
 import { createPane } from '../../lib/stores/panes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
-import { installCompanionPanes, openCompanion } from '../../lib/stores/companionPanes.svelte';
+import { openCompanion } from '../../lib/stores/companionPanes.svelte';
 import type { BrowserPaneRectReport } from '../../lib/stores/browserPaneRectSender';
 import { resetAirspaceForTest } from '../../lib/utils/paneAirspace.svelte';
 import { __setTransportStatusForTest, getTransportStatus } from '../../lib/stores/transportStatus.svelte';
@@ -48,7 +48,6 @@ export async function mountBrowserPaneStrip(options: BrowserPaneStripOptions): P
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;top:0;left:0;width:1200px;height:500px;display:flex';
   document.body.append(host);
-  installCompanionPanes();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 500 }]);
   createPane('main').replaceThread(makeThread({ id: options.threadId }));
   openCompanion('main', 'browser');

@@ -21,7 +21,7 @@ import {
 } from './browserCompanion.svelte';
 import { addressFocusIntent, armAddressFocus, focusBrowserAddressBar, hasAddressFocusBoxForTest, registerBrowserAddressBar, settleAddressFocus, takeAddressFocus } from './browserAddressFocus.svelte';
 import { removeDeletedThread } from './threads.svelte';
-import { closeCompanion, companionForSource, installCompanionPanes } from './companionPanes.svelte';
+import { closeCompanion, companionForSource } from './companionPanes.svelte';
 import { getPromotedPaneId, promotePane, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { onPaneReveal } from './uiChannels';
 import { createPane, focusPane, getPane } from './panes.svelte';
@@ -53,7 +53,6 @@ const page = (url: string, title: string) => ({ id: 'page-1', url, title, canGoB
 describe('the chat header browser button', () => {
   beforeEach(() => {
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: 'thread-browser' }));
     enableBrowser();
@@ -359,7 +358,6 @@ describe('the chat header browser button', () => {
 describe('pane.close on a browser companion', () => {
   beforeEach(() => {
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: 'thread-browser' }));
     applyBrowserCompanionState({
@@ -591,7 +589,6 @@ describe('a thread whose ownership two computers claim', () => {
 
   beforeEach(() => {
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     stageBackend({ id: 'remote', backendId: 'remote' });
     noteThread(THREAD, HOME_BACKEND, 4);
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
@@ -632,7 +629,6 @@ describe('opening a browser tab', () => {
 
   beforeEach(() => {
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
   });
@@ -762,7 +758,6 @@ describe('numbering the user\'s tab selections', () => {
 
   beforeEach(() => {
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
     applyBrowserCompanionState(shown);

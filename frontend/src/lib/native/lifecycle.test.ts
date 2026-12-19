@@ -26,7 +26,6 @@ import {
   type PaneLayoutItem,
 } from '../stores/paneLayout.svelte';
 import {
-  installCompanionPanes,
   isCompanionOpen,
   openCompanion,
 } from '../stores/companionPanes.svelte';
@@ -59,7 +58,6 @@ function rect(left: number, right: number): DOMRect {
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
   // The app installs the terminal drawer's toggle at startup.
   setStepBackTerminalToggle(runTerminalToggle);
   setCompactLayoutForTest(true);

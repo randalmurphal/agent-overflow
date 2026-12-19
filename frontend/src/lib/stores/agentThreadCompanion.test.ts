@@ -11,11 +11,9 @@ import { openAgentThreadCompanion, openAgentThreadCompanionAsPane } from './agen
 import {
   closeCompanion,
   getCompanionPane,
-  installCompanionPanes,
   isCompanionOpen,
   openCompanion,
 } from './companionPanes.svelte';
-import { installCompanionStash } from './companionStash';
 import { onPaneReveal } from './uiChannels';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
@@ -52,8 +50,6 @@ async function source(): Promise<void> {
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
-  installCompanionStash();
   installPaneMocks();
   // A switch answers with the thread as its computer holds it.
   setBindingMock('SwitchThread', async (threadId: unknown) =>

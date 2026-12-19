@@ -10,7 +10,7 @@ import { paneForTest, watchBrowserThreadForTest } from '../../../test/helpers/br
 import { openBrowserTab } from '../../stores/browserActions';
 import { BROWSER_FIND_DEBOUNCE_MS, BROWSER_FIND_STOP_ATTEMPTS, BROWSER_FIND_STOP_RETRY_MS } from '../../stores/browserFind.svelte';
 import { closePaneFind, hasPaneFindProvider, isPaneFindOpen, openPaneFind } from '../../stores/paneFind.svelte';
-import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
+import { openCompanion } from '../../stores/companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createPane } from '../../stores/panes.svelte';
 import { getToasts } from '../../stores/toast.svelte';
@@ -189,7 +189,6 @@ describe('<BrowserPane> find', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     resetAll();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
     openCompanion('main', 'browser');
@@ -382,7 +381,6 @@ describe('<BrowserPane> tab lifecycle', () => {
 
   beforeEach(() => {
     resetAll();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
     openCompanion('main', 'browser');

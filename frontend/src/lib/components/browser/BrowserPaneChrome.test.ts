@@ -5,7 +5,7 @@ import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
 import { focusBrowserAddressBar } from '../../stores/browserAddressFocus.svelte';
-import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
+import { openCompanion } from '../../stores/companionPanes.svelte';
 import { getPromotedPaneId, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createPane } from '../../stores/panes.svelte';
 import { BROWSER_FILE_SEARCH_DEBOUNCE_MS } from './browserFileSearch.svelte';
@@ -44,7 +44,6 @@ describe('<BrowserPane> chrome', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     resetAll();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
     openCompanion('main', 'browser');

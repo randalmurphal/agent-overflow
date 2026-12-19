@@ -26,8 +26,6 @@
     loadPersistedPaneLayout,
   } from './lib/stores/paneLayoutPersistence';
   import { flushPaneLayoutPersistence, paneLayoutMutationRevision, setPaneLayoutItems } from './lib/stores/paneLayout.svelte';
-  import { installCompanionPanes } from './lib/stores/companionPanes.svelte';
-  import { installCompanionStash } from './lib/stores/companionStash';
   import { flushAppStorage, hydrateAppStorage } from './lib/stores/appStorage';
   import { loadClientPreferences } from './lib/stores/frontendPreferences.svelte';
   import { loadSettings, getSettings } from './lib/stores/settings.svelte';
@@ -585,8 +583,6 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
         await loadPersistedPaneLayout(threads, restoreRevision);
         if (disposed) return;
         installPaneLayoutPersistence();
-        installCompanionPanes();
-        installCompanionStash();
         await Promise.race([
           highlightTablesWarm,
           new Promise((resolve) => life.timeout(() => resolve(undefined), 1500)),

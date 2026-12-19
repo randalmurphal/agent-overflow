@@ -14,7 +14,8 @@ import PaneFindBar from '../components/panes/PaneFindBar.svelte';
 import { createThreadPane } from './thread.svelte';
 import { resetSidebarCursorStore, setSidebarCursorForTest } from './sidebarCursor.svelte';
 import { getCompactScreen, noteCompactPaneShown, setCompactLayoutForTest, showCompactList, showCompactThread } from './layoutMode.svelte';
-import { companionForSource, installCompanionPanes, isCompanionOpen, openCompanion } from './companionPanes.svelte';import { stepBack } from './stepBack';
+import { companionForSource, isCompanionOpen, openCompanion } from './companionPanes.svelte';
+import { stepBack } from './stepBack';
 import {
   getActiveTurn,
   projectSendStarted,
@@ -1536,7 +1537,6 @@ describe('pane find under compact', () => {
 
   beforeEach(() => {
     clearCommandRegistry();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'a', paneId: 'a', kind: 'thread', widthPx: 412 }]);
     setKeybindingsForTest([...KEYBINDING_DEFAULTS]);
   });
@@ -2331,7 +2331,6 @@ describe('pane navigation into a terminal pane', () => {
     // Mod+W from the composer of the pane it closes: the caret goes to the
     // pane focus falls to, not to <body>, and a caret elsewhere stays.
     it(`pane.close carries a caret typing in the closed ${kind} pane to the pane focus falls to`, () => {
-      installCompanionPanes();
       const left = createThreadPane({ paneId: 'main' });
       left.replaceThread(makeFixtureThread({ id: 'left', mode: 'chat' }));
       registerPaneForTest('main', left);
@@ -2777,7 +2776,6 @@ describe('compact-gated commands', () => {
   // The list screen shows no pane, and the thread screen only the one its
   // strip shows: pane.close closes that one, whichever pane holds focus.
   it('closes the pane the screen shows, and none on the compact list', () => {
-    installCompanionPanes();
     const pane = readyPane();
     registerPaneForTest('a', pane);
     setPaneLayoutItemsForTest([{ id: 'a', paneId: 'a', kind: 'thread', widthPx: 640 }]);
@@ -2803,7 +2801,6 @@ describe('compact-gated commands', () => {
   // Focus a browser on the desktop, then the compact list covers it: the
   // close chord is not the browser's, nor any pane's.
   it('sends neither a tab close nor a pane close from the compact list while a browser holds focus', async () => {
-    installCompanionPanes();
     setKeybindingsForTest([...KEYBINDING_DEFAULTS]);
     const pane = readyPane();
     registerPaneForTest('a', pane);
@@ -2839,7 +2836,6 @@ describe('compact-gated commands', () => {
   // place in its mount's order: Mod+W is not taken, closing neither a tab
   // nor the pane, and is the browser's once the attach answers.
   it('leaves Mod+W untaken on a browser pane whose attach has not answered', async () => {
-    installCompanionPanes();
     setKeybindingsForTest([...KEYBINDING_DEFAULTS]);
     const pane = readyPane();
     registerPaneForTest('a', pane);
@@ -2886,7 +2882,6 @@ describe('compact-gated commands', () => {
 
   // A promoted pane covers the strip: the keyboard's pane is the one shown.
   it('closes the promoted pane on the desktop while focus is on one it covers', () => {
-    installCompanionPanes();
     const pane = readyPane();
     registerPaneForTest('a', pane);
     setPaneLayoutItemsForTest([{ id: 'a', paneId: 'a', kind: 'thread', widthPx: 640 }]);
