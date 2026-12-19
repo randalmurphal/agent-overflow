@@ -20,13 +20,14 @@ import {
 } from './agentPane.svelte';
 import {
   createPane,
+  destroyPane,
+  hydrateRestoredPaneRegistry,
   focusPane,
   getAllPanes,
   getFocusedPaneId,
   mountThreadInPane,
   openEmptyPane,
   resetPaneRegistry,
-  setPanePersistenceHandler,
 } from './panes.svelte';
 import {
   installPaneLayoutPersistence,
@@ -114,7 +115,7 @@ function makeSavedLayoutV1(
 // A reload: the closing page's panes go without saving the layout, and the
 // next page saves again.
 function reloadPanes(): void {
-  setPanePersistenceHandler(null);
+  setPaneLayoutPersistenceHandlers(null);
   resetPaneRegistry('main');
   installPaneLayoutPersistence();
 }
@@ -842,6 +843,34 @@ describe('pane layout persistence', () => {
     ], 'left'));
     expect(mocks.writeCount).toBeGreaterThan(0);
     expect(localStorage.getItem(LEGACY_KEY)).toBeNull();
+  });
+
+  it.each(['retarget', 'recreate'])('keeps a pane after %s while its old restore fails', async (action) => {
+    const slow = makeFixtureThread({ id: 'loading' });
+    const bad = makeThreadThatThrowsDuringSwitch('failed');
+    setPaneLayoutItemsForTest([
+      { id: 'slow', paneId: 'slow', kind: 'thread', widthPx: 600 },
+      { id: 'slot', paneId: 'slot', kind: 'thread', widthPx: 600 },
+    ]);
+    installPaneMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let finish!: () => void;
+    setBindingMock('SwitchThread', (id: string) => id === slow.id
+      ? new Promise<Thread>((resolve) => { finish = () => resolve(slow); })
+      : Promise.resolve(makeFixtureThread({ id })));
+    const restore = hydrateRestoredPaneRegistry([
+      { paneId: 'slow', thread: slow }, { paneId: 'slot', thread: bad },
+    ], 'slot');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    if (action === 'recreate') destroyPane('slot');
+    const replacement = createPane('slot');
+    await mountThreadInPane(makeFixtureThread({ id: 'new' }), replacement);
+    finish();
+    await restore;
+    expect(getAllPanes().get('slot')).toBe(replacement);
+    expect(replacement.threadId).toBe('new');
+    expect(getPaneLayoutItems().map(item => item.paneId)).toContain('slot');
+    expect(getFocusedPaneId()).toBe('slot');
   });
 
   it('continues restoring other panes when one pane hydration fails', async () => {

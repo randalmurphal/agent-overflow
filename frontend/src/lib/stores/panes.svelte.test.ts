@@ -1,4 +1,4 @@
-import { makeThread as makeBaseThread } from '../../test/helpers/chat';
+import { installPaneMocks, makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPane,
@@ -27,7 +27,6 @@ import {
   panesShowingThread,
   registerPaneForTest,
   revealPane,
-  setPanePersistenceHandler,
   syncThread,
 } from './panes.svelte';
 import { onPaneReveal } from './uiChannels';
@@ -41,6 +40,7 @@ import {
   getPaneLayoutItems,
   setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
+  setPaneLayoutPersistenceHandlers,
 } from './paneLayout.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { resetRegistry } from '../../test/resetRegistry';
@@ -399,6 +399,30 @@ describe('panes store', () => {
       expect(mounted).toEqual([['main', 'browser-return']]);
     });
 
+    it.each(['switch', 'return', 'recreate'])('reports only the current mount after a %s', async (action) => {
+      installPaneMocks();
+      const a = makeFixtureThread({ id: 'first' });
+      const b = makeFixtureThread({ id: 'second' });
+      const pane = createPane('main');
+      const mounted = vi.fn();
+      const off = addPaneThreadMountedObserver(mounted);
+      let finish!: () => void;
+      setBindingMock('SwitchThread', () => new Promise<Thread>((resolve) => { finish = () => resolve(a); }));
+      const first = mountThreadInPane(a, pane);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      if (action === 'recreate') destroyPane('main');
+      const target = createPane('main');
+      installPaneMocks();
+      if (action !== 'recreate') await mountThreadInPane(b, target);
+      if (action !== 'switch') await mountThreadInPane(a, target);
+      expect(mounted).toHaveBeenLastCalledWith('main', target.threadId);
+      mounted.mockClear();
+      finish();
+      await first;
+      expect(mounted).not.toHaveBeenCalled();
+      off();
+    });
+
     it('focusPane sets logical focus without dispatching a reveal', () => {
       createPane('left');
       createPane('right');
@@ -647,7 +671,7 @@ describe('panes store', () => {
       const thread = makeFixtureThread({ id: 'after-reset' });
       mockThreadSwitch(thread);
       const persisted = vi.fn();
-      setPanePersistenceHandler(persisted);
+      setPaneLayoutPersistenceHandlers({ immediate: persisted, debounced: vi.fn(), flush: async () => {} });
       finishRestore?.();
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
       persisted.mockClear();

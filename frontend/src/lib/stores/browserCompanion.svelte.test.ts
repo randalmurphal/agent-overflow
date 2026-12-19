@@ -16,8 +16,8 @@ import {
 import { BROWSER_FIND_DEBOUNCE_MS, createBrowserFind } from './browserFind.svelte';
 import { closeCompanion, companionForSource } from './companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
-import { createPane, getFocusedPaneId, getPane } from './panes.svelte';
-import { makeThread } from '../../test/helpers/chat';
+import { createPane, getFocusedPaneId, getPane, mountThreadInPane } from './panes.svelte';
+import { installPaneMocks, makeThread } from '../../test/helpers/chat';
 import { attachBrowserPaneForTest, openBrowserPaneForTest } from '../../test/helpers/browserPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { flushSync } from 'svelte';
@@ -201,6 +201,26 @@ describe('browser companion state routing', () => {
       threadId: 'other-thread',
       pages: [page('https://example.com', 'Example')],
     });
+    expect(companionForSource('main', 'browser')).toBeNull();
+  });
+
+  it('keeps a late mount from opening a moved thread’s browser beside its replacement', async () => {
+    installPaneMocks();
+    const first = makeThread({ id: 'moving' });
+    let finish!: () => void;
+    setBindingMock('SwitchThread', () => new Promise<typeof first>((resolve) => { finish = () => resolve(first); }));
+    const opening = mountThreadInPane(first, 'main');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    installPaneMocks();
+    await mountThreadInPane(makeThread({ id: 'replacement' }), 'main');
+    await mountThreadInPane(first, createPane('other'));
+    applyBrowserCompanionState({
+      kind: 'state', threadId: first.id, visible: true,
+      pages: [page('https://example.com', 'Example')],
+    });
+    expect(companionForSource('other', 'browser')).not.toBeNull();
+    finish();
+    await opening;
     expect(companionForSource('main', 'browser')).toBeNull();
   });
 

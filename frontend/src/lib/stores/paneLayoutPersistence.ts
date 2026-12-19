@@ -36,7 +36,6 @@ import {
   getFocusedThreadPaneId,
   hydrateRestoredPaneRegistry,
   resetPaneRegistry,
-  setPanePersistenceHandler,
 } from './panes.svelte';
 
 // Persisted per client via appStorage (ui_state table): pane layout is
@@ -494,7 +493,6 @@ export function installPaneLayoutPersistence(): void {
     debounced: persistPaneLayoutDebounced,
     flush: flushPendingPaneLayoutPersistence,
   });
-  setPanePersistenceHandler(persistPaneLayout);
 }
 
 export async function waitForPaneLayoutPersistenceForTest(): Promise<void> {
