@@ -1,9 +1,9 @@
 // Shared reactive state for an entity with a backend resource.
 //
-// The first attachment acquires the resource. Later attachments share
-// it, even across disconnect and reconnect. The last release tears it
-// down. Each attachment has its own id because consumers may supply the
-// same context, including undefined.
+// The first attachment acquires the resource and the last release tears
+// it down. Attachments survive a disconnect. The store releases the
+// resource and reacquires it on reconnect. Each attachment has its own
+// id because consumers may supply the same context, including undefined.
 //
 // Events, RPC results and refreshes all pass through apply and onApply.
 // Values are raw signals. Replace a snapshot as a whole or use keepValue
