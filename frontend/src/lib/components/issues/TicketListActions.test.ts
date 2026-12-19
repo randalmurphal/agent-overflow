@@ -6,6 +6,7 @@
 // one thread on the tickets with the text; and each action says why it is
 // off.
 
+import '../../../test/helpers/paneFactory';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { createRawSnippet, tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';

@@ -5,6 +5,7 @@
 // thread, the defaults saved under the revision read, and the thread
 // opening only when every step held.
 
+import '../../test/helpers/paneFactory';
 import { describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import type { DetailView, SetupView, TicketSubscription, TicketView, WriteView } from '../../../bindings/agent-overflow/internal/trackerapp/models';

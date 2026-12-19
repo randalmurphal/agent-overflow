@@ -1,3 +1,4 @@
+import '../../../test/helpers/paneFactory';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render, waitFor } from '@testing-library/svelte';
