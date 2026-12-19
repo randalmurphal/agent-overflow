@@ -361,6 +361,16 @@ enough ownership evidence to reject stale replies.
 Keep `thread.svelte.ts` as the pane facade and the pane's item window
 as the only reactive copy. Route changes by ownership.
 
+- `paneLayout.svelte.ts` owns pane order and widths. `panes.svelte.ts`
+  owns the thread pane registry and publishes completed mounts.
+- `companionPanes.svelte.ts` tracks mounted companions. `companionStash.ts`
+  restores them by thread. `threadPaneCompanions.ts` supplies the actions
+  bound at pane creation. Standalone tests can use
+  [paneFactory.ts](../../test/helpers/paneFactory.ts) to load that wiring.
+- `threadDraftPlaceholder.svelte.ts` adopts or discards a draft.
+  `newThreadDefaults.ts` reaches live placeholders through `wirePanes`.
+  `emptyDraftCleanup.ts` handles confirmed deletion and
+  `deletedDraftThread.ts` rescues unsaved drafts before teardown.
 - `threadSwitchLoad.svelte.ts` verifies incoming history.
   `threadTimelineWindow.svelte.ts` owns bounds and paging.
 - `threadItems.ts` and `threadItemUpserts.ts` merge items.

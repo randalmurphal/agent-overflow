@@ -979,33 +979,20 @@ transfer, which expire with receipts.
 - Caller archived: open requests get `notify = 0`; a later
   `thread_status` with `notify: true` on one still open re-arms it, and
   delivery for a re-armed request unarchives the caller (the two spec rules, reconciled).
-- Boot (`initSubsystems`): every receipt in `accepted` or `running`
-  becomes `interrupted`; every `scratch_threads` row is deleted with its
-  thread; the poller resumes; the search build resumes.
+- At boot, `heldReceiptAtBoot` distinguishes interrupted requests from
+  receipts still waiting for their thread to settle.
+  `finishThreadRequestSweepAtBoot` checks each inventoried scratch thread's
+  request token and mode again when claiming deletion.
 
 ## `/side-chat` and scratch threads in the UI
 
-- `scratch` joins the hidden modes in `utils/threadModes.ts`, and the
-  timeline and composer treat it as `chat` for rendering (one mapping in
-  the mode helpers, checked wherever `mode` picks a layout).
-- `/side-chat` is an intercepted composer command
-  (`INTERCEPTED_COMMANDS` and `runInterceptedCommand`, the `runClear`
-  precedent). It calls a new binding `ForkSideChat(threadID)` which uses
-  `forkThreadTail` with `Mode: scratch`, the source's runtime mode, and
-  title `Side chat: <title>`, then opens companion kind `side-chat` via
-  `openCompanion` beside the source. `side-chat` joins
-  `isEphemeralCompanionKind`, `COMPANION_SHAPED_PANE_ID`, and stays out of
-  `isPersistedCompanionKind`. `CompanionPane.svelte` loads the ordinary
-  thread pane for it.
-- Closing the pane (explicitly, with its source, or on a source thread
-  change through `closeCompanionsForSource`) calls `DeleteThread` on the
-  fork. A boot sweep covers any pane that never got to close.
-- Keep: a `PaneHeaderIconButton` calling `PromoteScratchThread(threadID)`,
-  which sets `mode = return_mode` from `scratch_threads`, deletes that
-  row, and emits the thread change; the frontend swaps the companion for
-  a normal thread pane in place through the pane layout's replace path.
-- Works on remote-owned threads through `withBackendTarget`, since the
-  fork and the pane both address the owning backend.
+See the [side chat contract](../specs/agent-thread-tools.md#side-chat-q11-q12-q22)
+for placement, Keep and navigation. `sideChat.ts` opens the fork from
+`ForkSideChat` and handles promotion through `PromoteScratchThread`.
+`companionStash.ts` hides the pane when its source leaves the thread and
+checks that the fork is still scratch before reopening it. An explicit
+close goes through `DiscardSideChat` in `app_side_chat.go`. The store checks
+scratch ownership in the same transaction that claims deletion.
 
 ## Origin chip and settings
 
