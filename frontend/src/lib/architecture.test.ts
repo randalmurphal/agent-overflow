@@ -1346,16 +1346,6 @@ function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[]
   return cycles;
 }
 
-// Check store cycles over every import form. The remaining cycle runs
-// through the pane registry, the thread facade and its draft defaults.
-// A module that joins a cycle fails, and so does a listed module that left.
-const STORE_CYCLE_MEMBERS: readonly string[] = [
-  'lib/stores/newThreadDefaults.ts',
-  'lib/stores/panes.svelte.ts',
-  'lib/stores/thread.svelte.ts',
-  'lib/stores/threadDraftPlaceholder.svelte.ts',
-];
-
 describe('architecture', () => {
   // Each file's text is read, reduced to the facts the rules need, and
   // dropped — holding ~800 whole sources for the lifetime of the suite bought
@@ -1425,7 +1415,7 @@ describe('architecture', () => {
     ).toEqual([]);
   });
 
-  it('keeps lib/stores/ import cycles to the frozen members, shrink-only', () => {
+  it('keeps lib/stores/ free of import cycles', () => {
     const graph = new Map<string, Set<string>>();
     for (const entry of edges) {
       if (entry.layer !== 'stores') continue;
@@ -1433,15 +1423,9 @@ describe('architecture', () => {
     }
     expect(graph.size).toBeGreaterThan(200);
 
-    const onCycle = new Set(importCycles(graph).flat());
-    const frozen = new Set(STORE_CYCLE_MEMBERS);
     expect(
-      [...onCycle].filter((module) => !frozen.has(module)).sort(),
-      'lib/stores/ modules newly on an import cycle. Move the shared type or pure helper down (lib/types/, lib/utils/), or into the lower store.',
-    ).toEqual([]);
-    expect(
-      STORE_CYCLE_MEMBERS.filter((module) => !onCycle.has(module)),
-      'STORE_CYCLE_MEMBERS lists modules no longer on a cycle. The list is shrink-only: delete them.',
+      importCycles(graph),
+      'Import cycles inside lib/stores/. Move the shared declaration into the lower module.',
     ).toEqual([]);
   });
 

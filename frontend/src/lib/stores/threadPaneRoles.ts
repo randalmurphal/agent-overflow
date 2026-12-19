@@ -67,6 +67,7 @@ import type { ApplyItemUpsertsToWindowResult } from './threadItemUpserts';
 import type { TextWindow } from '../utils/liveText';
 import type { TimelineCursorLike } from './threadItems';
 import type {
+  DraftPlaceholderDefaults,
   LoadOlderResult,
   LoadUntilItemResult,
   PaneErrorKind,
@@ -424,4 +425,12 @@ export interface ThreadPaneIngest {
   readonly applyEffectiveModel: (model: string, revision: number) => void;
   readonly replaceThread: (nextThread: Thread) => void;
   readonly refreshFromBackend: (requireItems?: boolean) => Promise<void>;
+}
+
+/** Live placeholders that receive project defaults and gap recovery. */
+export interface DraftDefaultsPane {
+  readonly paneId: string;
+  readonly thread: Thread | null;
+  readonly hasDraftPlaceholder: boolean;
+  applyDraftPlaceholderDefaults(defaults: DraftPlaceholderDefaults): boolean;
 }
