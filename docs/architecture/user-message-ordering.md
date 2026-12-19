@@ -61,9 +61,13 @@ The snapshot is additive: old clients without it retain legacy consumption,
 and old hosts ignore it. Both ends must be updated for matching-draft protection.
 Losing the client before acceptance must not erase an already saved draft.
 
-This does not promise exactly-once delivery across a host crash between the
-provider write and history persistence. Provider transcripts remain crash
-recovery's authority; an unconfirmed delivery must not be blindly resent.
+A missing reply after a direct write leaves delivery uncertain.
+`resolveDirectSendError` drains buffered events before checking for a
+Codex echo. For ACP, the app stamps the provider item ID before the
+write, so its presence cannot confirm delivery. Without confirmation,
+`send_unconfirmed` warns the person before another attempt. A Codex
+timeout keeps the pending entry for a late echo. A closed connection releases it. Neither outcome ends
+a running turn on the provider's behalf.
 
 App-injected agent sends carry their own identity. A message one thread's
 agent sends to another is admitted through the same door as a composer send,
@@ -198,42 +202,37 @@ A send Claude retires without `started` never reached the model. It leaves
 the registry for the thread's undelivered list, and its row is deleted when its
 text returns to the composer. After `cancelled` the session lives on, so it
 returns at once (`queue_restored`, reason `not_delivered`). After `discarded`
-the session is ending: it returns with the rest of the queue in the
-session-end restore, in queue order, or when a replacement session starts, or
-is dropped with the queue by a Stop.
-Otherwise a send stays pending until its session ends, and no longer: a row
-carries `pendingFlush` only while its send is in the live registry. Every
-teardown takes the registry's unconfirmed sends before the triage cleanup
-sweeps it (`settleQueueForTeardown`): a death, a removed worktree or a
-reconnect returns them to the composer, and a Stop drops them with the queue,
-deleting their rows (`queue_restored`, reason `dropped`). A send the provider
-did consume is confirmed instead. Only the person's text ever returns to the
-composer: what the app wrote in a send (an answer, a reminder, a completion, a
-wake, an outside send) goes back to its owner or is recorded as not delivered
-(`agentPartsNotTakenIn`), and a joined send gives up those members by the
-parts its dispatch recorded (`agentmeta.JoinedPart`).
-A crash runs no teardown: the boot restore (`restoreDurableFlushQueueAtBoot`)
-takes back each main-timeline user row still marked `pendingFlush` that is
-residue, in its thread's last turn and written by that thread, retires it and
-returns the person's text in it to the composer (`unconfirmedRowAtBoot`). A
-joined row that carries the app's messages splits by its recorded parts, and
-one whose parts no longer describe its text is restored whole. A queue row
-that survived beside it as a copy of a message it carries adds no text: the
-row is the unit of the person's text. A queue row whose message a row the
-provider confirmed carries was delivered and is dropped. On restart, a message with
-an unresolved dispatch returns to the composer with a warning that the
-provider may have received it. The app never retries that write on its own.
-A marked row a
-later turn follows is history a later session ran with: the boot leaves it
-and the composer alone, and the store refuses to retire it
-(`ErrUserRowIsHistory`). A live restore, drop or dispatch reads such a row's
-message as delivered and settles it rather than taking it back or queueing it
-again (`withoutDeliveredHistory`, `commitFlushGroup`). A row whose send never
-reached the provider is marked `confirmedUnrun` when it goes back on the
-queue (`dispatchFlushGroup`), so no later turn makes it history. Migration
-v152 cleared the marks earlier builds left on such rows. The draft, the queue
-rows and the retired rows are written in one transaction, so a crash cannot
-repeat or lose the text.
+the message follows the queue through session teardown or replacement.
+
+Session teardown takes unconfirmed sends before clearing live state.
+Session death and **Terminate session** restore the person's text to the
+composer. An explicit `StopSession` or archive drops the queue. Composer
+Stop interrupts the turn and waits for the provider's terminal event
+([Stop and revert](revert-modes.md)). See the
+[app guide](../../internal/app/AGENTS.md) for other teardown paths.
+
+App messages follow their own recovery rules. Answers, reminders and
+remote completions return to their owners. At boot, the app records
+undelivered outside sends, releases loop or watch wakes, and discards
+prompts whose worker session ended (`discardAgentWakeAtBoot`).
+A joined send identifies its members by their recorded parts
+(`agentmeta.JoinedPart`).
+
+At boot, `restoreDurableFlushQueueAtBoot` checks the queue rows against
+the timeline. It restores an unconfirmed `pendingFlush` row in the last
+turn once, even if several queue rows name it. A joined row whose parts
+no longer describe its text is restored whole. Confirmed deliveries and
+rows followed by a later turn stay in history (`ErrUserRowIsHistory`).
+A deferred write may have no timeline row yet. Boot recovers the person's
+text from the bound queue rows. Both this recovery and a restored quiet
+row carry a warning that the provider may already have received the
+message. The app never automatically resends that text.
+
+Live restore, drop and dispatch also leave delivered history intact
+(`withoutDeliveredHistory`, `commitFlushGroup`). When a send provably
+never ran, its requeued timeline row carries `confirmedUnrun` so a later
+turn cannot make it history. Draft restoration and retirement of the
+queue and timeline rows share one transaction.
 
 The first matched confirmation captures placement before fallible cache writes. A stable
 predecessor identifies that boundary; retries must never ask for the current tail.
