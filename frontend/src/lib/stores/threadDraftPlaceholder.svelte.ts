@@ -198,7 +198,8 @@ export function createThreadDraftPlaceholder(
       );
     } catch (err) {
       console.error('Failed to move placeholder terminals:', err);
-      if (draftPlaceholder?.id === placeholderId) closeDraftPlaceholderTerminals(placeholderId);
+      if (draftPlaceholder?.id !== placeholderId) return;
+      closeDraftPlaceholderTerminals(placeholderId);
       addErrorToast(`Could not keep terminal open: ${errString(err)}`, err);
     }
   }
@@ -365,10 +366,11 @@ export function createThreadDraftPlaceholder(
   function discard(): void {
     if (!draftPlaceholder) return;
     const { id } = draftPlaceholder;
+    // The incoming thread commits even if a cleanup reports an error.
+    releasePlaceholder(id);
     closeDraftPlaceholderTerminals(id);
     clearWorktreeIntent(id);
     evictDiffSpansForThread(id);
-    releasePlaceholder(id);
   }
 
   function adoptMaterializedDraftThread(materializedThread: Thread): void {

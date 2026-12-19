@@ -672,6 +672,7 @@ describe('grouped draft lifecycle', () => {
     reject(new Error('Old terminal'));
     expect(await creating).toBeNull();
     expect(pane.showTerminal).toBe(true);
+    expect(getToasts().some(t => t.message.includes('Old terminal'))).toBe(false);
     expect(remove.mock.calls).toEqual([['late']]);
     pane.clear();
   });

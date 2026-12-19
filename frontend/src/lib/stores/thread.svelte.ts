@@ -708,8 +708,8 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     // state before reporting callback failures, so an aborted clear leaves a
     // coherent settled pane that can be cleared again.
     streamingReveal.disposeAll();
-    draftState.discard();
     assignThread(null);
+    draftState.discard();
     updateEffectiveModel('');
     replaceTimelineItems([]);
     rowUiState.clear();
