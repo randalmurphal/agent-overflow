@@ -21,6 +21,7 @@ import (
 // the thread mutation lock. Complete the turn on each side of that
 // put-back. Both orders should send the message once after the refusal.
 func TestHandoffQueueBoundaryOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                        string
 		early, arrival, refuseAgain bool

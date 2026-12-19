@@ -99,14 +99,12 @@ type QueuedFlushItem struct {
 	// it to take back.
 	NoRow bool
 	// DispatchGeneration is the thread's dispatch generation when the queue
-	// handed the message out (tryFlushQueue): a handoff that outlived a
+	// handed the message out (dispatchHeadLocked): a handoff that outlived a
 	// teardown or a recovery carries an older one than the thread's.
 	DispatchGeneration uint64
-	// Waited marks a message that has been in the thread's queue, where a
-	// snapshot can list it as waiting: RegisterQueueItem sets it, for a
-	// message queued to wait and one a dispatch puts back. It stays listed
-	// as waiting until it is sent. A message DispatchQueueItem hands over as
-	// it is queued never waited.
+	// Waited keeps held or returned messages listed as waiting through
+	// dispatch. Each fresh admission ends a drain, so Claude joins that
+	// message with the preceding held prefix only.
 	Waited bool
 }
 
@@ -357,27 +355,39 @@ func (r *Router) FlushDispatchGeneration(threadID string) uint64 {
 	return 0
 }
 
-// AdvanceFlushDispatchGeneration starts the thread's next dispatch
-// generation and returns it: every handoff and batch of an earlier one is
-// stale from now on. dropped says the generation ends because its queued
-// work was thrown away (a Stop's teardown, a revert), as against taken by a
-// recovery: a stale handoff of it, or of any earlier one, is then thrown away
-// too (FlushGenerationDropped).
-func (r *Router) AdvanceFlushDispatchGeneration(threadID string, dropped bool) uint64 {
+// AdvanceFlushDispatchGeneration invalidates the worker and takes the
+// eligible tail with it. A rollback can keep the live session and its
+// held messages, so leaving that tail behind would strand it. A drop
+// also rules out recovery of older handoffs (FlushGenerationDropped).
+func (r *Router) AdvanceFlushDispatchGeneration(threadID string, dropped bool) []QueuedFlushItem {
 	if threadID == "" {
-		return 0
+		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	identity := r.identity(threadID)
+	id := r.identity(threadID)
+	id.dispatchGeneration++
 	if dropped {
-		identity.flushDroppedBelow = identity.dispatchGeneration + 1
+		id.flushDroppedBelow = id.dispatchGeneration
 	}
-	if st := r.threadStateIfPresent(threadID); st != nil {
-		st.flushHead = nil
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || st.flushHead == nil {
+		return nil
 	}
-	identity.dispatchGeneration++
-	return identity.dispatchGeneration
+	head := st.flushHead
+	st.flushHead = nil
+	n := max(head.admitted, head.completedIn(id.epoch))
+	taken := st.queuedFlushItems[:n:n]
+	st.queuedFlushItems = st.queuedFlushItems[n:]
+	r.noteSendsPendingLocked(threadID)
+	return taken
+}
+
+func (h *flushHead) completedIn(epoch uint64) int {
+	if h.epoch != epoch {
+		return 0
+	}
+	return h.completed
 }
 
 // FlushGenerationDropped reports whether the thread's queued work was
@@ -463,7 +473,7 @@ func (r *Router) QueuedFlushItemCount(threadID string) int {
 	defer r.mu.Unlock()
 	// claimedFlushItems keeps a batch mid-handoff (deleted from the
 	// queue, not yet recorded in-flight by the App dispatcher) visible
-	// to the revert predicate: see tryFlushQueue. It lives on the
+	// to the revert predicate: see dispatchHeadLocked. It lives on the
 	// never-deleted identity, so it stays visible even when the thread
 	// state was swept mid-handoff.
 	queued := 0
@@ -552,25 +562,9 @@ func (r *Router) maxPendingFlushSequence(threadID string, turnIndex int) int {
 	return maxSeq
 }
 
-// QueuedFlushItems returns a copy of the per-thread flush queue, in
-// dispatch order: items a tryFlushQueue handoff has CLAIMED but not yet
-// handed to the dispatcher come first, then the items still queued.
-// Callers receive a fresh slice they may mutate without affecting
-// router state; the underlying QueuedFlushItem values share their
-// json.RawMessage backing with the originals (Payload bytes are
-// treated as immutable). Returns nil when no items are queued.
-//
-// The claimed prefix is what makes the wire snapshot safe to publish at
-// any moment: tryFlushQueue empties the queue before the app worker has
-// recorded the batch, and a `provider:queue_state_changed` emitted in
-// that window (a concurrent RegisterQueueItem raises one) would
-// otherwise tell the client to drop a message whose `queue_flushed`
-// does not exist yet. The app dedupes this prefix against its own
-// in-flight batch, which takes over the moment the dispatcher returns.
-//
-// Used by the App layer to surface initial queue state on bootstrap
-// (a remote `--connect` client that attaches mid-session) and to
-// replay queue state to the active webview after a reload.
+// QueuedFlushItems returns the claimed prefix and waiting tail in
+// dispatch order. The claim keeps an item visible to snapshots until
+// the worker takes it. Payload bytes are immutable.
 func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
 	if threadID == "" {
 		return nil
@@ -625,7 +619,7 @@ func (r *Router) tryFlushQueue(threadID, sessionToken string) bool {
 	return true
 }
 
-// dispatchHeadLocked takes the queue and releases r.mu before calling out.
+// dispatchHeadLocked takes a prefix and releases r.mu before calling out.
 func (r *Router) dispatchHeadLocked(threadID string, st *threadState, admitted, completed int) {
 	dispatcher := r.dispatchFlush
 	id := r.identity(threadID)
@@ -697,22 +691,17 @@ func (r *Router) finishHeadLocked(threadID string, head *flushHead) {
 	st := r.threadStateIfPresent(threadID)
 	if st != nil && st.flushHead == head {
 		st.flushHead = nil
-		if head.epoch != r.identity(threadID).epoch {
-			head.completed = 0
-		}
-		if (head.admitted > 0 || head.completed > 0) && r.dispatchFlush != nil {
-			r.dispatchHeadLocked(threadID, st, head.admitted, head.completed)
+		completed := head.completedIn(r.identity(threadID).epoch)
+		if (head.admitted > 0 || completed > 0) && r.dispatchFlush != nil {
+			r.dispatchHeadLocked(threadID, st, head.admitted, completed)
 			return
 		}
 	}
 	r.mu.Unlock()
 }
 
-// releaseClaimedFlushItems drops this handoff's own entries and nothing
-// else. Two dispatches for one thread can overlap (a boundary drain and a
-// RegisterQueueItem trigger), and an earlier one that is still blocked
-// inside its dispatcher must keep its claim when a later one settles:
-// release by ID, never by count.
+// A teardown can leave an older handoff in flight. Release only
+// the messages this dispatcher received.
 func releaseClaimedFlushItems(claimed, released []QueuedFlushItem) []QueuedFlushItem {
 	if len(claimed) == 0 || len(released) == 0 {
 		return claimed

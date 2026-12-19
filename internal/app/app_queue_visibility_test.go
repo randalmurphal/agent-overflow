@@ -157,3 +157,33 @@ func TestWithdrawalBeforeFlushWorkerStarts(t *testing.T) {
 		t.Fatalf("dispatched %v, want b", sent)
 	}
 }
+
+// A rollback can keep the session alive. It takes everything already
+// admitted to the worker, including work behind a reserved head.
+func TestFlushTakeoverIncludesEligibleTail(t *testing.T) {
+	t.Parallel()
+	for _, boundary := range []bool{false, true} {
+		app, _ := newAppForFlushQueueRPC(t)
+		const id = "rollback"
+		app.flushDispatch.mu.Lock()
+		app.ensureFlushDispatchMapsLocked()
+		app.flushDispatch.running[id] = true
+		app.flushDispatch.mu.Unlock()
+		r := app.triageRouter()
+		r.DispatchQueueItem(id, triage.QueuedFlushItem{ID: "a"})
+		if boundary {
+			r.RegisterQueueItem(id, triage.QueuedFlushItem{ID: "b"})
+			r.FlushQueuedItems(id)
+		} else {
+			r.DispatchQueueItem(id, triage.QueuedFlushItem{ID: "b"})
+		}
+		r.RegisterQueueItem(id, triage.QueuedFlushItem{ID: "held"})
+		taken := app.takeFlushDispatch(id, true)
+		if len(taken) != 2 || taken[0].ID != "a" || taken[1].ID != "b" {
+			t.Fatalf("boundary %v took %v, want a and b", boundary, taken)
+		}
+		if queued := r.QueuedFlushItems(id); len(queued) != 1 || queued[0].ID != "held" {
+			t.Fatalf("left %v, want held", queued)
+		}
+	}
+}

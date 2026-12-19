@@ -92,7 +92,8 @@ thread, and when it speaks for several threads its text names them all.
 A dispatch reserves the queue head through the provider write. A definite
 refusal puts the unsent prefix back ahead of later arrivals. A new admission
 or a completion in the same session during the write gives that prefix one
-more attempt. Several completions during one attempt count once. A refusal
+more attempt. A held message added afterwards waits for its own opportunity.
+Several completions during one attempt count once. A refusal
 alone never triggers a retry. A staged session's opening message still goes
 first.
 

@@ -222,14 +222,16 @@ func TestAHandoffsGenerationAndWhetherItWasDropped(t *testing.T) {
 			t.Fatalf("handed out %+v, want generation %d", item, generation)
 		}
 	}
-	recovered := router.AdvanceFlushDispatchGeneration("t1", false)
-	if recovered == generation || router.FlushDispatchGeneration("t1") != recovered {
+	router.AdvanceFlushDispatchGeneration("t1", false)
+	recovered := router.FlushDispatchGeneration("t1")
+	if recovered != generation+1 {
 		t.Fatalf("advance from %d = %d, read back %d", generation, recovered, router.FlushDispatchGeneration("t1"))
 	}
 	if router.FlushGenerationDropped("t1", generation) {
 		t.Fatal("a recovery marked its generation dropped")
 	}
-	dropped := router.AdvanceFlushDispatchGeneration("t1", true)
+	router.AdvanceFlushDispatchGeneration("t1", true)
+	dropped := router.FlushDispatchGeneration("t1")
 	for _, g := range []uint64{generation, recovered} {
 		if !router.FlushGenerationDropped("t1", g) {
 			t.Fatalf("generation %d, ended at or before a drop, is not dropped", g)
@@ -837,5 +839,25 @@ func TestFlushTailRemovalDoesNotReleaseLaterWork(t *testing.T) {
 				t.Fatal("later held work inherited the earlier opportunity")
 			}
 		})
+	}
+}
+
+func TestEndSessionKeepsFlushReservation(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	var calls int
+	r.SetFlushDispatcher(func(id string, _ []QueuedFlushItem) {
+		calls++
+		if calls == 1 {
+			r.EndSession(id)
+			r.MarkThreadActive(id, "new")
+			r.DispatchQueueItem(id, makeQueueItem("b", "later"))
+			if calls != 1 {
+				t.Fatal("new session passed the reserved head")
+			}
+		}
+	})
+	r.DispatchQueueItem("thread", makeQueueItem("a", "first"))
+	if calls != 2 {
+		t.Fatalf("got %d calls, want 2", calls)
 	}
 }

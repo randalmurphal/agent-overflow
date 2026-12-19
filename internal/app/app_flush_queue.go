@@ -399,7 +399,7 @@ func (a *App) flushDispatchItemCount(threadID string) int {
 // neither.
 //
 // The lock-free boundary drains do not hold handoffMu; for them the triage
-// claim count (see tryFlushQueue) keeps a draining batch inside
+// claim count (see dispatchHeadLocked) keeps a draining batch inside
 // QueuedFlushItemCount until the App inflight count has it. That overlap
 // closes the gap only if the triage counts are read first: a batch moving
 // from claimed to in flight between the reads is double-counted, never
@@ -447,10 +447,8 @@ func (a *App) ensureFlushDispatchMapsLocked() {
 func (a *App) dropFlushQueue(threadID string) {
 	unlock := a.threadApplication().LockMutations(threadID)
 	held, _ := a.dropFlushQueueLocked(threadID)
-	// A revert that keeps its session (Codex's in-place cut) leaves triage's
-	// queue alone, so a message still there is delivered after it, or
-	// dropped and returned by the stop a cold cut makes next. What the
-	// drop took is gone now and goes back to its owner.
+	// A cut that keeps the session leaves only held messages in
+	// triage. Their owners still await delivery. Give back the rest.
 	if a.triageRouter() != nil {
 		for _, item := range a.triageRouter().QueuedFlushItems(threadID) {
 			held = slices.DeleteFunc(held, func(m ownedMessage) bool { return m.rowID == item.ID })
@@ -485,11 +483,14 @@ func (a *App) dropFlushQueueLocked(threadID string) ([]ownedMessage, []triage.Qu
 // sends none of them and a handoff still on its way arrives stale. dropped
 // says the caller throws the queue away (a Stop's teardown, a revert), and
 // such a handoff goes with it; a session end's restore takes them back
-// (advanceFlushDispatchGenerationLocked).
+// (triage.AdvanceFlushDispatchGeneration).
 func (a *App) takeFlushDispatch(threadID string, dropped bool) []triage.QueuedFlushItem {
 	a.flushDispatch.mu.Lock()
 	a.ensureFlushDispatchMapsLocked()
-	a.advanceFlushDispatchGenerationLocked(threadID, dropped)
+	var tail []triage.QueuedFlushItem
+	if r := a.triageRouter(); r != nil {
+		tail = r.AdvanceFlushDispatchGeneration(threadID, dropped)
+	}
 	var drained []triage.QueuedFlushItem
 	if current, ok := a.flushDispatch.current[threadID]; ok {
 		drained = append(drained, current.items...)
@@ -503,7 +504,7 @@ func (a *App) takeFlushDispatch(threadID string, dropped bool) []triage.QueuedFl
 	delete(a.flushDispatch.inflightItems, threadID)
 	a.markSendsPendingDirty(threadID)
 	a.flushDispatch.mu.Unlock()
-	return drained
+	return append(drained, tail...)
 }
 
 // wantedFlushItems checks both a put-back and the next dispatch under
@@ -818,17 +819,6 @@ func (a *App) currentFlushDispatchGeneration(threadID string) uint64 {
 		return 0
 	}
 	return a.triageRouter().FlushDispatchGeneration(threadID)
-}
-
-// advanceFlushDispatchGenerationLocked starts the thread's next dispatch
-// generation; dropped says the queue was thrown away, not recovered
-// (triage.AdvanceFlushDispatchGeneration). The caller holds
-// flushDispatch.mu, so a worker reading the generation under it sees the
-// bump with the bookkeeping it went with.
-func (a *App) advanceFlushDispatchGenerationLocked(threadID string, dropped bool) {
-	if a.triageRouter() != nil {
-		a.triageRouter().AdvanceFlushDispatchGeneration(threadID, dropped)
-	}
 }
 
 func (a *App) isFlushDispatchGenerationCurrent(threadID string, generation uint64) bool {
