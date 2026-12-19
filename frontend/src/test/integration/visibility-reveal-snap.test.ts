@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { render } from '@testing-library/svelte';
 import App from '../../App.svelte';
 import { flush, installAnimateShim, installAppDefaults } from './_helpers';
-import { createThreadPane } from '../../lib/stores/thread.svelte';
+import { createThreadPane } from '../helpers/paneFactory';
 import { registerPaneForTest } from '../../lib/stores/panes.svelte';
 import { registerTimelineSurface } from '../../lib/stores/timelineSurfaces';
 import { registerIdleCacheTrimmer } from '../../lib/stores/idleCacheTrim';

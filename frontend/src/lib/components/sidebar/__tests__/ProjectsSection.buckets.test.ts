@@ -7,7 +7,7 @@ import { render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
 import ProjectsSection from '../ProjectsSection.svelte';
-import { createThreadPane } from '../../../stores/thread.svelte';
+import { createThreadPane } from '../../../../test/helpers/paneFactory';
 import { updateThreadTitle } from '../../../stores/threads.svelte';
 import { listCatalogTreesForTest, loadSidebarCatalogs } from '../../../stores/sidebarCatalogs';
 

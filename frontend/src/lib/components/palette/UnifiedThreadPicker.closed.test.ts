@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import UnifiedThreadPicker from './UnifiedThreadPicker.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { updateThreadTitle } from '../../stores/threads.svelte';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import { isHiddenThreadMode } from '../../utils/threadModes';

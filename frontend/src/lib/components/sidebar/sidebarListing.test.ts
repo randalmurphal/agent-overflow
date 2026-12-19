@@ -10,7 +10,7 @@ import { upsertThreadGroup } from '../../stores/threadGroups.svelte';
 import { setSidebarSectionExpanded } from '../../stores/sidebar.svelte';
 import { setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { SIDEBAR_JUMP_LIMIT } from '../../stores/sidebarThreadOrder';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { readSidebarGroupJumpSnapshot } from './sidebarListing';

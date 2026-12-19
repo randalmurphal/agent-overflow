@@ -13,7 +13,7 @@ vi.mock('../chat/ChatView.svelte', async () => ({
 }));
 
 import PaneHost from './PaneHost.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import {
   focusPane,
   moveFocusedPane,

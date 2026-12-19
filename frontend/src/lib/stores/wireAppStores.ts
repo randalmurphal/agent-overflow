@@ -35,6 +35,7 @@ import { wireSidebarEntryContinuity } from './sidebarEntryContinuity.svelte';
 import { wireSystemStats } from './systemStats.svelte';
 import { wireThreadGroups } from './threadGroups.svelte';
 import { wireThreadItemCache } from './threadItemCache';
+import { wireThreadPaneCompanions } from './threadPaneCompanions';
 import { wireThreads } from './threads.svelte';
 import { wireThreadStatuses } from './threadStatuses.svelte';
 import { wireThreadTitleGeneration } from './threadTitleGeneration.svelte';
@@ -78,6 +79,7 @@ const APP_STORE_WIRING: readonly (() => () => void)[] = [
   wireSystemStats,
   wireThreadGroups,
   wireThreadItemCache,
+  wireThreadPaneCompanions,
   wireThreads,
   wireThreadStatuses,
   wireThreadTitleGeneration,

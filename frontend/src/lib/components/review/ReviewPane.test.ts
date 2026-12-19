@@ -16,7 +16,7 @@ import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 import { adoptDiffSpanOwner, evictDiffSpansForThread } from '../../stores/diffSpanCache.svelte';
 import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { stepPaneBack } from '../../stores/paneBackSteps';
 
 // The view toggles (whitespace, wrap, split) are checkbox rows of the

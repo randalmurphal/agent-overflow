@@ -7,12 +7,14 @@
 // and in a toast while it is not. A widget of your logged time says it is
 // reading, then why a read failed, with Read again.
 
+import '../../../test/helpers/paneFactory';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { TrackerDashboardsView } from '../../../../bindings/agent-overflow/internal/app/models';
 import type { Answer, DashboardView, ProposalView, WidgetView } from '../../../../bindings/agent-overflow/internal/trackerdash/models';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { isThreadOpen } from '../../stores/panes.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import { setCarriedSessionScopes } from '../../transport/scopes';
 import DashboardScreen from './DashboardScreen.svelte';
@@ -220,6 +222,7 @@ describe('a ticket list', () => {
     await fireEvent.click(page.getByTestId('ticket-list-thread'));
     await fireEvent.click(page.getByTestId('ticket-list-thread-start'));
     await vi.waitFor(() => expect(page.queryByTestId('dashboard-drill')).toBeNull());
+    await vi.waitFor(() => expect(isThreadOpen('t-drill')).toBe(true));
   });
 
   it('leaves a drill opened after a start alone when that start ends', async () => {

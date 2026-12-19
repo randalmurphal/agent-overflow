@@ -15,7 +15,8 @@ import {
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
-import { createPane, destroyPane } from './panes.svelte';
+import { createPane } from '../../test/helpers/paneFactory';
+import { destroyPane } from './panes.svelte';
 
 function threadItem(paneId: string): PaneLayoutItem {
   return { id: paneId, paneId, kind: 'thread', widthPx: 560 };

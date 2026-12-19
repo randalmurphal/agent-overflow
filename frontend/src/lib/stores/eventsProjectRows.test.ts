@@ -6,7 +6,8 @@ import {
   getProject,
   getProjects,
 } from './projects.svelte';
-import { createPane, getAllPanes, revealPane } from './panes.svelte';
+import { createPane } from '../../test/helpers/paneFactory';
+import { getAllPanes, revealPane } from './panes.svelte';
 import { getCompactScreen, setCompactLayoutForTest } from './layoutMode.svelte';
 import type { Project } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';

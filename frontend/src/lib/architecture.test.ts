@@ -1347,19 +1347,13 @@ function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[]
 }
 
 // Check store cycles over every import form. The remaining cycle runs
-// through the pane registry, the thread facade and its draft and companions.
+// through the pane registry, the thread facade and its draft defaults.
 // A module that joins a cycle fails, and so does a listed module that left.
 const STORE_CYCLE_MEMBERS: readonly string[] = [
-  'lib/stores/agentPane.svelte.ts',
-  'lib/stores/companionPanes.svelte.ts',
-  'lib/stores/companionStash.ts',
   'lib/stores/newThreadDefaults.ts',
   'lib/stores/panes.svelte.ts',
-  'lib/stores/reviewPane.svelte.ts',
   'lib/stores/thread.svelte.ts',
   'lib/stores/threadDraftPlaceholder.svelte.ts',
-  'lib/stores/threadPaneCompanions.ts',
-  'lib/stores/threadSwitchLoad.svelte.ts',
 ];
 
 describe('architecture', () => {

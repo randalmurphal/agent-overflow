@@ -30,7 +30,8 @@ import {
   toggleWorkflowsPane,
 } from './workflowsOverlay.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
-import { createPane, focusPane, focusedOpenTargetPane } from './panes.svelte';
+import { createPane } from '../../test/helpers/paneFactory';
+import { focusPane, focusedOpenTargetPane } from './panes.svelte';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest, toolPaneIdFor } from './paneLayout.svelte';
 import { closeToolPane, isToolOpen, openTool } from './toolPanes.svelte';
 

@@ -9,7 +9,7 @@ import {
   resetKeybindingsStore,
   setKeybindingsForTest,
 } from '../../../stores/keybindings.svelte';
-import { createThreadPane } from '../../../stores/thread.svelte';
+import { createThreadPane } from '../../../../test/helpers/paneFactory';
 import {
   projectTurnStarted,
 } from '../../../stores/threadStatuses.svelte';

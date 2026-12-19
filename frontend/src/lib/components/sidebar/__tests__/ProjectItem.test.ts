@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import ProjectItem from '../ProjectItem.svelte';
 import { entryFromRow } from '../../../../test/helpers/sidebarEntry';
 import type { SidebarEntry } from '../sidebarEntries';
-import { createThreadPane } from '../../../stores/thread.svelte';
+import { createThreadPane } from '../../../../test/helpers/paneFactory';
 import { addProjectLocal } from '../../../stores/projects.svelte';
 import {
   consumePendingGroupRename,

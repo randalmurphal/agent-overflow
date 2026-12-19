@@ -18,7 +18,7 @@ import { upsertThreadGroup } from '../../stores/threadGroups.svelte';
 import { showAllSidebarDevices, setSidebarDeviceVisible, sidebarDevices } from '../../stores/sidebarDevices.svelte';
 import { setProjectSortMode } from '../../stores/sidebar.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { selectedBackend, setSelectedBackend } from '../../stores/selectedBackend.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import type { Thread } from '../../types/models';

@@ -5,7 +5,7 @@
 // dismissal. Kinds never displace each other (user ruling 2026-08-25).
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createThreadPane } from './thread.svelte';
+import { createThreadPane } from '../../test/helpers/paneFactory';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 
 describe('threadPaneErrors', () => {

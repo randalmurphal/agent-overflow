@@ -1,3 +1,4 @@
+import '../../test/helpers/paneFactory';
 import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import { takePinnedBackend } from '../transport/backends';
 import { SCOPES, setCarriedSessionScopes } from '../transport/scopes';

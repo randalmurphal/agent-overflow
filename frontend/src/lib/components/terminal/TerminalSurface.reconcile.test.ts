@@ -16,7 +16,7 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import { transportGapChannel } from '../../transport/wsClient';
 import { setFrontendDiagnosticObserverForTest } from '../../utils/frontendErrorCapture';
 const reportFrontendDiagnostic = vi.fn();
-import { createPane } from '../../stores/panes.svelte';
+import { createPane } from '../../../test/helpers/paneFactory';
 import type { Thread } from '../../types/models';
 
 // A mounted surface re-reads its thread's terminals once the thread's computer

@@ -14,7 +14,7 @@ import { render, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import PaneCloseButtonHarness from './PaneCloseButtonHarness.svelte';
 import { getPane, registerPaneForTest } from '../../stores/panes.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 
 describe('<PaneCloseButton>', () => {
 

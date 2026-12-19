@@ -19,7 +19,8 @@ import {
   isSettingsOpen,
   openSettingsOverlay,
 } from './settingsOverlay.svelte';
-import { createPane, focusPane, getFocusedPaneId } from './panes.svelte';
+import { createPane } from '../../test/helpers/paneFactory';
+import { focusPane, getFocusedPaneId } from './panes.svelte';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest, toolPaneIdFor } from './paneLayout.svelte';
 import { closeToolPane, isToolOpen } from './toolPanes.svelte';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';

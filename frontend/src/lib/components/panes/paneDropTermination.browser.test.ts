@@ -16,7 +16,7 @@ vi.mock('../chat/ChatView.svelte', async () => ({
 }));
 
 import PaneHost from './PaneHost.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { registerPaneForTest } from '../../stores/panes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import {

@@ -35,7 +35,6 @@ import {
   type RefreshToken,
 } from '../utils/refreshScheduler';
 import type { ItemWindowMutations, TimelineCommitOptions } from './threadItemWindow.svelte';
-import { stashCompanions } from './companionStash';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { invalidateProposedPlansLoaded } from './proposedPlans.svelte';
 import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
@@ -118,8 +117,9 @@ import {
 import { createLifetime } from '../utils/lifetime';
 
 export interface ThreadSwitchLoadOptions {
-  /** Pane id — companion-pane ownership and the cold-load trace key. */
+  /** Cold-load trace key. */
   paneId: string;
+  stashCompanions(): void;
   getThread(): Thread | null;
   /** Install the incoming (or backend-refreshed) thread row on the pane. */
   setThread(next: Thread): void;
@@ -891,7 +891,7 @@ export function createThreadSwitchLoad(
     runWindowCommitEffects('incoming thread commit', [
       () => {
         if (outgoing && outgoing.id !== newThread.id) {
-          stashCompanions(paneId, outgoing);
+          options.stashCompanions();
         }
       },
       () => options.clearDraftPlaceholder(),
