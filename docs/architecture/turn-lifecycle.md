@@ -1007,8 +1007,9 @@ clears it.
 
 The composer accepts input during a turn and while a pane is still
 revealing a completed turn. `RegisterQueueItem` saves the message before
-admission. The router owns the waiting queue and reserved head. The app
-worker writes to the provider. Clients mirror the queue and pending echoes.
+the router queues it. The router owns the waiting queue and reserved
+head. The app worker writes to the provider. Clients mirror the queue
+and pending echoes.
 
 **Drain.** Admission and each applicable turn, tool or background-task
 completion offer waiting messages to the provider. Other live tools and

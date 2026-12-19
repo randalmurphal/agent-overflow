@@ -63,10 +63,10 @@ Losing the client before acceptance must not erase an already saved draft.
 
 A missing reply after a direct write leaves delivery uncertain.
 `resolveDirectSendError` drains buffered events before checking for a
-Codex echo. ACP assigns the client ID before sending, so that ID cannot
-confirm delivery. Without confirmation, `send_unconfirmed` warns the
-person before another attempt. A Codex timeout keeps the pending entry
-for a late echo. A closed connection releases it. Neither outcome ends
+Codex echo. For ACP, the app stamps the provider item ID before the
+write, so its presence cannot confirm delivery. Without confirmation,
+`send_unconfirmed` warns the person before another attempt. A Codex
+timeout keeps the pending entry for a late echo. A closed connection releases it. Neither outcome ends
 a running turn on the provider's behalf.
 
 App-injected agent sends carry their own identity. A message one thread's
@@ -202,9 +202,8 @@ A send Claude retires without `started` never reached the model. It leaves
 the registry for the thread's undelivered list, and its row is deleted when its
 text returns to the composer. After `cancelled` the session lives on, so it
 returns at once (`queue_restored`, reason `not_delivered`). After `discarded`
-the session is ending: it returns with the rest of the queue in the
-session-end restore, in queue order, or when a replacement session starts, or
-is dropped with the queue by a Stop.
+the message follows the queue through session teardown or replacement.
+
 Session teardown takes unconfirmed sends before clearing live state.
 Session death and **Terminate session** restore the person's text to the
 composer. An explicit `StopSession` or archive drops the queue. Composer
@@ -225,8 +224,9 @@ turn once, even if several queue rows name it. A joined row whose parts
 no longer describe its text is restored whole. Confirmed deliveries and
 rows followed by a later turn stay in history (`ErrUserRowIsHistory`).
 A deferred write may have no timeline row yet. Boot recovers the person's
-text from the bound queue rows and warns that the provider may already
-have received it. It never automatically resends that text.
+text from the bound queue rows. Both this recovery and a restored quiet
+row carry a warning that the provider may already have received the
+message. The app never automatically resends that text.
 
 Live restore, drop and dispatch also leave delivered history intact
 (`withoutDeliveredHistory`, `commitFlushGroup`). When a send provably

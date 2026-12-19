@@ -4238,11 +4238,12 @@ path still probes at once; Retry, `online`, true sleep/thaw (wall-clock gap,
 `resume`, persisted `pageshow`) and the foreground transition also reset the
 ladder's age, while ordinary `visibilitychange`, an RPC or a fresh subscribe
 uses rate-limited passive demand without resetting dormancy. Dormancy changes what is DIALED and nothing
-about what a connection carries. (9) The host saves queued messages before admission.
+about what a connection carries. (9) The host saves messages before the router
+queues them.
 A retry with the same send ID remains recognizable after newer messages
 arrive. On restart, the host restores unresolved user text to the composer
 and warns when the provider may already have received it. See
-[message delivery and recovery](../architecture/user-message-ordering.md#confirmation-and-placement).
+[message delivery and recovery](../architecture/user-message-ordering.md#confirmation).
 
 **Quiet-when picker LANDED (2026-09-03).** The R5 pair
 `notifyMuteWhenFocused` / `notifyMuteWhenThreadVisible` ORed, and the
