@@ -137,18 +137,9 @@ export function onWatchedThreadsComposed(listener: (threadIds: ReadonlySet<strin
  * Add `threadIds` to the watched set immediately, ahead of the mounts that
  * will make them derivable from the sources.
  *
- * This exists for ordering, not for state. A pane's thread only becomes
- * visible to `composeWatchedThreads` after `switchThread` resolves — which
- * is after that thread's history and window loads have already gone out on
- * this socket — so a set composed only at that point would leave a window
- * where the backend is withholding the very frames the newly opened pane
- * needs. Sending the union first closes it, and the ordinary recompute
- * after the mount restates the authoritative set.
- *
- * Nothing is retained: a mount that then fails leaves one extra thread in
- * the SENT set, which the next recompute corrects, and which costs only
- * wire bytes in the meantime. That is the direction this is allowed to be
- * wrong in.
+ * Send the union before any history or window loads so the backend can
+ * deliver their live events. Mount and restore recompose from the registry
+ * after the switches settle, including failed and superseded switches.
  */
 export function watchThreadsBeforeMount(threadIds: readonly string[]): void {
   if (threadIds.length === 0) return;

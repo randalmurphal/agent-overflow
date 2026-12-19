@@ -1,4 +1,4 @@
-import { makeThread as makeBaseThread } from '../../test/helpers/chat';
+import { installPaneMocks, makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPane,
@@ -27,9 +27,9 @@ import {
   panesShowingThread,
   registerPaneForTest,
   revealPane,
-  setPanePersistenceHandler,
   syncThread,
 } from './panes.svelte';
+import { wsClient } from '../transport/wsClient';
 import { onPaneReveal } from './uiChannels';
 import { createThreadPane } from './thread.svelte';
 import {
@@ -41,6 +41,7 @@ import {
   getPaneLayoutItems,
   setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
+  setPaneLayoutPersistenceHandlers,
 } from './paneLayout.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { resetRegistry } from '../../test/resetRegistry';
@@ -399,6 +400,61 @@ describe('panes store', () => {
       expect(mounted).toEqual([['main', 'browser-return']]);
     });
 
+    it('reopens companions when ownership changes during the same mount', async () => {
+      installPaneMocks();
+      const thread = makeFixtureThread({ id: 'transfer' });
+      const pane = createPane('main');
+      const mounted = vi.fn();
+      const off = addPaneThreadMountedObserver(mounted);
+      let finish!: () => void;
+      setBindingMock('SwitchThread', () => new Promise<Thread>((resolve) => { finish = () => resolve(thread); }));
+      setBindingMock('GetThread', async () => thread);
+      const opening = mountThreadInPane(thread, pane);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      const transfer = pane.refreshOwnership();
+      finish();
+      await Promise.all([opening, transfer]);
+      expect(mounted.mock.calls).toEqual([['main', thread.id]]);
+      off();
+    });
+
+    it('withdraws the speculative watch when a switch fails before publishing', async () => {
+      const pane = createPane('main');
+      const watched = vi.spyOn(wsClient, 'setWatchedThreads').mockImplementation(() => {});
+      try {
+        vi.spyOn(pane, 'switchThread').mockRejectedValueOnce(new Error('switch failed'));
+        await expect(mountThreadInPane(makeFixtureThread({ id: 'failed' }), pane)).rejects.toThrow('switch failed');
+        expect(watched.mock.calls.some(([ids]) => ids.includes('failed'))).toBe(true);
+        expect(watched.mock.calls.at(-1)?.[0]).not.toContain('failed');
+      } finally {
+        watched.mockRestore();
+      }
+    });
+
+    it.each(['switch', 'return', 'recreate'])('reports only the current mount after a %s', async (action) => {
+      installPaneMocks();
+      const a = makeFixtureThread({ id: 'first' });
+      const b = makeFixtureThread({ id: 'second' });
+      const pane = createPane('main');
+      const mounted = vi.fn();
+      const off = addPaneThreadMountedObserver(mounted);
+      let finish!: () => void;
+      setBindingMock('SwitchThread', () => new Promise<Thread>((resolve) => { finish = () => resolve(a); }));
+      const first = mountThreadInPane(a, pane);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      if (action === 'recreate') destroyPane('main');
+      const target = createPane('main');
+      installPaneMocks();
+      if (action !== 'recreate') await mountThreadInPane(b, target);
+      if (action !== 'switch') await mountThreadInPane(a, target);
+      expect(mounted).toHaveBeenLastCalledWith('main', target.threadId);
+      mounted.mockClear();
+      finish();
+      await first;
+      expect(mounted).not.toHaveBeenCalled();
+      off();
+    });
+
     it('focusPane sets logical focus without dispatching a reveal', () => {
       createPane('left');
       createPane('right');
@@ -608,11 +664,6 @@ describe('panes store', () => {
       expect(String(reported[0]?.[0])).toContain('restored-dup');
     });
 
-    // The persisted focus naming the pane that gets deduplicated: it never
-    // enters the registry, so `focusedPaneId` is already null when the drop
-    // sweep runs and a truthiness-based fallback selects nobody — the
-    // session restores with no focused pane and every keyboard pane command
-    // no-ops until the user clicks one.
     it('falls back to a surviving pane when the focused one was deduplicated away', async () => {
       const thread = makeFixtureThread({ id: 'restored-dup' });
       mockThreadSwitch(thread);
@@ -647,7 +698,7 @@ describe('panes store', () => {
       const thread = makeFixtureThread({ id: 'after-reset' });
       mockThreadSwitch(thread);
       const persisted = vi.fn();
-      setPanePersistenceHandler(persisted);
+      setPaneLayoutPersistenceHandlers({ immediate: persisted, debounced: vi.fn(), flush: async () => {} });
       finishRestore?.();
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
       persisted.mockClear();

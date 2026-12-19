@@ -14,6 +14,7 @@ import {
   isSurfaceKind,
   movePaneLayoutItem,
   notePaneLayoutMutation,
+  persistCurrentPaneLayout,
   promotePane,
   removePaneLayoutItem,
   sourcePaneIdOf,
@@ -88,8 +89,6 @@ function dropOpenThreadSignal(id: string): void {
   openThreads.drop(id);
   for (const pane of registry.current.values()) pane.dropShownThreadSignal(id);
 }
-// Installed at startup by installPaneLayoutPersistence.
-const persistenceHandler = store.value<(() => void) | null>(() => null);
 // The observer lists below are filled by other modules' wiring or on their
 // own lifetimes, and each removes its own.
 // Notified with a paneId after that pane (a ThreadPane) is destroyed.
@@ -103,10 +102,6 @@ const paneThreadMountedObservers = store.registryCell<readonly ((paneId: string,
 onThreadOwnershipChanged((id) => {
   for (const pane of registry.current.values()) if (pane.threadId === id) void pane.refreshOwnership();
 });
-
-export function setPanePersistenceHandler(handler: (() => void) | null): void {
-  persistenceHandler.current = handler;
-}
 
 export function addPaneDestroyedObserver(observer: (paneId: string) => void): () => void {
   paneDestroyedObservers.current = [...paneDestroyedObservers.current, observer];
@@ -124,10 +119,6 @@ export function addPaneThreadMountedObserver(
       (existing) => existing !== observer,
     );
   };
-}
-
-function requestPanePersistence(): void {
-  persistenceHandler.current?.();
 }
 
 /**
@@ -188,7 +179,7 @@ export function ensurePaneInLayout(paneId: string): void {
   addThreadPaneToLayout(paneId);
   focused.current = paneId;
   revealPane(paneId);
-  requestPanePersistence();
+  persistCurrentPaneLayout();
 }
 
 function nextPaneId(): string {
@@ -247,7 +238,7 @@ function newThreadPane(paneId: string): ThreadPane {
     paneId,
     onThreadChanged: () => {
       syncOpenThreads();
-      if (restores.size === 0) requestPanePersistence();
+      if (restores.size === 0) persistCurrentPaneLayout();
     },
   });
 }
@@ -363,7 +354,7 @@ export function focusPane(id: string): void {
   if (focused.current === id) return;
   if (!registry.current.has(id) && !hasLayoutPane(id)) return;
   focused.current = id;
-  requestPanePersistence();
+  persistCurrentPaneLayout();
 }
 
 export function getFocusedPaneId(): string | null {
@@ -524,7 +515,7 @@ export function destroyPane(id: string): void {
   // close removed rather than one per observer.
   syncOpenThreads();
   refreshWatchedThreads();
-  requestPanePersistence();
+  persistCurrentPaneLayout();
 }
 
 /**
@@ -547,7 +538,7 @@ export function removeSurfacePaneFromLayout(paneId: string): boolean {
     if (nextFocusId) revealPane(nextFocusId);
   }
   if (getPaneLayoutItems().length === 0) showCompactList();
-  requestPanePersistence();
+  persistCurrentPaneLayout();
   return true;
 }
 
@@ -618,6 +609,18 @@ export function resetPaneRegistry(nextFocusedPaneId: string | null = null): void
   refreshWatchedThreads();
 }
 
+// Leaving and returning to the same thread is a new mount. Refreshing
+// ownership advances the load generation but keeps the current mount.
+const latestMount = store.value(() => new WeakMap<ThreadPane, object>());
+
+function startPaneSwitch(pane: ThreadPane, thread: Thread) {
+  const mount = {};
+  latestMount.current.set(pane, mount);
+  const done = pane.switchThread(thread);
+  const unchanged = paneUnchanged(pane);
+  return { done, current: () => unchanged() && latestMount.current.get(pane) === mount };
+}
+
 export async function hydrateRestoredPaneRegistry(
   entries: Array<{ paneId: string; thread: Thread }>,
   nextFocusedPaneId: string | null,
@@ -649,11 +652,10 @@ async function restorePaneRegistry(
       const detail = `thread ${entry.thread.id} requested for pane ${entry.paneId} and an earlier pane`;
       console.error(`[panes] duplicate thread in restore; pane skipped (${detail})`);
       reportFrontendDiagnostic(
-        'panes: restore supplied one thread for two panes — the paneLayoutPersistence dedup '
-        + 'let a duplicate through (frontend/CLAUDE.md → State ownership)',
+        'panes: restore supplied one thread for two panes',
         detail,
       );
-      droppedPaneIds.add(entry.paneId);
+      removePaneLayoutItem(entry.paneId, { persist: false });
       continue;
     }
     restoredThreadIds.add(entry.thread.id);
@@ -664,19 +666,21 @@ async function restorePaneRegistry(
   }
   registry.current = nextPanes;
   activationById.current = nextActivation;
-  focused.current = nextFocusedPaneId && registry.current.has(nextFocusedPaneId) ? nextFocusedPaneId : null;
+  // Resolve a skipped duplicate's focus before any newer interaction.
+  focused.current = nextFocusedPaneId && !nextPanes.has(nextFocusedPaneId)
+    ? orderedPaneIds()[0] ?? null
+    : nextFocusedPaneId;
   nextPaneNumber.current = 1;
   // The other door into a mount, and it opens every restored pane's loads
   // at once — so the whole restored set is watched before any of them fire,
   // for the reason replaceThreadInPane watches ahead of its own switch.
   watchThreadsBeforeMount(hydratedPanes.map(({ thread }) => thread.id));
-  const results = await Promise.allSettled(
-    hydratedPanes.map(({ pane, thread }) => pane.switchThread(thread)),
-  );
+  const switches = hydratedPanes.map(({ pane, thread }) => startPaneSwitch(pane, thread));
+  const results = await Promise.allSettled(switches.map(({ done }) => done));
   for (const [index, result] of results.entries()) {
     if (result.status === 'fulfilled') continue;
-    const paneId = hydratedPanes[index]?.pane.paneId ?? 'unknown';
-    droppedPaneIds.add(paneId);
+    const paneId = hydratedPanes[index]!.pane.paneId;
+    if (switches[index]!.current()) droppedPaneIds.add(paneId);
     console.error(`Failed to restore pane "${paneId}":`, result.reason);
   }
   if (droppedPaneIds.size === 0) {
@@ -684,8 +688,6 @@ async function restorePaneRegistry(
     refreshWatchedThreads();
     return;
   }
-  // Skipped duplicates were never registered, so only their layout slot needs
-  // clearing; the map deletes below are no-ops for them.
   const remainingPanes = new Map(registry.current);
   const remainingActivation = new Map(activationById.current);
   for (const paneId of droppedPaneIds) {
@@ -699,15 +701,7 @@ async function restorePaneRegistry(
   // One recompute for the whole drop pass, after the registry has settled.
   syncOpenThreads();
   refreshWatchedThreads();
-  // Based on what was REQUESTED, not on what survived the resolve above: a
-  // focused pane that was deduplicated never entered `panes`, so
-  // `focusedPaneId` is already null here and a truthiness check would skip
-  // the fallback entirely — leaving the session with no focused pane at all,
-  // and every keyboard pane command a no-op until the user clicks one.
-  if (
-    nextFocusedPaneId !== null
-    && (focused.current === null || droppedPaneIds.has(focused.current))
-  ) {
+  if (focused.current && droppedPaneIds.has(focused.current)) {
     focused.current = orderedPaneIds()[0] ?? null;
   }
 }
@@ -797,13 +791,13 @@ async function replaceThreadInPane(
   // entity-filtered frames by the time those answers stream back, or the
   // pane renders its first turn without the pushes that accompany it.
   watchThreadsBeforeMount([thread.id]);
-  await target.switchThread(thread);
-  // Authoritative recompute now the registry can see the mount, replacing
-  // the speculative union above. A switchThread that THREW skips this and
-  // leaves that one extra id in the sent set until the next composition
-  // change — wire bytes on a cache-warmer channel, never a missing frame,
-  // which is the direction this may fail in.
-  refreshWatchedThreads();
+  const mount = startPaneSwitch(target, thread);
+  try {
+    await mount.done;
+  } finally {
+    refreshWatchedThreads();
+  }
+  if (!mount.current()) return target;
   for (const observer of paneThreadMountedObservers.current) {
     try {
       observer(target.paneId, thread.id);
@@ -829,7 +823,7 @@ function revealThreadIfOpen(threadId: string, activation: PaneActivation): Threa
   if (!pane) return null;
   if (activation === 'committed') commitPanePreview(pane.paneId);
   focused.current = pane.paneId;
-  requestPanePersistence();
+  persistCurrentPaneLayout();
   revealPane(pane.paneId);
   return pane;
 }
@@ -996,7 +990,7 @@ export function openEmptyPane(insertIndex?: number): ThreadPane {
   addThreadPaneToLayout(paneId, resolveNewPaneInsertIndex(insertIndex));
   focused.current = paneId;
   revealPane(paneId);
-  requestPanePersistence();
+  persistCurrentPaneLayout();
   return pane;
 }
 
@@ -1025,7 +1019,7 @@ export function focusAdjacentPane(direction: -1 | 1): PaneLayoutItem | null {
   const next = items[index + direction];
   if (!next) return null;
   focused.current = next.paneId;
-  requestPanePersistence();
+  persistCurrentPaneLayout();
   revealPane(next.paneId);
   return next;
 }

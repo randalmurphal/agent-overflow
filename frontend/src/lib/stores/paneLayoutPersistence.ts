@@ -36,7 +36,6 @@ import {
   getFocusedThreadPaneId,
   hydrateRestoredPaneRegistry,
   resetPaneRegistry,
-  setPanePersistenceHandler,
 } from './panes.svelte';
 
 // Persisted per client via appStorage (ui_state table): pane layout is
@@ -488,13 +487,15 @@ async function flushPendingPaneLayoutPersistence(): Promise<void> {
   await flushAppStorage();
 }
 
-export function installPaneLayoutPersistence(): void {
+export function installPaneLayoutPersistence(restoreRevision = paneLayoutMutationRevision()): void {
   setPaneLayoutPersistenceHandlers({
     immediate: persistPaneLayout,
     debounced: persistPaneLayoutDebounced,
     flush: flushPendingPaneLayoutPersistence,
   });
-  setPanePersistenceHandler(persistPaneLayout);
+  // A user open during startup supersedes restore while saves are gated.
+  // Save that choice once the restore has stopped touching the layout.
+  if (paneLayoutMutationRevision() !== restoreRevision) persistPaneLayout();
 }
 
 export async function waitForPaneLayoutPersistenceForTest(): Promise<void> {

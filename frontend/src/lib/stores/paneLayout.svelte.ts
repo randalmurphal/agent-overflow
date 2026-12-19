@@ -194,13 +194,13 @@ export function setPaneLayoutPersistenceHandlers(handlers: PaneLayoutPersistence
 
 function requestLayoutPersistence(debounced = false): void {
   notePaneLayoutMutation();
-  const handlers = persistenceHandlers.current;
-  if (!handlers) return;
-  if (debounced) {
-    handlers.debounced();
-  } else {
-    handlers.immediate();
-  }
+  if (debounced) persistenceHandlers.current?.debounced();
+  else persistCurrentPaneLayout();
+}
+
+/** Save focus or pane membership without recording another layout mutation. */
+export function persistCurrentPaneLayout(): void {
+  persistenceHandlers.current?.immediate();
 }
 
 /**
