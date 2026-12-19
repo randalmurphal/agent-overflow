@@ -10,6 +10,7 @@ import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import AssistantsSection from './AssistantsSection.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
+import { syncThreadActivity } from '../../stores/eventsThreadRows';
 import { getSettings } from '../../stores/settings.svelte';
 import { getCollapsedGroups } from '../../stores/sidebar.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
@@ -175,7 +176,8 @@ function pauseRows(container: HTMLElement): Animation[] {
   const animate = Element.prototype.animate;
   const spy = vi.spyOn(Element.prototype, 'animate').mockImplementation(function (this: Element, frames, options) {
     const animation = animate.call(this, frames, options);
-    if (this.role === 'presentation' && container.contains(this) && animation.effect?.getTiming().duration) {
+    const isRow = this.role === 'presentation' || this.parentElement?.dataset.testid === 'sidebar-project-list';
+    if (isRow && container.contains(this) && animation.effect?.getTiming().duration) {
       animation.pause();
       animation.currentTime = 0;
       animations.push(animation);
@@ -218,24 +220,32 @@ it('folds from one edge and carries the following threads and projects together'
   }
 });
 
-it('slides a retained thread from its current position when activity changes the order', async () => {
+it('slides a thread and its project from their painted positions on the same activity update', async () => {
   const view = await renderRevealedGroup();
   const { container } = view;
+  const top = (id: string) => row(container, id).getBoundingClientRect().top;
+  const end = top('t0');
+  syncThreadActivity('active', 250);
+  await settled(container);
   const last = row(container, 't11');
-  const start = last.getBoundingClientRect().top;
-  const end = row(container, 't0').getBoundingClientRect().top;
+  const start = top('t11');
+  const other = top('active');
+  expect(other).toBeLessThan(top('draft'));
+
   const animations = pauseRows(container);
-  touchThreadActivity('t11', 500);
+  syncThreadActivity('t11', 500);
   await tick();
   expect(row(container, 't11')).toBe(last);
-  expect(last.getBoundingClientRect().top).toBeCloseTo(start, 0);
-  expect(animations.length).toBeGreaterThan(0);
+  expect(top('t11')).toBeCloseTo(start, 0);
+  expect(top('active')).toBeCloseTo(other, 0);
   for (const animation of animations) animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
-  expect(last.getBoundingClientRect().top).toBeGreaterThan(end);
-  expect(last.getBoundingClientRect().top).toBeLessThan(start);
+  expect(top('t11')).toBeGreaterThan(end);
+  expect(top('t11')).toBeLessThan(start);
+  expect(top('active')).toBeGreaterThan(other);
   for (const animation of animations) animation.finish();
   await settled(container);
-  expect(last.getBoundingClientRect().top).toBeCloseTo(end, 0);
+  expect(top('t11')).toBeCloseTo(end, 0);
+  expect(top('t11')).toBeLessThan(top('active'));
 });
 
 it('places a reordered thread and folds immediately in low power mode', async () => {

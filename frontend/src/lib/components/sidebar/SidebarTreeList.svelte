@@ -316,6 +316,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
           role="listitem"
+          data-sidebar-motion-anchor
           class="border-l border-border-subtle/60 pb-px -mb-px"
           style={`margin-left:${GROUP_RAIL_LEFT}`}
           ondragover={(e) => dragOver(e, node.groupId)}
@@ -332,7 +333,7 @@
           />
         </div>
       {:else if node.kind === 'group'}
-        <div role="listitem">
+        <div role="listitem" data-sidebar-motion-anchor>
           <ThreadGroupRow
             group={node.group}
             {pane}
@@ -356,6 +357,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
           role="listitem"
+          data-sidebar-motion-anchor
           class={node.ownerGroupId ? 'border-l border-border-subtle/60 pb-px -mb-px' : ''}
           style={node.ownerGroupId ? `margin-left:${GROUP_RAIL_LEFT}` : undefined}
           data-group-member={node.ownerGroupId ? '' : null}

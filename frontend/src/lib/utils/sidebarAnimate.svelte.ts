@@ -33,24 +33,31 @@ export function createSidebarMotion<T>(items: () => readonly T[], key: (item: T)
       const next = mounted.get(key(item))?.element;
       if (!next || next.inert) continue;
       if (previous && (previous.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_PRECEDING)) {
-        slide(rows);
+        slide(rows, next.parentElement!);
         break;
       }
       previous = next;
     }
   });
 
-  function slide(items: readonly T[]): void {
-    const moves: { row: Row; y: number }[] = [];
+  function slide(items: readonly T[], list: HTMLElement): void {
+    // A thread and its project can move in one update. Measure each
+    // row relative to its own list, below any separator that can
+    // appear or disappear at the new index.
+    const origin = list.getBoundingClientRect().top;
+    const moves: { row: Row; anchor: Element; y: number }[] = [];
     for (const item of items) {
       const row = mounted.get(key(item));
-      if (row && !row.element.inert) moves.push({ row, y: row.element.getBoundingClientRect().top });
+      if (!row || row.element.inert) continue;
+      const anchor = row.element.querySelector('[data-sidebar-motion-anchor]')!;
+      moves.push({ row, anchor, y: anchor.getBoundingClientRect().top - origin });
     }
     // Read the current painted positions before interrupting a previous
     // slide. Read all destinations after the keyed each has moved the rows.
     for (const { row } of moves) row.slide?.release();
     $effect(() => {
-      for (const move of moves) move.y -= move.row.element.getBoundingClientRect().top;
+      const top = list.getBoundingClientRect().top;
+      for (const move of moves) move.y -= move.anchor.getBoundingClientRect().top - top;
       for (const { row, y } of moves) {
         if (!y) continue;
         row.slide = animateAndRelease(row.element,
