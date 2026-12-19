@@ -11,12 +11,8 @@
   // loaded. Mounting past the loaded span is a round trip, and the button
   // says so while it waits.
   //
-  // A real button, but not the only way past the window: scrolling to the top
-  // of the window pages the earlier edge in on its own (`onClipScroll` in
-  // ActivityRun.svelte), so browsing back through a long run is one continuous
-  // gesture. What the button adds is jumping a chunk without scrolling for it,
-  // and it is the only affordance the "N later" edge has — that edge resolves
-  // by returning to the clip's bottom, which releases the window pin.
+  // Each button can request a chunk without scrolling. ActivityRun also
+  // pages on reader input and handles a live return to the loaded tail.
 
   let {
     count,

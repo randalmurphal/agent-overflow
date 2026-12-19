@@ -627,6 +627,30 @@ describe('activity run — jump lands on the target', () => {
     return built;
   }
 
+  it('grows a historical window below the reader without moving either viewport', async () => {
+    const { scrollEl, pane } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    pane.applyProviderItemUpserts([prose('p1', JUMP_ROWS + 1, THREAD_ID)]);
+    await tick();
+    await raf();
+    pane.requestScrollToItem('a15');
+    const clip = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run-clip"]')!;
+    await waitFor(() => !!clip.querySelector('[data-item-id="a15"]') && isFullyVisible(clip, 'a15'), 'jump to the first run window');
+    await raf();
+    expect(clip.querySelectorAll('[data-run-child]')).toHaveLength(WINDOW_ROWS);
+    const outer = scrollEl.scrollTop;
+    wheelIntent(clip, clip.scrollHeight);
+    clip.scrollTop = clip.scrollHeight;
+    const before = offsetInClip(clip, 'a29');
+    expect(isFullyVisible(clip, 'a29')).toBe(true);
+    await raf();
+    await tick();
+    await raf();
+    expect(clip.querySelectorAll('[data-run-child]')).toHaveLength(WINDOW_ROWS + 25);
+    expect(Math.abs(offsetInClip(clip, 'a29') - before)).toBeLessThanOrEqual(DRIFT_PX);
+    expect(scrollEl.scrollTop).toBe(outer);
+    expect(clip.querySelector('[data-testid="activity-run-later"]')?.textContent).toContain('5 later');
+  });
+
   it.each(['live', 'settled'])('centers an offscreen item in a %s run and keeps it there', async (phase) => {
     const { scrollEl, pane } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
     if (phase === 'settled') {

@@ -8,6 +8,7 @@ import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 import { windowDigest } from '../../stores/threadWindowDigest';
 import type { ActivityRunStub } from '../../../../bindings/agent-overflow/internal/store/models';
 import { makeSettings } from '../../../test/helpers/settings';
+import { registerNestedScroller } from '../../utils/scroll/wheelAttribution';
 import { ACTIVITY_RUN_CAP_CSS } from '../../utils/activityRunClip';
 import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
 import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
@@ -386,6 +387,113 @@ describe('<ActivityRun>', () => {
       // The boundary reads as it did; the reader's next gesture asks again.
       expect(getAllByTestId('command-output-row')).toHaveLength(10);
       expect(getByTestId('activity-run-earlier').textContent).toContain('5 earlier');
+    });
+
+    it('pages past the loaded end on downward input and holds the head through the response', async () => {
+      await updateSetting('activityRunWindowRows', 10);
+      const shipped = Array.from({ length: 15 }, (_, i) => tool(`t${i}`, i));
+      const { getByTestId, getAllByTestId, pane } = await renderStubbedRun(shipped, runStub(0, 64, [0, 14]));
+      pane.requestScrollToItem('t0');
+      await flushJump();
+      const clip = getByTestId('activity-run-clip');
+      const id = getByTestId('activity-run').dataset.runId!;
+      const members = deferredMembers();
+      stampScroll(clip, { scrollTop: 1200, clientHeight: 300, scrollHeight: 1500 });
+      await fireEvent.scroll(clip);
+      // happy-dom's WheelEvent does not carry modifier keys.
+      const pinch = new WheelEvent('wheel', { deltaY: 40, bubbles: true });
+      Object.defineProperty(pinch, 'ctrlKey', { value: true });
+      clip.dispatchEvent(pinch);
+      expect(members.call).not.toHaveBeenCalled();
+
+      // Already clamped. There is no scroll event after the wheel.
+      await fireEvent.wheel(clip, { deltaY: 40 });
+      expect(members.call).toHaveBeenCalledOnce();
+      await fireEvent.wheel(clip, { deltaY: 40 });
+      await fireEvent.click(getByTestId('activity-run-later'));
+      expect(members.call).toHaveBeenCalledOnce();
+      expect(members.call.mock.calls[0][1]).toMatchObject({ direction: 'after', limit: 20 });
+      expect(pane.activityRuns.windowAnchor(id)).toBe('t0');
+      members.resolve({
+        items: Array.from({ length: 20 }, (_, i) => tool(`t${i + 15}`, i + 15)),
+        stub: runStub(0, 64, [0, 34]),
+      });
+      await flushJump();
+      await fireEvent.scroll(clip);
+      expect(getAllByTestId('command-output-row')).toHaveLength(35);
+      expect(getByTestId('activity-run-later').textContent).toContain('30 later');
+      expect(members.call).toHaveBeenCalledOnce();
+    });
+
+    it.each(['clamp', 'landing'])('keeps the head on a %s when the next chunk is local but the tail is remote', async (arrival) => {
+      await updateSetting('activityRunWindowRows', 10);
+      const shipped = Array.from({ length: 45 }, (_, i) => tool(`t${i}`, i));
+      const { getByTestId, getAllByTestId, pane, container } = await renderStubbedRun(shipped, runStub(0, 59, [0, 44]));
+      pane.requestScrollToItem('t0');
+      await flushJump();
+      const clip = getByTestId('activity-run-clip');
+      const members = deferredMembers();
+      stampScroll(clip, { scrollTop: arrival === 'clamp' ? 1200 : 1000, clientHeight: 300, scrollHeight: 1500 });
+      await fireEvent.wheel(clip, { deltaY: 200 });
+      if (arrival === 'landing') {
+        // A substantial gesture can re-stick within four pixels.
+        clip.scrollTop = 1197;
+        await fireEvent.scroll(clip);
+      }
+      await tick();
+      expect(getAllByTestId('command-output-row')).toHaveLength(35);
+      expect(container.querySelector('[data-item-id="t0"]')).not.toBeNull();
+      expect(getByTestId('activity-run-later').textContent).toContain('25 later');
+      expect(members.call).not.toHaveBeenCalled();
+    });
+
+    it('retries an empty later read only on fresh input, including a touch at the clamp', async () => {
+      await updateSetting('activityRunWindowRows', 10);
+      const shipped = Array.from({ length: 10 }, (_, i) => tool(`t${i}`, i));
+      const stub = runStub(0, 34, [0, 9]);
+      const { getByTestId, getAllByTestId } = await renderStubbedRun(shipped, stub);
+      const clip = getByTestId('activity-run-clip');
+      const members = deferredMembers();
+      stampScroll(clip, { scrollTop: 1200, clientHeight: 300, scrollHeight: 1500 });
+      await fireEvent.wheel(clip, { deltaY: 40 });
+      expect(members.call).toHaveBeenCalledOnce();
+      members.resolve({ items: [], stub });
+      await flushJump();
+      await fireEvent.scroll(clip);
+      expect(members.call).toHaveBeenCalledOnce();
+      expect(getAllByTestId('command-output-row')).toHaveLength(10);
+
+      const retry = deferredMembers();
+      for (const [type, clientY] of [['touchstart', 90], ['touchmove', 40]] as const) {
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperty(event, 'touches', { value: [{ clientX: 40, clientY }] });
+        clip.dispatchEvent(event);
+      }
+      expect(retry.call).toHaveBeenCalledOnce();
+      retry.resolve({
+        items: Array.from({ length: 25 }, (_, i) => tool(`t${i + 10}`, i + 10)),
+        stub: runStub(0, 34, [0, 34]),
+      });
+      await flushJump();
+      expect(getAllByTestId('command-output-row')).toHaveLength(35);
+    });
+
+    it('ignores a later page after the reader collapses and reopens the run', async () => {
+      await updateSetting('activityRunWindowRows', 10);
+      const shipped = Array.from({ length: 10 }, (_, i) => tool(`t${i}`, i));
+      const { getByTestId, pane } = await renderStubbedRun(shipped, runStub(0, 34, [0, 9]));
+      const members = deferredMembers();
+      await fireEvent.click(getByTestId('activity-run-later'));
+      expect(members.call).toHaveBeenCalledOnce();
+      await fireEvent.click(getByTestId('activity-run-header'));
+      await fireEvent.click(getByTestId('activity-run-header'));
+      members.resolve({
+        items: Array.from({ length: 25 }, (_, i) => tool(`t${i + 10}`, i + 10)),
+        stub: runStub(0, 34, [0, 34]),
+      });
+      await flushJump();
+      expect(pane.getItemById('t34')).toBeUndefined();
+      expect(getByTestId('activity-run-later').textContent).toContain('25 later');
     });
 
     it('pins the window to its head before fetching later members below it', async () => {
@@ -1135,6 +1243,48 @@ describe('<ActivityRun>', () => {
 
       expect(container.querySelector('[data-item-id="t41"]')).not.toBeNull();
       expect(queryByTestId('activity-run-later')).toBeNull();
+    });
+
+    it('catches up to a loaded live tail in one step without expanding the window', async () => {
+      const { getByTestId, getAllByTestId, queryByTestId, container } = await jumpTo('t0');
+      const clip = getByTestId('activity-run-clip');
+      expect(getByTestId('activity-run-later').textContent).toContain('30 later');
+      stampScroll(clip, { scrollTop: 1200, clientHeight: 300, scrollHeight: 1500 });
+      await fireEvent.wheel(clip, { deltaY: 40 });
+      await tick();
+      expect(queryByTestId('activity-run-later')).toBeNull();
+      expect(getAllByTestId('command-output-row')).toHaveLength(10);
+      expect(container.querySelector('[data-item-id="t39"]')).not.toBeNull();
+    });
+
+    it('pages a pinned historical run once per downward request', async () => {
+      const rows = Array.from({ length: 80 }, (_, i) => tool(`t${i}`, i));
+      const { getByTestId, getAllByTestId } = await jumpTo('t20', [
+        ...rows, makeItem({ id: 'p0', itemIndex: 80, kind: 'assistant_text', summary: 'done' }),
+      ]);
+      const clip = getByTestId('activity-run-clip');
+      stampScroll(clip, { scrollTop: 1200, clientHeight: 300, scrollHeight: 1500 });
+      const child = getAllByTestId('command-output-row')[0];
+      const release = registerNestedScroller(child, () => true);
+      try {
+        await fireEvent.wheel(child, { deltaY: 120 });
+        expect(getAllByTestId('command-output-row')).toHaveLength(10);
+      } finally {
+        release();
+      }
+      await fireEvent.wheel(clip, { deltaY: -400 });
+      clip.scrollTop = 800;
+      await fireEvent.scroll(clip);
+      await fireEvent.wheel(clip, { deltaY: 460 });
+      expect(getAllByTestId('command-output-row')).toHaveLength(10);
+      clip.scrollTop = 1200;
+      await fireEvent.scroll(clip);
+      await fireEvent.scroll(clip);
+      expect(getAllByTestId('command-output-row')).toHaveLength(35);
+      expect(getByTestId('activity-run-later').textContent).toContain('30 later');
+      await fireEvent.keyDown(clip, { key: 'End' });
+      expect(getAllByTestId('command-output-row')).toHaveLength(60);
+      expect(getByTestId('activity-run-later').textContent).toContain('5 later');
     });
 
     it('holds a historical run\'s window when it becomes the live one', async () => {

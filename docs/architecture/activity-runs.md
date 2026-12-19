@@ -725,18 +725,12 @@ implicit head trim. Under a reader who has scrolled up inside the clip that is
 exactly wrong: the rows they are reading slide up by a row height per append,
 and the one they were reading eventually unmounts from under them.
 
-So the row, not the registry, decides. While the inner controller is escaped,
-`ActivityRun.svelte` pins the window to its own head row
-(`setWindowAnchor`); new activity collects behind the `N later` boundary
-instead. Returning to the clip's bottom re-sticks the controller and releases
-the pin, and the run resumes following. A jump escapes deliberately, so it
-freezes the same way and releases by the same gesture.
-
-Both directions are load-bearing, and the release is the one that bites: a pin
-left behind after the reader returns would strand a still-streaming run behind its
-boundary. The window is deliberately **not** released
-by geometry. An anchor means "the reader is up here", which is not a question
-the tail's position can answer.
+While the inner controller is reading, `ActivityRun.svelte` pins the
+window to its head row with `setWindowAnchor`. New activity accumulates
+behind the `N later` boundary. A reader returning to the bottom of a live
+run whose tail is loaded resumes following immediately. If the server
+still holds later rows, the clip keeps the head pinned through the
+request and the DOM update. Geometry alone cannot release a pin.
 
 Historical runs have no controller, so they never pin themselves, but a jump
 can pin one, and that pin is the only record of the reader's position a
@@ -755,22 +749,16 @@ at the bottom" and drop them at the run's tail.
   later edge needs no compensation, because rows below the reading position
   move nothing above it. The head's OTHER direction is compensated too, for a
   different reason: see "An appended row glides" below.
-- **The earlier edge also pages in on scroll**, so browsing back through a
-  long run is one continuous gesture rather than scroll-click-scroll. The
-  boundary stays a button. That is how a reader jumps a chunk without
-  scrolling for it, and it is the only affordance the later edge has (that
-  edge resolves by returning to the clip's bottom, which releases the window
-  pin). `activityRunShouldMountEarlier` requires the clip to be scrollable by
-  more than the 96px runway, which is what keeps the trigger from overriding
-  `activityRunWindowRows`: a window whose rows all fit under the cap rests at
-  a `scrollTop` already inside the trigger zone, and without the guard it
-  would page chunk after chunk in at mount time until the content overflowed.
-  Not scrollable means there was no gesture to act on. The two paths share one
-  in-flight guard. Overlapping mounts would each measure a `scrollHeight` the
-  other is about to change and compensate by the wrong amount.
-- **Paging starts on reader input.** A wheel, touch drag, scroll key or
-  scrollbar drag arms paging. `notePlacement` disarms it so positioning an
-  unmeasured run inside the runway cannot request older rows.
+- Both boundaries are buttons. Scrolling up within 96px of the top
+  requests earlier rows when the clip has more than 96px of travel.
+  Downward input reaching the end of a historical window or a run with
+  unshipped later rows requests one chunk. A wheel, touch or scroll key
+  at the clamp can request it without a scroll event. Dragging the
+  scrollbar to the end also requests it.
+- Both edges share one pending request. Each fetch asks only for the
+  rows missing from the chunk. A replacement clip or a new jump retires
+  the request. An empty read waits for fresh input. A placement or an
+  echo of the previous scroll cannot request another page.
 - **No head trim.** Growth cannot accumulate DOM on its own: the window is a
   window, not a high-water mark, so a run that streams to 500 rows still
   mounts `mountedRows` of them, and a jump relocates the window without
