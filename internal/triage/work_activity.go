@@ -20,17 +20,17 @@ func (r *Router) AnyUnfinishedWork(wakeupGrace time.Duration) bool {
 			continue
 		}
 		if st.openTurnSet || st.currentRoundOpen || st.streamingItemCount > 0 ||
-			len(st.pendingSends) > 0 || len(st.queuedFlushItems) > 0 ||
+			st.flushHead != nil || len(st.pendingSends) > 0 || len(st.queuedFlushItems) > 0 ||
 			len(st.pendingApprovalOrder) > 0 || len(st.pendingUserInputOrder) > 0 ||
 			wakePending(st, now, wakeupGrace) {
 			return true
 		}
 	}
-	// A dispatcher may hold a batch after its thread state was swept.
+	// Echo persistence can outlive a session.
 	r.identitiesMu.Lock()
 	defer r.identitiesMu.Unlock()
 	for _, id := range r.identities {
-		if len(id.claimedFlushItems) > 0 || id.pendingEchoes > 0 {
+		if id.pendingEchoes > 0 {
 			return true
 		}
 	}

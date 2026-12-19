@@ -221,7 +221,7 @@ func (a *App) heldSendIDs(threadID string) (map[string]bool, error) {
 		return held, nil
 	}
 	items := a.triageRouter().UnconfirmedFlushSends(threadID)
-	for _, queued := range append(a.triageRouter().QueuedFlushItems(threadID), a.pendingFlushDispatchItems(threadID)...) {
+	for _, queued := range a.triageRouter().QueuedFlushItems(threadID) {
 		items = append(items, triage.UnconfirmedFlushItem{QueueItemID: queued.ID, Payload: queued.Payload})
 	}
 	for _, item := range items {

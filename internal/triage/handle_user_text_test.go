@@ -1101,7 +1101,7 @@ func TestHandleUserText_DeferredFlush_LandsAfterContentThatArrivedFirst(t *testi
 		t.Fatalf("seed pre-existing tool_call: %v", err)
 	}
 
-	// Register the deferred pending send exactly as dispatchFlushItem does
+	// Register the deferred pending send exactly as dispatchFlushGroup does
 	// before writing to the provider's stdin / JSON-RPC seam.
 	queuedItem := store.Item{
 		ID:        "user:0:flush:0",

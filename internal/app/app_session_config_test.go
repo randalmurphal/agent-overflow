@@ -4,6 +4,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/triage"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -193,19 +194,11 @@ func TestThreadConfigBusySignals(t *testing.T) {
 	liveness.ActiveTurns.Store(0)
 
 	// In-flight flush dispatch.
-	app.flushDispatch.mu.Lock()
-	if app.flushDispatch.inflightItems == nil {
-		app.flushDispatch.inflightItems = map[string]int{}
-	}
-	app.flushDispatch.inflightItems[thread.ID] = 1
-	app.flushDispatch.mu.Unlock()
+	app.beginFlushDispatchVisibility(thread.ID, []triage.QueuedFlushItem{{ID: "pending"}})
 	if !app.threadConfigBusy(thread.ID) {
 		t.Fatal("in-flight flush dispatch not reported busy")
 	}
-	app.flushDispatch.mu.Lock()
-	delete(app.flushDispatch.inflightItems, thread.ID)
-	app.flushDispatch.mu.Unlock()
-
+	app.endFlushDispatchVisibility(thread.ID)
 	// Running backgrounded tool call.
 	now := time.Now().UnixMilli()
 	if _, err := app.store.AppendItem(store.Item{

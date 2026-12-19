@@ -1223,6 +1223,11 @@ func twoDeferredRequests(t *testing.T, f *requestFixture, h *heldRequestTarget) 
 	if len(queued) != 2 {
 		t.Fatalf("queued = %+v, want both requests", queued)
 	}
+	// Give the worker separate drains. Claude may fold the messages
+	// later when the second is consumed during the first turn.
+	if _, ok := f.app.triageRouter().RemoveQueuedFlushItem(h.thread.ID, queued[1].ID); !ok {
+		t.Fatal("second request missing")
+	}
 	dispatchThroughWorker(t, f.app, h.thread.ID, queued[:1])
 	dispatchThroughWorker(t, f.app, h.thread.ID, queued[1:])
 	pending := f.app.triageRouter().PendingSendsForTest(h.thread.ID)

@@ -114,7 +114,7 @@ func TestSendsPendingCountsAQueueOnlyWithASessionLiveOrStarting(t *testing.T) {
 	assertSendsPendingFrames(t, app, rec, threadID, "unregistered", true, false, true, false)
 }
 
-// A batch the App dispatcher holds has left triage; it is still pending.
+// The reserved head counts while the app worker holds it.
 func TestSendsPendingCoversDispatcherHeldBatch(t *testing.T) {
 	t.Parallel()
 	app, rec := newAppForFlushQueueRPC(t)
@@ -239,7 +239,7 @@ func TestSendsPendingClearsOnDispatcherExits(t *testing.T) {
 		exit func(*App, string)
 	}{
 		{"rollback", func(app *App, threadID string) { app.dropFlushQueue(threadID) }},
-		{"session end", func(app *App, threadID string) { app.takeFlushDispatch(threadID, false) }},
+		{"session end", func(app *App, threadID string) { app.takeFlushDispatch(threadID) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -251,7 +251,7 @@ func TestSendsPendingClearsOnDispatcherExits(t *testing.T) {
 			app.ensureFlushDispatchMapsLocked()
 			app.flushDispatch.running[threadID] = true
 			app.flushDispatch.mu.Unlock()
-			app.enqueueFlushDispatch(threadID, []triage.QueuedFlushItem{{ID: "q1", Message: "queued"}})
+			app.queueTestBatch(threadID, []triage.QueuedFlushItem{{ID: "q1", Message: "queued"}})
 			assertSendsPendingFrames(t, app, rec, threadID, "queued in the dispatcher", true)
 			tc.exit(app, threadID)
 			assertSendsPendingFrames(t, app, rec, threadID, "exited", true, false)
@@ -268,7 +268,7 @@ func TestSendsPendingClearsOnDispatcherExits(t *testing.T) {
 		}
 		// An empty message (admitted by older clients) is settled and
 		// dropped rather than delivered or requeued.
-		app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{{ID: "q1", Payload: json.RawMessage(`{}`), NoRow: true}})
+		app.queueTestBatch(thread.ID, []triage.QueuedFlushItem{{ID: "q1", Payload: json.RawMessage(`{}`), NoRow: true}})
 		waitfor.Until(t, "the dispatch worker to finish", func() bool {
 			app.flushDispatch.mu.Lock()
 			defer app.flushDispatch.mu.Unlock()
@@ -429,6 +429,7 @@ func TestSendsPendingFrameCoversTheFlushesItSaw(t *testing.T) {
 		t.Helper()
 		group := []triage.QueuedFlushItem{{ID: itemID, Message: itemID}}
 		app.beginFlushDispatchVisibility(threadID, group)
+		defer app.endFlushDispatchVisibility(threadID)
 		app.publishFlushDispatch(threadID, group, []QueueFlushedItem{{QueueItemID: itemID, UserItemID: "user-" + itemID, Message: itemID}})
 		seq, _ := next()
 		if seq == 0 {
@@ -473,8 +474,8 @@ func TestSendsPendingFrameCoversTheFlushesItSaw(t *testing.T) {
 
 	// A flush whose echo is still out reads pending; the frame that clears
 	// it names every flush up to its own read.
-	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "waiting", Message: "waiting"})
 	second := flush(thread.ID, "second")
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "waiting", Message: "waiting"})
 	app.publishSendsPending(thread.ID)
 	if _, evt := next(); evt == nil || !evt.Pending || evt.FlushedThrough != second {
 		t.Fatalf("pending frame %+v, want pending through %d", evt, second)

@@ -422,11 +422,8 @@ func TestAWithdrawalAroundAFailedGroupsRequeue(t *testing.T) {
 	}
 }
 
-// A withdrawn message whose copy in triage's handoff still carries the
-// timeline row an earlier dispatch left (QueuedFlushItem.StaleUserItemID)
-// takes that row out of the timeline when the copy is dropped: at its group's
-// commit point with a live session, or as its batch goes back to the queue
-// for a resting thread with none. Nothing is sent.
+// Withdrawal retires the reserved copy and its stale timeline row together,
+// even if the worker has not received the notification.
 func TestAWithdrawnCopyInTheHandoffTakesItsTimelineRow(t *testing.T) {
 	t.Parallel()
 	for _, live := range []bool{true, false} {
@@ -469,8 +466,8 @@ func TestAWithdrawnCopyInTheHandoffTakesItsTimelineRow(t *testing.T) {
 			if removal, err := q.withdraw(t, sendID); err != nil || removal != queueRemovalRemoved {
 				t.Fatalf("the withdrawal = %v, %v; want it removed", removal, err)
 			}
-			if _, found, err := q.app.store.GetThreadItem(q.thread.ID, stale); err != nil || !found {
-				t.Fatalf("the row went before its copy was dropped: found %v, %v", found, err)
+			if _, found, err := q.app.store.GetThreadItem(q.thread.ID, stale); err != nil || found {
+				t.Fatalf("withdrawal left the reserved copy's timeline row: found %v, %v", found, err)
 			}
 			close(proceed)
 			within(t, "the handoff's end", drained)
@@ -488,15 +485,9 @@ func TestAWithdrawnCopyInTheHandoffTakesItsTimelineRow(t *testing.T) {
 	}
 }
 
-// A message in triage's handoff when a recovery takes the session's queue
-// goes where the recovery took the rest of the queue, never to the session
-// that replaces it: a death's restore puts it in the composer, and a Stop's
-// drop took its row with the rest. A message requeued without a row after
-// its write goes the same way (S r8 finding 3): into the composer once
-// after a death, and nowhere after a Stop. A drop of the overtaken
-// generation that comes while the death's restore of the handoff waits for
-// the thread's action lock, a revert's or a Stop's, has the last word: the
-// handoff goes nowhere.
+// Recovery takes the entire reservation before the worker starts. A death
+// restores both messages immediately, a Stop drops both. A later queue drop
+// must leave an already restored draft intact.
 func TestAHandoffARecoveryOvertookGoesWithTheRestOfItsQueue(t *testing.T) {
 	t.Parallel()
 	drops := map[string]func(a *App, threadID string){
@@ -534,6 +525,11 @@ func TestAHandoffARecoveryOvertookGoesWithTheRestOfItsQueue(t *testing.T) {
 				within(t, "the handoff", at)
 				if death {
 					f.app.restoreUnconfirmedQueueOnSessionDeath(f.caller.ID)
+					draft, _, err := f.app.store.GetThreadDraft(f.caller.ID)
+					if err != nil || strings.Count(draft.Content, marker) != 1 || strings.Count(draft.Content, rowless) != 1 {
+						close(proceed)
+						t.Fatalf("restore before worker notification = %q, %v", draft.Content, err)
+					}
 				} else if err := f.app.StopSession(f.caller.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -563,7 +559,7 @@ func TestAHandoffARecoveryOvertookGoesWithTheRestOfItsQueue(t *testing.T) {
 						t.Fatalf("the replacement session was written %q %d times", overtaken, n)
 					}
 					want := 0
-					if death && drop == nil {
+					if death {
 						want = 1
 					}
 					if n := strings.Count(draft.Content, overtaken); n != want {

@@ -146,13 +146,17 @@ where either has to: it goes to the composer whole, as any join that does
 not split, and is not queued or sent again (`withoutQueueMembers`,
 `writeFlushDraft`); a failed composer write is a thread error. A dropped
 copy takes with it the timeline row an earlier dispatch left
-(`QueuedFlushItem.StaleUserItemID`). Every handoff carries the dispatch generation it was made in
-(`QueuedFlushItem.DispatchGeneration`): one a recovery overtook goes where
-that recovery took the rest of the queue, unless a Stop's teardown or a
-revert dropped its generation by the time that restore holds the mutation
-lock the drops take, and then it is dropped too, rowless messages included
-(`FlushGenerationDropped`). Neither goes to a replacement session. A
-claimed thread's dispatch waits for the delete's decision holding its batch.
+(`QueuedFlushItem.StaleUserItemID`).
+
+The router keeps the reserved head and waiting tail under the same lock as
+pending sends. The app schedules a worker for the reservation's generation
+and checks it again under the thread action lock. A delete claim pauses
+the worker until the decision. Session teardown takes the head, tail and
+unconfirmed sends together under the echo anchor and router lock. An
+in-place revert takes only the reserved head and eligible tail. Both
+advance the generation so a late notification cannot send to a replacement
+session or settle its work. A later queue drop leaves a completed draft
+restore intact.
 
 A quiet row is persisted without a `provider:item_event`, so a connected
 client keeps showing the message above its composer until the echo emits one.
@@ -160,7 +164,7 @@ That marker is live state, not an inference: `LiveStateSnapshotForThread`
 lists every unconsumed queued send, deferred or quiet, in `FlushedItems`; a
 send anchored at an interrupt is already a timeline row and is not listed.
 `GetThreadLiveState` lists a message in exactly one place: in `QueueItems`
-while the queue or the dispatch worker still holds it, in `FlushedItems`
+while waiting or reserved, in `FlushedItems`
 once its dispatch hands it over.
 A client renders a flushed message in exactly one place at a time and hands
 it from the marker to the timeline when the row actually renders

@@ -131,9 +131,8 @@ func decided(t *testing.T, done <-chan error, refuse bool) {
 
 // A claim that lands while a live session's batch waits for the thread's
 // action lock holds the batch: the dispatch reads the claim once it has the
-// lock and waits for the decision. A batch the dispatcher holds, at the
-// thread's action lock or at a delete's decision, has left triage's queue
-// and is not the provider's yet: it keeps its thread from rest, so a request
+// lock and waits for the decision. The reservation keeps
+// its thread from rest during either wait, so a request
 // held for that rest (threadRest) does not settle on a thread about to take
 // a message. A refused delete's batch is then sent once; a committed one's
 // is sent nothing, with no waiter or worker left.

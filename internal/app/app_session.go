@@ -1827,9 +1827,8 @@ func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) er
 	}
 	a.emitProviderSessionDisconnected(threadID, sess.Provider)
 	if a.triageRouter() != nil {
-		// Restore before cleanup: the sweep drops the thread's triage
-		// state, queued items included, and they only exist in router memory —
-		// without the restore the user's queued text would vanish.
+		// Restore before cleanup takes the thread state, including
+		// rowless messages and any reserved head.
 		var requeued, untransferred []triage.UnconfirmedFlushItem
 		if a.triageRouter().ThreadEpoch(threadID) == epoch {
 			requeued, untransferred = a.restoreUnconfirmedQueueLocked(threadID)
@@ -2175,11 +2174,10 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		fallthrough
 	default:
 		requests = a.returnRequestsAtTeardown(threadID)
-		var dispatched []triage.QueuedFlushItem
-		held, dispatched = a.dropFlushQueueLocked(threadID)
+		held = a.dropDurableFlushQueue(threadID)
 		// Read before dropUnconfirmedSends drains the sends they name.
 		held = append(held, a.unconfirmedOwnedMessages(threadID, held)...)
-		a.dropUnconfirmedSends(threadID, dispatched, requests)
+		a.dropUnconfirmedSends(threadID, requests)
 	}
 	if queue == keepQueue {
 		a.triageRouter().EndSession(threadID)

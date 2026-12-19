@@ -116,17 +116,6 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 	return placement, nil
 }
 
-// hasUndispatchedFlushItems reports whether a queued message of the thread
-// has not been written to its provider yet: in triage's queue or claim, or in
-// the dispatch worker. Triage is read first, as pendingFlushWorkCount does, so
-// a batch moving to the worker between the reads is counted.
-func (a *App) hasUndispatchedFlushItems(threadID string) bool {
-	if a.triageRouter() != nil && a.triageRouter().QueuedFlushItemCount(threadID) > 0 {
-		return true
-	}
-	return a.flushDispatchItemCount(threadID) > 0
-}
-
 func (a *App) userMessageAwaitingStart(threadID string) (bool, error) {
 	if a.triageRouter() == nil {
 		return false, nil

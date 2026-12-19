@@ -96,8 +96,9 @@ func TestComposerSendActiveCodexEchoKeepsActualTurn(t *testing.T) {
 			if err := a.triageRouter().PersistItem(store.Item{ID: "response", ThreadID: thread.ID, TurnIndex: 3, ItemIndex: 9, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "before follow-up"}, nil); err != nil {
 				t.Fatal(err)
 			}
-			a.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(t, a, threadID, items) })
+			resumeFlushDispatch(a)
 			a.triageRouter().FlushQueuedItems(thread.ID)
+			a.flushDispatch.wg.Wait()
 			expectedTurn := 3
 			if outcome == "no-active-turn" {
 				expectedTurn = 4

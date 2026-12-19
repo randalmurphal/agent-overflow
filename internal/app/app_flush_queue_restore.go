@@ -118,15 +118,7 @@ func (a *App) restoreQueueOwing(threadID, reason string, sent *triage.Unconfirme
 	if a.triageRouter() == nil {
 		return flushRestore{}
 	}
-	// threadLock -> a.flushDispatch.mu is the established lock order documented
-	// by RegisterQueueItem. Draining here, rather than before the thread lock,
-	// keeps the guard and the destructive operation in one critical section.
-	dispatchItems := a.takeFlushDispatch(threadID, false)
-
 	drained := a.triageRouter().DrainUnconfirmedFlushItems(threadID)
-	for _, item := range dispatchItems {
-		drained = append(drained, unconfirmedFromQueued(item))
-	}
 	if sent != nil {
 		drained = append(drained, *sent)
 	}
@@ -929,10 +921,8 @@ func unconfirmedRowID(item triage.UnconfirmedFlushItem) string {
 	return ""
 }
 
-// dropUnconfirmedSends is a dropped queue's other half: the messages the
-// session was sent and never confirmed, and the queued ones that still have
-// a row from an earlier dispatch (dispatched, the batches dropFlushQueueLocked
-// took from the worker, and triage's own queue). They go with the queue, so
+// dropUnconfirmedSends retires unconfirmed rows and the stale rows
+// of queued messages. When the session drops the queue,
 // each row leaves the timeline with the review drafts its message claimed,
 // and a connected client drops it (queue_restored, reason dropped). A message
 // the provider did consume is confirmed instead (DrainUnconfirmedFlushItems).
@@ -951,16 +941,11 @@ func unconfirmedRowID(item triage.UnconfirmedFlushItem) string {
 // give-back removes its row before it queues them again
 // (giveBackTeardownRequests), or leaves the row for the boot when it is
 // refused.
-func (a *App) dropUnconfirmedSends(threadID string, dispatched []triage.QueuedFlushItem, taken teardownRequests) {
+func (a *App) dropUnconfirmedSends(threadID string, taken teardownRequests) {
 	if a.triageRouter() == nil {
 		return
 	}
 	drained := a.triageRouter().DrainUnconfirmedFlushItems(threadID)
-	for _, item := range dispatched {
-		if item.StaleUserItemID != "" {
-			drained = append(drained, triage.UnconfirmedFlushItem{QueueItemID: item.ID, Payload: item.Payload, StaleUserItemID: item.StaleUserItemID})
-		}
-	}
 	// A message whose row is history was delivered: the drop leaves it.
 	drained = a.withoutDeliveredHistory(threadID, drained)
 	var queueItemIDs, userItemIDs []string

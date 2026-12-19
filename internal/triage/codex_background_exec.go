@@ -405,7 +405,7 @@ func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThrea
 
 // EndCodexCommands ends the named commands: the live session's Codex refused
 // a Stop of one because it no longer holds the thread that ran them
-// (CodexCommandStopTarget.AgentThreadLaunchIDs). This counts as one completion boundary.
+// (CodexCommandStopTarget.AgentThreadLaunchIDs). Ending any counts as one completion boundary.
 func (r *Router) EndCodexCommands(threadID string, launchIDs ...string) {
 	ended := false
 	r.mu.Lock()

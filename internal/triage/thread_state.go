@@ -460,36 +460,11 @@ type threadIdentity struct {
 	// anchorLock).
 	settles workgroup.Group
 
-	// claimedFlushItems holds batch items mid-handoff between the
-	// queue delete in tryFlushQueue and the dispatcher's synchronous
-	// in-flight record. Folded into QueuedFlushItemCount so the App's
-	// pending-work count sees a draining batch as queued →
-	// claimed → in-flight, never invisible,
-	// and into QueuedFlushItems so the same handoff cannot publish a
-	// queue_state_changed snapshot that omits the item: Zone 1 dropped
-	// it before its queue_flushed existed, leaving the message in no
-	// zone at all. Held only across the dispatcher callback;
-	// tryFlushQueue's deferred release always runs and removes exactly
-	// the ids it claimed, so overlapping claims cannot eat each other.
-	//
-	// On the never-deleted identity, NOT threadState, because the claim
-	// must survive cleanupThread: the dispatcher callback runs outside
-	// r.mu, so a session teardown can sweep the thread mid-handoff. On
-	// deletable state that sweep would vanish the claim (the count would
-	// lie to the revert predicate) and a successor session's fresh claim
-	// could then be eaten by the old dispatch's deferred decrement.
-	// Guarded by r.mu.
-	claimedFlushItems []QueuedFlushItem
-
 	// dispatchGeneration is the app's dispatch generation for the thread
 	// (FlushDispatchGeneration). On the identity so a cleanup keeps it, and
 	// under r.mu so tryFlushQueue stamps a handoff with the generation it
 	// was made in.
 	dispatchGeneration uint64
-	// flushDroppedBelow is one past the last generation whose queued work
-	// was thrown away, 0 when none was (AdvanceFlushDispatchGeneration).
-	flushDroppedBelow uint64
-
 	// epoch counts MarkThreadActive calls. An asynchronous teardown
 	// captures the epoch before unregistering a dead session and hands it
 	// to CleanupThreadIfEpoch, which no-ops when the epoch has moved,

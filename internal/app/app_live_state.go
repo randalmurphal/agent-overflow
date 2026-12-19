@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/slicesx"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/flushqueue"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -129,9 +130,8 @@ func (a *App) GetThreadLiveState(threadID string) (ThreadLiveState, error) {
 		return state, nil
 	}
 
-	// Keep dispatch ownership stable across both halves of this snapshot.
+	// Read the publication sequence with the preview it covers.
 	a.flushDispatch.mu.Lock()
-	queued := a.queueSnapshotForThreadLocked(threadID)
 	live := a.triageRouter().LiveStateSnapshotForThread(threadID)
 	state.FlushedThrough = a.eventSequence(eventchan.ProviderQueueFlushed)
 	a.flushDispatch.mu.Unlock()
@@ -150,9 +150,9 @@ func (a *App) GetThreadLiveState(threadID string) (ThreadLiveState, error) {
 		}
 	}
 	state.Interactive = live.Interactive
-	state.QueueItems = append(state.QueueItems, queued...)
-	queuedIDs := make(map[string]bool, len(queued))
-	for _, item := range queued {
+	queuedIDs := make(map[string]bool, len(live.QueueItems))
+	for _, item := range live.QueueItems {
+		state.QueueItems = append(state.QueueItems, flushqueue.ItemFromTriage(threadID, item))
 		queuedIDs[item.ID] = true
 	}
 	for _, item := range live.FlushedItems {

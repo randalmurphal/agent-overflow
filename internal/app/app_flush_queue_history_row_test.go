@@ -190,9 +190,10 @@ func TestDropLeavesAMessageWhoseRowIsHistory(t *testing.T) {
 		t.Fatalf("InsertFlushQueueItem: %v", err)
 	}
 
-	app.dropUnconfirmedSends(thread.ID, []triage.QueuedFlushItem{{
+	app.beginFlushDispatchVisibility(thread.ID, []triage.QueuedFlushItem{{
 		ID: "queue:history", Message: "shown as sent", Payload: json.RawMessage(`{}`), EnqueuedAt: 10, StaleUserItemID: "user:0:flush:1",
-	}}, teardownRequests{})
+	}})
+	app.dropUnconfirmedSends(thread.ID, teardownRequests{})
 
 	if _, found, err := app.store.GetThreadItem(thread.ID, "user:0:flush:1"); err != nil || !found {
 		t.Fatalf("history row after the drop: found=%v err=%v; want kept", found, err)

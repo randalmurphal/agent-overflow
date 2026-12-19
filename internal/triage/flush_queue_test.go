@@ -203,46 +203,36 @@ func TestTryFlushQueue_FiresAndConsumes(t *testing.T) {
 	}
 }
 
-// Every handoff carries the generation it was made in, which an advance
-// leaves behind; a dropping advance marks that generation and every earlier
-// one dropped, and a recovering advance marks none.
-func TestAHandoffsGenerationAndWhetherItWasDropped(t *testing.T) {
-	router, _, _ := newTestRouter(t)
-	rec := &recordingDispatcher{}
-	router.SetFlushDispatcher(rec.dispatch)
-
-	router.RegisterQueueItem("t1", makeQueueItem("queue:held", "held"))
-	generation := router.FlushDispatchGeneration("t1")
-	if !router.FlushQueuedItems("t1") {
-		t.Fatal("FlushQueuedItems returned false")
-	}
-	calls := rec.waitForAtLeastCalls(t, 1)
-	for _, item := range calls[0].Items {
-		if item.DispatchGeneration != generation {
-			t.Fatalf("handed out %+v, want generation %d", item, generation)
+// Recovery takes the reserved prefix even before the worker can start.
+// A delayed notification cannot schedule a successor's head.
+func TestFlushTakeInvalidatesOldNotification(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	calls := 0
+	var stale uint64
+	r.SetFlushDispatcher(func(id string, items []QueuedFlushItem) {
+		calls++
+		if calls == 1 {
+			stale = items[0].DispatchGeneration
+			if got := r.TakeFlushDispatch(id); len(got) != 1 || got[0].ID != "a" {
+				t.Fatalf("taken %v", got)
+			}
+			r.DispatchQueueItem(id, makeQueueItem("b", "new"))
+			return
 		}
-	}
-	router.AdvanceFlushDispatchGeneration("t1", false)
-	recovered := router.FlushDispatchGeneration("t1")
-	if recovered != generation+1 {
-		t.Fatalf("advance from %d = %d, read back %d", generation, recovered, router.FlushDispatchGeneration("t1"))
-	}
-	if router.FlushGenerationDropped("t1", generation) {
-		t.Fatal("a recovery marked its generation dropped")
-	}
-	router.AdvanceFlushDispatchGeneration("t1", true)
-	dropped := router.FlushDispatchGeneration("t1")
-	for _, g := range []uint64{generation, recovered} {
-		if !router.FlushGenerationDropped("t1", g) {
-			t.Fatalf("generation %d, ended at or before a drop, is not dropped", g)
+		if r.ScheduleFlush(id, stale) {
+			t.Fatal("old notification acquired new work")
 		}
+		if !r.ScheduleFlush(id, items[0].DispatchGeneration) {
+			t.Fatal("new notification refused")
+		}
+	})
+	r.DispatchQueueItem("thread", makeQueueItem("a", "old"))
+	r.FinishFlushBatch("thread", stale)
+	items, gen, ok := r.FlushBatch("thread")
+	if !ok || len(items) != 1 || items[0].ID != "b" {
+		t.Fatalf("replacement head %v", items)
 	}
-	if router.FlushGenerationDropped("t1", dropped) {
-		t.Fatal("the generation after the drop is dropped")
-	}
-	if router.FlushGenerationDropped("t2", 0) {
-		t.Fatal("an unknown thread reports a drop")
-	}
+	r.FinishFlushBatch("thread", gen)
 }
 
 func TestFlushQueuedItems_DispatchesQueuedItems(t *testing.T) {
@@ -465,13 +455,7 @@ func TestCleanupThread_IsolatedPerThread(t *testing.T) {
 	}
 }
 
-// TestTryFlushQueue_BatchStaysCountedAcrossHandoff pins the
-// boundary-drain handoff window: between
-// deleting a batch from queuedFlushItems and the App dispatcher
-// recording it in-flight, the batch must still be visible through
-// QueuedFlushItemCount (the claim count). Without it, the App's
-// pending-work count (idle eviction, transfer reservation) reads zero
-// while the follow-up is being delivered.
+// Idle eviction and transfers count a reservation before the worker starts.
 func TestTryFlushQueue_BatchStaysCountedAcrossHandoff(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -493,7 +477,7 @@ func TestTryFlushQueue_BatchStaysCountedAcrossHandoff(t *testing.T) {
 		t.Fatalf("QueuedFlushItemCount during handoff = %d, want 2 — a Stop in this window would see the batch as no pending work", duringHandoff)
 	}
 	if after := router.QueuedFlushItemCount("t1"); after != 0 {
-		t.Fatalf("QueuedFlushItemCount after handoff = %d, want 0 — the claim must drop once the dispatcher returns", after)
+		t.Fatalf("QueuedFlushItemCount after handoff = %d, want 0 after synchronous dispatch", after)
 	}
 }
 
@@ -653,11 +637,7 @@ func TestNextFlushSequence_SerializesWithDeferredEchoPersist(t *testing.T) {
 	}
 }
 
-// RemoveQueuedFlushItem takes one waiting message back out of the queue. It
-// is what cancelling an agent's request does to a message that has not been
-// sent yet, so it must remove exactly that message and refuse once the
-// dispatcher has claimed the batch: at that point the message is on its way
-// and only an interrupt can stop it.
+// A reserved message remains withdrawable until its group commits.
 func TestRemoveQueuedFlushItem_TakesBackOnlyWhatIsStillWaiting(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 
@@ -689,8 +669,7 @@ func TestRemoveQueuedFlushItem_TakesBackOnlyWhatIsStillWaiting(t *testing.T) {
 		t.Error("the same message was removed twice")
 	}
 
-	// Once the dispatcher holds the batch the message is being sent, and it
-	// can no longer be taken back.
+	// The head remains withdrawable until the worker commits it.
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	closed := false
@@ -707,8 +686,8 @@ func TestRemoveQueuedFlushItem_TakesBackOnlyWhatIsStillWaiting(t *testing.T) {
 	})
 	go router.tryFlushQueue("t1", "")
 	<-entered
-	if _, ok := router.RemoveQueuedFlushItem("t1", "queue:1"); ok {
-		t.Error("a claimed message was removed from under the dispatcher")
+	if _, ok := router.RemoveQueuedFlushItem("t1", "queue:1"); !ok {
+		t.Error("failed to withdraw before commitment")
 	}
 	closeRelease()
 }
@@ -747,7 +726,7 @@ func TestFlushBoundaryBelongsToOneAttempt(t *testing.T) {
 				case "replaced":
 					r.MarkThreadActive(id, "new")
 				case "generation":
-					r.AdvanceFlushDispatchGeneration(id, true)
+					r.TakeFlushDispatch(id)
 				}
 				r.ReturnFlushItems(threadID, items)
 			})
@@ -829,8 +808,8 @@ func TestFlushTailRemovalDoesNotReleaseLaterWork(t *testing.T) {
 					if _, ok := r.RemoveQueuedFlushItem(id, "b"); !ok {
 						t.Fatal("withdrawal failed")
 					}
-				} else if drained := r.DrainUnconfirmedFlushItems(id); len(drained) != 1 || drained[0].QueueItemID != "b" {
-					t.Fatalf("drained %v, want b", drained)
+				} else if drained := r.DrainUnconfirmedFlushItems(id); len(drained) != 2 || drained[0].QueueItemID != "a" || drained[1].QueueItemID != "b" {
+					t.Fatalf("drained %v, want a and b", drained)
 				}
 				r.RegisterQueueItem(id, makeQueueItem("h", "held"))
 			})

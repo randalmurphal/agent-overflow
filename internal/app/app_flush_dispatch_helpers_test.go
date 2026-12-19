@@ -14,7 +14,7 @@ import (
 func dispatchThroughWorker(t *testing.T, a *App, threadID string, items []triage.QueuedFlushItem) {
 	t.Helper()
 	items = handedOut(a, threadID, items)
-	a.enqueueFlushDispatch(threadID, items)
+	a.queueTestBatch(threadID, items)
 	waitfor.Until(t, "the thread's dispatch worker to finish its batches", func() bool {
 		a.flushDispatch.mu.Lock()
 		defer a.flushDispatch.mu.Unlock()
@@ -44,21 +44,38 @@ func handedOut(a *App, threadID string, items []triage.QueuedFlushItem) []triage
 	return out
 }
 
-// beginFlushDispatchVisibility shows items as the batch threadID's worker
-// is dispatching, as the worker records it, for a test that reads the queue
-// snapshot mid-dispatch.
-func (a *App) beginFlushDispatchVisibility(threadID string, items []triage.QueuedFlushItem) {
-	a.flushDispatch.mu.Lock()
-	a.ensureFlushDispatchMapsLocked()
-	a.flushDispatch.dispatching[threadID] = items
-	a.markSendsPendingDirty(threadID)
-	a.flushDispatch.mu.Unlock()
+// queueTestBatch offers one drain to the actual worker. Fixtures may
+// already have queued the same messages while dispatch was disabled.
+func (a *App) queueTestBatch(threadID string, items []triage.QueuedFlushItem) {
+	a.ensureTriageRouter()
+	r := a.triageRouter()
+	previous := r.SetFlushDispatcher(a.enqueueFlushDispatch)
+	defer func() { r.SetFlushDispatcher(previous) }()
+	for _, item := range items {
+		r.RemoveQueuedFlushItem(threadID, item.ID)
+		r.RegisterQueueItem(threadID, item)
+	}
+	r.FlushQueuedItems(threadID)
 }
 
-// endFlushDispatchVisibility clears what beginFlushDispatchVisibility showed.
+// Reserve a head without starting the worker for a mid-dispatch snapshot.
+func (a *App) beginFlushDispatchVisibility(threadID string, items []triage.QueuedFlushItem) {
+	a.ensureTriageRouter()
+	r := a.triageRouter()
+	if r.ScheduleFlush(threadID, items[0].DispatchGeneration) {
+		return
+	}
+	previous := r.SetFlushDispatcher(func(id string, batch []triage.QueuedFlushItem) {
+		r.ScheduleFlush(id, batch[0].DispatchGeneration)
+	})
+	defer func() { r.SetFlushDispatcher(previous) }()
+	for _, item := range items {
+		r.RegisterQueueItem(threadID, item)
+	}
+	r.FlushQueuedItems(threadID)
+}
+
 func (a *App) endFlushDispatchVisibility(threadID string) {
-	a.flushDispatch.mu.Lock()
-	delete(a.flushDispatch.dispatching, threadID)
-	a.markSendsPendingDirty(threadID)
-	a.flushDispatch.mu.Unlock()
+	r := a.triageRouter()
+	r.FinishFlushBatch(threadID, r.FlushDispatchGeneration(threadID))
 }

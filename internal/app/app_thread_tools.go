@@ -253,18 +253,13 @@ func promptRouteTitle(route *provider.PromptRoute) string {
 // a Codex async question, which outlives its session, counts as one
 // question to its recipient only while no turn runs and nothing is queued:
 // a turn or a queued message outranks a question asked in the background.
-// A queued message is one anywhere in the queue's handoff chain
-// (queueSnapshotForThread): a batch the dispatcher holds, waiting for the
-// thread's action lock or a delete's decision, has left triage's queue.
+// The queue includes a reserved batch waiting on a lock or a delete decision.
 func (a *App) threadWaitingOn(threadID string) threadWaiting {
 	var waiting threadWaiting
 	if a.triageRouter() != nil {
 		waiting.snapshot = a.triageRouter().LiveStateSnapshotForThread(threadID)
 	}
 	waiting.live = threadToolsLiveState(waiting.snapshot)
-	if !waiting.live.PendingSends && a.flushQueueHolds(threadID) {
-		waiting.live.PendingSends = true
-	}
 	waiting.on, waiting.detail, waiting.route = threadAgentBlockedOn(waiting.snapshot)
 	if waiting.on != "" || waiting.live.ActiveTurn || waiting.live.PendingSends {
 		return waiting

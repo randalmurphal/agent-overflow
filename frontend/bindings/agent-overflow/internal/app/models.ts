@@ -6073,7 +6073,7 @@ export class RegisteredQueueItem {
 
     /**
      * Dispatching marks a message handed to the dispatch as it was queued,
-     * which never waited (triage.QueuedFlushItem.Waited). A message that
+     * which never waited (triage.QueuedFlushItem.Immediate). A message that
      * waited, or that a dispatch put back, is unmarked until it is sent.
      */
     "dispatching"?: boolean;

@@ -75,7 +75,7 @@ func (r *Router) HasPendingWork(threadID string) bool {
 	if len(st.pendingUserInputOrder) > 0 {
 		return true
 	}
-	if len(st.queuedFlushItems) > 0 {
+	if st.queueLength() > 0 {
 		return true
 	}
 	if len(st.pendingSends) > 0 {

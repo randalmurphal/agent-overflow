@@ -380,7 +380,7 @@ func TestFlushDispatchBatchSurvivesAccountSwitchReconnect(t *testing.T) {
 		})
 	}
 
-	app.enqueueFlushDispatch(thread.ID, batch)
+	app.queueTestBatch(thread.ID, batch)
 	if err := app.waitFlushDispatch(context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("waitFlushDispatch: %v", err)
 	}

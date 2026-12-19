@@ -12,7 +12,6 @@ import (
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
-	"agent-overflow/internal/triage"
 )
 
 // The predicate uses all persisted fields, not expanded provider text or a
@@ -157,8 +156,9 @@ func TestQueueDispatchPreservesDraftWrittenAfterAdmission(t *testing.T) {
 	}
 	sess := installSteerTestSession(t, app, thread, "ok")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "test", Codex: sess})
-	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(t, app, threadID, items) })
+	resumeFlushDispatch(app)
 	app.triageRouter().FlushQueuedItems(thread.ID)
+	app.flushDispatch.wg.Wait()
 	state, err := app.GetThreadLiveState(thread.ID)
 	if err != nil || len(state.FlushedItems) != 1 {
 		t.Fatalf("queue did not dispatch: %+v %v", state, err)
