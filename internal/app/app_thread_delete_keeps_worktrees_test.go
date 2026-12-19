@@ -129,7 +129,7 @@ func deleteKeepingWorktrees(t *testing.T, name string, door func(f deleteWorktre
 func TestACallerWithoutGitOperateDeletesAThreadOnAWorktree(t *testing.T) {
 	t.Parallel()
 	granted := []string{string(transport.ScopeThreadsOperate)}
-	for _, method := range []string{"DeleteThreads", "DeleteThread"} {
+	for _, method := range []string{"DeleteThreads", "DeleteThread", "DiscardSideChat"} {
 		if refusal := transport.AuthorizeSessionMethod(granted, method, transport.CallerProof{}); refusal != nil {
 			t.Errorf("%s with threads:operate alone = %+v, want it admitted", method, refusal)
 		}

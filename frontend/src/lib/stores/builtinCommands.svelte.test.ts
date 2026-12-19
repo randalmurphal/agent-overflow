@@ -2339,10 +2339,10 @@ describe('pane navigation into a terminal pane', () => {
       const companion = openCompanion('main', kind)!;
       expect(companion.kind).toBe(kind);
       const hosted = createThreadPane({ paneId: companion.paneId });
-      hosted.replaceThread(makeFixtureThread({ id: 'hosted', mode: 'chat' }));
+      hosted.replaceThread(makeFixtureThread({ id: 'hosted', mode: kind === 'side-chat' ? 'scratch' : 'chat' }));
       registerPaneForTest(companion.paneId, hosted);
       // A side chat's close deletes its fork.
-      setBindingMock('DeleteThread', async () => ({}));
+      const discard = setBindingMock('DiscardSideChat', async () => ({}));
       registerFixtureCommands(left);
       const leftComposer = mountComposerForPane('main');
       const hostedComposer = mountComposerForPane(companion.paneId);
@@ -2351,6 +2351,7 @@ describe('pane navigation into a terminal pane', () => {
         hostedComposer.textarea.focus();
         runCommand('pane.close', makeCommandContext(left, {}));
         expect(companionForSource('main', kind)).toBeNull();
+        expect(discard.mock.calls).toEqual(kind === 'side-chat' ? [['hosted']] : []);
         expect(getFocusedPaneId()).toBe('main');
         expect(document.activeElement).toBe(leftComposer.textarea);
       } finally {
