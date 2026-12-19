@@ -15,9 +15,6 @@
 // reveals the tool and records it as used last. The reverse direction, a
 // thread opened while a tool pane is focused, is
 // `panes.svelte#focusedOpenTargetPane`.
-//
-// panes.svelte.ts must not import this module. It notifies through
-// `addToolPaneReplacedObserver`, armed by `installToolPanes`.
 
 import {
   addPaneLayoutItem,
@@ -32,7 +29,6 @@ import {
 } from './paneLayout.svelte';
 import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import {
-  addToolPaneReplacedObserver,
   destroyPane,
   focusPane,
   getFocusedPaneId,
@@ -141,26 +137,6 @@ export function setToolPaneOpenExclusion(closeSettings: () => void): () => void 
   };
 }
 
-type ToolPaneClosedObserver = (kind: ToolPaneKind) => void;
-// Filled by other modules' wiring (workflowsOverlay.svelte.ts).
-const closedObservers = store.registryCell<readonly ToolPaneClosedObserver[]>(() => []);
-
-/**
- * Observe a tool pane leaving the layout: closed, or replaced in place by a
- * thread open. A tool store clears view state that must not outlive its pane
- * (an open dialog, an armed confirm).
- */
-export function addToolPaneClosedObserver(observer: ToolPaneClosedObserver): () => void {
-  closedObservers.current = [...closedObservers.current, observer];
-  return () => {
-    closedObservers.current = closedObservers.current.filter((existing) => existing !== observer);
-  };
-}
-
-function notifyToolPaneClosed(kind: ToolPaneKind): void {
-  for (const observe of closedObservers.current) observe(kind);
-}
-
 // Each tool pane and ticket pane reports whether a detail step is open in
 // it (a tool's detail above its list, a ticket's Details rail or Back
 // trail), so the `toolDetailOpen` command flag can gate its surface-dismissal
@@ -185,15 +161,6 @@ export function registerPaneDetailProbe(paneId: string, isOpen: () => boolean): 
 export function focusedPaneDetailOpen(): boolean {
   const paneId = getFocusedPaneId();
   return paneId !== null && (detailProbes.get(paneId)?.() ?? false);
-}
-
-const installed = store.value(() => false);
-
-/** Arms the replaced-in-place notice, once; App calls it at startup. */
-export function installToolPanes(): void {
-  if (installed.current) return;
-  installed.current = true;
-  store.lifetime.add(addToolPaneReplacedObserver((_paneId, kind) => notifyToolPaneClosed(kind)));
 }
 
 /**
@@ -300,24 +267,17 @@ function moveToolToSlot(kind: ToolPaneKind, slot: number): void {
 // The lead and everything after it in its block leave together, so the lead's
 // index is still the slot the tool takes once they are gone.
 function replaceLead(leadPaneId: string): void {
-  const toolKind = toolKindOf(leadPaneId);
-  if (toolKind) {
-    removePaneLayoutItem(leadPaneId, { persist: false });
-    notifyToolPaneClosed(toolKind);
-  } else if (getPane(leadPaneId)) {
+  if (getPane(leadPaneId)) {
     destroyPane(leadPaneId);
   } else {
-    // A layout item with no registry pane renders "Pane unavailable"; it has
-    // nothing to tear down.
+    // Tools and ticket panes have no thread in the registry.
     removePaneLayoutItem(leadPaneId, { persist: false });
   }
 }
 
 /** Close a tool pane. Focus moves to the adjacent pane. */
 export function closeToolPane(paneId: string): void {
-  const kind = toolKindOf(paneId);
-  if (!kind) return;
-  if (removeSurfacePaneFromLayout(paneId)) notifyToolPaneClosed(kind);
+  if (toolKindOf(paneId)) removeSurfacePaneFromLayout(paneId);
 }
 
 /** `workflows.toggle` and its kin: open or reveal, or close when focused. */

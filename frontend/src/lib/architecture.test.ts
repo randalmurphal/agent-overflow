@@ -1360,8 +1360,6 @@ const STORE_CYCLE_MEMBERS: readonly string[] = [
   'lib/stores/threadDraftPlaceholder.svelte.ts',
   'lib/stores/threadPaneCompanions.ts',
   'lib/stores/threadSwitchLoad.svelte.ts',
-  'lib/stores/ticketPanes.svelte.ts',
-  'lib/stores/toolPanes.svelte.ts',
 ];
 
 describe('architecture', () => {

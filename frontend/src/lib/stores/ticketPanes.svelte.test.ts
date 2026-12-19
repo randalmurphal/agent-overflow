@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { closePaneById } from './companionPanes.svelte';
 import { createTicketTrail, ticketPaneTrailState } from './issuesPane.svelte';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import { getPaneLayoutItems, setPaneLayoutItemsForTest } from './paneLayout.svelte';
@@ -77,7 +78,7 @@ describe('ticket panes', () => {
     const askA = ticketPaneRecord(a)!;
     expect(ticketPaneRefs().map((ref) => ref.issue)).toEqual(['1', '2']);
 
-    closeTicketPane(a);
+    closePaneById(a);
     expect(ticketPaneRecord(a)).toBeNull();
     expect(handoffA).toHaveBeenCalledTimes(1);
     expect(askA.focus.askedFor(askA.ticket)).toBe(false);

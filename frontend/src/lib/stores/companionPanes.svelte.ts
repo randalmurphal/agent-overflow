@@ -23,7 +23,6 @@ import {
   getPaneLayoutItems,
   isCompanionKind,
   isThreadHostingPaneKind,
-  paneLayoutKindOf,
   removePaneLayoutItem,
   type CompanionPaneKind,
 } from './paneLayout.svelte';
@@ -34,11 +33,10 @@ import {
   focusPane,
   getFocusedPaneId,
   getPane,
+  removeSurfacePaneFromLayout,
   revealPane,
 } from './panes.svelte';
 import { deleteSideChatThread } from './sideChatThread';
-import { closeTicketPane } from './ticketPanes.svelte';
-import { closeToolPane, toolKindOf } from './toolPanes.svelte';
 import type { Thread } from '../types/models';
 import type { FileLocation } from '../types/fileLocation';
 import { createStore } from '../utils/store.svelte';
@@ -268,21 +266,10 @@ function takeDownCompanion(paneId: string, mode: 'close' | 'hide'): void {
   if (wasOnScreen) revealPane(state.sourcePaneId);
 }
 
-/**
- * Close one pane by id, whichever kind it is: a companion closes as a
- * companion (its registration dropped, its source refocused, a side chat's
- * thread deleted), a tool pane as a tool, a ticket pane as a ticket pane,
- * a thread pane is destroyed. The
- * single owner of that branch; the pane-header close control and
- * `pane.close` (on its paneCommandTarget) route here. It lives in this store
- * because panes.svelte.ts must not depend on companion stores.
- */
+/** The pane header and pane.close share the same close path for every pane kind. */
 export function closePaneById(paneId: string): void {
-  const companion = companionPanes.current.get(paneId);
-  if (companion) closeCompanion(companion.paneId);
-  else if (toolKindOf(paneId)) closeToolPane(paneId);
-  else if (paneLayoutKindOf(paneId) === 'ticket') closeTicketPane(paneId);
-  else destroyPane(paneId);
+  if (companionPanes.current.has(paneId)) closeCompanion(paneId);
+  else if (!removeSurfacePaneFromLayout(paneId)) destroyPane(paneId);
 }
 
 export function toggleCompanion(sourcePaneId: string, kind: CompanionKind): boolean {

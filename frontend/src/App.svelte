@@ -37,7 +37,7 @@
   import { syncSidebarFromAppStorage, syncSidebarFromSettings } from './lib/stores/sidebar.svelte';
   import { startSidebarEntryContinuity, syncSidebarEntryDisclosureFromAppStorage } from './lib/stores/sidebarEntryContinuity.svelte';
   import { syncWorkflowsOverlayFromAppStorage } from './lib/stores/workflowsOverlay.svelte';
-  import { installToolPanes, syncToolPanesFromAppStorage } from './lib/stores/toolPanes.svelte';
+  import { syncToolPanesFromAppStorage } from './lib/stores/toolPanes.svelte';
   import { syncPullsFiltersFromAppStorage } from './lib/stores/pullsPageFilters.svelte';
   import {
     closeSettingsOverlay,
@@ -586,7 +586,6 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
         if (disposed) return;
         installPaneLayoutPersistence();
         installCompanionPanes();
-        installToolPanes();
         installCompanionStash();
         await Promise.race([
           highlightTablesWarm,

@@ -32,14 +32,13 @@ import {
 import { appStorageGet, appStorageSet } from './appStorage';
 import { createPane, focusPane, focusedOpenTargetPane } from './panes.svelte';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest, toolPaneIdFor } from './paneLayout.svelte';
-import { closeToolPane, installToolPanes, isToolOpen } from './toolPanes.svelte';
+import { closeToolPane, isToolOpen, openTool } from './toolPanes.svelte';
 
 const STACK_KEY = 'workflows:overlay';
 
 function resetPaneState(): void {
   setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([]);
-  installToolPanes();
 }
 
 describe('workflows navigation', () => {
@@ -185,6 +184,26 @@ describe('workflows navigation', () => {
     it('drops an armed confirm when a dialog takes over', () => {
       setWorkflowArmedAction('cancel:run-1');
       setWorkflowsOverlayDialog('intake');
+      expect(getWorkflowArmedAction()).toBeNull();
+    });
+
+    it('clears a dialog on layout replacement only when Workflows leaves', () => {
+      openWorkflowsPane();
+      pushWorkflowRunDetail('run-1');
+      openTool('pulls', { newPane: true });
+      setWorkflowsOverlayDialog('discard');
+
+      setPaneLayoutItemsForTest(getPaneLayoutItems().filter((item) => item.kind === 'workflows'));
+      expect(getWorkflowsOverlayDialog()).toBe('discard');
+      setPaneLayoutItemsForTest([]);
+      expect(getWorkflowsOverlayDialog()).toBeNull();
+      expect(getWorkflowsOverlayRunId()).toBe('run-1');
+    });
+
+    it('disarms a confirmation when another tool takes the slot', () => {
+      openWorkflowsPane();
+      setWorkflowArmedAction('cancel:run-1');
+      openTool('pulls');
       expect(getWorkflowArmedAction()).toBeNull();
     });
 
