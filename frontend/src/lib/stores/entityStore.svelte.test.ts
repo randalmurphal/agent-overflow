@@ -162,12 +162,13 @@ describe('createEntityStore — refcounted lifecycle', () => {
     expect(secondCleanup).toHaveBeenCalledTimes(1);
   });
 
-  it('release() is idempotent — a double release cannot drop a sibling reference', async () => {
+  it('counts each attachment once even when both use the same context', async () => {
     const { source, calls, cleanups } = makeSource();
     const store = createEntityStore<string, { tag: string }>({ backendForKey: () => '', name: 'test', source });
 
-    const a = store.attach('k', { tag: 'a' });
-    const b = store.attach('k', { tag: 'b' });
+    const shared = { tag: 'same' };
+    const a = store.attach('k', shared);
+    const b = store.attach('k', shared);
     await flush();
     calls[0].resolve();
     await flush();
@@ -179,7 +180,15 @@ describe('createEntityStore — refcounted lifecycle', () => {
 
     expect(cleanups).toEqual([]);
     expect(store.keys()).toEqual(['k']);
-    expect(b.current).toBeNull();
+    expect(calls[0].getCtx()).toBe(shared);
+    calls[0].apply('still live');
+    expect(b.current).toBe('still live');
+
+    b.release();
+    b.release();
+    await flush();
+    expect(cleanups).toEqual(['k']);
+    expect(store.keys()).toEqual([]);
   });
 
   it('a source completing after teardown runs its own cleanup and applies nothing', async () => {
