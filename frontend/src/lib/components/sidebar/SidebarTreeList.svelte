@@ -43,7 +43,7 @@
   import { resetEntryListLimit, setEntryListLimit } from '../../stores/sidebarEntryContinuity.svelte';
   import { isThreadSelected, toggleThreadSelection } from '../../stores/threadFilter.svelte';
   import { isThreadOpen } from '../../stores/panes.svelte';
-  import { sidebarFlip, sidebarEnter, sidebarExit } from '../../utils/sidebarAnimate';
+  import { createSidebarMotion } from '../../utils/sidebarAnimate.svelte';
   import type { SidebarGroupTreeNode, SidebarTreeNode } from '../../utils/sidebarTree';
   import { sidebarListTree } from './sidebarListing';
   import {
@@ -229,6 +229,9 @@
     return next;
   });
 
+  // Each disappearing row also closes its gap-px in ProjectThreadList or AssistantsSection.
+  const { track, reveal } = createSidebarMotion(() => visibleNodes, sidebarVisibleRowKey, 1);
+
   /** The next step of a list, from the rows it holds. */
   function nextLimit(nodes: readonly SidebarTreeNode[], currentLimit: number): number {
     return nextSidebarThreadRevealLimit({
@@ -293,79 +296,88 @@
 {#each visibleNodes as node (sidebarVisibleRowKey(node))}
   <!-- role="presentation" keeps the animated wrapper transparent to the
        list > listitem structure now that the divider shares it. -->
-  <div role="presentation" animate:sidebarFlip in:sidebarEnter out:sidebarExit>
-    {#if node.kind !== 'group-more' && node.startsSection}
-      <div
-        role="separator"
-        aria-hidden="true"
-        data-testid="thread-section-divider"
-        class="mx-2 my-1 border-t border-border-subtle/60"
-      ></div>
-    {/if}
-    {#if node.kind === 'group-more'}
-      <!-- Inside the group's rail and a drop target for the group,
-           like the member rows above it. -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div
-        role="listitem"
-        class="border-l border-border-subtle/60 pb-px -mb-px"
-        style={`margin-left:${GROUP_RAIL_LEFT}`}
-        ondragover={(e) => dragOver(e, node.groupId)}
-        ondragleave={(e) => dragLeave(e, node.groupId)}
-        ondrop={(e) => drop(e, node.groupId)}
-      >
-        <ThreadListMoreFooter
-          hiddenCount={node.hiddenCount}
-          hiddenStatus={node.hiddenStatus}
-          canShowLess={node.canShowLess}
-          testIdPrefix="thread-group"
-          onShowMore={() => showMoreGroup(node.groupId)}
-          onShowLess={() => collapseThreadList(node.groupId)}
-        />
-      </div>
-    {:else if node.kind === 'group'}
-      <div role="listitem">
-        <ThreadGroupRow
-          group={node.group}
-          {pane}
-          expanded={isGroupExpanded(node.group.id)}
-          memberCount={node.children.length}
-          status={node.displayStatus === null ? null : { liveStatus: node.displayLiveStatus, pill: node.displayStatus }}
-          dropActive={drops?.groupLit(node.group.id) ?? false}
-          onDropTargetChange={(active, accepts) => drops?.groupTargetChange(node.group.id, active, accepts)}
-        />
-      </div>
-    {:else}
-      <!--
-        A group member sits behind its own rail, dropped from the centre
-        of the group row's chevron (GROUP_RAIL_LEFT), so "inside the
-        group" is a line and not an
-        indent the eye has to measure. Rows are siblings in one animated list (no
-        wrapper per group), so each member draws its own segment; the
-        1px pad-and-pull-back carries the border across the list's
-        gap-px so the segments join into one line.
-      -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div
-        role="listitem"
-        class={node.ownerGroupId ? 'border-l border-border-subtle/60 pb-px -mb-px' : ''}
-        style={node.ownerGroupId ? `margin-left:${GROUP_RAIL_LEFT}` : undefined}
-        data-group-member={node.ownerGroupId ? '' : null}
-        ondragover={(e) => dragOver(e, node.ownerGroupId)}
-        ondragleave={(e) => dragLeave(e, node.ownerGroupId)}
-        ondrop={(e) => drop(e, node.ownerGroupId)}
-      >
-        <ThreadRow
-          thread={node.thread}
-          {pane}
-          indent={node.depth + 1}
-          inGroup={node.ownerGroupId !== null}
-          agentProjects={node.thread.agentId ? (agentProjects?.(node.thread) ?? null) : null}
-          selected={isThreadSelected(node.thread.id)}
-          onSelectClick={(modifier) => handleSelectClick(node.thread.id, modifier)}
-        />
-      </div>
-    {/if}
+  {@const id = sidebarVisibleRowKey(node)}
+  <div
+    role="presentation"
+    {@attach track(id)}
+    transition:reveal={node.kind === 'group-more' ? node.groupId : node.ownerGroupId}
+  >
+    <div>
+      {#if node.kind !== 'group-more' && node.startsSection}
+        <div
+          role="separator"
+          aria-hidden="true"
+          data-testid="thread-section-divider"
+          class="mx-2 my-1 border-t border-border-subtle/60"
+        ></div>
+      {/if}
+      {#if node.kind === 'group-more'}
+        <!-- Inside the group's rail and a drop target for the group,
+             like the member rows above it. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          role="listitem"
+          data-sidebar-motion-anchor
+          class="border-l border-border-subtle/60 pb-px -mb-px"
+          style={`margin-left:${GROUP_RAIL_LEFT}`}
+          ondragover={(e) => dragOver(e, node.groupId)}
+          ondragleave={(e) => dragLeave(e, node.groupId)}
+          ondrop={(e) => drop(e, node.groupId)}
+        >
+          <ThreadListMoreFooter
+            hiddenCount={node.hiddenCount}
+            hiddenStatus={node.hiddenStatus}
+            canShowLess={node.canShowLess}
+            testIdPrefix="thread-group"
+            onShowMore={() => showMoreGroup(node.groupId)}
+            onShowLess={() => collapseThreadList(node.groupId)}
+          />
+        </div>
+      {:else if node.kind === 'group'}
+        <div role="listitem" data-sidebar-motion-anchor>
+          <ThreadGroupRow
+            group={node.group}
+            {pane}
+            expanded={isGroupExpanded(node.group.id)}
+            memberCount={node.children.length}
+            status={node.displayStatus === null ? null : { liveStatus: node.displayLiveStatus, pill: node.displayStatus }}
+            dropActive={drops?.groupLit(node.group.id) ?? false}
+            onDropTargetChange={(active, accepts) => drops?.groupTargetChange(node.group.id, active, accepts)}
+          />
+        </div>
+      {:else}
+        <!--
+          A group member sits behind its own rail, dropped from the centre
+          of the group row's chevron (GROUP_RAIL_LEFT), so "inside the
+          group" is a line and not an
+          indent the eye has to measure. Rows are siblings in one animated list (no
+          wrapper per group), so each member draws its own segment; the
+          1px pad-and-pull-back carries the border across the list's
+          gap-px so the segments join into one line.
+        -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          role="listitem"
+          data-sidebar-motion-anchor
+          class={node.ownerGroupId ? 'border-l border-border-subtle/60 pb-px -mb-px' : ''}
+          style={node.ownerGroupId ? `margin-left:${GROUP_RAIL_LEFT}` : undefined}
+          data-group-member={node.ownerGroupId ? '' : null}
+          ondragover={(e) => dragOver(e, node.ownerGroupId)}
+          ondragleave={(e) => dragLeave(e, node.ownerGroupId)}
+          ondrop={(e) => drop(e, node.ownerGroupId)}
+        >
+          <ThreadRow
+            thread={node.thread}
+            {pane}
+            indent={node.depth + 1}
+            inGroup={node.ownerGroupId !== null}
+            agentProjects={node.thread.agentId ? (agentProjects?.(node.thread) ?? null) : null}
+            selected={isThreadSelected(node.thread.id)}
+            onSelectClick={(modifier) => handleSelectClick(node.thread.id, modifier)}
+          />
+        </div>
+      {/if}
+    </div>
   </div>
 {/each}
 

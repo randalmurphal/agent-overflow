@@ -1,5 +1,5 @@
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -10,6 +10,8 @@ import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import AssistantsSection from './AssistantsSection.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
+import { syncThreadActivity } from '../../stores/eventsThreadRows';
+import { getSettings } from '../../stores/settings.svelte';
 import { getCollapsedGroups } from '../../stores/sidebar.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { replaceAllThreads, touchThreadActivity } from '../../stores/threads.svelte';
@@ -142,7 +144,7 @@ it.each([false, true])('keeps the focused member painted while collapsing and ch
   expect([...getCollapsedGroups()]).toEqual(['group']);
 });
 
-it('collapses a revealed group when a preceding row returns during a filter exit', async () => {
+async function renderRevealedGroup(extra: Thread[] = []) {
   const threads = Array.from({ length: 12 }, (_, i) => thread('t' + i, {
     title: i === 0 ? 'Other' : 'Match', groupId: group.id, updatedAt: 100 - i,
   }));
@@ -151,19 +153,137 @@ it('collapses a revealed group when a preceding row returns during a filter exit
   const draft = thread('draft', { isDraft: true });
   const other = thread('active', { projectId: 'other' });
   pane.replaceThread(other);
-  setBindingMock('ListProjects', async () => ['project', 'other'].map(id => ({
-    project: { id, name: id, path: '/tmp/' + id, archived: false, createdAt: 0, updatedAt: 0, sortPosition: 0 },
-    threadCount: id === 'other' ? 1 : threads.length + 1, lastActive: 0,
+  setBindingMock('ListProjects', async () => ['project', 'other'].map((id, index) => ({
+    project: { id, name: id, path: '/tmp/' + id, archived: false, createdAt: 0, updatedAt: 0, sortPosition: index },
+    threadCount: id === 'other' ? 1 : threads.length + 1 + extra.length, lastActive: 2 - index,
   })));
-  setBindingMock('ListThreads', async () => [draft, ...threads, other]);
+  setBindingMock('ListThreads', async () => [draft, ...threads, ...extra, other]);
   setBindingMock('ListThreadGroups', async () => [group]);
   await readSidebarCatalogs();
   const view = render(ProjectsSection, { pane });
   const { container } = view;
-  const toggle = view.getByTestId('thread-group-row-expand');
+  container.style.width = '322px';
   view.getByTestId('thread-group-show-more').click();
   await settled(container);
   expect(container.querySelectorAll('[data-group-member]')).toHaveLength(12);
+  return view;
+}
+
+// Stop the real row animations as they start, before even a slow frame
+// can run them to completion. Leave Svelte's zero-duration lead-in alone.
+function pauseRows(container: HTMLElement): Animation[] {
+  const animations: Animation[] = [];
+  const animate = Element.prototype.animate;
+  const spy = vi.spyOn(Element.prototype, 'animate').mockImplementation(function (this: Element, frames, options) {
+    const animation = animate.call(this, frames, options);
+    const isRow = this.role === 'presentation' || this.parentElement?.dataset.testid === 'sidebar-project-list';
+    if (isRow && container.contains(this) && animation.effect?.getTiming().duration) {
+      animation.pause();
+      animation.currentTime = 0;
+      animations.push(animation);
+    }
+    return animation;
+  });
+  onTestFinished(() => spy.mockRestore());
+  return animations;
+}
+
+function seekMidpoint(animations: Animation[]): void {
+  for (const animation of animations) animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+}
+
+it('folds from one edge and carries the following threads and projects together', async () => {
+  const view = await renderRevealedGroup([thread('loose')]);
+  const { container } = view;
+  const toggle = view.getByTestId('thread-group-row-expand');
+  const y = (id: string) => row(container, id).getBoundingClientRect().top;
+  const open = y('active');
+  const spacing = open - y('loose');
+  const first = y('t0');
+  const animations = pauseRows(container);
+
+  async function startFold() {
+    const start = y('active');
+    toggle.click();
+    await tick();
+    expect(y('active')).toBeCloseTo(start, 0);
+    await waitFor(() => expect(animations).toHaveLength(13)); // 12 members and the footer
+    expect(y('active')).toBeCloseTo(start, 0);
+    return animations.splice(0);
+  }
+
+  for (const expanding of [false, true]) {
+    const start = y('active');
+    const fold = await startFold();
+    seekMidpoint(fold);
+    const midway = y('active');
+    expect(y('t0')).toBeCloseTo(first, 0);
+    expect(y('t1') - first).toBeCloseTo(row(container, 't0').getBoundingClientRect().height + 1, 0);
+    expect(midway - y('loose')).toBeCloseTo(spacing, 0);
+    for (const animation of fold) animation.finish();
+    await settled(container);
+    const end = y('active');
+    expect(midway).toBeGreaterThan(Math.min(start, end) + 50);
+    expect(midway).toBeLessThan(Math.max(start, end) - 50);
+    expect(end - y('loose')).toBeCloseTo(spacing, 0);
+    if (expanding) expect(end).toBeCloseTo(open, 0);
+    else expect(container.querySelectorAll('[data-group-member]')).toHaveLength(0);
+  }
+
+  // Reverse a collapse while the edge is halfway through the group.
+  seekMidpoint(await startFold());
+  expect(y('active')).toBeLessThan(open - 50);
+  const reverse = await startFold();
+  for (const animation of reverse) animation.finish();
+  await settled(container);
+  expect(y('active')).toBeCloseTo(open, 0);
+});
+
+it('slides a thread and its project from their painted positions on the same activity update', async () => {
+  const view = await renderRevealedGroup();
+  const { container } = view;
+  const top = (id: string) => row(container, id).getBoundingClientRect().top;
+  const end = top('t0');
+  syncThreadActivity('active', 250);
+  await settled(container);
+  const last = row(container, 't11');
+  const start = top('t11');
+  const other = top('active');
+  expect(other).toBeLessThan(top('draft'));
+
+  const animations = pauseRows(container);
+  syncThreadActivity('t11', 500);
+  await tick();
+  expect(row(container, 't11')).toBe(last);
+  expect(top('t11')).toBeCloseTo(start, 0);
+  expect(top('active')).toBeCloseTo(other, 0);
+  seekMidpoint(animations);
+  expect(top('t11')).toBeGreaterThan(end);
+  expect(top('t11')).toBeLessThan(start);
+  expect(top('active')).toBeGreaterThan(other);
+  for (const animation of animations) animation.finish();
+  await settled(container);
+  expect(top('t11')).toBeCloseTo(end, 0);
+  expect(top('t11')).toBeLessThan(top('active'));
+});
+
+it('places a reordered thread and folds immediately in low power mode', async () => {
+  const view = await renderRevealedGroup();
+  const { container } = view;
+  getSettings().lowPowerMode = true;
+  const first = row(container, 't0').getBoundingClientRect().top;
+  touchThreadActivity('t11', 500);
+  await tick();
+  expect(row(container, 't11').getBoundingClientRect().top).toBeCloseTo(first, 0);
+  view.getByTestId('thread-group-row-expand').click();
+  await tick();
+  expect(container.querySelectorAll('[data-group-member]')).toHaveLength(0);
+});
+
+it('collapses a revealed group when a preceding row returns during a filter exit', async () => {
+  const view = await renderRevealedGroup();
+  const { container } = view;
+  const toggle = view.getByTestId('thread-group-row-expand');
 
   // Hold the draft's exit until the first member has finished leaving.
   // Svelte keeps both mounted until the whole batch of exits has finished.

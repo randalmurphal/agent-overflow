@@ -408,6 +408,7 @@
   {/if}
   <div
     bind:this={headerEl}
+    data-sidebar-motion-anchor
     role="button"
     tabindex={0}
     aria-expanded={expanded}
