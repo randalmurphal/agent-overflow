@@ -400,14 +400,20 @@ describe('activity run paging across the loaded span', () => {
     return { pane, clip, boundary, answerFetch, fetchOut };
   }
 
-  it('waits out a rebound at the clamp before paging toward a remote tail', async () => {
+  it.each(['controller', 'settle'])('waits out a rebound at the clamp before paging with %s', async (owner) => {
     const loaded = MEMBERS - 1;
     const { pane, scrollEl } = await mountTimeline(
       THREAD_ID, [prose('p0', 0, THREAD_ID), ...members(0, loaded)], QUIET_BOTTOM, undefined,
       [{ ...stub(0), loadedLastItemId: `a${loaded - 1}`, unshippedAfter: 1,
         unshippedDigest: windowDigest([{ id: `a${loaded}`, rev: 0 }]) }],
     );
+    if (owner === 'settle') {
+      pane.applyProviderItemUpserts([prose('p1', MEMBERS + 1, THREAD_ID)]);
+      await tick();
+      await raf();
+    }
     const clip = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run-clip"]')!;
+    expect(clip.dataset.scrollOwner).toBe(owner);
     pane.requestScrollToItem('a0');
     await waitFor(() => !!clip.querySelector('[data-item-id="a0"]'), 'jump to the first member');
     await raf();

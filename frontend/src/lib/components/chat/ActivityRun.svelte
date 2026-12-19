@@ -29,7 +29,7 @@
     activityRunShouldMountEarlier,
     observeActivityRunExpansion,
   } from '../../utils/activityRunClip';
-  import { atScrollTop, readScrollMetrics, ScrollbarGeometry, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
+  import { atScrollTop, readScrollMetrics, ScrollbarGeometry, wheelDeltaPx, type ScrollMetrics } from '../../utils/scroll/overlayScrollbar';
   import { placeScrollTop, shiftWithContent } from '../../utils/scroll/ledger';
   import { createMeasuredScrollLayout } from '../../utils/scroll/layout';
   import { chatRowDomId } from '../../utils/chatDomIds';
@@ -383,10 +383,16 @@
     const geometry = life.observe(new ResizeObserver(measure), clip);
     life.observe(geometry, clipContent(clip));
 
-    // A resize can arrive between input and native movement. Relinquish
-    // follow on upward input even when the first scroll is still pending.
+    // Native travel can still be pending when a trackpad rebounds at
+    // the clamp. As on the live controller, count the outstanding pixels
+    // until the browser moves or a downward request offsets them.
+    let pendingUp = 0;
     function input(delta: number, nested = false): void {
       if (delta === 0) return;
+      if (!nested) {
+        pendingUp = Math.max(0, pendingUp - delta);
+        if (delta > 0 && pendingUp > 0) return;
+      }
       if (!nested && delta < 0 && settledFollowing && clip.scrollHeight > clip.clientHeight) {
         settledFollowing = false;
         travel?.clear();
@@ -403,12 +409,16 @@
         if (settledFollowing) notePlacement(null);
       } else if (e.deltaY !== 0) {
         wheel ??= new ScrollGesture('wheel');
-        input(e.deltaY, wheel.routesToChild(e.target, clip, e.deltaY, nowMs()));
+        const now = nowMs();
+        if (!wheel.onSurface(now)) pendingUp = 0;
+        const delta = wheelDeltaPx(e.deltaY, e.deltaMode, e.deltaMode === 2 ? clip.clientHeight : 0);
+        input(delta, wheel.routesToChild(e.target, clip, delta, now));
       }
     }, opts);
     let finger: TouchDrag | undefined;
     let drag: ScrollGesture | undefined;
     life.listen(clip, 'touchstart', (e) => {
+      pendingUp = 0;
       drag?.reset();
       finger ??= new TouchDrag();
       finger.reset(e.touches[0]);
@@ -419,9 +429,18 @@
       drag ??= new ScrollGesture('touch');
       input(-dy, drag.routesToChild(e.target, clip, -dy, nowMs()));
     }, opts);
-    life.listen(clip, 'keydown', (e) => input(navigationKeyScrollDelta(e, clip)));
+    life.listen(clip, 'keydown', (e) => {
+      const delta = navigationKeyScrollDelta(e, clip);
+      if (delta) {
+        pendingUp = 0;
+        input(delta);
+      }
+    });
     life.listen(clip, 'pointerdown', () => { paging = 'earlier'; }, opts);
-    life.listen(clip, 'scroll', () => onClipScroll(clip.scrollTop), opts);
+    life.listen(clip, 'scroll', () => {
+      pendingUp = 0;
+      onClipScroll(clip.scrollTop);
+    }, opts);
   }
 
   function onClipScroll(top: number): void {
