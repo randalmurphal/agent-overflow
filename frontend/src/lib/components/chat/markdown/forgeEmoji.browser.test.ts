@@ -74,6 +74,30 @@ describe('forge emoji under find', () => {
     expect(runs(cache(SOURCE).runs)).toEqual(after);
   });
 
+  it('keeps a drawn diagram and a rejected source mounted when the emoji table arrives', async () => {
+    const source = [
+      SOURCE,
+      '```mermaid\ngraph TD\n  A --> B\n```',
+      '```mermaid\nunknownDiagram\n  A --> B\n```',
+    ].join('\n\n');
+    const root = await mounted(source, GITLAB);
+    const diagram = () => root.querySelector('[data-mermaid-svg] svg');
+    const fallback = () => root.querySelector('[data-streamdown-mermaid][data-render-failed] pre');
+    await waitFor(() => {
+      expect(diagram()).not.toBeNull();
+      expect(fallback()).not.toBeNull();
+    }, { timeout: 10_000 });
+    const drawn = diagram();
+    const rejected = fallback();
+
+    finish!();
+    await loadForgeEmoji();
+    flushSync();
+    expect(root.textContent).toContain('🚀');
+    expect(fallback()).toBe(rejected);
+    expect(diagram()).toBe(drawn);
+  });
+
   it("paints GitHub's image emoji at 20px in its line of text", async () => {
     finish = null;
     __resetForgeEmojiForTest();
