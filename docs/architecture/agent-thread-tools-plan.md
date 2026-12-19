@@ -991,8 +991,8 @@ for placement, Keep and navigation. `sideChat.ts` opens the fork from
 `ForkSideChat` and handles promotion through `PromoteScratchThread`.
 `companionStash.ts` hides the pane when its source leaves the thread and
 checks that the fork is still scratch before reopening it. An explicit
-close goes through `DiscardSideChat` in `app_side_chat.go`. The store checks
-scratch ownership in the same transaction that claims deletion.
+close goes through `DiscardSideChat` in `app_side_chat.go`. The deletion
+claim in `internal/store/thread_delete.go` checks scratch ownership.
 
 ## Origin chip and settings
 

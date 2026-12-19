@@ -387,7 +387,8 @@ Rules:
   loaded rows; "N later" is unmounted loaded rows `+ UnshippedAfter`.
   A [boundary request](activity-runs.md#following-the-tail-is-a-fact-about-the-reader)
   counts loaded rows toward `ACTIVITY_RUN_CHUNK_ROWS` and fetches only
-  the shortfall. The button shows progress. A failed read raises a toast.
+  the shortfall. The button shows `Loading earlier` or `Loading later`
+  during the fetch. A failed read raises a toast.
 - **Jumps.** `loadUntilItem` resolves the target's coordinates; when they
   fall between a held run's stub edges but outside its loaded span it
   fetches `around` the target and then reveals it, instead of reloading

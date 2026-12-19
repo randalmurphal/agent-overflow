@@ -707,9 +707,9 @@ ships a run's members only around what would mount and counts the rest in a
 stub ([timeline-window-pages](timeline-window-pages.md) §2, §6), so
 `ActivityRunNode.children` is the loaded span and `memberCount`,
 `unshippedBefore`, `unshippedAfter` and the `loadedFirst/LastItemId` edges
-say what lies past it. The boundaries count both kinds of hidden row, and
-mounting past the loaded span fetches first (`ThreadActivityRuns.fetchMembers`,
-a chunk `before` or `after`) and grows the window over the rows that land.
+say what lies past it. The boundaries count both kinds of hidden row.
+`ThreadActivityRuns.fetchMembers` fetches any missing rows `before` or
+`after` the loaded span before the window grows.
 The later edge pins the window's head before it fetches: rows land below the
 span, and a tail-following window would slide onto them and take the reader
 along. A jump whose target is a counted member re-centers the run's loaded
