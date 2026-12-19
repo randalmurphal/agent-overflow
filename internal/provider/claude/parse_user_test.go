@@ -331,7 +331,7 @@ func TestAppendToolResultBlock_MonitorLaunchSetsBackgroundFlag(t *testing.T) {
 				t.Fatalf("is_background: got %v, want true (Monitor launch ack)", meta["is_background"])
 			}
 			if meta["watch_task"] != true {
-				t.Fatalf("watch_task: got %v, want true (a Monitor is a watch — must not block the flush queue)", meta["watch_task"])
+				t.Fatalf("watch_task: got %v, want true (Monitor launch)", meta["watch_task"])
 			}
 
 			// The ack also seeds the task_id ↔ tool_use_id correlation, so

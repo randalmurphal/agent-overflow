@@ -383,8 +383,7 @@ func removeCodexUnifiedExecTrackerLocked(state *codexBackgroundState, tracker *u
 // terminate_all_processes) and promises no completion for them, so the
 // close is the last evidence the command's end can have. Without it the
 // command would stay counted until the session ended. It reports whether it
-// ended any; the caller then runs the queue boundary check once its own
-// state is settled.
+// ended any so the caller can retry queued sends after settling its own state.
 func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThreadIDs ...string) bool {
 	ended := false
 	r.mu.Lock()
@@ -406,8 +405,7 @@ func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThrea
 
 // EndCodexCommands ends the named commands: the live session's Codex refused
 // a Stop of one because it no longer holds the thread that ran them
-// (CodexCommandStopTarget.AgentThreadLaunchIDs). A queued message that
-// waited on them is released.
+// (CodexCommandStopTarget.AgentThreadLaunchIDs). This counts as one completion boundary.
 func (r *Router) EndCodexCommands(threadID string, launchIDs ...string) {
 	ended := false
 	r.mu.Lock()
@@ -421,7 +419,7 @@ func (r *Router) EndCodexCommands(threadID string, launchIDs ...string) {
 	r.mu.Unlock()
 	if ended {
 		r.emitCodexBackgroundChanged(threadID)
-		r.maybeFlushQueueAtBoundary(threadID, "")
+		r.tryFlushQueue(threadID, "")
 	}
 }
 

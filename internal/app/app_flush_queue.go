@@ -2052,8 +2052,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		// re-dispatching as a fresh `turn/start` would interleave the user's
 		// message with the running review, and `thread/queue/add` is not an
 		// option AO has any more. The item goes back on AO's own flush queue,
-		// where the next boundary drain (maybeFlushQueueAtBoundary, which the
-		// review's own turn completion raises) retries it. Deliberately NOT
+		// where the next completion retries it. Deliberately NOT
 		// routed through persistFlushDispatchError: "the queue is waiting for
 		// the review to finish" is the queue working, not a failure to show
 		// the user an error row for.

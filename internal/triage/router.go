@@ -674,13 +674,13 @@ func (r *Router) dispatch(evt provider.ProviderEvent, result *FrameResult) error
 		if err := r.handleBackgroundTaskTerminal(evt); err != nil {
 			return err
 		}
-		r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+		r.tryFlushQueue(evt.ThreadID, evt.SessionToken)
 		return nil
 	case provider.EventBackgroundTaskNotification:
 		if err := r.handleBackgroundTaskNotification(evt); err != nil {
 			return err
 		}
-		r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+		r.tryFlushQueue(evt.ThreadID, evt.SessionToken)
 		return nil
 	case provider.EventAgentWakeDropped:
 		return r.handleAgentWakeDropped(evt)
@@ -894,7 +894,7 @@ func (r *Router) handleToolComplete(evt provider.ProviderEvent) error {
 	}
 	if handled, err := r.observeCodexUnifiedExecComplete(evt); handled || err != nil {
 		if handled && err == nil {
-			r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+			r.tryFlushQueue(evt.ThreadID, evt.SessionToken)
 		}
 		return err
 	}
@@ -938,7 +938,7 @@ func (r *Router) handleToolComplete(evt provider.ProviderEvent) error {
 	if err := r.observeCodexToolComplete(evt); err != nil {
 		return err
 	}
-	r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+	r.tryFlushQueue(evt.ThreadID, evt.SessionToken)
 	return r.emitInline(evt)
 }
 
@@ -1459,9 +1459,7 @@ func (r *Router) handleSubagentNotification(evt provider.ProviderEvent) error {
 	return r.observeCodexSubagentNotification(evt)
 }
 
-// A thread Codex unloaded ended its commands. A queued message that waited
-// on the last of them is rechecked once the agent's own status is settled;
-// a status that ended no command is no boundary.
+// An unload that ended commands triggers one retry after the agent status settles.
 func (r *Router) handleSubagentStatus(evt provider.ProviderEvent) error {
 	signal := decodeCodexSubagentSignalMeta(evt.Meta)
 	endedCommands := strings.TrimSpace(signal.Status) == "notLoaded" &&
@@ -1470,7 +1468,7 @@ func (r *Router) handleSubagentStatus(evt provider.ProviderEvent) error {
 		return err
 	}
 	if endedCommands {
-		r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+		r.tryFlushQueue(evt.ThreadID, evt.SessionToken)
 	}
 	return nil
 }

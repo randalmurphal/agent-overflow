@@ -577,6 +577,14 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 	}
 	assertNoProviderQueueWrite(t, capture)
 
+	// A live background launch outlasts the review. The next boundary
+	// must still offer the message to Codex without stopping the task.
+	if _, err := app.store.UpsertItem(store.Item{
+		ID: "other-work", ThreadID: thread.ID, Kind: "tool_call", Role: "assistant",
+		Status: "running", IsBackground: true, TurnIndex: 7, CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
 	// The review ends. Its turn completion is what raises the boundary drain,
 	// and the drain sends the message that was waiting for it — once.
 	if err := os.Remove(steerRefusalTogglePath(capture)); err != nil {
@@ -593,6 +601,12 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 
 	// The drain hands the batch to the per-thread flush worker, so the send
 	// lands on another goroutine.
+	if app.triageRouter().HasQueuedFlushItems(thread.ID) {
+		t.Fatal("the review ended but unrelated work blocked the retry")
+	}
+	if n, err := app.store.CountLiveRunningBackgroundToolCalls(thread.ID); err != nil || n != 1 {
+		t.Fatalf("live background tasks = %d, %v", n, err)
+	}
 	steered := waitForSteerFrames(t, capture, 2)
 	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
 		t.Fatalf("queued items after the boundary drain = %+v, want the message dispatched", queued)

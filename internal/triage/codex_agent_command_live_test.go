@@ -243,9 +243,7 @@ func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 	}
 }
 
-// A queued message waits for a running command. When the command's agent
-// thread closes, the message is sent then, not at some later boundary,
-// whether the agent had finished or the close ended its run too.
+// Unloading an agent ends its running command and raises one boundary.
 func TestCodexQueuedMessageIsSentWhenTheLastAgentCommandEnds(t *testing.T) {
 	for name, agentFinished := range map[string]bool{"the agent had finished": true, "the agent was still running": false} {
 		t.Run(name, func(t *testing.T) {
@@ -257,10 +255,6 @@ func TestCodexQueuedMessageIsSentWhenTheLastAgentCommandEnds(t *testing.T) {
 				childStatus(t, router, "spawn-1", "child-1", "completed")
 			}
 			router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next"))
-			if router.maybeFlushQueueAtBoundary("t1", "") || !router.HasQueuedFlushItems("t1") {
-				t.Fatal("a running command did not hold the queued message")
-			}
-
 			childStatus(t, router, "spawn-1", "child-1", "notLoaded")
 
 			calls := rec.snapshot()

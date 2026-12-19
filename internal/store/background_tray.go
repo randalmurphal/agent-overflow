@@ -70,15 +70,8 @@ const BackgroundTaskRetentionMillis = 2000
 // 38k-item thread to return between zero and eight rows, on every thread
 // switch and after every background tool completion.
 //
-// This is the DISPLAY query only. The queue gates in
-// items_lifecycle.go (HasRunningTopLevelForegroundToolCall,
-// HasQueueBlockingBackgroundToolCall, MarkLiveBackgroundToolCallsInactive)
-// and paging.go's
-// topLevelItemsFilter KEEP the empty-`parent_id` term: whether the tray SHOWS a
-// nested background Bash and whether that Bash blocks the flush queue
-// are different questions, and the second one is still answered at the
-// top level only. CountLiveRunningBackgroundToolCalls counts every depth:
-// a session stop kills a nested launch too.
+// The tray and CountLiveRunningBackgroundToolCalls include nested launches.
+// Revert cleanup and paging restrict their own queries to the top level.
 //
 // Codex subagents are different: the chat-history spawn card is completed
 // immediately while the child thread keeps running. App.ListLiveBackgroundTasks

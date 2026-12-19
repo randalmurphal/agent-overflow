@@ -681,12 +681,6 @@ CREATE INDEX idx_work_items_automation_source_ref
 	{
 		Version: 42,
 		Name:    "items_running_fg_tool_calls_index",
-		// HasRunningTopLevelForegroundToolCall runs at every flush-queue
-		// boundary and matches at most a handful of rows (a foreground tool
-		// call is transient), but without a matching partial index it walks
-		// the thread's whole slice of items — 11ms per probe on a 38k-item
-		// thread. The predicate mirrors the query textually so the partial
-		// index qualifies.
 		SQL: `CREATE INDEX idx_items_running_fg_tool_calls
     ON items(thread_id)
  WHERE kind = 'tool_call'

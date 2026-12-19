@@ -55,8 +55,7 @@ func turnZeroRow(t *testing.T, st *store.Store) store.Turn {
 // A soft close is the boundary the queue flushes at. It flushes after the
 // round's provider:turn_completed and the settled turns row, so the next
 // turn cannot start inside the one that ended. A running foreground tool of
-// the closing turn is force-closed first and does not hold the queue; a live
-// background launch does, until its terminal.
+// the closing turn is force-closed before dispatch. Background work can continue.
 func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 	t.Parallel()
 	bgMeta := json.RawMessage(`{"toolName":"Bash","is_background":true,"task_id":"task-1"}`)
@@ -64,9 +63,6 @@ func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 		name string
 		// work runs during the turn, before the soft close.
 		work []provider.ProviderEvent
-		// heldBy is the event that releases a queue the soft close kept;
-		// zero when the soft close flushes it.
-		heldBy provider.ProviderEvent
 		// forceClosed names a tool row the soft close must have errored.
 		forceClosed string
 	}{
@@ -81,11 +77,6 @@ func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 			work: []provider.ProviderEvent{
 				withMeta(makeToolStartEvent("t1", "bg-tool"), bgMeta),
 				withMeta(makeToolCompleteEvent("t1", "bg-tool"), bgMeta),
-			},
-			heldBy: provider.ProviderEvent{
-				Kind: provider.EventBackgroundTaskTerminal, ThreadID: "t1", ItemID: "bg-tool",
-				Meta:      json.RawMessage(`{"task_id":"task-1","tool_use_id":"bg-tool","status":"completed","source":"task_updated"}`),
-				Timestamp: time.Now(),
 			},
 		},
 	} {
@@ -127,15 +118,6 @@ func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 			router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next question"))
 			handleEvents(t, router, softCloseEvent("msg_soft", time.Now()))
 
-			if tc.heldBy.Kind != "" {
-				if len(dispatched) != 0 {
-					t.Fatalf("the soft close flushed while background work was live: %+v", dispatched)
-				}
-				if !router.HasQueuedFlushItems("t1") {
-					t.Fatal("the soft close dropped the queue it refused to flush")
-				}
-				handleEvents(t, router, tc.heldBy)
-			}
 			if len(dispatched) != 1 {
 				t.Fatalf("dispatches = %d, want the queued message sent once", len(dispatched))
 			}

@@ -2967,15 +2967,10 @@ delivery is the same `system/task_updated` channel E2 uses (`TaskStop`
 row at `status=running` (reaper protection), and the ack re-seeds
 `rememberTaskToolUse` for reconnected parsers.
 
-The completion additionally carries `watch_task: true`, which the
-keep-running flip copies onto the launch row's meta. A Monitor
-OBSERVES. It never produces the result a queued user send could be
-waiting on, and a persistent one runs until session end, so the
-flush-queue drain uses the store's watch-excluding predicate
-(`HasQueueBlockingBackgroundToolCall`) and dispatches queued sends
-past a running watch, while the reaper and revert consumers still
-count the watch as live background work (closing or restarting the
-session WOULD kill it).
+The completion carries `watch_task: true`. The launch row keeps this
+marker for the tray and notifications. The reaper and revert checks
+count a running Monitor as live background work. As with other background
+tasks, it does not delay queued sends. Claude decides when to read stdin.
 
 Missing this signal was found the hard way: a session whose only live
 work was a persistent Monitor read as fully idle to the reaper, and

@@ -93,7 +93,7 @@ func TestHandleToolStart_DoesNotFlushQueuedMessages(t *testing.T) {
 	}
 }
 
-func TestHandleToolComplete_FlushesWhenNoBlockingWorkRemains(t *testing.T) {
+func TestHandleToolComplete_FlushesAtCompletion(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	rec := &recordingDispatcher{}
@@ -190,7 +190,7 @@ func TestHandleToolComplete_CodexUnifiedExecCompletionFlushesBoundary(t *testing
 	}
 }
 
-func TestHandleToolComplete_WaitsForActiveCodexUnifiedExec(t *testing.T) {
+func TestHandleToolComplete_FlushesDuringActiveCodexUnifiedExec(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createCodexQueueTestThread(t, st, "t1")
 	rec := &recordingDispatcher{}
@@ -207,7 +207,7 @@ func TestHandleToolComplete_WaitsForActiveCodexUnifiedExec(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle unified exec start: %v", err)
 	}
-	router.RegisterQueueItem("t1", makeQueueItem("queue:0", "after all work"))
+	router.RegisterQueueItem("t1", makeQueueItem("queue:0", "during the command"))
 
 	if err := router.Handle(makeToolStartEvent("t1", "tool-1")); err != nil {
 		t.Fatalf("handle normal tool start: %v", err)
@@ -215,9 +215,10 @@ func TestHandleToolComplete_WaitsForActiveCodexUnifiedExec(t *testing.T) {
 	if err := router.Handle(makeToolCompleteEvent("t1", "tool-1")); err != nil {
 		t.Fatalf("handle normal tool complete: %v", err)
 	}
-	if len(rec.snapshot()) != 0 {
-		t.Fatalf("normal tool completion flushed while unified exec was still active")
+	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
+		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
 
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventToolComplete,
@@ -229,12 +230,12 @@ func TestHandleToolComplete_WaitsForActiveCodexUnifiedExec(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle unified exec complete: %v", err)
 	}
-	if calls := rec.waitForAtLeastCalls(t, 1); len(calls) != 1 {
-		t.Fatalf("unified exec completion should release queued flush, got calls=%+v", calls)
+	if calls := rec.snapshot(); len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("expected only the later message at the second completion, got %+v", calls)
 	}
 }
 
-func TestHandleToolComplete_WaitsForOtherTopLevelTools(t *testing.T) {
+func TestHandleToolComplete_FlushesDuringOtherTopLevelTools(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	rec := &recordingDispatcher{}
@@ -251,23 +252,20 @@ func TestHandleToolComplete_WaitsForOtherTopLevelTools(t *testing.T) {
 	if err := router.Handle(makeToolCompleteEvent("t1", "tool-1")); err != nil {
 		t.Fatalf("handle first tool complete: %v", err)
 	}
-	if len(rec.snapshot()) != 0 {
-		t.Fatalf("first completion flushed while another top-level tool was still running")
+	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
+		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
-	if !router.HasQueuedFlushItems("t1") {
-		t.Fatalf("queue drained before final tool completed")
-	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
 
 	if err := router.Handle(makeToolCompleteEvent("t1", "tool-2")); err != nil {
 		t.Fatalf("handle second tool complete: %v", err)
 	}
-	calls := rec.waitForAtLeastCalls(t, 1)
-	if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
-		t.Fatalf("dispatcher calls = %+v, want one queue:0 drain after final completion", calls)
+	if calls := rec.snapshot(); len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("expected only the later message at the second completion, got %+v", calls)
 	}
 }
 
-func TestHandleSubagentToolComplete_WaitsForParentTool(t *testing.T) {
+func TestHandleSubagentToolComplete_FlushesDuringParentTool(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	rec := &recordingDispatcher{}
@@ -289,19 +287,20 @@ func TestHandleSubagentToolComplete_WaitsForParentTool(t *testing.T) {
 	if err := router.Handle(childComplete); err != nil {
 		t.Fatalf("handle child complete: %v", err)
 	}
-	if len(rec.snapshot()) != 0 {
-		t.Fatalf("child completion flushed while parent Task was still running")
+	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
+		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
 
 	if err := router.Handle(makeToolCompleteEvent("t1", "parent-task")); err != nil {
 		t.Fatalf("handle parent complete: %v", err)
 	}
-	if calls := rec.waitForAtLeastCalls(t, 1); len(calls) != 1 {
-		t.Fatalf("parent completion should flush queued messages, got calls=%+v", calls)
+	if calls := rec.snapshot(); len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("expected only the later message at the second completion, got %+v", calls)
 	}
 }
 
-func TestHandleBackgroundTaskTerminal_FlushesAfterHostExitHidesLiveTask(t *testing.T) {
+func TestHandleBackgroundTaskTerminal_RetriesWhileLaunchStaysVisible(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	rec := &recordingDispatcher{}
@@ -313,17 +312,18 @@ func TestHandleBackgroundTaskTerminal_FlushesAfterHostExitHidesLiveTask(t *testi
 	if err := router.Handle(bgStart); err != nil {
 		t.Fatalf("handle background start: %v", err)
 	}
-	router.RegisterQueueItem("t1", makeQueueItem("queue:0", "after background"))
+	router.RegisterQueueItem("t1", makeQueueItem("queue:0", "during the task"))
 
 	bgComplete := makeToolCompleteEvent("t1", "bg-tool")
 	bgComplete.Meta = json.RawMessage(`{"toolName":"Bash","is_background":true,"task_id":"task-1"}`)
 	if err := router.Handle(bgComplete); err != nil {
 		t.Fatalf("handle background placeholder complete: %v", err)
 	}
-	if len(rec.snapshot()) != 0 {
-		t.Fatalf("placeholder completion flushed while background task was still live")
+	if calls := rec.snapshot(); len(calls) != 1 || router.HasQueuedFlushItems("t1") {
+		t.Fatalf("expected one dispatch at the first completion with other work live, got %+v", calls)
 	}
 
+	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "after exit"))
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventBackgroundTaskTerminal,
 		ThreadID:  "t1",
@@ -334,9 +334,9 @@ func TestHandleBackgroundTaskTerminal_FlushesAfterHostExitHidesLiveTask(t *testi
 		t.Fatalf("handle background terminal: %v", err)
 	}
 
-	calls := rec.waitForAtLeastCalls(t, 1)
-	if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
-		t.Fatalf("dispatcher calls = %+v, want one queue:0 drain after task_updated terminal", calls)
+	calls := rec.snapshot()
+	if len(calls) != 2 || len(calls[1].Items) != 1 || calls[1].Items[0].ID != "queue:1" {
+		t.Fatalf("dispatcher calls = %+v, want queue:1 after task_updated terminal", calls)
 	}
 }
 

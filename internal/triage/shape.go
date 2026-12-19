@@ -87,13 +87,7 @@ type ToolStartMeta struct {
 // that row shaping reads.
 type ToolCompleteMeta struct {
 	IsBackground bool `json:"is_background"`
-	// WatchTask marks a background launch that OBSERVES rather than
-	// works (Claude's Monitor, claude-wire.md §E7): it never produces a
-	// result a queued user send could be waiting on, so the flush-queue
-	// drain ignores it while the reaper/revert/context-repair consumers
-	// still count it as live background work. Copied onto the launch
-	// row's meta by the keep-running flip below so the store predicate
-	// can filter on it.
+	// Monitor launches retain this marker for their tray and notifications.
 	WatchTask bool `json:"watch_task"`
 	// OutputFile is the file the CLI writes a backgrounded command's
 	// output to, as the Bash ack's text names it (claude-wire.md §E2).

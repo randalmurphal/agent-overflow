@@ -337,8 +337,6 @@ func TestHandleTurnStart_PendingSendTurnIndex_MultiEntryFIFO_HeadWins(t *testing
 // place. After a soft close the predecessor is no longer open: the echo
 // settles nothing and the row keeps what the soft close wrote.
 func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
-	// A running tool holds any queue flush, so each settle case holds one
-	// of them.
 	for _, tc := range []struct {
 		name                            string
 		queued, runningTool, softClosed bool

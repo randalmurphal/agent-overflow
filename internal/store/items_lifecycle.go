@@ -54,14 +54,8 @@ const noCompletionSiblingIndexedSQL = `NOT EXISTS (
 
 // liveBackgroundLaunchSQL is the top-level live background launch: a
 // backgrounded `tool_call` still marked running, at the top level, that no
-// session teardown has marked inactive. It is the row the flush queue waits
-// on and a revert's cleanup marks inactive.
-//
-// The empty-`parent_id` term is the invariant-24 half — whether the tray SHOWS a nested
-// background Bash and whether that Bash blocks the queue are different
-// questions, and this fragment answers only the second. The terms are also
-// kept textually in sync with the partial `idx_items_live_background`, which
-// is what serves them.
+// session teardown has marked inactive. Revert cleanup uses this predicate.
+// Keep the terms in sync with the partial index idx_items_live_background.
 //
 // Since migration v74 the schema itself maintains the
 // `live_background_active` half (background_settle_triggers.go): a launch
@@ -94,57 +88,6 @@ func (s *Store) HasItems(threadID string) (bool, error) {
 	return exists != 0, nil
 }
 
-func (s *Store) HasRunningTopLevelForegroundToolCall(threadID string) (bool, error) {
-	var exists int
-	if err := s.reader().QueryRow(
-		`SELECT EXISTS(
-		    SELECT 1 FROM items
-		     WHERE thread_id = ?
-		       AND kind = 'tool_call'
-		       AND status = 'running'
-		       AND is_background = 0
-		       AND parent_id = ''
-		     LIMIT 1
-		)`,
-		threadID,
-	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("store: has running top-level foreground tool call for thread %s: %w", threadID, err)
-	}
-	return exists != 0, nil
-}
-
-// HasQueueBlockingBackgroundToolCall reports whether a live top-level
-// background launch other than a watch task (`meta.watch_task`, Claude's
-// Monitor, claude-wire.md §E7) is still running. A watch observes; it
-// never produces the result a queued user send could be waiting on, and a
-// persistent watch runs until session end, so counting it would starve
-// the flush queue for hours. Only the flush-queue drain uses this gate:
-// the gates on ending the session count a watch
-// (CountLiveRunningBackgroundToolCalls), because closing or restarting the
-// session WOULD kill it.
-func (s *Store) HasQueueBlockingBackgroundToolCall(threadID string) (bool, error) {
-	var exists int
-	if err := s.reader().QueryRow(
-		`SELECT EXISTS(
-		    SELECT 1 FROM items
-		     WHERE thread_id = ?
-		       AND `+liveBackgroundLaunchSQL+`
-		       AND COALESCE(json_extract(meta, '$.watch_task'), 0) = 0
-		       AND NOT EXISTS (
-		         SELECT 1 FROM pending_background_task_terminals p
-		          WHERE p.thread_id = items.thread_id
-		            AND p.tool_use_id = items.id
-		       )
-		       AND `+noCompletionSiblingSQL+`
-		     LIMIT 1
-		)`,
-		threadID,
-	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("store: has queue-blocking background tool call for thread %s: %w", threadID, err)
-	}
-	return exists != 0, nil
-}
-
 // countLiveBackgroundLaunchesSQL counts a thread's live background
 // launches at every depth, through idx_items_running_bg_tool_calls, whose
 // terms it spells out so the planner can prove the index.
@@ -164,7 +107,7 @@ const countLiveBackgroundLaunchesSQL = `SELECT COUNT(*)
 // (App.countRunningBackgroundTasks). A launch stays `running` after it
 // leaves the live set (a revert's cleanup, a parked run a resume retired, a
 // Codex child that ended), so a reader that leaves out the flag counts
-// work that is gone. The flush queue keeps its top-level gate.
+// work that is gone.
 func (s *Store) CountLiveRunningBackgroundToolCalls(threadID string) (int, error) {
 	var count int
 	if err := s.reader().QueryRow(countLiveBackgroundLaunchesSQL, threadID).Scan(&count); err != nil {

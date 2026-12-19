@@ -156,7 +156,7 @@ func TestBackgroundCompletionSiblingPersistsFinalProgress(t *testing.T) {
 	createTestThread(t, st, "t1")
 
 	launchBackgroundAgent(t, r, "t1", "toolu_bg_agent", "task-bg")
-	if live, err := st.HasQueueBlockingBackgroundToolCall("t1"); err != nil || !live {
+	if live, err := st.CountLiveRunningBackgroundToolCalls("t1"); err != nil || live != 1 {
 		t.Fatalf("a just-launched background agent must read as live: live=%v err=%v", live, err)
 	}
 	tickProgress(t, r, "t1", "toolu_bg_agent", provider.SubagentProgressMeta{
@@ -204,7 +204,7 @@ func TestBackgroundCompletionSiblingPersistsFinalProgress(t *testing.T) {
 	if _, ok := persistedProgressFor(t, st, "t1", "toolu_bg_agent"); ok {
 		t.Fatal("final progress was written onto the immutable launch row")
 	}
-	if live, err := st.HasQueueBlockingBackgroundToolCall("t1"); err != nil || live {
+	if live, err := st.CountLiveRunningBackgroundToolCalls("t1"); err != nil || live != 0 {
 		t.Fatalf("a settled launch must not read as live: live=%v err=%v", live, err)
 	}
 }
