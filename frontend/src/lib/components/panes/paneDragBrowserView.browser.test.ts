@@ -22,7 +22,7 @@ import PaneHost from './PaneHost.svelte';
 import '../browser/BrowserPane.svelte';
 import { createPane } from '../../stores/panes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
-import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
+import { openCompanion } from '../../stores/companionPanes.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
 import {
@@ -68,7 +68,6 @@ beforeEach(async () => {
   sidebar = document.createElement('div');
   sidebar.style.cssText = 'position:fixed;top:0;left:0;width:100px;height:500px';
   document.body.append(sidebar, host);
-  installCompanionPanes();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 420 }]);
   createPane('main').replaceThread(makeThread({ id: THREAD }));
   openCompanion('main', 'browser');

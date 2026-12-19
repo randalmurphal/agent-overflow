@@ -12,7 +12,7 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { setupEventListeners } from '../../stores/events';
 import { makePanelContext } from '../../stores/panelContext.svelte';
 import { closePaneFind, getPaneFind, openPaneFind } from '../../stores/paneFind.svelte';
-import { companionForSource, installCompanionPanes } from '../../stores/companionPanes.svelte';
+import { companionForSource } from '../../stores/companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 
 let cleanupEvents: (() => void) | null = null;
@@ -27,7 +27,6 @@ function plan(id: string, turnIndex: number) {
 }
 
 beforeEach(() => {
-  installCompanionPanes();
   cleanupEvents = setupEventListeners();
 });
 

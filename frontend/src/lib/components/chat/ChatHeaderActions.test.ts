@@ -15,7 +15,7 @@ import type { ThreadTicketLink } from '../../../../bindings/agent-overflow/inter
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
-import { closeCompanion, companionForSource, installCompanionPanes } from '../../stores/companionPanes.svelte';
+import { closeCompanion, companionForSource } from '../../stores/companionPanes.svelte';
 import type { GitStatus } from '../../types/git';
 import type { Project, Thread } from '../../types/models';
 import { createThreadPane } from '../../stores/thread.svelte';
@@ -592,7 +592,6 @@ describe('<ChatHeaderActions> browser toggle', () => {
   const shown = (seq: number) => ({ kind: 'state', threadId: THREAD, activePageId: 'page-1', visible: true, pages: [tab], seq });
 
   beforeEach(async () => {
-    installCompanionPanes();
     setBindingMock('GetSettings', async () => null);
     setBindingMock('GetProviderStatuses', async () => []);
     // The observed branch is persisted; the rows already agree, so none change.

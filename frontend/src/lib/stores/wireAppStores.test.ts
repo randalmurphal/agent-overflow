@@ -6,7 +6,8 @@ import { resetRegistry } from '../../test/resetRegistry';
 import { detachBackend } from '../transport/backends';
 import { noteThread } from '../transport/entityIndex';
 import { applyUserMessageReverted, consumeResendRevertMarker } from './eventsMessageRevert';
-import { isThreadOpen } from './panes.svelte';
+import { agentScopeForPane, agentStateForPane } from './agentPane.svelte';
+import { createPane, destroyPane, isThreadOpen } from './panes.svelte';
 import { dropThreadsForDetachedBackend, removeDeletedThread, removeThread } from './threads.svelte';
 import { addProjectLocal, deleteProjectLocal } from './projects.svelte';
 import { isSettingsOpen, openSettingsOverlay } from './settingsOverlay.svelte';
@@ -55,6 +56,20 @@ describe('wireAppStores', () => {
     drop(id);
     expect(isThreadOpen(id)).toBe(false);
     expect(pane.isShowingThread(id)).toBe(false);
+  });
+
+  it('releases and reinstalls agent scope cleanup with the app', () => {
+    const id = 'source';
+    createPane(id);
+    agentStateForPane(id, 'thread').setScope('launch', 'review');
+    wireAppStores()();
+    destroyPane(id);
+    expect(agentScopeForPane(id, 'thread')?.scopeItemId).toBe('launch');
+
+    wireAppStores();
+    createPane(id);
+    destroyPane(id);
+    expect(agentScopeForPane(id, 'thread')).toBeNull();
   });
 
   it('releases and reinstalls deletion cleanup for panes and resend markers', async () => {

@@ -3,7 +3,6 @@ import { keepSideChat, openSideChat } from './sideChat';
 import {
   closeCompanion,
   getCompanionPane,
-  installCompanionPanes,
   isCompanionOpen,
   openCompanion,
 } from './companionPanes.svelte';
@@ -37,7 +36,6 @@ function paneIds(): string[] {
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
   replaceAllThreads([SOURCE]);
   installPaneMocks();
   setBindingMock('ForkSideChat', async () => FORK);

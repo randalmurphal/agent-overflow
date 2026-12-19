@@ -9,7 +9,6 @@ import {
   noteBrowserPaneError,
 } from './browserCompanion.svelte';
 import { focusBrowserPage } from './browserPageFocus';
-import { installCompanionPanes } from './companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { createPane } from './panes.svelte';
 import { makeThread } from '../../test/helpers/chat';
@@ -49,7 +48,6 @@ describe('handing the keyboard to the browser page', () => {
 
   beforeEach(async () => {
     setMainPaneLayoutForTest();
-    installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
     applyBrowserCompanionState(shown);

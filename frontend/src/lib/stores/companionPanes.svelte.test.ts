@@ -20,7 +20,6 @@ import {
   closeCompanionsForSource,
   closePaneById,
   getCompanionPane,
-  installCompanionPanes,
   isCompanionOpen,
   openCompanion,
   toggleCompanion,
@@ -44,7 +43,6 @@ function paneIds(): string[] {
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
 });
 
 afterEach(() => {

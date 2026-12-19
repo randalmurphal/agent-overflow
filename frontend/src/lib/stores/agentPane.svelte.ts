@@ -78,22 +78,18 @@ export interface AgentPaneState {
 
 const store = createStore();
 const statesBySourcePane = store.collection(new Map<string, AgentPaneState>());
-const observing = store.value(() => false);
-
-// Registered on first use rather than from an app-level install hook: the
-// only thing these observers do is drop a Map entry, and lazy registration
-// keeps the agent store out of the eager startup graph (its pane body is a
-// lazily-imported chunk). Idempotent — `installCompanionPanes`'s cascade
-// close and this run independently, in either order.
-function ensurePaneDestroyedObserver(): void {
-  if (observing.current) return;
-  observing.current = true;
-  store.lifetime.add(addPaneDestroyedObserver((destroyedPaneId) => {
-    statesBySourcePane.delete(destroyedPaneId);
+const wiring = store.wiring((life) => {
+  life.add(addPaneDestroyedObserver((paneId) => {
+    statesBySourcePane.delete(paneId);
   }));
-  store.lifetime.add(addCompanionClosedObserver((sourcePaneId, kind) => {
+  life.add(addCompanionClosedObserver((sourcePaneId, kind) => {
     if (kind === 'agent') statesBySourcePane.delete(sourcePaneId);
   }));
+});
+
+/** Release the breadcrumb trail on close or source destruction. */
+export function wireAgentPane(): () => void {
+  return wiring();
 }
 
 // True only while layout RESTORE is seeding a state. A save requested then
@@ -204,7 +200,6 @@ function createAgentPaneState(threadId: string): AgentPaneState {
  * the same constraint on the review precedent.
  */
 export function agentStateForPane(sourcePaneId: string, threadId: string): AgentPaneState {
-  ensurePaneDestroyedObserver();
   const existing = statesBySourcePane.get(sourcePaneId);
   if (existing && existing.threadId === threadId) return existing;
   const state = createAgentPaneState(threadId);

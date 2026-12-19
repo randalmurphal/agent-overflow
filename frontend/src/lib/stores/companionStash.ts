@@ -66,8 +66,6 @@ type HostedKind = 'side-chat' | 'agent-thread';
 
 const store = createStore();
 const stashByThread = store.collection(new Map<string, StashedCompanion[]>());
-// Removes the pane and thread observers installCompanionStash added.
-const uninstall = store.value<(() => void) | null>(() => null);
 
 function storageKey(threadId: string): string {
   return `companionStash:${threadId}`;
@@ -362,12 +360,12 @@ export function followAssistantHandOffsInStash(successorOf: (thread: Thread) => 
   }
 }
 
-export function installCompanionStash(): void {
-  uninstall.current?.();
-  const offMounted = addPaneThreadMountedObserver(reopenStashedCompanions);
-  const offRemoved = onThreadDrop('removed', onThreadRemoved);
-  uninstall.current = store.lifetime.add(() => {
-    offMounted();
-    offRemoved();
-  });
+const wiring = store.wiring((life) => {
+  life.add(addPaneThreadMountedObserver(reopenStashedCompanions));
+  life.add(onThreadDrop('removed', onThreadRemoved));
+});
+
+/** Restore companions on mount and release the stash when its thread goes. */
+export function wireCompanionStash(): () => void {
+  return wiring();
 }

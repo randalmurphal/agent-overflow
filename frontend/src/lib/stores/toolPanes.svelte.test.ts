@@ -41,7 +41,6 @@ import {
 } from './paneLayout.svelte';
 import {
   closePaneById,
-  installCompanionPanes,
   isCompanionOpen,
   openCompanion,
 } from './companionPanes.svelte';
@@ -115,7 +114,6 @@ function resetAll(): void {
 beforeEach(() => {
   resetAll();
   applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
-  installCompanionPanes();
   mockThreadSwitch();
 });
 

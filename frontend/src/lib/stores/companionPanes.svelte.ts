@@ -77,8 +77,6 @@ export interface CompanionPaneState {
 
 const store = createStore();
 const companionPanes = store.raw<ReadonlyMap<string, CompanionPaneState>>(() => new Map());
-// Removes the pane-destroyed observer installCompanionPanes added.
-const unsubscribePaneDestroyed = store.value<(() => void) | null>(() => null);
 
 function companionPaneIdFor(sourcePaneId: string, kind: CompanionKind): string {
   return `${kind}-${sourcePaneId}`;
@@ -319,7 +317,11 @@ function onPaneDestroyed(destroyedPaneId: string): void {
   closeCompanionsForSource(destroyedPaneId);
 }
 
-export function installCompanionPanes(): void {
-  unsubscribePaneDestroyed.current?.();
-  unsubscribePaneDestroyed.current = store.lifetime.add(addPaneDestroyedObserver(onPaneDestroyed));
+const wiring = store.wiring((life) => {
+  life.add(addPaneDestroyedObserver(onPaneDestroyed));
+});
+
+/** Drop destroyed hosts and close a source pane's remaining companions. */
+export function wireCompanionPanes(): () => void {
+  return wiring();
 }

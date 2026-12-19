@@ -13,7 +13,6 @@ import {
   type BrowserPaneMount,
 } from '../../lib/stores/browserCompanion.svelte';
 import { pageIdOf, type PageId } from '../../lib/stores/browserActionWire';
-import { installCompanionPanes } from '../../lib/stores/companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { createPane } from '../../lib/stores/panes.svelte';
 import { registerWatchedThreadSource } from '../../lib/stores/watchedThreads';
@@ -47,7 +46,6 @@ export async function attachBrowserPaneForTest(threadId: string, mount: string):
  */
 export function showBrowserPaneForTest(threadId: string): void {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
   createPane('main').replaceThread(makeThread({ id: threadId }));
   applyBrowserCompanionState({

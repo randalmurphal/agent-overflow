@@ -8,7 +8,6 @@ import {
 } from './agentPane.svelte';
 import {
   companionForSource,
-  installCompanionPanes,
 } from './companionPanes.svelte';
 import {
   getPaneLayoutItems,
@@ -28,7 +27,6 @@ function labels(sourcePaneId: string, threadId = 'thread-1'): string[] {
 
 beforeEach(() => {
   setMainPaneLayoutForTest();
-  installCompanionPanes();
   setPaneLayoutItemsForTest([threadItem('main'), threadItem('right')]);
 });
 
