@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createThreadPane } from '../../test/helpers/paneFactory';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { resetRegistry } from '../../test/resetRegistry';
 import { getToasts } from './toast.svelte';
@@ -352,9 +353,9 @@ describe('requestFileSpans', () => {
     const file = makeFile('src/placeholder.ts', ['const p = 1;']);
     const primed = setBindingMock('HighlightPatchWithContext', async () => keywordResult(file));
     const unprimed = setBindingMock('HighlightPatch', async () => plainResult(file));
-    // The synthetic row id a placeholder carries — a real owner for
-    // eviction, never ''.
-    const placeholderId = 'draft:pane-1:project-1:chat:1700000000000';
+    const pane = createThreadPane();
+    pane.startDraftPlaceholder({ id: 'p', path: '/repo', name: 'p', sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false });
+    const placeholderId = pane.thread!.id;
 
     await requestFileSpans(file, placeholderId, workspaceContext);
 
@@ -365,6 +366,8 @@ describe('requestFileSpans', () => {
       'const p = 1;'.length,
       1,
     ]);
+    pane.clear();
+    expect(__diffSpanCacheStatsForTest().ownerKeys).toBe(0);
   });
 
   // A pr-anchor review names no clone, so there is nothing to prime FROM.

@@ -219,8 +219,6 @@ export function createAgentScopeView(
     get snapshotForClose() { return sourcePane.snapshotForClose; },
     get clear() { return sourcePane.clear; },
     get startDraftPlaceholder() { return sourcePane.startDraftPlaceholder; },
-    get materializeDraftPlaceholder() { return sourcePane.materializeDraftPlaceholder; },
-    get adoptMaterializedDraftThread() { return sourcePane.adoptMaterializedDraftThread; },
     get ensureMaterializedThread() { return sourcePane.ensureMaterializedThread; },
     get addApproval() { return sourcePane.addApproval; },
     get removeApproval() { return sourcePane.removeApproval; },

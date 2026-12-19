@@ -19,16 +19,14 @@ import type {
 } from '../../../bindings/agent-overflow/internal/store/models';
 import {
   AutoResumeThread,
-  CloseThreadTerminals,
   ListRecentTurns,
   ListItemsBeforeCursor,
   ListThreadSliceAround,
-  MoveThreadTerminals,
   SwitchThread,
   SyncThreadWindow,
   type SyncThreadWindowResult,
 } from './bindings';
-import { addErrorToast, addToast } from './toast.svelte';
+import { addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
 import {
   createRefreshScheduler,
@@ -75,11 +73,6 @@ import {
   type BackendIdentity,
 } from '../transport/backendIdentity';
 import {
-  clearThreadTerminalState,
-  getExistingThreadTerminalState,
-  migrateThreadTerminalState,
-} from './terminalStore.svelte';
-import {
   beginThreadLiveStateHydration,
   finishThreadLiveStateHydration,
 } from './threadStatuses.svelte';
@@ -124,8 +117,7 @@ export interface ThreadSwitchLoadOptions {
   /** Install the incoming (or backend-refreshed) thread row on the pane. */
   setThread(next: Thread): void;
   getDraftPlaceholder(): DraftThreadPlaceholder | null;
-  /** Drop the placeholder — the pane is committing to a real thread. */
-  clearDraftPlaceholder(): void;
+  discardDraftPlaceholder(): void;
   /** Current item window, sorted by (turnIndex, itemIndex). Re-read per call. */
   getItems(): Item[];
   /** Install a cache/backend snapshot without recording that snapshot as a live race mutation. */
@@ -165,14 +157,11 @@ export interface ThreadSwitchLoadOptions {
    * public `setShowTerminal`, which also holds a settle lease and drops
    * the focus latch. These paths are resets, not user toggles.
    */
-  getShowTerminal(): boolean;
   setShowTerminal(value: boolean): void;
   /** Session-scoped effective model; `''` on every reset. */
   setEffectiveModel(model: string): void;
   /** Ends the pane's wait for a send's confirmation; a switch abandons it. */
   clearAwaitedSend(): void;
-  /** Placeholder terminal ids this pane has already torn down or migrated. */
-  invalidatedDraftTerminalIds: Set<string>;
   timelineWindow: ThreadTimelineWindow;
   rowUiState: ThreadRowUiState;
   activityRuns: ThreadActivityRuns;
@@ -213,18 +202,6 @@ export interface ThreadSwitchLoad extends ItemWindowMutations {
    * reopen restores warm. Must run BEFORE `clear()` empties the items.
    */
   snapshotPaneForClose(): void;
-  /** Tear down the terminals a draft placeholder opened. */
-  closeDraftPlaceholderTerminals(placeholderId: string): void;
-  /**
-   * The client half of `closeDraftPlaceholderTerminals`, for a computer this
-   * client can no longer reach. Reports whether there was anything to drop.
-   */
-  dropDraftPlaceholderTerminals(placeholderId: string): boolean;
-  /** Move a draft placeholder's terminals onto the thread it materialized into. */
-  migrateDraftPlaceholderTerminals(
-    placeholderId: string,
-    materializedThreadId: string,
-  ): Promise<void>;
   /**
    * Ids the pane changed while a window sync was in flight, or null when
    * no load leg is armed. The item-write chokepoints add to it;
@@ -669,6 +646,10 @@ export function createThreadSwitchLoad(
    */
   function snapshotOutgoingPane(incomingThreadId: string): void {
     const outgoingThreadId = options.getThread()?.id ?? null;
+    if (options.getDraftPlaceholder()) {
+      cacheOutgoingWindow(null);
+      return;
+    }
     const sameThreadReswitch = outgoingThreadId === incomingThreadId;
     cacheOutgoingWindow(sameThreadReswitch ? null : outgoingThreadId);
     if (sameThreadReswitch) {
@@ -743,53 +724,6 @@ export function createThreadSwitchLoad(
     ]);
   }
 
-  function placeholderHasTerminalState(placeholderId: string): boolean {
-    return (
-      options.getShowTerminal() ||
-      (getExistingThreadTerminalState(placeholderId)?.tabs.length ?? 0) > 0
-    );
-  }
-
-  function dropDraftPlaceholderTerminals(placeholderId: string): boolean {
-    if (!placeholderHasTerminalState(placeholderId)) return false;
-    options.invalidatedDraftTerminalIds.add(placeholderId);
-    options.setShowTerminal(false);
-    clearThreadTerminalState(placeholderId);
-    return true;
-  }
-
-  function closeDraftPlaceholderTerminals(placeholderId: string): void {
-    if (!dropDraftPlaceholderTerminals(placeholderId)) return;
-    void CloseThreadTerminals(placeholderId).catch((err) => {
-      console.error('Failed to close placeholder terminals:', err);
-      addErrorToast(`Could not close terminal: ${errString(err)}`, err);
-    });
-  }
-
-  async function migrateDraftPlaceholderTerminals(
-    placeholderId: string,
-    materializedThreadId: string,
-  ): Promise<void> {
-    if (!placeholderHasTerminalState(placeholderId)) return;
-    options.invalidatedDraftTerminalIds.add(placeholderId);
-    try {
-      const summaries = await MoveThreadTerminals(
-        placeholderId,
-        materializedThreadId,
-      );
-      migrateThreadTerminalState(
-        placeholderId,
-        materializedThreadId,
-        summaries ?? [],
-      );
-    } catch (err) {
-      console.error('Failed to move placeholder terminals:', err);
-      clearThreadTerminalState(placeholderId);
-      options.setShowTerminal(false);
-      addErrorToast(`Could not keep terminal open: ${errString(err)}`, err);
-    }
-  }
-
   /**
    * Look up the incoming thread's cached snapshot and saved scroll
    * anchor, install the snapshot (or fresh empty state) onto the pane for
@@ -816,6 +750,8 @@ export function createThreadSwitchLoad(
         () => {
           windowAttestation = null;
         },
+        // The outgoing drawer still tells the placeholder whether a terminal is opening.
+        options.discardDraftPlaceholder,
         () => resetIncomingPaneState(newThread),
         () => commitIncomingThread(newThread),
         ...(cached
@@ -894,7 +830,6 @@ export function createThreadSwitchLoad(
           options.stashCompanions();
         }
       },
-      () => options.clearDraftPlaceholder(),
       () => options.setThread(newThread),
     ]);
   }
@@ -1451,11 +1386,6 @@ export function createThreadSwitchLoad(
     let liveStateHydrationConsumed = false;
     let liveStateHydrationToken = 0;
     try {
-      const placeholder = options.getDraftPlaceholder();
-      if (placeholder) {
-        closeDraftPlaceholderTerminals(placeholder.id);
-      }
-      options.clearDraftPlaceholder();
       snapshotOutgoingPane(newThread.id);
       // Dispose before any incoming-state mutation. The operation clears all
       // reveal state even when a sink reset reports an error, so a failure can
@@ -1866,9 +1796,6 @@ export function createThreadSwitchLoad(
     retryHistoryLoad,
     dropCachedWindow,
     snapshotPaneForClose,
-    closeDraftPlaceholderTerminals,
-    dropDraftPlaceholderTerminals,
-    migrateDraftPlaceholderTerminals,
     getLiveTouchedDuringSync: () => liveTouchedDuringSync,
     noteItemMutation,
     noteItemMutations,

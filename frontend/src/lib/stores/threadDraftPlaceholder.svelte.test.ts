@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane } from './thread.svelte';
+import { getToasts } from './toast.svelte';
 import { openEmptyPane } from './panes.svelte';
 import { wsClient } from '../transport/wsClient';
 import {
@@ -80,7 +81,7 @@ describe('threadDraftPlaceholder', () => {
     } finally { pane.clear(); consoleError.mockRestore(); }
   });
 
-  it('drops stale placeholder worktree intent when "+ New" replaces an unsent draft', () => {
+  it.each(['switch', 'replace'])('drops the placeholder worktree intent on %s', async (action) => {
     // Repeated "+ New" without typing would otherwise leak worktree
     // entries keyed by the prior placeholder id — they're unreachable
     // (no Thread points at them) but stay in the store until reset.
@@ -115,7 +116,8 @@ describe('threadDraftPlaceholder', () => {
       'feature/x',
     );
 
-    pane.startDraftPlaceholder(projectB, 'chat');
+    if (action === 'switch') await pane.switchThread(makeThread());
+    else pane.startDraftPlaceholder(projectB, 'chat');
     expect(pane.thread?.id).not.toBe(firstPlaceholder!.id);
 
     // The intent stores key by thread.id: query against the prior
@@ -240,6 +242,10 @@ describe('threadDraftPlaceholder', () => {
     expect(pane.canAdoptOpenedTerminal(placeholderId, '/tmp/project')).toBe(
       false,
     );
+
+    pane.setShowTerminal(true);
+    expect(pane.canAdoptOpenedTerminal(placeholderId, '/tmp/project')).toBe(false);
+    expect(pane.canAdoptOpenedTerminal(placeholderId, '/tmp/project-worktree')).toBe(true);
   });
 
   it('migrates placeholder terminals when content materializes the thread', async () => {
@@ -613,6 +619,63 @@ describe('grouped draft lifecycle', () => {
   beforeEach(installThreadPaneTestEnv);
   const project: Project = { id: 'p-group', path: '/tmp/group-project', name: 'Grouped', sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false };
 
+  it('closes an opening drawer when switching to a thread before its first tab arrives', async () => {
+    const pane = openEmptyPane();
+    pane.startDraftPlaceholder(project);
+    const id = pane.thread!.id;
+    pane.setShowTerminal(true);
+    const close = setBindingMock('CloseThreadTerminals', async () => {});
+    await pane.switchThread(makeThread());
+    expect(close.mock.calls).toEqual([[id]]);
+    expect(pane.showTerminal).toBe(false);
+  });
+
+  it('closes the old terminal key when a move fails during adoption', async () => {
+    const pane = openEmptyPane();
+    pane.startDraftPlaceholder(project);
+    const id = pane.thread!.id;
+    pane.setShowTerminal(true);
+    const close = setBindingMock('CloseThreadTerminals', async () => {});
+    setBindingMock('CreateThread', async () => makeThread({ id: 'new' }));
+    setBindingMock('MoveThreadTerminals', async () => { throw new Error('move failed'); });
+    expect(await pane.ensureMaterializedThread()).toBe('new');
+    expect(close.mock.calls).toEqual([[id]]);
+    expect(pane.showTerminal).toBe(false);
+    expect(getToasts().some(t => t.message.includes('move failed'))).toBe(true);
+  });
+
+  it('keeps a late creation error off the replacement draft', async () => {
+    const pane = openEmptyPane();
+    pane.startDraftPlaceholder(project);
+    setBindingMock('CreateThread', async () => { throw new Error('Old draft'); });
+    const creating = pane.ensureMaterializedThread();
+    pane.startDraftPlaceholder(project);
+    expect(await creating).toBeNull();
+    expect(pane.generalError).toBeNull();
+  });
+
+  it('keeps the replacement drawer open when a terminal move fails late', async () => {
+    const pane = openEmptyPane();
+    pane.startDraftPlaceholder(project);
+    pane.setShowTerminal(true);
+    const oldId = pane.thread!.id;
+    setBindingMock('CloseThreadTerminals', async () => {});
+    setBindingMock('CreateThread', async () => makeThread({ id: 'late', isDraft: true }));
+    const remove = setBindingMock('DeleteEmptyDraftThread', async () => true);
+    let reject!: (error: Error) => void;
+    const move = setBindingMock('MoveThreadTerminals', () => new Promise<never>((_, fail) => { reject = fail; }));
+    const creating = pane.ensureMaterializedThread();
+    await vi.waitFor(() => expect(move).toHaveBeenCalledOnce());
+    expect(pane.canAdoptOpenedTerminal(oldId, project.path)).toBe(false);
+    pane.startDraftPlaceholder(project);
+    pane.setShowTerminal(true);
+    reject(new Error('Old terminal'));
+    expect(await creating).toBeNull();
+    expect(pane.showTerminal).toBe(true);
+    expect(remove.mock.calls).toEqual([['late']]);
+    pane.clear();
+  });
+
   it('keeps membership through materialization, clearing, and retyping', async () => {
     const pane = openEmptyPane();
     const create = setBindingMock('CreateThread', async (opts: CreateThreadOptions) => makeThread({
@@ -665,7 +728,8 @@ describe('grouped draft lifecycle', () => {
       terminalID: 'term-group', threadID: placeholderId, shell: '/bin/sh', cwd: project.path,
       rows: 24, cols: 80, pid: 123, startedAt: 1, running: true, exitCode: 0, exitReason: '',
     });
-    setBindingMock('CreateThread', async () => makeThread({ id: 'group-terminal-draft', projectId: project.id, groupId: 'group-1' }));
+    const remove = setBindingMock('DeleteEmptyDraftThread', async () => false);
+    setBindingMock('CreateThread', async () => makeThread({ id: 'group-terminal-draft', isDraft: true, projectId: project.id, groupId: 'group-1' }));
     let release!: () => void;
     let started!: () => void;
     const migrating = new Promise<void>((resolve) => { started = resolve; });
@@ -682,6 +746,7 @@ describe('grouped draft lifecycle', () => {
     }
     release();
     expect(await creating).toBe(action === 'delete' ? 'group-terminal-draft' : null);
+    expect(remove.mock.calls).toEqual(action === 'switch' ? [['group-terminal-draft']] : []);
     expect(pane.thread?.groupId).toBe(action === 'delete' ? undefined : 'group-2');
     pane.clear();
   });
@@ -707,11 +772,13 @@ describe('grouped draft lifecycle', () => {
       const firstId = pane.thread?.id;
       let finish!: (thread: ReturnType<typeof makeThread>) => void;
       setBindingMock('CreateThread', () => new Promise((resolve) => { finish = resolve; }));
+      const remove = setBindingMock('DeleteEmptyDraftThread', async () => true);
       const creating = pane.ensureMaterializedThread();
       pane.startDraftPlaceholder(project, 'chat', undefined, 'group-2');
       expect(pane.thread?.id).not.toBe(firstId);
-      finish(makeThread({ id: 'old', projectId: project.id, groupId: 'group-1' }));
+      finish(makeThread({ id: 'old', isDraft: true, projectId: project.id, groupId: 'group-1' }));
       expect(await creating).toBeNull();
+      expect(remove.mock.calls).toEqual([['old']]);
       expect(pane.thread?.groupId).toBe('group-2');
     } finally {
       now.mockRestore();
