@@ -118,7 +118,7 @@ export function notePaneLayoutMutation(): void { mutationRevision.current = {}; 
 const persistenceHandlers = store.value<PaneLayoutPersistenceHandlers | null>(() => null);
 
 // Filled by the wiring of other modules (paneFind, ticketPanes,
-// terminalWarmPool).
+// terminalWarmPool, workflowsOverlay).
 const removalListeners = store.registry(new Set<(paneIds: readonly string[]) => void>());
 
 /**

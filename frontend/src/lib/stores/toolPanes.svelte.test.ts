@@ -1,14 +1,12 @@
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applySettingsSnapshot } from './settings.svelte';
 import { makeSettings } from '../../test/helpers/settings';
 import {
   activeToolKind,
-  addToolPaneClosedObserver,
   closeToolPane,
   focusedPaneDetailOpen,
   focusedToolKind,
-  installToolPanes,
   isToolOpen,
   lastToolKind,
   noteToolUsed,
@@ -118,7 +116,6 @@ beforeEach(() => {
   resetAll();
   applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   installCompanionPanes();
-  installToolPanes();
   mockThreadSwitch();
 });
 
@@ -169,15 +166,11 @@ describe('opening a tool', () => {
     expect(getPane('mid')).toBeUndefined();
   });
 
-  it('gives a focused tool pane\'s slot to the other tool and tells observers', () => {
-    const closed = vi.fn();
-    const off = addToolPaneClosedObserver(closed);
+  it('gives a focused tool pane\'s slot to the other tool', () => {
     threadLayout([threadItem('left'), toolItem('workflows', 820)], 'tool-workflows');
     openTool('pulls');
     expect(layoutIds()).toEqual(['left', 'tool-pulls']);
     expect(getPaneLayoutItems()[1].widthPx).toBe(820);
-    expect(closed).toHaveBeenCalledWith('workflows');
-    off();
   });
 
   it('appends when no pane holds focus', () => {
@@ -370,8 +363,6 @@ describe('closing a tool', () => {
 
 describe('a thread opened while a tool pane is focused', () => {
   it('takes the tool pane\'s index and width from a sidebar open', async () => {
-    const closed = vi.fn();
-    const off = addToolPaneClosedObserver(closed);
     threadLayout([threadItem('left'), toolItem('workflows', 900), threadItem('right')], 'tool-workflows');
     const pane = await openThreadInPane(makeFixtureThread({ id: 't-new' }));
     expect(layoutIds()).toEqual(['left', pane.paneId, 'right']);
@@ -379,13 +370,9 @@ describe('a thread opened while a tool pane is focused', () => {
     expect(pane.threadId).toBe('t-new');
     expect(getFocusedPaneId()).toBe(pane.paneId);
     expect(isToolOpen('workflows')).toBe(false);
-    expect(closed).toHaveBeenCalledWith('workflows');
-    off();
   });
 
   it('takes a focused ticket pane\'s place the same way, and the ticket pane\'s record goes with it', async () => {
-    const closed = vi.fn();
-    const off = addToolPaneClosedObserver(closed);
     threadLayout([threadItem('left'), threadItem('right')], 'left');
     const ticketPane = openTicketPane({ ref: { backend: '', connection: 'c1', issue: '1' }, seed: { key: 'WEB-1', title: 'Issue 1', card: null }, project: null }, { board: '1' });
     ticketPaneRecord(ticketPane)!.focus.end();
@@ -395,8 +382,6 @@ describe('a thread opened while a tool pane is focused', () => {
     expect(getPaneLayoutItems()[1].widthPx).toBe(width);
     expect(getFocusedPaneId()).toBe(pane.paneId);
     expect(ticketPaneRecord(ticketPane)).toBeNull();
-    expect(closed).not.toHaveBeenCalled();
-    off();
   });
 
   it('does the same for a navigation open (sidebar row, thread jump, palette)', async () => {

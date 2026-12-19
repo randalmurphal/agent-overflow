@@ -14,10 +14,9 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { createStore } from '../utils/store.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
-import { toolPaneIdFor } from './paneLayout.svelte';
+import { onPaneLayoutItemsRemoved, toolPaneIdFor } from './paneLayout.svelte';
 import { addProjectDeletedObserver } from './projects.svelte';
 import {
-  addToolPaneClosedObserver,
   focusedToolKind,
   openTool,
   registerPaneDetailProbe,
@@ -417,13 +416,11 @@ export function syncWorkflowsOverlayFromAppStorage(): void {
 }
 
 const wiring = store.wiring((life) => {
-  // A dialog or an armed confirm belongs to the pane that showed it. Whichever
-  // path takes the pane down (its close button, the chord, a thread opened in
-  // its place), reopening it must not bring them back.
-  life.add(addToolPaneClosedObserver((kind) => {
-    if (kind === 'workflows') clearTransient();
+  const paneId = toolPaneIdFor('workflows');
+  life.add(onPaneLayoutItemsRemoved((removed) => {
+    if (removed.includes(paneId)) clearTransient();
   }));
-  life.add(registerPaneDetailProbe(toolPaneIdFor('workflows'), isWorkflowsDetailOpen));
+  life.add(registerPaneDetailProbe(paneId, isWorkflowsDetailOpen));
   life.add(addProjectDeletedObserver((_key, projectId) => {
     if (projectFilter.current === projectId) setWorkflowProjectFilter('');
   }));

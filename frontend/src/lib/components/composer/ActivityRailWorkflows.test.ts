@@ -11,7 +11,7 @@ import {
 } from '../../stores/workflowRuns.svelte';
 import { getWorkflowsOverlayRunId, isWorkflowSweepActive } from '../../stores/workflowsOverlay.svelte';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
-import { installToolPanes, isToolOpen } from '../../stores/toolPanes.svelte';
+import { isToolOpen } from '../../stores/toolPanes.svelte';
 import type { WorkItem } from '../../types/workflow';
 import { __runningElapsedTickerActiveForTest } from '../chat/useRunningElapsed.svelte';
 
@@ -37,7 +37,6 @@ describe('bound workflow runs in the background tray', () => {
   beforeEach(() => {
     setMainPaneLayoutForTest();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
-    installToolPanes();
     setBindingMock('ListLiveBackgroundTasks', async () => []);
   });
   afterEach(() => {

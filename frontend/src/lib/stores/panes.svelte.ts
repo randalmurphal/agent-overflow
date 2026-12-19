@@ -19,7 +19,6 @@ import {
   sourcePaneIdOf,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
-import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import { getThreadById, onThreadDrop, replaceThread as replaceThreadInRegistry } from './threads.svelte';
 import { threadReplyRow } from './threadRowFrames';
 import { setGitStatusPaneBridge } from './gitStatusStore.svelte';
@@ -99,10 +98,6 @@ const persistenceHandler = store.value<(() => void) | null>(() => null);
 // way only (companion stores read the pane registry, never the reverse).
 const paneDestroyedObservers = store.registryCell<readonly ((paneId: string) => void)[]>(() => []);
 const paneThreadMountedObservers = store.registryCell<readonly ((paneId: string, threadId: string) => void)[]>(() => []);
-// Notified when a thread open replaces a tool pane in place
-// (`focusedOpenTargetPane`, `mountThreadForToolPane`). toolPanes.svelte.ts registers here, for the same
-// one-way dependency reason as the destroyed observers above.
-const toolPaneReplacedObservers = store.registryCell<readonly ((paneId: string, kind: ToolPaneKind) => void)[]>(() => []);
 
 onThreadOwnershipChanged((id) => {
   for (const pane of registry.current.values()) if (pane.threadId === id) void pane.refreshOwnership();
@@ -116,15 +111,6 @@ export function addPaneDestroyedObserver(observer: (paneId: string) => void): ()
   paneDestroyedObservers.current = [...paneDestroyedObservers.current, observer];
   return () => {
     paneDestroyedObservers.current = paneDestroyedObservers.current.filter((existing) => existing !== observer);
-  };
-}
-
-export function addToolPaneReplacedObserver(
-  observer: (paneId: string, kind: ToolPaneKind) => void,
-): () => void {
-  toolPaneReplacedObservers.current = [...toolPaneReplacedObservers.current, observer];
-  return () => {
-    toolPaneReplacedObservers.current = toolPaneReplacedObservers.current.filter((existing) => existing !== observer);
   };
 }
 
@@ -547,8 +533,7 @@ export function destroyPane(id: string): void {
 /**
  * Remove a tool or ticket pane's layout item and move focus to the adjacent
  * pane, the way `destroyPane` does for a thread pane. Returns false when
- * `paneId` is neither. The tool and ticket pane stores are the callers;
- * focus is this store's, so the removal lives here.
+ * `paneId` is neither.
  */
 export function removeSurfacePaneFromLayout(paneId: string): boolean {
   const item = getPaneLayoutItems().find((candidate) => candidate.paneId === paneId);
@@ -870,10 +855,6 @@ function replaceSurfacePane(surfacePaneId: string | null): ThreadPane | null {
   removePaneLayoutItem(surface.paneId, { persist: false });
   addPaneLayoutItem({ id: paneId, paneId, kind: 'thread', widthPx: surface.widthPx }, index, { persist: false });
   focused.current = paneId;
-  if (isToolKind(surface.kind)) {
-    const kind = surface.kind;
-    for (const observer of toolPaneReplacedObservers.current) observer(surface.paneId, kind);
-  }
   return pane;
 }
 
