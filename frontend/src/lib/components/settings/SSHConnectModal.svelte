@@ -109,7 +109,7 @@
     switch (p.executable) {
       case 'loader_error': return `Agent Overflow on ${host} is installed but cannot start${p.detail ? ` (${p.detail})` : ''}. ${p.install.manual ?? ''}`.trim();
       case 'permission_denied': return `${host} does not allow running ${p.path || 'the Agent Overflow executable'}. Make it executable (chmod 0755), then check again.`;
-      default: return p.install.manual || `Agent Overflow on ${host} is older than this computer's. Update it there and restart it (agent-overflow service stop, then agent-overflow service start, or reopen the app), then check again.`;
+      default: return p.install.manual || `Agent Overflow on ${host} is too old for SSH setup. For a service, install the new binary there, then run agent-overflow service update. On a desktop, update and reopen the app. Then check again.`;
     }
   }
   function routeLine(p: Probe): string {

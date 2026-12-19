@@ -161,7 +161,7 @@ func TestConsolesNameAnOlderRunningBackend(t *testing.T) {
 	script := &pairingScript{missing: "SetHostNetworkAccess"}
 	var output bytes.Buffer
 	err := runPairingConsole(t.Context(), script, "desktop", true, "", false, strings.NewReader(""), &output, time.Millisecond)
-	if !errors.Is(err, errOlderBackend) {
+	if !errors.Is(err, errOlderBackend) || !strings.Contains(err.Error(), "agent-overflow service update") || strings.Contains(err.Error(), "service stop") {
 		t.Fatalf("pair --lan against an older backend = %v", err)
 	}
 	if _, err := runNetworkConsole(t.Context(), &networkScript{err: &rpcclient.Error{Code: "method_not_found"}}, "", false, time.Millisecond); !errors.Is(err, errOlderBackend) {

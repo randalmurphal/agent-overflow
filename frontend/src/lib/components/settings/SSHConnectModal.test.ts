@@ -202,6 +202,14 @@ it('chooses a ready tailnet for a host that answers itself alone, and sends it',
   expect((bare.getByLabelText(/Join Tailscale/) as HTMLInputElement).checked).toBe(false);
 });
 
+it('points an older executable at the service update command or the desktop app', async () => {
+  const view = await review({ ...ready, executable: 'unsupported_cli', backend: false });
+  const advice = view.getByRole('alert').textContent;
+  expect(advice).toContain('agent-overflow service update');
+  expect(advice).toContain('reopen the app');
+  expect(advice).not.toContain('service stop');
+});
+
 it('hides lingering it cannot read and names a service that does not answer', async () => {
   const unknown = await review({ ...ready, linger: 'unknown' });
   expect(unknown.queryByLabelText(/Keep it running after I log out/)).toBeNull();

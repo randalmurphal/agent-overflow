@@ -26,7 +26,7 @@ func pairingAlreadyAllowed(err error) bool {
 
 // errOlderBackend answers a method the running backend does not have: this
 // binary is newer than the app or service it reached.
-var errOlderBackend = errors.New("the running Agent Overflow is older than this command. Restart it (agent-overflow service stop, then agent-overflow service start, or reopen the app) and try again")
+var errOlderBackend = errors.New("the running Agent Overflow is older than this command. For a service, run agent-overflow service update with the new binary. On a desktop, update and reopen the app. Then try again")
 
 // olderBackend maps the running backend's refusal of a method it lacks to
 // errOlderBackend, and leaves every other error as it was.
