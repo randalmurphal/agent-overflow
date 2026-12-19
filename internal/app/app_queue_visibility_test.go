@@ -133,3 +133,27 @@ func TestDispatchReleasesTriageClaimBeforeWorkerCanSettle(t *testing.T) {
 		t.Fatal("queue did not dispatch")
 	}
 }
+
+// Withdrawal can empty the reserved batch before the worker picks it up.
+// The next admission still has to reach the dispatcher.
+func TestWithdrawalBeforeFlushWorkerStarts(t *testing.T) {
+	t.Parallel()
+	app, _ := newAppForFlushQueueRPC(t)
+	const threadID = "empty-head"
+	app.flushDispatch.mu.Lock()
+	app.ensureFlushDispatchMapsLocked()
+	app.flushDispatch.running[threadID] = true
+	app.flushDispatch.mu.Unlock()
+	r := app.triageRouter()
+	r.DispatchQueueItem(threadID, triage.QueuedFlushItem{ID: "a"})
+	if copies := app.forgetUnsentCopies(threadID, "a"); len(copies) != 1 {
+		t.Fatalf("withdrawn copies %v", copies)
+	}
+	var sent []triage.QueuedFlushItem
+	r.SetFlushDispatcher(func(_ string, items []triage.QueuedFlushItem) { sent = append(sent, items...) })
+	r.DispatchQueueItem(threadID, triage.QueuedFlushItem{ID: "b"})
+	app.runFlushDispatchWorker(threadID)
+	if len(sent) != 1 || sent[0].ID != "b" {
+		t.Fatalf("dispatched %v, want b", sent)
+	}
+}

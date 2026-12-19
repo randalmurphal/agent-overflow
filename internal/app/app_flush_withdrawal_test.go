@@ -140,11 +140,8 @@ func TestARecoveryAfterADispatchReturnsRestoresNoWithdrawnMessage(t *testing.T) 
 	f.neverSeen(t, sendID, withdrawn)
 }
 
-// S r8 finding 1, and S r7 finding 1 with A r5 finding 2: a delete claims a
-// live thread whose dispatch waits at the gate with batch A when an older
-// boundary drain's handoff lands batch B behind it, B emptied by a
-// withdrawal or not. The refused delete's release sends A, then B, once
-// each, and leaves no row behind.
+// A held message reserves the head before the worker reaches the delete
+// gate. A later wake waits behind it even if the handoff stalls.
 func TestABatchLandingWhileAnotherWaitsForTheDecisionIsSent(t *testing.T) {
 	t.Parallel()
 	for _, emptied := range []bool{true, false} {
@@ -168,7 +165,9 @@ func TestABatchLandingWhileAnotherWaitsForTheDecisionIsSent(t *testing.T) {
 				go func() { drained <- f.app.triageRouter().FlushQueuedItems(f.caller.ID) }()
 				within(t, "B's handoff", at)
 				queueTestWake(t, f.app, f.caller.ID, a)
-				waitAtGates(t, f.app, 1)
+				if n := waitingAtGates(f.app); n != 0 {
+					t.Fatalf("later arrival passed the head and reached %d gates", n)
+				}
 				if emptied {
 					if removal, err := f.app.removeQueuedItem(t.Context(), f.caller.ID, bSendID); err != nil || removal != queueRemovalRemoved {
 						t.Fatalf("B's withdrawal = %v, %v; want it removed", removal, err)
@@ -176,6 +175,7 @@ func TestABatchLandingWhileAnotherWaitsForTheDecisionIsSent(t *testing.T) {
 				}
 				close(proceed)
 				within(t, "B's handoff's end", drained)
+				waitAtGates(t, f.app, 1)
 				quietAtGates(t, f.app)
 				if n := len(settledUserEnvelopes(t, f.stdin)); n != 0 {
 					t.Errorf("a claimed thread's provider was written %d messages", n)
@@ -188,6 +188,11 @@ func TestABatchLandingWhileAnotherWaitsForTheDecisionIsSent(t *testing.T) {
 				}
 			} else {
 				f.deliveredOnce(t, b)
+				envelopes := recordedUserEnvelopes(t, f.stdin)
+				first, _ := envelopeText(t, envelopes[0])
+				if !strings.Contains(first, b) {
+					t.Fatalf("first envelope %q, want %s", first, b)
+				}
 			}
 			waitUntil(t, 10*time.Second, func() bool { return len(durableQueueRows(t, f.app, f.caller.ID)) == 0 })
 			nothingWaits(t, f.app)

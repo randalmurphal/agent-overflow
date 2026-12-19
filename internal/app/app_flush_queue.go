@@ -48,6 +48,7 @@ type QueueStateChangedEvent struct {
 }
 
 type flushDispatchBatch struct {
+	finish func()
 	// items are the messages the batch has not finished writing: a group
 	// leaves when it settles or goes back to the queue, and a message whose
 	// row is gone at its group's commit point is dropped (commitFlushGroup).
@@ -175,9 +176,6 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 	}
 	a.flushDispatch.mu.Lock()
 	if a.flushDispatch.stopped || a.shuttingDown.Load() {
-		if a.triageRouter() != nil {
-			a.triageRouter().ReleaseFlushClaim(threadID, items)
-		}
 		a.flushDispatch.mu.Unlock()
 		return
 	}
@@ -187,18 +185,17 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 	generation := items[0].DispatchGeneration
 	stale := generation != a.currentFlushDispatchGeneration(threadID)
 	if !stale {
+		var finish func()
+		if r := a.triageRouter(); r != nil {
+			finish = r.AdoptFlushClaim(threadID, items)
+		}
 		a.flushDispatch.queues[threadID] = append(a.flushDispatch.queues[threadID], flushDispatchBatch{
+			finish:     finish,
 			items:      slices.Clone(items),
 			generation: generation,
 		})
 		a.flushDispatch.inflightItems[threadID] += len(items)
 		a.markSendsPendingDirty(threadID)
-	}
-	// The worker may finish before this callback returns. Retire triage's
-	// overlapping claim before starting it, so a later snapshot cannot
-	// resurrect a message whose dispatch has already settled.
-	if a.triageRouter() != nil {
-		a.triageRouter().ReleaseFlushClaim(threadID, items)
 	}
 	if stale {
 		restore := slices.Clone(items)
@@ -380,6 +377,9 @@ func (a *App) runFlushDispatchWorker(threadID string) {
 			}
 		}
 		a.flushDispatch.mu.Unlock()
+		if batch.finish != nil {
+			batch.finish()
+		}
 	}
 }
 
@@ -598,14 +598,15 @@ func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlus
 		// Keep the copies on a read failure. Commit must check again.
 		log.Printf("flush queue: check wanted messages of %s: %v", threadID, err)
 	}
-	var withdrawn []triage.QueuedFlushItem
+	var withdrawn, back []triage.QueuedFlushItem
 	for _, item := range items {
 		if err != nil || wanted[item.ID] {
-			a.triageRouter().RegisterQueueItem(threadID, item)
+			back = append(back, item)
 		} else {
 			withdrawn = append(withdrawn, item)
 		}
 	}
+	a.triageRouter().ReturnFlushItems(threadID, back)
 	retireErr := a.retireWithdrawnCopies(threadID, withdrawn)
 	unlock()
 	a.finishRequeue(threadID, requeueOutcome{retire: retireErr})
@@ -792,13 +793,9 @@ func (a *App) forgetUnsentCopies(threadID, id string) []triage.QueuedFlushItem {
 			continue
 		}
 		taken(batch.items)
-		if len(kept) == 0 {
-			queue = slices.Delete(queue, i, i+1)
-		} else {
-			batch.items = kept
-			queue[i] = batch
-		}
-		a.flushDispatch.queues[threadID] = queue
+		// Even an empty batch must release the reserved head when
+		// the worker picks it up. Otherwise later arrivals wait forever.
+		queue[i].items = kept
 		if a.flushDispatch.inflightItems[threadID]--; a.flushDispatch.inflightItems[threadID] <= 0 {
 			delete(a.flushDispatch.inflightItems, threadID)
 		}
@@ -1190,6 +1187,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		if !a.isFlushDispatchGenerationCurrent(threadID, generation) {
 			return
 		}
+		a.triageRouter().BeginFlushAttempt(threadID)
 		if hook := a.flushGroupCommitForTest; hook != nil {
 			hook(threadID, false)
 		}
@@ -1205,10 +1203,8 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			// Nothing of this group or the rest was sent, and without the
 			// rows read none is known withdrawn: all of it goes back.
 			log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(group), err)
+			a.triageRouter().ReturnFlushItems(threadID, slices.Concat(groups[i:]...))
 			for _, unattempted := range groups[i:] {
-				for _, item := range unattempted {
-					a.triageRouter().RegisterQueueItem(threadID, item)
-				}
 				a.noteFlushDispatchGroupSettled(threadID, unattempted)
 				a.finishFlushGroup(threadID, generation, unattempted)
 			}
