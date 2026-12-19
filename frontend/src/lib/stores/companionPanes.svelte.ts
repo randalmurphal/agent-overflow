@@ -209,8 +209,7 @@ export function hideCompanion(paneId: string): void {
   takeDownCompanion(paneId, 'hide');
 }
 
-// Subscribers add themselves on first use, never at module load, so a reset
-// may drop them.
+// Boot wiring and lazy stores both register again after a reset.
 const companionClosedObservers = store.registryCell<readonly CompanionClosedObserver[]>(() => []);
 
 /** Observes a companion closed for good (`closeCompanion`, the source

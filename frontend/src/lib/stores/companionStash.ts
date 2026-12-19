@@ -29,6 +29,7 @@ import { GetThread } from './bindings';
 import {
   closeCompanion,
   closeCompanionsForSource,
+  companionForSource,
   companionsForSource,
   getCompanionPane,
   hideCompanion,
@@ -45,6 +46,7 @@ import {
   getAllPanes,
   getPane,
   mountThreadInPane,
+  paneUnchanged,
 } from './panes.svelte';
 import { deleteSideChatThread } from './sideChatThread';
 import { assistantCurrentThread, onThreadDrop, getThreadById } from './threads.svelte';
@@ -66,6 +68,10 @@ type HostedKind = 'side-chat' | 'agent-thread';
 
 const store = createStore();
 const stashByThread = store.collection(new Map<string, StashedCompanion[]>());
+
+export function hasStashedSideChat(threadId: string): boolean {
+  return stashByThread.get(threadId)?.some((entry) => entry.kind === 'side-chat') ?? false;
+}
 
 function storageKey(threadId: string): string {
   return `companionStash:${threadId}`;
@@ -97,6 +103,11 @@ export function stashCompanions(sourcePaneId: string, thread: Thread | null): vo
     }
     stashed.push(entry);
     hideCompanion(companion.paneId);
+  }
+  // A failed reopen, or a mount that never settled, can leave entries
+  // waiting while a sibling is visible. A newer choice of the same kind wins.
+  for (const pending of stashByThread.get(thread.id) ?? []) {
+    if (!companions.some((open) => open.kind === pending.kind)) stashed.push(pending);
   }
   writeStash(thread, stashed);
 }
@@ -201,6 +212,8 @@ function reopenStashedCompanions(paneId: string, threadId: string): void {
   if (!entries) return;
   dropStash(threadId);
   for (const entry of entries) {
+    // An explicit open during the source mount already owns this slot.
+    if (companionForSource(paneId, entry.kind)) continue;
     const placement = { widthPx: entry.widthPx || undefined, reveal: false };
     switch (entry.kind) {
       case 'agent':
@@ -234,7 +247,7 @@ async function reopenHosted(
     return;
   }
   const pane = createPane(companion.paneId);
-  const stillOwnsPane = () => getPane(companion.paneId) === pane;
+  let stillOwnsPane = paneUnchanged(pane);
   companion.reopeningThread = stashedThread;
   try {
     let thread: Thread;
@@ -259,22 +272,21 @@ async function reopenHosted(
       hideCompanion(companion.paneId);
       return;
     }
-    const mounted = await mountThreadInPane(thread, pane, 'committed', { background: true });
-    // Shown in another pane meanwhile: that pane was revealed instead, and
-    // this slot has nothing to show.
+    const mounting = mountThreadInPane(thread, pane, 'committed', { background: true });
+    // The mount publishes synchronously. An agent choice can retarget the
+    // same pane before it settles.
+    stillOwnsPane = paneUnchanged(pane);
+    const mounted = await mounting;
     if (mounted !== pane && stillOwnsPane()) hideCompanion(companion.paneId);
   } catch (err) {
+    if (!stillOwnsPane()) return;
     console.error(`Failed to reopen the ${label}:`, err);
-    // Keep the conversation for the next visit rather than drop it over a
-    // failed read.
-    if (stillOwnsPane()) {
-      hideCompanion(companion.paneId);
-      const entries = stashByThread.get(sourceThreadId) ?? [];
-      stashByThread.set(sourceThreadId, [
-        ...entries,
-        { kind, widthPx: widthPx ?? 0, thread: stashedThread },
-      ]);
-    }
+    hideCompanion(companion.paneId);
+    const entries = stashByThread.get(sourceThreadId) ?? [];
+    stashByThread.set(sourceThreadId, [
+      ...entries,
+      { kind, widthPx: widthPx ?? 0, thread: stashedThread },
+    ]);
     addErrorToast(
       `The ${label} could not be reopened (${userFacingError(err)}). It will try again when you return to this thread.`,
       err,

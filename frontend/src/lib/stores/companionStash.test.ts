@@ -29,7 +29,7 @@ import {
   openThreadInNewPane,
   openThreadInPane,
 } from './panes.svelte';
-import { keepSideChat } from './sideChat';
+import { keepSideChat, openSideChat } from './sideChat';
 import { getThreadById, listThread, removeThread, replaceAllThreads } from './threads.svelte';
 import { getToasts } from './toast.svelte';
 import type { Thread } from '../types/models';
@@ -388,6 +388,7 @@ describe('side chats in the stash', () => {
 
   it('keeps a side chat it could not reopen for the next visit, and says so', async () => {
     await mountMain(A);
+    openCompanion('main', 'plan');
     await openSideChatOn('main');
     await mountMain(B);
     setBindingMock('GetThread', async () => {
@@ -400,10 +401,14 @@ describe('side chats in the stash', () => {
     await vi.waitFor(() => {
       expect(getToasts().some((toast) => toast.type === 'error')).toBe(true);
     });
-    expect(paneIds()).toEqual(['main']);
+    expect(paneIds()).toEqual(['main', 'plan-main']);
+    const fork = setBindingMock('ForkSideChat', async () => SIDE);
+    expect((await openSideChat(getPane('main')!)).error).toContain('side chat');
+    expect(fork).not.toHaveBeenCalled();
     expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     consoleError.mockRestore();
 
+    expect(getPane('side-chat-main')).toBeUndefined();
     setBindingMock('GetThread', async () => SIDE);
     await mountMain(B);
     await mountMain(A);

@@ -869,7 +869,7 @@ export interface MountThreadOptions {
   /**
    * Leave focus and scroll where they are. For a pane reopened alongside the
    * thread the user did open, which is not itself something they asked to
-   * look at.
+   * look at. An existing pane keeps its activation as well.
    */
   background?: boolean;
   /**
@@ -898,7 +898,9 @@ export async function mountThreadInPane(
 ): Promise<ThreadPane> {
   if (thread.forkPreparing) throw new Error('This fork is still being prepared.');
   notePaneLayoutMutation();
-  const existing = revealThreadIfOpen(thread.id, activation);
+  const existing = mountOptions.background
+    ? findPaneShowingThread(thread.id)
+    : revealThreadIfOpen(thread.id, activation);
   if (existing) return existing;
   return replaceThreadInPane(thread, resolveOpenTargetPane(targetPane), activation, mountOptions);
 }
