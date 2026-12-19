@@ -170,6 +170,9 @@ for (const deviceScaleFactor of [2, 3]) {
           const start = await change.evaluate(c => c.top);
           await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(start);
           await waitForBottomArrival(list);
+          // Arrival allows one CSS pixel of travel. At 200% that last
+          // step spans two viewport pixels. Compare settled positions.
+          await waitForScrollSettle(list);
           const moved = y - await last.evaluate(p => p.getBoundingClientRect().top);
           const writes = await change.evaluate(c => [...c.writes]);
           expect(writes, `zoom ${zoom}`).toEqual(['scrollBy']);
