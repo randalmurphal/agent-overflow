@@ -229,14 +229,16 @@
 		rendered?: Attachment<HTMLDivElement>;
 	} = $props();
 
+	// Loading a Markdown extension can replace the token without changing its text.
+	const sourceText = $derived(token.text);
 	// A new palette redraws a diagram in place. A rejected source stays
 	// readable until the text itself changes.
-	let rejected = $derived.by(() => (void token.text, false));
-	let drawn = $derived.by(() => (void token.text, void streamdown.mermaidConfig, false));
+	let rejected = $derived.by(() => (void sourceText, false));
+	let drawn = $derived.by(() => (void sourceText, void streamdown.mermaidConfig, false));
 	const failed = $derived(rejected ? { [RENDER_FAILED_ATTR]: '' } : {});
 
 	function draw(target: SVGElement) {
-		const sanitizedCode = sanitizeMermaidCode(token.text);
+		const sanitizedCode = sanitizeMermaidCode(sourceText);
 		const uniqueId = `mermaid-${randomId()}`;
 		const mermaidConfig = streamdown.mermaidConfig;
 		const themeKey = (mermaidConfig?.theme as string | undefined) || 'base';
@@ -277,7 +279,7 @@
 
 <div data-streamdown-mermaid={id} {...failed} {@attach rejected || drawn ? rendered : undefined}>
 	{#if rejected}
-		<SourceText text={token.text} />
+		<SourceText text={sourceText} />
 	{:else}
 		<div class={streamdown.theme.mermaid.base}>
 			<div class={streamdown.theme.mermaid.buttons}>
