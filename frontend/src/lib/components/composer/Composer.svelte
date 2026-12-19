@@ -57,7 +57,6 @@
   import { applyThreadDeleted, isEmptyDraftCleanupPending, removedOrDeletionObserved, settleEmptyDraftCleanup, withEmptyDraftCleanup } from '../../stores/emptyDraftCleanup';
   import { keepDraftInNewThread } from '../../stores/deletedDraftThread';
   import { ticketLinkPending } from '../../stores/threadTicketLinks.svelte';
-  import { threadRowFrameMark, threadRowFramedSince } from '../../stores/threadRowFrames';
   import {
     DeleteEmptyDraftThread,
     GetThreadUserMessageHistory,
@@ -92,7 +91,7 @@
   import { personPendingMessages, registerQueueItem } from '../../stores/sendQueue.svelte';
   import { buildSendOptions } from '../../utils/sendOptions';
   import { registerComposerDraft } from '../../stores/composerDraftRegistry.svelte';
-  import { getThreadById, prependThread, unlistThread } from '../../stores/threads.svelte';
+  import { getThreadById, prependThread } from '../../stores/threads.svelte';
   import { getActiveTurn, getStoppingTurn, isSendInFlight } from '../../stores/threadStatuses.svelte';
   import { isThreadInterruptPending } from '../../stores/threadInterruptState.svelte';
   import { getFocusedPaneId } from '../../stores/panes.svelte';
@@ -420,7 +419,6 @@
     settings: Thread,
     deleted: boolean,
     answer: EmptyThreadCleanup | null,
-    mark: number,
   ): Promise<void> {
     // Also reached when only the deletion broadcast proved the delete.
     const unsaved = (deleted ? cleanupDraft.releaseDeletedThread(threadId) : null)
@@ -439,10 +437,6 @@
       // what this screen typed meanwhile goes to a new thread. A thread
       // whose state is unknown is left to the backend's row frames.
       emptyDraftCleanupKey = null;
-      if (!threadRowFramedSince(threadId, mark)) {
-        if (answer?.outcome === 'contested' && pane.thread) prependThread(pane.thread);
-        else unlistThread(threadId);
-      }
       if (pane.dematerializeEmptyDraftThread()) {
         const replacementId = await pane.ensureMaterializedThread();
         if (replacementId) resetTextareaHeight();
@@ -486,7 +480,8 @@
     untrack(() => {
       if (draftHasContentOrSource) {
         emptyDraftCleanupKey = null;
-        if (pane.thread && !getThreadById(threadId)) {
+        // Until cleanup settles, new text may belong to a different row.
+        if (pane.thread && !isEmptyDraftCleanupPending(threadId) && !getThreadById(threadId)) {
           prependThread(pane.thread);
         }
         return;
@@ -499,7 +494,6 @@
       // The draft store orders the delete with this thread's saves, so text
       // typed while it is in flight is never saved to a deleted thread.
       const cleanupDraft = draft;
-      const mark = threadRowFrameMark();
       let answer: EmptyThreadCleanup | null = null;
       void (async () => {
         try {
@@ -512,7 +506,7 @@
               );
               return answer.outcome === 'deleted';
             },
-            (deleted) => handleEmptyDraftCleanupResult(cleanupDraft, threadId, settings, deleted, answer, mark),
+            (deleted) => handleEmptyDraftCleanupResult(cleanupDraft, threadId, settings, deleted, answer),
           );
         } catch (err) {
           emptyDraftCleanupKey = null;

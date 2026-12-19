@@ -64,7 +64,8 @@ import { probeReactivity } from '../../../test/helpers/reactivity.svelte';
 import { untrack } from 'svelte';
 import TransportStatusBanner from '../shared/TransportStatusBanner.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
-import { __resetEntityIndexForTest, noteThread } from '../../transport/entityIndex';
+import { HOME_BACKEND } from '../../transport/backendKey';
+import { __resetEntityIndexForTest, noteProject, noteThread } from '../../transport/entityIndex';
 import { selectedBackend } from '../../stores/selectedBackend.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { ComposerDraftStore } from '../../stores/composerDraft.svelte';
@@ -1180,6 +1181,13 @@ describe('<Composer>', () => {
       projectPath: project.path,
       isDraft: true,
     });
+    // With two computers the deleted ID loses its route. New typing
+    // cannot queue a save on it or put it back in the home catalog.
+    stageBackend({ name: 'Laptop' });
+    onTestFinished(resetStagedBackends);
+    noteProject(project.id, HOME_BACKEND);
+    noteThread(first.id, HOME_BACKEND, 0);
+    noteThread(replacement.id, HOME_BACKEND, 0);
     let createCount = 0;
     const create = setBindingMock('CreateThread', async () => {
       createCount += 1;
@@ -1200,8 +1208,10 @@ describe('<Composer>', () => {
     });
     await waitFor(() => expect(deleteEmpty).toHaveBeenCalledWith(first.id));
 
-    await fireEvent.input(textarea, { target: { value: 'typed again' } });
     applyThreadUpdated({ action: 'deleted', id: first.id });
+    await fireEvent.input(textarea, { target: { value: 'typed again' } });
+    await flushMicrotasks();
+    expect(getThreadById(first.id)).toBeUndefined();
     if (reply === 'lost') deleteGate.reject(new Error('connection lost'));
     else deleteGate.resolve(true);
 
@@ -1288,8 +1298,9 @@ describe('<Composer>', () => {
     let createCount = 0;
     const create = setBindingMock('CreateThread', async () => (++createCount === 1 ? first : replacement));
     const deleted = new Set<string>();
-    const save = setBindingMock('SaveDraft', async (threadId: string) => {
+    const save = setBindingMock('SaveDraft', async (threadId: string, content: string) => {
       if (deleted.has(threadId)) throw new TransportError('not_found', 'The requested item no longer exists.');
+      if (threadId === first.id && !content) applyThreadUpdated({ action: 'emptied', thread: first });
     });
     const deleteGate = deferred<void>();
     const deleteEmpty = setBindingMock('DeleteEmptyDraftThread', async (threadId: string) => {
@@ -1373,6 +1384,7 @@ describe('<Composer>', () => {
   // kept it. Text typed here meanwhile must not overwrite theirs.
   it('moves text typed during the delete to a new thread when another screen’s draft kept the thread', async () => {
     const run = await startEmptyDraftCleanup('cleanup-contested', async () => false);
+    applyThreadUpdated({ action: 'listed', thread: run.first });
     setBindingMock('GetDraft', async (threadId: string) => ({
       threadId,
       content: threadId === run.first.id ? 'their text' : '',

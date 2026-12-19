@@ -46,11 +46,8 @@ export async function settleEmptyDraftCleanup(threadId: string | null | undefine
   return cleanup ? cleanup.settled : false;
 }
 
-/**
- * `remove`'s answer for a thread whose cleanup is in flight; true when it
- * failed after the deletion broadcast proved the row gone (the reply was
- * lost, or the delete committed and then reported a cleanup error).
- */
+// Another screen may already have deleted the row by the time our own
+// delete answers false or fails. The broadcast settles that question.
 export async function removedOrDeletionObserved(threadId: string, remove: () => Promise<boolean>): Promise<boolean> {
   try {
     return await remove() || pending.get(threadId)?.deleted === true;
