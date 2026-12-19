@@ -174,12 +174,10 @@ func TestTheBootRequestSweepReportsWhatItCouldNotSettle(t *testing.T) {
 func TestTheBootRequestSweepReportsAScratchThreadItCouldNotDelete(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	scratch := f.forkableThread(t, "boot-scratch")
-	if err := f.app.store.InsertScratchThread(store.ScratchThread{
-		ThreadID: scratch.ID, SourceThreadID: f.caller.ID, RequestToken: "stale-token",
-		ReturnMode: scratchReturnMode(threadmode.ModeChat), CreatedAt: time.Now().UnixMilli(),
-	}); err != nil {
-		t.Fatalf("InsertScratchThread: %v", err)
+	source := f.forkableThread(t, "boot-scratch")
+	scratch, err := f.app.ForkSideChat(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	f.execWaiting(t, `CREATE TRIGGER fail_delete_mark BEFORE UPDATE OF deleting ON threads
 		WHEN NEW.id = '`+scratch.ID+`' BEGIN SELECT RAISE(ABORT, 'injected mark failure'); END`)

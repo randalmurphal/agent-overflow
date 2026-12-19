@@ -4,7 +4,7 @@
 // closing a `side-chat` companion deletes the fork, and this module imports
 // nothing from that registry, so the two do not form a cycle.
 
-import { DeleteThread } from './bindings';
+import { DiscardSideChat } from './bindings';
 import { removeDeletedThread } from './threads.svelte';
 import { addErrorToast } from './toast.svelte';
 import { userFacingError } from '../utils/userFacingError';
@@ -20,7 +20,9 @@ import { reportThreadCleanupError } from './threadCleanupReport';
 export async function deleteSideChatThread(threadId: string): Promise<void> {
   if (!threadId) return;
   try {
-    const result = await DeleteThread(threadId);
+    const result = await DiscardSideChat(threadId);
+    // Keep won the race. Its listed row and caches belong to the user.
+    if (result === null) return;
     removeDeletedThread(threadId);
     reportThreadCleanupError(result);
   } catch (err) {

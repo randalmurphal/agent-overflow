@@ -174,6 +174,10 @@ func (s *Store) PromoteScratchThread(threadID string) (_ Thread, err error) {
 	}
 	defer rollbackTx(tx, "store: promote scratch thread", &err)
 
+	// A discard can claim this fork after Keep takes the action lock.
+	if err := checkThreadNotDeleting(tx, threadID); err != nil {
+		return Thread{}, err
+	}
 	var returnMode string
 	if err := tx.QueryRow(
 		`SELECT return_mode FROM scratch_threads WHERE thread_id = ?`, threadID,

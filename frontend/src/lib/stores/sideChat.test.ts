@@ -42,7 +42,7 @@ beforeEach(() => {
   installPaneMocks();
   setBindingMock('ForkSideChat', async () => FORK);
   setBindingMock('PromoteScratchThread', async () => makeThread({ ...FORK, mode: 'plan' }));
-  setBindingMock('DeleteThread', async () => ({}));
+  setBindingMock('DiscardSideChat', async () => ({}));
 });
 
 afterEach(() => {
@@ -119,7 +119,7 @@ describe('openSideChat', () => {
     expect(result.error).toBe('The pane moved on before the side chat opened.');
     expect(isCompanionOpen('main', 'side-chat')).toBe(false);
     await vi.waitFor(() => {
-      expect(getBindingMock('DeleteThread')?.mock.calls).toEqual([['fork-thread']]);
+      expect(getBindingMock('DiscardSideChat')?.mock.calls).toEqual([['fork-thread']]);
     });
   });
 });
@@ -146,7 +146,7 @@ describe('keepSideChat', () => {
     expect(getPane(items[1].paneId)?.threadId).toBe('fork-thread');
     // Keep does NOT delete: the thread is the point. The sidebar row arrives
     // with the backend's `listed` broadcast, not from this store.
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
   });
 
   it('leaves the pane alone and toasts when the promotion fails', async () => {
@@ -162,7 +162,7 @@ describe('keepSideChat', () => {
     expect(getToasts().some((toast) => toast.type === 'error')).toBe(true);
     expect(getCompanionPane('side-chat-main')).not.toBeNull();
     expect(getPane('side-chat-main')?.threadId).toBe('fork-thread');
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual([]);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual([]);
     consoleError.mockRestore();
   });
 
@@ -201,7 +201,7 @@ describe('side chat preparation', () => {
     expect((await old).error).not.toBe('');
     expect(getPane('side-chat-main')?.threadId).toBe(newer.id);
     expect(paneIds()).toEqual(['main', 'side-chat-main']);
-    expect(getBindingMock('DeleteThread')?.mock.calls ?? []).toEqual(outcome === 'success' ? [[FORK.id]] : []);
+    expect(getBindingMock('DiscardSideChat')?.mock.calls ?? []).toEqual(outcome === 'success' ? [[FORK.id]] : []);
     consoleError.mockRestore();
   });
 });

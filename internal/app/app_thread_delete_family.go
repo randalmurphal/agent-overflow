@@ -84,6 +84,11 @@ func (op *familyDelete) claimFamily() ([]store.DeleteMember, error) {
 	var members []store.DeleteMember
 	var err error
 	switch {
+	case op.req.scratchToken != nil:
+		if len(op.req.seeds) != 1 || op.req.link != nil {
+			return nil, errors.New("a scratch discard names one local thread")
+		}
+		members, err = op.app.store.ClaimScratchDelete(op.id, op.req.seeds[0], *op.req.scratchToken)
 	case op.req.link == nil:
 		members, err = op.app.store.ClaimDeleteFamily(op.id, op.req.seeds)
 	case len(op.req.seeds) == 1:

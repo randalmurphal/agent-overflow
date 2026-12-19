@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -244,5 +245,90 @@ func TestDeleteThreadDropsTheScratchRecord(t *testing.T) {
 	// nothing about the conversation it came from.
 	if _, err := f.app.store.GetThread(source.ID); err != nil {
 		t.Errorf("the source thread went with its side chat: %v", err)
+	}
+}
+
+func TestDiscardSideChatCannotDeleteAKeptThread(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	source := f.forkableThread(t, "keep-before-claim")
+	fork, err := f.app.ForkSideChat(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep wins after the close request arrives but before its transaction.
+	f.app.deleteFamilyReadForTest = func() {
+		f.app.deleteFamilyReadForTest = nil
+		if _, err := f.app.PromoteScratchThread(t.Context(), fork.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := f.app.DiscardSideChat(t.Context(), fork.ID)
+	if err != nil || result != nil {
+		t.Fatalf("discard after Keep = %v, %v", result, err)
+	}
+	kept, err := f.app.store.GetThread(fork.ID)
+	if err != nil || kept.Mode == threadmode.ModeScratch {
+		t.Fatalf("kept thread = %v, %v", kept, err)
+	}
+}
+
+func TestDiscardSideChatClaimFencesPromotion(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	source := f.forkableThread(t, "claim-before-keep")
+	fork, err := f.app.ForkSideChat(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep already passed its action-lock check. Its write still has to
+	// refuse the claim made before the delete takes that lock.
+	f.app.deleteClaimedForTest = func(_ []string) {
+		if _, err := f.app.store.PromoteScratchThread(fork.ID); !errors.Is(err, store.ErrThreadDeleting) {
+			t.Errorf("promotion with outstanding claim = %v", err)
+		}
+	}
+	if result, err := f.app.DiscardSideChat(t.Context(), fork.ID); err != nil || result == nil {
+		t.Fatalf("discard = %v, %v", result, err)
+	}
+	if _, err := f.app.store.GetThread(fork.ID); err == nil {
+		t.Fatal("scratch thread survived discard")
+	}
+}
+
+func TestDiscardSideChatLeavesAnAskCopyAlone(t *testing.T) {
+	t.Parallel()
+	f := newThreadToolsFixture(t)
+	caller, source := f.thread(t, "caller"), f.thread(t, "source")
+	asked := f.askedScratchThread(t, "ask", "request", caller.ID, source.ID)
+	result, err := f.app.DiscardSideChat(t.Context(), asked.ID)
+	if err != nil || result != nil {
+		t.Fatalf("discard of ask copy = %v, %v", result, err)
+	}
+	if _, err := f.app.store.GetThread(asked.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBootScratchSweepRespectsKeepBeforeClaim(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	source := f.forkableThread(t, "boot-keep")
+	fork, err := f.app.ForkSideChat(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := f.restart(t)
+	after.app.sweepThreadRequestsAtBoot()
+	after.app.deleteFamilyReadForTest = func() {
+		after.app.deleteFamilyReadForTest = nil
+		if _, err := after.app.PromoteScratchThread(t.Context(), fork.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after.app.finishThreadRequestSweepAtBoot()
+	kept, err := after.app.store.GetThread(fork.ID)
+	if err != nil || kept.Mode == threadmode.ModeScratch {
+		t.Fatalf("kept thread = %v, %v", kept, err)
 	}
 }
