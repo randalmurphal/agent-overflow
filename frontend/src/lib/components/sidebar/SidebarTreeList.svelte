@@ -229,6 +229,7 @@
     return next;
   });
 
+  // Each disappearing row also closes its gap-px in ProjectThreadList or AssistantsSection.
   const { track, reveal } = createSidebarMotion(() => visibleNodes, sidebarVisibleRowKey, 1);
 
   /** The next step of a list, from the rows it holds. */

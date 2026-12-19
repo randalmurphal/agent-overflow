@@ -188,6 +188,10 @@ function pauseRows(container: HTMLElement): Animation[] {
   return animations;
 }
 
+function seekMidpoint(animations: Animation[]): void {
+  for (const animation of animations) animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+}
+
 it('folds from one edge and carries the following threads and projects together', async () => {
   const view = await renderRevealedGroup([thread('loose')]);
   const { container } = view;
@@ -198,18 +202,25 @@ it('folds from one edge and carries the following threads and projects together'
   const first = y('t0');
   const animations = pauseRows(container);
 
-  for (const expanding of [false, true]) {
+  async function startFold() {
     const start = y('active');
     toggle.click();
     await tick();
     expect(y('active')).toBeCloseTo(start, 0);
     await waitFor(() => expect(animations).toHaveLength(13)); // 12 members and the footer
-    for (const animation of animations) animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+    expect(y('active')).toBeCloseTo(start, 0);
+    return animations.splice(0);
+  }
+
+  for (const expanding of [false, true]) {
+    const start = y('active');
+    const fold = await startFold();
+    seekMidpoint(fold);
     const midway = y('active');
     expect(y('t0')).toBeCloseTo(first, 0);
     expect(y('t1') - first).toBeCloseTo(row(container, 't0').getBoundingClientRect().height + 1, 0);
     expect(midway - y('loose')).toBeCloseTo(spacing, 0);
-    for (const animation of animations.splice(0)) animation.finish();
+    for (const animation of fold) animation.finish();
     await settled(container);
     const end = y('active');
     expect(midway).toBeGreaterThan(Math.min(start, end) + 50);
@@ -218,6 +229,14 @@ it('folds from one edge and carries the following threads and projects together'
     if (expanding) expect(end).toBeCloseTo(open, 0);
     else expect(container.querySelectorAll('[data-group-member]')).toHaveLength(0);
   }
+
+  // Reverse a collapse while the edge is halfway through the group.
+  seekMidpoint(await startFold());
+  expect(y('active')).toBeLessThan(open - 50);
+  const reverse = await startFold();
+  for (const animation of reverse) animation.finish();
+  await settled(container);
+  expect(y('active')).toBeCloseTo(open, 0);
 });
 
 it('slides a thread and its project from their painted positions on the same activity update', async () => {
@@ -238,7 +257,7 @@ it('slides a thread and its project from their painted positions on the same act
   expect(row(container, 't11')).toBe(last);
   expect(top('t11')).toBeCloseTo(start, 0);
   expect(top('active')).toBeCloseTo(other, 0);
-  for (const animation of animations) animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+  seekMidpoint(animations);
   expect(top('t11')).toBeGreaterThan(end);
   expect(top('t11')).toBeLessThan(start);
   expect(top('active')).toBeGreaterThan(other);
