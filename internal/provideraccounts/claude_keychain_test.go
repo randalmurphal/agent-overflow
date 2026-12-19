@@ -198,7 +198,9 @@ case "$1" in
 find-generic-password)
   [ -n "$FAKE_SECURITY_LOG" ] && echo "$*" >> "$FAKE_SECURITY_LOG"
   [ -n "$FAKE_SECURITY_FIND_SLEEP" ] && exec /bin/sleep "$FAKE_SECURITY_FIND_SLEEP"
-  case "$*" in *-overflow-a) printf '%s\n' "$FAKE_SECURITY_OVERFLOW"; exit 0;; esac
+  case "$*" in *-overflow-a)
+    [ -n "$FAKE_OVERFLOW_EXIT" ] && exit "$FAKE_OVERFLOW_EXIT"
+    printf '%s\n' "$FAKE_SECURITY_OVERFLOW"; exit 0;; esac
   wantw=0
   for a in "$@"; do [ "$a" = "-w" ] && wantw=1; done
   code="${FAKE_SECURITY_FIND_EXIT:-0}"
@@ -432,6 +434,20 @@ func TestSecurityMovesSplitLogin(t *testing.T) {
 	}
 	sealed := strings.TrimSpace(string(companion))
 	t.Setenv("FAKE_SECURITY_OVERFLOW", sealed)
+	// Older AO versions copied only the primary into the saved service.
+	// Only a definite absence permits replacing that copy. It remains unusable.
+	t.Setenv("FAKE_OVERFLOW_EXIT", "44")
+	if _, err := kc.read(home, false); err == nil || IsCredentialMissing(err) || !noSavedLogin(err) {
+		t.Fatalf("saved primary without its companion: %v", err)
+	}
+	if _, err := kc.read(home, true); err == nil || noSavedLogin(err) {
+		t.Fatalf("native primary without its companion: %v", err)
+	}
+	t.Setenv("FAKE_OVERFLOW_EXIT", "1")
+	if _, err := kc.read(home, false); err == nil || noSavedLogin(err) {
+		t.Fatalf("unreadable saved companion: %v", err)
+	}
+	t.Setenv("FAKE_OVERFLOW_EXIT", "")
 	data, err := kc.read(home, true)
 	if err != nil {
 		t.Fatal(err)
