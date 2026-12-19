@@ -386,13 +386,21 @@ describe('side chats in the stash', () => {
     expect(getBindingMock('GetThread')?.mock.calls).toHaveLength(1);
   });
 
-  it('keeps a side chat it could not reopen for the next visit, and says so', async () => {
+  it.each(['read', 'mount'])('keeps a side chat for the next visit after a failed %s', async (step) => {
     await mountMain(A);
     await openSideChatOn('main');
     openCompanion('main', 'plan');
     await mountMain(B);
     setBindingMock('GetThread', async () => {
-      throw new Error('backend unreachable');
+      if (step === 'read') throw new Error('backend unreachable');
+      // A switch can publish the incoming thread and then reject.
+      const pane = getPane('side-chat-main')!;
+      const mount = pane.switchThread;
+      vi.spyOn(pane, 'switchThread').mockImplementationOnce(async (thread) => {
+        await mount(thread);
+        throw new Error('window installation failed');
+      });
+      return SIDE;
     });
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
