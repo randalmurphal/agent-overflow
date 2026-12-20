@@ -82,18 +82,14 @@ func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	s.reopen(t, func() {
 		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN unconfirmed_send`)
 		s.sqlOnStore(t, `ALTER TABLE flush_queue_items DROP COLUMN dispatch_item_id`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 197`)
 		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN next_session`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 196`)
 		s.sqlOnStore(t, `ALTER TABLE thread_sessions DROP COLUMN opening_turn`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 195`)
 		// v194 widens the items kind CHECK in place; the list it expects
 		// is put back so its rewrite runs on the reopen.
 		s.sqlOnStore(t, `PRAGMA writable_schema = ON;
 			UPDATE sqlite_master SET sql = replace(sql, ',' || char(10) || '        ''session''', '')
 			 WHERE type = 'table' AND name = 'items';
 			PRAGMA writable_schema = OFF`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 194`)
 		// v193 rebuilds usage_records over the two session_seq columns it
 		// adds, and adds the closed sessions' figure columns; the view as
 		// it was keeps its drop valid on the reopen.
@@ -114,11 +110,9 @@ func (s *fakeScenario) upgradedFrom171(t *testing.T) {
            cache_creation_input_tokens, reasoning_output_tokens, 0 AS cost_usd,
            'pending' AS cost_source, 1 AS pending
     FROM usage_pending`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 193`)
 		for _, trigger := range []string{"trg_items_boundary_turn_insert", "trg_items_boundary_turn_update", "trg_turns_boundary_turn_insert"} {
 			s.sqlOnStore(t, `DROP TRIGGER `+trigger)
 		}
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 192`)
 		// v191 reinstalls the two import-claim triggers with an arm that
 		// names thread_sessions; stand-ins of the same names keep its drops
 		// valid on the reopen.
@@ -126,16 +120,12 @@ func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 			s.sqlOnStore(t, `DROP TRIGGER `+trigger)
 			s.sqlOnStore(t, `CREATE TRIGGER `+trigger+` BEFORE UPDATE ON thread_import_state BEGIN SELECT 1; END`)
 		}
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 191`)
 		s.sqlOnStore(t, `DROP TABLE thread_sessions`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 190`)
 		s.sqlOnStore(t, `DROP TRIGGER trg_threads_account_keeps_provider`)
 		s.sqlOnStore(t, `DROP INDEX idx_threads_account`)
 		s.sqlOnStore(t, `ALTER TABLE threads DROP COLUMN account_id`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 189`)
 		// v188 indexes the posts by items.posts, which v187 adds.
 		s.sqlOnStore(t, `DROP INDEX idx_items_posts_post`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 188`)
 		// v187 adds items.posts and reinstalls the two item triggers that
 		// name it; stand-ins of the same names keep its drops valid on
 		// the reopen.
@@ -145,16 +135,13 @@ func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 		for _, trigger := range []string{"trg_items_rev_update", "trg_items_shown_update"} {
 			s.sqlOnStore(t, `CREATE TRIGGER `+trigger+` AFTER UPDATE ON items BEGIN SELECT 1; END`)
 		}
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 187`)
 		s.sqlOnStore(t, `ALTER TABLE work_items DROP COLUMN model_overrides`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 186`)
 		// v185 widens the effort CHECKs in place; the lists it expects
 		// are put back so its rewrite runs on the reopen.
 		s.sqlOnStore(t, `PRAGMA writable_schema = ON;
 			UPDATE sqlite_master SET sql = replace(sql, ',''persistent''', '')
 			 WHERE type = 'table' AND name IN ('threads', 'chat_model_profiles');
 			PRAGMA writable_schema = OFF`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 185`)
 		// v184 drops these; stand-ins of the same names keep its drops
 		// valid on the reopen.
 		s.sqlOnStore(t, `CREATE INDEX idx_import_history_items_timeline ON import_history_items(chunk_id, turn_index, item_index)`)
@@ -167,32 +154,25 @@ func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 		for _, column := range []string{"workflow_queue_paused", "workflow_concurrency", "remote_url", "root_commit"} {
 			s.sqlOnStore(t, `ALTER TABLE projects ADD COLUMN `+column)
 		}
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 184`)
 		// v183 rebuilds work_items from the columns before it, so the
 		// reopen's rebuild replaces the reason CHECK this leaves.
 		s.sqlOnStore(t, `DROP TABLE workflow_remote_receipts`)
 		s.sqlOnStore(t, `DROP TABLE workflow_remote_dispatches`)
 		s.sqlOnStore(t, `ALTER TABLE work_items DROP COLUMN computer`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 183`)
 		s.sqlOnStore(t, `DROP INDEX idx_devices_step_up_key_thumbprint`)
 		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_enrolled_at`)
 		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_key_level`)
 		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_key_thumbprint`)
 		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_public_key`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 182`)
 		s.sqlOnStore(t, `DROP INDEX idx_agents_next_thread`)
 		s.sqlOnStore(t, `ALTER TABLE agents DROP COLUMN next_thread_id`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 181`)
 		s.sqlOnStore(t, `DROP TABLE tracker_forge_pairings`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 180`)
 		s.sqlOnStore(t, `DROP TRIGGER trg_tracker_cache_credit_key`)
 		s.sqlOnStore(t, `DROP TABLE tracker_cache_forge_people`)
 		s.sqlOnStore(t, `DROP TABLE forge_history_uses`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 179`)
 		for _, table := range []string{"forge_history_keys", "forge_history_acts", "forge_history_prs", "forge_history_sources"} {
 			s.sqlOnStore(t, `DROP TABLE `+table)
 		}
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 178`)
 		// v177 rewrote the three Tempo triggers to delete from its tables;
 		// stand-ins of the same names keep the drops below valid, and v177
 		// replaces them on the reopen.
@@ -206,20 +186,15 @@ func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 		s.sqlOnStore(t, `ALTER TABLE tracker_cache_roots DROP COLUMN evidence_failure`)
 		s.sqlOnStore(t, `DROP TABLE tracker_cache_issue_acts`)
 		s.sqlOnStore(t, `DROP TABLE tracker_cache_issue_act_reads`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 177`)
 		s.sqlOnStore(t, `DROP TRIGGER trg_tracker_cache_totals_support`)
 		s.sqlOnStore(t, `ALTER TABLE tracker_cache_issues DROP COLUMN labels`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 176`)
 		s.sqlOnStore(t, `DROP INDEX idx_tracker_cache_issues_updated`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 175`)
 		s.sqlOnStore(t, `DROP TABLE activity_spans`)
 		s.sqlOnStore(t, `DROP TABLE thread_days`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 174`)
 		s.sqlOnStore(t, `DROP TABLE tracker_time_entries`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 173`)
 		s.sqlOnStore(t, `DROP TABLE tracker_cache_parents`)
 		s.sqlOnStore(t, `ALTER TABLE tracker_cache_roots DROP COLUMN names_after`)
-		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 172`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version > 171`)
 	})
 	s.svc.now = time.Now
 }
