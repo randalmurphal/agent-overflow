@@ -566,6 +566,8 @@ func (c *Coordinator) switchLocked(prov string, d decision, noticeThreads []stri
 	delete(c.switching, prov)
 	c.mu.Unlock()
 	switch outcome {
+	case Switched:
+		// Report the result of the activation below.
 	case SelectionMoved:
 		return true
 	case NeedsLogin:
