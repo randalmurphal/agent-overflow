@@ -249,6 +249,13 @@ func remoteFailureKind(err error) (RemoteFailure, *RemoteCallError) {
 	return RemoteUnanswered, nil
 }
 
+// RemoteCollectResult identifies a dirty checkout kept at collection.
+// The destination's filesystem paths stay local.
+type RemoteCollectResult struct {
+	Branch  string `json:"branch,omitempty"`
+	Changes int    `json:"changes,omitempty"`
+}
+
 // RemotePeer is how the runner reaches paired computers. `internal/app`
 // implements it over the paired RPC surface.
 type RemotePeer interface {
@@ -266,7 +273,7 @@ type RemotePeer interface {
 	Stop(ctx context.Context, computerID, dispatchID string) (RemoteReceipt, error)
 	// Collect tells the destination the caller adopted a finished receipt,
 	// so it may retire the receipt's worktree.
-	Collect(ctx context.Context, computerID, dispatchID string) error
+	Collect(ctx context.Context, computerID, dispatchID string) (RemoteCollectResult, error)
 	// SendObjects streams a pack of committed objects into the repository
 	// with that verified ID on the destination.
 	SendObjects(ctx context.Context, computerID, repositoryID string, pack io.Reader) error

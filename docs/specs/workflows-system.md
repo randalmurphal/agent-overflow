@@ -1386,6 +1386,12 @@ worktree with the run branch checked out. A result that no longer fits stays
 pinned and the attempt fails. Nothing is pushed to a forge and no person's
 branch moves.
 
+If cleanup finds uncommitted changes, the destination keeps that checkout.
+The run map names the computer, branch and change count. The result stays
+successful if the command succeeded. Removing the owning project also stops
+its delegated work on reconnect. If the project is gone before a new commit
+can be saved there, the destination keeps the branch and checkout.
+
 Every dispatch is persisted before it is sent and keyed on the destination by
 calling device and dispatch ID. A repeat returns the existing receipt; a lost
 reply is reconciled by a status read, each bounded so a connection that never

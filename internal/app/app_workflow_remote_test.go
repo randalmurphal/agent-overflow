@@ -109,7 +109,7 @@ func (h *inProcessWorkflowHold) invoke(method string, params []json.RawMessage) 
 		case "WorkflowRemoteStop":
 			return app.WorkflowRemoteStop(ctx, dispatchID)
 		}
-		return nil, app.WorkflowRemoteCollect(ctx, dispatchID)
+		return app.WorkflowRemoteCollect(ctx, dispatchID)
 	case "WorkflowRemoteObjects":
 		var chunk WorkflowRemoteObjectChunk
 		if err := json.Unmarshal(params[0], &chunk); err != nil {
@@ -514,5 +514,40 @@ func TestClassifyWorkflowPeerErrorProtocolMismatch(t *testing.T) {
 				t.Fatalf("remoteErr = %+v, want kind=%v code=%q", remoteErr, tc.wantKind, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestRemoteWorkflowReportsTheCheckoutKeptAtCollection(t *testing.T) {
+	t.Parallel()
+	pair := newRemotePairRunning(t, "#!/bin/sh\necho built > remote.txt\n")
+	item := pair.startRun(t)
+	waitForWorkflowItem(t, pair.initiator, item.ID, engine.StateDone, "")
+	pair.initiator.workflowApplication().Runner().StopRemotes()
+	rows, err := pair.initiator.store.ListWorkflowRemoteDispatches(item.ID)
+	if err != nil || len(rows) != 1 || rows[0].CollectOwed {
+		t.Fatalf("dispatches = %+v, err=%v", rows, err)
+	}
+	id := rows[0].DispatchID
+	r, err := pair.destination.store.GetWorkflowRemoteReceipt("local", id)
+	if err != nil || !r.Collected || r.Branch == "" {
+		t.Fatalf("receipt = %+v, err=%v", r, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.WorktreePath, "remote.txt")); err != nil || string(b) != "built\n" {
+		t.Fatalf("retained output = %q, err=%v", b, err)
+	}
+	view, err := pair.initiator.WorkflowGetRunMap(t.Context(), item.ID)
+	if err != nil || len(view.Runs) != 1 || len(view.Runs[0].Phases) != 1 {
+		t.Fatalf("map = %+v, err=%v", view, err)
+	}
+	if phase := view.Runs[0].Phases[0]; phase.RetainedBranch != r.Branch || phase.RetainedChanges != 1 || phase.Computer != remoteTestComputer {
+		t.Fatalf("phase = %+v", phase)
+	}
+	// The first answer may be lost. A retry must repeat it even after a later edit.
+	if err := os.WriteFile(filepath.Join(r.WorktreePath, "later"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := pair.destination.WorkflowRemoteCollect(t.Context(), id)
+	if err != nil || result.Branch != r.Branch || result.Changes != 1 {
+		t.Fatalf("repeated collect = %+v, err=%v", result, err)
 	}
 }

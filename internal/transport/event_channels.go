@@ -1784,6 +1784,13 @@ var channelPolicies = []ChannelPolicy{
 			"place. Keyed: never latest-only.",
 	},
 	{
+		Channel:   eventchan.WorkflowWorktreeRetained,
+		Audience:  AudienceAny,
+		Retention: RetentionLatestOnly,
+		Scope:     ScopeThreadsRead,
+		Why:       "Refresh open run maps when a remote checkout is kept after the outcome.",
+	},
+	{
 		Channel:   eventchan.WorkflowSoftStop,
 		Audience:  AudienceAny,
 		Retention: RetentionDefault,

@@ -11,7 +11,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { truncateMiddle } from '../../utils/truncate';
-  import { placedThreadReason, placementLabel } from '../../stores/workflowPlacementLabel';
+  import { placedThreadReason, placementSummary } from '../../stores/workflowPlacementLabel';
   import type { RunMapUnitChip } from '../../utils/workflowRunMap';
   import {
     runMapNodeStyle,
@@ -69,7 +69,7 @@
     {#if chip.placement}
       <!-- The unit runs on another computer: its thread is there, not here.
            A computer name can be one long token, so it breaks anywhere. -->
-      <span class="ml-1 inline-block max-w-full text-[0.625rem] text-fg-hint wrap-anywhere" data-testid="workflow-map-unit-computer">on {placementLabel(chip.placement)}</span>
+      <span class="ml-1 inline-block max-w-full text-[0.625rem] text-fg-hint wrap-anywhere" data-testid="workflow-map-unit-computer">on {placementSummary(chip.placement)}</span>
     {/if}
   </button>
 </div>

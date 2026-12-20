@@ -8,6 +8,8 @@ import type { WorkflowRunMapView } from '../types/workflow';
 export interface RunMapPlacement {
   computerId: string;
   name: string;
+  retainedBranch?: string;
+  retainedChanges?: number;
 }
 
 export function placementOf(computerId: string | undefined, name: string | undefined): RunMapPlacement | null {
@@ -17,6 +19,8 @@ export function placementOf(computerId: string | undefined, name: string | undef
 interface PlacedRecord {
   computer?: string;
   computerName?: string;
+  retainedBranch?: string;
+  retainedChanges?: number;
 }
 
 /**
@@ -25,7 +29,13 @@ interface PlacedRecord {
  * their own).
  */
 export function attemptPlacement(record: PlacedRecord, declared: RunMapPlacement | null): RunMapPlacement | null {
-  return placementOf(record.computer, record.computerName) ?? declared;
+  const placement = placementOf(record.computer, record.computerName);
+  if (!placement) return declared;
+  if (record.retainedChanges && record.retainedBranch) {
+    placement.retainedBranch = record.retainedBranch;
+    placement.retainedChanges = record.retainedChanges;
+  }
+  return placement;
 }
 
 /**

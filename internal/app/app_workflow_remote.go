@@ -861,43 +861,48 @@ func (a *App) stopWorkflowRemoteRun(ctx context.Context, receiptKey string) erro
 //ao:route selected
 //ao:remote
 //ao:budget 1m
-func (a *App) WorkflowRemoteCollect(ctx context.Context, dispatchID string) error {
+func (a *App) WorkflowRemoteCollect(ctx context.Context, dispatchID string) (workflowhost.RemoteCollectResult, error) {
+	var result workflowhost.RemoteCollectResult
 	owner, err := a.remoteCommandOwner(ctx)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if err := a.requireScope(ctx, transport.ScopeGitOperate, "remove a workflow phase's worktree and branches for another computer"); err != nil {
-		return err
+		return result, err
 	}
 	a.workflowRemote.collect.Lock()
 	defer a.workflowRemote.collect.Unlock()
 	receipt, err := a.store.GetWorkflowRemoteReceipt(owner, dispatchID)
 	if errors.Is(err, store.ErrWorkflowRemoteReceiptNotFound) {
-		return nil
+		return result, nil
 	}
 	if err != nil {
-		return err
+		return result, err
 	}
 	if receipt.Collected {
-		return nil
+		if receipt.RetainedChanges > 0 {
+			result = workflowhost.RemoteCollectResult{Branch: receipt.Branch, Changes: receipt.RetainedChanges}
+		}
+		return result, nil
 	}
 	if !receipt.Terminal() || a.workflowRemoteRunning(workflowRemoteReceiptKey(owner, dispatchID)) {
-		return errorsx.Public("workflow_remote_still_running", "the work is still stopping; collect it again shortly", nil)
+		return result, errorsx.Public("workflow_remote_still_running", "the work is still stopping; collect it again shortly", nil)
 	}
 	if receipt.WorktreePath != "" || len(receipt.JoinBranches) > 0 {
 		project, err := a.store.GetProject(receipt.ProjectID)
 		if err != nil {
-			return err
+			return result, err
 		}
-		if err := a.removeWorkflowRemoteWorktree(ctx, project.Path, receipt); err != nil {
-			return err
+		result, err = a.removeWorkflowRemoteWorktree(ctx, project.Path, receipt)
+		if err != nil {
+			return result, err
 		}
 	}
 	if err := os.RemoveAll(a.workflowRemoteDownloadDir(owner, dispatchID)); err != nil {
-		return err
+		return result, err
 	}
-	_, err = a.store.MarkWorkflowRemoteReceiptCollected(owner, dispatchID)
-	return err
+	_, err = a.store.MarkWorkflowRemoteReceiptCollected(owner, dispatchID, result.Changes)
+	return result, err
 }
 
 // removeWorkflowRemoteWorktree retires what a receipt made: its worktree and
@@ -907,23 +912,23 @@ func (a *App) WorkflowRemoteCollect(ctx context.Context, dispatchID string) erro
 //
 // The receipt's own branch is deleted only while it is at the commit the
 // receipt answered with, so a branch someone built on keeps its commits.
-func (a *App) removeWorkflowRemoteWorktree(ctx context.Context, projectPath string, receipt store.WorkflowRemoteReceipt) error {
+func (a *App) removeWorkflowRemoteWorktree(ctx context.Context, projectPath string, receipt store.WorkflowRemoteReceipt) (workflowhost.RemoteCollectResult, error) {
 	core := a.gitCore()
 	if receipt.WorktreePath != "" {
 		if _, err := os.Stat(receipt.WorktreePath); err == nil {
 			changes, err := core.CountWorkingTreeChangesInert(ctx, receipt.WorktreePath)
 			if err != nil {
-				return err
+				return workflowhost.RemoteCollectResult{}, err
 			}
 			if changes > 0 {
 				log.Printf("workflow remote %s: keep worktree %s: %d uncommitted changes", receipt.DispatchID, receipt.WorktreePath, changes)
-				return nil
+				return workflowhost.RemoteCollectResult{Branch: receipt.Branch, Changes: changes}, nil
 			}
 			if err := a.removeHostedWorkflowWorktree(ctx, projectPath, receipt.WorktreePath); err != nil {
-				return err
+				return workflowhost.RemoteCollectResult{}, err
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
+			return workflowhost.RemoteCollectResult{}, err
 		}
 	}
 	if receipt.Branch != "" {
@@ -932,15 +937,15 @@ func (a *App) removeWorkflowRemoteWorktree(ctx context.Context, projectPath stri
 			tip = receipt.InputCommit
 		}
 		if err := deleteWorkflowRemoteBranch(ctx, core, projectPath, receipt.Branch, tip); err != nil {
-			return err
+			return workflowhost.RemoteCollectResult{}, err
 		}
 	}
 	for _, join := range receipt.JoinBranches {
 		if err := deleteWorkflowRemoteBranch(ctx, core, projectPath, join.Name, join.Head); err != nil {
-			return err
+			return workflowhost.RemoteCollectResult{}, err
 		}
 	}
-	return nil
+	return workflowhost.RemoteCollectResult{}, nil
 }
 
 // deleteWorkflowRemoteBranch deletes one branch a receipt made, only while it

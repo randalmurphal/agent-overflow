@@ -292,14 +292,14 @@ func TestWorkflowRemoteReceiptIsIdempotentPerCaller(t *testing.T) {
 	if err != nil || stopped.StopRequested || stopped.State != WorkflowReceiptFinished || stopped.ThreadID != "thread" {
 		t.Fatalf("stop after finish = %+v err=%v", stopped, err)
 	}
-	if moved, err := s.MarkWorkflowRemoteReceiptCollected("device-a", "d1"); err != nil || !moved {
+	if moved, err := s.MarkWorkflowRemoteReceiptCollected("device-a", "d1", 0); err != nil || !moved {
 		t.Fatalf("collect moved=%v err=%v", moved, err)
 	}
-	if moved, err := s.MarkWorkflowRemoteReceiptCollected("device-a", "d1"); err != nil || moved {
+	if moved, err := s.MarkWorkflowRemoteReceiptCollected("device-a", "d1", 0); err != nil || moved {
 		t.Fatalf("collected twice: moved=%v err=%v", moved, err)
 	}
 	// A receipt still running is not collected.
-	if moved, err := s.MarkWorkflowRemoteReceiptCollected("device-b", "d1"); err != nil || moved {
+	if moved, err := s.MarkWorkflowRemoteReceiptCollected("device-b", "d1", 0); err != nil || moved {
 		t.Fatalf("an active receipt was collected: moved=%v err=%v", moved, err)
 	}
 

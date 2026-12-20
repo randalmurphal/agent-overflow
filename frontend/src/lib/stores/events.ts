@@ -135,6 +135,7 @@ import { applyNotificationActivated } from './eventsNotification';
 import { parseNotificationTarget } from './notificationActivationQueue';
 import { applyNotificationSoundEvent, installNotificationSoundUnlock } from './notificationSound';
 import { startBrowserNotificationPresenter } from './browserNotificationPresenter.svelte';
+import { resyncWorkflowRunMaps } from './workflowRunMap.svelte';
 import {
   applyWorkflowDefinitionsChangedEvent,
   applyWorkflowEngineStateEvent,
@@ -484,6 +485,7 @@ export function setupEventListeners(): () => void {
   track(wailsEventOn('workflow:phase-state', applyWorkflowPhaseStateEvent));
   track(wailsEventOn('workflow:engine-state', applyWorkflowEngineStateEvent));
   track(wailsEventOn('workflow:soft-stop', applyWorkflowSoftStopEvent));
+  track(wailsEventOn('workflow:worktree-retained', resyncWorkflowRunMaps));
   track(wailsEventOn('workflow:definitions-changed', applyWorkflowDefinitionsChangedEvent));
   track(setupSessionImportEvents());
   track(setupHighlightLiveEvents());

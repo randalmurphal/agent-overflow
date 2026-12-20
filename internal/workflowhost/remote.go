@@ -21,6 +21,7 @@ import (
 
 	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
+	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/workflow/def"
@@ -1077,9 +1078,8 @@ func (r *Runner) writeRemoteNarrative(attempt *remoteAttempt, receipt RemoteRece
 // collectRemote tells the destination it may retire the dispatch's checkout,
 // once any commit the dispatch made is kept here. A commit already here,
 // adopted onto the run branch or pinned when the outcome settled, is not
-// pinned again. The debt is cleared only by the destination's answer, or by
-// the pairing being gone, so a collect that cannot be sent is retried by the
-// reconciler.
+// pinned again. The reconciler retries until the destination answers,
+// the pairing is gone or the deleted project cannot take the commit.
 func (r *Runner) collectRemote(computerID, dispatchID string) {
 	ctx, cancel := context.WithTimeout(r.host.LifeCtx(), remoteStopWait)
 	defer cancel()
@@ -1091,9 +1091,16 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 	if !dispatch.CollectOwed {
 		return
 	}
+	detail := ""
+	var result RemoteCollectResult
 	err = r.keepCollectedOutput(ctx, computerID, dispatch)
-	if err == nil {
-		err = r.remote.Collect(ctx, computerID, dispatchID)
+	if errors.Is(err, errOutputProjectRemoved) {
+		// Collect would delete the only branch holding the output.
+		detail = fmt.Sprintf("the project was removed here. Commit %s stays on %s", dispatch.OutputCommit, r.remote.ComputerName(computerID))
+		log.Printf("workflow runner: dispatch %s: %s", dispatchID, detail)
+		err = nil
+	} else if err == nil {
+		result, err = r.remote.Collect(ctx, computerID, dispatchID)
 	}
 	if err != nil {
 		if kind, _ := remoteFailureKind(err); kind != RemoteNotPaired {
@@ -1105,11 +1112,15 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 	collected := false
 	if _, _, err := r.store.AdvanceWorkflowRemoteDispatch(dispatchID, store.WorkflowRemoteDispatchAdvance{
 		From:        []string{store.WorkflowDispatchSettled, store.WorkflowDispatchStopped, store.WorkflowDispatchAbandoned},
-		CollectOwed: &collected,
+		CollectOwed: &collected, Detail: detail, RetainedBranch: result.Branch, RetainedChanges: result.Changes,
 	}); err != nil {
 		log.Printf("workflow runner: record the collect of dispatch %s: %v", dispatchID, err)
+	} else if result.Changes > 0 {
+		r.host.Emit(eventchan.WorkflowWorktreeRetainedSignal.Event())
 	}
 }
+
+var errOutputProjectRemoved = errors.New("the project receiving remote output was removed")
 
 // keepCollectedOutput fetches and pins, before its checkout goes, a commit a
 // dispatch made that is not already here.
@@ -1119,6 +1130,9 @@ func (r *Runner) keepCollectedOutput(ctx context.Context, computerID string, dis
 		return nil
 	}
 	project, err := r.store.GetProject(dispatch.ProjectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return errOutputProjectRemoved
+	}
 	if err != nil {
 		return fmt.Errorf("read the project of dispatch %s: %w", dispatch.DispatchID, err)
 	}
@@ -1250,6 +1264,10 @@ func (r *Runner) ReconcileRemoteDispatches(ctx context.Context) {
 			continue
 		}
 		item, err := r.store.GetWorkItem(dispatch.ItemID)
+		if errors.Is(err, store.ErrNotFound) {
+			r.retireDispatch(dispatch, "its run was deleted")
+			continue
+		}
 		if err != nil {
 			log.Printf("workflow runner: read the run of dispatch %s: %v; the next reconcile reads it again", dispatch.DispatchID, err)
 			continue

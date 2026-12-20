@@ -122,6 +122,7 @@ func All() []Channel {
 		WorkflowItemState,
 		WorkflowPhaseState,
 		WorkflowSoftStop,
+		WorkflowWorktreeRetained,
 		WorktreeRemoved,
 		WorktreeSetup,
 	}

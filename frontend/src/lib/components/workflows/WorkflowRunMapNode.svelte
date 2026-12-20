@@ -27,7 +27,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { truncateMiddle } from '../../utils/truncate';
-  import { placedThreadReason, placementLabel } from '../../stores/workflowPlacementLabel';
+  import { placedThreadReason, placementSummary } from '../../stores/workflowPlacementLabel';
   import { ghostAttempt } from '../../utils/workflowRunMap';
   import type {
     RunMapAttempt,
@@ -173,7 +173,7 @@
         {#if row.placement}
           <!-- Placed on another computer: the work and its thread are there.
                A computer name can be one long token, so it breaks anywhere. -->
-          <span class="ml-1 inline-block max-w-full text-[0.6875rem] text-fg-hint wrap-anywhere" data-testid="workflow-map-node-computer">on {placementLabel(row.placement)}</span>
+          <span class="ml-1 inline-block max-w-full text-[0.6875rem] text-fg-hint wrap-anywhere" data-testid="workflow-map-node-computer">on {placementSummary(row.placement)}</span>
         {/if}
       </button>
 

@@ -1360,6 +1360,7 @@ export const EVENT_CHANNELS = [
   'workflow:item-state',
   'workflow:phase-state',
   'workflow:soft-stop',
+  'workflow:worktree-retained',
   'worktree:removed',
   'worktree:setup',
 ] as const;
@@ -1396,6 +1397,7 @@ const nullablePayloadEventChannels: ReadonlySet<string> = new Set([
   'updater:ready',
   'updater:verifying',
   'workflow:definitions-changed',
+  'workflow:worktree-retained',
 ]);
 
 export function isNullablePayloadEventChannel(channel: string): boolean {
@@ -1519,6 +1521,7 @@ export interface EventPayloadMap {
   'workflow:item-state': WorkflowItemStateEvent;
   'workflow:phase-state': WorkflowPhaseStateEvent;
   'workflow:soft-stop': WorkflowSoftStopEvent;
+  'workflow:worktree-retained': null;
   'worktree:removed': WorktreeRemovedEvent;
   'worktree:setup': WorktreeSetupEvent;
 }

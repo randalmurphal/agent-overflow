@@ -77,6 +77,29 @@ export class RemoteArtifactOutput {
 }
 
 /**
+ * RemoteCollectResult identifies a dirty checkout kept at collection.
+ * The destination's filesystem paths stay local.
+ */
+export class RemoteCollectResult {
+    "branch"?: string;
+    "changes"?: number;
+
+    /** Creates a new RemoteCollectResult instance. */
+    constructor($$source: Partial<RemoteCollectResult> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteCollectResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteCollectResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemoteCollectResult($$parsedSource as Partial<RemoteCollectResult>);
+    }
+}
+
+/**
  * RemoteDispatchReply answers a dispatch: either the receipt the destination
  * holds for it, or, before any receipt exists, the committed input it lacks.
  */

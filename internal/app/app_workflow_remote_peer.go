@@ -88,8 +88,10 @@ func (p workflowRemotePeer) Stop(ctx context.Context, computerID, dispatchID str
 	return receipt, err
 }
 
-func (p workflowRemotePeer) Collect(ctx context.Context, computerID, dispatchID string) error {
-	return p.call(ctx, computerID, "WorkflowRemoteCollect", nil, dispatchID)
+func (p workflowRemotePeer) Collect(ctx context.Context, computerID, dispatchID string) (workflowhost.RemoteCollectResult, error) {
+	var result workflowhost.RemoteCollectResult
+	err := p.call(ctx, computerID, "WorkflowRemoteCollect", &result, dispatchID)
+	return result, err
 }
 
 // SendObjects uploads a pack in chunks on one held connection. A chunk whose

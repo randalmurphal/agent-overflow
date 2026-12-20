@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 function placedView(name: string) {
-  const at = { computer: GPU, computerName: name };
+  const at = { computer: GPU, computerName: name, retainedChanges: 2, retainedBranch: 'ao/remote-12345678' };
   return mapView([
     mapRun('root', {
       state: 'needs-human', reason: 'computer-unavailable',
@@ -112,6 +112,9 @@ it.each([
   const lanes = map.getAllByTestId('workflow-map-lane-computer');
   expect(nodes).toHaveLength(2);
   expect(chips).toHaveLength(1);
+  for (const element of [nodes[0], ...chips, ...lanes]) {
+    expect(element.textContent).toContain('Kept 2 uncommitted changes in the worktree on branch ao/remote-12345678');
+  }
   expect(lanes).toHaveLength(2);
   const folded = map.getAllByTestId('workflow-map-branch').find((lane) => lane.dataset.collapsed === 'true');
   if (!folded) throw new Error('the settled lane did not fold');

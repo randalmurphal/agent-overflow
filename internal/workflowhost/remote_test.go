@@ -33,9 +33,10 @@ const (
 // fakeDestination is a paired computer: a real clone of the source repository
 // that only has what was pushed to it, and receipts keyed by dispatch ID.
 type fakeDestination struct {
-	t    *testing.T
-	core *gitops.Core
-	repo string
+	collectResult RemoteCollectResult
+	t             *testing.T
+	core          *gitops.Core
+	repo          string
 
 	mu        sync.Mutex
 	receipts  map[string]*RemoteReceipt
@@ -216,20 +217,20 @@ func (d *fakeDestination) Stop(_ context.Context, _ string, dispatchID string) (
 	return *receipt, nil
 }
 
-func (d *fakeDestination) Collect(_ context.Context, _ string, dispatchID string) error {
+func (d *fakeDestination) Collect(_ context.Context, _ string, dispatchID string) (RemoteCollectResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.unreachable(); err != nil {
-		return err
+		return RemoteCollectResult{}, err
 	}
 	if d.collectOffline {
-		return &RemoteCallError{Kind: RemoteNotSent, Message: "GPU box is offline"}
+		return RemoteCollectResult{}, &RemoteCallError{Kind: RemoteNotSent, Message: "GPU box is offline"}
 	}
 	if d.collectRefuse != nil {
-		return d.collectRefuse
+		return RemoteCollectResult{}, d.collectRefuse
 	}
 	d.collected = append(d.collected, dispatchID)
-	return nil
+	return d.collectResult, nil
 }
 
 func (d *fakeDestination) SendObjects(ctx context.Context, _ string, repositoryID string, pack io.Reader) error {

@@ -1097,6 +1097,19 @@ describe('WorkflowRunMap — placement on another computer', () => {
     expect(view.getByTestId('workflow-map-unit-computer')).toHaveTextContent('on GPU box');
   });
 
+  it('locates retained changes on a placed phase, lane and unit', () => {
+    const data = placedView();
+    const run = data.runs[0]!;
+    for (const [i, record] of [run.phases[0]!, ...run.units.slice(0, 2)].entries()) {
+      record.retainedBranch = `ao/remote-${i}`;
+      record.retainedChanges = i + 1;
+    }
+    const view = mountWave(data);
+    expect(view.getAllByTestId('workflow-map-node-computer')[0]).toHaveTextContent('on GPU box · Kept 1 uncommitted change in the worktree on branch ao/remote-0');
+    expect(view.getByTestId('workflow-map-lane-computer')).toHaveTextContent('Kept 2 uncommitted changes in the worktree on branch ao/remote-1');
+    expect(view.getByTestId('workflow-map-unit-computer')).toHaveTextContent('Kept 3 uncommitted changes in the worktree on branch ao/remote-2');
+  });
+
   it('opens no thread of a placed phase, lane or unit here, and says where to open it', () => {
     const view = mountWave(placedView());
     const build = view.getAllByTestId('workflow-map-node-label')[0];

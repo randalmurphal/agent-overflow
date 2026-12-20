@@ -18,5 +18,6 @@ const (
 	TrackerConnectionsUpdatedSignal  = Signal(TrackerConnectionsUpdated)
 	TrackerSetupUpdatedSignal        = Signal(TrackerSetupUpdated)
 	WorkflowDefinitionsChangedSignal = Signal(WorkflowDefinitionsChanged)
+	WorkflowWorktreeRetainedSignal   = Signal(WorkflowWorktreeRetained)
 	WorkingSpritesChangedSignal      = Signal(WorkingSpritesChanged)
 )

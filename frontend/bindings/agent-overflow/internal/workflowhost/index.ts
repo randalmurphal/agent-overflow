@@ -4,6 +4,7 @@
 export {
     RemoteArtifact,
     RemoteArtifactOutput,
+    RemoteCollectResult,
     RemoteDispatchReply,
     RemoteDispatchRequest,
     RemoteElement,

@@ -532,7 +532,7 @@ export function __workflowRunMapKeysForTest(): string[] {
  * re-source keeps each key's last value, so this costs a couple of RPCs and no
  * flicker.
  */
-export function resyncWorkflowRunMapAfterGap(): void {
+export function resyncWorkflowRunMaps(): void {
   // The refetch about to happen is a superset of every pending patch-failure
   // refetch, and firing them afterwards would re-source keys that just did.
   cancelPendingInvalidations();

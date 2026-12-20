@@ -99,7 +99,7 @@ func TestRemoteWorkflowCallersCannotReachEachOthersReceipts(t *testing.T) {
 	if stopped, err := app.WorkflowRemoteStop(second, dispatchID); err != nil || stopped.State != store.WorkflowReceiptStopped || stopped.OutputCommit != "" {
 		t.Fatalf("the second caller's stop = %+v err=%v", stopped, err)
 	}
-	if err := app.WorkflowRemoteCollect(second, dispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(second, dispatchID); err != nil {
 		t.Fatal(err)
 	}
 	_, err = app.WorkflowRemoteDownload(second, WorkflowRemoteDownloadRequest{DispatchID: dispatchID, Kind: workflowRemoteDownloadArtifact, Name: "report"})
@@ -162,7 +162,7 @@ func TestRemoteWorkflowCollectRetiresOnlyWhatTheReceiptMade(t *testing.T) {
 	testutil.RunGit(t, repo, "checkout", "-q", "-")
 
 	finishedReceipt(t, app, operateOwner, dispatchID, project, nil)
-	err = app.WorkflowRemoteCollect(operateOnly, dispatchID)
+	_, err = app.WorkflowRemoteCollect(operateOnly, dispatchID)
 	wantScopeRefusal(t, err, transport.ScopeGitOperate)
 
 	receiptKey := workflowRemoteReceiptKey(owner, dispatchID)
@@ -170,7 +170,7 @@ func TestRemoteWorkflowCollectRetiresOnlyWhatTheReceiptMade(t *testing.T) {
 	app.workflowRemote.mu.Lock()
 	app.workflowRemote.running = map[string]*workflowRemoteRun{receiptKey: running}
 	app.workflowRemote.mu.Unlock()
-	err = app.WorkflowRemoteCollect(full, dispatchID)
+	_, err = app.WorkflowRemoteCollect(full, dispatchID)
 	if code, _, _ := errorsx.PublicDetails(err); code != "workflow_remote_still_running" {
 		t.Fatalf("collect while starting err = %v", err)
 	}
@@ -179,7 +179,7 @@ func TestRemoteWorkflowCollectRetiresOnlyWhatTheReceiptMade(t *testing.T) {
 	}
 	app.releaseWorkflowRemoteRun(receiptKey, running)
 
-	if err := app.WorkflowRemoteCollect(full, dispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(full, dispatchID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(receipt.WorktreePath); !errors.Is(err, os.ErrNotExist) {
@@ -196,7 +196,7 @@ func TestRemoteWorkflowCollectRetiresOnlyWhatTheReceiptMade(t *testing.T) {
 	if after, _ := app.store.GetWorkflowRemoteReceipt(owner, dispatchID); !after.Collected {
 		t.Fatal("a retired receipt is not marked collected")
 	}
-	if err := app.WorkflowRemoteCollect(full, dispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(full, dispatchID); err != nil {
 		t.Fatalf("a repeated collect err = %v", err)
 	}
 }
@@ -503,7 +503,7 @@ func TestRemoteWorkflowCollectKeepsABranchSomeoneBuiltOn(t *testing.T) {
 	receipt := finishedReceipt(t, app, "local", dispatchID, project, nil)
 	testutil.RunGit(t, receipt.WorktreePath, "commit", "-q", "--allow-empty", "-m", "built on the receipt's branch")
 	// The commit made it dirty by nothing; the worktree stays clean and goes.
-	if err := app.WorkflowRemoteCollect(context.Background(), dispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(context.Background(), dispatchID); err != nil {
 		t.Fatal(err)
 	}
 	if !gitBranches(t, app, repo)[receipt.Branch] {
@@ -651,7 +651,7 @@ func TestRemoteWorkflowStopBeforeDispatchStartsNothing(t *testing.T) {
 	if active, err := app.store.ListActiveWorkflowRemoteReceipts(); err != nil || len(active) != 0 {
 		t.Fatalf("active receipts = %+v err=%v", active, err)
 	}
-	if err := app.WorkflowRemoteCollect(ctx, request.DispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(ctx, request.DispatchID); err != nil {
 		t.Fatalf("collecting a tombstone err = %v", err)
 	}
 }
@@ -849,7 +849,7 @@ func TestRemoteWorkflowStopsDuringTheStartWaitForTheExit(t *testing.T) {
 			t.Fatalf("a stop answered before the command's last commit: %+v", answer.receipt)
 		}
 	}
-	if err := pair.destination.WorkflowRemoteCollect(context.Background(), active[0].DispatchID); err != nil {
+	if _, err := pair.destination.WorkflowRemoteCollect(context.Background(), active[0].DispatchID); err != nil {
 		t.Fatalf("collect right after the stop's answer err = %v", err)
 	}
 }
@@ -872,7 +872,7 @@ func TestRemoteWorkflowStopDuringSetupWaitsForTheStart(t *testing.T) {
 	if answer.err != nil || answer.receipt.State != store.WorkflowReceiptStopped || answer.receipt.OutputCommit != "" {
 		t.Fatalf("stop during setup = %+v err=%v", answer.receipt, answer.err)
 	}
-	if err := pair.destination.WorkflowRemoteCollect(context.Background(), active[0].DispatchID); err != nil {
+	if _, err := pair.destination.WorkflowRemoteCollect(context.Background(), active[0].DispatchID); err != nil {
 		t.Fatalf("collect right after the stop's answer err = %v", err)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
@@ -908,7 +908,7 @@ func TestRemoteWorkflowStopRetriedAfterAnExpiredWaitWaitsAgain(t *testing.T) {
 	if answer.err != nil || answer.receipt.State != store.WorkflowReceiptStopped {
 		t.Fatalf("retried stop = %+v err=%v", answer.receipt, answer.err)
 	}
-	if err := app.WorkflowRemoteCollect(context.Background(), request.DispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(context.Background(), request.DispatchID); err != nil {
 		t.Fatalf("collect right after the stop's answer err = %v", err)
 	}
 }
@@ -949,7 +949,7 @@ func TestRemoteWorkflowStopRacingItsDispatchStopsIt(t *testing.T) {
 	if app.workflowRemoteRunning(workflowRemoteReceiptKey("local", request.DispatchID)) {
 		t.Fatal("the stopped dispatch is still running")
 	}
-	if err := app.WorkflowRemoteCollect(context.Background(), request.DispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(context.Background(), request.DispatchID); err != nil {
 		t.Fatalf("collect right after the stop's answer err = %v", err)
 	}
 }
@@ -966,7 +966,7 @@ func TestRemoteWorkflowCollectRunsNoFsmonitor(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "fsmonitor")
 	fsmonitor := writeExecutable(t, "fsmonitor", "#!/bin/sh\ntouch '"+marker+"'\n")
 	testutil.RunGit(t, repo, "config", "core.fsmonitor", fsmonitor)
-	if err := app.WorkflowRemoteCollect(context.Background(), dispatchID); err != nil {
+	if _, err := app.WorkflowRemoteCollect(context.Background(), dispatchID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(receipt.WorktreePath); !errors.Is(err, os.ErrNotExist) {
