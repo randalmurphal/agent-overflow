@@ -1091,8 +1091,14 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 	if !dispatch.CollectOwed {
 		return
 	}
+	detail := ""
 	err = r.keepCollectedOutput(ctx, computerID, dispatch)
-	if err == nil {
+	if errors.Is(err, errOutputProjectRemoved) {
+		// Collect would delete the only branch holding the output.
+		detail = fmt.Sprintf("the project was removed here. Commit %s stays on %s", dispatch.OutputCommit, r.remote.ComputerName(computerID))
+		log.Printf("workflow runner: dispatch %s: %s", dispatchID, detail)
+		err = nil
+	} else if err == nil {
 		err = r.remote.Collect(ctx, computerID, dispatchID)
 	}
 	if err != nil {
@@ -1105,11 +1111,13 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 	collected := false
 	if _, _, err := r.store.AdvanceWorkflowRemoteDispatch(dispatchID, store.WorkflowRemoteDispatchAdvance{
 		From:        []string{store.WorkflowDispatchSettled, store.WorkflowDispatchStopped, store.WorkflowDispatchAbandoned},
-		CollectOwed: &collected,
+		CollectOwed: &collected, Detail: detail,
 	}); err != nil {
 		log.Printf("workflow runner: record the collect of dispatch %s: %v", dispatchID, err)
 	}
 }
+
+var errOutputProjectRemoved = errors.New("the project receiving remote output was removed")
 
 // keepCollectedOutput fetches and pins, before its checkout goes, a commit a
 // dispatch made that is not already here.
@@ -1119,6 +1127,9 @@ func (r *Runner) keepCollectedOutput(ctx context.Context, computerID string, dis
 		return nil
 	}
 	project, err := r.store.GetProject(dispatch.ProjectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return errOutputProjectRemoved
+	}
 	if err != nil {
 		return fmt.Errorf("read the project of dispatch %s: %w", dispatch.DispatchID, err)
 	}
@@ -1250,6 +1261,10 @@ func (r *Runner) ReconcileRemoteDispatches(ctx context.Context) {
 			continue
 		}
 		item, err := r.store.GetWorkItem(dispatch.ItemID)
+		if errors.Is(err, store.ErrNotFound) {
+			r.retireDispatch(dispatch, "its run was deleted")
+			continue
+		}
 		if err != nil {
 			log.Printf("workflow runner: read the run of dispatch %s: %v; the next reconcile reads it again", dispatch.DispatchID, err)
 			continue

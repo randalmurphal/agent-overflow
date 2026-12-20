@@ -603,3 +603,57 @@ func TestRemoteLateSettlementNeverStrandsTheResume(t *testing.T) {
 		t.Fatalf("dispatch = %+v", row)
 	}
 }
+
+func TestRemoteStopAfterProjectDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		commit      bool
+		wantCollect int
+	}{
+		{"no output", false, 1},
+		{"only copy of a commit", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRemoteFixture(t)
+			if err := f.start(t, f.request(1, false)); err != nil {
+				t.Fatal(err)
+			}
+			id := f.destination.onlyDispatchID(t)
+			f.destination.set(func(d *fakeDestination) { d.offline = true })
+			if got := f.outcome(t); got.Kind != engine.OutcomeComputerUnavailable {
+				t.Fatalf("outcome = %+v", got)
+			}
+			if err := f.store.DeleteProjectWorkflowRecords(f.project.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.DeleteProject(f.project.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			f.runner.ReconcileRemoteDispatches(t.Context())
+			f.runner.remoteWork.Wait()
+			if row := f.dispatch(t, id); !row.StopOwed {
+				t.Fatalf("offline stop = %+v", row)
+			}
+			var output string
+			if tc.commit {
+				output = f.destination.finish(id, remoteDoneEnvelope, true)
+			}
+			f.destination.set(func(d *fakeDestination) {
+				d.offline = false
+				d.stopUsage = []RemoteUsage{{Day: 1_800_000_000_000, Model: "sonnet", CostSource: "wire", InputTokens: 40}}
+			})
+			f.runner.ReconcileRemoteDispatches(t.Context())
+			f.runner.ReconcileRemoteDispatches(t.Context())
+			row := f.dispatch(t, id)
+			if row.StopOwed || row.CollectOwed || row.OutputCommit != output || (!tc.commit && !row.UsageRecorded) {
+				t.Fatalf("after reconnect = %+v", row)
+			}
+			f.destination.read(func(d *fakeDestination) {
+				if len(d.stops) != 1 || len(d.collected) != tc.wantCollect {
+					t.Fatalf("stops = %v, collects = %v", d.stops, d.collected)
+				}
+			})
+		})
+	}
+}
