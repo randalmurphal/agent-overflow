@@ -1547,6 +1547,43 @@ describe('straddling-row attribution (reading anchor)', () => {
     expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(0);
   });
 
+  it('tracks the overflowing clip itself through an inner scroll and a resize above it', async () => {
+    const { harness, scrollEl, compensations } = await mountStraddled(undefined, 2000);
+    const clip = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-clip]')!;
+    clip.scrollTop = 100;
+    clip.firstElementChild!.setAttribute('style', 'height: 90px');
+    await waitForStableGeometry(scrollEl, 'inner scroll and reflow');
+    expect(compensations).toHaveLength(0);
+
+    harness.growRowHead('tall', 60);
+    await waitForStableGeometry(scrollEl, 'growth above the clip');
+    expect(compensations.map(c => c.delta)).toEqual([60]);
+  });
+
+  it('tracks the text inside a clip while its contents fit', async () => {
+    const { scrollEl, compensations } = await mountStraddled(undefined, 600);
+    const clip = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-clip]')!;
+    expect(clip.scrollHeight).toBe(clip.clientHeight);
+    clip.firstElementChild!.setAttribute('style', 'height: 90px');
+    await waitForStableGeometry(scrollEl, 'reflow inside the uncapped clip');
+    expect(compensations.map(c => c.delta)).toEqual([40]);
+  });
+
+  it('keeps the first scroll local when a clip starts overflowing', async () => {
+    const { harness, scrollEl, compensations } = await mountStraddled(undefined, 600);
+    const clip = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-clip]')!;
+    const tail = document.createElement('div');
+    tail.style.height = '300px';
+    clip.append(tail);
+    clip.scrollTop = 100;
+    await waitForStableGeometry(scrollEl, 'first inner scroll');
+    expect(clip.scrollTop).toBe(100);
+    expect(compensations).toHaveLength(0);
+    harness.growRowHead('tall', 60);
+    await waitForStableGeometry(scrollEl, 'growth above the newly scrolling clip');
+    expect(compensations.map(c => c.delta)).toEqual([60]);
+  });
+
   it('keeps the reader in place after a sideways scroll beside the anchor in its row', async () => {
     const { harness, scrollEl, compensations } = await mountStraddled();
     const row = rowEl(scrollEl, 'tall')!;

@@ -5,6 +5,7 @@
 // reader can see, whether the run's row is still mounted (row-observer
 // compensation) or long unmounted (estimate swap + the anchored
 // transaction's restore).
+import { tick } from 'svelte';
 import { describe, expect, it } from 'vitest';
 // Real production cascade: the clip's cap and every row height come from
 // app.css, and eligibility distances are measured against them.
@@ -255,6 +256,37 @@ describe('activity run — auto-collapse off-screen', () => {
           - reference.getBoundingClientRect().height,
       ),
     ).toBeLessThanOrEqual(DRIFT_PX);
+  });
+
+  it('keeps a live clip scroll local when a tool arrives before its scroll event', async () => {
+    const { host, pane, scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    host.style.height = '160px';
+    await waitForQuietBottom(scrollEl, 'short pane', QUIET_BOTTOM);
+    const inner = clip(scrollEl)!;
+    const run = inner.closest<HTMLElement>('[data-run-id]')!;
+    expect(run.dataset.live).toBe('true');
+    expect(inner.scrollTop).toBeGreaterThan(40);
+    await userScrollTo(scrollEl, scrollEl.scrollTop - 50, 2);
+    const view = scrollEl.getBoundingClientRect();
+    const hit = document.elementFromPoint(view.left + view.width / 2, view.top + 1)!;
+    expect(hit.closest('[data-run-child]')).not.toBeNull();
+    const before = run.getBoundingClientRect();
+    const outerTop = scrollEl.scrollTop;
+    const innerTop = inner.scrollTop;
+
+    inner.scrollTop -= 40;
+    pane.applyProviderItemUpserts([tool('extra', AFTER_RUN_INDEX, THREAD_ID)]);
+    await tick();
+    await tick();
+    expect(inner.querySelector('[data-run-key$=":extra"]')).not.toBeNull();
+    expect(inner.scrollTop).toBe(innerTop - 40);
+    expect(run.getBoundingClientRect().height).toBe(before.height);
+    expect(run.getBoundingClientRect().top).toBe(before.top);
+    expect(scrollEl.scrollTop).toBe(outerTop);
+    await raf();
+    await raf();
+    expect(run.getBoundingClientRect().top).toBe(before.top);
+    expect(scrollEl.scrollTop).toBe(outerTop);
   });
 
   it('keeps the first wheel step when a run folds above a streaming reply before scrollend', async () => {

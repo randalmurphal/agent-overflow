@@ -153,7 +153,9 @@ export function createReadingTracker(deps: {
   }
 
   function nestedScroll(target: EventTarget | null): void {
-    if (point?.block && target instanceof Node && target.contains(point.block.el)) clear();
+    // A formerly fitting ancestor has started scrolling. Sample its box once.
+    const hit = point?.block?.el;
+    if (hit && target instanceof Element && target !== hit && target.contains(hit) && target.scrollTop !== 0) resample();
   }
 
   function removed(row: HTMLElement): void {
@@ -197,6 +199,18 @@ function blockAfterGap(hit: HTMLElement, x: number, y: number, bottom: number) {
   return before && before.box.bottom <= y ? { anchorEl: next, box, before } : null;
 }
 
+// A nested scroller owns movement inside its box, even before its scroll
+// event arrives. While the content fits, its lines still belong to the row.
+function scrollingBox(row: HTMLElement, start: Element | null): Element | undefined {
+  let box: Element | undefined;
+  for (let el = start; el && el !== row; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight) continue;
+    const overflow = getComputedStyle(el).overflowY;
+    if (overflow === 'auto' || overflow === 'scroll' || overflow === 'hidden') box = el;
+  }
+  return box;
+}
+
 /** Hit test in the row box the adapter matched to the measured layout. */
 export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | null {
   const { scroller, row, rowDepth, rowRect } = deps;
@@ -214,8 +228,10 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   if (left >= right) return null;
   const x = (left + right) / 2;
 
-  const target = document.elementFromPoint(x, y);
-  if (!target) return null;
+  const leaf = document.elementFromPoint(x, y);
+  if (!leaf || !row.contains(leaf)) return null;
+  const clip = scrollingBox(row, leaf);
+  const target = clip ?? leaf;
   const host = target.closest(ANCHOR_SCOPE);
   const frame = host?.closest(READING_ANCHOR_UNSTABLE_SELECTOR) ?? null;
   const identity = frame ? readingIdentity(frame, target) : undefined;
@@ -224,7 +240,7 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   if (!(hit instanceof HTMLElement) || !row.contains(hit)) return null;
 
   const bottom = Math.min(scrollerRect.bottom, window.innerHeight);
-  const gap = host ? null : blockAfterGap(hit, x, y, bottom);
+  const gap = host || clip ? null : blockAfterGap(hit, x, y, bottom);
   const anchorEl = gap?.anchorEl ?? hit;
   if (anchorEl === row) return null;
   const hitRect = gap?.box ?? anchorEl.getBoundingClientRect();
@@ -263,6 +279,8 @@ export function measureReadingAnchorShift(
   const { rowEl, above } = anchor;
   const block = above && point < above.top + above.height ? above : anchor.block;
   if (!rowEl.isConnected || !survives(rowEl, block)) return null;
+  // Content can cross the cap and scroll in the same update.
+  if (scrollingBox(rowEl, block.el.parentElement)) return null;
 
   const row = rowEl.getBoundingClientRect();
   const hit = block.el.getBoundingClientRect();

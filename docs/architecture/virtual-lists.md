@@ -130,8 +130,11 @@ even if its top stays fixed.
 - Watch DOM changes only in the sampled row. If its height stays the same,
   recheck movement at or above the point. In a table, a later cell can
   change earlier column widths. Leave actual resizes to the shared batch.
-- Drop a reference if a nested scroll moves the sampled block. A sibling
-  scrolling alongside it has no effect. Mark recycled descendants with
+- Track text inside a nested scroller while it fits. Once it overflows
+  vertically, track the outermost scrolling box in the row. Recheck
+  ownership at measurement because a new scroll range and the first
+  scroll can both precede the scroll event.
+- Mark recycled descendants with
   `data-reading-anchor-unstable`. An open Markdown list or table can expose
   its finished rows through `readingPrefix.ts`. Invalidate a row before
   rewriting it, even when its DOM elements survive. For a stable host

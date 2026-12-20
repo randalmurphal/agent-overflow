@@ -852,7 +852,7 @@
     return () => { container = undefined; };
   }
 
-  // Descendant scrolls invalidate the reading reference on every surface.
+  // A newly scrolling descendant can take ownership of the reading point.
   // For the target itself the controller owns delivery when present.
   function handleScrollCapture(event: Event): void {
     const scroller = observedScroller;
