@@ -20,6 +20,7 @@ An assistant message is split at the last stable block boundary:
   immutable. A replacement or a change of grammar starts a new generation.
   At commit, `lexCommittedBlock` can reuse rows from the last paint. It
   always parses the open row without provisional Markdown completion.
+  When changing row reuse, preserve the [reading anchor contract](../../../../docs/architecture/virtual-lists.md#reading-through-a-resize).
 
 Append work must scale with new bytes. Reuse happens in `parseBlocks.ts` at the
 block level, `incrementalLex.ts` within an open block, and the compact renderer

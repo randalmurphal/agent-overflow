@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, onTestFinished, beforeEach, afterEach, vi } from 'vitest';
+import { invalidateReadingRow, setReadingPrefix } from '../readingPrefix';
+import { createLifetime } from '../lifetime';
 import { createEngine } from './engine';
 import * as readingEdge from '../findReadingEdge';
 import {
@@ -49,7 +51,12 @@ describe('reading across consecutive measurements', () => {
     engine.applyViewportResize(100);
     engine.applyMeasurements([[0, 1200]]);
     engine.applyScroll(500);
-    const tracker = createReadingTracker(engine, new Map([[0, row]]), new WeakMap([[row, 0]]));
+    const life = createLifetime();
+    onTestFinished(life.dispose);
+    const tracker = createReadingTracker({
+      engine, life, rows: new Map([[0, row]]), indices: new WeakMap([[row, 0]]),
+      onReflow: vi.fn(), resample: vi.fn(),
+    });
     hit = inner;
     stubRect(row, -500, 800, 1200.25);
     stubRect(inner, -40);
@@ -93,6 +100,26 @@ describe('sampleReadingAnchor', () => {
     const { scroller, row } = makeScroller();
     hit = scroller;
     expect(sampleAt(scroller, row, 0)).toBeNull();
+  });
+
+  it('checks the identity of the finished item the wheel entered and excludes the open suffix', () => {
+    const { scroller, row, inner } = makeScroller();
+    inner.setAttribute(READING_ANCHOR_UNSTABLE_ATTR, '');
+    const [first, second, open] = [0, 1, 2].map(() => document.createElement('li'));
+    inner.append(first, second, open);
+    setReadingPrefix(inner, second);
+    stubRect(row, -300);
+    stubRect(first, -120);
+    stubRect(second, -20);
+    hit = open;
+    expect(sampleAt(scroller, row, 300)).toBeNull();
+    hit = second;
+    const anchor = sampleAt(scroller, row, 300)!;
+    expect(anchor.above?.el).toBe(first);
+    invalidateReadingRow(first);
+    stubRect(first, -150);
+    expect(measureReadingAnchorShift(anchor, 260)).toBeNull();
+    expect(measureReadingAnchorShift(anchor)).toBe(0);
   });
 
   it('returns null when the hit IS the row (no sub-row information)', () => {

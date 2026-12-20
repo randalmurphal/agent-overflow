@@ -1,3 +1,4 @@
+import { invalidateReadingRow, setReadingPrefix } from '../../utils/readingPrefix';
 import { observePanXIn, unobservePanXIn } from '../../utils/panXFade';
 import { isBodyTable } from '../parser/geometry';
 import type { Tokens } from '../parser/engine';
@@ -135,6 +136,10 @@ export class OpenRows {
 
 		this.painted = group;
 		this.staticCount = index;
+		// The component suffix and the last, still editable row may be
+		// recycled. Everything before them keeps its content on append.
+		const sealed = Math.min(index, rows.length - 1);
+		setReadingPrefix(this.frame, sealed > 0 ? this.body.children[sealed - 1] : undefined);
 		this.lastHtml = lastHtml;
 		if (index < rows.length) {
 			this.tail = { kind: 'components', first: rows[index] };
@@ -168,7 +173,10 @@ export class OpenRows {
 		const row = box.firstElementChild!;
 		const previous = this.body.children[index];
 		if (!previous) this.body.appendChild(row);
-		else updateRow(previous, row);
+		else {
+			invalidateReadingRow(previous);
+			updateRow(previous, row);
+		}
 		if (this.body === this.frame) reconcileParagraphGapsInNodes([this.body.children[index]]);
 	}
 

@@ -12,7 +12,7 @@ import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
 import { makeSettings } from '../../../test/helpers/settings';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { updateSettingsPatch } from '../../stores/settings.svelte';
 import {
   distanceToBottom,
@@ -255,6 +255,45 @@ describe('activity run — auto-collapse off-screen', () => {
           - reference.getBoundingClientRect().height,
       ),
     ).toBeLessThanOrEqual(DRIFT_PX);
+  });
+
+  it('keeps the first wheel step when a run folds above a streaming reply before scrollend', async () => {
+    const { pane, scrollEl, runId } = await mountHeldOpenSettledRun();
+    pane.setDiffCardExpanded('a5', 'src/blocker.ts', true);
+    const reply = {
+      ...prose('report', AFTER_RUN_INDEX + 1, THREAD_ID),
+      status: 'streaming' as const,
+      summary: Array.from({ length: 44 }, (_, i) => `${i + 1}. Report entry ${i}`).join('\n'),
+    };
+    pane.applyProviderItemUpserts([reply]);
+    await waitForQuietBottom(scrollEl, 'streaming report', QUIET_BOTTOM);
+    const run = runEl(scrollEl, runId)!;
+    expect(run.getBoundingClientRect().bottom).toBeLessThan(scrollEl.getBoundingClientRect().top);
+    const line = scrollEl.querySelector('[data-item-id="report"] li:nth-child(32)')!;
+    const start = line.getBoundingClientRect().top;
+    const height = scrollEl.scrollHeight;
+
+    // The fold has been requested, but its resize can arrive between
+    // the first wheel movement and the browser ending the gesture.
+    const hold = (event: Event) => event.stopImmediatePropagation();
+    scrollEl.addEventListener('scrollend', hold, true);
+    try {
+      pane.setDiffCardExpanded('a5', 'src/blocker.ts', false);
+      pane.activityRuns.releaseOpenedLive([runId]);
+      wheelIntent(scrollEl, -120);
+      scrollEl.scrollTop -= 120;
+      scrollEl.dispatchEvent(new Event('scroll'));
+      await waitFor(() => run.dataset.collapsed === 'true', 'run to fold');
+      await raf();
+      await raf();
+      expect(line.getBoundingClientRect().top - start).toBeCloseTo(120, 0);
+    } finally {
+      scrollEl.removeEventListener('scrollend', hold, true);
+    }
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    await raf();
+    expect(scrollEl.scrollHeight).toBeLessThan(height - 120);
+    expect(line.getBoundingClientRect().top - start).toBeCloseTo(120, 0);
   });
 
   it('collapses an unmounted run purely in estimate space, still moving nothing', async () => {

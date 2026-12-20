@@ -937,6 +937,23 @@ describe('exact leading header', () => {
     expect(rowEl(scrollEl, 'row-1')!.getBoundingClientRect().top).toBe(scrollEl.getBoundingClientRect().top);
   });
 
+  it('keeps the first wheel step when the header shrinks before scrollend', async () => {
+    const { scrollEl, harness, shifts } = await readingThroughHeaderResize(260, 260, 1700);
+    const line = rowEl(scrollEl, 'row-15')!;
+    const start = line.getBoundingClientRect().top;
+    wheelIntent(scrollEl, -120);
+    scrollEl.scrollTop -= 120;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    harness.setHeaderSize(60);
+    await tick();
+
+    expect(shifts).toEqual([]);
+    expect(line.getBoundingClientRect().top - start).toBe(120);
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    expect(shifts).toEqual([-200]);
+    expect(line.getBoundingClientRect().top - start).toBe(120);
+  });
+
   it('keeps unreported travel through the clamp when returning a shrink near the bottom', async () => {
     const { scrollEl, list, shifts } = await readingThroughHeaderResize(220, 60, 1590);
     expect(shifts).toEqual([]);
@@ -1631,6 +1648,11 @@ describe('straddling-row attribution (reading anchor)', () => {
     const body = row.querySelector<HTMLElement>('[data-row-body]')!;
     body.style.marginTop = '16px';
     body.textContent = 'Reading here';
+    // This moves the body inside an unchanged row. Account for the
+    // setup reflow before placing the reader beside the new margin.
+    await waitForStableGeometry(scrollEl, 'new paragraph margin');
+    expect(compensations.map(c => c.delta)).toEqual([16]);
+    compensations.length = 0;
     const top = TALL_INDEX * SHORT_PX + HEAD_PX + start;
     scrollEl.scrollTop = top;
     await waitForStableGeometry(scrollEl, 'reading point by the margin');
